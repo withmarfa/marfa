@@ -35,9 +35,7 @@ const backups = tempFolder("marfa-mcp-step-up-");
 const elsewhere = tempFolder("marfa-mcp-step-up-elsewhere-");
 const CLIENT_HEADER = "x-conformance-client";
 const MINUTE = 60 * 1000;
-/** The recent sign-in window an act that needs one allows, as the API names it in `max_age`. */
 const RECENT_SIGN_IN_SECONDS = 900;
-/** Long enough that a sign-in made before it is no longer recent. */
 const PAST_RECENT = RECENT_SIGN_IN_SECONDS * 1000 + MINUTE;
 const SCOPE = "config.manage offline_access";
 const SWITCH = "allow_private_addresses";
@@ -93,7 +91,6 @@ async function call(
   };
 }
 
-/** A new browser session, by password, from an address of its own. */
 async function signIn(): Promise<string> {
   addresses += 1;
   const response = await postSignInForm(server.apiUrl, origin, TEST_OWNER, {
@@ -143,7 +140,6 @@ function refresh(app: App, refreshToken: string) {
   });
 }
 
-/** Where an authorization for `app` from the browser `cookie` sends it first. */
 async function authorizing(
   app: App,
   cookie: string,
@@ -162,7 +158,6 @@ async function authorizing(
   return { landed, verifier: proof.verifier };
 }
 
-/** Tokens for `app` from the browser `cookie`, through consent if none covers it. */
 async function connectTokens(
   app: App,
   cookie: string,
@@ -189,7 +184,6 @@ async function connect(app: App, cookie: string): Promise<string> {
   return (await connectTokens(app, cookie)).access;
 }
 
-/** The consent page an authorization of `app` from `cookie` opens, asking for consent again. */
 async function consentPage(
   app: App,
   cookie: string,
@@ -246,7 +240,6 @@ async function askDevice(clientId: string): Promise<DeviceCode> {
   return (await response.json()) as DeviceCode;
 }
 
-/** The check step, which sends a browser that must sign in again to the sign-in page. */
 function devicePage(userCode: string, cookie: string): Promise<Response> {
   return fetch(
     `${server.apiUrl}/auth/device/check?user_code=${encodeURIComponent(userCode)}`,
@@ -331,7 +324,6 @@ function expectCodeAtOnce(landed: URL | undefined, name: string): string {
   return landed!.searchParams.get("code")!;
 }
 
-/** The tool's refusal of an app whose owner signed in too long ago. */
 function expectRenewalAsked(answer: ToolAnswer): void {
   const refused = toolError(answer);
   expect(refused.code, JSON.stringify(refused)).toBe(
@@ -415,14 +407,12 @@ describe("renewing the sign-in the settings tool asked for", () => {
 
     expectRenewalAsked(await settingsCall(access, { [SWITCH]: true }));
 
-    // At either endpoint, and again, the older browser is asked to sign in.
     expectSignInAsked(
       (await authorizing(app, stale, `${origin}/mcp`)).landed,
       "at /mcp",
     );
     const { landed, verifier } = await authorizing(app, stale);
     const back = expectSignInAsked(landed, "at /mcp/admin");
-    // Only the refused app's own consent asks.
     expectCodeAtOnce((await authorizing(other, stale)).landed, "another app");
 
     const fresh = await signIn();
@@ -441,7 +431,6 @@ describe("renewing the sign-in the settings tool asked for", () => {
     toolResult(await settingsCall(renewed, { [SWITCH]: true }));
     expect((await stored())[SWITCH]).toBe(true);
     toolResult(await settingsCall(renewed, { [SWITCH]: false }));
-    // Nothing needs clearing: the new browser connects at once at either endpoint.
     expectCodeAtOnce(
       (await authorizing(app, fresh, `${origin}/mcp`)).landed,
       "the new browser at /mcp",
@@ -723,7 +712,6 @@ describe("guidance through marfa_save_type", () => {
     expect(
       (await call(server.workingKey, "GET", `/types/${other}`)).status,
     ).toBe(404);
-    // A change that leaves the guidance as stored is not refused.
     toolResult(
       await saveType(access, { action: "change", id, label: "Relabeled" }),
     );

@@ -9,7 +9,6 @@ import { connectorFor } from "../../utils/registered-connector.js";
 import { publishedOperations } from "../../utils/openapi.js";
 
 const HEADER = "X-Marfa-Instance-Id";
-/** Well formed, and the id of no instance: `instance/id-per-instance`. */
 const OTHER = "019537a0-7b80-7000-8000-0000000000ff";
 
 let ctx: TestContext;
@@ -65,7 +64,6 @@ function note(body: string) {
   return { type: "core.note", source: ctx.source, properties: { body } };
 }
 
-/** The notes this file's source holds with `body`, read back by search. */
 async function held(body: string): Promise<number> {
   const listed = await client.listItems({
     type: "core.note",
@@ -137,7 +135,6 @@ describe("a write that names an instance", () => {
       expect(await codeOf(res), value).toBe("unauthorized");
     }
 
-    // A body with no type, and an update of an item that does not exist.
     const shapeless = await send("/items", {
       body: { properties: { body: "no type" } },
       headers: { [HEADER]: OTHER },
@@ -180,7 +177,6 @@ describe("a write that names an instance", () => {
       );
     }
 
-    // The same for a surrogate escape with no partner.
     const lone = { type: "core.note", properties: { body: "lone \ud83d" } };
     const loneElsewhere = await send("/items", {
       body: lone,
@@ -382,7 +378,6 @@ describe("a write that names an instance", () => {
   });
 });
 
-/** A sender's post, which holds no credential and knows no instance. */
 function deliver(path: string, headers: string[]): Promise<number> {
   const url = new URL(path, apiUrl);
   const bytes = Buffer.from(JSON.stringify({ event: "ping" }));

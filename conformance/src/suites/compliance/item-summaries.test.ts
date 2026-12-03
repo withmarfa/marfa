@@ -101,7 +101,6 @@ it("names every built-in and custom type with bounded plain text and fallback fi
     expect(made.status, `${type}: ${await made.text()}`).toBe(201);
     const result = await owner(`/items/summaries?type=${type}`);
     expect(result.status).toBe(200);
-    // A highlight's passage never names it (`types/item-name-fields`).
     expect(((await result.json()) as Page).data[0]?.name, type).toBe(
       type === "core.highlight" ? "Untitled" : "Visible name",
     );
@@ -136,7 +135,6 @@ it("names every built-in and custom type with bounded plain text and fallback fi
   }
 });
 
-/** The names and previews a device is held to, beside the server's names. */
 const SHARED = JSON.parse(
   readFileSync(
     new URL("../../../fixtures/item-display.json", import.meta.url),
@@ -330,10 +328,8 @@ it("names a part with no title after its oldest host out of the bin, at read tim
   await edge(titled.id, host.id, "attached-to");
 
   expect(await nameOf(comment.id)).toBe("Comment On Plan");
-  // A host is named by its own fields, never as a part.
   expect(await nameOf(reply.id)).toBe("Comment On Looks good");
   expect(await nameOf(titled.id)).toBe("Kept");
-  // The name search reads the same names.
   const searched = await owner(
     `/items/summaries?type=core.note&q=${encodeURIComponent("comment on plan")}`,
   );
@@ -341,22 +337,18 @@ it("names a part with no title after its oldest host out of the bin, at read tim
     comment.id,
   ]);
 
-  // Computed at read time, so a rename of the host renames the part.
   await send("PATCH", `/items/${host.id}`, {
     properties: { title: "Plan v2" },
     version: host.version,
   });
   expect(await nameOf(comment.id)).toBe("Comment On Plan v2");
 
-  // A newer host does not take the name while the oldest is out of the bin,
-  // and takes it once the oldest is in the bin.
   const later = await made({ title: "Later" });
   await edge(comment.id, later.id, "attached-to");
   expect(await nameOf(comment.id)).toBe("Comment On Plan v2");
   await send("DELETE", `/items/${host.id}`);
   expect(await nameOf(comment.id)).toBe("Attached To Later");
 
-  // The name is bounded as every name is.
   const long = await made({ title: "😀".repeat(121) });
   const bounded = await made({ body: "bounded" });
   await edge(bounded.id, long.id, "attached-to");
@@ -426,7 +418,6 @@ it("names a highlight after the item it is an excerpt of, and never by its passa
       edge_type: "excerpt-of",
     });
   }
-  // Several highlights share the name of what they come from.
   expect(await nameOf("core.highlight", first.id)).toBe(
     "Excerpt From Thinking, Fast and Slow",
   );
@@ -434,8 +425,6 @@ it("names a highlight after the item it is an excerpt of, and never by its passa
     "Excerpt From Thinking, Fast and Slow",
   );
 
-  // A source in the bin names nothing, and the passage still does not; the
-  // highlight stays out of the bin, since `excerpt-of` is a plain link.
   await send("DELETE", `/items/${book.id}`);
   expect(await nameOf("core.highlight", first.id)).toBe("Untitled");
   await send("POST", `/items/${book.id}/restore`);

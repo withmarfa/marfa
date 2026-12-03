@@ -12,13 +12,6 @@ import {
   unsetSignInOrigin,
 } from "../../utils/item-links.js";
 
-/**
- * A real round trip on throwaway servers: the archive is exported from one
- * instance and restored into a fresh one, and what the second instance holds
- * is compared with what the first held. An item whose type is gone, or whose
- * type has since gained a required field, is the instance's own, and the way
- * to make one is the HTTP API alone: a forced delete, and a replacement.
- */
 let origin: FreshServer;
 let destination: FreshServer;
 let third: FreshServer;
@@ -36,7 +29,6 @@ afterEach(async () => {
 const working = (server: FreshServer) =>
   new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
 
-/** The archived rows, with the addresses the answering instance computes. */
 async function asAnswered<T extends { item: { id: string } }>(
   rows: T[],
   server: FreshServer,
@@ -54,7 +46,6 @@ const owner = (server: FreshServer) =>
     controlSocket: server.controlSocket,
   });
 
-/** Everything a reader of `ids` can learn from an instance, by id. */
 async function held(client: MarfaClient, ids: string[]) {
   const rows = [];
   for (const id of ids) {
@@ -155,8 +146,6 @@ describe("a restore of items whose type no longer shapes them", () => {
       (await source.listItemEdges(id)).data.data,
     );
 
-    // Reads, listing and search serve the orphan as they serve it on the
-    // instance that deleted its type (`types/orphan-read`).
     for (const client of [source, reader]) {
       const read = await client.getItem(id);
       expect(read.status, "item").toBe(200);
@@ -180,8 +169,6 @@ describe("a restore of items whose type no longer shapes them", () => {
       ).toContain(id);
     }
 
-    // The item is the orphan an ordinary forced delete leaves
-    // (`types/orphan-write`, `types/orphan-kept-writable`).
     const patched = await reader.updateItem(id, {
       version: 2,
       properties: { name: "changed" },
@@ -204,7 +191,6 @@ describe("a restore of items whose type no longer shapes them", () => {
     expect(created.status).toBe(400);
     expect(created.error?.error.code).toBe("unknown_type");
 
-    // A second generation: what was restored exports and restores again.
     const second = await archiveOf(reader);
     const restoredAgain = await owner(third).restoreArchive(second);
     expect(restoredAgain.status, JSON.stringify(restoredAgain.error)).toBe(200);
@@ -274,8 +260,6 @@ describe("a restore of items whose type no longer shapes them", () => {
     });
     expect(read[0]!.item.schema_version).toBe(1);
 
-    // The type is the one the archive registered, and it holds ordinary
-    // writes to the field as before.
     expect((await reader.getType(type)).data).toMatchObject({ version: 2 });
     const again = await reader.createItem({
       type,

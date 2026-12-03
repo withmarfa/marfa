@@ -278,7 +278,6 @@ describe("occurrences", () => {
       "2032-04-10T13:00:00.000Z",
     );
 
-    // Only the two events written here, whoever else holds the window.
     const answered = async (type?: string): Promise<string[]> => {
       const r = await client.listOccurrences({
         from: "2032-04-10T00:00:00.000Z",
@@ -335,7 +334,6 @@ describe("occurrences", () => {
       "2031-08-10T10:00:00.000Z",
       "2031-08-10T11:00:00.000Z",
     );
-    // Every pair names the same window, 10:00Z to 12:00Z on 10 August 2031.
     for (const [from, to] of [
       ["2031-08-10T10:00:00Z", "2031-08-10T12:00:00Z"],
       ["2031-08-10T10:00:00.000Z", "2031-08-10T12:00:00.000Z"],
@@ -352,7 +350,6 @@ describe("occurrences", () => {
       expect(r.data.data.map((o) => o.item.id)).toContain(id);
     }
 
-    // A date with no time is its midnight in UTC.
     const dates = await client.listOccurrences({
       from: "2031-08-10",
       to: "2031-08-11",

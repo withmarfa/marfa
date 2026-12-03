@@ -25,18 +25,12 @@ afterAll(async () => {
 
 const asBrowser = { accept: "text/html" };
 
-/** What one answer to the page says, with what differs between any two answers set aside. */
 interface Seen {
   status: number;
   headers: [string, string][];
   page: string;
 }
 
-/**
- * The status, the headers and the page, with the id, the nonce, the request
- * id and the date set aside: each answer names its own, and none says
- * anything about the item.
- */
 async function seen(
   path: string,
   id: string,

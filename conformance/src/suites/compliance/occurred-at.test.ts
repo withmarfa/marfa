@@ -15,7 +15,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Return an ISO 8601 instant N days in the past */
 function daysAgo(n: number): string {
   return new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
 }
@@ -121,7 +120,6 @@ describe("occurred_at compliance", () => {
     expect(a.ok).toBe(true);
     trackItem(ctx, a.data.item.id);
 
-    // B carries no occurred_at, so its effective date is created_at.
     const noteB = createNote({ source: ctx.source });
     const b = await client.createItem(noteB);
     expect(b.ok).toBe(true);
@@ -132,9 +130,7 @@ describe("occurred_at compliance", () => {
     expect(c.ok).toBe(true);
     trackItem(ctx, c.data.item.id);
 
-    // List descending by occurred_at — expected order: B (now), C (1d), A (3d).
-    // Scope to ctx.source so a busy server (lots of core.note items from
-    // sibling suites) doesn't push C and A out of the result page.
+    // Scoped to `ctx.source` so a busy server does not push C and A out of the result page.
     const list = await client.listItems({
       type: "core.note",
       source: ctx.source,
@@ -163,7 +159,6 @@ describe("occurred_at compliance", () => {
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
 
-    // occurred_after=6d ago — item's effective date (5d ago) is after, so included
     const included = await client.listItems({
       type: "core.note",
       occurred_after: daysAgo(6),
@@ -173,7 +168,6 @@ describe("occurred_at compliance", () => {
     const includedIds = included.data.data.map((i) => i.id);
     expect(includedIds).toContain(r.data.item.id);
 
-    // occurred_after=4d ago — item's effective date (5d ago) is before, so excluded
     const excluded = await client.listItems({
       type: "core.note",
       occurred_after: daysAgo(4),
@@ -191,7 +185,6 @@ describe("occurred_at compliance", () => {
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
 
-    // occurred_before=6d ago — item's effective date (5d ago) is after the cutoff, so excluded
     const excluded = await client.listItems({
       type: "core.note",
       occurred_before: daysAgo(6),
@@ -201,7 +194,6 @@ describe("occurred_at compliance", () => {
     const excludedIds = excluded.data.data.map((i) => i.id);
     expect(excludedIds).not.toContain(r.data.item.id);
 
-    // occurred_before=4d ago — item's effective date (5d ago) is before the cutoff, so included
     const included = await client.listItems({
       type: "core.note",
       occurred_before: daysAgo(4),
@@ -213,16 +205,7 @@ describe("occurred_at compliance", () => {
   });
 
   it("both bounds exclude an item sitting exactly on them", async () => {
-    // Three items, because two of them cannot tell the failures apart. The
-    // boundary item proves the comparison is strict rather than inclusive;
-    // the item inside the range proves the predicate reached the query at
-    // all, because a dropped bound and a bound that excluded everything
-    // both leave the boundary item absent; the far item proves the bound is
-    // narrowing in the direction it claims.
-    //
-    // A distinct base instant per run, so a bound set to it can only be
-    // answered by these items and not by a sibling from another run that
-    // happens to share a whole second.
+    // A distinct base instant per run, so a bound set to it is answered only by these items; three items, because two cannot tell a dropped bound from one that excluded everything.
     const base =
       Date.UTC(2001, 0, 1) + Number.parseInt(ctx.runId.slice(1, 7), 16);
     const at = (offsetMs: number) => new Date(base + offsetMs).toISOString();
@@ -281,12 +264,7 @@ describe("occurred_at compliance", () => {
     expect(beforeBound).not.toContain(later);
   });
 
-  /**
-   * The same three items as the listing's case, read through a door that takes
-   * no `source` of its own: the search finds them by a word of their own and
-   * the export by the source. A distinct base instant per run keeps a bound
-   * set to it from being answered by a sibling run's items.
-   */
+  // Read through a door that takes no `source`: the search finds the items by a word and the export by the source, and a distinct base instant per run keeps a sibling run's items out.
   async function seedAroundABound(word: string): Promise<{
     at: (offsetMs: number) => string;
     earlier: string;

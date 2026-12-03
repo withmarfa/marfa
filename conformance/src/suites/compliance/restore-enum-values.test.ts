@@ -7,13 +7,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A restore takes a type that names `enum_values` on a field or a table column
- * that is not an enum as the archive holds it, and an update that leaves such
- * a member as the type holds it takes it too. The only way to hold one is an
- * archive that says so, so the fixture edits the types' lines, and restores
- * once for both tests.
- */
+// The only way to hold such a member is an archive that says so, so the fixture edits the types' lines and restores once for both tests.
 const TYPE = "user.stored-enum-values";
 const UPDATED = "user.stored-enum-values-updated";
 
@@ -115,7 +109,6 @@ describe("a type that names enum_values on a field that is not an enum", () => {
       type: "string",
       enum_values: ["s", "m"],
     });
-    // The whole table comes back, with the column that carries the list.
     expect(restoredType.tables?.lines?.columns.note).toMatchObject({
       type: "string",
       enum_values: ["a"],

@@ -33,14 +33,7 @@ import {
 import { visibleText } from "../../utils/page-html.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * What a browser session that signed in more than fifteen minutes ago may and
- * may not approve on either consent screen. A session's age is the server's clock
- * moved forward, and the clock only goes forward, so each case signs the stale
- * session in first, lets six minutes pass, and signs the fresh one in after.
- * Each sign-in comes from an address of its own, so the per-address sign-in
- * limit never holds this file back.
- */
+// A session's age is the server's clock moved forward, which only goes forward, so each case signs the stale session in first, lets six minutes pass, and signs the fresh one in after; each sign-in comes from an address of its own.
 let server: FreshServer;
 let origin: string;
 
@@ -81,12 +74,7 @@ async function pass(ms: number): Promise<void> {
   await server.advanceClock(ms);
 }
 
-/**
- * A browser session more than fifteen minutes old, and one made just now. The
- * time passed is longer than the fifteen minutes that sign-in stays recent
- * and the device code lookups of one owner are counted over, so a case never
- * spends the lookups of the one before it.
- */
+// Longer than the fifteen minutes sign-in stays recent, which device code lookups are also counted over, so a case never spends the previous one's lookups.
 async function staleAndFresh(): Promise<{ stale: string; fresh: string }> {
   const stale = await signIn();
   await pass(16 * MINUTE);
@@ -126,15 +114,12 @@ async function refused(response: Response): Promise<void> {
   await response.body?.cancel();
 }
 
-/** What a browser sends with a form it submits. */
 const BROWSER = {
   accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 };
 
-/** What the approval page's own script sends. */
 const SCRIPT = { accept: "application/json, text/html" };
 
-/** A refusal whose body is the JSON the dialog reads. */
 async function refusedForScript(response: Response): Promise<void> {
   expect(response.status).toBe(403);
   expect(response.headers.get("content-type")).toContain("application/json");
@@ -145,7 +130,6 @@ async function refusedForScript(response: Response): Promise<void> {
   expect(body.error.details?.needs).toBe("recent_sign_in");
 }
 
-/** The Sign In link of the page a form posted without script is refused with. */
 async function signInLinkOf(response: Response): Promise<string> {
   expect(response.status).toBe(403);
   expect(response.headers.get("x-error-code")).toBe("forbidden");
@@ -158,10 +142,6 @@ async function signInLinkOf(response: Response): Promise<string> {
   return decodeEntities(href!);
 }
 
-/**
- * Follows `link` as the browser holding `cookie`, sends the sign-in form as it
- * is drawn, and answers where the server then sends the new session.
- */
 async function signInThrough(
   link: string,
   cookie: string,
@@ -191,10 +171,6 @@ async function signInThrough(
     location: new URL(signedIn.headers.get("location")!, server.apiUrl),
   };
 }
-
-// ---------------------------------------------------------------------------
-// The device screen
-// ---------------------------------------------------------------------------
 
 interface Device {
   clientId: string;
@@ -240,7 +216,6 @@ async function deviceCode(scope: string, clientId?: string): Promise<Device> {
   };
 }
 
-/** The owner confirms the code on the check page from the browser `cookie`. */
 function checked(device: Device, cookie: string): Promise<void> {
   return checkDeviceCode(server.apiUrl, origin, cookie, device.userCode, {
     [CLIENT_HEADER]: nextAddress(),
@@ -397,7 +372,6 @@ describe("approving a device", () => {
       "core.note:read",
       "keys.manage",
     ]);
-    // The permission it held is not the only one: a second one is refused.
     const widened = await deviceCode(
       "core.note:read keys.manage blobs.manage",
       client,
@@ -439,7 +413,6 @@ describe("approving a device", () => {
     const { stale } = await staleAndFresh();
     const device = await deviceCode("core.note:read core.note:write");
     const query = `user_code=${encodeURIComponent(device.userCode)}`;
-    /** Posts the approval page as `cookie` was shown it. */
     const allow = async (cookie: string): Promise<Response> => {
       const shown = await ownerGet(`/auth/device/consent?${query}`, cookie);
       expect(shown.status).toBe(200);
@@ -490,8 +463,6 @@ describe("the device screen", () => {
       expect(screen.status, scope).toBe(200);
       const text = visibleText(await screen.text());
       expect(text, scope).toContain("Confirm it's you");
-      // The same request is shown to a session that signed in just now, so a
-      // screen left open can ask when its fifteen minutes run out.
       const shown = await deviceScreen(device, fresh);
       expect(shown.status, scope).toBe(200);
       expect(visibleText(await shown.text()), scope).toContain(
@@ -509,11 +480,6 @@ describe("the device screen", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// The authorization screen
-// ---------------------------------------------------------------------------
-
-/** The consent screen's address for a request, reached as `cookie`. */
 async function consentFor(
   app: App,
   scope: string,
@@ -552,7 +518,6 @@ function decision(
   );
 }
 
-/** The `held` value of the consent screen at `consent`. */
 async function heldOnScreen(consent: URL, cookie: string): Promise<string> {
   const screen = await ownerGet(`${consent.pathname}${consent.search}`, cookie);
   return heldOn(await screen.text());
@@ -662,8 +627,6 @@ describe("approving an app", () => {
     const link = await signInLinkOf(
       await decision(url, stale, scope.split(" "), BROWSER),
     );
-    // A `return_to` added to the posted request is not signed, and the link
-    // the page offers still returns to the consent screen, never to it.
     const added = new URL(url);
     added.searchParams.append("return_to", "https://elsewhere.example/");
     const pointed = await signInThrough(
@@ -693,8 +656,6 @@ describe("the authorization screen", () => {
       expect(screen.status, scope).toBe(200);
       const text = visibleText(await screen.text());
       expect(text, scope).toContain("Confirm it's you");
-      // The same request is shown to a session that signed in just now, so a
-      // screen left open can ask when its fifteen minutes run out.
       const shown = await ownerGet(`${url.pathname}${url.search}`, fresh);
       expect(shown.status, scope).toBe(200);
       expect(visibleText(await shown.text()), scope).toContain(

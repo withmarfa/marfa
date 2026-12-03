@@ -20,16 +20,7 @@ import { expectMatchesSchema } from "../../utils/openapi.js";
 import { jobs, quiet } from "../../utils/moved-clock.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-/**
- * The owner's sign-ins: every browser session, app and key, listed, renamed
- * and ended at `/owner/sign-ins`, and a browser session ended by a week
- * unused. A session's age is the server's clock moved forward, which the
- * sign-in library follows, and then asked about over HTTP. The clock only
- * goes forward, so a case that needs sessions of different ages signs the
- * oldest in first. Each sign-in
- * comes from an address of its own, so the per-address sign-in limit never
- * holds this file back, and the address is what the listing shows.
- */
+// A session's age is the server's clock moved forward, which only goes forward, so a case needing sessions of different ages signs the oldest in first; each sign-in comes from an address of its own.
 let server: FreshServer;
 let origin: string;
 
@@ -66,7 +57,6 @@ interface Browser {
   cookie: string;
   address: string;
   userAgent: string;
-  /** The `Max-Age` the sign-in gave the cookie. */
   maxAge: number;
 }
 
@@ -109,7 +99,6 @@ async function signIn(
   };
 }
 
-/** The `Max-Age` of the session cookie `response` sets, if it sets it. */
 function cookieMaxAge(response: Response, cookie: string): number | undefined {
   const line = response.headers
     .getSetCookie()
@@ -121,7 +110,6 @@ function cookieMaxAge(response: Response, cookie: string): number | undefined {
 
 const COOKIE_SECONDS = 400 * 24 * 3600;
 
-/** A request on the session, at a door it counts on: the passkey page's list. */
 function use(browser: Browser): Promise<Response> {
   return fetch(`${server.apiUrl}/owner/passkeys`, {
     headers: { cookie: browser.cookie },
@@ -175,7 +163,6 @@ function rename(id: string, body: unknown): Promise<Response> {
   return answered("PATCH", `/owner/sign-ins/${encodeURIComponent(id)}`, body);
 }
 
-/** The private local command's request, which carries no credential. */
 function local(
   method: string,
   path: string,
@@ -193,7 +180,6 @@ interface SignedInApp {
   app: App;
 }
 
-/** An app registered under `name` and approved by `browser`. */
 async function approveApp(
   browser: Browser,
   name: string,
@@ -210,7 +196,6 @@ async function approveApp(
   };
 }
 
-/** A key the local command mints, which can read and write notes. */
 async function mintKey(label: string): Promise<{ id: string; key: string }> {
   const minted = await local("POST", "/keys", {
     label,
@@ -221,7 +206,6 @@ async function mintKey(label: string): Promise<{ id: string; key: string }> {
   return minted.body as { id: string; key: string };
 }
 
-/** A key the app mints with its own token, which records the app. */
 function mintAsApp(
   signedIn: SignedInApp,
   label: string,
@@ -230,7 +214,6 @@ function mintAsApp(
   return mintFrom(signedIn.accessToken, label, permissions);
 }
 
-/** A key that `bearer`, an app's token or a key, mints. */
 async function mintFrom(
   bearer: string,
   label: string,
@@ -253,7 +236,6 @@ async function mintFrom(
   return (await response.json()) as { id: string; key: string };
 }
 
-/** The id of the app `name` names in the listing. */
 async function appId(name: string): Promise<string> {
   const row = (await signIns()).find(
     (r) => r.kind === "app" && r.name === name,
@@ -262,8 +244,6 @@ async function appId(name: string): Promise<string> {
   return row!.id;
 }
 
-/** Writes a note with `bearer`, and changes it so it has a version, and
- *  answers its id. */
 async function writeNote(bearer: string): Promise<string> {
   const headers = {
     authorization: `Bearer ${bearer}`,
@@ -285,7 +265,6 @@ async function writeNote(bearer: string): Promise<string> {
   return id;
 }
 
-/** An item's versions, as the working key reads them. */
 async function versionsOf(id: string): Promise<unknown> {
   const response = await fetch(`${server.apiUrl}/items/${id}/versions`, {
     headers: { authorization: `Bearer ${server.workingKey}` },
@@ -294,7 +273,6 @@ async function versionsOf(id: string): Promise<unknown> {
   return response.json();
 }
 
-/** The app's refresh, answered status and error. */
 async function refresh(
   signedIn: SignedInApp,
 ): Promise<{ status: number; error?: string; access?: string }> {
@@ -324,7 +302,6 @@ async function listedWithUse(id: string): Promise<SignIn> {
   }
 }
 
-/** Whether the browser's session lives, which uses it. */
 async function session(browser: Browser): Promise<object | null> {
   const response = await use(browser);
   await response.body?.cancel();
@@ -332,12 +309,10 @@ async function session(browser: Browser): Promise<object | null> {
   return response.status === 200 ? {} : null;
 }
 
-/** The time the server reads. */
 function serverNow(): number {
   return Date.now() + server.clockOffsetMs;
 }
 
-/** Lets `ms` pass on the server's clock. */
 async function pass(ms: number): Promise<void> {
   await server.advanceClock(ms);
 }
@@ -422,7 +397,6 @@ describe("the owner's sign-ins", () => {
       ] as const) {
         const response = await fetch(`${server.apiUrl}${path}`, {
           method,
-          // The owner's cookie beside a bearer adds nothing to it.
           headers: {
             authorization: `Bearer ${bearer}`,
             cookie: browser.cookie,
@@ -449,7 +423,6 @@ describe("the owner's sign-ins", () => {
       });
       expect(none.status, `no credential ${method} ${path}`).toBe(401);
     }
-    // Nothing above ended the session.
     expect(await session(browser)).not.toBeNull();
   });
 
@@ -545,7 +518,6 @@ describe("every sign-in", () => {
       const used = await listedWithUse(id);
       expect(Number.isNaN(Date.parse(used.last_used_at))).toBe(false);
     }
-    // Oldest first, across every kind.
     const made = rows.map((row) => Date.parse(row.created_at));
     expect(made).toEqual([...made].sort((a, b) => a - b));
   });
@@ -643,7 +615,6 @@ describe("renaming a sign-in", () => {
     expect((await signIns()).find((row) => row.id === id)?.name).toBe(
       "Marfa app on the studio laptop",
     );
-    // A name is not access: the app is still signed in.
     expect(await itemsStatus(server, signedIn.accessToken)).toBe(200);
   });
 
@@ -886,7 +857,6 @@ describe("the keys an app minted", () => {
     }
     expect(await session(other)).not.toBeNull();
     expect(await itemsStatus(server, minted.key)).toBe(200);
-    // An id no sign-in has is still unknown.
     const unknown = await end("no-such-sign-in", "?revoke_keys=true");
     expect(unknown.status).toBe(404);
   });
@@ -1186,7 +1156,6 @@ describe("a restart", () => {
     expect(await stored(liveId)).toEqual(before);
     expect((await use(live)).status).toBe(200);
     const listed = (await signIns()).find((row) => row.id === liveId)!;
-    // The session's use after the restart is recorded.
     expect(Date.parse(listed.last_used_at)).toBeGreaterThan(before.updated_at);
     expect(
       (Date.parse(listed.expires_at) - Date.parse(listed.last_used_at)) / 1000,

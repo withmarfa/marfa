@@ -7,8 +7,6 @@ import {
 } from "../../utils/setup.js";
 import type { TestContext } from "../../client/types.js";
 
-/** A boolean in the query is `true` or `false`: `errors.md`. */
-
 let owner: MarfaClient;
 let client: MarfaClient;
 let ctx: TestContext;

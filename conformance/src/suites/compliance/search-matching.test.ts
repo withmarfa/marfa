@@ -11,12 +11,6 @@ import {
   SNIPPET_QUERY,
 } from "../../utils/search-matching.js";
 
-/**
- * How a query is read, which words and fields it matches, and how the hits
- * are ordered and excerpted: `search-and-filters/search-stem` to `search-and-filters/excerpt-markup`. The device
- * holds itself to the same cases in `device/search-live.test.ts`.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let typeId: string;
@@ -54,7 +48,6 @@ function id(key: string): string {
   return found;
 }
 
-/** The answer a case expects, in its order: a group's items by identifier. */
 function expected(groups: string[][]): string[] {
   return groups.flatMap((group) => group.map(id).sort());
 }
@@ -181,12 +174,9 @@ describe("how a query is folded and split", () => {
   });
 
   it("splits words at anything that is not a letter or a digit, and keeps a digit inside its word", async () => {
-    // A run of letters and digits is one word, so `abc123` is not `abc`
-    // followed by `123`.
     expect(await found("abc123")).toEqual(["joined"]);
     expect(await found("abc 123")).toEqual(["split"]);
     expect(await found("123")).toEqual(["split"]);
-    // A hyphen and an underscore end a word.
     expect(await found("ray")).toEqual(["hyphen"]);
     expect(await found("x ray")).toEqual(["hyphen"]);
     expect(await found("case")).toEqual(["underscore"]);

@@ -11,14 +11,7 @@ import {
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 import { heldWhenHealthAnswered } from "../../utils/held-when-answered.js";
 
-/**
- * `GET /health` answered while an archive restore runs, between its first
- * and its last item (`instance/long-job-health`); `heldWhenHealthAnswered`
- * says how the order is witnessed.
- *
- * During the restore's write hold, health reports the restore directly
- * without queuing a write probe.
- */
+// `heldWhenHealthAnswered` witnesses that health answers between the restore's first and last item.
 let server: FreshServer;
 
 /** Notes enough that the restore has dozens of steps between its two holds. */

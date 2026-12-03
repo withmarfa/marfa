@@ -26,11 +26,6 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
-/**
- * `marfa_overview` with `type`, and `marfa_save_type` taking guidance
- * (`mcp/overview-one-type`, `mcp/save-type-guidance`).
- */
-
 let ctx: TestContext;
 let client: MarfaClient;
 let apiUrl: string;
@@ -380,10 +375,7 @@ describe("marfa_save_type guidance", () => {
   });
 });
 
-/**
- * A server of its own: the damaged definition is arranged with the
- * `unreadable:type-definition` fault, and an app is signed in.
- */
+// A server of its own: the damaged definition is set by the `unreadable:type-definition` fault, and an app is signed in.
 describe("marfa_overview and marfa_save_type on a server of their own", () => {
   let server: FreshServer | undefined;
   let owner: McpConnection | undefined;

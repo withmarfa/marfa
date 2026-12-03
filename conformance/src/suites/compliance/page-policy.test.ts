@@ -13,7 +13,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** The run owner's browser session, which `pnpm marfa:up` writes. */
 function ownerCookie(): string {
   const cookie = process.env.MARFA_OWNER_COOKIE;
   expect(cookie, "MARFA_OWNER_COOKIE is required").toBeTruthy();

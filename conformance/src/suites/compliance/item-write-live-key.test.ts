@@ -9,18 +9,7 @@ import {
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 import { generateId } from "../../generators/items.js";
 
-/**
- * An item write is judged by the key as it stands when it commits
- * (`items/write-race-key-narrowed`, `items/write-race-key-narrowed-atomic`,
- * `items/write-race-key-narrowed-entry`, `items/write-race-key-revoked`).
- *
- * Each case holds the key's write after the server has admitted it and before
- * it opens its transaction (`hold:write`), changes the key through the API,
- * and releases the write. A server that judged the write by the key it read
- * on admission would write with a grant already taken back. Each case first
- * sends the same write with no change to the key, which is written, so the
- * refusal is the change's and not the request's.
- */
+// A server of its own: `hold:write` holds a write after admission and before its transaction, so each case changes the key meanwhile.
 let server: FreshServer;
 let admin: MarfaClient;
 let serial = 0;
@@ -44,7 +33,6 @@ interface Writer {
   client: MarfaClient;
 }
 
-/** A key that writes notes and purges them, and does nothing else. */
 async function writer(): Promise<Writer> {
   serial += 1;
   const source = `live-key-${String(serial)}`;
@@ -73,14 +61,10 @@ async function note(body: string) {
   return made.data.item;
 }
 
-/** What a door sends, and how to tell that it wrote. */
 interface Door {
-  /** The audit action the write is held under, so no other write is held. */
   action: string;
-  /** Set the items up as the working key, and answer the write. */
   prepare: (key: MarfaClient) => Promise<{
     send: () => Promise<ApiResponse<unknown>>;
-    /** Whether the write is on the server now. */
     written: () => Promise<boolean>;
   }>;
 }
@@ -89,7 +73,6 @@ const bodyOf = async (id: string): Promise<unknown> => {
   const read = await admin.getItem(id);
   return read.status === 200 ? read.data.item.properties.body : undefined;
 };
-/** Whether the bin holds the item, which is not readable by id. */
 const binned = async (id: string): Promise<boolean> => {
   const listed = await admin.listItems({ state: "trashed", limit: 100 });
   return listed.data.data.some((item) => item.id === id);
@@ -191,7 +174,6 @@ const narrow: Change = async (key) => {
   });
   expect(changed.status, JSON.stringify(changed.error)).toBe(200);
 };
-/** The key keeps read on tasks and loses every grant on notes. */
 const hide: Change = async (key) => {
   const changed = await admin.updateKey(key.id, {
     type_permissions: { "core.task": "read" },
@@ -203,7 +185,6 @@ const revoke: Change = async (key) => {
   expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
 };
 
-/** The write, held after admission while `change` is made to its key. */
 async function held(door: Door, change: Change | null) {
   const key = await writer();
   const { send, written } = await door.prepare(key.client);
@@ -215,7 +196,6 @@ async function held(door: Door, change: Change | null) {
   return { answer: await pending, written };
 }
 
-/** The write with no change is written; the same with `change` is not. */
 async function refusedAfter(
   door: Door,
   change: Change,

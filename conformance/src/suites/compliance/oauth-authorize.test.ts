@@ -19,12 +19,7 @@ import {
   token,
 } from "../../utils/signed-in.js";
 
-/**
- * An app asking a person for access in a browser: the consent screen, the
- * person's decision, the code it sends back, and the requests a standing
- * consent answers without asking again. A person has to be signed in, and an
- * instance has one owner, so this file boots a server of its own.
- */
+// A server of its own: an instance has one owner, and the person must be signed in.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
@@ -42,7 +37,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Where an authorization request from the signed-in person lands. */
 async function landing(
   query: URLSearchParams,
   as: string | null = cookie,
@@ -50,7 +44,6 @@ async function landing(
   return sentTo(server, await authorize(server, query, as ?? undefined));
 }
 
-/** The consent screen a request lands on, which a person can read. */
 async function consentScreen(query: URLSearchParams): Promise<URL> {
   const consent = await landing(query);
   expect(consent?.pathname, `landed on ${String(consent)}`).toBe(
@@ -213,7 +206,6 @@ describe("authorization with consent", () => {
     expect(exchanged.body.scope).toBe(NOTES);
   });
 
-  /** Each response the server sends to a redirect URI: the code, then each error. */
   async function responses(): Promise<
     { name: string; sent: URL | undefined }[]
   > {
@@ -562,8 +554,6 @@ describe("the request an app sends", () => {
     expect(registered.status).toBe(400);
     expect(registered.body.error).toBe("invalid_grant");
 
-    // A refresh token needs the refresh grant or the authorization code grant,
-    // which allows it.
     const device = await registerApp(server, NOTES, {
       grant_types: ["urn:ietf:params:oauth:grant-type:device_code"],
     });
@@ -722,7 +712,6 @@ describe("a type registered while the server runs", () => {
   it("is offered and granted at once, to an app registered before it", async () => {
     const type = "user.recipe_while_running";
     const scope = `${type}:read`;
-    // Registered with no scope, so for the owner's content, which covers it.
     const app = await registerApp(server, NOTES, { scope: undefined });
 
     // The witness: before the type exists, its scope is dropped.
@@ -887,7 +876,6 @@ describe("an app's own type namespace", () => {
     });
     expect(exchanged.body.scope, JSON.stringify(exchanged.body)).toBe(scope);
 
-    // A type registered there afterwards is within the grant.
     await registerType("app.nsempty.widget");
     expect(
       await createItem(exchanged.body.access_token!, "app.nsempty.widget"),
@@ -986,7 +974,6 @@ describe("an app's own type namespace", () => {
     };
     const nothing = "Nothing is kept there yet";
 
-    // Items are kept under the vendor after its only type is force-deleted.
     await registerType("app.nskeptitems.widget");
     const item = await post("/items", {
       type: "app.nskeptitems.widget",
@@ -1006,7 +993,6 @@ describe("an app's own type namespace", () => {
     expect(items.page.split(nothing).length - 1).toBe(1);
     expect(await readWith(items.access, `/items/${item.id}`)).toBe(200);
 
-    // Links are kept under the vendor after its only edge type is force-deleted.
     const ends: string[] = [];
     for (const title of ["from", "to"]) {
       const note = await post("/items", {
@@ -1088,8 +1074,6 @@ describe("an app's own type namespace", () => {
     expect(exchanged.status, JSON.stringify(exchanged.body)).toBe(200);
     expect(exchanged.body.scope).toBe(scope);
 
-    // Shared types are item types: no edge scope under `common` is offered,
-    // while the same request names `edge.user.*`, which is.
     const edgeScope = "common.*:read edge.common.*:read edge.user.*:read";
     const both = await registerApp(server, edgeScope);
     const narrowed = await consentScreen(

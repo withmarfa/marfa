@@ -15,12 +15,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
-/**
- * A retention sweep purges items without a request, so no write answers the
- * change it makes to the reach. The age that makes a binned item due is a
- * clock the fixture moves through the target interface, and the sweep is run
- * with the operator's key.
- */
+// A retention sweep purges without a request, so no write answers the change; the fixture moves the clock through the target interface and runs the sweep with the operator's key.
 
 let server: FreshServer;
 let writer: MarfaClient;
@@ -35,7 +30,6 @@ afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** The reach the working key holds now, from the copy stream's opening. */
 async function reach(): Promise<string> {
   return withStream(
     server.apiUrl,
@@ -59,7 +53,6 @@ async function reach(): Promise<string> {
   );
 }
 
-/** What a read that names `proof` answers: the reach it holds, or the change. */
 async function answer(
   proof: string,
 ): Promise<{ status: number; code?: string }> {

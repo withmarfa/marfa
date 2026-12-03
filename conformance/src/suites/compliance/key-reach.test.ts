@@ -32,7 +32,6 @@ afterAll(async () => {
 /** Well-formed, so the door reaches its item lookup rather than refusing the id. */
 const UNKNOWN_ID = "019537a0-7b80-7000-8000-000000000000";
 
-/** Mint with the file's own key, which holds everything a working key can. */
 async function mint(
   label: string,
   body: Partial<ApiKeyRequest> = {},
@@ -52,7 +51,6 @@ async function mint(
   };
 }
 
-/** A key that may mint and reads notes, and nothing else. */
 function narrowMinter(label: string) {
   return mint(label, {
     permissions: ["keys.mint"],
@@ -60,7 +58,6 @@ function narrowMinter(label: string) {
   });
 }
 
-/** What an id no item holds answers, with the id spelled out of the message. */
 async function unknownAnswer(by: MarfaClient, method: "revoke" | "update") {
   const r =
     method === "revoke"
@@ -124,7 +121,6 @@ describe("a key reaches only the keys it could have minted", () => {
       minter.client,
     );
 
-    // The owner can see the full key that the narrower minter cannot.
     const everything = await getOwnerClient().listKeys();
     expect(everything.ok).toBe(true);
     const all = everything.data.data.map((k) => k.id);
@@ -145,8 +141,6 @@ describe("a key reaches only the keys it could have minted", () => {
       { type_permissions: { "core.note": "read" }, permissions: [] },
       minter.client,
     );
-    // A peer holding exactly what the minter holds, minted by someone else:
-    // the minter could have minted it, so it reaches it.
     const peer = await narrowMinter("kr-within-peer");
 
     const renamed = await minter.client.updateKey(narrower.id, {
@@ -226,8 +220,6 @@ describe("a key reaches only the keys it could have minted", () => {
     });
     expect(spare.ok, JSON.stringify(spare.error)).toBe(true);
     try {
-      // The file's key holds every permission and every family at `*: write`,
-      // and still does not reach a key that holds nothing at all.
       const revoke = await client.revokeKey(spare.data.id);
       expect(revoke.status).toBe(404);
       expect(revoke.error?.error.code).toBe("key_not_found");
@@ -267,8 +259,6 @@ describe("a key reaches only the keys it could have minted", () => {
           apiKey: server.workingKey,
         });
 
-        // A key like the app: it copies the maps the grant projects, denials
-        // included.
         const own = await app.createKey({
           label: "app-own",
           source: "app-own",
@@ -328,8 +318,6 @@ describe("a key reaches only the keys it could have minted", () => {
           baseUrl: server.apiUrl,
           apiKey: server.workingKey,
         });
-        // A key no app made, holding nothing the app does not, so the app
-        // reaches it and may give it what the app holds.
         const target = await working.createKey({
           label: "app-update-target",
           source: "app-update-target",
@@ -359,8 +347,6 @@ describe("a key reaches only the keys it could have minted", () => {
           "a refused update changed the key",
         ).toEqual(["audit.read"]);
 
-        // The mint is held to the grant as the update is, and no scope
-        // names an extension namespace.
         const mintedBeyond = await app.createKey({
           label: "app-mint-beyond",
           source: "app-mint-beyond",
@@ -380,7 +366,6 @@ describe("a key reaches only the keys it could have minted", () => {
         expect(mintedNamespace.status).toBe(403);
         expect(mintedNamespace.error?.error.code).toBe("forbidden");
 
-        // A key the app made is only ever narrowed, by the owner too.
         const made = await app.createKey({
           label: "app-made",
           source: "app-made",

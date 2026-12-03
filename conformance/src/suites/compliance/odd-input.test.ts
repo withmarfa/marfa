@@ -28,7 +28,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** `levels` objects nested in one another, as JSON text. */
 function nested(levels: number): string {
   return '{"a":'.repeat(levels - 1) + "{}" + "}".repeat(levels - 1);
 }

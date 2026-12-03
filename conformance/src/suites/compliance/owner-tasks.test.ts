@@ -29,13 +29,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * The owner's tasks, open to any credential that holds the permission each
- * names: the bin, the item and folder listings, an app's grant, the sign-ins
- * and passkeys, what needs attention, the clock and the backups. The owner's
- * whole state is the subject, so the file boots a server of its own, with a
- * backup folder so the backup doors answer past their access check.
- */
+// A server of its own, with a backup folder so the backup doors answer past their access check.
 let server: FreshServer;
 const backups = tempFolder("marfa-owner-tasks-");
 const SOURCE = "owner-tasks";
@@ -103,7 +97,6 @@ function local(method: string, path: string, body?: unknown) {
   return controlRequest(server.controlSocket, path, { method, body });
 }
 
-/** Each owner task, a request that reaches it, and the permission it takes. */
 const TASKS: readonly {
   method: string;
   path: string;
@@ -644,7 +637,6 @@ async function admin(credential: string): Promise<McpConnection> {
   return connection;
 }
 
-/** The tool refused with the code the API refused the same request with. */
 function expectSameRefusal(
   api: { status: number; body: Record<string, unknown> },
   answer: ToolAnswer,
@@ -669,7 +661,6 @@ const STEP_UP_SETTINGS: Record<string, unknown> = {
   backup_path: "/tmp/elsewhere",
 };
 
-/** An item the key writes, by its title. */
 async function made(key: string, title: string, type = "core.note") {
   const answer = await call(key, "POST", "/items", {
     type,
@@ -679,10 +670,6 @@ async function made(key: string, title: string, type = "core.note") {
   return (answer.body.item as { id: string }).id;
 }
 
-/**
- * A connector whose key also holds `connectors.manage`, which registers under
- * the label or, with `register` false, not yet.
- */
 async function connectorKey(
   label: string,
   register: false | undefined = undefined,
@@ -832,7 +819,6 @@ describe("the owner tasks at /mcp/admin", () => {
       cursor = page.next_cursor;
       pages += 1;
     } while (cursor !== null && pages < count);
-    // More than one page, so a page was cut short and its cursor followed it.
     expect(pages).toBeGreaterThan(1);
     expect(seen).toEqual(expected);
   });
@@ -1216,7 +1202,6 @@ describe("the owner tasks at /mcp/admin", () => {
       cursor = page.runs_next_cursor;
       pages += 1;
     } while (cursor !== null && pages < count);
-    // More than one page, so a page was cut short and its cursor followed it.
     expect(pages).toBeGreaterThan(1);
     expect(seen).toEqual(expected);
   });
@@ -1401,7 +1386,6 @@ describe("the owner tasks at /mcp/admin", () => {
         }),
       ) as { ended: { outcome: string } };
       expect(run.ended.outcome).toBe("succeeded");
-      // Eligible by the policy: gone for good. Inside the retention: still there.
       expect((await writer.getItem(old, "any")).status).toBe(404);
       expect(await inBin(recent)).toBe(true);
     },

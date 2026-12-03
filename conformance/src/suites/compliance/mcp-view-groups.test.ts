@@ -1,8 +1,3 @@
-/**
- * `marfa_get` with `groups`: a saved view's groups, as `GET /views/{id}/groups`
- * answers them, within the tool's answer budget.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { v7 as uuidv7 } from "uuid";
 import { MarfaClient } from "../../client/api.js";
@@ -47,7 +42,6 @@ afterAll(async () => {
 
 let marks = 0;
 
-/** A tag of this test's own, so a view lists only what the test wrote. */
 function freshMark(): string {
   marks += 1;
   return `${ctx.source}-m${String(marks)}`;
@@ -149,11 +143,9 @@ describe("marfa_get with groups", () => {
       );
       expect(answer).toEqual({ id, groups: expected });
     }
-    // The zone moves the item written late on 31 March into April.
     expect(await served(byMonth, client, "Europe/Paris")).not.toEqual(
       await served(byMonth),
     );
-    // The key that reads less is not told of the entity's group.
     expect(await served(byTag, api)).not.toEqual(await served(byTag));
   });
 
@@ -189,14 +181,12 @@ describe("marfa_get with groups", () => {
     expect(body.left_out).toBe(count - kept.length);
     expect(body.hint).toEqual(expect.any(String));
 
-    // A view whose groups fit has nothing left out.
     const small = await viewOf(mark, { by: "tags" });
     const fits = toolResult(
       await callTool(mcp, "marfa_get", { ids: [small], groups: true }),
     );
     expect(fits).toEqual({ id: small, groups: [{ key: mark, count }] });
 
-    // One group whose whole answer is just within the budget is kept whole.
     const alone = freshMark();
     const frame = JSON.stringify({
       id: small,

@@ -74,7 +74,6 @@ function fields(details: Record<string, unknown> | undefined): string[] {
 
 describe("a recurring series", () => {
   it("counts its own start as the first occurrence and carries its length to each", async () => {
-    // A Thursday start under a Tuesday rule: the start, then the rule's days.
     const id = await event({
       starts_at: "2041-03-28T09:00:00.000Z",
       ends_at: "2041-03-28T09:45:00.000Z",
@@ -135,7 +134,6 @@ describe("a recurring series", () => {
   });
 
   it("keeps its local hour across a clock change in its zone", async () => {
-    // 09:00 in Berlin on both sides of 31 March 2041.
     const id = await event({
       starts_at: "2041-03-26T09:00:00+01:00",
       timezone: "Europe/Berlin",
@@ -506,7 +504,6 @@ describe("a whole-day event, single or repeating", () => {
   });
 
   it("ends a whole-day event at midnight of the day its end names", async () => {
-    // The end is a bare date or an instant that falls on that day in Berlin.
     const midnights = [
       ["2046-03-09T23:00:00.000Z", "2046-03-11T23:00:00.000Z"],
     ];
@@ -585,7 +582,6 @@ describe("a whole-day event, single or repeating", () => {
   });
 
   it("places a moved whole-day occurrence by its own days, in a window holding its slot and in one that does not", async () => {
-    // Mondays in Berlin; the second is moved to the Sunday week after.
     const series = await event({
       all_day: true,
       starts_at: "2046-05-07",
@@ -612,7 +608,6 @@ describe("a whole-day event, single or repeating", () => {
         .filter((o) => o.item.id === moved)
         .map((o) => [o.starts_at, o.ends_at]),
     ).toEqual(ownDays);
-    // The slot it left is not shown beside it.
     expect(
       both.filter((o) => o.item.id === series).map((o) => o.starts_at),
     ).toEqual(["2046-05-06T22:00:00.000Z", "2046-05-20T22:00:00.000Z"]);
@@ -854,7 +849,6 @@ describe("the window", () => {
       return r.data.data as Row[];
     };
 
-    // A core.event series whose moved occurrence is of the declared type.
     const plainSeries = await typed("core.event", {
       starts_at: "2053-03-04T10:00:00.000Z",
       ends_at: "2053-03-04T11:00:00.000Z",
@@ -866,7 +860,6 @@ describe("the window", () => {
       original_starts_at: "2053-03-11T10:00:00.000Z",
     });
     await link(plainSeries, typedMove);
-    // A series of the declared type whose moved occurrence is a core.event.
     const typedSeries = await typed(declared, {
       starts_at: "2054-03-04T10:00:00.000Z",
       ends_at: "2054-03-04T11:00:00.000Z",
@@ -889,7 +882,6 @@ describe("the window", () => {
       expect(rows.filter((o) => o.item.id === moved)).toHaveLength(1);
     }
 
-    // Filtered to the declared type, the move keeps its series and slot.
     const first = await filtered(
       "2053-03-01T00:00:00Z",
       "2053-03-20T00:00:00Z",
@@ -901,7 +893,6 @@ describe("the window", () => {
     expect(move[0]?.series_id).toBe(plainSeries);
     expect(move[0]?.replaces).toBe("2053-03-11T10:00:00.000Z");
 
-    // And the series it answers still leaves the slot its move took.
     const second = await filtered(
       "2054-03-01T00:00:00Z",
       "2054-03-20T00:00:00Z",
@@ -941,7 +932,6 @@ describe("the window", () => {
     const slot = await window("2047-03-11T00:00:00Z", "2047-03-12T00:00:00Z");
     expect(slot.filter((o) => o.series_id === series)).toEqual([]);
 
-    // The window holds the new time and no slot of the series.
     const rows = await window("2047-05-13T00:00:00Z", "2047-05-15T00:00:00Z");
     expect(rows.filter((o) => o.series_id === series)).toHaveLength(1);
     const shown = rows.filter((o) => o.item.id === moved);
@@ -975,7 +965,6 @@ describe("the window", () => {
     expect(shown[0]?.starts_at).toBe("2048-08-12T10:00:00.000Z");
     expect(shown[0]?.series_id).toBe(series);
     expect(shown[0]?.replaces).toBe("2048-08-10T10:00:00.000Z");
-    // The slot it left shows nothing, and the series still shows its others.
     expect(
       rows
         .filter((o) => o.series_id === series && o.item.id === series)
@@ -1021,7 +1010,6 @@ describe("the window", () => {
         (o) => o.item.id,
       ),
     ).toEqual([moved]);
-    // The window holds the slot the occurrence left, so shows nothing of it.
     expect(
       own(await window("2055-05-15T00:00:00Z", "2055-05-16T00:00:00Z")),
     ).toEqual([]);
@@ -1101,7 +1089,6 @@ describe("the window", () => {
   });
 });
 
-/** One more added date than a series may carry. */
 const TOO_MANY_DATES =
   "RDATE:" + Array.from({ length: 1_001 }, () => "20410201T090000Z").join(",");
 
@@ -1326,8 +1313,6 @@ describe("what a write may store", () => {
   });
 
   it("takes the nearest rule each of those refusals turns away", async () => {
-    // One step inside each refusal above: the same rule with the one part
-    // that was refused changed or removed.
     for (const recurrence of [
       ["RRULE:FREQ=DAILY;COUNT=3"],
       ["RRULE:FREQ=DAILY;UNTIL=20410301T000000Z"],
@@ -1703,8 +1688,6 @@ describe("a series with more occurrences in the window than it may unfold", () =
       (whole.series_errors ?? []).filter((e) => e.item_id === atLimit),
     ).toEqual([]);
 
-    // One more is left out whole, named, counted, and the answer says it
-    // is short of it.
     const pastLimit = await event({
       starts_at: "2049-01-01T00:00:00.000Z",
       recurrence: [`RRULE:FREQ=MINUTELY;COUNT=${String(MAY_UNFOLD + 1)}`],
@@ -1796,7 +1779,6 @@ describe("a series that takes too long to unfold", () => {
           };
         };
 
-        // The same rule and window must answer before and after forced expiry.
         const whole = await read();
         expect(whole.data.filter((o) => o.series_id === id)).toHaveLength(1);
         expect(whole.series_errors ?? []).toEqual([]);
@@ -1949,7 +1931,6 @@ describe("a moved occurrence whose series the credential may not read", () => {
       });
       expect(set.status, JSON.stringify(set.error)).toBe(200);
 
-      // The exception is out of reach, so the series keeps the slot it moved.
       const after = own(await read());
       expect(after.map((o) => o.item.id)).toEqual([
         series,

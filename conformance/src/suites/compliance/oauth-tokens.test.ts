@@ -34,11 +34,7 @@ import {
   toolNames,
 } from "../../utils/mcp.js";
 
-/**
- * What an app does with the tokens a person's approval gave it: refresh and
- * revoke. A token needs a person's approval, and an instance has one owner, so
- * this file boots a server of its own.
- */
+// A server of its own: a token needs a person's approval, and an instance has one owner.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
@@ -87,7 +83,6 @@ async function post(
   };
 }
 
-/** The grants `GET /grants` lists, by client. */
 async function grantedClients(): Promise<string[]> {
   const response = await fetch(`${server.apiUrl}/grants`, {
     headers: { authorization: `Bearer ${server.workingKey}` },
@@ -105,7 +100,6 @@ function revokeRefresh(app: App, refreshToken: string) {
   });
 }
 
-/** The id `GET /grants` lists for the app's grant. */
 async function grantIdOf(app: App): Promise<string> {
   const response = await fetch(`${server.apiUrl}/grants`, {
     headers: { authorization: `Bearer ${server.workingKey}` },
@@ -424,10 +418,6 @@ describe("the resource parameter", () => {
 });
 
 describe("the MCP endpoint", () => {
-  /**
-   * A token for `scope`, with `resource` named at authorization and at the
-   * token request, approved as the page is drawn.
-   */
   async function tokenNaming(
     app: App,
     scope: string,
@@ -544,7 +534,6 @@ describe("the MCP endpoint", () => {
       await connection.close();
     }
 
-    // A client naming no scope is still registered for what /mcp names alone.
     const items = (
       (await (
         await fetch(`${server.apiUrl}/.well-known/oauth-protected-resource/mcp`)
@@ -598,7 +587,6 @@ function letters(): string {
 describe("registering a type from /mcp/schema", () => {
   const SCHEMA_APP = "metadata.types:write core.note:read";
 
-  /** A token for `scope` issued for the schema endpoint, to `app` or to a new app. */
   async function schemaToken(scope: string, given?: App): Promise<string> {
     const app = given ?? (await registerApp(server, scope));
     const proof = pkce();

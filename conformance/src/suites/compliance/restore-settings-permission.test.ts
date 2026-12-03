@@ -74,7 +74,6 @@ async function setConfig(body: Record<string, unknown>): Promise<void> {
   expect(set.status, JSON.stringify(set.error)).toBe(200);
 }
 
-/** An archive of one file item and its bytes, with `lines` added to its instance lines. */
 function archiveWith(lines: unknown[]): {
   archive: Uint8Array;
   id: string;

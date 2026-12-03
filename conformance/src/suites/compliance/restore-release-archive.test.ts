@@ -11,17 +11,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { DISK_ONLY, everythingClient } from "../../utils/own-blob-server.js";
 
-/**
- * A restore reading an archive an earlier release wrote.
- *
- * The archive is `fixtures/archive-version-4/marfa-0.0.104.tar`, the file the
- * published v0.0.104 release exported at archive version 4, frozen in the
- * repository; its README says how it was made. No operation can make an
- * earlier release's archive, and every build after it restores the same file,
- * so a field or a line kind a later build adds within version 4 is absent from
- * it. The fixture names no version a build writes: it stays a version 4
- * archive when a build writes a later one.
- */
+// The archive is the frozen file `fixtures/archive-version-4/marfa-0.0.104.tar`: no operation can make an earlier release's archive, so a field a later build adds within version 4 is absent from it.
 
 const ARCHIVE = new Uint8Array(
   readFileSync(
@@ -48,7 +38,6 @@ interface Manifest {
   [count: string]: number | string;
 }
 
-/** What a restore answers for each count the manifest names, by that count. */
 const ARRIVED: Record<string, (answer: Record<string, any>) => number> = {
   item_count: (answer) => answer.imported,
   edge_count: (answer) => answer.edges_imported,

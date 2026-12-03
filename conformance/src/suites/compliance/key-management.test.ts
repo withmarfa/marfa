@@ -30,9 +30,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * Create a key holding no permissions and return a client using it.
- */
 async function createClientWithoutPermissions(
   label: string,
   typePermissions: Record<string, string> = { "*": "write" },
@@ -56,12 +53,7 @@ async function createClientWithoutPermissions(
   };
 }
 
-/**
- * The status `GET /events` answers, without reading its body.
- *
- * A stream that opens stays open, so a caller that awaits the body of a
- * successful subscription waits for ever. Abort once the headers are in.
- */
+// Aborts once the headers are in: a stream that opens stays open, so awaiting its body never returns.
 async function openStreamStatus(bearer: string): Promise<number> {
   const control = new AbortController();
   try {
@@ -218,7 +210,6 @@ describe("key management", () => {
     expect(minted.error?.error.code).toBe("forbidden");
     expect(minted.error?.error.details?.required_scope).toBe("keys.mint");
 
-    // `keys.manage` lists, narrows and revokes every key, and mints none.
     const managing = await getManagementClient().createKey({
       label: `km-manage-only-${ctx.runId}`,
       source: `${ctx.source}-km-manage-only`,
@@ -314,10 +305,7 @@ describe("key management", () => {
   });
 
   it("every key answer carries its permissions and its maps, empty where it holds nothing", async () => {
-    // The fields every key answer sends, held where nothing is held: the key
-    // below holds no permission, claims no source and names no map but its
-    // type map, so each of these is empty, which is the answer a client could
-    // otherwise mistake for an absent field.
+    // The key holds no permission, claims no source and names only its type map, so each field is empty, which a client could mistake for absent.
     const filled = [
       "sources",
       "permissions",
@@ -362,7 +350,6 @@ describe("key management", () => {
       expect(body.sources, door).toEqual([]);
       expect(body.edge_permissions, door).toEqual({});
     }
-    // Every door answers the key's expiry, null where it has none.
     for (const [door, body] of answers) {
       expect(body, `${door} left out \`expires_at\``).toHaveProperty(
         "expires_at",
@@ -370,8 +357,6 @@ describe("key management", () => {
       expect(body.expires_at, door).toBeNull();
     }
 
-    // The document says so too, so a generated client types none of these
-    // as one that may be missing.
     const schemas = (await servedDocument()).components?.schemas as
       Record<string, { required?: string[] }> | undefined;
     expect(schemas?.KeyResponse?.required).toEqual(
@@ -620,9 +605,6 @@ describe("key management", () => {
     }
     expect(wrong).toEqual([]);
 
-    // A key reaching no type is refused the data plane, the folder writes and
-    // the blob doors before its request is read, as a key without a
-    // permission is refused the doors above.
     const { key: reachesNothing } = await createClientWithoutPermissions(
       `km-standing-none-${ctx.runId}`,
       {},
@@ -673,11 +655,6 @@ describe("key management", () => {
     trackItem(ctx, seeded.data.item.id);
     const seededId = seeded.data.item.id;
 
-    // An empty `200` on a listing would say "there is nothing here", and
-    // there is a great deal here; what is true is that this credential may
-    // not see it. The single-item doors refuse `type_not_permitted` through
-    // the same map, so the listings refuse it too, and one question gets one
-    // answer however many items were asked for.
     const refused = [
       ["GET /items", await operator.listItems({ limit: 5 })],
       ["GET /items/stats", await operator.itemStats()],
@@ -759,11 +736,7 @@ describe("key management", () => {
       expect(answer.status).toBe(200);
     }
 
-    // `GET /events` by hand, because a stream that opens stays open and
-    // awaiting its body would never return. The status off the headers is
-    // the whole question a permission fixture asks of this door: whether
-    // the refusal above was this credential's reach or the door closing
-    // for everyone.
+    // `GET /events` is read by hand, because a stream that opens stays open and its body never returns.
     expect(
       await openStreamStatus(readerKey),
       "GET /events refused a key that reaches a type",
@@ -771,8 +744,6 @@ describe("key management", () => {
   });
 
   it("refuses a bulk action to a key reaching no type, and narrows one for a key writing none", async () => {
-    // Management grants confer no type access. A dry run must refuse a key
-    // with an empty type map rather than report an empty match set.
     const operator = getManagementClient();
     const dryRunBody = JSON.stringify({
       action: "transition",
@@ -791,8 +762,6 @@ describe("key management", () => {
     expect(refused.status).toBe(403);
     expect(refused.error?.error.code).toBe("type_not_permitted");
 
-    // A key that reads every type and writes none still has the action
-    // narrowed to what it may write, which is nothing, rather than refused.
     const { client: reader } = await createClientWithoutPermissions(
       `km-bulk-reader-${ctx.runId}`,
       { "*": "read" },

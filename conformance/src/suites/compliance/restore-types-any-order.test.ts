@@ -171,7 +171,6 @@ describe("type archives", () => {
           return lines.join("\n") + "\n";
         });
         const refused = await owner.restoreArchive(broken);
-        // The status and code `POST /types` answers the same definition with.
         expect(refused.status, JSON.stringify(refused.error)).toBe(400);
         expect(refused.error?.error.code).toBe(
           fault === "missing parent" || fault === "parent cycle"

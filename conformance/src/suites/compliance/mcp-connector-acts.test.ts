@@ -21,10 +21,7 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 
-/**
- * `marfa_delete_connector` and `marfa_retire_endpoint` on a server of their
- * own, so the clock and a write's faults can be scripted.
- */
+// Servers of their own, so the clock and a write's faults can be scripted.
 const CONFIRMATION_LIFE_MS = 5 * 60 * 1000;
 const DELETE = "marfa_delete_connector";
 const RETIRE = "marfa_retire_endpoint";
@@ -85,7 +82,6 @@ interface Connector {
   held: RegisteredConnector;
 }
 
-/** A registration under the key a connector host minted for a plugin of its own. */
 async function connector(label: string): Promise<Connector> {
   const held = await connectorOn(server, label, {
     register: { name: label },
@@ -100,7 +96,6 @@ async function connector(label: string): Promise<Connector> {
   };
 }
 
-/** A successor registration for the source: the host mints the plugin's key again, which revokes the old one. */
 async function takeOver(old: Connector, label: string): Promise<Connector> {
   const next = await old.held.remint();
   const registered = await next.client.registerConnector({ name: label });
@@ -120,7 +115,6 @@ async function endpoint(owner: Connector): Promise<InboundEndpointRow> {
   return made.data;
 }
 
-/** A sender's post to the endpoint's address. */
 async function deliver(path: string, body = "delivered"): Promise<Response> {
   return fetch(new URL(path, server.apiUrl), { method: "POST", body });
 }
@@ -162,7 +156,6 @@ async function note(): Promise<string> {
   return made.data.item.id;
 }
 
-/** The source's state and problems, written under a hold of the connector's own. */
 async function writeState(
   owner: Connector,
   state: Record<string, unknown>,
@@ -279,7 +272,6 @@ describe("marfa_delete_connector deletes a registration", () => {
 
     expect(await stands(owner.id)).toBe(false);
     expect((await deliver(made.path)).status).toBe(404);
-    // The same key registers again for the same source and finds what outlived the registration.
     const again = await owner.client.registerConnector({ name: "deleted" });
     expect(again.status).toBe(201);
     const back: Connector = { ...owner, id: again.data.id };
@@ -822,7 +814,6 @@ describe("a confirmation of a connector's change", () => {
     expect(
       await preview(DELETE, { ...clear, confirm: clearing.confirm }),
     ).toMatchObject({ cleared: true, agreements: 1 });
-    // State written after the clear stays, as the repeated call changes nothing.
     await writeState(owner, { cursor: "after" });
     expect(
       await preview(DELETE, { ...clear, confirm: clearing.confirm }),

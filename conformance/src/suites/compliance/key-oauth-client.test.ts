@@ -8,12 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * Which keys say an app made them. An app's key is minted with the app's
- * access token, which needs a person's approval, and an instance has one
- * owner, which the run's shared server does not have, so this file boots a
- * server of its own and creates the owner there.
- */
+// A server of its own: an app's key needs a person's approval, and an instance has one owner, which the shared server does not have.
 let server: FreshServer | undefined;
 let operator: MarfaClient;
 let appClientId: string;
@@ -23,7 +18,6 @@ function asKey(key: ApiKeyResponse): MarfaClient {
   return new MarfaClient({ baseUrl: server!.apiUrl, apiKey: key.key });
 }
 
-/** The key as the listing, the key's own read and an update each answer it. */
 async function answers(key: ApiKeyResponse) {
   const listed = await operator.listKeys();
   expect(listed.status).toBe(200);

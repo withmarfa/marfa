@@ -15,15 +15,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 
-/**
- * A restore of an archive that names a file it does not carry, such as one
- * exported with `files=false`, into a fresh server started on the bucket the
- * origin kept its files in. The fresh server takes the bucket's store id from
- * its marker, so the restore finds each file's bytes under its name there,
- * checks them, and records them as the store's copy. `hold:blob-has` makes
- * the object store hang while the restore looks, and `store-check-deadline`
- * shortens how long the server waits for it.
- */
+// `hold:blob-has` makes the object store hang while the restore looks, and `store-check-deadline` shortens how long the server waits for it.
 let origin: FreshServer;
 let fresh: FreshServer;
 const store = ownObjectStore();
@@ -44,7 +36,6 @@ function ownerOf(server: FreshServer): MarfaClient {
   });
 }
 
-/** A file on the origin whose bytes the object store holds. */
 async function fileInTheBucket(words: string) {
   const { operator, working } = clientsFor(origin);
   const bytes = bytesOf(words, 4096);

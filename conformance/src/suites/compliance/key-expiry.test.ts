@@ -10,16 +10,10 @@ import {
 import { connectorOn } from "../../utils/registered-connector.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 
-/**
- * A key's `expires_at`: named on a mint, changed by an update, and held to
- * the lifetime of the key that acts. What a passed expiry does is seen on a
- * server of its own, whose clock the fixture moves past the expiry through
- * the target interface rather than waiting for it.
- */
+// A server of its own, whose clock the fixture moves past the expiry through the target interface rather than waiting for it.
 let server: FreshServer;
 let management: MarfaClient;
 let owner: MarfaClient;
-/** The server whose clock the expiry cases move, and the operator's key on it. */
 let moving: FreshServer;
 let mover: MarfaClient;
 let clock: ReturnType<typeof movedClock>;
@@ -75,7 +69,6 @@ async function mint(
   return minted.data;
 }
 
-/** A key that may mint, which expires when `expiresAt` says. */
 async function mintingKey(expiresAt: string): Promise<MarfaClient> {
   const name = unique("minter");
   const minted = await management.createKey({
@@ -93,10 +86,8 @@ async function expiryOf(id: string): Promise<string | null | undefined> {
   return listed.data.data.find((key) => key.id === id)?.expires_at;
 }
 
-/** An instant an hour ahead of the clock on the server that moves. */
 const inAnHour = (): string => new Date(clock.now() + HOUR_MS).toISOString();
 
-/** The actions the audit log holds against a key, oldest first. */
 async function keyActions(id: string): Promise<string[]> {
   const listed = await mover.listAudit({ resource_id: id });
   expect(listed.status).toBe(200);
@@ -171,7 +162,6 @@ describe("a key past its expires_at", () => {
     });
     expect(refused.error?.error.message).toContain(String(minted.expires_at));
 
-    // One character off the same secret is a key no one holds.
     const last = minted.key.slice(-1) === "0" ? "1" : "0";
     const guessed = await new MarfaClient({
       baseUrl: moving.apiUrl,
@@ -226,10 +216,8 @@ describe("a key past its expires_at", () => {
     const taken = await next();
     expect(taken.status).toBe(201);
     expect(taken.data.source).toBe(source);
-    // The source is the new key's now, so a third mint is refused.
     expect((await next()).status).toBe(409);
 
-    // The mint revoked the lapsed key, and the log says so.
     const revoked = await mover.listAudit({
       action: "key.revoke",
       resource_id: lapsing.data.id,
@@ -240,7 +228,6 @@ describe("a key past its expires_at", () => {
   });
 
   it("leaves a source a connector holds to keys.manage, and a source never used to keys.mint", async () => {
-    // A connector that kept state under its source, whose plugin is then removed.
     const keepState = async (source: string, expiresAt?: string) => {
       const connector = await connectorOn(
         { apiUrl: moving.apiUrl, controlSocket: moving.controlSocket },
@@ -282,7 +269,6 @@ describe("a key past its expires_at", () => {
       apiKey: minted.data.key,
     });
     await clock.advance(2 * HOUR_MS);
-    // Its plugin removed, a source holds only what its connector kept.
     await lapsing.remove();
     await revoking.remove();
     const named = (client: MarfaClient, source: string) =>
@@ -616,7 +602,6 @@ describe("a key changed through keys.manage", () => {
     expect(upTo.status, JSON.stringify(upTo.error)).toBe(200);
     expect(upTo.data.expires_at).toBe(LATER);
 
-    // Shortening a key that outlives it gives the key nothing.
     const open = await mint("outlives-manager");
     const shortened = await manager.updateKey(open.id, { expires_at: LATEST });
     expect(shortened.status, JSON.stringify(shortened.error)).toBe(200);
@@ -729,7 +714,6 @@ describe("a key an app made", () => {
   it("is refused a later expiry or none by a caller that does not hold keys.manage, and is shortened", async () => {
     const made = await appKey("app-made-held");
 
-    // The same caller can lengthen a key no app made.
     const plain = await person.createKey({
       label: "plain",
       source: unique("plain"),

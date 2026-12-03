@@ -10,18 +10,13 @@ import { localFetch } from "../../utils/control-request.js";
 import { servedDocument } from "../../utils/openapi.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * What each listing does with `limit`, on a server of the file's own: the bin
- * and the audit log are the instance's whole history, and other files empty
- * the bin of the shared server.
- */
+// A server of its own: the bin and the audit log are the instance's whole history, and other files empty the bin of the shared server.
 
 interface Door {
   door: string;
   who: "working" | "management" | "owner" | "connector";
   max: number;
   capped?: boolean;
-  /** The page a request with no `limit` gets, where more items than that are seeded. */
   size?: number;
   path: () => string;
 }
@@ -309,7 +304,6 @@ beforeAll(async () => {
     expect(more.status, JSON.stringify(more.error)).toBe(200);
   }
 
-  // The local command claims the vendor; a listing of it needs no items.
   vendor = `app.pagelimits${String(Date.now())}`;
   const own = await localFetch(server.controlSocket, `${server.apiUrl}/types`, {
     method: "POST",

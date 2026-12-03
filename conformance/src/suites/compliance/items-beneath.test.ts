@@ -1,9 +1,3 @@
-/**
- * `beneath` on the item listing and its stats: an item and everything under
- * it by `parent-of`, so a folder's copy can ask the server for one subtree
- * instead of every item of its types.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -71,7 +65,6 @@ async function keyWith(
   return new MarfaClient({ baseUrl: apiUrl, apiKey: r.data.key });
 }
 
-/** Every id the listing answers, page by page, sorted. */
 async function listed(
   query: string,
   by: MarfaClient = client,

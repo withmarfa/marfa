@@ -195,7 +195,6 @@ describe("PATCH /keys/{id}", () => {
 
     const attempts: Partial<ApiKeyRequest>[] = [
       { type_permissions: { "*": "write", "core.note": "none" } },
-      // Dropping the denial gives the key the type it was denied.
       { type_permissions: { "*": "read" } },
       { permissions: ["audit.read", "keys.mint"] },
       { sources: ["another-source"] },
@@ -211,8 +210,6 @@ describe("PATCH /keys/{id}", () => {
     }
     expect(await held(), "a refused update changed the key").toEqual(before);
 
-    // The same caller narrows it, carrying the denial forward, and the label
-    // changes with it.
     const narrowed = await owner.updateKey(key.id, {
       label: "ku-narrow-only-narrowed",
       type_permissions: {
@@ -231,7 +228,6 @@ describe("PATCH /keys/{id}", () => {
     });
     expect(narrowed.data.permissions).toEqual([]);
 
-    // Without the field the owner may still give a key more.
     const widened = await owner.updateKey(key.id, {
       type_permissions: { "*": "write" },
     });
@@ -274,8 +270,6 @@ describe("PATCH /keys/{id}", () => {
     }
     expect(await levers(), "a refused update changed the levers").toEqual(own);
 
-    // Naming the levers the key already has changes nothing, so it goes through
-    // with the label.
     const same = await owner.updateKey(id, {
       label: "ku-narrow-levers-same",
       enforcement_override: own,
@@ -284,7 +278,6 @@ describe("PATCH /keys/{id}", () => {
     expect(same.status, JSON.stringify(same.error)).toBe(200);
     expect(same.data.enforcement_override).toEqual(own);
 
-    // A key with no levers is refused the same way.
     const bare = await client.createKey({
       label: "ku-narrow-levers-bare",
       source: `${ctx.source}-ku-narrow-levers-bare`,
@@ -336,9 +329,6 @@ describe("PATCH /keys/{id}", () => {
 
     const malformed = await client.updateKey("not-an-id", { label: "x" });
     expect(malformed.status).toBe(400);
-    // The code, not only the status. `errors/code-closed` promises every
-    // refusal carries an exact one, and a bare 400 leaves a client sorting on
-    // the status it shares with every other shape failure.
     expect(malformed.error?.error.code).toBe("validation_error");
   });
 

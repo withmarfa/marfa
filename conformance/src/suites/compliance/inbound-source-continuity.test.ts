@@ -39,12 +39,10 @@ function call(
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }
-/** A key that expires an hour from now on the server's clock, or never. */
 const inAnHour = (): string => new Date(clock.now() + HOUR_MS).toISOString();
 
 let connectorKey: ReturnType<typeof connectorKeys>;
 
-/** The key a connector host mints for the source's plugin, expiring at `expiresAt` when named. */
 async function mint(source: string, expiresAt?: string) {
   return connectorKey(
     source,
@@ -94,7 +92,6 @@ async function listed(id: string, key: string, suffix = "endpoints") {
   expect(response.status).toBe(200);
   return (await response.json()) as { data: Record<string, unknown>[] };
 }
-/** The registrations whose key is `keyId`, as the operator lists them. */
 async function registrationsOf(keyId: string): Promise<string[]> {
   const response = await call("/connectors");
   expect(response.status).toBe(200);
@@ -103,7 +100,6 @@ async function registrationsOf(keyId: string): Promise<string[]> {
   };
   return rows.data.filter((row) => row.key_id === keyId).map((row) => row.id);
 }
-/** The registrations of `source` that hold its endpoints now. */
 async function holders(source: string): Promise<string[]> {
   const response = await call("/connectors");
   expect(response.status).toBe(200);
@@ -123,7 +119,6 @@ function operator(): MarfaClient {
     apiKey: server.managementKey,
   });
 }
-/** How many times `keyId` registered a connector, by the audit listing. */
 async function registrationAudits(keyId: string): Promise<number> {
   const listing = await operator().listAudit({
     action: "connector.register",
@@ -252,7 +247,6 @@ describe("source-owned inbound continuity", () => {
       expect(
         (await listed(successor.id, successor.key)).data.map((e) => e.id),
       ).toEqual([endpoint.id]);
-      // A committed reply whose body the caller never keeps is retried by key.
       const lostKey = await mint("discarded-registration-reply");
       await new Promise<void>((resolve, reject) => {
         const req = httpRequest(
@@ -283,12 +277,9 @@ describe("source-owned inbound continuity", () => {
       expect((await send(server.apiUrl, endpoint.path, "deleted")).status).toBe(
         404,
       );
-      // The source's next registration inherits what the source still owns,
-      // which is nothing once its last registration was deleted.
       const again = await register(successorKey.key);
       expect(again.status).toBe(201);
       expect((await listed(again.id, again.key)).data).toEqual([]);
-      // Removing the current registration frees the room its deliveries held.
       await server.restart({
         env: {
           MARFA_INBOUND_BACKLOG_DELIVERIES: "1",
@@ -336,8 +327,7 @@ describe("source-owned inbound continuity", () => {
       1900,
       "h".repeat(1800),
     );
-    // The source may hold half of the 4096, which 1900 and 300 pass, so the
-    // probe is refused now the body is counted.
+    // The source may hold half of the 4096, which 1900 and 300 each pass, so the probe is refused once the body is counted.
     expect(
       (await send(server.apiUrl, endpoint.path, "x".repeat(300))).status,
     ).toBe(503);
@@ -387,7 +377,6 @@ describe("source-owned inbound continuity", () => {
     expect((await send(server.apiUrl, endpoint.path, "expired")).status).toBe(
       404,
     );
-    // The host's next mint retires the expired holder publicly.
     const next = await mint(source);
     expect(
       (await call("/keys/current", "GET", undefined, oldKey.key)).status,

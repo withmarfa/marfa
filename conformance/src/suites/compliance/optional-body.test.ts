@@ -3,13 +3,6 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { createTestContext, cleanup, trackItem } from "../../utils/setup.js";
 
-/**
- * No built-in type requires its body. A note can be only a title, an article
- * can be saved before its text is fetched, and a message can be only a photo
- * or a file. What each type still requires is what it means nothing without:
- * an article its title, a message its sender.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 

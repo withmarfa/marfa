@@ -8,18 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { tapStream } from "../../utils/stream-tap.js";
 
-/**
- * A conditional read answers from one moment: a write that changes the read
- * reach while the read waits is either wholly before the answer or wholly
- * after it, and the certificate on the answer says which
- * (`reach/conditional-coherent`).
- *
- * The fixture holds a conditional read inside its snapshot, after the read
- * reach has been judged and before the door reads (`hold:read-snapshot`), lands
- * writes that retype an item and tag it, and lets the read go. The answer
- * may be `409`; an answer of `200` must show the item as one state or the
- * other, whichever its certificate names, and never as a mixture.
- */
+// `hold:read-snapshot` holds a conditional read inside its snapshot, after the reach is judged and before the door reads; the answer may be `409`, but a `200` must show one state, never a mixture.
 
 let server: FreshServer;
 let working: MarfaClient;

@@ -91,12 +91,10 @@ describe("GET /search bounds", () => {
       expect(largest.status, `${unit} x 500`).toBe(200);
       expectRefused(await search(unit.repeat(501)), "q", `${unit} x 501`);
     }
-    // Surrounding whitespace is not counted, and spaces inside count.
     expect((await search(` ${"x".repeat(500)} `)).status).toBe(200);
     expect((await search(`${"x".repeat(250)}${" ".repeat(250)}y`)).status).toBe(
       400,
     );
-    // A quote left open is a word to match, inside the bound.
     expect((await search(`"${word}`)).status).toBe(200);
   });
 
@@ -106,7 +104,6 @@ describe("GET /search bounds", () => {
     expect(
       (await search(`${distinct(15, word)}${" ".repeat(60)}`)).status,
     ).toBe(200);
-    // Inside quotes the query is one phrase, however many words it holds.
     expect((await search(`"${distinct(40)}"`)).status).toBe(200);
   });
 

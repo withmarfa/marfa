@@ -5,12 +5,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
 } from "../../utils/fresh-server.js";
 
-/**
- * How deep a search reads its ranking. The items are many enough that the
- * ranking could go on past the depth, which is what a search on the run's
- * shared server cannot hold: every file's items would match too. So the
- * server is the file's own, and the items are its whole content.
- */
+// A server of its own: on the shared server every file's items would match, and the items must be many enough that the ranking could go past the depth.
 
 const DEPTH = 10_000;
 const BULK_PAGE = 500;

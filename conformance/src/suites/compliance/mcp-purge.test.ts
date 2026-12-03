@@ -18,10 +18,7 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 
-/**
- * `marfa_purge` on a server of its own, so the trash holds only what a test
- * puts there, and the clock and a write's faults can be scripted.
- */
+// A server of its own, so the trash holds only what a test puts there.
 const CONFIRMATION_LIFE_MS = 5 * 60 * 1000;
 
 let server: FreshServer;
@@ -80,7 +77,6 @@ async function trash(...ids: string[]): Promise<void> {
   }
 }
 
-/** Every id in the trash, as the owner's key lists it. */
 async function binned(): Promise<Set<string>> {
   const ids = new Set<string>();
   let cursor: string | undefined;
@@ -97,7 +93,6 @@ async function binned(): Promise<Set<string>> {
   return ids;
 }
 
-/** Notes made in one write, each a part of `host` where one is given. */
 async function notes(count: number, host?: string): Promise<string[]> {
   const made = await owner().bulkItems({
     atomic: true,
@@ -111,7 +106,6 @@ async function notes(count: number, host?: string): Promise<string[]> {
   return made.data.results.map((entry) => entry.id as string);
 }
 
-/** A host in the trash with `count` parts that went to the trash with it. */
 async function hostOf(count: number): Promise<string> {
   const host = await note("host of many parts");
   await notes(count, host);
@@ -119,13 +113,11 @@ async function hostOf(count: number): Promise<string> {
   return host;
 }
 
-/** Whether no state holds the item any more. */
 async function gone(id: string): Promise<boolean> {
   if ((await binned()).has(id)) return false;
   return (await owner().getItem(id)).status === 404;
 }
 
-/** Empties the trash, so each test counts only what it put there. */
 async function emptied(): Promise<void> {
   for (const id of await binned()) {
     await owner().purgeItem(id);
@@ -192,7 +184,6 @@ describe("marfa_purge previews and purges", () => {
     expect(shown.hidden).toEqual({ items: 0, edges: 0 });
     const held = shown.goes_with as Record<string, number>;
     expect(held.tags).toBe(1);
-    // The host's first version, which its edit kept.
     expect(held.versions).toBe(1);
 
     const done = toolResult(
@@ -546,7 +537,6 @@ describe("what an item holds binds a marfa_purge confirmation", () => {
       );
       expect(stale.code, what).toBe("confirmation_stale");
       expect(typeof stale.confirm, what).toBe("string");
-      // The item's version did not move, so only what it holds changed.
       expect(stale.items, what).toEqual(shown.items);
       expect((await binned()).has(id), what).toBe(true);
       shown = stale;

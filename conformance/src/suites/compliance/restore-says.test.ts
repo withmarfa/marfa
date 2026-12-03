@@ -25,13 +25,6 @@ import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { backupInFolder } from "../../utils/backups.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * What a restore says about itself: the enforcement settings an archive
- * carries, the reporting settings a server with no receiver still takes, what
- * it leaves out, and the old instance's backup folder; and what it holds an
- * item's extensions to.
- */
-
 const ENFORCEMENT = {
   strict_mode: { types: ["core.note"] },
   source_allowlist: { types: ["core.note"], sources: ["listed"] },
@@ -109,7 +102,6 @@ describe("what a restore says", () => {
 
     const owner = localOf(target);
     const targetOperator = clientsFor(target).operator;
-    // An empty block is stored and holds no setting.
     const empty = await targetOperator.patchConfig({ enforcement: {} });
     expect(empty.status, JSON.stringify(empty.error)).toBe(200);
     const first = await owner.restoreArchive(exported.data);
@@ -277,7 +269,6 @@ describe("what a restore says", () => {
         );
         expect(restored.status, JSON.stringify(restored.error)).toBe(200);
         expect(restored.data.settings_without_receiver).toContain(key);
-        // The reported value is accepted by the same server.
         expect((await operator.patchConfig({ [key]: true })).status).toBe(200);
         expect((await operator.patchConfig({ [key]: false })).status).toBe(200);
         const refused = await operator.patchConfig({ [key]: true });
@@ -285,7 +276,6 @@ describe("what a restore says", () => {
         expect(refused.error?.error.details?.errors).toEqual([
           { path: key, message: expect.any(String) },
         ]);
-        // Clearing the stored off exposes the default on.
         const cleared = await operator.patchConfig({ [key]: null });
         expect(cleared.status).toBe(400);
         expect(cleared.error?.error.details?.errors).toEqual([

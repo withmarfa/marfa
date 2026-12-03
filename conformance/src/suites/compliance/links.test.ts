@@ -20,18 +20,12 @@ import {
 import { itemsArchive } from "../../utils/archive.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-// A type's link and the tombstones a purge leaves, so a connector finds its
-// items without reading its type and never brings back an item a person purged.
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let linked: string;
-/** A second type naming the same field as its link, for moves between them. */
 let other: string;
-/** A subtype of `linked`, which does not inherit its link. */
 let child: string;
-/** A type with the same fields as `linked`, naming no link. */
 let plain: string;
 
 beforeAll(async () => {
@@ -91,7 +85,6 @@ async function row(
   return created.data.item;
 }
 
-/** A value unique to this run, so no other file's items hold it. */
 const v = (name: string): string => `${name}-${ctx.runId}`;
 
 function expectTaken(
@@ -294,7 +287,6 @@ describe("a type's link", () => {
     });
     expect(gained.ok, JSON.stringify(gained.error)).toBe(true);
     expect((await client.getType(id)).data.link_field).toBe("vendor_id");
-    // The item in the bin holds the value it had before the link was named.
     expectTaken(
       await create({ vendor_id: value }, { type: id }),
       binned.id,
@@ -375,7 +367,6 @@ describe("a type's link", () => {
       field: "remote_id",
     });
     expect((await client.getType(id)).data.link_field).toBe("vendor_id");
-    // The type still holds its items to the link it kept.
     expectTaken(
       await create({ vendor_id: v("changes-a") }, { type: id }),
       first.id,
@@ -431,8 +422,6 @@ describe("a type's link", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
 
-    // Naming the link again shows what was left of it: the items held apart
-    // are accepted, and the old tombstone is gone.
     const moved = await client.updateItem(twin.data.item.id, {
       properties: { vendor_id: v("withdrawn-moved") },
       version: twin.data.item.version,
@@ -447,8 +436,6 @@ describe("a type's link", () => {
     expect(await tombstonesByLink([purgedValue], id)).toEqual([]);
   });
 
-  /** A type naming no link, two of whose items share a `vendor_id`, deleted
-   *  by force so the items stay under its identifier. */
   async function leftBehind(name: string): Promise<{
     id: string;
     fields: Record<string, { type: string }>;
@@ -521,7 +508,6 @@ describe("a link is one item's", () => {
     expectTaken(await create({ vendor_id: value }), holder.id, value);
     // The witness: another value lands.
     await row({ vendor_id: v("create-other") });
-    // An empty string is not a link, and neither is its absence.
     await row({ vendor_id: "" });
     await row({ vendor_id: "" });
     await row({ title: "no link" });
@@ -571,7 +557,6 @@ describe("a link is one item's", () => {
       archivedValue,
     );
 
-    // Restored, it still holds the value, and nothing else claimed it.
     expect((await client.restoreItem(trashed.id)).ok).toBe(true);
     expectTaken(
       await create({ vendor_id: trashedValue }),
@@ -611,7 +596,6 @@ describe("a link is one item's", () => {
       version: 1,
     });
     expect(moved.ok).toBe(true);
-    // Stale: the write names version 1 and merges onto version 2.
     expectTaken(
       await client.updateItem(mine.id, {
         properties: { vendor_id: taken },
@@ -1026,7 +1010,6 @@ describe("a purge's tombstones", () => {
     expect(found.data.data.map((i) => i.id)).toEqual([again.id]);
     expect(found.data.tombstones).toEqual([]);
 
-    // A natural key held again by an item of another type is held all the same.
     const note = await row(
       { body: "holds the key now" },
       { type: "core.note", source_id: key },
@@ -1227,7 +1210,6 @@ describe("a purge's tombstones", () => {
     });
     expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
     expect(await tombstonesByLink([value], id)).toEqual([]);
-    // A natural key is no link, and its tombstone stays.
     const byKey = await client.lookupItems({
       type: id,
       source: ctx.source,
@@ -1268,7 +1250,6 @@ describe("POST /items/tombstones", () => {
       expect(kept.ok).toBe(true);
       expect(kept.data.data[0]?.settled_at).toBe(at(2));
     }
-    // An offset is the same instant, answered in the stored spelling.
     const offset = await client.settleTombstones({
       type: linked,
       links: [link],
@@ -1323,7 +1304,6 @@ describe("POST /items/tombstones", () => {
     });
     expect(refused.status).toBe(403);
     expect(refused.error?.error.code).toBe("type_not_permitted");
-    // The reader reads the tombstone, and it has not moved.
     const read = await reader.lookupItems({ type: linked, links: [link] });
     expect(read.data.tombstones).toEqual([tombstone]);
 
@@ -1502,7 +1482,6 @@ describe("POST /items/lookup", () => {
     );
     const trashed = await row({ vendor_id: v("look-trashed") });
     expect((await client.deleteItem(trashed.id)).ok).toBe(true);
-    // A subtype's item holding a value is not an item of the type.
     await row({ vendor_id: v("look-active") }, { type: child });
 
     const found = await client.lookupItems({
@@ -1738,8 +1717,6 @@ describe("POST /items/lookup", () => {
     expect(mine.data.tombstones.map((t) => t.key)).toEqual([
       v("unread-gone-key"),
     ]);
-    // Reads the named type and not the note: the note is left out and the
-    // tombstones are answered.
     const theirs = await reader.lookupItems(selector);
     expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
     expect(theirs.data.data.map((i) => i.id)).toEqual([kept.id]);
@@ -1750,15 +1727,12 @@ describe("POST /items/lookup", () => {
     expect(written.data.data.map((i) => i.id)).toEqual([kept.id]);
     expect(written.data.tombstones).toHaveLength(1);
 
-    // A key that may not read the type it names is refused, however it
-    // selects, rather than answered an empty page.
     for (const body of [selector, byLink]) {
       const refused = await notes.lookupItems(body);
       expect(refused.status).toBe(403);
       expect(refused.error?.error.code).toBe("type_not_permitted");
     }
 
-    // A key whose map reaches no type is refused rather than answered empty.
     const management = getManagementClient();
     const none = await management.lookupItems(byLink);
     expect(none.status).toBe(403);

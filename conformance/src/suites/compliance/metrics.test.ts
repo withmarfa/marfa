@@ -117,7 +117,6 @@ describe("the instance's metrics", () => {
 
     await expectMatchesSchema("GET", "/metrics", 200, r.data);
 
-    // The ordinary content fixture lacks instance.read.
     const refused = await client.rawRequest("/metrics");
     expect(refused.status).toBe(403);
     expect(refused.error?.error.code).toBe("forbidden");

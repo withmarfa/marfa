@@ -4,12 +4,6 @@ import { MarfaClient } from "../../client/api.js";
 import type { SearchResult, TestContext } from "../../client/types.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 
-/**
- * A walk of a sorted search while items and rows are written between its
- * pages (`search-and-filters/search-cursor-sorted-writes`, `tables/search-row-cursor-writes`):
- * every hit that exists throughout the walk, and whose sort value does not
- * change, is delivered once.
- */
 let client: MarfaClient;
 let ctx: TestContext;
 let type: string;
@@ -34,7 +28,6 @@ afterAll(async () => {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A word no other fixture writes, which the tokenizer keeps whole. */
 function word(): string {
   counter += 1;
   return `walk${String(counter)}x${ctx.runId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
@@ -71,7 +64,6 @@ async function remove(made: Made) {
   expect(res.status, JSON.stringify(res.error)).toBe(200);
 }
 
-/** Walk by two, running `between` once after the first page. */
 async function walk(
   q: string,
   filters: Parameters<MarfaClient["search"]>[1],
@@ -130,7 +122,6 @@ describe("a sorted search walked while items change", () => {
         await remove(made["05"]!);
         await remove(made["01"]!);
         await edit(made["03"]!, { body: `${w} body three, edited` });
-        // Moved from before the cursor to after it, so it may come twice.
         await edit(made["02"]!, { title: t("10") });
       },
     );
@@ -211,8 +202,6 @@ describe("a sorted search walked while items change", () => {
       },
     );
     once(hits, made[1]!, made[2]!, made[3]!, made[5]!);
-    // An item that moved ahead of the cursor may come twice, one that moved
-    // behind it once, and neither may be lost.
     for (const moved of [made[0]!, made[4]!]) {
       expect(ids(hits)).toContain(moved.id);
     }
@@ -264,7 +253,6 @@ describe("a sorted search whose hits include rows, walked while rows change", ()
     const found = hits.map((hit) => `${hit.item.id} ${hit.row?.id ?? ""}`);
     expect(new Set(found).size).toBe(found.length);
     once(hits, other);
-    // The item's own hit comes once beside its row hits.
     expect(
       hits.filter((hit) => hit.item.id === owner.id && !hit.row),
     ).toHaveLength(1);

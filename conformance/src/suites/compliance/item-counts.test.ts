@@ -42,7 +42,6 @@ const secretType = `user.counts-secret-${run}`;
 const driftType = `user.counts-drift-${run}`;
 const ledgerType = `user.counts-ledger-${run}`;
 
-/** What the seed made, by role. */
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
@@ -110,7 +109,6 @@ beforeAll(async () => {
   ids.hidden = await item(taskType, { stage: "done" }, hiddenWriter);
   await link("parent-of", ids.parent, ids.hidden);
 
-  // A word the type no longer declares: the item keeps it.
   ids.drifted = await item(driftType, { stage: "waiting" });
   await link("parent-of", ids.parent, ids.drifted);
   const dropped = await owner.replaceType(driftType, {
@@ -122,7 +120,6 @@ beforeAll(async () => {
   expect((await owner.deleteItem(ids.trashed)).ok).toBe(true);
   expect((await owner.transitionItem(ids.archived, "archived")).ok).toBe(true);
 
-  // The same count under the other direction, and an edge from an unreadable item.
   ids.collection = await item("core.collection", { title: "members" });
   for (const [role, stage] of [
     ["memberTodo", "todo"],
@@ -298,7 +295,6 @@ describe("POST /items/counts", () => {
       type_permissions: { [taskType]: "read", [memoType]: "read" },
       edge_permissions: { "*": "read" },
     });
-    // The secret child and the drifted child's type drop out.
     const [kept] = await counts(reader, {
       ids: [ids.parent],
       backref: "parent-of",

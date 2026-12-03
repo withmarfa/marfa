@@ -73,8 +73,6 @@ it("connectors.manage grants administration to keys and apps without connector i
   const connector = await connectorOn(server, "management witness");
   let id = connector.id;
   expect((await connector.client.sendConnectorHeartbeat()).status).toBe(200);
-  // A key is not this connector's own key, and an app's token is no key, so
-  // each is refused its heartbeat.
   for (const manager of await callers("connectors.manage")) {
     expect((await manager.getConnector(id)).status).toBe(200);
     expect((await manager.listConnectorRuns(id)).status).toBe(200);

@@ -97,7 +97,6 @@ async function ownerNow() {
   return (await controlRequest(server.controlSocket, "/profile")).body;
 }
 
-/** The bytes the server serves to the owner, or its refusal. */
 async function served(): Promise<{
   status: number;
   type: string | null;
@@ -111,10 +110,7 @@ async function served(): Promise<{
   };
 }
 
-/**
- * An approved app, made once per run of this file: the consent screen
- * refuses a burst of approvals.
- */
+// An approved app, made once per run of this file: the consent screen refuses a burst of approvals.
 const apps = new Map<string, ReturnType<typeof approvedApp>>();
 function app(name: "writes" | "avatar" | "name") {
   const scopes = {
@@ -143,23 +139,16 @@ async function keyWith(profile_permissions: Record<string, string>) {
   return made.body.key as string;
 }
 
-/** The refusal an answer carries: its status and error code. */
 async function refusal(res: Response) {
   const body = (await res.json()) as { error?: { code?: string } };
   return { status: res.status, code: body.error?.code, body };
 }
 
-/** Removes the avatar, so the case that follows starts with none. */
 async function clear() {
   expect((await patchOwner({ avatar: null })).status).toBe(200);
 }
 
-/**
- * Sends `parts` as a body with no declared length and returns the answer, or
- * `undefined` when none arrived by the time `waitMs` had passed. The body is
- * left open until the answer is in, so an answer proves the server did not
- * wait for the end.
- */
+// Sends `parts` with no declared length; the body stays open until the answer is in, so an answer proves the server did not wait for the end.
 function sendChunked(
   parts: readonly Uint8Array[],
   waitMs: number,
@@ -260,7 +249,6 @@ describe("the owner's avatar", () => {
 
   it("decides the kind from the bytes and not from what the request claims", async () => {
     const cases = [
-      // The kind, and a claim that contradicts it.
       { file: png(), type: "image/png", claim: "text/plain", name: "a.txt" },
       { file: jpeg(), type: "image/jpeg", claim: "image/png", name: "a.png" },
       { file: webp(), type: "image/webp", claim: "application/json", name: "" },
@@ -274,7 +262,6 @@ describe("the owner's avatar", () => {
       expect(seen.type, type).toBe(type);
       expect(seen.bytes, type).toEqual(file);
     }
-    // The same through the profile door, with no type at all.
     expect((await putProfile(jpeg(20, 10), server.workingKey)).status).toBe(
       200,
     );
@@ -309,7 +296,6 @@ describe("the owner's avatar", () => {
         await expectMatchesSchema("PUT", "/profile/avatar", 400, refused.body);
       }
     }
-    // The previous avatar stands, and the same door took a real one.
     expect((await served()).bytes).toEqual(kept);
   });
 
@@ -346,7 +332,6 @@ describe("the owner's avatar", () => {
         }
       }
     }
-    // Files that stop where they should not, or hold more than they declare.
     const longerWebp = Buffer.concat([webp(20, 20), Buffer.alloc(2)]);
     const shorterWebp = Buffer.from(webp(20, 20));
     shorterWebp.writeUInt32LE(shorterWebp.readUInt32LE(4) - 2, 4);
@@ -412,14 +397,12 @@ describe("the owner's avatar", () => {
       });
       await expectMatchesSchema("PUT", "/profile/avatar", 413, refused.body);
     }
-    // The refused ones left the stored avatar as it was.
     expect((await served()).bytes.length).toBe(MAX_BYTES);
   });
 
   it("refuses an oversize body as soon as it passes the limit, declared or not", async () => {
     const kept = png(5, 5);
     expect((await putOwner(kept)).status).toBe(200);
-    // Declared: the server answers on the header, with no body behind it.
     const declared = await declareOversizeBody(address(), {
       method: "PUT",
       headers: {},
@@ -428,7 +411,6 @@ describe("the owner's avatar", () => {
     });
     expect(declared.status).toBe(413);
     expect(JSON.parse(declared.body).error.code).toBe("request_too_large");
-    // Not declared: past the limit the answer comes with the body still open.
     const piece = pngPadded(256 * 1024);
     const parts = Array.from({ length: 10 }, () => piece);
     const answer = await sendChunked(parts, 20_000);
@@ -478,7 +460,6 @@ describe("the owner's avatar", () => {
     for (const file of files) expect((await putOwner(file)).status).toBe(200);
     const last = files.at(-1)!;
     expect((await served()).bytes).toEqual(last);
-    // Removing it leaves none of the earlier ones to be served.
     expect((await patchOwner({ avatar: null })).status).toBe(200);
     expect((await getAsOwner()).status).toBe(404);
   });
@@ -532,7 +513,6 @@ describe("the owner's avatar", () => {
 
     expect((await putOwner(png(8, 8))).status).toBe(200);
     expect(await profile(readsAvatar.token)).toEqual({ avatar: address() });
-    // An app that did not ask for the avatar is not given it.
     expect(Object.hasOwn(await profile(readsName.token), "avatar")).toBe(false);
 
     await clear();
@@ -588,7 +568,6 @@ describe("the owner's avatar", () => {
     expect(stale.status).toBe(200);
     expect(Buffer.from(await stale.arrayBuffer())).toEqual(file);
 
-    // After a replacement the old validator no longer matches.
     const next = png(19, 19, 0x56);
     expect((await putOwner(next)).status).toBe(200);
     const after = await getAsOwner({ "if-none-match": etag ?? "" });
@@ -620,7 +599,6 @@ describe("the owner's avatar", () => {
       { status: 403, code: "forbidden" },
     );
     expect((await fetch(address())).status).toBe(401);
-    // A credential that may only read the avatar cannot write it.
     const refused = await refusal(await putProfile(png(8, 8), reader));
     expect(refused).toMatchObject({ status: 403, code: "forbidden" });
   });
@@ -643,7 +621,6 @@ describe("the owner's avatar", () => {
     expect((await putOwner(kept)).status).toBe(200);
     const next = png(9, 9, 0x78);
 
-    // The profile door: a credential without avatar write.
     const nameWriter = await keyWith({ name: "write" });
     const reader = await keyWith({ avatar: "read" });
     for (const key of [nameWriter, reader, server.managementKey]) {

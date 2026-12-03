@@ -8,13 +8,6 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A real round trip on throwaway servers: the archive is exported from an
- * instance that force-deleted an edge type while edges of it stood, restored
- * into a fresh one, and the edges the second instance holds are compared with
- * the first's. The state is the instance's own, made through the HTTP API
- * alone: a registration, edges, and `DELETE /edge-types/{id}?force=true`.
- */
 let origin: FreshServer;
 let destination: FreshServer;
 let third: FreshServer;
@@ -46,7 +39,6 @@ async function archiveOf(client: MarfaClient) {
   return exported.data;
 }
 
-/** Every edge an instance holds, whole, in id order. */
 async function edgesOf(client: MarfaClient) {
   const listed = await client.listEdges({ limit: 200 });
   expect(listed.status, JSON.stringify(listed.error)).toBe(200);
@@ -95,7 +87,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
       });
       expect(made.status, JSON.stringify(made.error)).toBe(201);
     }
-    // An edit moves one edge past version 1, which the restore must carry.
     const [firstEdge] = (await edgesOf(source)).filter(
       (edge) => edge.edge_type === kept,
     );
@@ -117,7 +108,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
     expect(typeIds).not.toContain(kept);
     expect(typeIds).not.toContain(blocking);
 
-    // The export succeeds, carries the edges and not the types.
     const exported = await archiveOf(source);
     const edgeLines = readLineFile(exported, "edges") ?? "";
     expect(edgeLines).toContain(`"edge_type":"${kept}"`);
@@ -135,8 +125,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
       edge_types_registered: 0,
     });
 
-    // The destination holds the edges the origin holds, to the version and
-    // the date, and still registers neither type.
     const reader = working(destination);
     const before = await edgesOf(source);
     expect(before).toHaveLength(3);
@@ -151,8 +139,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
       version: 2,
     });
 
-    // The reads the origin serves, the destination serves
-    // (`edges/orphan-read`).
     for (const client of [source, reader]) {
       expect(
         (await client.getEdge(firstEdge!.id)).data.edge.edge_type,
@@ -183,10 +169,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
       ).toEqual([firstEdge!.id]);
     }
 
-    // Nothing of an unregistered type cascades or blocks
-    // (`edges/orphan-delete`): the bin takes the first note on both
-    // instances, which a registered `block` edge would refuse, and the second
-    // note stays, which a registered `cascade` edge would not allow.
     for (const client of [source, reader]) {
       expect((await client.deleteItem(a)).status, "trash").toBe(200);
       expect((await client.getItem(b)).data.item.state, "kept").toBe("active");
@@ -194,7 +176,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
     }
     expect(await edgesOf(reader)).toEqual(await edgesOf(source));
 
-    // The edge's type stays unregistered for ordinary writes.
     const refused = await reader.createEdge({
       from_id: b,
       to_id: c,
@@ -203,7 +184,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
     expect(refused.status).toBe(404);
     expect(refused.error?.error.code).toBe("edge_type_not_found");
 
-    // A second generation: what was restored exports and restores again.
     const second = await archiveOf(reader);
     const restoredAgain = await owner(third).restoreArchive(second);
     expect(restoredAgain.status, JSON.stringify(restoredAgain.error)).toBe(200);
@@ -254,11 +234,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
     const carrying = (extra: string) =>
       editLineFile(exported, "edges", (body) => body + extra);
 
-    // A second edge out of the same source breaks the one-to-one the archive
-    // itself registers, so it is skipped and the first stays. Beside it, edges
-    // of an unregistered type are judged by what needs no edge type: the first
-    // `x -> z` is kept, and its second copy, a loop and an edge to an item the
-    // archive does not carry are skipped.
     const gone = "user.gone-link";
     const line = (from_id: string, to_id: string, edge_type: string) =>
       `${JSON.stringify({
@@ -301,8 +276,6 @@ describe("a restore of an edge whose type was force-deleted", () => {
       to_id: z,
     });
 
-    // An edge whose type no instance could have registered is no archive an
-    // instance wrote (`archive/restore-edge-type`).
     const refused = await owner(third).restoreArchive(
       carrying(lineOf("Not An Edge Type")),
     );

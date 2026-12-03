@@ -170,8 +170,6 @@ describe("metadata doors", () => {
       ["DELETE", "/items/{id}/extensions/{namespace}"],
     ];
 
-    // Every operation the document files under metadata or extensions on an
-    // item is in the table, so a door added later is not left out.
     const document = await servedDocument();
     const published = Object.entries(document.paths).flatMap(([path, item]) =>
       Object.entries(item as Record<string, { tags?: string[] }>)
@@ -220,10 +218,7 @@ describe("metadata doors", () => {
   });
 
   it("refuses every metadata door without a credential, on an id nothing carries", async () => {
-    // An item nothing carries, and an empty body where the door wants one.
-    // Either answered ahead of the credential — `404` for the id on three of
-    // these doors, `400` for the body on two — would be exactly what a
-    // credential-less caller must not be able to read.
+    // Either answered ahead of the credential, `404` for the id or `400` for the body, would be what a credential-less caller must not read.
     const unknown = "01999999-9999-7999-8999-999999999999";
     const anonymous = new MarfaClient({ baseUrl: apiUrl, apiKey: "" });
     expect((await anonymous.addTags(unknown, [])).status).toBe(401);
@@ -293,7 +288,6 @@ describe("metadata doors", () => {
       "added-between",
     ]);
 
-    // The same tags in another order, and one named twice, are the same set.
     const matching = await client.replaceTags(id, {
       tags: ["mine", "also"],
       read_tags: ["added-between", "two", "one", "two"],
@@ -302,7 +296,6 @@ describe("metadata doors", () => {
     await expectMatchesSchema("PUT", "/items/{id}/tags", 200, matching.data);
     expect(matching.data).toEqual({ tags: ["mine", "also"] });
 
-    // An item that holds no tags is matched by an empty list.
     const cleared = await client.replaceTags(id, { tags: [] });
     expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
     const empty = await client.replaceTags(id, {

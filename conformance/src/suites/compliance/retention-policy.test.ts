@@ -17,8 +17,6 @@ afterAll(async () => {
 
 type Registration = Parameters<MarfaClient["registerType"]>[0];
 
-/** A `user.*` type naming `retention_policy`, as the suite's credentials may
- *  register one. */
 function declared(retention_policy: unknown, parent?: string): Registration {
   sequence += 1;
   return {
@@ -64,8 +62,6 @@ describe("a type's retention policy", () => {
     }
     for (const policy of [30, "30", null, [], true] as unknown[]) {
       const r = await client.registerType(declared(policy));
-      // `null` is a policy left out only when the member is absent, and
-      // here it is present.
       expect(r.status, JSON.stringify(policy)).toBe(400);
       expect(r.error?.error.code).toBe("invalid_schema");
       expect(JSON.stringify(r.error?.error.details)).toContain(
@@ -113,7 +109,6 @@ describe("a type's retention policy", () => {
     expect(JSON.stringify(refused.error?.error.details)).toContain(
       "retention_policy.feed_days",
     );
-    // The type is as it was.
     expect((await client.getType(child.id)).data.retention_policy).toEqual({
       feed_days: null,
     });
@@ -148,7 +143,6 @@ describe("a type's retention policy", () => {
     expect(await window(keeping.id)).toEqual({ feed_days: null });
     expect(await window(grandchild.id)).toEqual({ feed_days: null });
     expect(await window(regrandchild.id)).toEqual({ feed_days: 9 });
-    // A type with no policy anywhere in its chain carries none.
     expect(await window(bare.id)).toBeUndefined();
   });
 
@@ -167,7 +161,6 @@ describe("a type's retention policy", () => {
       (listed.data.data as unknown as Declared[]).find((t) => t.id === id);
     expect(find(parent.id)?.retention_policy).toEqual({ feed_days: 30 });
     expect(find(keeping.id)?.retention_policy).toEqual({ feed_days: null });
-    // The type itself answers 30; the listing shows what it declares.
     expect(find(inheriting.id)).toBeDefined();
     expect(find(inheriting.id)).not.toHaveProperty("retention_policy");
     expect((await client.getType(inheriting.id)).data.retention_policy).toEqual(

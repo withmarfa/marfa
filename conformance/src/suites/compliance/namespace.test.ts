@@ -1,23 +1,4 @@
-/**
- * Conformance for the namespace grammar.
- *
- * The grammar:
- *   core.<segment>...         — two or more segments
- *   system.<segment>...       — two or more segments
- *   app.<app-name>.<type>     — exactly three segments
- *   user.<segment>...         — two or more segments
- *   common.<segment>...       — two or more segments, registered only by
- *                                installing a plugin
- *   <publisher>.<type>...     — two or more segments where the first is a
- *                                non-reserved-root handle
- *
- * Reserved roots (`core`, `system`, `app`, `user`, `marfa`, `common`) cannot
- * be claimed as publisher handles. `core.*` and `system.*` types ship with the
- * server's type package, `marfa.*` is held for the platform, and none of the
- * three can be registered over HTTP at all:
- * the refusal is unconditional, which keeps registration and archive restore
- * in agreement about what the dataset may contain.
- */
+// `core`, `system` and `marfa` cannot be registered over HTTP at all, so registration and archive restore agree on what a dataset may contain.
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
@@ -45,9 +26,7 @@ afterAll(async () => {
 });
 
 async function narrowClient(label: string): Promise<MarfaClient> {
-  // `metadata.types:write` as well as content reach: the metadata gate runs
-  // first on the registration door, and a key without it never reaches the
-  // reserved-namespace check this file is about.
+  // `metadata.types:write` is needed as well as content reach: the metadata gate runs first, and a key without it never reaches the reserved-namespace check.
   const resp = await client.createKey({
     label,
     source: `${ctx.source}-${label}`,
@@ -65,10 +44,7 @@ describe("namespace grammar", () => {
       type: "user.namespace-accept-user",
       properties: {},
     });
-    // Named gate. The two create-time gates run in order — grammar, then
-    // registration — and this file does not pre-register `user.*` schemas, so
-    // stopping at the registration gate is what proves the grammar accepted
-    // the namespace.
+    // Two create-time gates run in order, grammar then registration, and no `user.*` schema is pre-registered, so stopping at the registration gate proves the grammar accepted the namespace.
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("unknown_type");
   });
@@ -79,8 +55,6 @@ describe("namespace grammar", () => {
       "common.namespace-accept-common.spike",
     ]) {
       const r = await client.createItem({ type, properties: {} });
-      // As for `user.*`, stopping at the registration gate proves the grammar
-      // took the root.
       expect(r.status, type).toBe(400);
       expect(r.error?.error.code, type).toBe("unknown_type");
     }
@@ -94,25 +68,13 @@ describe("namespace grammar", () => {
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("validation_error");
-    // The field is the witness. `validation_error` is the code every other
-    // shape failure on this door answers with, so the code alone would still
-    // pass if the grammar gate went and the body were refused elsewhere.
+    // The field is the witness: `validation_error` is the code every shape failure answers, so the code alone would pass if the grammar gate went.
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
     expect(errors?.[0]?.path).toBe("type");
   });
 
-  /**
-   * The roots the grammar refuses outright, which the tiered roots above do
-   * not cover and nothing else in this suite reached.
-   *
-   * Sixteen of them head a scope family, the twelve permission roots and
-   * `content`, `metadata`, `edge` and `profile`, so a type under one could
-   * be written and never granted: the `keys` family publishes literals like
-   * `keys.mint`, and `keys.thing:read` is not a scope at all, so a
-   * `keys.thing` type is an item no grant can reach. `space` heads nothing
-   * and is reserved so nobody may claim it; the grammar treats it the same.
-   */
+  // A type under a root that heads a scope family, such as `keys.thing`, would be an item no grant can reach; `space` heads nothing and is reserved so nobody may claim it.
   const REFUSED_ROOTS = [
     "schema",
     "keys",
@@ -140,9 +102,7 @@ describe("namespace grammar", () => {
         properties: {},
       });
       expect(r.status, root).toBe(400);
-      // `validation_error`, not `unknown_type`. The difference is the whole
-      // point: an unregistered publisher type answers `unknown_type` and
-      // could be registered, and these never can.
+      // `validation_error`, not `unknown_type`: an unregistered publisher type answers `unknown_type` and could be registered, and these never can.
       expect(r.error?.error.code, root).toBe("validation_error");
       const errors = r.error?.error.details?.errors as
         { path: string }[] | undefined;
@@ -216,13 +176,7 @@ describe("namespace grammar", () => {
     expect(errors?.[0]?.path).toBe("type");
   });
 
-  // A reserved namespace is a property of the build, not of the request:
-  // `core.*` and `system.*` ship with the type package, `marfa.*` is held for
-  // the platform, and no credential registers one over HTTP. Asserting it with the broadest
-  // credential the suite holds is the assertion with teeth. A narrower caller
-  // is refused by the ordinary permission check as well, so a rejection there
-  // would not distinguish "reserved namespaces are closed" from "this key
-  // lacks rights", and the rule could regress to credential-gated unnoticed.
+  // Asserted with the broadest credential: a narrower caller is refused by the permission check too, so the rule could regress to credential-gated unnoticed.
   it.each(["core", "system", "marfa"] as const)(
     "refuses %s.* registration from the broadest credential the suite holds",
     async (tier) => {
@@ -267,7 +221,6 @@ describe("namespace grammar", () => {
     });
     expect(accepted.status).toBe(201);
     trackType(ctx, `user.shared-registration-witness-${ctx.runId}`, client);
-    // A root that only begins with `common` is an ordinary publisher root.
     const publisher = await client.registerType({
       id: `common-pub.shared-registration-witness-${ctx.runId}`,
       version: 1,

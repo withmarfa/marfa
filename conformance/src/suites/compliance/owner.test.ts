@@ -707,10 +707,7 @@ describe("claiming the one owner", () => {
   });
 });
 
-/**
- * A fresh unclaimed server on its own state folder, for a test that claims it.
- * The claim happens once, so each way of claiming needs an instance of its own.
- */
+// A fresh unclaimed server on its own state folder: a claim happens once, so each way of claiming needs an instance of its own.
 type FreshInstance = {
   url: string;
   controlSocket: string;
@@ -746,7 +743,6 @@ const sessionCookies = (response: Response): string[] =>
     .filter((value) => value.includes("marfa_session="));
 const cookieHeader = (cookies: string[]): string =>
   cookies.map((value) => value.split(";")[0]).join("; ");
-/** What a cookie's attributes say, apart from its value and its clock-dependent expiry. */
 const cookieShape = (cookie: string): string[] =>
   cookie
     .split(";")
@@ -928,7 +924,6 @@ describe("signing the owner in at the claim", () => {
           headers: { cookie: cookieHeader(session) },
         });
         expect(read.status).toBe(200);
-        // The spent setup session signs in nothing.
         const again = await post("/setup/claim", OWNER, setupCookie);
         expect(again.status).toBe(409);
         expect(sessionCookies(again)).toEqual([]);
@@ -972,7 +967,6 @@ describe("a claim whose sign-in fails", () => {
             { ...OWNER, password },
             { ...headers },
           );
-        // An address that has spent its password attempts is refused its next sign-in.
         for (let i = 0; i < 10; i++)
           expect(
             signInOutcome(await signIn("incorrect owner password", address)),

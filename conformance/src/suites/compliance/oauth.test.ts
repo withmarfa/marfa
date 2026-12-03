@@ -9,7 +9,6 @@ let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 
-/** What a client that names no scope, and may refresh, is registered for. */
 const DATA_ALONE = [
   "content:read",
   "content:write",
@@ -26,21 +25,12 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * The run's server has no owner, so a flow that ends in a person's approval
- * is not driven here. What a client can reach without one is discovery,
- * registration and the token door's refusals, and those are asserted. The
- * authorization flow is `signed-in-apps.test.ts` and the device flow
- * `device-grant.test.ts`, each on a server of its own with an owner.
- */
+// The shared server has no owner, so a flow ending in a person's approval is driven in `signed-in-apps.test.ts` and `device-grant.test.ts`, each on a server of its own.
 describe("OAuth provider", () => {
   it("serves the authorization server metadata at the root, naming the instance's origin as its issuer", async () => {
     const r = await fetch(`${apiUrl}/.well-known/oauth-authorization-server`);
     expect(r.status).toBe(200);
     const doc = (await r.json()) as Record<string, unknown>;
-    // The issuer carries the server's configured base URL, which need not be
-    // the loopback address the suite dials: an origin, with no path and no
-    // trailing slash.
     const issuer = String(doc.issuer);
     expect(issuer).toBe(new URL(issuer).origin);
     for (const endpoint of [
@@ -144,7 +134,6 @@ describe("OAuth provider", () => {
         "schema.write",
         "system.view:write",
       ],
-      // Every permission that opens an admin tool.
       "/mcp/admin": Object.keys(ADMIN_TOOLS_BY_PERMISSION),
     };
     const items = await scopesAt("/mcp");
@@ -294,7 +283,6 @@ describe("OAuth provider", () => {
     expect(accepted.status).toBe(201);
     expect(accepted.data.redirect_uris).toEqual(["com.example.app:/callback"]);
 
-    // A scheme no domain names, and a reverse-domain scheme with an authority.
     for (const uri of ["exampleapp:/callback", "com.example.app://callback"]) {
       const refused = await register("native", uri);
       expect(refused.status, uri).toBe(400);

@@ -40,11 +40,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  // Removing the registrations removes their endpoints and deliveries.
   await cleanup(ctx);
 });
 
-/** The default a body is held to, as the chapter names it. */
 const MAX_BYTES = 25 * 1024 * 1024;
 
 interface Connector {
@@ -52,7 +50,6 @@ interface Connector {
   id: string;
 }
 
-/** A registration of its own: one per key, so one key per connector. */
 async function connector(label: string): Promise<Connector> {
   const own = await connectorFor(ctx, label, {
     register: { name: `${ctx.runId} ${label}` },
@@ -75,11 +72,7 @@ interface RawAnswer {
   body: string;
 }
 
-/**
- * A sender's request, written by hand: the headers go out in the order and
- * case given, repeats kept, and no credential is added. Fetch would fold a
- * repeated header and normalize its case before the server saw it.
- */
+// Written by hand so the headers keep their order, case and repeats: fetch would fold a repeated header and normalise its case.
 function send(
   base: string,
   path: string,
@@ -125,7 +118,6 @@ function codeOf(answer: RawAnswer): string | undefined {
   return (JSON.parse(answer.body) as { error?: { code?: string } }).error?.code;
 }
 
-/** A `Retry-After` in whole seconds, and not zero. */
 function expectRetryAfter(answer: RawAnswer, what: string): void {
   expect(answer.headers["retry-after"], what).toMatch(/^[1-9]\d*$/);
 }
@@ -220,7 +212,6 @@ describe("endpoints", () => {
     const listed = await owner.client.listInboundEndpoints(owner.id);
     expect(listed.data.data.map((row) => row.id)).toEqual([made.id]);
 
-    // The ends of the header name's length, and of the label's, are taken.
     for (const input of [
       { duplicate_header: "H" },
       { duplicate_header: "H".repeat(100) },
@@ -404,8 +395,7 @@ describe("endpoints", () => {
       if (actions.length >= 2) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    // A second retirement's record, had it been written, lands beside the
-    // first, so a settled count of two is its absence.
+    // The pause lets a second retirement's record, had one been written, land beside the first.
     await new Promise((r) => setTimeout(r, 300));
     actions = (await client.listAudit({ resource_id: made.id })).data.data
       .map((row) => row.action)
@@ -462,7 +452,6 @@ describe("the receiving door", () => {
     expect(stored?.sha256).toBe(
       createHash("sha256").update(body).digest("hex"),
     );
-    // Names are lower case, and the repeats of one name keep their order.
     const sent = [
       ["content-type", "application/json"],
       ["x-repeat", "one"],
@@ -949,8 +938,6 @@ describe("reading and handling", () => {
       const read = await reader.getInboundDeliveryBody(owner.id, id);
       expect(read.status).toBe(403);
     }
-    // Another connector naming this one's delivery under its own
-    // registration reaches nothing.
     const theirs = await connector("read-theirs");
     expect(
       (await theirs.client.getInboundDeliveryBody(theirs.id, id)).status,
@@ -1162,8 +1149,6 @@ describe("reading and handling", () => {
     expect(earlier.status).toBe(200);
     const earlierAt = earlier.data.data[0]?.handled_at;
 
-    // A repeated id is answered once, where it was first named, and a
-    // delivery marked before keeps the mark it had.
     const marked = await owner.client.markInboundDeliveriesHandled(owner.id, {
       ids: [d3, d1, d3, d0, d1],
       outcome: "processed",
@@ -1184,7 +1169,6 @@ describe("reading and handling", () => {
     expect(marked.data.data[1]?.handled_at).toBe(earlierAt);
     for (const row of marked.data.data) expect(row.handled_at).not.toBeNull();
 
-    // The order named is the order answered, not the order of arrival.
     const last = await owner.client.markInboundDeliveriesHandled(owner.id, {
       ids: [d4, d2],
       outcome: "duplicate",
@@ -1238,7 +1222,6 @@ describe("reading and handling", () => {
     }
     expect((await pending(owner)).map((d) => d.id)).toEqual([id]);
 
-    // Two hundred names, of one delivery, are two hundred ids and one answer.
     const taken = await owner.client.markInboundDeliveriesHandled(owner.id, {
       ids: Array.from({ length: 200 }, () => id),
       outcome: "processed",

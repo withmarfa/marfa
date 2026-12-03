@@ -25,19 +25,11 @@ import {
 const sha256 = (text: string): string =>
   createHash("sha256").update(text).digest("hex");
 
-/**
- * The MCP tools where a fixture must script what the server meets: a file
- * host reached by a name the server resolves as the fault
- * `resolve:<hostname>=<public>><loopback>` scripts, so its check sees a
- * public address and its socket reaches a host on loopback, and the server's
- * clock moved past a confirmation's life.
- */
+// A file host resolved by the `resolve:<hostname>=<public>><loopback>` fault, so the server's check sees a public address and its socket reaches loopback.
 const PUBLIC_ADDRESS = "93.184.216.34";
 const FETCH_MAX_BYTES = 4096;
 const CONFIRMATION_LIFE_MS = 5 * 60 * 1000;
-/** How many files the server fetches for tools at once. */
 const FETCHES_AT_ONCE = 4;
-/** How many fetches one credential's tool calls make in a window. */
 const FETCHES_PER_WINDOW = 30;
 
 let server: FreshServer;
@@ -80,7 +72,6 @@ afterAll(async () => {
   await stopFreshServers();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A connection with a key of its own, holding what the working key holds. */
 async function connectWithNewKey(label: string): Promise<McpConnection> {
   const minted = await new MarfaClient({
     baseUrl: server.apiUrl,
@@ -103,7 +94,6 @@ function owner(): MarfaClient {
 interface FileHost {
   port: number;
   hits(): number;
-  /** The host's address under `name`, which the server resolves as public. */
   at(name: string, path: string): Promise<string>;
 }
 

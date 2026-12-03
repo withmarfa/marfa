@@ -42,7 +42,6 @@ function bearer(key: string): Record<string, string> {
   return { authorization: `Bearer ${key}` };
 }
 
-/** A declared body of the bulk cap, of which nothing is sent. */
 function heldBulk(headers: Record<string, string>) {
   return declareOversizeBody(`${server.apiUrl}/items/bulk`, {
     method: "POST",
@@ -498,7 +497,6 @@ describe("a body on a request no operation reads one for", () => {
 });
 
 const OPEN_CAP = 32768;
-// Registration has its own smaller cap (`keys-and-oauth/register-body-cap`).
 const OPEN_DOORS = [
   "/owner",
   "/setup/exchange",
