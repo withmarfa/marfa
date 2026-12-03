@@ -274,7 +274,7 @@ pub(crate) enum Changed {
     Deleted,
 }
 
-/// Which values of a row a caller may see, by the items they name.
+/// Which values of a row a caller may see.
 pub(crate) struct Sight {
     every: bool,
     seen: HashMap<String, bool>,

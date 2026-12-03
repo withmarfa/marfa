@@ -93,7 +93,7 @@ const READABLE: &str = "readable_types";
 
 /// Filters and totals treat values withheld from this reader as absent.
 pub(super) struct Withholding {
-    /// Whether the reader may read every type, which shows it an id no item holds.
+    /// Whether the reader may read every type, which shows it unheld and unrecorded ids.
     every: bool,
     /// The types the reader may read, or `None` for every type an item holds.
     readable: Option<Vec<String>>,
