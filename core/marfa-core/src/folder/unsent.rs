@@ -51,7 +51,7 @@ impl Folder {
         for write in waiting {
             if let Some(item) = write.item_id.as_deref() {
                 kinds.entry(item).or_default().push(write.kind);
-                if write.kind == WriteKind::DeleteItem || state::moves(write, &self.folder) {
+                if write.kind.deletes_item() || state::moves(write, &self.folder) {
                     leaving.insert(item);
                 }
             }
@@ -125,7 +125,7 @@ impl Folder {
             }
         }
         for (item, writes) in &kinds {
-            if writes.contains(&WriteKind::DeleteItem)
+            if writes.iter().any(|kind| kind.deletes_item())
                 && !created(item)
                 && !bound_items.contains(item)
             {

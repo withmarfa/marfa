@@ -1036,6 +1036,7 @@ const invocations: Record<string, () => string[]> = {
   "items get": () => [ID],
   "items update": () => ["--version", "1", "--properties", "{}", ID],
   "items trash": () => [ID],
+  "items trash-named": () => [ID],
   "items restore": () => [ID],
   "items transition": () => ["--state", "archived", ID],
   "items versions": () => [ID],

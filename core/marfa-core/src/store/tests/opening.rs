@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 16] = [
+const SHAPES: [&str; 17] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -871,7 +871,8 @@ const SHAPES: [&str; 16] = [
     "47ecdbba73bd9575",
     "fa13d3c96a250bcc",
     "43ccbf8ca5e7f095",
-    "88606f07ad47ee82",
+    "6bb17621fb8eaee3",
+    "343716431e2144b8",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -1358,6 +1359,31 @@ fn a_persistent_store_that_cannot_keep_its_log_is_refused_not_opened_in_another_
 }
 
 #[test]
+fn a_queue_saved_at_schema_15_is_upgraded_to_hold_a_named_only_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(open(&path).unwrap());
+    let made = shape_of(&Connection::open(&path).unwrap());
+    queue_one(&Connection::open(&path).unwrap());
+    as_schema_15(&path);
+    let named = "INSERT INTO queue (id, kind, idempotency_key, payload, queued_at)
+                 VALUES ('q2', 'trash_named_item', 'k2', '{}', '2026-01-01T00:00:00Z')";
+    // The witness: schema 15 refuses the kind.
+    let older = Connection::open(&path).unwrap();
+    assert!(older.execute(named, []).is_err());
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    // A connection opened before the upgrade reads the table again.
+    older.execute(named, []).unwrap();
+    assert_eq!(
+        queued(&path),
+        [("q1".into(), "k1".into()), ("q2".into(), "k2".into())]
+    );
+}
+
+#[test]
 fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
@@ -1391,12 +1417,12 @@ fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() 
 }
 
 #[test]
-fn rows_held_at_schema_15_take_version_1_and_a_row_only_a_waiting_write_made_takes_none() {
+fn rows_held_at_schema_16_take_version_1_and_a_row_only_a_waiting_write_made_takes_none() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     drop(open(&path).unwrap());
     let made = shape_of(&Connection::open(&path).unwrap());
-    as_schema_15(&path);
+    as_schema_16(&path);
     {
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(

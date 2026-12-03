@@ -85,6 +85,10 @@ fn a_reading_handle_is_refused_at_every_write_door() {
         ),
         ("delete_item", reader.delete_item("x").unwrap_err()),
         (
+            "trash_named_item",
+            reader.trash_named_item("x").unwrap_err(),
+        ),
+        (
             "delete_item_at",
             reader
                 .delete_item_at(
@@ -388,7 +392,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
     );
     assert_eq!(
         refusals.len(),
-        64,
+        65,
         "an entry has gone from the list above, and a door dropped from \
          it is a door nothing here covers"
     );

@@ -98,8 +98,11 @@ describe("the names of the audit log's actions", () => {
     expect((await client.restoreItem(id)).ok).toBe(true);
     const trashing = new Date(Date.now() - 1000).toISOString();
     expect((await client.trashItems([id])).ok).toBe(true);
+    expect((await client.restoreItem(id)).ok).toBe(true);
+    expect((await client.trashNamedItems([{ id }])).ok).toBe(true);
     expect((await client.purgeItem(id)).ok).toBe(true);
     await expectSince("items.trash", trashing);
+    await expectSince("items.trash_named", trashing);
 
     await expectActions("an item", id, [
       "item.create",

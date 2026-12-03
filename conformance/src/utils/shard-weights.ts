@@ -13,6 +13,7 @@ export const SHARD_SECONDS: Readonly<Record<string, number>> = {
   "src/suites/compliance/bucket-sharing.test.ts": 35,
   "src/suites/compliance/bulk-job-holds.test.ts": 25,
   "src/suites/compliance/bulk-job-long.test.ts": 80,
+  "src/suites/compliance/cloud-connector.test.ts": 300,
   "src/suites/compliance/database-file.test.ts": 40,
   "src/suites/compliance/event-retention.test.ts": 55,
   "src/suites/compliance/export-credential.test.ts": 30,

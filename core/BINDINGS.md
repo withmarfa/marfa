@@ -20,6 +20,8 @@ An app that deletes a selection previews, then trashes, on `Core` (the Swift bin
 - Until `trash_items` returns, a write to an item it names or lists in `takes` (to any item, where a `takes` was truncated) is refused `Validation` with the code `item_being_removed` and its `id` in the details. That includes a create that names the item's natural key, a move of an edge to start from it, a release of a write to it, a change to it as a view or a folder, and a second trash or a purge of it. A purge holds its item the same way, and refuses while a write to the item, or a create that names its `source_id`, waits. Where a `takes` was truncated, a create that names an id or a `source_id` is refused too, while a create that names neither, a new view or a new folder is not. Try again once the call returns.
 - A `Network` failure may follow a trash the server made. The `item.trashed` events settle the copy; preview again before trashing again.
 
+To delete one item and nothing that hangs from it, such as an app's own settings item, queue `trash_named_item(id)` (`trashNamedItem` in the Node module) instead of `delete_item`. The write is a `trash_named_item`, behaves in the queue as a delete does, and its drain sends `POST /items/trash-named`, so cascade children and parts stay where they are.
+
 ## Read many rows, and what changed
 
 An app that holds what it shows in memory reads many rows in one call, then rereads only what changed. On `Core`:

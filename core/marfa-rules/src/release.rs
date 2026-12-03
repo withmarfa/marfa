@@ -1,7 +1,7 @@
 //! The server releases a device core works with.
 
 /// The oldest server release this core works with, as the root's `version` writes it.
-/// 0.0.125 is the first release that gives table rows versions; a device cannot read a table of an older one.
+/// 0.0.125 is the first release with table row versions and `POST /items/trash-named`, which a device needs.
 pub const OLDEST_SERVER: &str = "0.0.125";
 
 /// Whether the release a server names is older than [`OLDEST_SERVER`]. A name
