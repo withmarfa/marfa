@@ -1,11 +1,3 @@
-/**
- * Memory at rest on a server with an object store attached.
- *
- * Boots a server of its own on an empty instance with the `MARFA_OBJECT_STORE_*` settings in
- * the environment (`pnpm garage:up` writes them), checks that the instance
- * lists the store, lets it settle and reads its memory. It stops only the
- * server it started.
- */
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { scalar } from "../../src/utils/scale/figures.js";

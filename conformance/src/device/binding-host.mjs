@@ -1,52 +1,4 @@
-// The process that holds the device's binding, so a fixture can drive it.
-//
-// A fixture runs the scripted server in its own process. An engine call that
-// blocks its thread, as a synchronous one does while it reads from the
-// server, would stop that server answering if both shared a process, so the
-// binding lives here and the fixture talks to it over the IPC channel. Each
-// request carries an `id` and is answered by a reply with the same `id`, in
-// whatever order the calls finish, so two calls can be in flight at once.
-// `binding-adapter.ts` is the other end.
-//
-// The messages, each from the fixture with an `id`:
-//   { op: "open", handle, path, url?, key?, reader? }
-//   { op: "call", handle, method, args }   the method of the core opened as
-//                                          `handle`; an argument of the form
-//                                          { $stop: name } is that stop
-//   { op: "folder-call", method, args }  a Folders method, including debug
-//                                        retained-folder operations
-//   { op: "folder-watch", name, dir }    a folder watch with ordered events
-//   { op: "reentry", action, handle }    dispatcher probe start/answers/stop
-//   { op: "stop", name, action: "new" | "raise" }
-//   { op: "subscribe", handle, name, kind: "follow" | "watch", toldUnreachable,
-//     slowMs?, throwAt?, openOnEnd? }   a listener that blocks `slowMs` in each
-//                                       change, throws in the change numbered
-//                                       `throwAt` (from 0), or, as it is told
-//                                       it ended, opens the store `openOnEnd`
-//                                       names and sends what came of it
-//   { op: "unsubscribe", name }
-//   { op: "forget", handle }              lets go of the core opened as
-//                                         `handle` and collects it
-//   { op: "try-open", path, url?, key? }  opens the store as a writer would and
-//                                         holds it, answering the role it got
-//   { op: "replace-refused", handle, path, url?, key? }  replaces the store
-//                                         the writer refuses with an empty one
-//                                         and holds it as `handle`
-//   { op: "read-unsent", path }           lists the writes the store holds
-//                                         that the server has not taken, with
-//                                         their confirmation
-//   { op: "remove-store", path, confirmation }
-//                                         removes the store, agreeing to lose
-//                                         the writes `confirmation` was given
-//                                         with
-//   { op: "remove-store-all", path }      removes the store, agreeing to lose
-//                                         every write it holds
-//   { op: "hook", name, point, arg? }      the debug build's testHooks
-//   { op: "clock", name, arg? }           the debug build's testClock
-//   { op: "exit" }
-// A reply is { id, ok: true, value } or { id, ok: false, error }. A
-// subscription also sends { event: "change", name, change } for each change
-// and, last, { event: "end", name, error }.
+// Holds the binding in its own process: an engine call that blocks its thread would stop the scripted server answering if they shared one.
 import { createRequire } from "node:module";
 
 const modulePath = process.env.MARFA_DEVICE_MODULE;
@@ -54,7 +6,6 @@ if (modulePath === undefined || modulePath === "") {
   throw new Error("MARFA_DEVICE_MODULE is unset");
 }
 const binding = createRequire(import.meta.url)(modulePath);
-// Counters are opt-in so ordinary debug clients never pay to record them.
 binding.testHooks?.observe(true);
 
 const cores = new Map();
@@ -62,15 +13,10 @@ let folders;
 let reentryProbe;
 const stops = new Map();
 const subscriptions = new Map();
-// Cores a fixture opened to see whether it could, kept so they are not
-// collected while the fixture still reads what they hold.
+// Cores a fixture opened to see whether it could, kept so they are not collected while the fixture still reads what they hold.
 const probes = [];
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 
-/**
- * Opens the store the way a writer does, answering the role it was given: a
- * second opener while another holds the writer's role is a reading handle.
- */
 function tryOpen(message) {
   try {
     const opened = binding.MarfaCore.open(
@@ -85,7 +31,6 @@ function tryOpen(message) {
   }
 }
 
-/** A thrown error as data: its code, its message and the fields it carries. */
 function describe(thrown) {
   if (thrown === null || thrown === undefined) return null;
   if (!(thrown instanceof Error)) return { message: String(thrown) };

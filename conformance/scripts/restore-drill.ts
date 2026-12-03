@@ -1,33 +1,7 @@
 /**
- * The restore drill: an instance thrown away and rebuilt from its bucket, or
- * its backup folder, alone, every line and every file checked.
- *
+ * The restore drill: an instance thrown away and rebuilt from its bucket, or its backup folder, alone, every line and every file checked.
  *   tsx scripts/restore-drill.ts [--folder] [--state <dir>] [--keep]
- *
- * Needs `MARFA_SERVER_BIN`. With the bucket, it needs the `MARFA_OBJECT_STORE_*` names in the
- * environment too, which it reads and never prints. `MARFA_OBJECT_STORE_PREFIX` is not read:
- * the drill sets it to a prefix of its own, `drill/<id>`, and removes what is
- * under it, with its own state directory, at the end unless `--keep` is
- * given. With `--folder`, the servers back up to `<state>/folder` through
- * `MARFA_BACKUP_PATH` and no object store is attached.
- *
- * 1. A source server boots on the bucket or the folder and is given a
- *    registered type with a table and its rows, notes with a history, one in
- *    the trash, files (one large enough to take the object store's multipart
- *    path), edges with properties and a stored setting. Replication copies
- *    every file to the bucket or the folder, and the owner takes a backup.
- * 2. The source is fingerprinted: an archive export of everything, its
- *    file, instance, item, version, edge and row lines, and every file's
- *    bytes as served.
- * 3. The source stops, and its whole data directory is deleted.
- * 4. A fresh server boots on an empty data directory and the same bucket or
- *    folder, lists the backup in the source's folder and restores it.
- * 5. The restored server is fingerprinted the same way, with every file read
- *    from the bucket or the folder, and the two must agree line for line and
- *    byte for byte.
- *
- * The report is printed and written to `reports/restore-drill.md` beside
- * the state directory; the exit code is non-zero on any mismatch.
+ * Needs `MARFA_SERVER_BIN`, and with the bucket the `MARFA_OBJECT_STORE_*` names, which it reads and never prints.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -47,17 +21,12 @@ import { same } from "../src/utils/drill.js";
 import { parseEnvFile } from "../src/utils/target.js";
 import { bootServer, serverProgram, stopServer } from "./marfa-server.js";
 
-/** The names the bucket needs. The endpoint and the addressing style may be
- *  unset, which names the provider's own defaults. */
 const REQUIRED_NAMES = [
   "MARFA_OBJECT_STORE_BUCKET",
   "MARFA_OBJECT_STORE_REGION",
   "MARFA_OBJECT_STORE_ACCESS_KEY_ID",
   "MARFA_OBJECT_STORE_SECRET_ACCESS_KEY",
 ] as const;
-/** Well past the object store's multipart threshold (the upload's part
- *  size, 5 MiB), so the restore reads a multipart object back as well as a
- *  single-part one. */
 const LARGE_BLOB_BYTES = 70 * 1024 * 1024;
 const ROWS = 250;
 const NOTES = 40;
@@ -95,7 +64,6 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** What an answer must be, or the drill stops naming the step. */
 function expectOk<T>(
   step: string,
   answer: { ok: boolean; status: number; data: T; error?: unknown },
@@ -109,9 +77,7 @@ function expectOk<T>(
 }
 
 interface Server {
-  /** The owner, through the private local command. */
   owner: MarfaClient;
-  /** A key minted with no narrowing, which reaches everything. */
   everything: MarfaClient;
 }
 
@@ -131,7 +97,6 @@ async function serverAt(state: string): Promise<Server> {
   };
 }
 
-/** Runs a housekeeping job until it reports nothing left to do. */
 async function replicateToZero(owner: MarfaClient): Promise<number> {
   let copied = 0;
   for (let i = 0; i < 100; i++) {
@@ -153,7 +118,6 @@ async function replicateToZero(owner: MarfaClient): Promise<number> {
   throw new Error("blob-replicate never reached remaining: 0");
 }
 
-/** The source's contents, written through a key that reaches everything. */
 async function fill(
   client: MarfaClient,
   id: string,
@@ -270,7 +234,6 @@ interface Fingerprint {
   files: Record<string, string>;
 }
 
-/** A value with every object's keys in order, since JSON gives key order no meaning. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value === null || typeof value !== "object") return value;
@@ -281,7 +244,6 @@ function canonical(value: unknown): unknown {
   );
 }
 
-/** Every line an archive of everything carries, sorted, and every file's bytes as served. */
 async function fingerprint(
   client: MarfaClient,
   files: readonly string[],
@@ -355,7 +317,7 @@ async function deletePrefix(prefix: string): Promise<number> {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  serverProgram(); // fails before the bucket is touched
+  serverProgram();
   if (!args.folder) requireBucketEnv();
 
   const id = randomBytes(4).toString("hex");
@@ -404,7 +366,6 @@ async function main(): Promise<void> {
     });
 
   try {
-    // 1. The source, filled and backed up.
     await boot(sourceState);
     const source = await serverAt(sourceState);
     const { files, bytes } = await fill(source.everything, id);
@@ -421,18 +382,15 @@ async function main(): Promise<void> {
       `Source \`${sourceId}\`: ${String(ROWS)} rows, ${String(NOTES)} notes, ${String(files.length)} files of ${String(bytes)} bytes, ${String(copied)} copies made to the ${args.folder ? "folder" : "bucket"}; backup \`${backup.name}\`, ${String(backup.size_bytes)} bytes.`,
     );
 
-    // 2. What the source holds.
     const before = await fingerprint(source.everything, files);
     say(
       `Source fingerprint: ${LINE_FILES.map((name) => `${String(before.lines[name].length)} ${name} lines`).join(", ")}.`,
     );
 
-    // 3. The source's data, thrown away.
     await stopServer({ state: sourceState });
     rmSync(sourceState, { recursive: true, force: true });
     say("Source stopped and its data directory deleted.");
 
-    // 4. A fresh server on the same bucket or folder, restoring the backup.
     await boot(restoredState);
     const restored = await serverAt(restoredState);
     const listed = expectOk(
@@ -455,8 +413,6 @@ async function main(): Promise<void> {
       `Restored \`${backup.name}\` into a fresh server: ${JSON.stringify({ ...answer, not_restored: undefined })}.`,
     );
 
-    // 5. What the restored server holds, every file read from the bucket or
-    //    the folder.
     const after = await fingerprint(restored.everything, files);
     say("");
     say("## Comparison");
@@ -482,8 +438,6 @@ async function main(): Promise<void> {
     );
   } catch (err) {
     say("");
-    // The first line only: a boot's failure goes on to quote the server
-    // log, which belongs in the step's output rather than the report.
     const message = err instanceof Error ? err.message : String(err);
     say(`Aborted: ${message.split("\n")[0] ?? ""}`);
     failures.push("the drill aborted before its comparison");

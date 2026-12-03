@@ -3,80 +3,15 @@ import { mkdtempSync, realpathSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 /**
- * Boot the server `MARFA_SERVER_BIN` names for the suite, mint its first key,
- * and write the env file the run sources. The restore drill imports
- * `bootServer` and `stopServer` to boot the same way, twice.
- *
+ * Boot the server `MARFA_SERVER_BIN` names for the suite, mint its first key, and write the env file the run sources. The restore drill imports `bootServer` and `stopServer`.
  *   tsx scripts/marfa-server.ts up [--state <dir>] [--port <n>] [--env K=V ...]
- *
- * The server listens on IPv4 loopback, on `--port`, else `MARFA_PORT`, else a
- * free port this script picks. On a port it picks, the server is reached at
- * `http://localhost:<port>`, which is also its sign-in address: passkeys
- * refuse an IP address. A named port keeps the address the last boot of the
- * same state had on that port, and otherwise leaves it unset, and so
- * do `--env MARFA_SIGN_IN_ADDRESS=` and a server without its test hooks, which
- * reads no seed. Once `/health` answers on `127.0.0.1`, the server is reached
- * at the address it reports as its own, where that is `localhost`, and at
- * `127.0.0.1` otherwise.
- * Readiness comes from this boot's log before any health request is sent. Each `--env K=V` is a setting for the boot
- * (`conformance/TARGET-INTERFACE.md` lists the ones a fixture may pass), and wins over
- * the script's own defaults and the caller's environment.
- *   tsx scripts/marfa-server.ts down [--state <dir>]
- *   tsx scripts/marfa-server.ts status [--state <dir>]
+ *   tsx scripts/marfa-server.ts down|status|log|scratch [--state <dir>]
  *   tsx scripts/marfa-server.ts refused [--state <dir>] [--env K=V ...]
  *   tsx scripts/marfa-server.ts restart [--state <dir>] [--signal TERM|INT|KILL] [--env K=V ...]
  *   tsx scripts/marfa-server.ts clock [--state <dir>] advance <ms>|pause|resume
  *   tsx scripts/marfa-server.ts fault [--state <dir>] set <name>[=<arg>] | clear [<name>] | list
- *   tsx scripts/marfa-server.ts log [--state <dir>]
- *   tsx scripts/marfa-server.ts scratch [--state <dir>]
- *
- * `refused` boots the same server on a state directory and waits for it to end
- * instead of for `/health`: for a boot that is meant to be refused.
- *
- * `log` prints what the server wrote to its log, then to stderr.
- *
- * `scratch` prints `{"files":[..]}`, the sorted names of the files in the
- * server's own working folder (the tmp folder of the disk store) now: what an
- * upload, an export or a backup spools there while it is in flight, which the
- * server removes once the work ends. A server with no such folder, or none in
- * it, prints an empty list.
- *
- * `restart` stops the server with the signal (`TERM` by default), prints how
- * it ended as `[marfa-server] previous exit {"code":..,"signal":..,"ms":..}`,
- * and boots it again on the same data. The URL may change and the env file is
- * rewritten.
- *
- * `clock pause` stops real-time drift; `clock resume` catches up again.
- * `clock advance` moves the server's clock forward. The server refuses a
- * negative step. The adapter keeps the offset in the state directory and
- * passes it back on the next boot, so a restarted server does not go back in
- * time. `fault set` arms a named fault, `fault clear` removes one or all, and
- * `fault list` prints `{"faults":[{"name":..,"arg":..,"waiting":..,"fired":..}],"queued_writes":[..]}`,
- * with `held_when_answered` on a `release` fault that has acted and the audit
- * action of each write waiting on the writer. A server starts with no fault.
- *
- * The state directory holds the SQLite file, the blob folder, the server log
- * (what the server wrote to stdout, which is JSON lines only), what it wrote
- * to stderr, the pid, the exit record, the clock offset and the env file. It
- * defaults to `.marfa-state` in the working directory. `down` stops the server and then removes them, so the
- * next `up` is a fresh instance: a database that outlives the bucket it was
- * pointed at registers a second object store on the next boot. The directory
- * itself stays, because `garage/` sits inside it and is the garage script's.
- *
- * `stopServer` stops and nothing more, because the restore drill reads the
- * database of a server it has just stopped.
- *
- * `MARFA_SERVER_BIN=<program>` names the server to start, under
- * `run-server.mjs`, which writes how it ended to `server.exit`. The state
- * directory is its working directory. It must carry its test hooks (a build
- * with `--features test-hooks`), which the settings below switch on, unless
- * the run's environment sets `CONFORMANCE_SERVER_HOOK_FREE=true`: then it is
- * a release build started as a person starts it, and the boot turns the
- * limiter and file reading off through `PATCH /config`. The claim and the
- * keys go through the private socket. A target whose sign-in door answers
- * `404 not_found` has no owner sign-in, and the env file then carries no
- * owner cookie or session file. `clock` and `fault` fail plainly against a
- * target without the hooks.
+ * On a port it picks, the server is reached at `http://localhost:<port>`, which is also its sign-in address: passkeys refuse an IP address.
+ * `stopServer` stops and nothing more, because the restore drill reads the database of a server it has just stopped.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -118,7 +53,6 @@ import {
 const HEALTH_BUDGET_MS = 180_000;
 const HEALTH_POLL_MS = 250;
 const SHUTDOWN_BUDGET_MS = 20_000;
-/** How long a boot meant to be refused may take to end. */
 const REFUSAL_BUDGET_MS = 60_000;
 
 const RUN_SERVER = resolve(
@@ -139,24 +73,17 @@ interface Args {
     | "log"
     | "scratch";
   state: string;
-  /** For `image`: the directory the copy is made into. */
   to?: string;
   port?: number;
   env: Record<string, string>;
   signal: StopSignal;
-  /** What follows the options: the subcommand of `clock` and `fault`. */
   words: string[];
 }
 
-/** What a boot needs: the state directory, and a port when one is wanted. */
 export interface BootOptions {
   state: string;
   port?: number;
   controlOnly?: boolean;
-  /**
-   * Settings for this boot, by name. They win over the script's defaults
-   * and over the environment the script was started in.
-   */
   env?: Record<string, string>;
 }
 
@@ -236,7 +163,6 @@ function paths(state: string) {
   };
 }
 
-/** A port named by `MARFA_PORT`, when it names one. */
 function namedPort(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
   const port = Number(raw);
@@ -248,30 +174,16 @@ function namedPort(raw: string | undefined): number | undefined {
   return port;
 }
 
-/**
- * Whether the run's own environment says the program is a release build
- * without test hooks, which a measuring run starts as a person does.
- */
 function hookFreeRun(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.CONFORMANCE_SERVER_HOOK_FREE === "true";
 }
 
-/**
- * What the environment cannot set on a program without test hooks, since it
- * reads no setting from the environment there: a measuring run turns the
- * limiter and file reading off through `PATCH /config` once it has claimed.
- */
 const MEASURING_SETTINGS = {
   rate_limit_enabled: false,
   enrichment_enabled: false,
   enrichment_ocr_enabled: false,
 };
 
-/**
- * The stored settings a server with hooks seeds from these variables, which a
- * server without hooks ignores: the adapter writes them through
- * `PATCH /config` instead, as an owner would. An empty value sets nothing.
- */
 const SEEDED_BY_NAME: Record<string, "text" | "boolean"> = {
   MARFA_BACKUP_PATH: "text",
   MARFA_OBJECT_STORE_BUCKET: "text",
@@ -298,10 +210,7 @@ function storedFrom(env: Record<string, string | undefined>) {
   return body;
 }
 
-/**
- * The program `MARFA_SERVER_BIN` names. It is never guessed: a release build
- * without the test hooks would boot and fail every fixture that needs them.
- */
+/** It is never guessed: a release build without the test hooks would boot and fail every fixture that needs them. */
 export function serverProgram(env: NodeJS.ProcessEnv = process.env): string {
   const program = env.MARFA_SERVER_BIN;
   if (program === undefined || program === "") {
@@ -322,10 +231,6 @@ function readPid(pidFile: string): number | undefined {
   return Number.isInteger(pid) && pid > 0 ? pid : undefined;
 }
 
-/**
- * The tail of the server's output, with the one-time secret taken out: its
- * log (stdout) and, when it wrote any, what it printed to stderr.
- */
 function logTail(p: ReturnType<typeof paths>): string {
   const tail = (path: string) =>
     existsSync(path)
@@ -339,27 +244,19 @@ function logTail(p: ReturnType<typeof paths>): string {
   return err === "" ? out : `${out}\n--- stderr ---\n${err}`;
 }
 
-/** What this boot alone wrote to the log and to stderr. */
 function bootOutput(started: Started, p: ReturnType<typeof paths>): string {
   const since = (path: string, start: number) =>
     existsSync(path) ? readFileSync(path).subarray(start).toString("utf8") : "";
   return `${since(p.log, started.logStart)}\n${since(p.stderr, started.errStart)}`;
 }
 
-/** How the server ended, as the supervisor recorded it. */
 function describeExit(exitFile: string): string {
   return existsSync(exitFile)
     ? readFileSync(exitFile, "utf8")
     : "(no exit record)";
 }
 
-/**
- * Whether a `/health` answer is the report of a server that is up with a
- * component down. A boot onto a damaged database file is that: the report
- * says `down` as soon as any statement, a scheduled backup's among them,
- * meets a damaged page, so a boot that waited for 200 would depend on
- * whether its first poll beat that statement.
- */
+/** A boot onto a damaged database file reports `down` as soon as any statement meets a damaged page, so a boot that waited for 200 would depend on whether its first poll beat that statement. */
 function reportsHealth(status: number, text: string): boolean {
   if (status !== 503) return false;
   try {
@@ -370,10 +267,7 @@ function reportsHealth(status: number, text: string): boolean {
   }
 }
 
-/**
- * Waits for `/health` to answer, and gives up the moment the server ends,
- * so a boot that was refused is reported as that and not after the budget.
- */
+/** Gives up the moment the server ends, so a refused boot is reported as that and not after the budget. */
 async function waitForHealth(
   started: Started,
   p: ReturnType<typeof paths>,
@@ -388,8 +282,6 @@ async function waitForHealth(
       );
     }
     if (!url && existsSync(p.log)) {
-      // A restart appends to the log. Only complete records from this boot
-      // can identify its listener; an old port may now belong to anyone.
       const lines = readFileSync(p.log)
         .subarray(started.logStart)
         .toString("utf8")
@@ -439,11 +331,7 @@ async function waitForHealth(
   );
 }
 
-/**
- * The address the server at `url` signs in at, when that is this machine's
- * name, and `url` otherwise: passkeys refuse an IP address, so a server
- * with a name to sign in at is reached by it.
- */
+/** Passkeys refuse an IP address, so a server with a name to sign in at is reached by it. */
 async function reachedAt(url: string): Promise<string> {
   const found = await fetch(`${url}/.well-known/oauth-authorization-server`, {
     signal: AbortSignal.timeout(5_000),
@@ -455,22 +343,16 @@ async function reachedAt(url: string): Promise<string> {
   return host.startsWith("localhost:") ? `${protocol}//${host}` : url;
 }
 
-/** A server started and not yet known to be up. */
 interface Started {
   child: ChildProcess;
-  /** Where in the log this boot begins, in bytes. */
   logStart: number;
-  /** Where its stderr file ended before this boot. */
   errStart: number;
-  /** Whether the supervisor has ended, which it does when the server does. */
   ended: () => boolean;
   controlSocket: string;
   authSecret: string;
-  /** Whether this script chose the port, so a taken one is worth another try. */
   picked: boolean;
 }
 
-/** Whether `port` can be bound on `host` now; a host this machine lacks counts as free. */
 function bindable(port: number, host: string): Promise<boolean> {
   return new Promise((resolveBindable) => {
     const probe = createServer();
@@ -483,7 +365,6 @@ function bindable(port: number, host: string): Promise<boolean> {
   });
 }
 
-/** A port the system has just handed out on loopback and taken back, free on `::1` too. */
 async function freePort(): Promise<number> {
   for (let tries = 0; tries < 20; tries++) {
     const port = await new Promise<number>((resolvePort, reject) => {
@@ -503,7 +384,6 @@ async function freePort(): Promise<number> {
   throw new Error("no port was free on both loopback addresses");
 }
 
-/** The offset the last `clock advance` left, in ms; zero when none did. */
 function readClockOffset(file: string): number {
   if (!existsSync(file)) return 0;
   const offset = Number(readFileSync(file, "utf8").trim());
@@ -528,18 +408,13 @@ async function startServer(args: BootOptions): Promise<Started> {
     );
   cleanupControlDirectory(args.state);
   mkdirSync(p.blobs, { recursive: true });
-  // The folder holds the server's keys, and `--state` takes any name, so
-  // it ignores itself rather than relying on the root `.gitignore` knowing
-  // the name.
   writeFileSync(resolve(args.state, ".gitignore"), "*\n");
 
   const named =
     args.port ??
     namedPort(args.env?.MARFA_PORT) ??
     namedPort(process.env.MARFA_PORT);
-  // The port is known before the start, so the sign-in address can name it.
   const port = named ?? (await freePort());
-  // A caller that names the socket owns its folder and what stands there.
   const namedSocket = args.env?.MARFA_CONTROL_SOCKET;
   let controlSocket: string;
   if (namedSocket === undefined) {
@@ -572,75 +447,39 @@ async function startServer(args: BootOptions): Promise<Started> {
     MARFA_AUTH_SECRET: authSecret,
     MARFA_DATABASE_PATH: p.db,
     MARFA_BLOB_PATH: p.blobs,
-    // Passkeys need a host name, and an instance people reach has its
-    // sign-in address set. A port the caller names keeps what the last boot
-    // of this state had there.
     MARFA_SIGN_IN_ADDRESS:
       named === undefined ||
       retainedEnv.MARFA_API_URL === `http://localhost:${port}`
         ? `http://localhost:${port}`
         : undefined,
-    // Enrichment rewrites file items in the background, which would make
-    // exact-property assertions on blobs depend on timing. Off unless the
-    // caller says otherwise, as the limiter below is, so a fixture about
-    // enrichment can boot a server of its own with it on.
+    // Enrichment rewrites file items in the background, which would make exact-property assertions on blobs depend on timing.
     MARFA_ENRICHMENT_ENABLED: process.env.MARFA_ENRICHMENT_ENABLED || "false",
     MARFA_ENRICHMENT_OCR_ENABLED:
       process.env.MARFA_ENRICHMENT_OCR_ENABLED || "false",
-    // A probe that starts a link would otherwise start a real one on Marfa
-    // Cloud. Nothing listens on the discard port, so a start answers
-    // `cloud_unavailable`; a fixture about linking names its fake.
+    // A probe that starts a link would otherwise start a real one on Marfa Cloud; nothing listens on the discard port.
     MARFA_CLOUD_URL: process.env.MARFA_CLOUD_URL || "http://127.0.0.1:9",
-    // The orphan sweep purges what an earlier run reported once this much
-    // time has passed: zero, so a fixture can drive the report and the
-    // purge as two runs through the housekeeping door. The sweep's own
-    // cadence stays a day, but its first run is thirty seconds after boot
-    // and a run is a run — so a fixture that reads the report has to expect
-    // one of its own items to have been purged by the scheduler and ask
-    // again. Replication's cadence is an hour, so between an upload's own
-    // wake and the fixture's runs nothing copies on a clock of its own.
-    // Overridable, as the limiter is below: a fixture about a positive grace
-    // boots a server of its own with one, and `marfa:up` pins zero outright.
+    // Zero, so a fixture can drive the report and the purge as two runs through the housekeeping door. The scheduler's own first sweep, thirty seconds after boot, can purge a fixture's item, so a fixture asks again.
     MARFA_BLOB_CLEANUP_GRACE_SECONDS:
       process.env.MARFA_BLOB_CLEANUP_GRACE_SECONDS || "0",
     MARFA_TEST_TUNING: "interval.blob-replicate=3600000",
-    // Off unless the caller says otherwise. A fixture about the limiter
-    // boots a server of its own with it on, and this literal sits after
-    // the spread — pinned, it would overwrite what such a fixture asked
-    // for and leave both halves of the case passing against a server
-    // with no limiter at all. The run's own server does not rely on the
-    // default here: `marfa:up` says `false` outright, so an ambient
-    // variable cannot flip the instance every other file shares.
+    // This literal sits after the spread: pinned, it would overwrite what a limiter fixture asked for and leave both halves of its case passing against a server with no limiter.
     MARFA_RATE_LIMIT_ENABLED: process.env.MARFA_RATE_LIMIT_ENABLED || "false",
-    // Every webhook fixture delivers to a receiver on loopback, and the run's
-    // object store listens there, which a server refuses by default. On
-    // unless the caller says otherwise, so the fixtures about that refusal
-    // can boot a server of their own with it off.
+    // Webhook fixtures deliver to a receiver on loopback, and the run's object store listens there, which a server refuses by default.
     MARFA_ALLOW_PRIVATE_ADDRESSES:
       process.env.MARFA_ALLOW_PRIVATE_ADDRESSES || "true",
   };
-  // The program carries its test hooks, unless the run says it is a release
-  // build with `CONFORMANCE_SERVER_HOOK_FREE=true`.
   const hooks = !hookFreeRun();
   env.MARFA_TEST_HOOKS = String(hooks);
   delete env.MARFA_TEST_CLOCK_OFFSET_MS;
   delete env.MARFA_TEST_RELEASE;
   delete env.MARFA_TEST_NO_LOCKS;
   delete env.MARFA_TEST_NETWORK_SHARE;
-  // A throwaway server reports nothing, whatever the shell sets; a setting the
-  // caller names below still wins. The server reads no `OTEL_*` name, so the
-  // switch meant for the command line is not passed to it.
   silenceTelemetry(env);
   delete env.OTEL_SDK_DISABLED;
-  // Whatever a test server does send says it came from one.
   if (hooks) env.MARFA_OTEL_RESOURCE_ATTRIBUTES = "deployment.environment=test";
-  // What the caller names wins over every default above, but for the tuning,
-  // which adds to the defaults, and only where the hooks are on.
   const defaultTuning = env.MARFA_TEST_TUNING;
   Object.assign(env, args.env);
   const hooksOn = /^(true|1|yes|on)$/i.test(env.MARFA_TEST_HOOKS ?? "");
-  // An empty value asks for a boot with no sign-in address set, and a server
-  // without hooks reads no seed.
   if (
     env.MARFA_SIGN_IN_ADDRESS === "" ||
     (!hooksOn && args.env?.MARFA_SIGN_IN_ADDRESS === undefined)
@@ -654,7 +493,6 @@ async function startServer(args: BootOptions): Promise<Started> {
     .join(",");
   if (tuning === "") delete env.MARFA_TEST_TUNING;
   else env.MARFA_TEST_TUNING = tuning;
-  // The command-line port wins over the environment, including --env MARFA_PORT.
   env.MARFA_PORT = String(port);
   // A restart inherits the latest move, never the original boot setting.
   if (hooks && existsSync(p.clock)) {
@@ -662,16 +500,11 @@ async function startServer(args: BootOptions): Promise<Started> {
   }
 
   rmSync(p.exit, { force: true });
-  // Stdout holds the server's JSON log lines and nothing else, which is what
-  // `check:statuses` reads. Whatever else the process prints, a Node warning
-  // or a trace, goes to its own file.
+  // Stdout holds the server's JSON log lines and nothing else, which is what `check:statuses` reads.
   const logStart = existsSync(p.log) ? statSync(p.log).size : 0;
   const errStart = existsSync(p.stderr) ? statSync(p.stderr).size : 0;
   const logFd = openSync(p.log, "a");
   const errFd = openSync(p.stderr, "a");
-  // The supervisor leads the group and the server joins it, so the group's
-  // id is still the pid file's and a signal to the group still reaches the
-  // server; what the supervisor adds is the server's exit status.
   const child = spawn(process.execPath, [RUN_SERVER, p.exit, program], {
     cwd: args.state,
     env,
@@ -704,10 +537,8 @@ async function startServer(args: BootOptions): Promise<Started> {
   };
 }
 
-/** Attempts at a boot whose chosen port another process took first. */
 const PORT_ATTEMPTS = 3;
 
-/** Starts the server and waits for `/health`, on another port if the chosen one was taken. */
 async function startAndWait(
   args: BootOptions,
 ): Promise<{ started: Started; url: string }> {
@@ -727,7 +558,6 @@ async function startAndWait(
   }
 }
 
-/** Starts the real server without claiming it, for claim-operation tests. */
 export async function bootUnclaimedServer(
   args: BootOptions,
 ): Promise<{ url: string; controlSocket: string }> {
@@ -735,7 +565,6 @@ export async function bootUnclaimedServer(
   return { url, controlSocket: started.controlSocket };
 }
 
-/** Starts only the private listener, without provisioning an owner. */
 export async function bootControlServer(
   args: BootOptions,
 ): Promise<{ controlSocket: string }> {
@@ -763,11 +592,6 @@ export async function bootControlServer(
 
 const SIGN_IN_DOOR = "/auth/sign-in";
 
-/**
- * The owner's session cookie, or undefined for a target with no owner
- * sign-in. The door is asked again only once the sign-in has failed, so a
- * target that has one spends no extra attempt against its sign-in throttle.
- */
 async function signInOwner(
   url: string,
   retained: string | undefined,
@@ -780,7 +604,6 @@ async function signInOwner(
   }
 }
 
-/** Whether the sign-in door answers the contract's 404 for a path it does not serve. */
 async function signInDoorAbsent(url: string): Promise<boolean> {
   const response = await fetch(`${url}${SIGN_IN_DOOR}`, {
     method: "POST",
@@ -877,7 +700,6 @@ export async function bootServer(args: BootOptions): Promise<void> {
     managementKey = management.body.key;
   }
   if (status.body.claimed !== true && hookFreeRun()) {
-    // Through the private local process: these settings need no recent sign-in there.
     const set = await controlRequest(controlSocket, "/config", {
       method: "PATCH",
       body: {
@@ -928,14 +750,6 @@ export async function bootServer(args: BootOptions): Promise<void> {
   console.log(`[marfa-server] claimed and provisioned; env file at ${p.env}`);
 }
 
-/**
- * Starts the server on a state directory it is meant to refuse and waits for
- * it to end. No credential is minted and `/health` is never asked: the
- * server's exit record and log are the answer, and are read from the state
- * directory afterwards. A server that is still up when the budget ends is
- * stopped and reported, since a refusal that never came is a failure of the
- * fixture's premise.
- */
 export async function bootRefused(args: BootOptions): Promise<void> {
   const p = paths(args.state);
   const { child, ended } = await startServer(args);
@@ -991,9 +805,6 @@ export async function stopServer(args: BootOptions): Promise<void> {
     cleanupControlDirectory(args.state);
     return;
   }
-  // The server was spawned detached, so its pid is also its process group.
-  // A group that is gone between the liveness check and the signal is the
-  // outcome wanted, not a failure to stop.
   signalGroup(pid, "SIGTERM");
   if (!(await waitUntilGone(pid, Date.now() + SHUTDOWN_BUDGET_MS))) {
     console.log(
@@ -1010,24 +821,8 @@ export async function stopServer(args: BootOptions): Promise<void> {
 }
 
 /**
- * Removes what one instance left behind: the database, the disk store, the
- * env file, the log and the exit record.
- *
- * **A stopped server's database outliving its bucket is a second store.**
- * A store's id comes from a marker the store itself holds rather than from
- * the configuration that named it (the prose after `spec/stores.md`'s first
- * four statements says so, and why it is not a statement), so the bucket
- * `garage:up` makes after a `garage:down` carries
- * no marker and the boot against a database that still holds the old
- * store's row mints a second id beside it. The old row is detached rather
- * than removed and its copy rows stay, so a deterministic blob
- * re-uploaded into the new bucket reads as three copies where the chapter
- * says two.
- *
- * Scoped to the paths this script and its server write rather than to the
- * directory, because `garage/` sits inside it and belongs to a node that may
- * still be running. The files beside the database go with it: a `-wal` left
- * beside a removed file is replayed into the next one.
+ * A stopped server's database outliving its bucket is a second store: a store's id comes from a marker the store holds, so a boot against a database that holds the old store's row mints a second id beside it.
+ * Scoped to the paths this script writes, because `garage/` sits inside the directory and may still be running. A `-wal` left beside a removed file is replayed into the next one.
  */
 function clearState(state: string): void {
   const p = paths(state);
@@ -1050,15 +845,7 @@ function clearState(state: string): void {
   console.log(`[marfa-server] cleared the state under ${state}`);
 }
 
-/**
- * `stopServer` stops the process the pid file names and stops there: with
- * no pid file, or a pid that is not running, it has nothing to signal. A
- * server can still be answering on the URL the env file recorded (its pid
- * file removed by hand, or the state directory shared with a boot this
- * script did not make), and unlinking the database and the disk store
- * under a live server is the one thing `down` must never do. So the URL is
- * asked before anything is removed.
- */
+/** A server can still answer with its pid file removed by hand, and unlinking the database under a live server is the one thing `down` must never do, so the URL is asked before anything is removed. */
 async function refuseToClearUnderALiveServer(state: string): Promise<void> {
   const p = paths(state);
   if (!existsSync(p.env)) return;
@@ -1080,13 +867,6 @@ async function refuseToClearUnderALiveServer(state: string): Promise<void> {
   }
 }
 
-/**
- * Copies the instance's data directory as it stands at one instant, as a
- * volume snapshot would, into the empty directory `to`. The server's whole
- * process group is stopped while the copy is taken and then resumed, so no
- * write lands between one file and the next. What the running process owns
- * rather than holds is left out.
- */
 export function takeImage(state: string, to: string): void {
   const group = groupOf(state);
   signalGroup(group, "SIGSTOP");
@@ -1103,7 +883,6 @@ export function takeImage(state: string, to: string): void {
   }
 }
 
-/** What the server wrote to stdout, then to stderr. */
 function printLog(state: string): void {
   const p = paths(state);
   for (const file of [p.log, p.stderr]) {
@@ -1111,7 +890,6 @@ function printLog(state: string): void {
   }
 }
 
-/** The files, not the folders, in the disk store's working folder. */
 function printScratch(state: string): void {
   const folder = resolve(paths(state).blobs, "tmp");
   const files = existsSync(folder)
@@ -1137,11 +915,7 @@ async function status(args: Args): Promise<void> {
   process.exitCode = running ? 0 : 1;
 }
 
-/**
- * Stops the server with `signal` and boots it again on the same data. How the
- * old process ended is printed first, because the boot removes its exit
- * record.
- */
+/** How the old process ended is printed first, because the boot removes its exit record. */
 export async function restartServer(
   args: BootOptions,
   signal: StopSignal,
@@ -1151,7 +925,6 @@ export async function restartServer(
   await bootServer(args);
 }
 
-/** The private socket of the server running from a state directory. */
 function controlSocketOf(state: string): string {
   const p = paths(state);
   const socket = existsSync(p.env)
@@ -1163,7 +936,6 @@ function controlSocketOf(state: string): string {
   return socket;
 }
 
-/** Asks the test hooks on the private socket, and says what they refused. */
 async function hook(
   state: string,
   path: string,
@@ -1186,7 +958,6 @@ async function hook(
   return answer.body;
 }
 
-/** Moves the clock forward and keeps the offset for the next boot. */
 export async function advanceClock(state: string, ms: number): Promise<void> {
   const moved = await hook(state, "/_control/test/clock", {
     method: "POST",
@@ -1222,7 +993,6 @@ async function clearFault(state: string, name?: string): Promise<void> {
   console.log(`[marfa-server] fault cleared: ${name ?? "all"}`);
 }
 
-/** What is armed, how many callers wait at each hold, and what waits on the writer. */
 async function listFaults(state: string): Promise<string> {
   return JSON.stringify(await hook(state, "/_control/test/faults"));
 }
@@ -1259,8 +1029,6 @@ async function runHooks(args: Args): Promise<void> {
   }
 }
 
-// The command runs only when this file is the program, so the drill can
-// import the two functions without booting anything.
 if (
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href

@@ -1,9 +1,3 @@
-/**
- * Every fixture is a valid file with correct headers and an approximate target
- * size, synthesized from Node built-ins. No fixture file is checked in, so
- * nothing here depends on a binary the repository would have to carry.
- */
-
 import { deflateSync } from "zlib";
 import { Corpus } from "./corpus.js";
 
@@ -14,8 +8,6 @@ export interface BlobFixture {
   targetBytes: number;
   generate: (seed?: number) => Uint8Array;
 }
-
-// --- PNG generation ---
 
 function generatePng(
   width: number,
@@ -43,18 +35,12 @@ function generatePng(
   // IEND chunk
   const iend = makeChunk("IEND", new Uint8Array(0));
 
-  // Build IDAT chunks to reach target size.
-  // Random pixel data doesn't compress well, so we use a small image with
-  // repeating patterns (compresses to predictable size) and pad with
-  // pre-compressed chunks to reach the target.
   const scanlineBytes = 1 + width * 3;
-  // Use a small number of scanlines to keep the initial IDAT manageable
   const limitedHeight = Math.min(height, 16);
   const rawData = new Uint8Array(scanlineBytes * limitedHeight);
   const rng = seededRandom(seed);
   for (let y = 0; y < limitedHeight; y++) {
     rawData[y * scanlineBytes] = 0; // no filter
-    // Use repeating color blocks (compresses well)
     const baseR = Math.floor(rng() * 256);
     const baseG = Math.floor(rng() * 256);
     const baseB = Math.floor(rng() * 256);
@@ -73,11 +59,8 @@ function generatePng(
     return concatBytes([signature, ihdr, idat, iend]);
   }
 
-  // Pad with additional IDAT chunks containing pre-built compressed data
-  // Use deflateSync on zero-filled buffers which compress very efficiently
   const remaining = targetBytes - headerSize;
   const padData = new Uint8Array(remaining);
-  // Fill with a repeating pattern that deflates to roughly the right size
   for (let i = 0; i < remaining; i++) {
     padData[i] = i % 256;
   }
@@ -85,8 +68,6 @@ function generatePng(
 
   return concatBytes([signature, ihdr, idat, padChunk, iend]);
 }
-
-// --- JPEG generation ---
 
 export function generateJpeg(
   width: number,
@@ -203,15 +184,10 @@ export function generateJpeg(
   ]);
   parts.push(sos);
 
-  // Entropy-coded data — random bytes (not valid DCT but fills to target size)
-  // Ensure no 0xFF bytes appear without stuffing (0xFF → 0xFF 0x00)
   const headerSize = parts.reduce((sum, p) => sum + p.length, 0);
   const dataSize = targetBytes - headerSize - 2; // -2 for EOI
   const scanData = new Uint8Array(dataSize);
-  // Seeded, not random. Blobs are content-addressed and the API exposes no
-  // delete, so a fixture whose bytes change per run uploads a new object every
-  // time and can never be reclaimed. Fixed bytes are what make repeat runs
-  // deduplicate onto the same objects and keep the footprint flat.
+  // Seeded, not random: blobs are content-addressed and cannot be deleted, so bytes that change per run upload a new object every time.
   const rng = seededRandom(seed);
   const raw = new Uint8Array(dataSize);
   for (let k = 0; k < dataSize; k++) raw[k] = Math.floor(rng() * 256);
@@ -231,13 +207,10 @@ export function generateJpeg(
   return concatBytes(parts);
 }
 
-// --- PDF generation ---
-
 function generatePdf(targetBytes: number, seed = 42): Uint8Array {
   const corpus = new Corpus({ seed });
   const encoder = new TextEncoder();
 
-  // PDF overhead is ~500 bytes, so generate targetBytes worth of text
   let textContent = "";
   while (encoder.encode(textContent).length < targetBytes * 0.8) {
     textContent += corpus.paragraph() + "\n\n";
@@ -313,12 +286,9 @@ function generatePdf(targetBytes: number, seed = 42): Uint8Array {
   result.set(streamData, beforeStream.length);
   result.set(afterStream, beforeStream.length + streamData.length);
 
-  // If under target, the corpus text wasn't enough — this shouldn't happen
-  // with the 0.8 factor above, but pad if needed
   if (result.length < targetBytes) {
     const padded = new Uint8Array(targetBytes);
     padded.set(result, 0);
-    // Fill remainder with comment lines (valid PDF)
     const padding = encoder.encode(
       "\n% " + "x".repeat(targetBytes - result.length - 3),
     );
@@ -328,8 +298,6 @@ function generatePdf(targetBytes: number, seed = 42): Uint8Array {
 
   return result;
 }
-
-// --- DOCX generation (minimal zip with XML) ---
 
 function generateDocx(targetBytes: number, seed = 42): Uint8Array {
   const corpus = new Corpus({ seed });
@@ -369,8 +337,6 @@ function generateDocx(targetBytes: number, seed = 42): Uint8Array {
   return createMinimalZip(files);
 }
 
-// --- CSV generation ---
-
 /** Fixed reference date, so a generated CSV is byte-identical across runs. */
 const CSV_EPOCH_MS = Date.UTC(2026, 0, 1);
 
@@ -397,8 +363,6 @@ function generateCsv(targetBytes: number, seed = 42): Uint8Array {
   return new TextEncoder().encode(rows.join("\n"));
 }
 
-// --- Text generation ---
-
 function generateText(targetBytes: number, seed = 42): Uint8Array {
   const corpus = new Corpus({ seed });
   let text = "";
@@ -407,8 +371,6 @@ function generateText(targetBytes: number, seed = 42): Uint8Array {
   }
   return new TextEncoder().encode(text.slice(0, targetBytes));
 }
-
-// --- Fixtures registry ---
 
 export const BLOB_FIXTURES: BlobFixture[] = [
   {
@@ -470,7 +432,6 @@ export const BLOB_FIXTURES: BlobFixture[] = [
   },
 ];
 
-/** The first fixture registered for the type, not the closest match. */
 export function getFixtureByMime(mime: string): BlobFixture | undefined {
   return BLOB_FIXTURES.find((f) => f.mimeType === mime);
 }
@@ -479,30 +440,23 @@ export function getFixtureByName(name: string): BlobFixture | undefined {
   return BLOB_FIXTURES.find((f) => f.name === name);
 }
 
-/** Pick a random fixture using a PRNG, weighted toward smaller files. */
 export function getRandomFixture(rand: () => number): BlobFixture {
-  // Weight distribution: 40% small (<500KB), 40% medium (500KB-5MB), 20% large (>5MB)
   const r = rand();
   if (r < 0.4) {
-    // Small: text, csv, png, docx
     const small = BLOB_FIXTURES.filter((f) => f.targetBytes < 512_000);
     return small[Math.floor(rand() * small.length)];
   } else if (r < 0.8) {
-    // Medium: short-pdf, iphone-photo
     const medium = BLOB_FIXTURES.filter(
       (f) => f.targetBytes >= 512_000 && f.targetBytes <= 5_242_880,
     );
     return medium[Math.floor(rand() * medium.length)];
   } else {
-    // Large: long-pdf, dslr-photo
     const large = BLOB_FIXTURES.filter((f) => f.targetBytes > 5_242_880);
     return large.length > 0
       ? large[Math.floor(rand() * large.length)]
       : BLOB_FIXTURES[BLOB_FIXTURES.length - 1];
   }
 }
-
-// --- Utility functions ---
 
 function seededRandom(seed: number): () => number {
   let s = seed | 0;

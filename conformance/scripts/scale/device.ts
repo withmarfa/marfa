@@ -1,17 +1,3 @@
-/**
- * A device that copies the instance, then follows it.
- *
- * Hydrating the copy is timed by the release `marfa device hydrate`, which
- * pulls every type at both tiers with the edge types a person's app holds
- * whole. The copy's size on disk is recorded. Then `device follow` is held
- * open and notes are written through the API, and the time from the write to
- * the line the device prints for that item is the figure: when a change is in
- * the copy, which is when an app following it can show it.
- *
- * Either command is limited in time. Past its limit it is stopped by its
- * process ID, what was measured stays, and the step ends with the failure
- * counted.
- */
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -25,7 +11,6 @@ import { cliEnv, HeldProcess, runBounded, waitUntil } from "./processes.js";
 
 const HYDRATE_LIMIT_MS = 20 * 60_000;
 const SAMPLES = 40;
-/** How long after the last write a change may take to arrive before it is missing. */
 const ARRIVAL_LIMIT_MS = 30_000;
 const SPACING_MS = 500;
 
@@ -90,7 +75,6 @@ export async function device(): Promise<void> {
   let errors = 0;
   let note: string | null = null;
   try {
-    // The stream is open once the process has run a moment without ending.
     await sleep(3_000);
     if (!held.running) {
       throw new Error(`the follow ended at once: ${held.stderr.slice(-300)}`);

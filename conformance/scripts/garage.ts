@@ -1,20 +1,7 @@
 /**
- * Boot a single-node Garage as the object store the suite attaches to the
- * server, and write the `MARFA_OBJECT_STORE_*` values that name it.
- *
+ * Boot a single-node Garage as the object store the suite attaches to the server, and write the `MARFA_OBJECT_STORE_*` values that name it.
  *   tsx scripts/garage.ts up [--state <dir>] [--port <n>]
  *   tsx scripts/garage.ts down [--state <dir>]
- *
- * Garage is the S3-compatible store a developer installs with Homebrew; the
- * fixtures that assert the object-store half of the blob chapters need a
- * server booted with these values in its environment, so `up` writes them to
- * `<state>/garage.env` for a shell to source, and appends them to
- * `GITHUB_ENV` when that is set so a later workflow step inherits them.
- * `pnpm marfa:up` forwards its environment to the server it boots.
- *
- * The state directory holds Garage's metadata and data, its config, its log
- * and pid, and the env file. `down` stops the node and removes all of it: a
- * stand-in holds nothing worth keeping between runs.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -99,7 +86,6 @@ function requireGarage(): void {
   }
 }
 
-/** `garage -c <config> ...`, with its output, refusing on failure. */
 function garage(config: string, args: string[]): string {
   const run = spawnSync("garage", ["-c", config, ...args], {
     stdio: "pipe",
@@ -152,15 +138,11 @@ async function up(args: Args): Promise<void> {
   rmSync(args.state, { recursive: true, force: true });
   mkdirSync(p.meta, { recursive: true });
   mkdirSync(p.data, { recursive: true });
-  // The node's secrets are in here and `--state` takes any name, so the
-  // folder ignores itself.
   writeFileSync(resolve(args.state, ".gitignore"), "*\n");
 
   const s3Port = args.port ?? (await freePort());
   const rpcPort = await freePort();
   const adminPort = await freePort();
-  // The suite reaches the node by address and path, and by virtual host at
-  // `<bucket>.s3.garage.localhost`, whose lookup a fixture scripts.
   writeFileSync(
     p.config,
     [
@@ -198,7 +180,6 @@ async function up(args: Args): Promise<void> {
 
   await waitForNode(p.config);
 
-  // One node, one zone, one layout version: the whole cluster.
   const status = garage(p.config, ["status"]);
   const node = /^([0-9a-f]{16})\s/m.exec(status)?.[1];
   if (!node) throw new Error(`garage status named no node:\n${status}`);

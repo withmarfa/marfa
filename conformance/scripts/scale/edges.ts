@@ -1,11 +1,3 @@
-/**
- * What writing one `parent-of` edge costs on an instance that already holds
- * tens of thousands of them: single requests, each from a deep item to a new
- * leaf.
- *
- * The figure is the whole request. The cycle check inside it cannot be seen
- * from outside, so the ceiling is the request's, not the check's.
- */
 import { distribution } from "../../src/utils/scale/figures.js";
 import { scaleItem } from "../../src/utils/scale/generator.js";
 import { api, log, ok, readFragment, readSample, Recorder } from "./context.js";
@@ -16,7 +8,6 @@ const WARM_UP = 20;
 export async function edges(): Promise<void> {
   const recorder = new Recorder("edges");
   const { childIds } = readSample();
-  // Positions far past anything the other steps write, so each is a new leaf.
   const first = 10_000_000;
   const created = await api("POST", "/items/bulk", {
     items: Array.from({ length: LEAVES }, (_, i) => scaleItem(first + i)),

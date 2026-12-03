@@ -46,7 +46,6 @@ import { stopChildAtCleanup, tempFolder } from "../utils/temp-folder.js";
 
 const run = promisify(execFile);
 
-/** What `device changed` answers. */
 export interface CopyChanges {
   cursor: string;
   everything: boolean;
@@ -54,32 +53,13 @@ export interface CopyChanges {
   removed_items: string[];
   edges: string[];
   removed_edges: string[];
-  /** Each table whose state or rows changed (`device/changed-tables`). */
   tables: Array<{ item: string; table: string }>;
 }
 
-/**
- * The `marfa` binary, driven as the device under test.
- *
- * There is one device implementation and it is the binary; nothing here is a
- * second engine. The adapter's whole job is translation: an operation becomes
- * a command, stdout becomes an answer, and a non-zero exit becomes a refusal.
- */
-
-/** The items of an answer that also says how whole the copy was. */
 function rows<T, R>(outcome: Outcome<T>, of: (answer: T) => R): Outcome<R> {
   return outcome.ok ? { ok: true, value: of(outcome.value) } : outcome;
 }
 
-/**
- * Under `--json` the binary reports a refusal as one JSON object on the last
- * line of stderr, `{"error":{"code":...},"exit":N}`, after any plain line
- * such as a warning or the write line, and the code is what the adapter reads.
- * A command line the binary does not offer is refused that way too, with the
- * code `usage`: the device refusing an operation rather than the core
- * refusing one it does. Without `--json` that refusal is the usage text and
- * exit 2, read here as the same `usage`.
- */
 function classify(stderr: string, exitCode: number | null): Refusal {
   const raw = stderr.trim();
   const last = refusalLine(raw);
@@ -115,12 +95,10 @@ function classify(stderr: string, exitCode: number | null): Refusal {
     : { code: "unclassified", local: null, server: null, raw };
 }
 
-/** The last line of stderr, where `--json` puts a refusal (`cli/command-json-refusal-last`). */
 export function refusalLine(stderr: string): string {
   return stderr.trim().split("\n").at(-1) ?? "";
 }
 
-/** Stderr without the line that names the server a write goes to (`cli/command-write-line`). */
 export function withoutWriteLine(stderr: string): string {
   return stderr
     .split("\n")
@@ -129,59 +107,35 @@ export function withoutWriteLine(stderr: string): string {
     .trim();
 }
 
-/** What a debug build says on stderr once it has set its stop, where `stop-notice` is a fault it was given. */
 const STOP_NOTICE = "marfa-test: stop raised";
 const STOP_NOTICE_WAIT_MS = 10_000;
 
-/** A device command left running, for the one-writer rule. */
 export interface HeldCommand {
-  /** What it has printed to stderr, less the line that says a stop was raised. */
   readonly stderr: string;
-  /** What it has printed so far, for a command that reports as it runs. */
   readonly stdout: string;
   running: () => boolean;
-  /** Its process id. */
   pid: () => number;
-  /** Its exit code once it has exited, and null before. */
   exitCode: () => number | null;
-  /** Resolves once it has exited, however it exited. */
   exited: () => Promise<void>;
-  /** What Ctrl-C at a terminal sends it. */
   interrupt: () => void;
   /**
-   * Resolves once the command has set its stop, which Ctrl-C only asks for: a
-   * thread in the command takes the signal and sets it a moment later. A
-   * fixture that releases a held answer straight after `interrupt` can win
-   * that race, so it waits for this. Rejects if the command ends first, as it
-   * does for a binary that is not a debug build, which never says so.
+   * Ctrl-C only asks for a stop, which the command sets a moment later: wait for this before releasing a held answer after `interrupt`.
+   * Rejects if the command ends first, as a binary that is not a debug build does.
    */
   stopRaised: () => Promise<void>;
-  /** Closes the pipe it prints to, as a reader that went away would. */
   closeStdout: () => void;
   stop: () => Promise<void>;
 }
 
 export interface CliDeviceOptions {
-  /** The built binary. The conformance job exports it; a local run may point at a debug build. */
   binary: string;
   store: string;
   url?: string;
   key?: string;
-  /** Open the store to read only (`device/reader-not-writer`). */
   reader?: boolean;
-  /**
-   * The folder registry the binary reads, standing in for one machine's
-   * (`folder-setup/registry-lists-folders`); the run's own where unnamed.
-   */
   registry?: string;
-  /**
-   * A home for the binary in place of the run's, with no registry named, so
-   * it finds the machine's own registry under it.
-   */
   home?: string;
-  /** A keychain file in place of the run's, for a device that must meet no sign-in another file kept. */
   keychain?: string;
-  /** The IANA zone the binary reads as the machine's own, through `TZ`. */
   timeZone?: string;
 }
 
@@ -189,7 +143,6 @@ export function newStore(label: string): string {
   return join(tempFolder(`marfa-device-${label}-`), "core.sqlite");
 }
 
-/** A flag once for each value of a filter that takes one or several. */
 function repeated(
   flag: string,
   value: string | string[] | undefined,
@@ -219,10 +172,6 @@ export class CliDevice implements DeviceUnderTest {
     return new CliDevice({ ...this.options, ...overrides });
   }
 
-  /**
-   * Holds the event stream open for `seconds` (`device/follow-applies`): a line per
-   * event that changed the copy, then the report.
-   */
   async follow(
     seconds: number,
   ): Promise<Outcome<{ changes: Change[]; report: FollowReport }>> {
@@ -243,11 +192,6 @@ export class CliDevice implements DeviceUnderTest {
     };
   }
 
-  /**
-   * The same follow, left running, so a fixture can read what it prints
-   * while the stream is still held. Without `seconds` it runs until it is
-   * interrupted.
-   */
   holdFollow(seconds?: number): HeldCommand {
     return this.hold(
       seconds === undefined
@@ -264,7 +208,6 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<HydrateReport>([
       "hydrate",
       ...this.server(),
-      // An empty list reaches the device as one empty type, which it refuses.
       ...(types.length === 0
         ? ["--type", ""]
         : types.flatMap((type) => ["--type", type])),
@@ -314,7 +257,6 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<TableFill | null>(["tables", "fill", ...this.server()]);
   }
 
-  /** `marfa device rows write`: one batch, laid over the copy and queued. */
   async writeRows(
     item: string,
     table: string,
@@ -330,7 +272,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** As `writeRows`, from the text of the operations, which keeps the digits a number was written with. */
   async writeRowsText(
     item: string,
     table: string,
@@ -346,7 +287,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** `marfa device rows undo`: queued, and never laid over the copy. */
   async undoRows(
     item: string,
     table: string,
@@ -355,7 +295,6 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<QueuedWrite>(["rows", "undo", item, table, batch]);
   }
 
-  /** `fromServer` requests every count from the copy's server. */
   async counts(
     ids: string[],
     counted: { backref: string } | { edge: string } | { table: string },
@@ -373,7 +312,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** `marfa device rows <command>`, as the copy or the server answers it, with `held`. */
   async tableRead<T>(args: string[]): Promise<Outcome<T & { held: boolean }>> {
     return this.json<T & { held: boolean }>([
       "rows",
@@ -390,7 +328,6 @@ export class CliDevice implements DeviceUnderTest {
     return rows(await this.listAnswer(filters), (answer) => answer.items);
   }
 
-  /** `list`, with whether the copy it read is whole (`device/read-partial-says`). */
   async listAnswer(filters: ListFilters = {}): Promise<Outcome<Listing>> {
     const args = ["items", "list"];
     args.push(...repeated("--type", filters.type));
@@ -406,7 +343,6 @@ export class CliDevice implements DeviceUnderTest {
       args.push("--updated-after", filters.updatedAfter);
     if (filters.updatedBefore !== undefined)
       args.push("--updated-before", filters.updatedBefore);
-    // A built-in field is spelled with hyphens on the command line; a property keeps its name.
     if (filters.sort !== undefined)
       args.push(
         "--sort",
@@ -437,17 +373,14 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<Item>(["items", "get", id]);
   }
 
-  /** The item as the device prints it, unparsed, so the digits of a number can be read as held. */
   async getText(id: string): Promise<Outcome<string>> {
     return this.invokeText([...this.prefix(), "items", "get", id]);
   }
 
-  /** A folder's settings as the copy holds them. */
   async folder(id: string): Promise<Outcome<FolderItem>> {
     return this.json<FolderItem>(["folders", "get", id]);
   }
 
-  /** Sent through the folder door at once, never queued (`device/folder-write-at-once` and `device/folder-write-unqueued`). */
   async createFolder(
     settings: Record<string, unknown>,
   ): Promise<Outcome<FolderItem>> {
@@ -481,10 +414,6 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<FolderItem>(["folders", "revoke", ...this.server(), id]);
   }
 
-  /**
-   * The thumbnail an item carries (`device/thumbnail-from-item`), its bytes written to
-   * `out`; `thumbnail` is null for an item that carries none.
-   */
   async thumbnail(
     id: string,
     out: string,
@@ -512,7 +441,6 @@ export class CliDevice implements DeviceUnderTest {
     );
   }
 
-  /** `search`, with whether the copy it read is whole (`device/read-partial-says`). */
   async searchAnswer(
     query: string,
     filters: SearchFilters = {},
@@ -580,8 +508,6 @@ export class CliDevice implements DeviceUnderTest {
       "--properties",
       JSON.stringify(edit.properties),
     ];
-    // Absent rather than sent empty, so a fixture asserting that an update
-    // with no version is refused drives the same command a caller would.
     if (edit.version !== undefined)
       args.push("--version", String(edit.version));
     if (edit.asRead === true) args.push("--as-read");
@@ -643,8 +569,6 @@ export class CliDevice implements DeviceUnderTest {
   }
 
   async forget(ids?: string[]): Promise<Outcome<number>> {
-    // The command clears every answered write when it is given no `--id`, so
-    // an empty list is not sent.
     if (ids?.length === 0) return { ok: true, value: 0 };
     return this.json<number>([
       "forget",
@@ -660,17 +584,14 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<Status>(["status"]);
   }
 
-  /** The writes the store holds unsent, whichever build made it. */
   async unsent(): Promise<Outcome<UnsentWrite[]>> {
     return this.data<UnsentWrite>(["unsent"]);
   }
 
-  /** Reads every page of the store (`device/store-damaged`). */
   async check(): Promise<Outcome<{ path: string; whole: boolean }>> {
     return this.json<{ path: string; whole: boolean }>(["check"]);
   }
 
-  /** Sets a damaged store aside for a new one (`device/set-aside`). */
   async setAside(): Promise<Outcome<SetAsideReport>> {
     return this.json<SetAsideReport>(["set-aside"]);
   }
@@ -679,7 +600,6 @@ export class CliDevice implements DeviceUnderTest {
     return this.data<ItemType>(["types", "list"]);
   }
 
-  /** The types this app saves, which the copy checks a write against. */
   async declareTypes(
     definitions: Array<Record<string, unknown>>,
   ): Promise<Outcome<{ declared: number }>> {
@@ -691,7 +611,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** The declarations the copy holds, as they were made. */
   async declaredTypes(): Promise<Outcome<Array<{ id: string }>>> {
     return this.data<{ id: string }>(["types", "declared"]);
   }
@@ -716,11 +635,6 @@ export class CliDevice implements DeviceUnderTest {
     return this.data<EdgeType>(["edge-types", "served", ...this.server()]);
   }
 
-  /**
-   * A device command as a person at a terminal runs it, without `--json`,
-   * for the lines the binary prints for a person rather than the document
-   * it prints for a program.
-   */
   async text(args: string[]): Promise<Outcome<string>> {
     return this.invokeText([
       "device",
@@ -731,32 +645,18 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** A command at the binary's root, without `--json`. */
   async rootText(args: string[]): Promise<Outcome<string>> {
     return this.invokeText([...args, ...this.server()]);
   }
 
-  /** An operation the binary offers no command for at all, for the refusal statements. */
   async attempt(args: string[]): Promise<Outcome<unknown>> {
     return this.json<unknown>(args);
   }
 
-  /**
-   * A command at the binary's root rather than under `device`: a folder's,
-   * which names its directory and carries its own store.
-   */
   async root<T>(args: string[]): Promise<Outcome<T>> {
     return this.invoke<T>(["--json", ...args]);
   }
 
-  /**
-   * A command that prints its whole report on standard output and ends with
-   * the environment's exit 3 where it left work undone, or the credential's
-   * exit 5 where a refused credential stopped it, a drain's report among
-   * them (`cli/command-exit-undelivered`). The report is the
-   * outcome either way, and its `exit` says which; any other failure is a
-   * refusal, read from standard error as ever.
-   */
   async rootReport<T>(args: string[]): Promise<Outcome<T & { exit: number }>> {
     const result = await this.process(["--json", ...args, ...this.server()]);
     const text = result.stdout.trim();
@@ -777,7 +677,6 @@ export class CliDevice implements DeviceUnderTest {
     return { ok: false, refusal: classify(result.stderr, result.code) };
   }
 
-  /** `rootReport`, printed for a person. */
   async rootReportText(
     args: string[],
   ): Promise<Outcome<{ text: string; exit: number }>> {
@@ -796,30 +695,12 @@ export class CliDevice implements DeviceUnderTest {
     return { ok: false, refusal: classify(result.stderr, result.code) };
   }
 
-  /**
-   * Starts a command and leaves it running, for the rules that are about two
-   * processes at once.
-   *
-   * One store has one writer, and a writer holds its claim for as long as the
-   * process lives. Every other operation here is one command that opens the
-   * store, does its work and exits, so two of them never overlap and both are
-   * legitimately the writer. Observing the rule needs a command still running
-   * while another starts, which is what this is for.
-   *
-   * The caller stops it. A held process that outlived its fixture would hold
-   * the store for every case after it, and they would fail as the rule rather
-   * than as the leak.
-   *
-   * `env` is laid over the binary's own environment, such as a keychain file
-   * of the fixture's own.
-   */
+  /** A store has one writer for as long as its process lives, so the one-writer rule is only observable with a command left running. The caller stops it, or later cases fail as the rule. */
   hold(
     args: string[],
     at: "device" | "root" | "text" = "device",
     env: NodeJS.ProcessEnv = {},
   ): HeldCommand {
-    // Asks a debug build to say when it has set its stop (`stopRaised`), on
-    // top of any fault the fixture sets.
     const faults = [
       env.MARFA_TEST_FAULT ?? this.env().MARFA_TEST_FAULT,
       "stop-notice",
@@ -848,11 +729,8 @@ export class CliDevice implements DeviceUnderTest {
       notice = resolve;
       noNotice = reject;
     });
-    // Nothing waits on it unless a fixture asks, so a rejection nobody reads
-    // must not fail the run.
+    // Nothing waits on it unless a fixture asks, so a rejection nobody reads must not fail the run.
     stopRaised.catch(() => {});
-    // The notice is matched only as a whole line, so a line is held back until
-    // its newline arrives.
     let partial = "";
     child.stderr.on("data", (chunk: Buffer) => {
       const lines = (partial + chunk.toString()).split("\n");
@@ -1064,7 +942,6 @@ export class CliDevice implements DeviceUnderTest {
     );
   }
 
-  /** The data as JSON text, where a number's digits are the point. */
   async writeExtensionText(
     item: string,
     namespace: string,
@@ -1149,20 +1026,14 @@ export class CliDevice implements DeviceUnderTest {
     return this.json<Attached>(args);
   }
 
-  /** Each link and embed of a file in an item's body, with what it names
-   *  (`device/body-links-read`). */
   async bodyLinks(id: string): Promise<Outcome<BodyLinks>> {
     return this.json<BodyLinks>(["items", "links", id]);
   }
 
-  /** The links in a text, split into their parts and placed in UTF-16
-   *  code units (`device/link-parts`). */
   async linkParts(text: string): Promise<Outcome<LinkParts[]>> {
     return this.data<LinkParts>(["items", "link-parts", "--", text]);
   }
 
-  /** What each link could name, from the copy alone, read as a link in
-   *  `item`'s body where one is given (`device/link-candidates`). */
   async linkCandidates(
     targets: string[],
     item?: string,
@@ -1176,8 +1047,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** `bodyLinks` for many items in one read, by item id
-   *  (`device/bulk-links-same`). */
   async bulkLinks(ids: string[]): Promise<Outcome<Record<string, BodyLinks>>> {
     return this.json<Record<string, BodyLinks>>([
       "items",
@@ -1187,7 +1056,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** Many items by id from one read of the copy (`device/bulk-get-order`). */
   async bulkGet(
     ids: string[],
     options: { includeBin?: boolean } = {},
@@ -1201,17 +1069,14 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** One edge by id (`device/edge-get`). */
   async edge(id: string): Promise<Outcome<Edge>> {
     return this.json<Edge>(["edges", "get", id]);
   }
 
-  /** Many edges by id (`device/edge-bulk-get`). */
   async bulkGetEdges(ids: string[]): Promise<Outcome<Edge[]>> {
     return this.data<Edge>(["edges", "bulk-get", "--", ...ids]);
   }
 
-  /** What changed in the copy since a cursor (`device/changed-names`). */
   async changed(
     options: { since?: string; most?: number } = {},
   ): Promise<Outcome<CopyChanges>> {
@@ -1222,7 +1087,6 @@ export class CliDevice implements DeviceUnderTest {
     ]);
   }
 
-  /** The text that embeds a file item in an item's body (`device/embed-text`). */
   async embedText(
     host: string,
     file: string,
@@ -1257,7 +1121,6 @@ export class CliDevice implements DeviceUnderTest {
     return args;
   }
 
-  /** Every device operation is a `device` command on one store, answered as JSON. */
   private prefix(): string[] {
     return [
       "--json",
@@ -1268,8 +1131,6 @@ export class CliDevice implements DeviceUnderTest {
     ];
   }
 
-  /** What the binary runs under: the run's keychain or the one this device
-   *  names, and the registry this device names, where it names one. */
   private env(): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env, ...keychainEnv() };
     if (this.options.keychain !== undefined)
@@ -1285,7 +1146,6 @@ export class CliDevice implements DeviceUnderTest {
     return env;
   }
 
-  /** A command that prints one JSON value per line as it runs. */
   private async lines(args: string[]): Promise<Outcome<unknown[]>> {
     const outcome = await this.invokeText([...this.prefix(), ...args]);
     if (!outcome.ok) return outcome;
@@ -1304,7 +1164,6 @@ export class CliDevice implements DeviceUnderTest {
     }
   }
 
-  /** A list as every list prints it: the rows under `data`, and `next_cursor`. */
   private async data<T>(args: string[]): Promise<Outcome<T[]>> {
     return rows(
       await this.json<{ data: T[]; next_cursor: string | null }>(args),
@@ -1312,15 +1171,7 @@ export class CliDevice implements DeviceUnderTest {
     );
   }
 
-  /**
-   * A refusal is a non-zero exit with something on stderr, and nothing else.
-   *
-   * Everything else the spawn can do — a binary that is not there, a hang, a
-   * clean exit printing something that is not JSON — throws. Reporting one of
-   * those as a refusal would make every fixture whose whole assertion is that
-   * the device refused pass against a device that is simply broken, which is
-   * the one way this suite could be green about nothing.
-   */
+  /** A refusal is a non-zero exit with stderr and nothing else; anything else throws, or a broken device would pass every fixture that asserts a refusal. */
   private async json<T>(args: string[]): Promise<Outcome<T>> {
     return this.invoke<T>([...this.prefix(), ...args]);
   }
@@ -1387,7 +1238,6 @@ export class CliDevice implements DeviceUnderTest {
   }
 }
 
-/** A `system.folder`'s settings, as the folder door takes them. */
 export interface FolderSettings {
   title?: string;
   query?: {
@@ -1410,8 +1260,6 @@ export interface FolderSettings {
   removal_threshold?: { files?: number; fraction?: number; ceiling?: number };
   full_pass_interval_seconds?: number;
   addition_threshold?: { files?: number; fraction?: number };
-  /** What the folder does with a new file its query would not hold
-   *  (`folder-guards/outside-query-default-send`). */
   outside_query?: "send" | "hold";
 }
 
@@ -1420,79 +1268,34 @@ export interface ScanReport {
   updated: number;
   renamed: number;
   unchanged: number;
-  /** Files as they were whose write the server has not answered. */
   waiting: number;
   missing: number;
   deleted: number;
-  /** The paths of those, each found in no directory on the machine
-   *  (`folder-files/missing-file-trashed`). */
   trashed: string[];
-  /** Journaled files held, since the other folders could not all be read
-   *  (`folder-files/uncertain-move-deferred`). */
   unsure: Array<{ path: string; reason: string }>;
-  /** Why the registry could not be read, where it could not. */
   registry: string | null;
-  /** Journaled files found in another directory on the machine and let go here,
-   *  so nothing was trashed (`folder-files/moved-file-count`). */
   moved_away: number;
   skipped: number;
-  /** Files whose bytes a watch left for a later pass, still changing: files
-   *  that are not documents (`folder-speed/binary-waits-for-settle`) and file
-   *  items at a document name (`folder-speed/file-item-doc-name-settle`). */
   settling: string[];
-  /** Files bound to an item the copy lost, queued again because they changed
-   *  or moved (`folder-files/lost-item-edit-retried`). Counted in `created` too. */
   requeued: number;
-  /** Files bound to an item the copy lost and unchanged since, so nothing was
-   *  sent (`folder-files/lost-item-unchanged-held`). */
   lost: number;
-  /** Files this scan read and holds rather than sends (`folder-documents/refused-edit-report`, `folder-documents/encoding-flag` and `folder-documents/edge-line-invalid-report`). */
   flagged: FlaggedFile[];
-  /** Embeds in the files this scan read that name no file it sends
-   *  (`folder-documents/embed-outside`, `folder-documents/embed-unreadable-target` and `folder-documents/embed-ambiguous-target`), each flagged `embed`. */
   embeds: FlaggedFile[];
-  /** Bound files the walk did not reach, held rather than journaled
-   *  (`folder-documents/excluded-binding-kept` and `folder-documents/unreadable-bindings`). */
   unreached: number;
-  /** Bound files gone from their paths whose items a file the scan holds for
-   *  its name, or does not send, carries, kept rather than journaled
-   *  (`folder-files/missing-file-carried-count`). */
   carried: number;
-  /** Directories the walk did not enter, each flagged `package` or
-   *  `unreadable` (`folder-documents/package-scan` and `folder-documents/unreadable-directory`), or `gone` where one went away while
-   *  the walk read it (`folder-files/walk-directory-gone`). */
   directories: FlaggedFile[];
-  /** Files the built-in secrets list refuses (`folder-documents/secrets-reported`). */
   secrets: string[];
-  /** Deletes of files gone from the disk that wait, a large removal
-   *  (`folder-guards/disk-removal-paused`). */
   paused: number;
-  /** New files a large drop holds back, so they are not sent
-   *  (`folder-guards/addition-paused`). */
   paused_additions: number;
-  /** New files the query would not hold, left unsent by `outside_query: "hold"`
-   *  (`folder-guards/outside-query-held`). */
   held_outside: number;
-  /** Texts near the server's limit, each flagged `size` (`folder-guards/size-warning`). */
   warnings: FlaggedFile[];
-  /** Why the scan read nothing, where the folder's directory is gone
-   *  (`folder-files/root-gone-scan-report`). */
   root_gone: string | null;
-  /** Why links by name wait though the server answered, where they do: it
-   *  refused a title lookup as a whole or has none
-   *  (`folder-documents/edge-lookup-call-told`). */
   lookup_refused: string | null;
 }
 
-/** Where every file stands (`folder-guards/status-files`). */
 export interface StatusReport {
-  /** The path of the file the folder's query narrows beneath while that file
-   *  has no item, where one does (`folder-setup/beneath-file-waits`). */
   beneath_waiting?: string;
-  /** Why the path still names no item, from the last sync that tried to name
-   *  it (`folder-setup/beneath-file-waits-why`). */
   beneath_waiting_reason?: string;
-  /** Directory holds or intentional package exclusions observed by the inventory. */
   directories: FlaggedFile[];
   files: Array<{
     path: string;
@@ -1510,33 +1313,14 @@ export interface StatusReport {
     additions: number;
     outside_query: number;
   };
-  /** Whether the person paused the directory's sync (`folder-sync/pause-status`). */
   sync_paused: boolean;
-  /** How many directories the watch could not watch when it last reported (`folder-sync/unwatched-status`). */
   unwatched: number;
-  /** Why a watch stopped the folder, where another instance answers at its server (`folder-sync/status-watch-instance-changed`). */
   watch_stopped?: string | null;
-  /** Present while the first sync waits to be confirmed (`folder-setup/first-sync-status`). */
   first_sync?: {
     plan: { write: number; send: number; beside: number; left: number } | null;
   };
 }
 
-/** A file the folder holds rather than sends, and why: `edges` for edge
- *  lines that change nothing (`folder-documents/edge-line-invalid-report`), `embed` for an embed read
- *  as nothing (`folder-documents/embed-outside`, `folder-documents/embed-unreadable-target` and `folder-documents/embed-ambiguous-target`), `encoding` for a document that is not
- *  UTF-8 (`folder-documents/encoding-flag`), and `name` for a name another file holds in
- *  another case or form (`folder-documents/name-comparison`). A directory the walk did not
- *  enter is `package` or `unreadable` (`folder-documents/package-scan` and `folder-documents/unreadable-directory`), or `gone`
- *  (`folder-files/walk-directory-gone`). A pull names an item whose file it did not write as
- *  `unwritten`, `outside`, `unsuited` or `absent`, the count it is in
- *  (`folder-sync/pull-flagged-items`), one a program holds open for writing as `busy`
- *  (`folder-files/write-open-writer-kept`). A pull names a document as
- *  `attachment` where its attached file is written in another directory
- *  (`folder-documents/attachment-written-once-report`) or could not be read
- *  (`folder-documents/attachment-unread-reported`). A scan or a pull names a person's
- *  file it moved out of its path and kept beside it or under a reserved name as `kept`
- *  (`folder-files/write-kept-reported`). */
 export interface FlaggedFile {
   path: string;
   flag:
@@ -1558,7 +1342,6 @@ export interface FlaggedFile {
     | "busy"
     | "kept";
   reason: string;
-  /** The item whose file a pull did not write (`folder-sync/pull-flagged-items`). */
   item?: string;
 }
 
@@ -1569,148 +1352,78 @@ export interface PullReport {
   unchanged: number;
   skipped: number;
   unwritten: number;
-  /** Files a program holds open for writing, left as they are for a later
-   *  pull (`folder-files/write-open-writer-kept`). */
   busy: number;
-  /** Files the person deleted, written back because their item changed
-   *  elsewhere before their delete was sent and no other folder on the
-   *  machine holds their move (`folder-files/delete-remote-revives`,
-   *  `folder-files/missing-file-changed-revives`). */
   revived: number;
-  /** Items whose placement another item holds, written at a free path
-   *  beside it (`folder-files/placement-collision-number`). */
   beside: number;
-  /** Placements written: an `in-folder` edge made, or its path moved to
-   *  where the file is (`folder-files/placement-create` and `folder-files/placement-rename-only`). */
   placed: number;
-  /** Items whose placement would make them another kind of file, left
-   *  unwritten (`folder-files/placement-unsuited`). */
   unsuited: number;
-  /** Placements the server refused, not sent again until the key or the
-   *  settings change, or the item's placement moves on (`folder-files/placement-refusal-no-repeat`). */
   unplaced: number;
   outside: number;
-  /** Files of items trashed, purged or out of the query's states, taken
-   *  away (`folder-files/departed-file-removed` and `folder-files/purged-file-remove`). */
   removed: number;
-  /** Of `removed`, the files of items purged (`folder-files/purged-file-count`). */
   purged: number;
-  /** The same, left where they are because the person changed them. */
   kept: number;
-  /** Files whose item the query no longer matches otherwise, left where
-   *  they are (`folder-files/unmatched-file-kept`). */
   unmatched: number;
-  /** Files left in place whose items left elsewhere in a large removal
-   *  (`folder-guards/pull-removal-paused`). */
   paused: number;
-  /** Items whose file was moved to another directory on the machine, so none
-   *  is written here (`folder-files/moved-awaiting-peer`). */
   elsewhere: number;
-  /** Placements deleted because their file left the folder for good
-   *  (`folder-files/placement-end-count`). */
   ended: number;
-  /** Documents whose body links were rewritten to follow a retitled item
-   *  (`folder-documents/body-link-retitled`). */
   relinked: number;
-  /** Documents whose links to a retitled item were left as they were
-   *  because of an error, tried again by the next pull. */
   unrelinked: number;
-  /** File items whose bytes could not be had, so no file was written (`folder-files/blob-absent`). */
   absent: number;
-  /** The settings file, rewritten where the settings moved on. */
   settings: SettingsFileReport;
-  /** Files left as the person wrote them, their bytes not taken. */
   flagged: FlaggedFile[];
-  /** Properties a type the folder holds declares under a name no file can
-   *  carry as a property (`folder-documents/uncarried-report`). */
   uncarried: Array<{ type: string; property: string }>;
-  /** Embeds whose file this pull did not write where they say
-   *  (`folder-documents/embed-outside`, `folder-documents/embed-unreadable-target` and `folder-documents/embed-ambiguous-target`), each flagged `embed`. */
   embeds: FlaggedFile[];
-  /** Why the pull wrote nothing, where the folder's directory is gone
-   *  (`folder-files/root-gone-pull-report`). */
   root_gone: string | null;
 }
 
-/** What became of the folder's settings file (`folder-setup/settings-file`). */
 export interface SettingsFileReport {
-  /** An edit of the file went through the folder door and landed. */
   sent: boolean;
-  /** The file was written from the settings the copy holds. */
   written: boolean;
-  /** Why the file's edit is not in force, where it is not. */
   flagged: string | null;
-  /** Why the file could not be written, where it could not (`folder-files/write-settings-failure`). */
   unwritten: string | null;
 }
 
 export interface PushReport {
-  /** The hydration a copy that could not answer took first, if it needed one. */
   hydrated: HydrateReport | null;
-  /** The person's edit of the settings file, sent before anything else. */
   settings: SettingsFileReport;
   scan: ScanReport;
-  /** What the sync did to name the item the query narrows beneath, where the
-   *  query named a file's path (`folder-setup/beneath-file-one-pass`). */
   beneath: {
     path: string;
     resolved: string | null;
     waiting: string | null;
   } | null;
-  /** With the edits the server refused `ancestor_unavailable`, sent again on
-   *  the version the copy holds (`folder-documents/version-ancestor-missing`). */
   drain: DrainReport & {
     rebased: number;
-    /** Placements another machine made first, withdrawn for the server's
-     *  (`folder-files/placement-give-way-count`). */
     gave_way: number;
   };
-  /** A catch-up from the copy's cursor, a hydration where the log had aged
-   *  past it, or the reason the server could not be reached for either. */
   catch_up: {
     caught_up?: CatchUpReport | null;
     hydrated?: HydrateReport | null;
     failed?: string;
   };
-  /** The hydration the drain took where the server said the copy's read
-   *  reach had changed, before it sent the writes still waiting
-   *  (`folder-sync/reach-changed-push-rebuilds`). */
   rebuilt: HydrateReport | null;
-  /** `null` where a failed catch-up left no copy to pull from. */
   pull: PullReport | null;
-  /** The exit the command ended with: 0; 3 where it left a write
-   *  undelivered or could not catch up; 5 where a refused credential stopped
-   *  it. Not part of the report; the adapter adds it. */
   exit: number;
 }
 
-/** What `folders push --send-only` reports (`folder-sync/send-only-report-sent`). */
 export interface SendOnlyReport {
   send_only: true;
-  /** Always false: the run catches up with nothing and pulls nothing. */
   pulled: false;
   hydrated: HydrateReport | null;
   settings: SettingsFileReport;
   scan: ScanReport;
   drain: PushReport["drain"];
   rebuilt: HydrateReport | null;
-  /** The exit the command ended with, added by the adapter. */
   exit: number;
 }
 
-/** A file the folder keeps whose item its query no longer matches (`folder-guards/unmatched-list`). */
 export interface UnmatchedFile {
   path: string;
   item_id?: string;
-  /** Why removing the file would keep it, where it would. */
   kept?: string;
-  /** Why the file has no item, where its folder holds it outside the query
-   *  (`folder-guards/outside-query-unmatched`). */
   held?: string;
 }
 
-/** A file a directory keeps under a reserved name because a program might
- *  still write to it (`folder-files/write-retained-listed`). */
 export interface KeptFile {
   path: string;
   from: string;
@@ -1719,7 +1432,6 @@ export interface KeptFile {
   reason: string;
 }
 
-/** What `folders kept --discard` did (`folder-files/write-retained-discard`). */
 export interface KeptDiscard {
   discarded: string[];
   put_back: string[];
@@ -1727,7 +1439,6 @@ export interface KeptDiscard {
   declined: boolean;
 }
 
-/** A missing file whose deletion the folder holds (`folder-files/missing-file-held`). */
 export interface HeldFile {
   path: string;
   item: string;
@@ -1735,7 +1446,6 @@ export interface HeldFile {
   reason: string;
 }
 
-/** What `folders held --trash` or `--keep` did. */
 export interface HeldSettled {
   trashed: string[];
   gone: string[];
@@ -1747,17 +1457,11 @@ export interface HeldSettled {
   declined: boolean;
 }
 
-/** A folder `folders forget` did not read or change, and why. */
 export interface FolderLeft {
   dir: string;
   reason: string;
 }
 
-/**
- * What `folders forget` showed and, once confirmed, did
- * (`folder-files/forget-remembered`). `exit` is 3 where it named a folder it
- * could not read or change, or the registry lists the directory.
- */
 export interface ForgetReport {
   dir: string;
   listed: boolean;
@@ -1780,7 +1484,6 @@ export interface ForgetReport {
   exit: number;
 }
 
-/** What `folders unmatched --remove` did (`folder-guards/unmatched-remove-file`). */
 export interface UnmatchedRemoval {
   removed: UnmatchedFile[];
   kept: UnmatchedFile[];
@@ -1788,50 +1491,34 @@ export interface UnmatchedRemoval {
   declined: boolean;
 }
 
-/**
- * A directory driven as a folder.
- *
- * Separate from `CliDevice` because a folder is addressed by its directory
- * and carries its own store under `.marfa`: pointing one at another store
- * would be two folders sharing a mapping, and neither would be right about
- * the other's files.
- */
 export class CliFolder {
   constructor(
     readonly dir: string,
     private readonly options: {
       binary: string;
       url: string;
-      /** Unnamed, a command reads the credential the keychain keeps. */
       key?: string;
-      /** The registry of the machine this folder is on (`folder-setup/registry-lists-folders`). */
       registry?: string;
-      /** A home whose own registry the binary finds, in place of either. */
       home?: string;
     },
   ) {}
 
-  /** The store this folder keeps its working copy and queue in. */
   get store(): string {
     return join(this.dir, ".marfa", "core.sqlite");
   }
 
-  /** The folder's device, for the queue and the reads. */
   device(): CliDevice {
     return new CliDevice({
       binary: this.options.binary,
       store: this.store,
       url: this.options.url,
       key: this.options.key,
-      // Unnamed, the registry sits beside the directory, shared only by
-      // folders with the same parent.
       registry:
         this.options.registry ?? join(dirname(this.dir), "folders.json"),
       home: this.options.home,
     });
   }
 
-  /** The folders the registry of this folder's machine lists. */
   async list(): Promise<Outcome<RegisteredFolder[]>> {
     return rows(
       await this.run<{ data: RegisteredFolder[] }>(["folders", "list"]),
@@ -1839,17 +1526,14 @@ export class CliFolder {
     );
   }
 
-  /** Where every file stands, read from the folder's own store. */
   async status(): Promise<Outcome<StatusReport>> {
     return this.run<StatusReport>(["folders", "status", this.dir]);
   }
 
-  /** Where every file stands, printed for a person. */
   async statusText(): Promise<Outcome<string>> {
     return this.device().rootText(["folders", "status", this.dir]);
   }
 
-  /** Pauses the directory's sync (`folder-sync/pause-command`). */
   async pause(): Promise<Outcome<PauseReport>> {
     return this.run<PauseReport>([
       "folders",
@@ -1859,7 +1543,6 @@ export class CliFolder {
     ]);
   }
 
-  /** Lets a paused directory's sync go on (`folder-sync/resume-command`). */
   async resume(): Promise<Outcome<PauseReport>> {
     return this.run<PauseReport>([
       "folders",
@@ -1869,7 +1552,6 @@ export class CliFolder {
     ]);
   }
 
-  /** Lets the first sync go, or a paused large removal. */
   async confirm(): Promise<
     Outcome<{
       first_sync: boolean;
@@ -1884,7 +1566,6 @@ export class CliFolder {
     return this.run(["folders", "confirm", this.dir]);
   }
 
-  /** Cancels a paused large removal. */
   async restore(): Promise<
     Outcome<{
       put_back: number;
@@ -1896,16 +1577,10 @@ export class CliFolder {
     return this.run(["folders", "restore", this.dir, ...this.server()]);
   }
 
-  /** Takes the folder off its machine, leaving its files. */
   async remove(): Promise<Outcome<FolderRemovalJson>> {
     return this.run(["folders", "remove", this.dir]);
   }
 
-  /**
-   * Binds the directory to the `system.folder` whose settings it follows.
-   * Confirms the first sync with `--yes` unless `confirm` is false, which
-   * leaves the add to say what the first sync will do and wait.
-   */
   async add(
     folder: string,
     options: { confirm?: boolean } = {},
@@ -1921,7 +1596,6 @@ export class CliFolder {
     ]);
   }
 
-  /** A push that answered with the first sync waiting, not with a sync. */
   async pushWaiting(): Promise<Outcome<{ first_sync: FirstSyncJson }>> {
     return this.run<{ first_sync: FirstSyncJson }>([
       "folders",
@@ -1957,8 +1631,6 @@ export class CliFolder {
     return this.device().rootReport<PushReport>(["folders", "push", this.dir]);
   }
 
-  /** A push told to send every new file, however many
-   *  (`folder-guards/addition-confirm-flag`). */
   async pushConfirmingAdditions(): Promise<Outcome<PushReport>> {
     return this.device().rootReport<PushReport>([
       "folders",
@@ -1968,7 +1640,6 @@ export class CliFolder {
     ]);
   }
 
-  /** A push that sends what the folder holds and pulls nothing. */
   async pushSendOnly(): Promise<Outcome<SendOnlyReport>> {
     return this.device().rootReport<SendOnlyReport>([
       "folders",
@@ -1978,7 +1649,6 @@ export class CliFolder {
     ]);
   }
 
-  /** A send-only push, printed for a person. */
   async pushSendOnlyText(): Promise<Outcome<string>> {
     const said = await this.device().rootReportText([
       "folders",
@@ -1989,15 +1659,10 @@ export class CliFolder {
     return said.ok ? { ok: true, value: said.value.text } : said;
   }
 
-  /** The files the folder keeps whose items its query no longer matches. */
   async unmatched(): Promise<Outcome<{ unmatched: UnmatchedFile[] }>> {
     return this.run(["folders", "unmatched", this.dir]);
   }
 
-  /**
-   * Removes them. Without `yes` and without a terminal the command refuses,
-   * which is what a fixture without a pty meets.
-   */
   async removeUnmatched(
     options: { yes?: boolean } = {},
   ): Promise<Outcome<UnmatchedRemoval>> {
@@ -2010,22 +1675,18 @@ export class CliFolder {
     ]);
   }
 
-  /** The files the folder keeps because a program might still write to them. */
   async kept(): Promise<Outcome<{ kept: KeptFile[] }>> {
     return this.run(["folders", "kept", this.dir]);
   }
 
-  /** Discards them, confirmed. */
   async discardKept(): Promise<Outcome<KeptDiscard>> {
     return this.run(["folders", "kept", this.dir, "--discard", "--yes"]);
   }
 
-  /** The files whose deletion the folder holds for the person (`folder-files/missing-file-held`). */
   async held(): Promise<Outcome<{ held: HeldFile[] }>> {
     return this.run(["folders", "held", this.dir]);
   }
 
-  /** Trashes the items of these held files, confirmed (`folder-files/missing-file-held-trash`). */
   async trashHeld(paths: string[]): Promise<Outcome<HeldSettled>> {
     return this.run([
       "folders",
@@ -2037,7 +1698,6 @@ export class CliFolder {
     ]);
   }
 
-  /** Keeps the items of these held files (`folder-files/missing-file-held-keep`). */
   async keepHeld(
     paths: string[],
     options: { writeBack?: boolean } = {},
@@ -2052,11 +1712,6 @@ export class CliFolder {
     ]);
   }
 
-  /**
-   * Has the folders this folder's registry lists forget a directory they
-   * remember (`folder-files/forget-remembered`). Without `yes` and without a
-   * terminal the command only shows what it would do.
-   */
   async forget(
     dir: string,
     options: { yes?: boolean } = {},
@@ -2069,7 +1724,6 @@ export class CliFolder {
     ]);
   }
 
-  /** `forget`, printed for a person. */
   async forgetText(
     dir: string,
     options: { yes?: boolean } = {},
@@ -2082,48 +1736,35 @@ export class CliFolder {
     ]);
   }
 
-  /** A folder command left running, such as one waiting for a watch to let
-   *  the folder go, which the caller stops. */
   hold(args: string[], env: NodeJS.ProcessEnv = {}): HeldCommand {
     return this.device().hold(args, "root", env);
   }
 
-  /** A watch left running, which the caller stops. */
   watch(): HeldCommand {
     return this.device().hold(["folders", "watch", this.dir], "root");
   }
 
-  /** A watch left running that prints for a person, not a program. */
   watchText(): HeldCommand {
     return this.device().hold(["folders", "watch", this.dir], "text");
   }
 
-  /**
-   * A watch of every folder this folder's machine lists, left running, which
-   * the caller stops. It names this folder's server and key, as the person's
-   * own server.
-   */
   watchEvery(env: NodeJS.ProcessEnv = {}): HeldCommand {
     return this.device().hold(["folders", "watch"], "root", env);
   }
 
-  /** A watch of every folder, printed for a person. */
   watchEveryText(): HeldCommand {
     return this.device().hold(["folders", "watch"], "text");
   }
 
-  /** A pull, printed for a person. */
   async pullText(): Promise<Outcome<string>> {
     return this.device().rootText(["folders", "pull", this.dir]);
   }
 
-  /** A push, printed for a person. */
   async pushText(): Promise<Outcome<string>> {
     const said = await this.pushTextWithExit();
     return said.ok ? { ok: true, value: said.value.text } : said;
   }
 
-  /** A push, printed for a person, with the exit it ended with. */
   async pushTextWithExit(): Promise<Outcome<{ text: string; exit: number }>> {
     return this.device().rootReportText(["folders", "push", this.dir]);
   }
@@ -2137,13 +1778,10 @@ export class CliFolder {
   }
 
   private async run<T>(args: string[]): Promise<Outcome<T>> {
-    // A folder command names its directory and finds its own store under
-    // `.marfa`, so it runs at the root, with no `--db` at all.
     return this.device().root<T>(args);
   }
 }
 
-/** What a folder's removal did (`folder-setup/remove-instance-changed-files`). */
 export interface FolderRemovalJson {
   dir: string;
   removed: boolean;
@@ -2158,16 +1796,12 @@ export interface FolderRemovalJson {
   }>;
 }
 
-/** What a folder's first sync will do, or that it is confirmed (`folder-setup/first-sync-plan`). */
 export interface FirstSyncJson {
   waiting: boolean;
   write: number | null;
   send: number | null;
   beside: number | null;
-  /** Items whose file is not written, because a file that is not sent is at
-   *  the path (`folder-setup/first-sync-plan-left`). */
   left: number | null;
-  /** Why the folder could not be read for a plan now, where it could not. */
   unread: string | null;
 }
 
@@ -2177,21 +1811,16 @@ export interface AddedFolder {
   first_sync: FirstSyncJson;
 }
 
-/** A folder a machine's registry lists (`folder-setup/registry-lists-folders`). */
-/** What `folders pause` and `folders resume` answer. */
 export interface PauseReport {
   dir: string;
   paused: boolean;
-  /** False where the directory was already as the command left it. */
   changed: boolean;
 }
 
 export interface RegisteredFolder {
   dir: string;
   folder: string;
-  /** Whether the directory's sync is paused (`folder-sync/pause-list`). */
   paused: boolean;
-  /** An opaque identity of the directory the folder opened. */
   root?: string;
 }
 
@@ -2212,7 +1841,6 @@ function edgeDraftArgs(command: "create" | "check", edge: EdgeDraft): string[] {
   return args;
 }
 
-/** One item's count, as `marfa device items counts` answers it. */
 export interface DeviceCount {
   id: string;
   total: number;

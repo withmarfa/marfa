@@ -1,11 +1,3 @@
-/**
- * The rows of the contract's catalogues, read from where the server keeps
- * them: the shipped type and edge type definitions in the rules crate's
- * `builtin_catalog.json`, and the permission list, the event names in the
- * webhook vocabulary and the stream's frame schema in `openapi.json`, the
- * document the server is held to. Like the repository's other generators, this
- * reads files by path; nothing under `src/suites/` may.
- */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,7 +16,6 @@ const CATALOG = fileURLToPath(
   new URL("../../core/marfa-rules/src/builtin_catalog.json", import.meta.url),
 );
 
-/** What the rows below take from a shipped type in the catalog. */
 export interface TypeSchema {
   id: string;
   parent?: string;
@@ -32,7 +23,6 @@ export interface TypeSchema {
   fields: Record<string, { required?: boolean }>;
 }
 
-/** What the rows below take from a shipped edge type in the catalog. */
 export interface EdgeTypeSchema {
   id: string;
   label: string;
@@ -44,7 +34,6 @@ export interface EdgeTypeSchema {
   to_type_constraints: string[];
 }
 
-/** The shipped types and edge types, in the order the catalog lists them. */
 export function shippedCatalog(): {
   types: TypeSchema[];
   edgeTypes: EdgeTypeSchema[];
@@ -59,7 +48,6 @@ export function shippedCatalog(): {
   return { types: catalog.types, edgeTypes: catalog.edge_types };
 }
 
-/** The required properties of a type, its ancestors' first. */
 function requiredOf(
   schema: TypeSchema,
   shipped: ReadonlyMap<string, TypeSchema>,
@@ -118,7 +106,6 @@ export function edgeTypeRows(): EdgeTypeRow[] {
   }));
 }
 
-/** The permissions a credential can hold, as `openapi.json` lists them, in order. */
 export function permissionNames(): string[] {
   const names = openApi().components.schemas["Permission"]?.enum ?? [];
   if (names.length === 0) {
@@ -160,7 +147,6 @@ function openApi(): OpenApi {
   return JSON.parse(readFileSync(OPENAPI, "utf8")) as OpenApi;
 }
 
-/** The events a webhook may name, as `POST /webhooks` documents them, in order. */
 export function webhookEvents(): string[] {
   const events =
     openApi().paths["/webhooks"]?.["post"]?.requestBody?.content?.[
@@ -172,7 +158,6 @@ export function webhookEvents(): string[] {
   return events;
 }
 
-/** Every `event:` a stream sends, from the frame schema `GET /events` documents. */
 export function eventTypeRows(): EventTypeRow[] {
   const document = openApi();
   const events = webhookEvents();
@@ -189,13 +174,10 @@ export function eventTypeRows(): EventTypeRow[] {
       `the stream's frame schema in openapi.json does not name ${JSON.stringify(missing.length > 0 ? missing : "any event")}`,
     );
   }
-  // The events a webhook may name come first, in the document's order, then the
-  // frames only a stream sends, in the schema's.
   const ordered = [...events, ...names.filter((name) => !webhook.has(name))];
   return ordered.map((name) => ({ name, webhook: webhook.has(name) }));
 }
 
-/** Each catalogue's table, written from the server's definitions. */
 export function catalogueTables(): Record<Catalogue, string> {
   return {
     types: typesTable(typeRows()),

@@ -1,15 +1,3 @@
-/**
- * Run the MCP project's conformance tool against `/mcp` on a server that
- * `marfa:up` booted, and fail on any check that fails but those pinned in
- * `KNOWN_FAILURES`.
- *
- *   tsx scripts/mcp-conformance.ts [--state <dir>]
- *
- * The tool sends no credential, so a proxy on loopback forwards each request
- * to `/mcp` with the key from `<state>/env` as its bearer. Each pinned check
- * must still fail: one that passes, or no longer runs, fails the run too, so
- * that its pin is removed.
- */
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import {
@@ -25,13 +13,9 @@ import { fileURLToPath } from "node:url";
 import { parseEnvFile } from "../src/utils/target.js";
 import { tempFolder } from "../src/utils/temp-folder.js";
 
-/** The scenarios every check of which must pass. */
 export const REQUIRED = ["server-initialize", "ping", "tools-list"] as const;
 
-/**
- * Checks that fail by design, by scenario and check ID, with the reason.
- * Their scenarios run too, so a pin that goes stale is seen.
- */
+/** Their scenarios run too, so a pin that goes stale is seen. */
 export const KNOWN_FAILURES: Record<string, Record<string, string>> = {
   "json-schema-2020-12": {
     "json-schema-2020-12-tool-found":
@@ -45,7 +29,6 @@ export const KNOWN_FAILURES: Record<string, Record<string, string>> = {
 
 export const SCENARIOS = [...REQUIRED, ...Object.keys(KNOWN_FAILURES)];
 
-/** One entry of the tool's `checks.json`. */
 export interface Check {
   id: string;
   status: string;
@@ -55,10 +38,6 @@ export interface Check {
 const FAILED = new Set(["FAILURE", "WARNING"]);
 const SCENARIO_BUDGET_MS = 60_000;
 
-/**
- * What is wrong with a run, one line each; empty when it passes. A scenario
- * that reports no failure and no passing or pinned check did not run.
- */
 export function problems(
   results: Readonly<Record<string, readonly Check[] | undefined>>,
 ): string[] {
@@ -104,11 +83,6 @@ function forwarded(
   return out;
 }
 
-/**
- * A proxy on loopback that sends every request to `target`, keeping its
- * query, with `key` as the bearer. Responses stream through, so a server-sent
- * event reaches the tool as it is sent.
- */
 export async function startProxy(
   target: URL,
   key: string,
@@ -160,10 +134,6 @@ function toolEntry(): string {
   return join(dirname(manifest), bin.conformance);
 }
 
-/**
- * Runs one scenario and reads its `checks.json`. The tool's exit status is
- * not the verdict, since it fails a scenario for a pinned check too.
- */
 async function runScenario(
   entry: string,
   url: URL,

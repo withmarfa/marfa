@@ -1,12 +1,4 @@
-/**
- * The archive export of the whole instance, with the release `marfa` binary
- * a person would run.
- *
- * The first byte is seen from outside by watching the output folder: the
- * command writes to a file of its own, and the time its folder first holds a
- * byte is when the server started answering. It is polled, so it is rounded
- * up to the poll.
- */
+/** The first byte is seen from outside by watching the output folder, so it is rounded up to the poll. */
 import { spawn } from "node:child_process";
 import { createGunzip } from "node:zlib";
 import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -16,7 +8,6 @@ import { totalOfStats } from "../../src/utils/scale/judging.js";
 import { api, connect, log, Recorder, sleep, stateDir } from "./context.js";
 
 const POLL_MS = 250;
-/** Past this the export is stopped and counted as not completing. */
 const GIVE_UP_MS = 15 * 60_000;
 
 function bytesIn(directory: string): number {
@@ -33,7 +24,6 @@ function bytesIn(directory: string): number {
   }
 }
 
-/** How many lines a compressed file inside the archive holds, counted as the tar stream goes by. */
 function archiveLines(archive: string, entry: string): Promise<number> {
   return new Promise((done, fail) => {
     const tar = spawn("tar", ["-xOf", archive, entry], {
@@ -57,17 +47,11 @@ function archiveLines(archive: string, entry: string): Promise<number> {
       if (code !== 0) fail(new Error(`tar exited with ${code}: ${stderr}`));
     });
     gunzip.once("end", () => {
-      // A last line with no newline is still a line.
       done(last === 10 ? lines : lines + 1);
     });
   });
 }
 
-/**
- * What is wrong with the archive, or null. It must exist and hold bytes, and
- * its `items.ndjson.gz` must hold as many lines as the instance holds items: the
- * export copies every state but trashed, and the seed trashes nothing.
- */
 async function archiveProblem(
   archive: string,
   held: number | null,
@@ -151,8 +135,6 @@ export async function exportArchive(): Promise<void> {
     log(
       `the export ${timedOut ? "did not finish" : `exited with ${exit}`}: ${stderr}`,
     );
-  // Nothing writes between here and the export's end, so the count the
-  // server gives now is the one the archive was cut from.
   const stats = await api("GET", "/items/stats");
   const problem = completed
     ? await archiveProblem(

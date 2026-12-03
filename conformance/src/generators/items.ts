@@ -1,9 +1,6 @@
 import { v7 as uuidv7 } from "uuid";
 import type { CreateItemInput } from "../client/api.js";
 
-/**
- * Generate a UUIDv7 (time-sortable, no coordination needed).
- */
 export function generateId(): string {
   return uuidv7();
 }
@@ -42,11 +39,6 @@ export function createNote(
   });
 }
 
-/**
- * Create a core.highlight item. `text` is required; the other properties
- * are optional. The moment the highlight was made is the item's system
- * `occurred_at`, not a `highlighted_at` property.
- */
 export function createHighlight(
   overrides: Partial<CreateItemInput> = {},
 ): CreateItemInput {
@@ -92,13 +84,6 @@ export function createTask(
   });
 }
 
-/**
- * Create a `core.message` item. `from` is required; `body` and `to` are
- * optional, and `to` is an array. Participant identifiers are format-agnostic
- * strings — a phone number, an email address, or a handle are all valid — so
- * the generator uses an email-shaped value only because it reads clearly, not
- * because the type constrains the format.
- */
 export function createMessage(
   overrides: Partial<CreateItemInput> = {},
 ): CreateItemInput {
@@ -264,12 +249,6 @@ export function createAlbum(
   });
 }
 
-/**
- * Create a series work item. A series carries no episode or season counts:
- * membership is an edge, so the counts are derived from the graph rather
- * than restated on the item, where they would drift the moment an episode
- * is added.
- */
 export function createSeries(
   overrides: Partial<CreateItemInput> = {},
 ): CreateItemInput {
@@ -285,12 +264,6 @@ export function createSeries(
   });
 }
 
-/**
- * Create an episode work item. One type covers every serial form (a
- * television episode, a podcast installment, one part of a radio serial),
- * distinguished by `medium` rather than by a type of its own. Override
- * `medium` to generate a fixture for a different form.
- */
 export function createEpisode(
   overrides: Partial<CreateItemInput> = {},
 ): CreateItemInput {

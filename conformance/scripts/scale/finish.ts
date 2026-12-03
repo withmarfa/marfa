@@ -1,12 +1,4 @@
-/**
- * The end of the night: merge the steps' fragments into `figures.json`, set
- * them beside the previous night's in the run's summary, send the night to
- * PostHog, and (as a separate command, after the figures are kept) fail the
- * night if any figure missed.
- *
- * Nothing here may stop the figures being kept: the previous night is looked
- * for and the report sent inside their own guards.
- */
+/** Nothing here may stop the figures being kept: the previous night is looked for and the report sent inside their own guards. */
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
@@ -36,31 +28,20 @@ import type { Fragment } from "../../src/utils/scale/figures.js";
 import { log, readFragment, REPORTS_DIR, targetItems } from "./context.js";
 import { tempFolder } from "../../src/utils/temp-folder.js";
 
-/** One id for every night, so the event is a series and not a person. */
 const DISTINCT_ID = "marfa-nightly-benchmarks";
 export const FIGURES_FILE = resolve(REPORTS_DIR, "figures.json");
 
-/**
- * The profile's name, which says what shape and size the figures were
- * measured at, and on which server: the first Rust night starts a new
- * baseline, since the nights before it measured another program.
- */
+/** The first Rust night starts a new baseline, since the nights before it measured another program. */
 function profileName(): string {
   return `scale-${targetItems()}-rust`;
 }
 
-/** How many of the newest runs on `main` are looked through for figures. */
 const RUNS_TO_SEARCH = 15;
 
 function gh(args: string[]): unknown {
   return JSON.parse(execFileSync("gh", args, { encoding: "utf8" })) as unknown;
 }
 
-/**
- * The newest night on `main` that kept its figures: the workflow's completed
- * runs on `main` newest first, and the first one whose run still holds an
- * unexpired `scale-figures` artifact.
- */
 function previousNight(): FiguresFile | null {
   const repo = process.env.GITHUB_REPOSITORY;
   if (!repo || !process.env.GH_TOKEN) return null;
@@ -122,7 +103,6 @@ function previousNight(): FiguresFile | null {
   }
 }
 
-/** Only the schedule reports, or a dispatch that asks to. */
 function shouldSend(): boolean {
   return (
     process.env.GITHUB_EVENT_NAME === "schedule" ||
@@ -168,7 +148,6 @@ async function sendReport(file: FiguresFile): Promise<void> {
   }
 }
 
-/** The CPU the night ran on, which a slow night is read against. */
 function hostName(): string {
   const found = cpus();
   return `${found[0]?.model.trim() ?? "an unknown CPU"}, ${found.length} CPUs`;
@@ -206,7 +185,6 @@ export async function finish(): Promise<void> {
   await sendReport(file);
 }
 
-/** Fails when a figure missed, a step left no figures or the recording was at fault. */
 export function judge(): void {
   if (!existsSync(FIGURES_FILE)) {
     throw new Error("no figures.json: the merge step did not run");

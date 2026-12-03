@@ -1,9 +1,3 @@
-/**
- * Text corpus for generating FTS-searchable content in load tests.
- * Uses a seeded PRNG for reproducible output across runs.
- */
-
-// Seeded PRNG — mulberry32, deterministic from a single 32-bit seed.
 function mulberry32(seed: number): () => number {
   let s = seed | 0;
   return () => {
@@ -15,7 +9,6 @@ function mulberry32(seed: number): () => number {
 }
 
 const WORDS = [
-  // Common nouns
   "meeting",
   "project",
   "team",
@@ -317,7 +310,6 @@ const WORDS = [
   "photography",
   "camera",
   "lens",
-  // Verbs
   "create",
   "build",
   "develop",
@@ -446,7 +438,6 @@ const WORDS = [
   "classify",
   "index",
   "catalog",
-  // Adjectives
   "important",
   "critical",
   "urgent",
@@ -533,7 +524,6 @@ const WORDS = [
   "annual",
   "daily",
   "regular",
-  // Adverbs
   "also",
   "however",
   "therefore",
@@ -555,7 +545,6 @@ const WORDS = [
   "significantly",
   "substantially",
   "considerably",
-  // Topic words for search testing
   "kubernetes",
   "docker",
   "terraform",
@@ -626,19 +615,10 @@ const WORDS = [
   "runbook",
 ];
 
-/**
- * Marker phrases for deterministic search validation.
- * Each marker appears in a known fraction of items, enabling
- * tests to verify search result counts.
- */
 export const SEARCH_MARKERS = {
-  /** Appears in ~1% of items */
   rare: "alpha-cardinal-nine",
-  /** Appears in ~5% of items */
   uncommon: "bravo-falcon-seven",
-  /** Appears in ~0.1% of items (very rare, for testing empty-ish results) */
   veryRare: "zulu-phantom-zero",
-  /** Appears in ~10% of items */
   common: "quarterly review notes",
 } as const;
 
@@ -646,10 +626,6 @@ export interface CorpusOptions {
   seed?: number;
 }
 
-/**
- * Corpus generator — produces reproducible text content for load test items.
- * All output is deterministic for a given seed.
- */
 export class Corpus {
   private rand: () => number;
 
@@ -705,7 +681,6 @@ export class Corpus {
     return `https://${domain}/${path.join("/")}`;
   }
 
-  /** Empty string when this index carries no marker. */
   markerForIndex(index: number, total: number): string {
     const _frac = index / total;
     if (index % 100 === 0) return SEARCH_MARKERS.rare;
@@ -768,10 +743,6 @@ export class Corpus {
   }
 }
 
-/**
- * Pool order is the frequency order `pickTags` weights against, so the named
- * categories come first and generated filler follows.
- */
 export function generateTagPool(size: number, seed: number = 42): string[] {
   const rand = mulberry32(seed);
   const categories = [
@@ -816,10 +787,6 @@ export function generateTagPool(size: number, seed: number = 42): string[] {
   return tags;
 }
 
-/**
- * Power-law: a tag earlier in the pool is exponentially likelier to be picked,
- * which is what gives a corpus a few hot tags and a long tail.
- */
 export function pickTags(
   pool: string[],
   count: number,

@@ -195,21 +195,16 @@ const tableBody = (first: number, count: number, buckets: number) =>
 
 interface Walk {
   times: number[];
-  /** Pages refused, plus every way the traversal was wrong. */
   errors: number;
   ending: Ending;
-  /** The first row of each page, to name a range of the table. */
   firsts: string[];
-  /** The rows of the first page. */
   firstRows: { id: string; values: Record<string, unknown> }[];
-  /** Per page, how many rows it held and the cents they read in all. */
   pageSums: { rows: number; cents: number }[];
   digest: string;
 }
 
 interface WalkSpec {
   order: Ordering;
-  /** What the generated rows `0..rows-1` hold, and the rows a filter keeps. */
   rows: number;
   buckets: number;
   keep?: (n: number) => boolean;
@@ -724,7 +719,6 @@ export async function tables(): Promise<void> {
       recordedOnly("recorded"),
     );
 
-    // An export leaves out a trashed item, so the export below is of one table.
     mustOk(
       "trashing the 100,000-row table's item",
       await send("DELETE", `/items/${hundred}`, undefined, connection),

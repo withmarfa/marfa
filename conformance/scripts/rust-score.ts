@@ -1,22 +1,6 @@
 /**
- * The score of a run of the contract against the Rust server, from the
- * Vitest JSON reports its shards wrote.
- *
- *   tsx scripts/rust-score.ts --reports <dir> [--markdown <file>]
- *     [--platform <name>] [--projects <a,b>] [--run-apart <true|false>]
- *
- * Reads every `vitest.json` under `--reports`, prints the score as Markdown
- * and appends it to `--markdown` when given (CI passes the job summary).
- * `--platform` names the platform the reports were written on, as
- * `process.platform` does, and is this machine's by default; a test that runs
- * only on another is left out. `--projects` scores only those contract
- * projects, for a run of some of them. `--run-apart false` leaves out the
- * fixtures that run apart from the shards (`RUN_APART`), for a run that did not
- * start the job that runs them. Exits non-zero when a fixture file of
- * those projects did not pass whole or no report names it, and when there is
- * no report at all. A test that passed only on a retry passes, and is listed in
- * the Markdown and as a warning annotation.
- * `conformance/TARGET-INTERFACE.md` says how the score is counted.
+ * The score of a run of the contract against the Rust server, from the Vitest JSON reports its shards wrote.
+ *   tsx scripts/rust-score.ts --reports <dir> [--markdown <file>] [--platform <name>] [--projects <a,b>] [--run-apart <true|false>]
  */
 import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

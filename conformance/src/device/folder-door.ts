@@ -9,9 +9,6 @@ import {
 } from "./marfa-answers.js";
 import type { Answer } from "./scripted-server.js";
 
-/** `core.note`'s policy, which the server answers a collision with
- *  (`versions/stale-merge-policy`). The door's items are notes and files, and
- *  a file's properties collide under the same default. */
 const NOTE_MERGE_POLICY = {
   fields: { body: "keep_both_copies", notes: "keep_both_copies" },
   default: "last_writer_wins",
@@ -21,32 +18,22 @@ function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** An item the scripted door holds, as the real server would keep it. */
 export interface DoorItem {
   properties: Record<string, unknown>;
   source?: string;
   source_id: string | null;
   type?: string;
   version: number;
-  /** An item somebody trashed, which a natural key still resolves. */
   trashed?: boolean;
-  /** The item's tags, which a read answers in its metadata. */
   tags?: string[];
   tier?: "library" | "feed";
-  /** The item's own time as the server stores it, UTC at millisecond
-   *  precision, where a write named one (`items/occurred-at-utc`); unset, it
-   *  is the item's `created_at` (`items/occurred-at-default`). */
   occurred_at?: string;
-  /** `archived`, where a transition moved it there. */
   state?: string;
-  /** A conflicted copy's `derived-from` edge to its original (`versions/copy-link`). */
   derivedFrom?: { id: string; target: string };
 }
 
-/** The tag the server gives the sibling a keep-both resolution writes. */
 export const CONFLICTED_COPY_TAG = "conflicted-copy";
 
-/** A create's body, as far as the door reads it. */
 export interface DoorCreate {
   id?: string;
   type?: string;
@@ -58,60 +45,28 @@ export interface DoorCreate {
   version?: number;
 }
 
-/** A time as the server stores it (`items/occurred-at-utc`): an RFC 3339 date-time, at millisecond precision. */
 export function storedTime(sent: string): string {
   return new Date(sent).toISOString();
 }
 
-/** What an item's `created_at` is where a write names its own time. */
 const CREATED_AT = "2026-09-18T00:00:00.000Z";
 
-/** What the door decided, beside the answer it gives. */
 export interface DoorDecision {
   answer: Answer;
-  /** The item the create made, where it made one. */
   minted?: string;
 }
 
-/**
- * The item doors a folder's drain reaches, deciding as the real server does
- * (`items/natural-key-upsert`, `items/natural-key-id-mismatch` and
- * `items/source-unclaimed`; `versions/create-order`).
- *
- * A folder fixture scripts its server with this rather than with fixed
- * answers, because what a folder does depends on what the server decides:
- * whether a create lands on an item or makes one, is refused for an id or a
- * version, or is refused a source the key does not claim; whether an update
- * lands, names an item that is not there or one in the bin; whether a read finds
- * the item. The queue's fixtures for an edit behind an edit use it for the same
- * reason: what the second edit meets depends on what the server made of the
- * first. `fidelity.test.ts` holds each of those decisions to the real
- * server's for the same request, so a fixture passing against this door is
- * passing against the server's rules and not against this file's.
- */
 export class FolderDoor {
-  /** Every item the door holds by id, including the ones it was seeded with. */
   readonly rows = new Map<string, DoorItem>();
 
-  /** The properties each item held at each version it has moved past: the
-   *  snapshots the server keeps and merges a stale write against. */
   private readonly snapshots = new Map<string, Map<number, DoorItem>>();
 
   constructor(
     seeded: Iterable<[string, DoorItem]> = [],
-    /** Whether the credential's key claims a source other than its own. */
     readonly claims: (source: string) => boolean = () => true,
-    /** Whether the credential may read a type, which decides what a
-     *  natural key resolving an item of it may learn
-     *  (`items/natural-key-unreadable`). */
     readonly reads: (type: string) => boolean = () => true,
-    /** Whether the refusal for such an item names its id and type, which the
-     *  real server never does. A fixture asserting a folder learns nothing
-     *  of the item sets this for its control, to show that what the refusal
-     *  carries does reach what it asserts on. */
+    /** Names the id and type in the refusal, which the real server never does: a control for a fixture asserting a folder learns nothing of the item. */
     readonly names: boolean = false,
-    /** The field the items' type names as its `link_field`, which a
-     *  keep-both copy never holds (`items/link-keep-both`). */
     readonly linkField: string | null = null,
   ) {
     for (const [id, row] of seeded) this.rows.set(id, row);
@@ -146,7 +101,6 @@ export class FolderDoor {
     });
   }
 
-  /** The item a natural key names, if the door holds one. */
   keyed(source: string | undefined, sourceId: string): string | undefined {
     return [...this.rows].find(
       ([, row]) => row.source === source && row.source_id === sourceId,
@@ -169,11 +123,6 @@ export class FolderDoor {
       sent.source_id === undefined
         ? undefined
         : this.keyed(sent.source, sent.source_id);
-    // An id the door already holds, where no natural key resolves an item, is a
-    // repeat of a create it performed: acknowledged with the item as it stands,
-    // and nothing written (`items/create-repeat` and
-    // `items/create-repeat-silent`). A repeat naming an item of another type is
-    // refused `id_reused`, which the door does not model.
     const repeated = sent.id === undefined ? undefined : this.rows.get(sent.id);
     if (
       incumbent === undefined &&
@@ -197,8 +146,7 @@ export class FolderDoor {
         ...sent,
         properties: this.properties(held.type, sent.properties, true),
       };
-      // Asked before anything else about the item, and answered without
-      // naming it: the key learns its key is taken and nothing more.
+      // Asked before anything else about the item, and answered without naming it: the key learns only that it is taken.
       if (!this.reads(held.type ?? "core.note")) {
         return {
           answer: refusal(
@@ -211,8 +159,6 @@ export class FolderDoor {
           ),
         };
       }
-      // An item in the bin is acknowledged and not written, whatever version
-      // the create carries (`versions/create-trashed-version`).
       if (held.trashed === true) {
         return { answer: this.acknowledged(incumbent) };
       }
@@ -226,10 +172,6 @@ export class FolderDoor {
           ),
         };
       }
-      // A version makes the upsert conditional. A version the item has moved
-      // past is merged against its snapshot, and one no snapshot covers is
-      // refused: zero, which the server never mints, among them
-      // (`versions/create-ancestor-none`).
       const ancestor =
         sent.version === undefined
           ? undefined
@@ -242,9 +184,6 @@ export class FolderDoor {
               !same(held.properties[field], ancestor.properties[field]),
           )
           .sort();
-        // A stale create whose changes collide with nothing is merged over
-        // the item as it stands: only what it changed since the version it
-        // names is applied, and the answer is the upsert's.
         if (colliding.length === 0) {
           const changed = Object.fromEntries(
             Object.entries(sent.properties).filter(
@@ -307,20 +246,6 @@ export class FolderDoor {
     return { answer: answers.created(this.wire(id)), minted: id };
   }
 
-  /**
-   * An update, which moves none of type, source or key unless it names the
-   * key. On the version the item is at it lands. On one the item has moved
-   * past it is merged against that version's snapshot as the server merges
-   * it (`versions/merge-stale`, `versions/stale-collision`,
-   * `versions/auto-resolved` and `versions/copy-written`): a property, or
-   * the natural key, that only it changed is applied, one both changed
-   * collides, and a collision is refused where the caller did not ask the
-   * server to resolve. Where it did, a last-writer property and the natural
-   * key take this write's value, and a keep-both property keeps the item's
-   * while this write's goes to a sibling:
-   * the item's properties with the losing values laid over, under the item's
-   * type and source and no natural key, tagged as a conflicted copy.
-   */
   update(
     id: string,
     sent: {
@@ -336,8 +261,6 @@ export class FolderDoor {
     },
     options: { resolve?: boolean } = {},
   ): Answer {
-    // An item in the bin, or of a type the key cannot read, is not there to an
-    // update, as it is not to a read (`keys-and-oauth/unreadable-as-missing`).
     const before = this.rows.get(id);
     if (!this.shows(before)) {
       return answers.itemNotFound();
@@ -347,8 +270,6 @@ export class FolderDoor {
       sent.properties ?? {},
       true,
     );
-    // Under replace the body is the item's whole properties, so a field it
-    // leaves out is one it clears (`items/update-replace`).
     const replace = sent.properties_mode === "replace";
     const moves = {
       ...(sent.retype === true && sent.type !== undefined
@@ -368,8 +289,6 @@ export class FolderDoor {
     let sourceId = sent.source_id ?? before.source_id;
     let resolution: Record<string, string> | undefined;
     let sibling: string | undefined;
-    // Exact is refused once the item moved on, conflict mode or not
-    // (`versions/exact-match`).
     if (sent.version_match === "exact" && sent.version !== before.version) {
       return answers.staleVersion(this.snapshot(id, before), sent.version);
     }
@@ -404,8 +323,7 @@ export class FolderDoor {
         });
       }
       const changed = sides.filter((side) => !same(side.mine, side.base));
-      // Both changed it, whether or not to the same value: the server calls
-      // that a collision too, and resolves it to the value both wrote.
+      // Both changed it, whether or not to the same value: the server calls that a collision too and resolves it to the value both wrote.
       const colliding = changed.filter((side) => !same(side.theirs, side.base));
       if (colliding.length > 0 && options.resolve !== true) {
         return answers.versionConflict(
@@ -459,8 +377,6 @@ export class FolderDoor {
     }
     const properties = { ...before.properties, ...applied };
     for (const field of cleared) delete properties[field];
-    // A write that leaves the item as it stands stores nothing and says so
-    // (`versions/update-unchanged`).
     if (
       sibling === undefined &&
       this.holds(before.properties, properties) &&
@@ -488,8 +404,6 @@ export class FolderDoor {
       : answers.resolved(this.wire(id), resolution, sibling);
   }
 
-  /** A create the door answers without writing: the stored item, which
-   *  carries no hydrated edges because nothing was read back with them. */
   private acknowledged(id: string): Answer {
     const { edges: _edges, ...stored } = this.wire(id);
     return this.marked(answers.upserted(stored));
@@ -507,7 +421,6 @@ export class FolderDoor {
       : answer;
   }
 
-  /** Whether the properties a write would store are the ones the item holds. */
   private holds(
     held: Record<string, unknown>,
     stored: Record<string, unknown>,
@@ -516,16 +429,12 @@ export class FolderDoor {
     return [...names].every((name) => same(held[name], stored[name]));
   }
 
-  /** The conflicted copies a keep-both resolution wrote, by id. */
   conflictedCopies(): Array<[string, DoorItem]> {
     return [...this.rows].filter(([, row]) =>
       (row.tags ?? []).includes(CONFLICTED_COPY_TAG),
     );
   }
 
-  /** A read by id, which a device makes to hold an item a refusal named. An item
-   *  one the key cannot read reads as absent, and one in the bin says so, as on
-   *  the server. */
   read(id: string): Answer {
     const row = this.rows.get(id);
     if (row === undefined || !this.reads(row.type ?? "core.note")) {
@@ -536,32 +445,25 @@ export class FolderDoor {
       : answers.updated(this.wire(id), row.tags ?? []);
   }
 
-  /** A move to another lifecycle state, which takes no version step. */
   transition(id: string, state: string): Answer {
     const row = this.rows.get(id);
     if (!this.shows(row)) {
-      // The transition door's own message, which names no id.
       return refusal(404, "item_not_found", "Item not found");
     }
     this.rows.set(id, { ...row, state });
-    // The stored item, as the transition door answers it: no hydrated edges.
     const { edges: _edges, ...stored } = this.wire(id);
     return answers.updated(stored, row.tags ?? []);
   }
 
-  /** Drops the snapshot of one version, as the server's version thinning
-   *  does: a write naming it is then refused `ancestor_unavailable`. */
   thin(id: string, version: number): void {
     this.snapshots.get(id)?.delete(version);
   }
 
-  /** Moves an item to the bin, as another device's delete would. */
   trash(id: string): void {
     const row = this.rows.get(id);
     if (row !== undefined) this.rows.set(id, { ...row, trashed: true });
   }
 
-  /** Whether a read by id shows this item: live, and of a type the key reads. */
   private shows(row: DoorItem | undefined): row is DoorItem {
     return (
       row !== undefined &&
@@ -588,7 +490,6 @@ export class FolderDoor {
     };
   }
 
-  /** An item as the server answers it. */
   wire(id: string): Record<string, unknown> {
     const row = this.rows.get(id)!;
     return wireItem({

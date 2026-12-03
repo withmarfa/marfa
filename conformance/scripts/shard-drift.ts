@@ -1,9 +1,6 @@
 /**
- * Compares the file times one shard measured with `shard-weights.ts`, warns
- * about each file that has drifted and writes the table to the job summary.
- * It never fails: a stale weight costs balance, never a file. Usage:
- * `tsx scripts/shard-drift.ts <times.json>`, the file the shard's run wrote
- * through `src/utils/shard-times-reporter.ts`.
+ * Compares the file times one shard measured with `shard-weights.ts` and writes the table to the job summary. It never fails: a stale weight costs balance, never a file.
+ *   tsx scripts/shard-drift.ts <times.json>
  */
 import { appendFileSync, readFileSync } from "node:fs";
 import { compareTimes, summaryTable } from "../src/utils/shard-drift.js";

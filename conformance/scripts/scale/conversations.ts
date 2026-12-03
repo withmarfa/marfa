@@ -42,7 +42,6 @@ import {
 import { tempFolder } from "../../src/utils/temp-folder.js";
 
 const TABLE = "messages";
-/** Messages that arrive last but were sent before every other, as an offline device's do. */
 const LATE = 50;
 const LATEST = 50;
 const WARMUP_RUNS = 5;
@@ -51,7 +50,6 @@ const LIST_RUNS = 30;
 const WALK_LIMIT = 1000;
 const LISTING_LIMIT = 500;
 const DEEP_PAGES = 3;
-/** Each other conversation holds message 0 then message 1, which share a `sent_at`. */
 const SMALL_PLAN = {
   first: 0,
   direction: "asc",
@@ -105,9 +103,7 @@ function options(): Options {
 }
 
 interface Read {
-  /** Milliseconds of each answer that was right. */
   times: number[];
-  /** Answers refused, plus every way a read was wrong. */
   errors: number;
 }
 
@@ -281,7 +277,6 @@ export async function conversations(): Promise<void> {
     started.starting(stateA);
     await bootServer({ state: stateA, env: settings });
     const connection = connectionOf(stateA, "MARFA_API_KEY");
-    // A key may make 4,000 requests a minute, which this run exceeds in seconds.
     mustOk(
       "turning the rate limiter off",
       await send(
@@ -337,7 +332,6 @@ export async function conversations(): Promise<void> {
     };
     const longTitle = "The long conversation";
     const long = await makeConversation(longTitle);
-    // Reversed bulk pages expose reads that use id order instead of sent_at.
     const putBody = (numbers: number[]) =>
       JSON.stringify({
         operations: numbers.map((n) => ({
@@ -413,7 +407,6 @@ export async function conversations(): Promise<void> {
       recordedOnly("recorded"),
     );
 
-    // Interleaving appends exposes a listing that special-cases the long conversation.
     const small: string[] = [];
     const titles = new Map([[long, longTitle]]);
     for (let i = 0; i < opts.conversations - 1; i++) {
@@ -427,7 +420,6 @@ export async function conversations(): Promise<void> {
     await sleep(5);
     const turn = scrambled(small.length);
     const middle = Math.floor(small.length / 2);
-    // The last appends are the late messages, so the newest ids are the earliest sent.
     const appendLong = async () => {
       const sentInOrder = opts.appends - LATE;
       for (let i = 0; i < opts.appends; i++) {
@@ -621,7 +613,6 @@ export async function conversations(): Promise<void> {
       recordedOnly("recorded"),
     );
 
-    // The first read after the restore is the one that must already be in order.
     const afterRestore = await readLatest(restoreInto, long, READ_RUNS, 0);
     add(
       distribution(
