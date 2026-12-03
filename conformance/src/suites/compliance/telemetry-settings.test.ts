@@ -29,6 +29,7 @@ async function boot(
   env: Record<string, string> = {},
 ): Promise<FreshServer> {
   const server = await bootFreshServer(name, {
+    // Every trace, so a request that succeeds is exported too.
     MARFA_OTEL_SAMPLE_RATIO: "1",
     ...env,
   });

@@ -1504,6 +1504,7 @@ describe("sorting by a table's order", () => {
       }
       expect(Date.now()).toBeLessThan(deadline);
     }
+    // The type write rewrites at most one page of rows itself and leaves the rest to the job.
     const left = [...runs.values()].reduce((sum, n) => sum + n, 0);
     expect(left).toBeGreaterThanOrEqual(items.length * rows - 1_000);
     await sorted();

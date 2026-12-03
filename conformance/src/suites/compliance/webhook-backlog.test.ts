@@ -206,7 +206,7 @@ const listedInAttention = async (id = webhookId) =>
 describe("a webhook whose receiver never answers", () => {
   const unsent: string[] = [];
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // A second run counts the first run's queued and canceled rows again.
   it(
     "records a delivery past a subscription's pending limit as canceled, with the reason",
     { retry: 0 },
@@ -228,7 +228,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // A second run counts the canceled rows of the cases before it again.
   it(
     "keeps the pending deliveries a lowered limit leaves over it, across a restart",
     { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
@@ -243,7 +243,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // A failed try leaves the limit lowered, the receiver refusing and the clock moved on.
   it(
     "goes on attempting the pending deliveries a lowered limit leaves over it",
     { retry: 0, timeout: 120_000 },
@@ -280,7 +280,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // The clock only moves forward, so a second run starts past the day it expects to cross.
   it(
     "lists a webhook in attention once every recorded attempt has failed for a day",
     { retry: 0, timeout: 60_000 },
@@ -302,7 +302,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // It repoints, turns off and deletes the webhooks the last case listed, so a second run finds them changed or gone.
   it(
     "clears a listed webhook from attention when it is pointed at another URL, turned off or deleted",
     { retry: 0 },
@@ -338,7 +338,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // It drains the backlog once, so a second run finds the earlier successes and a receiver already answering.
   it(
     "drains the backlog once the receiver answers, clears the webhook from attention and queues the next delivery",
     { retry: 0, timeout: 120_000 },
@@ -378,7 +378,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // A failed try leaves a delivery held and the byte limit lowered, so a second run finds one pending too many.
   it(
     "records a delivery past a subscription's pending bytes as canceled, with the reason",
     { retry: 0, timeout: 60_000 },
@@ -419,7 +419,7 @@ describe("a webhook whose receiver never answers", () => {
     },
   );
 
-  // Each case builds on the last one's deliveries and moved clock, so none runs twice.
+  // A failed try leaves the clock moved through the retry schedule and the pending limit lowered.
   it(
     "refuses a redelivery past a subscription's pending limit with 409 backlog_full, keeping the delivery failed",
     { retry: 0, timeout: 120_000 },

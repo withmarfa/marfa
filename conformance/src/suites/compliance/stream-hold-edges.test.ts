@@ -68,6 +68,7 @@ describe("several streams held at one point", () => {
     async (point) => {
       const name = `hold:${point}`;
       await server.setFault(name);
+      // A hold at the replay is reached only by a stream that resumes.
       const resume = point === "stream-replay" ? { lastEventId: "0" } : {};
       const one = await open(resume);
       const two = await open(resume);

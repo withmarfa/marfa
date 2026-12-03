@@ -65,6 +65,7 @@ function reporting(): Record<string, string> {
     MARFA_OTEL_EXPORTER_OTLP_ENDPOINT: base,
     MARFA_POSTHOG_HOST: base,
     MARFA_POSTHOG_PROJECT_TOKEN: "phc_conformance_fixture",
+    // Every trace, so a request that succeeds is exported too.
     MARFA_OTEL_SAMPLE_RATIO: "1",
   };
 }

@@ -14,6 +14,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
+// These operations take no credential, so they never answer 401.
 const OPEN_DOORS = new Set([
   "POST /oauth/register",
   "GET /oauth/authorize",
@@ -61,7 +62,9 @@ describe("every published door but the open ones refuses a request with no crede
       let code: unknown = response.headers.get("x-error-code") ?? undefined;
       try {
         code = (JSON.parse(text) as { error?: { code?: unknown } }).error?.code;
-      } catch {}
+      } catch {
+        // A HEAD answer has no body, so the header's code stands.
+      }
       if (response.status !== 401 || code !== "unauthorized") {
         wrong.push(
           `${op.method} ${op.path} answered ${String(response.status)} ${text.slice(0, 120)}`,

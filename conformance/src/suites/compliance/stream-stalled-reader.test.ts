@@ -63,6 +63,7 @@ async function stalledSubscriber(
     Buffer.concat(chunks).subarray(-5).toString("latin1") === "0\r\n\r\n";
   socket.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
+    // The response ends with its last chunk; the connection may stay open.
     if (terminated()) ended?.();
   });
   socket.pause();

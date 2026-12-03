@@ -26,6 +26,7 @@ const ROWS = 350;
 beforeAll(async () => {
   server = await bootFreshServer("stop-waits-for-work", {
     ...QUIET_SCHEDULE,
+    // The thinning windows of a plain type, at the instance defaults: a day, two days, twenty.
     MARFA_VERSION_RECENT_DAYS: "1",
     MARFA_VERSION_DAILY_SNAPSHOT_DAYS: "2",
     MARFA_VERSION_WEEKLY_SNAPSHOT_DAYS: "20",

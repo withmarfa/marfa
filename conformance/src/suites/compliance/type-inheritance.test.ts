@@ -261,6 +261,7 @@ describe("type inheritance rule", () => {
     expect((await client.getType(chain(9))).data.parent).toBe(chain(8));
     expect((await client.getType(chain(5))).data.parent).toBe(chain(4));
 
+    // The subtypes below a type count with the ancestors above it: a root with two levels beneath it takes a parent eight deep, and not nine.
     const low = (i: number) => `user.low-${ctx.runId}-${String(i)}`;
     expect((await client.registerType({ id: low(0), fields: {} })).status).toBe(
       201,

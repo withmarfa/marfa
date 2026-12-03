@@ -27,6 +27,7 @@ interface Answer {
   scan: Record<string, number>;
 }
 
+// A rule that starts in 1990 and repeats every second reaches the iteration cap of one series long before the 2041 window.
 async function costly(): Promise<string> {
   const r = await client.createItem({
     type: "core.event",
