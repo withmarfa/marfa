@@ -22,12 +22,7 @@ import { collectUntil, withStream } from "../../utils/stream.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 import { beatReceiver } from "../../utils/beat-receiver.js";
 
-/**
- * A server's clock set far ahead of the trusted time holds every job that
- * deletes, and the server stamps by its clock either way. The clock is set,
- * without time passing, through the test hook's `jump_ms`; `advanceClock` is
- * time passing, which the server follows.
- */
+// The clock is set without time passing through the hook's `jump_ms`; `advanceClock` is time passing, which the server follows.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -100,7 +95,6 @@ async function clockConcerns(server: FreshServer): Promise<Concern[]> {
   );
 }
 
-/** How many items the bin holds, read as the owner. */
 async function binnedOn(server: FreshServer): Promise<number> {
   const trash = await controlRequest(server.controlSocket, "/trash?limit=100");
   expect(trash.status, JSON.stringify(trash.body)).toBe(200);
@@ -115,7 +109,6 @@ async function created(client: MarfaClient, title: string): Promise<string> {
   return made.data.item.created_at;
 }
 
-/** What RUN-1 read after each jump: the things a clean-up would remove. */
 interface Kept {
   binned: number;
   history: number;
@@ -134,8 +127,6 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       const writer = writerOf(server);
       const operator = operatorOf(server);
 
-      // RUN-1's seed: a bin, a history, a grant, a key expiring in ten days
-      // and the owner's sign-in.
       const binned: string[] = [];
       for (let n = 0; n < 5; n += 1) {
         const made = await writer.createItem(
@@ -271,7 +262,6 @@ describe("the clean-up jobs while the clock is far ahead", () => {
             "marfa housekeeping confirm-clock",
           );
         }
-        // Set right again, as RUN-1 did before reading what was left.
         await jump(server, -set);
         set = 0;
         expect(await read(), `${String(days)} days ahead`).toEqual(seeded);
@@ -314,7 +304,6 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       expect((await writer.trashItems([made.data.item.id])).status).toBe(200);
       const binned = () => binnedOn(server);
 
-      // Started again six months on, with a clock that is right for then.
       await server.restart({
         env: { MARFA_TEST_CLOCK_OFFSET_MS: String(182 * DAY_MS) },
       });
@@ -356,7 +345,6 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       expect((await runJob(server, "trash-purge")).outcome).toBe("held");
       await server.advanceClock(12 * HOUR_MS);
 
-      // A restart halfway through the day, as a supervisor or a release makes.
       await server.restart();
       expect((await runJob(server, "trash-purge")).outcome).toBe("held");
       expect(await binnedOn(server)).toBe(1);
@@ -383,7 +371,6 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       await jump(server, 30 * DAY_MS);
       expect((await runJob(server, "trash-purge")).outcome).toBe("held");
 
-      // Stopped, and started again with the clock two days further on.
       await server.restart({
         env: { MARFA_TEST_CLOCK_OFFSET_MS: String(32 * DAY_MS) },
       });
@@ -438,7 +425,6 @@ describe("the server's time while the clock is behind", () => {
         fetch(`${server.apiUrl}/items?type=core.note&limit=1`, {
           headers: { authorization: `Bearer ${server.workingKey}` },
         });
-      /** Spends the window and answers how long the refusal says to wait. */
       const refusedFor = async (): Promise<number> => {
         let refused: Response | undefined;
         for (let sent = 0; sent < 5 && refused === undefined; sent += 1) {
@@ -463,12 +449,10 @@ describe("the server's time while the clock is behind", () => {
         expect(after.status).toBe(200);
       };
 
-      // A window opened before the step back.
       await refusedFor();
       await jump(server, -DAY_MS);
       await admittedAfter(6);
 
-      // A window opened after it.
       await admittedAfter((await refusedFor()) + 1);
     },
     FRESH_SERVER_TIMEOUT_MS + 120_000,
@@ -491,12 +475,10 @@ describe("the times the server stamps", () => {
       await jump(server, DAY_MS);
       expect(await clockConcerns(server)).toEqual([]);
 
-      // A write two days ahead, and the server killed right after it.
       await jump(server, 2 * DAY_MS);
       const ahead = await created(writerOf(server), "two days ahead");
       expect(Date.parse(ahead)).toBeGreaterThan(Date.now() + DAY_MS);
       await server.restart({ signal: "SIGKILL" });
-      // The clock reads right again, and the trusted time is still two days on.
       expect((await clockConcerns(server)).map((c) => c.reference)).toEqual([
         "clock_behind",
       ]);
@@ -504,10 +486,8 @@ describe("the times the server stamps", () => {
       expect(Math.abs(Date.parse(restarted) - Date.now())).toBeLessThan(
         HOUR_MS,
       );
-      // A held job is not held by a clock behind.
       expect((await runJob(server, "trash-purge")).outcome).toBe("succeeded");
 
-      // Once the owner confirms the clock, it is no longer behind.
       await confirm(server);
       expect(await clockConcerns(server)).toEqual([]);
     },

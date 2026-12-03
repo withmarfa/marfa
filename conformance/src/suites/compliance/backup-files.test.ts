@@ -32,7 +32,6 @@ afterAll(async () => {
   await origin?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** A file the bucket holds, named by a `core.file` item. */
 async function namedFile(server: FreshServer, words: string) {
   const { operator, working } = clientsFor(server);
   const bytes = bytesOf(words, 4096);
@@ -53,7 +52,6 @@ async function namedFile(server: FreshServer, words: string) {
   return { hash: uploaded.data.hash, item: item.data.item.id, bytes };
 }
 
-/** Trashes and purges the item, which takes its history with it. */
 async function unname(server: FreshServer, id: string) {
   const { working } = clientsFor(server);
   expect((await working.deleteItem(id)).status).toBe(200);

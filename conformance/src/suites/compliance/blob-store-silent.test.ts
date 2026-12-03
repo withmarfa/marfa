@@ -22,24 +22,6 @@ import {
 import { damageBlobs } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What `blob-integrity`, `blob-replicate`, a drop and a read of a blob's
- * bytes do when a store does not answer, on a server of the fixture's own
- * that keeps its bytes on a disk and in the run's object store. The `hold:blob-has`
- * and `hold:blob-read` faults (`conformance/TARGET-INTERFACE.md`, "Faults") make every
- * store hang before it answers whether it holds a blob or opens its bytes,
- * until the fault is cleared or the server gives the request up;
- * `hold:blob-write` and `hold:blob-delete` make a store's write or delete
- * hang until the fault is cleared, since a store can carry one out after
- * the server stops waiting. `store-check-deadline` shortens how long the
- * server waits for an answer, so a case tests the bound rather than waiting
- * out its 15 seconds.
- *
- * **Why a server of its own.** A hold acts on every store of the server it
- * is set on, and the scheduler runs the same jobs on its own clock. Each
- * boot waits for the first scheduled run of each job, so a run between two
- * steps of a case is never one the case did not ask for.
- */
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -47,7 +29,6 @@ let working: MarfaClient;
 const JOBS = ["blob-integrity", "blob-replicate", "blob-orphans"];
 const HOLDS = ["hold:blob-has", "hold:blob-read"];
 
-/** Waits until no blob job runs, and the next run of each is far away. */
 async function jobsIdle(): Promise<void> {
   await waitFor(
     "the first scheduled run of each blob job",
@@ -68,33 +49,28 @@ async function jobsIdle(): Promise<void> {
   );
 }
 
-/** Makes every store hang before it answers, and waits 200 ms for one. */
 async function storesHang(): Promise<void> {
   await server.setFault("store-check-deadline=200");
   for (const hold of HOLDS) await server.setFault(hold);
 }
 
-/** How many requests wait at the holds now. */
 async function waiting(): Promise<number> {
   return (await server.faults())
     .filter((fault) => HOLDS.includes(fault.name))
     .reduce((sum, fault) => sum + fault.waiting, 0);
 }
 
-/** How many store calls wait at the hold `name` now. */
 async function waitingAt(name: string): Promise<number> {
   return (
     (await server.faults()).find((fault) => fault.name === name)?.waiting ?? 0
   );
 }
 
-/** The id of the run's object store. */
 async function objectStore(): Promise<string> {
   const stores = (await operator.listBlobStores()).data.data;
   return stores.find((store) => store.kind === "s3")!.id;
 }
 
-/** A blob in both stores, referenced so that nothing purges it. */
 async function replicated(
   words: string,
   content = bytesOf(words, 120),
@@ -116,7 +92,6 @@ async function replicated(
   return hash;
 }
 
-/** The instance's owner, who alone may restore an archive. */
 function owner(): MarfaClient {
   return new MarfaClient({
     baseUrl: server.apiUrl,
@@ -157,7 +132,6 @@ describe("an integrity check while no store answers", () => {
       bytes: 0,
       unreachable: 2,
     });
-    // The questions the run gave up on wait at the holds no longer.
     expect(await waiting()).toBe(0);
     expect(
       (await operator.listBlobCopies(hash)).data.data.map((copy) => copy.kind),
@@ -202,7 +176,6 @@ describe("a replication run while no store answers", () => {
 });
 
 describe("health and attention while the object store does not answer", () => {
-  // The claim is a latency bound: a pass on the second try would pass a slow answer.
   it(
     "answers health within its deadline, names the store and the files that wait, and clears once the store answers and replication has caught up",
     { retry: 0 },
@@ -294,7 +267,6 @@ describe("a store's delete that does not answer", () => {
     const exported = await working.exportArchive();
     expect(exported.status, JSON.stringify(exported.error)).toBe(200);
     const archive = exported.data;
-    // The drop's own delete fails, so the deletion stays queued for a run.
     await server.setFault("fail:blob-delete=1");
     const dropped = await operator.deleteBlobCopy(hash, s3);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
@@ -303,14 +275,11 @@ describe("a store's delete that does not answer", () => {
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-delete");
     const checked = await runJob(operator, "blob-integrity");
-    // The object store is the one counted: the disk answers.
     expect(checked.result).toMatchObject({ struck: 0, unreachable: 1 });
-    // The delete the run gave up on is still out.
     expect(await waitingAt("hold:blob-delete")).toBe(1);
 
     const copied = await runJob(operator, "blob-replicate", "failed");
     expect(copied.result).toMatchObject({ copied: 0, remaining: 1 });
-    // Skipped rather than asked again: no second delete waits.
     expect(await waitingAt("hold:blob-delete")).toBe(1);
     expect(
       (await operator.listBlobCopies(hash)).data.data.map((copy) => copy.kind),
@@ -319,7 +288,6 @@ describe("a store's delete that does not answer", () => {
     const refused = await working.uploadBlob(content, "text/plain");
     expect(refused.status).toBe(503);
     expect(refused.error?.error.code).toBe("blob_store_unavailable");
-    // A restore of an archive carrying the blob is refused at once too.
     const restoreRefused = await owner().restoreArchive(archive);
     expect(restoreRefused.status).toBe(503);
     expect(restoreRefused.error?.error.code).toBe("blob_store_unavailable");
@@ -330,8 +298,6 @@ describe("a store's delete that does not answer", () => {
       "the object store's copy made again",
     );
     expect((await operator.listBlobCopies(hash)).data.data).toHaveLength(2);
-    // The late delete took nothing the copy made after it holds: the check
-    // takes the copy never checked first, and would strike it if gone.
     expect((await runJob(operator, "blob-integrity")).result).toMatchObject({
       struck: 0,
       unreachable: 0,
@@ -356,8 +322,6 @@ describe("a strike whose delete does not answer", () => {
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-delete");
     const run = await runJob(operator, "blob-integrity");
-    // One copy struck; the disk, whose delete of it hangs, is asked about
-    // nothing else, so the other altered copy waits for a later run.
     expect(run.result).toMatchObject({ struck: 1, unreachable: 1 });
     expect(await waitingAt("hold:blob-delete")).toBe(1);
     const kinds = async (hash: string) =>
@@ -388,8 +352,6 @@ describe("an upload while the disk does not finish a queued deletion of its byte
     const disk = (await operator.listBlobStores()).data.data.find(
       (store) => store.kind === "disk",
     )!.id;
-    // The drop's own delete fails, so the deletion stays queued and the
-    // blob's lock is free.
     await server.setFault("fail:blob-delete=1");
     const dropped = await operator.deleteBlobCopy(hash, disk);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
@@ -425,7 +387,6 @@ describe("a store's write that does not answer", () => {
     await server.setFault("hold:blob-write");
     const run = await runJob(operator, "blob-replicate", "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
-    // The write the run gave up on is still out.
     expect(await waitingAt("hold:blob-write")).toBe(1);
 
     const later = await runJob(operator, "blob-replicate", "failed");
@@ -459,8 +420,6 @@ describe("a drop while a store does not finish a write of the blob's bytes", () 
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
     expect(await waitingAt("hold:blob-write")).toBe(1);
 
-    // The write is held until the fault is cleared, so a drop that waited
-    // on it would not answer at all.
     const refused = await operator.deleteBlobCopy(hash!, disk);
     expect(refused.status).toBe(503);
     expect(refused.error?.error.code).toBe("blob_store_unavailable");
@@ -492,14 +451,12 @@ describe("a read of a blob's bytes while a store does not open them", () => {
     expect(refused.error?.error.code).toBe("blob_store_unavailable");
     expect(await waiting()).toBe(0);
 
-    // Only the first store asked, the disk, hangs; the object store answers.
     await server.clearFault();
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-read=1");
     const served = await working.downloadBlob(hash);
     expect(served.status, JSON.stringify(served.error)).toBe(200);
     expect(new Uint8Array(served.data)).toEqual(content);
-    // The read the server passed over waits at the hold no longer.
     expect(await waitingAt("hold:blob-read")).toBe(0);
   });
 });

@@ -41,7 +41,6 @@ interface Consequence {
   count: number | null;
 }
 
-/** What a check of a sign-in address would do, by code. */
 async function checked(signIn: string): Promise<Consequence[]> {
   const answer = await fetch(`${server.apiUrl}/config/address-check`, {
     method: "POST",
@@ -59,7 +58,6 @@ async function checked(signIn: string): Promise<Consequence[]> {
 const countOf = (found: Consequence[], code: string): number | undefined =>
   found.find((consequence) => consequence.code === code)?.count ?? undefined;
 
-/** The instance's own address under the name browsers accept for a passkey. */
 function onLocalhost(): URL {
   const own = new URL(server.apiUrl);
   own.hostname = "localhost";
@@ -106,7 +104,6 @@ describe("an address check of a new sign-in address", () => {
 
     await registerPasskey();
     expect(countOf(await checked(ELSEWHERE), "passkeys_unusable")).toBe(1);
-    // A passkey belongs to a host, so another port on the same host keeps it.
     expect(
       countOf(await checked("http://localhost:1"), "passkeys_unusable"),
     ).toBe(undefined);
@@ -120,7 +117,6 @@ describe("an address check of a new sign-in address", () => {
 
     await approvedAppToken(server);
     expect(countOf(await checked(ELSEWHERE), "apps_sign_in_again")).toBe(1);
-    // Nothing moves when the sign-in address stays where it is.
     expect(
       countOf(await checked(onLocalhost().origin), "apps_sign_in_again"),
     ).toBe(undefined);

@@ -13,13 +13,7 @@ import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { waitFor } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Each new entry in what needs the owner's attention is an event, on
- * `GET /events` and to webhooks, sent once. An entry here is a key that
- * expires within seven days, which the fixture can make at will, or the
- * backup folder moved away, whose entry names its path. The list is the
- * instance's own, so the file boots a server of its own.
- */
+// Boots a server of its own: the attention list is the instance's own.
 let server: FreshServer;
 let writer: string;
 const backups = tempFolder("marfa-attention-events-");
@@ -48,7 +42,6 @@ async function mint(
   return answer.body as unknown as { id: string; key: string };
 }
 
-/** A key that ends within the week, which the key check names. */
 function ending(): Promise<{ id: string; key: string }> {
   const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
   return mint({
@@ -62,7 +55,6 @@ async function check(): Promise<void> {
   expect(listed.status).toBe(200);
 }
 
-/** An item written after the thing under test, whose frame settles what came before it. */
 async function sentinel(): Promise<string> {
   const response = await fetch(`${server.apiUrl}/items`, {
     method: "POST",
@@ -114,7 +106,6 @@ it("sends a new attention entry once on the stream of a credential holding insta
         async (without) => {
           const first = await ending();
           await check();
-          // A second check finds the same entry, which is not sent again.
           await check();
           const second = await ending();
           await check();
@@ -228,7 +219,6 @@ it("announces an entry from the attention-check job when nobody reads the list",
   );
 });
 
-/** Runs `use` with a webhook subscribed to `attention.raised`, and the bodies it receives. */
 async function withAttentionHook(
   use: (bodies: unknown[]) => Promise<void>,
 ): Promise<void> {
@@ -363,7 +353,6 @@ it(
       permissions: ["instance.read"],
       type_permissions: { "core.note": "read" },
     });
-    /** A check held at its write, and the answer it gives once let go. */
     const heldCheck = async () => {
       await server.setFault("hold:write=attention.check@1");
       const answer = controlRequest(server.controlSocket, "/attention");
@@ -389,7 +378,6 @@ it(
           { method: "DELETE" },
         );
         expect(revoked.status).toBe(200);
-        // A newer check looks while the older one waits, and no longer finds the key.
         await check();
         await server.clearFault("hold:write");
         expect((await older.answer).status).toBe(200);

@@ -50,13 +50,6 @@ import { diskHolds, inspectStores } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 import { stopChildAtCleanup, tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Backups to a folder the owner names with `backup_path`: one manifest
- * per backup under `backups/<instance id>/`, the parts it names under
- * `backup-parts/<instance id>/`, a copy of each file a backup names
- * under `files/<instance id>/`, and a restore from the folder alone into a
- * fresh server on another data path.
- */
 const folder = tempFolder("marfa-backup-folder-");
 const away = `${folder}-away`;
 const YEAR_SECONDS = "31536000";
@@ -85,10 +78,6 @@ afterAll(async () => {
   rmSync(away, { recursive: true, force: true });
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/**
- * Holds the lock another Marfa server takes on a folder, from a process of its
- * own, until `release` is called.
- */
 async function lockHeldOn(path: string): Promise<{ release(): Promise<void> }> {
   const holder = spawn(
     "perl",
@@ -123,11 +112,6 @@ async function health(server: FreshServer) {
   return answer.data;
 }
 
-/**
- * The parts folder of `instance` under `root`: the names a part is being
- * written under, which begin with `.`, and the parts stored, each of which
- * must hold the bytes its name gives.
- */
 function partsIn(root: string, instance: string) {
   const dir = join(root, "backup-parts", instance);
   const names = existsSync(dir) ? readdirSync(dir).sort() : [];
@@ -144,7 +128,6 @@ function copyOf(instance: string, hash: string): string {
   return join(folder, "files", instance, hex.slice(0, 4), hex);
 }
 
-/** A value with every object's keys in order, since JSON gives key order no meaning. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value === null || typeof value !== "object") return value;
@@ -155,7 +138,6 @@ function canonical(value: unknown): unknown {
   );
 }
 
-/** Every line an archive of everything carries, sorted. */
 async function linesOf(server: FreshServer) {
   const minted = await ownerOf(server).createKey({
     label: "everything",
@@ -216,7 +198,6 @@ describe("backups to a folder", () => {
       properties: { title: "kept in the folder" },
     });
     expect(note.status, JSON.stringify(note.error)).toBe(201);
-    // An edit, so the backup carries a version line.
     const edited = await working.updateItem(note.data.item.id, {
       version: note.data.item.version,
       properties: { title: "kept in the folder, edited" },
@@ -440,7 +421,6 @@ describe("backups to a folder", () => {
 });
 
 describe("a backup folder that lacks a file or its disk", () => {
-  /** A server backing up to a folder of its own, stopped and removed after `body`. */
   async function withFolder(
     label: string,
     body: (server: FreshServer, root: string) => Promise<void>,
@@ -460,7 +440,6 @@ describe("a backup folder that lacks a file or its disk", () => {
     }
   }
 
-  /** A server whose backup folder is set through `/config`, so it can be removed again. */
   async function withFolderSet(
     label: string,
     body: (server: FreshServer, root: string, area: string) => Promise<void>,
@@ -480,7 +459,6 @@ describe("a backup folder that lacks a file or its disk", () => {
     }
   }
 
-  /** Names `path` as `backup_path` and waits until the stores in use follow. */
   async function named(
     server: FreshServer,
     path: string,
@@ -498,7 +476,6 @@ describe("a backup folder that lacks a file or its disk", () => {
     });
   }
 
-  /** Takes a backup and holds it with a part half written; `taken` answers once released. */
   async function heldInABackup(server: FreshServer) {
     await server.setFault("hold:backup:put");
     const taken = ownerOf(server).runBackup();
@@ -735,7 +712,6 @@ describe("a backup folder that lacks a file or its disk", () => {
           expect(told.map((concern) => concern.reference)).toEqual(["store"]);
           expect(told[0]!.title).toBe("The backup folder is not there");
 
-          // A run of the backup that fails for the same folder is told once, as the folder's.
           const failed = await ownerOf(server).runBackup();
           expect(failed.status, JSON.stringify(failed.data)).toBe(503);
           const together = await backupConcerns(server);
@@ -758,7 +734,6 @@ describe("a backup folder that lacks a file or its disk", () => {
           expect(store?.description).toContain(
             "1 file waits for its second copy",
           );
-          // The failed run is told once, as the folder's concern.
           expect(concerns.some((concern) => concern.kind === "job")).toBe(
             false,
           );
@@ -768,7 +743,6 @@ describe("a backup folder that lacks a file or its disk", () => {
         await replicateUntilCaughtUp(operator, "replication to catch up");
         const caught = await runJob(operator, "blob-replicate");
         expect(caught.result).toMatchObject({ remaining: 0 });
-        // The folder answers again, so the failed run stands on its own until one is put.
         expect(
           (await backupConcerns(server)).map((concern) => concern.reference),
         ).toEqual(["run"]);
@@ -825,14 +799,12 @@ describe("a backup folder that lacks a file or its disk", () => {
       try {
         const run = await ownerOf(server).runBackup();
         expect(run.status, JSON.stringify(run.data)).toBe(503);
-        // While the folder is gone, the failed run and the folder are one fault.
         expect(
           (await attentionOf(server)).map((concern) => concern.reference),
         ).toEqual(["store"]);
       } finally {
         renameSync(gone, root);
       }
-      // Once the folder answers, the failed run stands on its own.
       expect(
         (await attentionOf(server)).map((concern) => concern.reference),
       ).toEqual(["run"]);
@@ -1151,7 +1123,6 @@ describe("a backup folder that lacks a file or its disk", () => {
           (await backupConcerns(server)).map((concern) => concern.reference),
         ).not.toContain("folder_lock_lost");
 
-        // Naming the folder again takes it into use under the adopted store.
         await named(server, "", area);
         await named(server, root, area);
         const again = await owner.runBackup();
@@ -1188,7 +1159,6 @@ describe("a backup folder that lacks a file or its disk", () => {
     });
   });
 
-  /** The stores `GET /blobs/stores` lists, by id, with whether each is detached. */
   async function storesOf(server: FreshServer) {
     const listed = await clientsFor(server).operator.listBlobStores();
     expect(listed.status, JSON.stringify(listed.error)).toBe(200);
@@ -1233,7 +1203,6 @@ describe("a backup folder that lacks a file or its disk", () => {
       expect(refused.error?.error.message).not.toContain("forgotten");
       expect(await storesOf(server)).toEqual(stores);
 
-      // The adopt that succeeds forgets every backup, so the failed one forgot none.
       const adopted = await owner.adoptBackupFolder();
       expect(adopted.status, JSON.stringify(adopted.error)).toBe(200);
       expect(adopted.data.backups_forgotten).toBe(backups.length);
@@ -1445,7 +1414,6 @@ describe("where backups may go", () => {
     MARFA_BACKUP_INTERVAL_SECONDS: "0",
   };
 
-  /** The `errors` a `400 validation_error` names, by path. */
   function refusedPaths(answer: { status: number; error?: unknown }) {
     expect(answer.status, JSON.stringify(answer.error)).toBe(400);
     const error = (
@@ -1582,7 +1550,6 @@ describe("where backups may go", () => {
 describe("a backup folder on a file system that takes no locks, or on a network share", () => {
   const PENDING = ".marfa-store.pending";
 
-  /** A server on a backup folder of its own, with the folder's `MARFA_TEST_*` set to it. */
   async function onFolder(
     label: string,
     setting: "MARFA_TEST_NO_LOCKS" | "MARFA_TEST_NETWORK_SHARE" | undefined,
@@ -1613,7 +1580,6 @@ describe("a backup folder on a file system that takes no locks, or on a network 
       "backup-folder-no-locks",
       "MARFA_TEST_NO_LOCKS",
     );
-    // Again over the files area the first start made.
     await unlocked.server.restart();
     expect((await health(unlocked.server)).status).toBeDefined();
     const listed = await concern(unlocked.server, "folder_unlocked");
@@ -1622,7 +1588,6 @@ describe("a backup folder on a file system that takes no locks, or on a network 
   });
 
   it("keeps the claim of an adopt for another store in a files folder that takes no locks and lists it in attention naming the claim's file, where a server whose folder takes locks removes it", async () => {
-    /** Leaves a files folder with no marker and the claim of a store no record names. */
     const claimedByAnother = async (
       made: Awaited<ReturnType<typeof onFolder>>,
     ) => {

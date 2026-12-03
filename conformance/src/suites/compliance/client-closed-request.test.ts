@@ -14,20 +14,6 @@ import {
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
 
-/**
- * A client that closes its connection while it is still sending a request
- * leaves nobody to answer, and the server did nothing wrong: it logs the
- * request, and reports no fault.
- *
- * **A server of its own, with the reports pointed at the fixture.** Error
- * tracking names a receiver the fixture runs.
- *
- * **The witness.** An absence is only worth asserting where the thing is
- * producible. After the drop, the fixture makes a real fault on the same
- * server, as `internal-error.test.ts` does, and waits for attention and
- * error tracking to carry it; the drop's report, had there been one, was made
- * before that.
- */
 let server: FreshServer | undefined;
 let sinks: FaultSinks | undefined;
 
@@ -48,11 +34,6 @@ async function serverLog(): Promise<Record<string, unknown>[]> {
     .map((text) => JSON.parse(text) as Record<string, unknown>);
 }
 
-/**
- * Starts a `POST /items` that promises far more bytes than it sends, holds the
- * connection open for `holdMs` after the send, then resets it, and settles
- * once the connection is closed.
- */
 function dropUpload(requestId: string, holdMs: number): Promise<void> {
   const { hostname, port } = new URL(server!.apiUrl);
   return new Promise((resolve) => {
@@ -73,12 +54,7 @@ function dropUpload(requestId: string, holdMs: number): Promise<void> {
   });
 }
 
-/**
- * Drops uploads until the server shows one it met while reading the body: a
- * reset that lands before the server has parsed the request leaves no log
- * line, so the hold before the reset grows with each attempt. Settles on the
- * ids of every attempt, the last of which is the one the server logged.
- */
+// A reset that lands before the server has parsed the request leaves no log line, so the hold before the reset grows with each attempt.
 async function dropUntilLogged(base: string): Promise<string[]> {
   const attempts: string[] = [];
   for (let attempt = 0; attempt < 12; attempt++) {
@@ -123,7 +99,6 @@ describe("a request whose client closed the connection before the server answere
     async () => {
       const attempts = await dropUntilLogged("client-closed-request-dropped");
       const dropped = new Set(attempts);
-      // The drop took the abort path: the server logged it as one the client left.
       expect((await logLine(attempts[attempts.length - 1]!))?.status).toBe(499);
 
       // The witness: a real fault on the same server is reported on every
@@ -141,8 +116,6 @@ describe("a request whose client closed the connection before the server answere
             entry.message === "Unhandled error" && entry.request_id === faulted,
         ),
       );
-      // The drops went to the same route, so had one been reported, the
-      // fault's entry would count more than this one fault.
       const listed = await controlRequest(server!.controlSocket, "/attention");
       expect(listed.status).toBe(200);
       const faults = (

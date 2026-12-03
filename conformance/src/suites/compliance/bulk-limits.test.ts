@@ -1,9 +1,3 @@
-/**
- * Conformance for what the two bulk item operations refuse by size or reach:
- * the entry cap, the body cap, the match caps of a bulk action, the keys a
- * bulk action does not declare, and who may read a job.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type {
@@ -93,8 +87,6 @@ async function post(
   };
 }
 
-/** A JSON text of exactly `bytes` bytes: `prefix`, a run of one ASCII
- *  character, then `suffix`. */
 function jsonOfSize(prefix: string, suffix: string, bytes: number): string {
   return prefix + "x".repeat(bytes - prefix.length - suffix.length) + suffix;
 }
@@ -569,7 +561,6 @@ describe("a bulk-action filter's own-time bounds", () => {
       return ((res.data as BulkActionResponse).ids ?? []).sort();
     };
 
-    // The control: unbounded, all three are in the match set.
     expect(await matched({})).toEqual([before, on, after].sort());
     expect(await matched({ occurred_after: at(0) })).toEqual([after]);
     expect(await matched({ occurred_before: at(0) })).toEqual([before]);

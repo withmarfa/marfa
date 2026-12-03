@@ -8,10 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A signed-in app's requests against the cap on one credential's requests,
- * on a server of its own with the limiter on and a cap of three.
- */
+// Own server with the limiter on and a cap of three.
 const CAP = 3;
 const CALLBACK = "http://127.0.0.1:9/callback";
 const SCOPE = "core.note:read offline_access";
@@ -58,7 +55,6 @@ async function token(
   return (await response.json()) as Tokens;
 }
 
-/** Where the provider sends a script's fetch, or a browser's `302`. */
 async function sentTo(response: Response): Promise<URL> {
   if (response.status === 302) {
     return new URL(response.headers.get("location") ?? "", origin);
@@ -68,7 +64,6 @@ async function sentTo(response: Response): Promise<URL> {
   return new URL(body.url ?? "", origin);
 }
 
-/** An app registered and approved by the signed-in owner, with its tokens. */
 async function approvedApp(name: string) {
   const registration = await fetch(`${server.apiUrl}/oauth/register`, {
     method: "POST",

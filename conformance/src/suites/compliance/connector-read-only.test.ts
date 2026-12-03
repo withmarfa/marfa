@@ -63,7 +63,6 @@ afterAll(async () => {
   await receiver.close();
 });
 
-/** `GET /events` as a working copy opens it (`reach/copy-bootstrap`). */
 const COPY_QUERY: Array<[string, string]> = [
   ["edges", "all"],
   ["copy", "true"],
@@ -94,7 +93,6 @@ async function write(
   return result.data.item;
 }
 
-/** A connector of its own that writes notes and tasks, and a client holding its key. */
 async function connectorKey(
   label: string,
   keyChanges: Partial<ApiKeyRequest> = {},
@@ -186,7 +184,6 @@ describe("read_only on items", () => {
     expect(note.read_only).toBe(false);
     expect((await declare(conn, ["core.note"])).status).toBe(201);
 
-    // One page across two sources and two types.
     const shown = async (): Promise<Record<string, boolean>> => {
       const page = await client.listItems({ tags: [tag], limit: 10 });
       expect(page.status).toBe(200);
@@ -212,8 +209,6 @@ describe("read_only on items", () => {
       [note.id, true],
     ]);
 
-    // The change frame is worked out as it is sent, on the event stream,
-    // the copy stream and an outbound webhook delivery.
     const hook = await client.createWebhook({
       url: receiver.hookUrl(`read-only-${ctx.runId}`),
       events: ["item.updated"],
@@ -426,7 +421,6 @@ describe("a connector whose key has expired", () => {
 
     await clock.advance(2 * HOUR_MS);
 
-    // The key is unrevoked, so only its expiry can have released the item.
     expect((await connector.getCurrentKey()).status).toBe(401);
     expect(await readOnly()).toBe(false);
   });

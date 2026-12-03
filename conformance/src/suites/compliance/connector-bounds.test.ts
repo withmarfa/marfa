@@ -17,12 +17,6 @@ import {
 } from "../../utils/setup.js";
 import { connectorFor } from "../../utils/registered-connector.js";
 
-/**
- * The sizes the connector doors that carry documents take and refuse: the
- * request cap the state door shares with most doors, the bulk cap the
- * agreements door has, and a page that is short with a cursor to follow.
- */
-
 let ctx: TestContext;
 let apiUrl: string;
 let client: MarfaClient;
@@ -91,7 +85,6 @@ async function note(): Promise<MarfaItem> {
   return created.data.item;
 }
 
-/** A JSON text of exactly `bytes` bytes: `document` and then spaces. */
 function paddedTo(document: unknown, bytes: number): string {
   const text = JSON.stringify(document);
   expect(text.length).toBeLessThanOrEqual(bytes);
@@ -146,7 +139,6 @@ describe("the request cap on the state door", () => {
     const mine = await connector("state-request-cap");
     const process = await holding(mine);
 
-    // A state far under its own cap, in a body of exactly the request cap.
     const atCap = paddedTo(
       { process, state: { cursor: "at the cap" } },
       STATE_REQUEST_CAP,
@@ -157,8 +149,6 @@ describe("the request cap on the state door", () => {
     const stored = await mine.client.getConnectorState(mine.id);
     expect(stored.data.state).toEqual({ cursor: "at the cap" });
 
-    // A state over its own cap that fits the request cap is the state's
-    // refusal, a 400, and not the cap's.
     const bulky = { process, state: { s: "x".repeat(STATE_CAP + 1) } };
     const overState = paddedTo(bulky, STATE_REQUEST_CAP);
     expect(overState).toHaveLength(STATE_REQUEST_CAP);
@@ -183,8 +173,6 @@ describe("the bulk cap on the agreements door", () => {
     const record = { r: "x".repeat(RECORD_CAP - 8) };
     expect(JSON.stringify(record)).toHaveLength(RECORD_CAP);
 
-    // A hundred records of 16 KiB: the body is past the request cap the
-    // state door holds, and under the bulk cap this door has.
     const set = [
       ...rows.map((row) => ({ item_id: row.id, waiting: true, record })),
       ...Array.from({ length: 97 }, () => ({
@@ -208,8 +196,6 @@ describe("the bulk cap on the agreements door", () => {
       record,
     ]);
 
-    // The same size at the state door is over its cap: the witness that the
-    // two doors answer one body differently.
     const atState = await declared(
       mine,
       "PUT",
@@ -266,8 +252,6 @@ describe("a page of agreements", () => {
       ).status,
     ).toBe(200);
 
-    // Two items are scanned and at most one is readable, so the first page is
-    // short, and six items are not two.
     const first = await mine.client.listConnectorAgreements(mine.id, {
       limit: 2,
     });

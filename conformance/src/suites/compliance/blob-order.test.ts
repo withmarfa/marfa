@@ -1,15 +1,4 @@
-/**
- * The order a request to a blob operation meets its refusals in. Each test
- * sends one request that deserves both of two adjacent refusals and asserts
- * the earlier one, with a witness that the later one is producible.
- *
- * The bearer operations meet, in this order: the credential, the standing of
- * the credential for the operation, a query key the operation does not
- * declare, the `ttl_seconds` schema, the hash format, and then the read permission
- * and the blob's existence, which answer alike. The instance's link has no
- * credential: it meets an undeclared query key, the query schema, the hash
- * format, the signature and expiry, and then the blob's existence.
- */
+// Each test sends one request that deserves two adjacent refusals and asserts the earlier, with a witness that the later is producible.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createHash } from "node:crypto";
 import { MarfaClient } from "../../client/api.js";
@@ -42,7 +31,6 @@ afterAll(async () => {
 
 let minted = 0;
 
-/** A key of this run's own, holding exactly the type map named. */
 async function keyHolding(
   typePermissions: Record<string, string>,
 ): Promise<MarfaClient> {
@@ -57,12 +45,9 @@ async function keyHolding(
   return new MarfaClient({ baseUrl: apiUrl, apiKey: res.data.key });
 }
 
-/** A well-formed hash no blob holds. */
 const UNKNOWN = `sha256:${"e".repeat(64)}`;
 const MALFORMED = "not-a-hash";
 
-/** What a refusal says of itself: the status, the code, and the two details
- *  that tell one `validation_error` from another. */
 function verdict(res: ApiResponse<unknown>) {
   const details = res.error?.error.details as
     | {
@@ -94,7 +79,6 @@ const BAD_HASH = {
   message: "Invalid blob hash",
 };
 
-/** The three bearer operations that answer a JSON refusal to a read. */
 function readings(
   as: MarfaClient,
   hash: string,
@@ -176,7 +160,6 @@ describe("the order a blob operation meets its refusals in", () => {
     const told = await upload(writer);
     expect(verdict(told)).toMatchObject(STRAY);
     expect(told.error?.error.code).toBe("validation_error");
-    // Neither stored the bytes.
     expect((await operator.headBlob(sha256(bytes))).status).toBe(404);
   });
 
@@ -429,14 +412,12 @@ function sha256(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-/** The status of a `fetch`, its body drained. */
 async function statusOf(pending: Promise<Response>): Promise<number> {
   const res = await pending;
   await res.arrayBuffer();
   return res.status;
 }
 
-/** A `fetch` answer as the client's own shape, so `verdict` reads it. */
 async function asResponse(res: Response): Promise<ApiResponse<unknown>> {
   const body = (await res.json()) as ApiResponse<unknown>["error"];
   return {
@@ -459,8 +440,7 @@ function alteredSignature(url: string): URL {
   return altered;
 }
 
-/** Runs a housekeeping job until its door answers; a run the server's own
- *  scheduler holds answers 409 and is asked for again. */
+// A run the server's own scheduler holds answers 409 and is asked for again.
 async function run(name: string): Promise<void> {
   for (let i = 0; i < 50; i++) {
     const res = await operator.runHousekeeping(name);
@@ -474,7 +454,6 @@ async function run(name: string): Promise<void> {
   throw new Error(`${name} was held by a run for five seconds`);
 }
 
-/** Runs `blob-replicate` until no store lacks a blob. */
 async function replicateToZero(): Promise<void> {
   for (let i = 0; i < 50; i++) {
     const res = await operator.runHousekeeping("blob-replicate");
@@ -488,11 +467,6 @@ async function replicateToZero(): Promise<void> {
   throw new Error("blob-replicate never reached remaining: 0");
 }
 
-/**
- * A link the instance serves itself to bytes a file item names: the object
- * store's copy is made and then dropped, so the link door has only the
- * instance to answer with.
- */
 async function instanceLink(
   words: string,
 ): Promise<{ url: string; hash: string; itemId: string }> {

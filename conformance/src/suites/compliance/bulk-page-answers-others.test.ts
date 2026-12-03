@@ -9,24 +9,7 @@ import {
 import { issuerOrigin } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * Other requests during a long bulk page.
- *
- * **How a fixture knows the page is part way.** `hold:bulk-page=2` stops the
- * page at its second entry, so the first is done and the page has not yet
- * answered: the page is in flight for as long as the fixture says. An atomic
- * page and a page under `atomic: false` both hold their first entry
- * uncommitted, since either commits once.
- *
- * **Its own server**, because one test sets the write wait and because the
- * limiter is on here: it counts in memory, so a request is never delayed by
- * the page. The budget is short enough that a held page outlasts it many
- * times over. The caps are far above what the fixtures send.
- *
- * **A write queued behind a held page waits for as long as the page is
- * held**, however the runner schedules the server, and is refused only when
- * the lock is stalled (the last test).
- */
+// `hold:bulk-page=2` stops a page at its second entry, so the first is done and the page has not answered. Own server: one test sets the write wait, and the limiter counts in memory.
 const BUDGET_MS = 300;
 const PAGE = 20;
 const SCHEDULER_NEVER_POLLS_MS = "3600000";
@@ -67,7 +50,6 @@ function notes(tag: string, body: string, atomic: boolean) {
   };
 }
 
-/** Writes a page of notes and returns their ids, in entry order. */
 async function seed(tag: string): Promise<string[]> {
   const response = await send(
     "POST",
@@ -89,7 +71,6 @@ async function bodyOf(id: string): Promise<string> {
     .item.properties.body;
 }
 
-/** Starts `request` and reports whether it has been answered yet. */
 function track(request: Promise<Response>) {
   const state = { answered: false };
   const response = request.then((answer) => {
@@ -99,7 +80,6 @@ function track(request: Promise<Response>) {
   return { response, state };
 }
 
-/** Starts a page held at its second entry, once the server holds it there. */
 async function heldPage(request: () => Promise<Response>) {
   await server.setFault("hold:bulk-page=2");
   const page = track(request());
@@ -108,11 +88,7 @@ async function heldPage(request: () => Promise<Response>) {
   return page;
 }
 
-/**
- * Waits until the writer holds `action` admitted behind the page, then until
- * the budget has run out twice over (the budget is time, so a pause is the
- * measure), and checks the write has not been answered.
- */
+// The budget is time, so a pause is the measure.
 async function stillQueuedPastBudget(
   action: string,
   request: { state: { answered: boolean } },
@@ -122,7 +98,6 @@ async function stillQueuedPastBudget(
   expect(request.state.answered).toBe(false);
 }
 
-/** Lets the held page go and returns its answer. */
 async function release(page: { response: Promise<Response> }) {
   await server.clearFault("hold:bulk-page");
   return page.response;
@@ -152,7 +127,6 @@ describe("a bulk page leaves the server answering other requests", () => {
       send("POST", "/items/bulk", notes("partial-read", "after", false)),
     );
 
-    // The first entry is written and the page has not committed it.
     expect(await bodyOf(ids[0]!)).toBe("before");
     expect(page.state.answered).toBe(false);
 
@@ -199,8 +173,6 @@ describe("a write that waits behind a bulk page", () => {
         properties: { title: "behind the page", body: "waited" },
       }),
     );
-    // Held for twice the budget and not refused: the write waits on the
-    // page and is not given up on the budget alone.
     await stillQueuedPastBudget("item.create", single);
 
     expect((await release(page)).status).toBe(200);
@@ -226,8 +198,6 @@ describe("a write that waits behind a bulk page", () => {
   }, 120_000);
 
   it("counts a sign-in attempt after an atomic page that holds the lock longer than the write wait", async () => {
-    // A password attempt is counted before the password is checked, in a
-    // write of its own outside any transaction.
     const origin = await issuerOrigin(server);
     await seed("waiting-sign-in");
     const page = await heldPage(() =>

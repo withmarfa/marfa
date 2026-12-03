@@ -16,14 +16,7 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * The names of the audit actions that the enrichment sweep and the version
- * thinning job write.
- *
- * A server of its own: enrichment is off on the shared one, a job needs a
- * moved clock, and the claim that no entry of the action existed before the
- * job ran is a claim about the whole log.
- */
+// Boots a server of its own: enrichment is off on the shared one, a job needs a moved clock, and the log is read whole.
 let server: FreshServer;
 let writer: MarfaClient;
 let operator: MarfaClient;
@@ -45,7 +38,6 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** The entries of one action for one resource that the log holds as housekeeping. */
 async function entries(action: string, resourceId: string) {
   const page = await operator.listAudit({
     action,

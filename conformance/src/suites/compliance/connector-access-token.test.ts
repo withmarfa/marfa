@@ -37,13 +37,7 @@ import {
 } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A plugin's connector that signed in asks its own registration for an access
- * token. The server makes one from the refresh token the sign-in stored, with
- * the owner's client ID and secret, at the provider's token address, which a
- * `sign-in-provider` fault points at a provider this file runs, so nothing
- * leaves the machine. The server is the file's own: the file moves its clock.
- */
+// Boots a server of its own: the file moves its clock. A `sign-in-provider` fault points the token address at a provider this file runs, so nothing leaves the machine.
 
 let server: FreshServer;
 let owner: MarfaClient;
@@ -51,7 +45,6 @@ let host: LinkedHost;
 let provider: Provider;
 let issuer: string;
 
-/** Backups go to a folder, so no object store may be set. */
 const DISK = {
   MARFA_OBJECT_STORE_BUCKET: "",
   MARFA_OBJECT_STORE_SECRET_ACCESS_KEY: "",
@@ -91,7 +84,6 @@ const SIGN_IN = {
 
 let issued = 0;
 
-/** What Google answers to a refresh: a new access token, and no new refresh token. */
 function refreshed(): Answer {
   issued += 1;
   return {
@@ -105,9 +97,7 @@ function refreshed(): Answer {
   };
 }
 
-/** How the provider answers a refresh; a test sets it, and each test's end puts it back. */
 let refresh: (asked: Asked) => Answer = refreshed;
-/** The sign-in's own token answers, which carry the refresh tokens. */
 const grants: Answer[] = [];
 
 beforeAll(async () => {
@@ -176,7 +166,6 @@ async function installed(prefix: string): Promise<{
 
 type Arrived = Awaited<ReturnType<typeof arriveAt>>;
 
-/** The owner finishes a sign-in for `name`, which stores the refresh token the provider answered. */
 async function finishSignIn(name: string): Promise<string> {
   const start = await owner.startConnectorSignIn(name);
   expect(start.status, JSON.stringify(start.error)).toBe(201);
@@ -195,14 +184,11 @@ type Connector = {
   name: string;
   clientId: string;
   clientSecret: string;
-  /** The refresh token the sign-in stored. */
   refresh: string;
   client: MarfaClient;
-  /** The registration's id. */
   id: string;
 };
 
-/** A plugin that signed in, its connector assigned to the host and registered under its own key. */
 async function signedIn(prefix: string, finish = true): Promise<Connector> {
   const made = await installed(prefix);
   const refreshToken = finish ? await finishSignIn(made.name) : "";
@@ -219,7 +205,6 @@ async function signedIn(prefix: string, finish = true): Promise<Connector> {
   };
 }
 
-/** The refresh requests the provider was sent from `from` on. */
 function refreshesFrom(from: number): Asked[] {
   return provider.asked
     .slice(from)
@@ -328,13 +313,11 @@ describe("an access token", () => {
     expect(again.data).toEqual(first.data);
     expect(refreshesFrom(from)).toHaveLength(1);
 
-    // About 599 seconds are left: more than five minutes.
     await server.advanceClock((LIFE_SECONDS - 600) * 1000);
     const later = await connector.client.getConnectorAccessToken(connector.id);
     expect(later.data).toEqual(first.data);
     expect(refreshesFrom(from)).toHaveLength(1);
 
-    // About 199 seconds are left: five minutes or less.
     await server.advanceClock(400 * 1000);
     const renewed = await connector.client.getConnectorAccessToken(
       connector.id,
@@ -385,7 +368,6 @@ describe("an access token", () => {
       expect(first.status, JSON.stringify(first.error)).toBe(200);
       expect(await tokenSetting(connector)).toBe(rotated);
 
-      // Held with the new standing: no second request.
       const held = await connector.client.getConnectorAccessToken(connector.id);
       expect(held.data).toEqual(first.data);
       expect(refreshesFrom(from)).toHaveLength(1);
@@ -405,7 +387,6 @@ describe("an access token", () => {
       "connector.token_refreshed",
       "connector.token_refreshed",
     ]);
-    // Newest first: the second refresh was answered the token it used.
     expect(entries.map((entry) => entry.details.outcome)).toEqual([
       "refreshed",
       "rotated",
@@ -443,7 +424,6 @@ describe("an access token", () => {
       restore();
     }
     expect(late).not.toContain("access-");
-    // What the late refresh made is not held for the new sign-in.
     const next = await connector.client.getConnectorAccessToken(connector.id);
     expect(next.status, JSON.stringify(next.error)).toBe(200);
     const asked = refreshesFrom(from);
@@ -527,7 +507,6 @@ describe("a sign-in the provider refuses", () => {
         expect(concerns[0]!.kind).toBe("setting");
         expect(JSON.stringify(concerns)).not.toContain(written);
 
-        // The provider is asked no more, by this caller or another.
         const again = await connector.client.getConnectorAccessToken(
           connector.id,
         );
@@ -547,7 +526,6 @@ describe("a sign-in the provider refuses", () => {
         expect(entries[0]!.details).toEqual({ outcome: word });
         expect(JSON.stringify(entries)).not.toContain(written);
 
-        // A new sign-in clears the mark, and the provider is asked again.
         restore();
         await finishSignIn(connector.name);
         const cleared = await statusOf(connector.name);
@@ -622,14 +600,12 @@ describe("a provider that does not give a token", () => {
         ),
       ).toEqual([]);
 
-      // Within the wait the provider is not asked again.
       const waiting = await connector.client.getConnectorAccessToken(
         connector.id,
       );
       expect(waiting.status).toBe(503);
       expect(refreshesFrom(from)).toHaveLength(1);
 
-      // After it, and with a provider that answers, a token comes.
       restore();
       await server.clearFault("sign-in-deadline");
       await server.advanceClock(2 * 60 * 1000);
@@ -822,7 +798,6 @@ describe("a provider that does not give a token", () => {
       } finally {
         restore();
       }
-      // Nothing was held: after the wait, the provider is asked again, with the stored token.
       await server.advanceClock(2 * 60 * 1000);
       const next = await connector.client.getConnectorAccessToken(connector.id);
       expect(next.status, `${what}: ${JSON.stringify(next.error)}`).toBe(200);
@@ -932,7 +907,6 @@ describe("who may ask, and for what", () => {
     const gone = await connector.client.getConnectorAccessToken(connector.id);
     expect(gone.status, JSON.stringify(gone.error)).toBe(401);
 
-    // The same plugin again: its sign-in is another, so what was held is not.
     const again = signInBundle("removed").bundle;
     again.name = connector.name;
     const root = connector.name.replaceAll("-", "");
@@ -973,7 +947,6 @@ describe("who may ask, and for what", () => {
 });
 
 describe("a refresh that outlasts what it answers", () => {
-  /** The provider answers slowly with an access token and a new refresh token. */
   function slowRotation(rotated: string): void {
     refresh = () => {
       const answer = { ...refreshed(), delayMs: 1500 };
@@ -1027,7 +1000,6 @@ describe("a refresh that outlasts what it answers", () => {
         }),
       ).toBe(rotated);
 
-      // The new key is answered from the rotated token, which nothing held.
       const own = await replacement.client.getConnectorAccessToken(
         registered.data.id,
       );
@@ -1098,7 +1070,6 @@ describe("a refresh that outlasts what it answers", () => {
       expect(answered.error?.error.code).toBe("unauthorized");
       expect(JSON.stringify(answered.error)).not.toContain(connector.name);
 
-      // The refusal is a fact about the sign-in, whoever asked.
       const status = await statusOf(connector.name);
       expect(status.refused_reason).toBe("invalid_grant");
       expect(
@@ -1176,7 +1147,6 @@ describe("a refresh that outlasts what it answers", () => {
   });
 
   it("answers 503 unreadable_answer to an answer whose life ran down while its write waited behind another, and answers one released at once", async () => {
-    /** A bulk page held at its second entry keeps the writer, so a write behind it waits. */
     async function holdWriter(): Promise<() => Promise<void>> {
       await server.setFault("hold:bulk-page=2");
       const page = fetch(`${server.apiUrl}/items/bulk`, {
@@ -1262,7 +1232,6 @@ describe("what is never shown", () => {
     } finally {
       restore();
     }
-    // A refused refresh and a slow one, with what the provider wrote.
     const written = `written-by-the-provider-${randomUUID()}`;
     const refused = await signedIn("shown-refused");
     refresh = () => ({

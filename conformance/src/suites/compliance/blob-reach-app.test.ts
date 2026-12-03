@@ -1,8 +1,4 @@
-/**
- * A signed-in app is a credential no key can stand in for, and an instance
- * has one owner to approve it, which the run's shared server does not have,
- * so this boots a server of its own.
- */
+// Boots a server of its own: an app needs the instance's one owner to approve it.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -38,14 +34,10 @@ const REFUSED = {
   copies: [403, "type_not_permitted"],
 };
 
-/** The management key of a server, which reads every blob it holds, referenced
- *  or not. */
 function operatorOf(on: FreshServer): MarfaClient {
   return new MarfaClient({ baseUrl: on.apiUrl, apiKey: on.managementKey });
 }
 
-/** Each reading door's status and error code for one credential. A `HEAD`
- *  answer has no body to carry a code. */
 async function readingDoors(
   reader: MarfaClient,
   hash: string,
@@ -62,7 +54,6 @@ async function readingDoors(
   };
 }
 
-/** Bytes unique to this server's story, sent by `as`; the hash they have. */
 async function sendBlob(as: MarfaClient, words: string): Promise<string> {
   const res = await as.uploadBlob(
     new TextEncoder().encode(words),
@@ -370,8 +361,6 @@ describe("a signed-in app's scopes and a blob it reads", () => {
       expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
     }
 
-    // The app reads the `about` edge between notes, and no edge of another
-    // type and none from a type it may not read.
     expect(await readingDoors(app, viaAbout)).toEqual(SERVED);
     expect(await readingDoors(app, viaReferences)).toEqual(UNKNOWN);
     expect(await readingDoors(app, viaFileSource)).toEqual(UNKNOWN);
@@ -398,9 +387,6 @@ describe("a signed-in app's scopes and a blob it reads", () => {
     });
     expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
 
-    // The app reads the edge, and is served what it sent and nothing else it
-    // named. The owner's key reads every edge and is served the same, so the
-    // dead reference is the digest's and not the reader's.
     expect(await readingDoors(app, sent)).toEqual(SERVED);
     expect(await readingDoors(owner, sent)).toEqual(SERVED);
     expect(await readingDoors(app, notSent)).toEqual(UNKNOWN);

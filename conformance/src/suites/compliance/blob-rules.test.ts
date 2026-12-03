@@ -24,9 +24,7 @@ let client: MarfaClient;
 let ctx: TestContext;
 let operator: MarfaClient;
 
-/** One of the values the run booted the server with. A run without it was
- *  booted without `pnpm marfa:up` or `pnpm garage:up`, which is a failure
- *  here rather than a skip. */
+// A run without the value was booted without `pnpm marfa:up` or `pnpm garage:up`: a failure, not a skip.
 function bootEnv(
   name:
     "MARFA_API_URL" | "MARFA_CONTROL_SOCKET" | "MARFA_OBJECT_STORE_ENDPOINT",
@@ -40,20 +38,11 @@ function bootEnv(
   return value;
 }
 
-/**
- * Runs a housekeeping job through its door and answers the run's result.
- * The server this fixture shares runs the same housekeeping jobs on its own
- * schedule,
- * and an upload wakes replication, so a run asked for while the scheduler
- * holds the name answers 409; the in-flight run is the same work, and the
- * ask is repeated once it has finished.
- */
+// The shared server runs the same jobs on its own schedule, so a run asked for while it holds the name answers 409 and is asked for again.
 async function run<T>(name: string): Promise<T> {
   return (await runRecorded<T>(name)).result;
 }
 
-/** A run as the door answered it: its result, and when it started and
- *  finished. */
 async function runRecorded<T>(
   name: string,
 ): Promise<{ result: T; started_at: string; finished_at: string }> {
@@ -74,8 +63,6 @@ async function runRecorded<T>(
   throw new Error(`${name} was held by a run for five seconds`);
 }
 
-/** Replicates until no store lacks a blob, bounded so a sweep that never
- *  drains fails the test rather than hanging it. */
 async function replicateToZero(): Promise<void> {
   for (let i = 0; i < 20; i++) {
     const result = await run<{ remaining: number }>("blob-replicate");
@@ -84,21 +71,12 @@ async function replicateToZero(): Promise<void> {
   throw new Error("blob-replicate never reached remaining: 0");
 }
 
-/**
- * Runs the orphan sweep once replication has nothing left to place. An upload
- * wakes replication, which copies a blob under the lock the sweep takes only
- * when it is free, so a sweep that meets the copy leaves the blob for a later
- * run by design. A case that counts runs (one reports, the next purges) must
- * not leave the count to the order the two happen in.
- */
+// An upload wakes replication, which copies under a lock the sweep takes only when free; a sweep that meets the copy leaves the blob for a later run, so counted runs must not depend on that order.
 async function sweepOrphans<T = unknown>(): Promise<T> {
   await replicateToZero();
   return run<T>("blob-orphans");
 }
 
-/** Checks until the predicate holds of the blob's copies, bounded the
- *  same way: one run checks a bounded batch, least recently checked first,
- *  and this blob's copies may not be in it. */
 async function checkUntil(
   hash: string,
   done: (copies: CopyRow[]) => boolean,
@@ -124,13 +102,10 @@ function kinds(copies: readonly { kind: string }[]): string[] {
   return copies.map((copy) => copy.kind).sort();
 }
 
-/** Faults on the referee's own server, aimed at blobs this fixture uploaded. */
 function blobFaults(): FaultTarget {
   return faultsOn(bootEnv("MARFA_CONTROL_SOCKET"));
 }
 
-/** This run's own bytes, so a state directory reused across runs holds no
- *  earlier copy, item or audit entry for them. */
 function text(words: string): string {
   return `${words} ${ctx.runId}`;
 }
@@ -144,7 +119,6 @@ async function uploadText(words: string) {
   return upload.data.hash;
 }
 
-/** This run's own bytes, named by a note so the suite's key reads them. */
 async function uploadReferencedText(words: string) {
   const upload = await uploadReferenced(
     client,
@@ -156,15 +130,7 @@ async function uploadReferencedText(words: string) {
   return upload.data.hash;
 }
 
-/**
- * Waits until the server's own orphan sweep has made its first run. It makes
- * that run thirty seconds after the server boots, and a run is a run: one
- * landing between a case's upload and its first run reports the case's
- * blobs, and the case's run purges them before it can read the report. A run
- * of this file's own does not take its place, because a run ahead of the
- * schedule leaves the schedule alone. Once the first run has finished, the
- * next is a day away, so every run in a case is one the case asked for.
- */
+// The server's own orphan sweep runs thirty seconds after boot, and one landing mid-case would purge the case's blobs; once it has run, the next is a day away.
 async function sweepScheduleSettled(): Promise<void> {
   await waitFor(
     "the orphan sweep's first scheduled run",
@@ -202,7 +168,6 @@ describe("the rules that keep a blob's bytes", () => {
     for (const word of ["one", "two", "three"]) {
       hashes.push(await uploadReferencedText(`replicated ${word}`));
     }
-    // A run answers what it did, and the last one has nothing left.
     let result = { copied: -1, bytes: -1, remaining: -1 };
     for (let i = 0; i < 20 && result.remaining !== 0; i++) {
       result = await run<{ copied: number; bytes: number; remaining: number }>(
@@ -222,8 +187,6 @@ describe("the rules that keep a blob's bytes", () => {
       expect(copy?.store_id).toBe(s3.id);
       expect(Date.parse(copy?.recorded_at ?? "")).not.toBeNaN();
     }
-    // The link is the object store's own: its host is the store's, not the
-    // instance's, and it fetches the bytes with no credential.
     const first = hashes[0]!;
     const link = await client.getBlobUrl(first);
     expect(link.status).toBe(200);
@@ -259,14 +222,7 @@ describe("the rules that keep a blob's bytes", () => {
   });
 
   it("answers a dead store link with the store's own status, not the instance's", async () => {
-    // A dead link gets its signer's status, and there are two signers: the
-    // instance (`blobs/link-instance-altered`) and the object store once it
-    // holds the blob (`blobs/link-store-altered`), whose link the instance
-    // never sees fetched. This is the store's half, taken here because this
-    // file provably holds a store-signed link. In
-    // `correctness/blob-correctness.test.ts` the replication scheduler
-    // decides which signer answered, within a second of the upload, so
-    // which status that case measures is a race.
+    // The store's half of the dead-link rule (`blobs/link-store-altered`): here the link is provably store-signed; in `correctness/blob-correctness.test.ts` which signer answers is a race.
     const hash = await uploadReferencedText("a link that dies");
     await replicateToZero();
     const link = await client.getBlobUrl(hash);
@@ -313,9 +269,6 @@ describe("the rules that keep a blob's bytes", () => {
       "s3",
     ]);
 
-    // Two copies: a working key is refused the drop the minimum would
-    // allow, and the copy stays; the operator's drop takes the object
-    // store's copy, bytes and row, which replication then puts back.
     const workingFirst = await client.deleteBlobCopy(hash, s3.id);
     expect(workingFirst.status).toBe(403);
     expect(workingFirst.error?.error.code).toBe("forbidden");
@@ -340,8 +293,6 @@ describe("the rules that keep a blob's bytes", () => {
       "s3",
     ]);
 
-    // One copy left after the next drop: the last is refused and the
-    // bytes still answer.
     expect((await operator.deleteBlobCopy(hash, s3.id)).status).toBe(200);
     const refused = await operator.deleteBlobCopy(hash, disk.id);
     expect(refused.status).toBe(409);
@@ -351,8 +302,6 @@ describe("the rules that keep a blob's bytes", () => {
     ]);
     expect((await client.downloadBlob(hash)).status).toBe(200);
 
-    // A store that no longer holds a copy, one that is not attached, and a
-    // working key.
     const nowhere = await operator.deleteBlobCopy(hash, s3.id);
     expect(nowhere.status).toBe(404);
     expect(nowhere.error?.error.code).toBe("blob_copy_not_found");
@@ -366,7 +315,6 @@ describe("the rules that keep a blob's bytes", () => {
     const hash = await uploadReferencedText("checked, corrupted, restored");
     const missing = await uploadReferencedText("checked, removed, restored");
     await replicateToZero();
-    // A check over sound pairs stamps every copy and strikes none.
     for (const each of [hash, missing]) {
       const stamped = await checkUntil(
         each,
@@ -382,14 +330,6 @@ describe("the rules that keep a blob's bytes", () => {
     });
     expect(before.data.data).toHaveLength(0);
 
-    // The disk copy reads as other bytes, at its own length so only the
-    // digest can tell, and another's reads as gone: the check
-    // strikes both with an audit row each, replication brings the right
-    // bytes back from the object store, and the download reads them.
-    //
-    // The strike is read off the audit rows, not off the copy record: a
-    // strike wakes replication, which the server runs on its own poll, so
-    // the struck copy can be back before a listing sees it gone.
     await damageBlobs(blobFaults(), [hash]);
     await loseBlobs(blobFaults(), [missing]);
     const struckRows = async (each: string) =>
@@ -455,13 +395,8 @@ describe("the rules that keep a blob's bytes", () => {
       mime_type: "text/plain",
       size_bytes: text("nothing names me").length,
     });
-    // blobs.manage permits reading every blob, so these statuses witness
-    // whether the bytes are held.
-    // Reported is not deleted: the bytes still answer.
     expect((await operator.downloadBlob(orphan)).status).toBe(200);
 
-    // A reported blob an item names before the next run leaves the report
-    // and stays; the one still unreferenced goes.
     const lateItem = await client.createItem({
       type: "core.file",
       source: ctx.source,
@@ -492,16 +427,12 @@ describe("the rules that keep a blob's bytes", () => {
     );
     expect(reported).toContain(hash);
 
-    // Sent again: the answer says the bytes are stored, and the report no
-    // longer names them.
     expect(await uploadText(words)).toBe(hash);
     const lifted = (await operator.listBlobOrphans()).data.data.map(
       (row) => row.hash,
     );
     expect(lifted).not.toContain(hash);
 
-    // The run that would have purged the earlier report reports them afresh
-    // and keeps them.
     await sweepOrphans();
     const kept = await operator.downloadBlob(hash);
     expect(kept.status).toBe(200);
@@ -511,8 +442,6 @@ describe("the rules that keep a blob's bytes", () => {
     );
     expect(again).toContain(hash);
 
-    // Still named by nothing once the grace has passed since that report,
-    // they go: the witness that the run above could have purged them.
     await sweepOrphans();
     expect((await operator.downloadBlob(hash)).status).toBe(404);
   });
@@ -524,7 +453,6 @@ describe("the rules that keep a blob's bytes", () => {
       (await operator.listBlobOrphans()).data.data.map((row) => row.hash),
     ).toContain(hash);
 
-    // A file item names it, and the report lets it go at once.
     const file = await client.createItem({
       type: "core.file",
       source: ctx.source,
@@ -539,8 +467,6 @@ describe("the rules that keep a blob's bytes", () => {
     const purged = await client.purgeItem(id);
     expect(purged.status, JSON.stringify(purged.error)).toBe(200);
 
-    // Unnamed again, it waits a fresh grace rather than going on the old
-    // report.
     await sweepOrphans();
     expect((await operator.downloadBlob(hash)).status).toBe(200);
     await sweepOrphans();
@@ -548,9 +474,6 @@ describe("the rules that keep a blob's bytes", () => {
   });
 
   it("keeps a blob a note links in its body after the file item naming it is purged", async () => {
-    // Two images, each named by a file item that is trashed and purged; a
-    // note links only the first in its body. The second is the witness
-    // that the purge left nothing else naming either.
     const linked = await uploadText("an image a note links in its body");
     const unlinked = await uploadText("an image nothing links any more");
     for (const hash of [linked, unlinked]) {
@@ -681,9 +604,6 @@ describe("the rules that keep a blob's bytes", () => {
   });
 
   it("keeps the bytes a restore stores while a purge of them races it", async () => {
-    // An archive that carries one file item and its bytes, taken before the
-    // item is purged: nothing names the bytes afterwards, and a restore
-    // brings both back.
     async function archiveThenPurge(words: string) {
       const since = new Date(Date.now() - 1).toISOString();
       const hash = await uploadText(words);
@@ -783,7 +703,6 @@ describe("the rules that keep a blob's bytes", () => {
 });
 
 describe("what the orphan sweep keeps", () => {
-  /** A file item naming the bytes, as the whole value of `blob_ref`. */
   async function fileNaming(hash: string): Promise<string> {
     const file = await client.createItem({
       type: "core.file",
@@ -895,8 +814,6 @@ describe("what the orphan sweep keeps", () => {
     for (const [name, hash] of kept) {
       expect((await operator.downloadBlob(hash)).status, name).toBe(200);
     }
-    // Reported and purged by the same two runs that kept the rest, so each
-    // of these was producible as a purge.
     for (const [name, hash] of dropped) {
       expect((await operator.downloadBlob(hash)).status, name).toBe(404);
     }
@@ -937,7 +854,6 @@ describe("how the copies are placed and removed", () => {
       expect(Date.parse(row.recorded_at)).toBeLessThanOrEqual(after);
     }
     expect(copy.recorded_at >= disk.recorded_at).toBe(true);
-    // Oldest first.
     expect(copies.map((row) => row.recorded_at)).toEqual(
       copies.map((row) => row.recorded_at).sort(),
     );
@@ -973,8 +889,6 @@ describe("how the copies are placed and removed", () => {
     const disk = stores.find((store) => store.kind === "disk")!;
     const s3 = stores.find((store) => store.kind === "s3")!;
 
-    // Whether the server's own wake or the run above placed the copy, one
-    // row says it was placed, and from where.
     const replicated = await audited("blob.copy_replicated", hash);
     expect(replicated).toHaveLength(1);
     expect(replicated[0]).toMatchObject({
@@ -993,7 +907,6 @@ describe("how the copies are placed and removed", () => {
       details: { store_id: s3.id },
     });
 
-    // The copy put back is a second placement.
     await replicateToZero();
     expect(await audited("blob.copy_replicated", hash)).toHaveLength(2);
 
@@ -1109,14 +1022,12 @@ describe("how the copies are placed and removed", () => {
     const managementKey = process.env.MARFA_MANAGEMENT_KEY!;
     const working = await client.deleteBlobCopy(malformed, "no-such-store");
 
-    // Authentication and blobs.manage are checked before the hash or store.
     const anonymous = await drop(`${malformed}/copies/no-such-store`);
     expect(anonymous.status).toBe(401);
     expect(await code(anonymous)).toBe("unauthorized");
     expect(working.status).toBe(403);
     expect(working.error?.error.code).toBe("forbidden");
 
-    // blobs.manage admits hash validation and then the store lookup.
     const bad = await drop(`${malformed}/copies/${s3.id}`, managementKey);
     expect(bad.status).toBe(400);
     expect(await code(bad)).toBe("validation_error");
@@ -1144,7 +1055,6 @@ describe("how the copies are placed and removed", () => {
     expect(kinds((await client.listBlobCopies(hash)).data.data)).toEqual([
       "disk",
     ]);
-    // Last, the minimum: every check above it passed for this copy too.
     const disk = stores.find((store) => store.kind === "disk")!;
     const last = await drop(`${hash}/copies/${disk.id}`, managementKey);
     expect(last.status).toBe(409);

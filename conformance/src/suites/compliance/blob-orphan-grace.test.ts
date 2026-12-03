@@ -15,14 +15,6 @@ import {
 } from "../../utils/own-blob-server.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-/**
- * How long an upload that nothing references stands before `blob-orphans`
- * purges it, at the grace the instance starts with: one day,
- * `blob_cleanup_grace_seconds` at its default. The grace is a time a fixture
- * cannot wait out, so the case moves the server's clock through the target
- * interface and runs the job by hand.
- */
-
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 describe("an upload that nothing references, at the default grace", () => {
@@ -53,7 +45,6 @@ describe("an upload that nothing references, at the default grace", () => {
       expect(upload.status, JSON.stringify(upload.error)).toBe(201);
       const hash = upload.data.hash;
 
-      // The run that finds the upload reports it and purges nothing.
       const first = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
@@ -63,7 +54,6 @@ describe("an upload that nothing references, at the default grace", () => {
         (await operator.listBlobOrphans()).data.data.map((row) => row.hash),
       ).toContain(hash);
 
-      // Most of the day on, a run purges nothing and the bytes still read.
       await clock.advance(23 * HOUR_MS);
       const within = await runJob<{ reported: number; purged: number }>(
         operator,
@@ -72,7 +62,6 @@ describe("an upload that nothing references, at the default grace", () => {
       expect(within.result.purged).toBe(0);
       expect((await operator.downloadBlob(hash)).status).toBe(200);
 
-      // Past the day, the same job purges the blob the earlier runs kept.
       await clock.advance(2 * HOUR_MS);
       const past = await runJob<{ reported: number; purged: number }>(
         operator,

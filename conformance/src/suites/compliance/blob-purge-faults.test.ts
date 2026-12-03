@@ -14,24 +14,6 @@ import {
 import { diskHolds } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What the orphan sweep does to a blob it purges when something goes wrong
- * on the way, on a server of the fixture's own that keeps its bytes on one
- * disk. The sweep reports a blob nothing references on one run and purges it
- * on the next, which the grace of zero makes the very next one. The fixtures
- * cut a purge short with the target interface's faults
- * (`conformance/TARGET-INTERFACE.md`, "Faults"): `fail:blob-delete` makes the store
- * refuse to delete the bytes after the blob has left the registry,
- * `fail:audit=blob.purge` fails the purge before it has removed anything, and
- * `hold:blob-orphans:purge` makes a run wait between choosing a blob to purge
- * and purging it.
- *
- * **Why a server of its own.** The run's server runs the sweep on its own
- * clock for every file; a run between this file's two steps would purge what
- * the file means to report. The sweep's first run on its own clock comes
- * thirty seconds after boot, so `beforeAll` waits for it to set the next one
- * a day away.
- */
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -71,7 +53,6 @@ interface Bytes {
   data: Uint8Array;
 }
 
-/** A blob nothing references. */
 async function unreferenced(words: string): Promise<Bytes> {
   const data = bytesOf(words, 120);
   const upload = await working.uploadBlob(data, "text/plain");
@@ -87,7 +68,6 @@ async function fired(name: string): Promise<number | undefined> {
   return (await server.faults()).find((fault) => fault.name === name)?.fired;
 }
 
-/** Reports `blob`, which the next run would purge. */
 async function reportedBlob(words: string): Promise<Bytes> {
   const blob = await unreferenced(words);
   await runJob(operator, "blob-orphans");
@@ -95,12 +75,10 @@ async function reportedBlob(words: string): Promise<Bytes> {
   return blob;
 }
 
-/** Whether the registry lists the blob, and whether a link to it is minted. */
 async function listed(hash: string): Promise<boolean> {
   const read = await operator.downloadBlob(hash);
   const link = await operator.getBlobUrl(hash);
   const copies = await operator.listBlobCopies(hash);
-  // Listed and linked are one answer: a blob the registry has left is neither.
   expect(read.status === 200, "download").toBe(link.status === 200);
   expect(read.status === 200, "copies").toBe(
     copies.status === 200 && copies.data.data.length > 0,
@@ -127,7 +105,6 @@ describe("an orphan purge cut short after the blob left the registry", () => {
     expect(await fired("fail:blob-delete")).toBe(1);
     expect(cut.result.purged).toBe(1);
 
-    // The registry has let go of the blob and the store has not.
     expect(await listed(blob.hash)).toBe(false);
     expect(await reported()).not.toContain(blob.hash);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
@@ -144,8 +121,6 @@ describe("an orphan purge cut short after the blob left the registry", () => {
     await runJob(operator, "blob-orphans");
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
 
-    // The same bytes are sent before the next run finishes the purge. That
-    // run reports the blob again and has no purge left to finish.
     const again = await working.uploadBlob(blob.data, "text/plain");
     expect(again.status, JSON.stringify(again.error)).toBe(201);
     await runJob(operator, "blob-orphans");
@@ -157,8 +132,6 @@ describe("an orphan purge cut short after the blob left the registry", () => {
 
 describe("an orphan purge that is cut short", () => {
   it("leaves no blob listed or linked with its bytes gone, whether it is cut before the registry lets go or after", async () => {
-    // Cut before the registry lets go: the blob stays listed and linked, so
-    // its bytes have to be there.
     const before = await reportedBlob("cut short before the registry lets go");
     await server.setFault("fail:audit=blob.purge");
     await runJob(operator, "blob-orphans");
@@ -171,7 +144,6 @@ describe("an orphan purge that is cut short", () => {
     expect((await fetch(link.data.url)).status).toBe(200);
     expect(await reported()).toContain(before.hash);
 
-    // Cut after: nothing lists or links the bytes that are left.
     const after = await reportedBlob("cut short after the registry lets go");
     await server.setFault("fail:blob-delete");
     await runJob(operator, "blob-orphans");
@@ -179,7 +151,6 @@ describe("an orphan purge that is cut short", () => {
     expect(await listed(after.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, after.hash)).toBe(true);
 
-    // The next run, with nothing in its way, purges both.
     await server.clearFault();
     await runJob(operator, "blob-orphans");
     await runJob(operator, "blob-orphans");
@@ -206,7 +177,6 @@ describe("an orphan purge that a write names the blob under", () => {
   it("purges a blob that nothing names by the time the run reaches it, which is the witness for the case below", async () => {
     const blob = await reportedBlob("reported and left alone");
     const result = await runHeldAt(async () => {
-      // Chosen for the purge, and waiting.
       expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
     });
     expect(result.purged).toBe(1);
@@ -232,7 +202,6 @@ describe("an orphan purge that a write names the blob under", () => {
     expect(new Uint8Array(read.data)).toEqual(blob.data);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
     expect((await working.getItem(itemId)).status).toBe(200);
-    // The report no longer holds it, and a later run keeps it too.
     expect(await reported()).not.toContain(blob.hash);
     await runJob(operator, "blob-orphans");
     expect((await operator.downloadBlob(blob.hash)).status).toBe(200);

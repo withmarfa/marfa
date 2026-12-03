@@ -8,19 +8,10 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * What a bulk-action job meets when the instance changes between the request
- * that selects its items and the write: an item edited meanwhile, a setting
- * a type move would rewrite made invalid meanwhile, and items whose purge
- * takes far more than themselves. The target's `hold:bulk-job:*` faults stop
- * the worker at a point a case names, so a change lands there rather than at
- * a race against the worker.
- */
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
 
-/** Every job a body queued, so `afterEach` leaves the worker free. */
 const queued: string[] = [];
 let counter = 0;
 const fresh = (what: string): string => `${what}-${String((counter += 1))}`;
@@ -49,7 +40,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Types `<ns>.deal`, `<ns>.contract` and `<ns>.other`, each with a `name`. */
 async function dealTypes(): Promise<{
   deal: string;
   contract: string;
@@ -72,7 +62,6 @@ async function dealTypes(): Promise<{
 }
 
 describe("an item changed after its job selected it", () => {
-  /** Two items, a job over both held at its claim, and the first item changed by `edit` meanwhile. */
   async function editedWhileHeld(
     make: (tag: string) => Promise<[string, string]>,
     job: (tag: string, ids: [string, string]) => Promise<string>,
@@ -125,7 +114,6 @@ describe("an item changed after its job selected it", () => {
     return read.data;
   }
 
-  /** An item in the bin, which the item door answers 404. */
   async function binned(tag: string, id: string) {
     const listed = await working.listItems({
       state: "trashed",
@@ -367,7 +355,6 @@ describe("a purge whose items take their parts with them", () => {
   const PARTS = 5;
   const BODY = "x".repeat(1_024);
 
-  /** `HOSTS` trashed notes carrying `tag`, each with `parts` parts that went to the bin with it. */
   async function trashedHosts(tag: string, parts: number): Promise<void> {
     const hosts = await working.bulkItems({
       atomic: true,
@@ -403,7 +390,6 @@ describe("a purge whose items take their parts with them", () => {
     expect(binned.status, binned.error).toBe("completed");
   }
 
-  /** The `to_offset` of each chunk the job wrote, in order. */
   async function chunksOf(id: string): Promise<number[]> {
     const entries = await working.listAudit({
       action: "items.bulk_action.chunk",
@@ -416,7 +402,6 @@ describe("a purge whose items take their parts with them", () => {
       .sort((a, b) => a - b);
   }
 
-  /** Whether any part of `tag`'s hosts is still in the bin. */
   async function partsBinned(tag: string): Promise<boolean> {
     const listed = await working.listItems({
       state: "trashed",

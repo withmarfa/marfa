@@ -1,7 +1,3 @@
-/**
- * The field a type names as its body takes a longer default length than other
- * text, and a type's own hint, or one it inherits, decides which field that is.
- */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import type { MarfaClient } from "../../client/api.js";
@@ -41,7 +37,6 @@ async function register(schema: Record<string, unknown>): Promise<void> {
   trackType(ctx, schema.id as string);
 }
 
-/** `accepted`, or the fields a refusal names, after checking its code. */
 async function verdict(
   type: string,
   field: string,
@@ -172,7 +167,6 @@ describe("the length a text field allows", () => {
   it("lets a body field's own max_length win, lower or higher", async () => {
     expect(await verdict(LOWER, "body", "x".repeat(50))).toBe("accepted");
     expect(await verdict(LOWER, "body", "x".repeat(51))).toEqual(["body"]);
-    // Over the default, through the door whose request size allows it.
     const higher = await client.bulkItems({
       atomic: false,
       items: [
@@ -310,7 +304,6 @@ describe("the length a text field allows", () => {
     expect(read.data.item.properties.description).toBe(long);
     expect(read.data.item.version).toBe(before.data.item.version);
 
-    // An edit that leaves the long value, or sends it back unchanged, is taken.
     const edited = await client.updateItem(id, {
       version: read.data.item.version,
       properties: { title: "Edited again" },
@@ -323,7 +316,6 @@ describe("the length a text field allows", () => {
     expect(sentBack.status, JSON.stringify(sentBack.error)).toBe(200);
     expect(sentBack.data.item.properties.description).toBe(long);
 
-    // The same write changing the long value to another one as long is refused.
     const changed = await client.updateItem(id, {
       version: sentBack.data.item.version,
       properties: { description: "y".repeat(500_000) },

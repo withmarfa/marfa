@@ -11,7 +11,6 @@ import {
 // An uncapped type move can outlast the stop's wait on a fast server.
 let server: FreshServer;
 
-/** What the long job must still have to do when the stop begins. */
 const LONG_JOB_MS = 15_000;
 const SAMPLE_ROWS = 1_000;
 const FROM = "longjob.before";
@@ -36,7 +35,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** How many items of `tag` stand at each type and version. */
 async function versionsOf(tag: string): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
   let cursor: string | undefined;
@@ -52,7 +50,6 @@ async function versionsOf(tag: string): Promise<Map<string, number>> {
   return counts;
 }
 
-/** How many items a second the worker writes, from a job over `SAMPLE_ROWS`. */
 async function rowsPerSecond(): Promise<number> {
   await seed(working(), "pace", SAMPLE_ROWS);
   const started = Date.now();

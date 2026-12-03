@@ -489,8 +489,6 @@ describe("connector interfaces", () => {
           }
           expect((await pending).status, label).toBe(401);
 
-          // What the source holds is what the key wrote before it ended. A
-          // successor under the source reads it through its own registration.
           const successor = await connectorKey(source, {
             type_permissions: { "core.note": "read" },
           });

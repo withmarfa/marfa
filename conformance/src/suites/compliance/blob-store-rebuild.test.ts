@@ -16,11 +16,6 @@ import {
   whenCopied,
 } from "../../utils/own-blob-server.js";
 
-/**
- * A disk folder missing at start beside an object store, on a server of the
- * fixture's own whose object store sits under a prefix of its own. The bucket
- * the server kept copies in rebuilds the folder; any other refuses the start.
- */
 let server: FreshServer | undefined;
 
 afterAll(async () => {
@@ -47,8 +42,6 @@ describe("a missing folder beside an object store", () => {
       try {
         await server.restart(async () => {
           renameSync(folder, `${folder}.away`);
-          // Another prefix of the same bucket: a store with no marker, which
-          // holds none of the copies.
           refused = await bootRefused("blob-store-rebuild-refused", {
             prepare: (_database, state) =>
               cpSync(image, state, { recursive: true }),
@@ -63,8 +56,6 @@ describe("a missing folder beside an object store", () => {
         rmSync(image, { recursive: true, force: true });
       }
 
-      // Restarted over the same missing folder with the bucket it kept copies
-      // in: a fresh disk store, filled by replication.
       ({ operator, working } = clientsFor(server));
       const after = (await operator.listBlobStores()).data.data;
       const fresh = after.find(

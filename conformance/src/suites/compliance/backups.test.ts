@@ -41,16 +41,7 @@ import { registerApp } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * Backups to the object store a server is given: one manifest object per
- * backup under `<MARFA_OBJECT_STORE_PREFIX>/backups/<instance id>/`, naming parts under
- * `<MARFA_OBJECT_STORE_PREFIX>/backup-parts/<instance id>/` that make an archive with no file
- * bytes,
- * taken on a schedule or when the owner asks, listed and restored by the
- * owner alone. Each server here has a prefix of its own, so its bucket holds
- * only what it wrote; the restore boots a second server on the first one's
- * prefix.
- */
+// Each server has a prefix of its own, so its bucket holds only what it wrote.
 const OTHER_INSTANCE = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const YEAR_SECONDS = "31536000";
 const AUTH_SECRET = `backups-${"s".repeat(40)}-${String(Date.now())}`;
@@ -85,7 +76,6 @@ async function health(server: FreshServer, client?: MarfaClient) {
   };
 }
 
-/** A type with a table, and an item of it holding `count` rows. */
 async function ledger(working: MarfaClient, label: string, count: number) {
   const type = `user.backup_ledger_${label}`;
   const registered = await working.registerType({
@@ -109,7 +99,6 @@ async function ledger(working: MarfaClient, label: string, count: number) {
   return item.data.item.id;
 }
 
-/** A note, a note in the trash, a file whose bytes the bucket holds, and an item with rows. */
 async function contents(server: FreshServer) {
   const { operator, working } = clientsFor(server);
   const withRows = await ledger(working, "contents", 3);
@@ -285,13 +274,11 @@ describe("a backup in the object store", () => {
       process.env.MARFA_OBJECT_STORE_ACCESS_KEY_ID!,
       process.env.MARFA_OBJECT_STORE_SECRET_ACCESS_KEY!,
     ];
-    // What a sign-in is found by: the digest the instance keeps of its token.
     const signIns = withInstanceDatabase(origin.sqlitePath, (db) =>
       db.prepare("SELECT digest FROM sign_ins").all(),
     ).map((row) => String(row.digest));
     expect(signIns.length, "the owner's sign-in is stored").toBeGreaterThan(0);
     secrets.push(...signIns);
-    // What `marfa.secrets` holds, where the environment did not give it.
     const secretsFile = join(dirname(origin.sqlitePath), "marfa.secrets");
     if (existsSync(secretsFile)) {
       for (const line of readFileSync(secretsFile, "utf8").split("\n")) {
@@ -330,7 +317,6 @@ describe("a backup in the object store", () => {
         required_scope: "backups.manage",
       });
     }
-    // A restore waits for a person, whatever a key holds.
     const restore = await operator.restoreBackup(originId, firstName);
     expect(restore.status, JSON.stringify(restore.data)).toBe(403);
     expect(restore.error?.error.code).toBe("app_sign_in_required");

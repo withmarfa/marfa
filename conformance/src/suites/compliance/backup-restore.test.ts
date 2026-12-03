@@ -11,17 +11,7 @@ import {
 import { parseEnvFile } from "../../utils/target.js";
 import { bootServer, stopServer } from "../../../scripts/marfa-server.js";
 
-/**
- * An instance restored from a copy of its data directory taken while it was
- * writing: the instance chapter's `instance/image-*` and `instance/salt-*`
- * rules.
- *
- * The copy is an image of the directory at one instant, which is what a
- * volume snapshot or an APFS snapshot (and so Time Machine) takes. The
- * target's `image` command stops the server while the directory is copied, so
- * no write lands between one file and the next, and then resumes it, so the
- * image is taken of an instance that is mid-write rather than at rest.
- */
+// The copy is an image of the directory at one instant, as a volume or APFS snapshot takes it.
 
 let original: FreshServer;
 const restoredStates: string[] = [];
@@ -44,11 +34,8 @@ interface Written {
   bytes: Uint8Array;
 }
 
-/** Writes a note naming a fresh blob, again and again, until stopped. */
 function writeContinuously(client: MarfaClient): {
   acknowledged: Written[];
-  /** Resolves with the writer's failure, if it has one, so a wait on the
-   *  writer ends with the reason rather than at the test's timeout. */
   failed: Promise<never>;
   stop: () => Promise<void>;
 } {
@@ -86,7 +73,6 @@ function writeContinuously(client: MarfaClient): {
   };
 }
 
-/** The directory the server writes to, as an image taken while it writes. */
 async function imageOf(server: FreshServer): Promise<string> {
   const image = await server.image();
   restoredStates.push(image);
@@ -100,9 +86,6 @@ async function bootRestored(
   const env = parseEnvFile(readFileSync(join(image, "env"), "utf8"));
   const baseUrl = env.MARFA_API_URL;
   if (!baseUrl) throw new Error("the restored boot wrote no server address");
-  // The key the original minted before the image was taken, which only
-  // works if the restored database carries it and the instance's salt is
-  // the same.
   return {
     client: new MarfaClient({ baseUrl, apiKey: original.workingKey }),
     apiUrl: baseUrl,
@@ -165,7 +148,6 @@ describe("restoring a copy of the data directory taken while the instance was wr
               ).toBe(true);
             }
           }
-          // A working instance, not only a readable one.
           const next = await restored.createItem({
             type: "core.note",
             source: "backup-original",

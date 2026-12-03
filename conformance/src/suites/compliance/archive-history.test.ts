@@ -36,16 +36,11 @@ import {
   trackKey,
 } from "../../utils/setup.js";
 
-/**
- * What an archive does with an item's history: the snapshots an export carries
- * and the restore that writes them back. The items that must be refused are
- * built by hand, because no export writes a snapshot whose date is no date.
- */
+// The refused items are built by hand: no export writes a snapshot whose date is no date.
 let client: MarfaClient;
 let ownerClient: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
-/** A server that has never seen the items, to restore into. */
 let fresh: FreshServer | undefined;
 let freshOwner: MarfaClient;
 let freshReader: MarfaClient;
@@ -82,14 +77,12 @@ function itemLines(archive: Uint8Array): ArchivedLine[] {
   return archiveLines<ArchivedLine>(archive, "items");
 }
 
-/** The earlier versions of `itemId` an archive carries on their own lines. */
 function versionLines(archive: Uint8Array, itemId: string): MarfaVersion[] {
   return archiveLines<MarfaVersion>(archive, "versions").filter(
     (line) => line.item_id === itemId,
   );
 }
 
-/** The archive with the `name` line file rewritten by `change`, and nothing else. */
 function withLines(
   archive: Uint8Array,
   name: "items" | "versions",
@@ -174,7 +167,6 @@ describe("the history an archive carries", () => {
     expect(carried.map((v) => v.version).sort((a, b) => a - b)).toEqual(
       Array.from({ length: 201 }, (_, i) => i + 1),
     );
-    // The snapshots the server lists are the ones the archive carries.
     const listed = await allVersions(client, item.id);
     expect(listed).toHaveLength(201);
     expect(carried.map((v) => v.id).sort()).toEqual(
@@ -206,7 +198,6 @@ describe("the history an archive carries", () => {
   });
 
   it("carries only the snapshots the exporting key may read under the type each had", async () => {
-    // A bookmark that became a note: its first snapshot is a bookmark's.
     const made = await client.createItem({
       type: "core.bookmark",
       source: ctx.source,
@@ -269,7 +260,6 @@ describe("the history an archive carries", () => {
     const upHidden = await other.uploadBlob(hidden, "text/plain");
     expect(up.status, JSON.stringify(up.error)).toBe(201);
     expect(upHidden.status, JSON.stringify(upHidden.error)).toBe(201);
-    // An item naming the first lends it to the key that wrote the item.
     const lender = await client.createItem({
       type: "core.file",
       source: ctx.source,
@@ -280,7 +270,6 @@ describe("the history an archive carries", () => {
     expect((await client.downloadBlob(up.data.hash)).status).toBe(200);
     expect((await client.downloadBlob(upHidden.data.hash)).status).toBe(404);
 
-    // Both digests are in the first snapshot and in no current item.
     const item = await note({
       body: `${up.data.hash} ${upHidden.data.hash}`,
     });
@@ -289,8 +278,6 @@ describe("the history an archive carries", () => {
       properties_mode: "replace",
     });
 
-    // A file whose first version names bytes the key sent and whose current
-    // version names others, so only the snapshot names the first.
     const earlier = await client.uploadBlob(
       new Uint8Array(Buffer.from(`earlier file ${ctx.runId}`)),
       "text/plain",
@@ -326,8 +313,6 @@ describe("the history an archive carries", () => {
     expect(listed).toContain(up.data.hash);
     expect(listed).not.toContain(upHidden.data.hash);
     expect(listed).not.toContain(earlier.data.hash);
-    // The file's earlier blob is named with nothing of its record, and the
-    // note's, which only the instance's record makes a blob, is not named.
     expect(notCarried(archive.data)).toEqual({
       [earlier.data.hash]: { mime_type: null, size_bytes: null },
     });
@@ -336,7 +321,6 @@ describe("the history an archive carries", () => {
 
 describe("the history a restore writes", () => {
   it("restores each snapshot field for field into an instance that has never seen the item", async () => {
-    // Snapshots that differ in every field a snapshot records.
     const item = await note(
       { title: "first", body: "one" },
       { source_id: `history-one-${ctx.runId}` },
@@ -395,8 +379,6 @@ describe("the history a restore writes", () => {
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
     trackItem(ctx, made.data.item.id);
 
-    // A requirement the first snapshot does not meet, added while the item
-    // is at its second version.
     const replaced = await client.replaceType(typeId, {
       id: typeId,
       version: 2,
@@ -430,7 +412,6 @@ describe("the history a restore writes", () => {
     await patch(item.id, { properties: { body: "second" } });
     const archive = await client.exportArchive({ source: ctx.source });
 
-    // The item moves on after the archive was taken.
     await patch(item.id, { properties: { body: "third" } });
     expect((await client.addTags(item.id, ["later-tag"])).ok).toBe(true);
     expect(
@@ -450,7 +431,6 @@ describe("the history a restore writes", () => {
   });
 });
 
-/** A snapshot of `itemId` at `version`, valid in every field. */
 function snapshot(
   itemId: string,
   version: number,
@@ -470,10 +450,6 @@ function snapshot(
   };
 }
 
-/**
- * One archive of two items, the second at version 3, and their earlier
- * versions on lines of their own: the first's, then the second's.
- */
 interface Rows {
   first: Record<string, unknown>;
   second: Record<string, unknown>;
@@ -533,10 +509,6 @@ function twoRows(edit: (rows: Rows) => void): {
 
 describe("an archive's dates and history, refused before anything is written", () => {
   const invalidInstant = "not-a-date";
-  /**
-   * A case's label, the text its refusal holds, whether that refusal names
-   * the second item, and the damage done.
-   */
   const cases: [string, string, boolean, (rows: Rows) => void][] = [];
   const add = (
     label: string,
@@ -687,7 +659,6 @@ describe("an archive's dates and history, refused before anything is written", (
     expect(accepted.ok, JSON.stringify(accepted.error)).toBe(true);
     trackItem(ctx, good.first);
     trackItem(ctx, good.second);
-    // Both items exist now, so each would be counted a duplicate.
     const again = await ownerClient.restoreArchive(good.archive);
     expect(again.ok, JSON.stringify(again.error)).toBe(true);
     expect(again.data).toMatchObject({ imported: 0, duplicates: 2 });

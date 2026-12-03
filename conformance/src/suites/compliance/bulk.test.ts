@@ -1,11 +1,3 @@
-/**
- * Conformance for POST /items/bulk and POST /items/bulk-actions.
- *
- * Scope is deliberately narrow: the wire shape of each endpoint — per-item
- * outcomes, the upsert and create_only modes, atomic rollback, the per-item
- * permission gate, and the async job lifecycle behind bulk actions.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import { v7 as uuidv7 } from "uuid";
@@ -177,7 +169,6 @@ describe("bulk", () => {
       to: ["Set"],
     });
 
-    // At the current version, `replace` takes the entry's properties whole.
     const current = `bulk-mode-current-${ctx.runId}`;
     const currentId = await seed(current);
     const replaced = await client.bulkItems(
@@ -195,7 +186,6 @@ describe("bulk", () => {
       from: "Original",
     });
 
-    // And refuses one that drops a field the type requires.
     const dropped = await client.bulkItems(
       entry(
         current,
@@ -206,7 +196,6 @@ describe("bulk", () => {
     expect(dropped.data.results[0]!.outcome).toBe("errored");
     expect(dropped.data.results[0]!.error?.code).toBe("invalid_properties");
 
-    // Stale, it clears a field nobody changed since.
     const untouched = `bulk-mode-untouched-${ctx.runId}`;
     const untouchedId = await seed(untouched);
     const moved = await client.updateItem(untouchedId, {
@@ -229,8 +218,6 @@ describe("bulk", () => {
       from: "Original",
     });
 
-    // And collides on one the other writer changed since, a field the type
-    // requires among them, as `PATCH` answers it.
     const changed = `bulk-mode-changed-${ctx.runId}`;
     const changedId = await seed(changed);
     const other = await client.updateItem(changedId, {
@@ -363,9 +350,6 @@ describe("bulk", () => {
   });
 
   it("gates bulk writes per item type, and on nothing else", async () => {
-    // A key may bulk-write any type it holds write on. Bulk authorizes per
-    // item rather than per caller, so nothing about the credential beyond its
-    // type map is consulted. A key with write on all types succeeds.
     const writer = await createScopedClient("bulk-writer", { "*": "write" });
     const ok = await writer.bulkItems({
       items: [
@@ -379,8 +363,6 @@ describe("bulk", () => {
     expect(ok.data.counts.created).toBe(1);
     trackItem(ctx, ok.data.results[0]!.id!);
 
-    // A key lacking write on core.note is denied at the per-item gate.
-    // In atomic mode the batch rolls back with the inner type_not_permitted.
     const denied = await createScopedClient("bulk-denied", {
       "core.bookmark": "write",
     });
@@ -393,18 +375,12 @@ describe("bulk", () => {
       ],
     });
     expect(rejected.ok).toBe(false);
-    // `403`, because the batch was refused for a permission the caller
-    // does not hold. A client sorts refusals by status before it reads a
-    // code, and a `400` filed this under "fix the request" — which is the
-    // one thing the caller cannot do about it.
+    // `403`: a client sorts refusals by status before it reads a code, and a `400` files this under "fix the request".
     expect(rejected.status).toBe(403);
     expect(rejected.error?.error.code).toBe("bulk_atomic_rollback");
     expect(rejected.error?.error.details?.code).toBe("type_not_permitted");
 
-    // The rollback is still a rollback. A status that changed and a page
-    // that landed would be worse than either.
-    // Read as the owner, because the denied key may not read notes and is
-    // refused the listing itself.
+    // Read as the owner, because the denied key may not read notes.
     const refused = await denied.listItems({ type: "core.note", limit: 5 });
     expect(refused.status).toBe(403);
     const listed = await client.listItems({
@@ -417,11 +393,7 @@ describe("bulk", () => {
   });
 
   it("leaves a state alone on an entry that resolves an item rather than creating one", async () => {
-    // The update path never reads `state`, so an entry carrying one that
-    // its type's lifecycle could not have created is a field the write it
-    // describes is going to ignore. Refusing it would roll a page back
-    // over nothing, which is what a create-time check moved too early
-    // does: `state` is checked where an entry can only be a create.
+    // The update path never reads `state`, so a create-time check must not refuse an entry carrying one.
     const sourceId = `bulk-state-upsert-${ctx.runId}`;
     const seed = await client.bulkItems({
       items: [
@@ -465,9 +437,6 @@ describe("bulk", () => {
   });
 
   it("answers a rollback at the status of the refusal inside it", async () => {
-    // A page refused over its own body stays at 400, the witness that the
-    // status follows the inner refusal rather than being moved off 400 for
-    // every rollback.
     const rejected = await client.bulkItems({
       items: [
         {
@@ -481,7 +450,6 @@ describe("bulk", () => {
     expect(rejected.error?.error.code).toBe("bulk_atomic_rollback");
     expect(rejected.error?.error.details?.code).toBe("unknown_type");
 
-    // A missing item is 404: an entry linking to an item nothing holds.
     const missingTarget = await client.bulkItems({
       items: [
         {
@@ -495,8 +463,6 @@ describe("bulk", () => {
     expect(missingTarget.error?.error.code).toBe("bulk_atomic_rollback");
     expect(missingTarget.error?.error.details?.code).toBe("item_not_found");
 
-    // An item that moved on is 409: an entry based on a version since
-    // overtaken.
     const sourceId = `bulk-rollback-status-${ctx.runId}`;
     const seeded = await client.createItem(
       createNote({ source: ctx.source, source_id: sourceId }),
@@ -589,8 +555,6 @@ describe("bulk", () => {
           type: "core.note",
           properties: { title: "overwrites", body: "overwrites" },
         },
-        // The natural key resolves an item first, so the id beside it is not
-        // asked about.
         {
           id: binned.data.item.id,
           type: "core.note",
@@ -630,7 +594,6 @@ describe("bulk", () => {
       reason: "duplicate_source",
       id: live.id,
     });
-    // A reason belongs to a skip: the entry that was written carries none.
     expect(onNew?.outcome).toBe("created");
     expect(onNew).not.toHaveProperty("reason");
     trackItem(ctx, onNew!.id!);
@@ -640,7 +603,6 @@ describe("bulk", () => {
     expect(kept.data.item.version).toBe(live.version);
     expect(kept.data.item.properties).toEqual(live.properties);
 
-    // Neither an update nor an errored entry carries one.
     const written = await client.bulkItems({
       atomic: false,
       items: [
@@ -862,7 +824,6 @@ describe("bulk", () => {
     expect(read.data.metadata.tags).toEqual(["c"]);
     expect(read.data.item.properties.body).toBe("current");
 
-    // An entry that creates an item read no tags.
     const fresh = `read-tags-new-${randomUUID()}`;
     const refused = await client.bulkItems({
       items: [{ ...entry(["c"], "new"), source_id: fresh }],
@@ -905,15 +866,11 @@ describe("bulk", () => {
       source_id: sourceId,
     };
 
-    // The single create's answer: the trashed item, acknowledged, and
-    // nothing written.
     const single = await client.createItem(entry);
     expect(single.status, JSON.stringify(single.error)).toBe(200);
     expect(single.data.acknowledged).toBe(true);
     expect(single.data.item.id).toBe(id);
 
-    // The same entry through the bulk door, atomic by default: the page
-    // lands, and the entry is the trashed item, left as it is.
     const upserted = await client.bulkItems({ items: [entry] });
     expect(
       upserted.status,
@@ -926,7 +883,6 @@ describe("bulk", () => {
     });
     await expectMatchesSchema("POST", "/items/bulk", 200, upserted.data);
 
-    // And under create_only it is a repeated pair like any other.
     const repeated = await client.bulkItems({
       items: [entry],
       mode: "create_only",
@@ -938,7 +894,6 @@ describe("bulk", () => {
       reason: "duplicate_source",
     });
 
-    // Nothing was written to the item, and it is still in the bin.
     const after = await binnedRow();
     expect(after?.version, "an acknowledgment wrote to the trashed item").toBe(
       before?.version,
@@ -1000,7 +955,6 @@ describe("bulk", () => {
       return list.data.data.map((i) => i.id);
     };
 
-    // The page's own key: a misspelled `atomic` is not the default.
     const envelope = await client.rawRequest<unknown>("/items/bulk", {
       method: "POST",
       body: { atomc: false, items: [note("envelope")] },
@@ -1010,7 +964,6 @@ describe("bulk", () => {
     expect(named(envelope.error?.error.details)).toContain("atomc");
     expect(await listed()).toEqual([]);
 
-    // An entry's keys under `atomic`: the page rolls back on that entry.
     const atomic = await client.rawRequest<unknown>("/items/bulk", {
       method: "POST",
       body: {
@@ -1027,8 +980,6 @@ describe("bulk", () => {
     expect(named(inner?.details)).toContain("device");
     expect(await listed()).toEqual([]);
 
-    // Without `atomic`, the entry alone is refused, and the witness: the
-    // entry beside it is written, so the empty listings above are refusals.
     const best = await client.rawRequest<BulkResponse>("/items/bulk", {
       method: "POST",
       body: {
@@ -1101,10 +1052,7 @@ describe("bulk", () => {
   });
 
   it("writes nothing for a best-effort entry whose edge's to item is missing", async (context) => {
-    // The edge step is the last of an entry's writes, and a child syncing
-    // before its parent meets it in ordinary use: the entry is reported
-    // errored, so its item must not have landed either. The entry after it is
-    // the stream's sentinel, and its item is the witness that this page writes.
+    // The edge step is the last of an entry's writes: the entry is reported errored, so its item must not have landed. The next entry is the stream's sentinel and the witness that this page writes.
     const phantom = `bulk-edge-phantom-${ctx.runId}`;
     const sentinel = `bulk-edge-sentinel-${ctx.runId}`;
     await withStreamAtCursor(
@@ -1197,11 +1145,6 @@ describe("bulk", () => {
 });
 
 describe("bulk_action time filters", () => {
-  /**
-   * Presence of a field in the client type is not the property worth
-   * asserting, so this narrows a real match set: two items are seeded, one is
-   * bounded out, and the assertion is which ids come back.
-   */
   it("narrows a match set by the item's own time", async () => {
     const tag = `ba-time-${ctx.runId}`;
     const old = await client.createItem(
@@ -1226,8 +1169,6 @@ describe("bulk_action time filters", () => {
     expect(recent.ok).toBe(true);
     trackItem(ctx, recent.data.item.id);
 
-    // The control: unbounded, both items are in the match set. Without it a
-    // bounded run returning one item says nothing about the bound.
     const unbounded = await client.bulkAction({
       action: "update_tags",
       add: [`${tag}-probe`],
@@ -1266,15 +1207,11 @@ describe("bulk_action time filters", () => {
     const tag = `ba-undeclared-${ctx.runId}`;
     await seedTagged(1, tag);
 
-    // A dropped filter field here is not a narrower match set but every item
-    // the credential can see, so the door refuses rather than strips.
     for (const undeclared of ["since", "until", "occurred_at_after"]) {
       const res = await client.bulkAction({
         action: "update_tags",
         add: ["probe"],
         dry_run: true,
-        // Deliberately off-type: the client type does not offer these
-        // fields, and the point is that the wire refuses them.
         filter: { [undeclared]: "2023-01-01T00:00:00.000Z" } as never,
       });
       expect(res.status).toBe(400);
@@ -1298,7 +1235,6 @@ async function seedTagged(count: number, tag: string): Promise<string[]> {
   return ids;
 }
 
-/** Queue an action, poll its job to completion, and return the result. */
 async function runToCompletion(
   input: BulkActionInput,
 ): Promise<BulkActionResponse> {
@@ -1333,7 +1269,6 @@ describe("bulk_action", () => {
   });
 
   it("restores an item and what its trash took in one transition, counting each item once", async () => {
-    // Restoring the parent brings the other two back before the job reaches them.
     const tag = `ba-restore-${ctx.runId}`;
     const [grandchild, child, parent] = await seedTagged(3, tag);
     for (const [from_id, to_id] of [
@@ -1392,8 +1327,6 @@ describe("bulk_action", () => {
       filter: { tags: [tag], state: "trashed" },
     });
     expect(result.succeeded).toBe(3);
-    // Three notes, no blobs: the count is the purge's report of what it
-    // would have orphaned, and zero is the answer it has to give.
     expect(result.blob_hashes_referenced).toBe(0);
 
     const got = await client.getItem(ids[0]!);
@@ -1424,8 +1357,6 @@ describe("bulk_action", () => {
   it("reports a refused item in a job's errors and goes on to the next", async () => {
     const tag = `ba-continue-${ctx.runId}`;
     const [first] = await seedTagged(1, tag);
-    // A bookmark's `url` must be a string, so the patch below refuses it and
-    // takes the notes on either side of it.
     const bookmark = await client.createItem(
       createBookmark({ source: ctx.source, tags: [tag] }),
     );
@@ -1509,7 +1440,6 @@ describe("bulk_action", () => {
   });
 
   it("update_tier and update_properties both land", async () => {
-    // Combined: both actions are one item update each.
     const tag = `ba-tier-${ctx.runId}`;
     const ids = await seedTagged(1, tag);
 
@@ -1597,10 +1527,7 @@ describe("bulk_action async-job lifecycle", () => {
   });
 
   it("cancel on a terminal job answers 200 with its final state unchanged", async () => {
-    // The worker takes a job the moment it is queued and a local run of a
-    // few hundred items completes before a second request can land, so the
-    // queued and in-flight cancellations are not reachable over the wire.
-    // What is reachable is the door's answer once the job is terminal.
+    // A local job completes before a second request can land, so queued and in-flight cancellation are unreachable over the wire.
     const tag = `ba-cancel-${ctx.runId}`;
     await seedTagged(5, tag);
     const post = await client.bulkAction({
@@ -1717,9 +1644,6 @@ describe("bulk_action async-job lifecycle", () => {
   });
 
   it("runs another credential's own job under a key this one used, and never hands it this job", async () => {
-    // The first credential's job matches tasks the second may not read; the
-    // second, reusing the key for its own notes, is answered about its own
-    // request.
     const key = `idem-cross-${ctx.runId}-${Math.random().toString(36).slice(2, 8)}`;
     const taskTag = `ba-idem-cross-task-${ctx.runId}`;
     const task = await client.createItem(
@@ -1773,12 +1697,6 @@ describe("bulk_action async-job lifecycle", () => {
   });
 
   it("tells a reused id from a mistaken declaration, as the single-item doors do", async () => {
-    // The code a batched write gets must not depend on its being batched.
-    // An entry whose own `id` resolves an item of another type is the
-    // reused-id mistake and answers `id_reused`; one whose natural key
-    // resolves an item of another type is the declaration mistake and
-    // answers `type_mismatch`. Both travel in `details.code` here,
-    // because the page rolls back under the default `atomic`.
     const byId = await client.createItem(createNote({ source: ctx.source }));
     expect(byId.ok).toBe(true);
     trackItem(ctx, byId.data.item.id);

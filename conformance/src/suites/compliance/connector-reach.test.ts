@@ -27,15 +27,7 @@ import {
 } from "../../utils/mcp.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
-/**
- * What a plugin connector's key may write once its mapping lands a kind on a
- * type that also holds the owner's items (`plugins/reach-*`,
- * `items/tier-connector`, `items/read-only-mapped`). The key's type map
- * writes only its own types; the reach on the target type comes from the
- * mapping, for the connector's own items alone. Each refusal on an owner's
- * item is paired with the same call on the connector's own item, which
- * succeeds.
- */
+// `plugins/reach-*`, `items/tier-connector`, `items/read-only-mapped`
 let server: FreshServer;
 let owner: MarfaClient;
 let ownerSource: string;
@@ -66,7 +58,6 @@ interface Mapped {
   key: MintedKey;
 }
 
-/** A plugin whose `issue` kind lands on the owner's ticket type, and its key. */
 async function mapped(extra: Record<string, unknown> = {}): Promise<Mapped> {
   const plugin = await installed(owner);
   const key = await connectorKey(server, plugin, extra);
@@ -99,7 +90,6 @@ function refusedAsUnreached(answer: ApiResponse<unknown>, door: string) {
   );
 }
 
-/** A connector registered by `own`, and the hold it took to write agreements. */
 async function holding(own: MarfaClient): Promise<{
   id: string;
   process: string;
@@ -344,7 +334,6 @@ describe("the owner's items on the target type", () => {
     expect(looked.status, JSON.stringify(looked.error)).toBe(200);
     expect(looked.data.data.map((held) => held.id)).toEqual([mine.id]);
 
-    // A natural key under a source the key claims is not its own.
     const claimed = await own.createItem({
       type: plugin.ticket,
       source: ownerSource,
@@ -389,7 +378,6 @@ describe("the owner's items on the target type", () => {
     ]);
     expect(bulk.data.results[1]?.error?.code).toBe("type_not_permitted");
 
-    // Restore and purge an owner's item in the bin; the same on its own succeed.
     expect((await owner.deleteItem(theirs.id)).status).toBe(200);
     expect((await own.deleteItem(mine.id)).status).toBe(200);
     refusedAsUnreached(await own.restoreItem(theirs.id), "restore");
@@ -439,7 +427,6 @@ describe("what the connector's trash, restore and purge carry", () => {
     await edge(owner, theirAttachment, mine, "attached-to");
     const theirs = [theirChild, theirComment, theirAttachment];
 
-    // The connector's trash carries its own child and comment, and none of the owner's.
     expect((await own.deleteItem(mine)).status).toBe(200);
     for (const id of [mine, myChild, myComment]) {
       expect(await state(id), id).toBe("trashed");
@@ -452,7 +439,6 @@ describe("what the connector's trash, restore and purge carry", () => {
       expect(await state(id), id).toBe("active");
     }
 
-    // The owner's trash carries everything; the connector's restore brings back only its own.
     expect((await owner.deleteItem(mine)).status).toBe(200);
     for (const id of [mine, myChild, myComment, ...theirs]) {
       expect(await state(id), id).toBe("trashed");
@@ -465,7 +451,6 @@ describe("what the connector's trash, restore and purge carry", () => {
       expect(await state(id), id).toBe("trashed");
     }
 
-    // The connector's purge takes its own comment with its item, and leaves the owner's in the bin.
     expect((await own.deleteItem(mine)).status).toBe(200);
     expect((await own.purgeItem(mine)).status).toBe(200);
     expect((await owner.getItem(mine, "any")).status).toBe(404);
@@ -476,11 +461,7 @@ describe("what the connector's trash, restore and purge carry", () => {
   });
 });
 
-/**
- * Leaves the plugin's stored connector or mapping unreadable with `statement`,
- * reaching into the database because every door refuses one, and holds the
- * key to what its type map writes, with the cascade rule still in force.
- */
+// Reaches into the database because every door refuses an unreadable connector or mapping.
 async function failsClosed(statement: string) {
   const { plugin, key } = await mapped();
   const own = key.client;
@@ -680,7 +661,6 @@ describe("the edge types a connector writes", () => {
     expect(unnamed.status).toBe(403);
     expect(unnamed.error?.error.code).toBe("edge_type_not_permitted");
 
-    // From its own item on the mapped type, and never to or from the owner's.
     const saved = await owner.saveConnectorMapping(
       plugin.name,
       onTickets(plugin, 0),
@@ -718,7 +698,6 @@ describe("the edge types a connector writes", () => {
       "edge from the owner's item",
     );
 
-    // A newer version may name fewer; the key keeps what it holds until its host mints again.
     const newer = structuredClone(sent);
     newer.version = "1.1.0";
     newer.connector.edge_types = [cites];
@@ -737,10 +716,6 @@ describe("the edge types a connector writes", () => {
   });
 });
 
-/**
- * Leaves the plugin's stored connector or mapping unreadable with `statement`,
- * after which the key lists, streams and settles nothing of the target type.
- */
 async function readsNothing(statement: string) {
   const { plugin, key } = await mapped();
   const own = key.client;
@@ -767,7 +742,6 @@ async function readsNothing(statement: string) {
   expect(settled.error?.error.code).toBe("type_not_permitted");
 }
 
-/** The status of `GET /events` opened as `key`, its body left unread. */
 async function streamOpened(key: string, query: string): Promise<number> {
   const answer = await fetch(`${server.apiUrl}/events?${query}`, {
     headers: { Authorization: `Bearer ${key}`, Accept: "text/event-stream" },
@@ -813,7 +787,6 @@ describe("what the connector reads of its own items on the target type", () => {
     expect(parent.data.data.map((item) => item.id)).not.toContain(theirs[0]);
     expect(parent.data.data.map((item) => item.id)).toContain(mine[0]);
 
-    // The edge-filtered form, as a connector finds the rows linked to one of its own.
     const issue = await own.createItem({
       type: plugin.issue,
       properties: { title: "the target" },
@@ -1042,7 +1015,6 @@ describe("what the connector reads of its own items on the target type", () => {
     });
     expect(byOwner.data.data).toHaveLength(1);
 
-    // A link's tombstone names no source, so the connector settles none by link.
     const linked = `user.linkticket${fresh()}`;
     const registered = await owner.registerType({
       id: linked,
@@ -1162,7 +1134,6 @@ describe("a mapped type that holds none of the connector's items", () => {
   });
 });
 
-/** The ids of the edges in `blocks` of `edge_type`, or none for a block left out. */
 function blockIds(
   blocks: Record<string, { data: { id: string }[] }> | undefined,
   edgeType: string,
@@ -1170,7 +1141,6 @@ function blockIds(
   return (blocks?.[edgeType]?.data ?? []).map((edge) => edge.id);
 }
 
-/** Every edge `walk` pages through, two at a time, with the size of each page. */
 async function pagedEdges(
   walk: (
     cursor: string | undefined,
@@ -1210,7 +1180,6 @@ describe("the edges the connector reads from its own items on the target type", 
     const ownEdge = await link(own, mine.id, other.id);
     const intoMine = await link(owner, theirs.id, mine.id);
 
-    // `include=edges` on a listing, an item read and a lookup.
     const listed = await own.listItems({
       type: plugin.ticket,
       include: "edges",
@@ -1241,7 +1210,6 @@ describe("the edges the connector reads from its own items on the target type", 
       [ownEdge],
     );
 
-    // The per-item doors and the edge listing.
     const out = await own.listItemEdges(mine.id, { edge_type: "references" });
     expect(out.status, JSON.stringify(out.error)).toBe(200);
     expect(out.data.data.map((edge) => edge.id)).toEqual([ownEdge]);
@@ -1383,7 +1351,6 @@ describe("the edges the connector reads from its own items on the target type", 
     });
     expect(await held()).toEqual([edge]);
 
-    // The owner's item answers as a missing one, whether or not the edge stands.
     const missing = {
       code: "item_not_found",
       message: `Edge to item not found: ${theirs.id}`,
@@ -1497,7 +1464,6 @@ describe("what the connector reads of its own item's history, extensions and tab
       );
       answered.set(door, answer.data);
     }
-    // A key whose type map reads the type reads the same history of it.
     const history = (await owner.getVersions(mine.id)).data.data;
     expect(history.length).toBeGreaterThan(0);
     expect(answered.get("versions").data).toEqual(history);
@@ -1878,7 +1844,6 @@ describe("the MCP tools", () => {
 });
 
 describe("a rewrite back from a type the kind was mapped onto before", () => {
-  /** Its own tickets, the owner's and another source's, then the kind moved off tickets. */
   async function strandedOnTickets(
     entry: (plugin: ConnectorPlugin) => Record<string, unknown>,
   ) {

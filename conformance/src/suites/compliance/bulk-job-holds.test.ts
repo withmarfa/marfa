@@ -15,26 +15,12 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A bulk-action job held where the target can hold it, and then changed
- * around: its key revoked or narrowed, a lever moved, the job canceled. The
- * target's `hold:bulk-job:*` faults stop the worker at the start of a job and
- * between its chunks, and a request that selects a job's items before its last
- * check, so what a fixture changes lands at a point it names rather than at a
- * race against the worker.
- *
- * **Independent of the chunk size.** The contract states none, so the
- * fixture learns it (`rowsAndChunk`) and seeds items enough that a job takes
- * more than one chunk.
- */
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
 let learned: { rows: number; chunk: number };
-/** The source whose items a source filter shows. */
 const SHOWN = "shown";
 
-/** Every job a body queued, so `afterEach` leaves the worker free. */
 const queued: string[] = [];
 let counter = 0;
 const fresh = (what: string): string => `${what}-${String((counter += 1))}`;
@@ -65,7 +51,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A job of `client`, remembered for `afterEach`. */
 async function start(
   client: MarfaClient,
   input: Parameters<typeof queue>[1],
@@ -75,7 +60,6 @@ async function start(
   return id;
 }
 
-/** A key of its own, holding what `request` names, and a client over it. */
 async function keyHolding(
   label: string,
   request: Partial<ApiKeyRequest>,
@@ -97,7 +81,6 @@ async function keyHolding(
   };
 }
 
-/** Waits until the worker has gone through every job queued before this. */
 async function workerCaughtUp(): Promise<void> {
   const id = await queue(working, {
     action: "update_tags",
@@ -107,7 +90,6 @@ async function workerCaughtUp(): Promise<void> {
   expect((await working.pollBulkActionToTerminal(id)).status).toBe("completed");
 }
 
-/** A job over its items held after its first chunk, with the chunk's counters. */
 async function heldBetweenChunks(
   client: MarfaClient,
   input: (tag: string) => Parameters<typeof queue>[1],
@@ -152,8 +134,6 @@ describe("a job held and released", () => {
 });
 
 describe("the selection of a job", () => {
-  /** The request selects, is held before its last check, and the key's levers
-   *  are moved before it is let go. */
   async function selectedWhileMoved(
     lever: ApiKeyRequest["enforcement_override"],
   ) {
@@ -239,7 +219,6 @@ describe("canceling a job", () => {
     expect(canceled.status, JSON.stringify(canceled.error)).toBe(200);
     expect(canceled.data.status).toBe("canceled");
     expect((await jobOf(working, id)).status).toBe("canceled");
-    // The cancel ended the queued job and left the one holding the worker.
     expect((await jobOf(working, holdId)).status).toBe("in_progress");
 
     await server.clearFault();
@@ -308,8 +287,6 @@ describe("canceling a job", () => {
       succeeded: held.succeeded,
       errored: 0,
     });
-    // Nothing the worker had in hand when the cancel came was written, and
-    // every item the job had written is still written.
     expect((await idsWith(working, `${tag}-done`)).sort()).toEqual(
       [...kept].sort(),
     );
@@ -340,7 +317,6 @@ describe("a credential that changes while its job runs", () => {
     expect(failed.error).toMatch(/no longer authenticates/);
     expect(failed.error).toMatch(/nothing further/);
     expect(failed.succeeded).toBe(held.succeeded);
-    // What the first chunk wrote stays, and the rest is untouched.
     expect(await idsWith(working, `${tag}-done`)).toHaveLength(held.processed);
   });
 
@@ -398,19 +374,15 @@ describe("a credential that changes while its job runs", () => {
       remaining += page.data.data.length;
       cursor = page.data.next_cursor ?? undefined;
     }
-    // The first chunk was purged, and the items after it are still in the bin.
     expect(held.succeeded).toBeGreaterThan(0);
     expect(remaining).toBe(learned.rows - held.succeeded);
   });
 
   it("ends a failed job with the result it had gathered: the ids it changed, the errors it reported and its counts", async () => {
-    // Bookmarks outnumber notes, so the notes a chunk changes stay within the
-    // hundred ids a result lists whatever the chunk size.
     const tag = fresh("failed-result");
     const notes = Math.ceil(learned.rows / 4);
     const bookmarks = learned.rows - notes;
     expect(notes).toBeGreaterThan(0);
-    // Interleaved, so the first chunk holds both whatever order it takes them in.
     await seed(working, tag, notes + bookmarks, {
       type: (at) => (at % 4 === 0 ? "core.note" : "core.bookmark"),
     });
@@ -418,8 +390,6 @@ describe("a credential that changes while its job runs", () => {
       type_permissions: { "core.note": "write", "core.bookmark": "write" },
     });
 
-    // The key may no longer write bookmarks when the job's first chunk runs,
-    // and is revoked once that chunk is written.
     await server.setFault(HOLD.claimed);
     await server.setFault(HOLD.betweenChunks);
     const id = await start(holder.client, {
@@ -463,8 +433,6 @@ describe("a credential that changes while its job runs", () => {
 });
 
 describe("a key's types that change while its job runs", () => {
-  /** A job over notes and bookmarks whose key has its bookmarks changed
-   *  before the first chunk, then run to the end. */
   async function runWithBookmarks(
     typePermissions: Record<string, string>,
   ): Promise<{
@@ -616,7 +584,6 @@ describe("a source filter that comes to hide items while its job runs", () => {
         expect(entry.code).toBe("item_not_found");
         expect(JSON.stringify(entry)).not.toContain("core.note");
       }
-      // The instance's own lever would hide the items from this read too.
       expect((await operator.updateConfig({})).status).toBe(200);
       const written = await idsWith(working, marker);
       expect(written).toHaveLength(3);
@@ -625,7 +592,6 @@ describe("a source filter that comes to hide items while its job runs", () => {
   );
 });
 
-/** The key that writes under `name`, minted once: a source belongs to one key. */
 const writers = new Map<string, MarfaClient>();
 async function writerOf(name: string): Promise<MarfaClient> {
   const known = writers.get(name);

@@ -17,18 +17,6 @@ import {
   type Receiver,
 } from "../../utils/webhook-receiver.js";
 
-/**
- * A fault the server meets is an entry in what needs the owner's attention,
- * announced as it happens. When the write that announces a new entry fails in
- * the database, the entry goes from memory to the webhooks that may hear it.
- * The fixture makes each failure with a target fault
- * (`conformance/TARGET-INTERFACE.md`, "Faults"): a `fail:audit` that fails one
- * write, `refuse:write` that fails every write until it is cleared, a
- * `fail:commit` or `fail:commit-full` that fails a commit, and
- * `fail:commit-landed` that fails a commit which lands. The list is the
- * instance's own and a fault fails writes for everyone, so the file boots a
- * server of its own.
- */
 let server: FreshServer;
 let writer: string;
 let note: string;
@@ -98,7 +86,6 @@ async function faults(): Promise<Concern[]> {
   );
 }
 
-/** A note that fails as its audit entry is written: a fault at `POST /items`. */
 async function failNote(): Promise<void> {
   await server.setFault("fail:audit=item.create");
   try {
@@ -139,7 +126,6 @@ it(
       { signal },
       async (held) => {
         await failNote();
-        // Announced with no check of the list in between.
         const first = await collectUntil(
           held,
           (events) => attentionTo(events, reference).length > 0,
@@ -173,7 +159,6 @@ it(
   },
 );
 
-/** A webhook subscribed to `attention.raised`, made by a key holding `permissions`. */
 async function subscribe(
   receiver: Receiver,
   label: string,
@@ -214,7 +199,6 @@ const about = (reference: string, label: string) => (received: Received) =>
   (bodyOf(received).attention as { reference?: string } | undefined)
     ?.reference === reference;
 
-/** The server's log line for an entry sent from memory. */
 async function sentFromMemory(
   reference: string,
 ): Promise<Record<string, unknown>> {
@@ -338,7 +322,6 @@ it(
       );
     }
 
-    // Writes land again: a later check records the entry and announces nothing.
     await faults();
     const sentinel = "database:POST /items/bulk";
     await server.setFault("fail:audit=items.bulk");
@@ -383,7 +366,6 @@ it(
   },
 );
 
-/** Makes `request` fail as its write records its audit entry `action`. */
 async function failAt(action: string, request: () => Promise<number>) {
   await server.setFault(`fail:audit=${action}`);
   try {
@@ -415,7 +397,6 @@ it(
   { retry: 0 },
   async () => {
     const reference = "database:POST /keys";
-    // The database fails the commit with an I/O error, which lands nothing.
     await server.setFault("fail:commit=attention.check@always");
     try {
       await failAt("key.create", mintFails);
@@ -435,7 +416,6 @@ it(
       await server.clearFault("fail:commit");
     }
 
-    // Writes land again: a check records the entry and announces nothing.
     await faults();
     const sentinel = "database:PATCH /config";
     await failAt("config.update", configure);
@@ -502,7 +482,6 @@ it(
 
 it(
   "sends the health entry from memory while the database volume is full, and lists no fault for the refused write",
-  // It leaves the disk entry recorded and its faults listed.
   { retry: 0 },
   async () => {
     const refused = "database:DELETE /items/{id}";

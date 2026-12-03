@@ -27,26 +27,7 @@ import {
 import { damageBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
-/**
- * The bounds of one run of `blob-replicate` and of `blob-integrity`, and the
- * order the integrity check takes its copies in.
- *
- * **Servers of their own, with the run's object store under prefixes of
- * their own.** A bound is a setting, and the run's server has the defaults.
- * Each server here is booted with the bound its tests are about and holds
- * only the blobs they upload. Replication is made to have a backlog by
- * uploading blobs, waiting for the server's own scheduler to copy them, and
- * dropping the object store's copies through the operator door, which wakes
- * nothing; the next run is then the first work the job does.
- *
- * The same servers show what each run does with a copy that is not the
- * blob's bytes: a replication that will not record one, and an integrity
- * check that asks the object store for an object's size and the store it
- * names, and reads no bytes.
- *
- * The integrity job's first run on its own clock comes a minute after boot,
- * and these tests finish well inside it.
- */
+// Own servers: a bound is a setting and the run's server has the defaults. The integrity job's first run on its own clock is a minute after boot, and these tests finish well inside it.
 const servers: FreshServer[] = [];
 
 async function boot(
@@ -73,14 +54,10 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/** The server's object store, reached directly, beside the server's own id
- *  for it. */
 async function objectStoreOf(operator: MarfaClient): Promise<{
   id: string;
   objects: S3Client;
-  /** The key of the store's marker. */
   marker: string;
-  /** The keys of the objects the store holds for `hash`. */
   keysOf: (hash: string) => Promise<string[]>;
 }> {
   const s3 = (await operator.listBlobStores()).data.data.find(
@@ -138,19 +115,13 @@ describe("a replication run that is bounded by count", () => {
 
     expect(run.result.copied).toBe(2);
     expect(run.result.remaining).toBe(1);
-    // The bytes of the two blobs it copied: each pair of sizes sums to a
-    // different total.
     expect([300, 500, 600]).toContain(run.result.bytes);
 
-    // No further run is asked for: the interval is an hour, so the last
-    // copy is the one the server made by waking itself.
     await whenCopied(operator, hashes);
   });
 
   it("checks no more copies than the batch in one run, least recently checked first and across the stores", async () => {
     const stores = (await operator.listBlobStores()).data.data;
-    // The order the check takes never-checked copies in: by hash, and the
-    // two copies of one blob beside each other, whichever store they are in.
     const order = [...hashes].sort().flatMap((hash) =>
       stores
         .map((store) => store.id)
@@ -172,10 +143,6 @@ describe("a replication run that is bounded by count", () => {
       return found;
     };
 
-    // Every copy is new, so none is stamped. Each run checks one, and the
-    // stamped ones are always the first of the order: the second run
-    // finishes the first blob's other copy, where an order that took one
-    // store after the other would move to another blob.
     expect((await stamped()).size).toBe(0);
     for (const [index, copy] of order.entries()) {
       const run = await runJob(operator, "blob-integrity");
@@ -194,8 +161,6 @@ describe("a replication run that is bounded by count", () => {
       );
     }
 
-    // Every copy has been checked once, so the next run goes to the one
-    // checked longest ago, and the one after to the next.
     for (const copy of order.slice(0, 2)) {
       const before = await stamped();
       const key = `${copy.hash} ${copy.store}`;
@@ -260,8 +225,6 @@ describe("a replication run that is bounded by bytes", () => {
 
     const run = await runJob(operator, "blob-replicate");
 
-    // Two blobs of 100 bytes reach the bound of 200 exactly, and the byte
-    // after them would be the 201st.
     expect(run.result).toEqual({ copied: 2, bytes: 200, remaining: 1 });
     await whenCopied(operator, hashes);
   });
@@ -306,9 +269,6 @@ describe("an integrity run that is bounded by bytes", () => {
   });
 
   it("stops before the copy that would push the bytes read past the bound", async () => {
-    // Two blobs, the larger first in the order the check takes: its two
-    // copies read exactly the bound, and the smaller one's first copy would
-    // read one byte more.
     const candidates = Array.from({ length: 94 }, (_, i) =>
       new TextEncoder().encode(String.fromCharCode(0x21 + i)),
     );
@@ -364,8 +324,6 @@ describe("an integrity run while the disk store cannot be reached", () => {
       const disk = stores.find((store) => store.kind === "disk")!;
       const s3 = stores.find((store) => store.kind === "s3")!;
 
-      // Six copies and three to a run: the disk's, never stamped while it is
-      // away, would take every item if the run kept asking for them.
       await server.setFault("store-check-deadline=200");
       await server.setFault("hold:blob-read");
       try {
@@ -416,8 +374,6 @@ describe("a replication run over a copy that does not hash to its name", () => {
       const disk = stores.find((store) => store.kind === "disk")!;
       expect((await operator.deleteBlobCopy(hash, s3.id)).status).toBe(200);
 
-      // The disk's bytes, at their own length, now read as other bytes: the
-      // object store would be handed a copy that is not the blob.
       await damageBlobs(server, [hash]);
       const refused = await runJob(operator, "blob-replicate");
       expect(refused.result.copied).toBe(0);
@@ -472,8 +428,6 @@ describe("an integrity run over the object store's copies", () => {
       await whenCopied(operator, Object.values(hashes));
       await replicationIdle(operator);
 
-      // The object store's copies, changed where the server cannot see. The
-      // object of the same length still names the store that wrote it.
       await objects.send(
         new DeleteObjectCommand({
           Bucket: process.env.MARFA_OBJECT_STORE_BUCKET!,
@@ -499,7 +453,6 @@ describe("an integrity run over the object store's copies", () => {
         );
       }
 
-      // One run reads every copy: ten, which is below the default batch.
       const run = await runJob(operator, "blob-integrity");
       expect(run.result).toEqual({
         verified: 7,
@@ -558,7 +511,6 @@ describe("an object store's copies of one blob", () => {
       const first = await s3.keysOf(hash);
       expect(first).toHaveLength(1);
 
-      // The drop deletes the first object, and the run writes the copy again.
       const dropped = await operator.deleteBlobCopy(hash, s3.id);
       expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
       expect(await s3.keysOf(hash)).toEqual([]);
@@ -612,7 +564,6 @@ describe("an object store's answer for an object it did not write", () => {
       const stamped = (await copyIn(s3.id))?.verified_at;
       expect(stamped).toEqual(expect.any(String));
 
-      // The same bytes at the same name, written by something else.
       await s3.objects.send(
         new PutObjectCommand({ Bucket: bucket, Key: object, Body: content }),
       );
@@ -686,7 +637,6 @@ describe("an object store that answers with another store's marker", () => {
           .sort();
       const both = [disk.id, s3.id].sort();
 
-      // The endpoint now reaches a bucket that names another store.
       await s3.objects.send(
         new PutObjectCommand({
           Bucket: bucket,

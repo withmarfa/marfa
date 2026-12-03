@@ -31,12 +31,10 @@ const DAY_MS = 24 * 3_600_000;
 
 interface Arranged {
   server: FreshServer;
-  /** A part only the first backup names, and one both backups name. */
   older: string;
   shared: { name: string; size: number };
   keys: { older: string; shared: string };
   stored(name: string): Promise<Uint8Array>;
-  /** Writes the object `key` again under a new ETag. */
   rewrite(key: string): Promise<void>;
 }
 
@@ -53,7 +51,6 @@ afterAll(async () => {
   await proxy?.close();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** The same bytes as a multipart upload: a new ETag, so the next backup reads them. */
 async function rewritten(key: string, body: Uint8Array): Promise<void> {
   const client = new S3Client({
     region: process.env.MARFA_OBJECT_STORE_REGION!,
@@ -83,7 +80,6 @@ async function rewritten(key: string, body: Uint8Array): Promise<void> {
   );
 }
 
-/** Two backups a day apart: a part only the first names, and one both name. */
 async function twoBackups(): Promise<Arranged> {
   proxy.pass();
   const store = ownObjectStore();
@@ -137,14 +133,12 @@ async function twoBackups(): Promise<Arranged> {
   };
 }
 
-/** Two backups, then two of their parts written again under new ETags. */
 async function arranged(): Promise<Arranged> {
   const two = await twoBackups();
   for (const key of [two.keys.older, two.keys.shared]) await two.rewrite(key);
   return two;
 }
 
-/** The requests of `method` for the object `key` since `since`. */
 function sentFor(method: string, key: string, since: number): number {
   return proxy
     .requests()
@@ -153,14 +147,12 @@ function sentFor(method: string, key: string, since: number): number {
     .filter((request) => request.path.endsWith(key)).length;
 }
 
-/** Takes a backup and answers the bytes it sent. */
 async function sent(server: FreshServer): Promise<number> {
   const run = await ownerOf(server).runBackup();
   expect(run.status, JSON.stringify(run.error)).toBe(200);
   return run.data.sent_bytes;
 }
 
-/** The reads of either part the proxy failed since `since`. */
 function failedReads(keys: Arranged["keys"], since: number): string[] {
   return proxy
     .requests()
@@ -191,7 +183,6 @@ describe("a backup run whose read of a part the object store will not give", () 
       expect(
         failedReads(keys, since).some((p) => p.endsWith(shared.name)),
       ).toBe(true);
-      // This backup does not name the older part.
       expect(run.data.sent_bytes).toBe(shared.size);
       const puts = proxy
         .requests()
@@ -300,7 +291,6 @@ describe("a backup run that finds a part its object store keeps archived", () =>
         );
       }
       for (const tier of ["ARCHIVE_ACCESS", "DEEP_ARCHIVE_ACCESS"]) {
-        // The backup that stored the part again left it in the class a write takes.
         proxy.storageClass(keys.shared, "INTELLIGENT_TIERING");
         proxy.archiveTier(keys.shared, tier);
         const since = proxy.requests().length;

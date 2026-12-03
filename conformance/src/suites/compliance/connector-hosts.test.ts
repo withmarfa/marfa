@@ -14,12 +14,7 @@ import {
   ownerKey,
 } from "../../utils/plugin-connector.js";
 
-/**
- * Connector hosts: making one with a one-time link, redeeming the link for
- * the host's own key, what that key reaches, the connector keys a host mints,
- * assigning a connector to a host and removing one. Hosts and links are the
- * instance's, so the server is the fixture's own.
- */
+// Boots a server of its own: hosts and links are the instance's.
 
 const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
@@ -45,7 +40,6 @@ afterAll(async () => {
   await server?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** Installs a connector plugin of its own, answering its name and kind type. */
 async function plugin(label: string): Promise<{ name: string; type: string }> {
   const part = fresh();
   const name = `${label}-${part}`;
@@ -210,7 +204,6 @@ describe("redeeming a link", () => {
       fresh_link.data,
     );
     expect(fresh_link.data.host.id).toBe(host.id);
-    // Until the fresh link is redeemed, the old key stands.
     expect((await host.client.connectorHostSelf()).status).toBe(200);
     const redeemed = await owner.redeemConnectorLink({
       code: fresh_link.data.code,
@@ -518,7 +511,6 @@ describe("a connector's key", () => {
     );
     const registered = await second.client.registerConnector({ name: "x" });
     expect(registered.status).toBe(201);
-    // The same host again keeps the key.
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     expect(
       (await second.client.sendConnectorHeartbeat(registered.data.id)).status,

@@ -12,9 +12,6 @@ import { uploadReferenced } from "../../utils/blobs.js";
 let client: MarfaClient;
 let ctx: TestContext;
 
-/** One of the `MARFA_OBJECT_STORE_*` values the run booted the object store with. A run
- *  without them is a run booted without `pnpm garage:up`, which is a
- *  failure here rather than a skip. */
 function objectStoreEnv(name: "MARFA_OBJECT_STORE_BUCKET"): string {
   const value = process.env[name];
   if (!value) {
@@ -40,10 +37,6 @@ describe("the stores an instance keeps bytes in", () => {
     expect(stores.status).toBe(200);
     await expectMatchesSchema("GET", "/blobs/stores", 200, stores.data);
 
-    // Two, and never one: the referee boots the server against an object
-    // store beside its disk, so the object-store half of these chapters is
-    // asserted rather than skipped. A run that sees one store was booted
-    // without `pnpm garage:up`.
     const kinds = stores.data.data.map((store) => store.kind).sort();
     expect(kinds, "boot the server with the object store attached").toEqual([
       "disk",
@@ -54,9 +47,6 @@ describe("the stores an instance keeps bytes in", () => {
       expect(store.detached_at).toBeNull();
       expect(store.locator.length).toBeGreaterThan(0);
     }
-    // The locator is the bucket and the prefix the referee booted the store
-    // with, and nothing else: an exact match is what leaves no room for a
-    // credential in it. The run's own `MARFA_OBJECT_STORE_*` values name them.
     const s3 = stores.data.data.find((store) => store.kind === "s3");
     const prefix = process.env.MARFA_OBJECT_STORE_PREFIX ?? "marfa";
     expect(s3?.locator).toBe(
@@ -94,11 +84,6 @@ describe("the stores an instance keeps bytes in", () => {
     await expectMatchesSchema("GET", "/blobs/{hash}/copies", 200, copies.data);
     const stores = await getManagementClient().listBlobStores();
     const disk = stores.data.data.find((store) => store.kind === "disk");
-    // The upload woke replication and the run's other files run the
-    // integrity check, so with an object store attached its copy can land,
-    // and the disk copy be stamped, between the upload and this read. The
-    // case that asserts the one unverified copy is on an instance of its
-    // own with no object store (`blob-store-folders.test.ts`).
     expect(copies.data.data).toContainEqual(
       expect.objectContaining({
         store_id: disk?.id,

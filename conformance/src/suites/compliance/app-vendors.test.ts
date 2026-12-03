@@ -24,13 +24,7 @@ import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
-/**
- * An `app.<vendor>` namespace belongs to the app that registered the first
- * type under it: that app and the owner reach its items, and another app only
- * through a grant that names the vendor. Apps are signed in by a person, and
- * the owner's view is the whole instance, so this file boots a server of its
- * own.
- */
+// Boots a server of its own: the owner's view is the whole instance.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
@@ -142,7 +136,6 @@ async function listed(
   return data.some((entry) => (entry.id ?? entry.item?.id) === id);
 }
 
-/** Whether a search naming `type`, which an app item's hidden type needs, finds `id`; a refused type finds nothing. */
 async function found(
   credential: string,
   word: string,
@@ -167,11 +160,6 @@ async function found(
   return data.some((hit) => (hit.id ?? hit.item?.id) === id);
 }
 
-/**
- * Whether a copy stream `credential` holds carries an item of `type` the
- * maker writes once the stream is live, settled by a note written after it,
- * which every credential here reads.
- */
 async function streamed(
   credential: string,
   maker: string,
@@ -222,7 +210,6 @@ async function grantOf(app: App): Promise<string> {
   return (await grantFor(app)).id;
 }
 
-/** The client ID holding `vendor`, `null` while the owner holds it, or `undefined` if no one does. */
 async function holder(vendor: string): Promise<string | null | undefined> {
   const page = await answer(server.managementKey, "/app-vendors");
   expect(page.status, JSON.stringify(page.body)).toBe(200);
@@ -234,7 +221,6 @@ async function holder(vendor: string): Promise<string | null | undefined> {
   return data.find((one) => one.vendor === vendor)?.client_id;
 }
 
-/** A key the app holding `token` mints, holding `types` and `permissions`. */
 async function appKey(
   token: string,
   types: Record<string, string>,
@@ -258,7 +244,6 @@ function forbidden(got: { status: number; body: Record<string, unknown> }) {
   return got.body.error as { code: string; details?: Record<string, unknown> };
 }
 
-/** Version 1 names a registered type's origin `user`, and version 2 `registered`. */
 function vendorArchive(
   version: number,
   lines: Array<Record<string, unknown>>,
@@ -440,7 +425,6 @@ describe("an app's own types", () => {
 });
 
 describe("giving a vendor to another app", () => {
-  /** Two apps and a vendor the first holds, new for each attempt of a test. */
   async function held(): Promise<{
     vendor: string;
     first: Signed;
@@ -1095,7 +1079,6 @@ describe("vendors in an archive", () => {
   });
 });
 
-/** An owner's key the app holding `token` mints, holding `types` and `permissions`. */
 async function ownerKeyBy(
   token: string,
   types: Record<string, string>,
@@ -1116,7 +1099,6 @@ async function ownerKeyBy(
   return minted.body.key as string;
 }
 
-/** The vendor bindings an archive export `credential` takes carries for `vendor`. */
 async function exportedBindings(
   credential: string,
   vendor: string,

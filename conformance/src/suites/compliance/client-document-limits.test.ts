@@ -18,14 +18,6 @@ import {
 } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The limits on fetching a client ID metadata document, and the owner's own
- * share of them. The document's host resolves, by a scripted lookup, to an
- * address that is not public, so a fetch the server makes answers
- * `invalid_client` and one a limit keeps it from making answers
- * `temporarily_unavailable`. The server believes a header naming the
- * caller's address, and each case starts a new minute.
- */
 let server: FreshServer;
 let origin: string;
 let cookie: string;
@@ -107,25 +99,21 @@ beforeEach(async () => {
   await server.advanceClock(MINUTE + 1_000);
 });
 
-/** A client ID no copy is kept of. */
 function clientId(): string {
   clients++;
   return `https://${HOST}/clients/${String(clients)}.json`;
 }
 
-/** How many lookups of the stalled host have begun. */
 async function stalls(): Promise<number> {
   const armed = await server.faults();
   return armed.find((fault) => fault.name === `resolve:${STALLED}`)?.fired ?? 0;
 }
 
-/** How many lookups of the document's host the server has made. */
 async function lookups(): Promise<number> {
   const armed = await server.faults();
   return armed.find((fault) => fault.name === `resolve:${HOST}`)?.fired ?? 0;
 }
 
-/** A device code request naming `id`, from `address`, answered by its `error`. */
 async function deviceCode(id: string, address: string): Promise<string> {
   const response = await fetch(`${server.apiUrl}/oauth/device-authorization`, {
     method: "POST",
@@ -139,7 +127,6 @@ async function deviceCode(id: string, address: string): Promise<string> {
   return ((await response.json()) as { error: string }).error;
 }
 
-/** An authorization request naming `id`, from `address`, as the owner's browser or nobody's. */
 function authorizing(
   id: string,
   address: string,
@@ -155,13 +142,11 @@ function authorizing(
   });
 }
 
-/** The `error` of an answer that refused the client. */
 async function refused(response: Response): Promise<string> {
   expect(response.status).toBe(400);
   return ((await response.json()) as { error: string }).error;
 }
 
-/** Spends every address's thirty fetches from three addresses. */
 async function spendEveryAddress(block: number): Promise<void> {
   for (let a = 1; a <= 3; a++) {
     for (let i = 0; i < 10; i++) {
@@ -208,7 +193,6 @@ describe("client ID metadata documents", () => {
     const owner = await authorizing(clientId(), "10.1.9.1", cookie);
     expect(await refused(owner)).toBe("invalid_client");
     expect(await lookups()).toBe(before + 1);
-    // A stranger from the same address is still held.
     expect(await deviceCode(clientId(), "10.1.9.1")).toBe(
       "temporarily_unavailable",
     );
@@ -224,7 +208,6 @@ describe("client ID metadata documents", () => {
     const past = await authorizing(clientId(), "198.51.100.2", cookie);
     expect(await refused(past)).toBe("temporarily_unavailable");
     expect(await lookups()).toBe(before);
-    // The owner's share is apart from every address's: a stranger still fetches.
     expect(await deviceCode(clientId(), "198.51.100.3")).toBe("invalid_client");
   });
 
@@ -247,14 +230,12 @@ describe("client ID metadata documents", () => {
     const back = location.searchParams.get("return_to") ?? "";
     expect(new URL(back, server.apiUrl).searchParams.get("client_id")).toBe(id);
     expect(await lookups()).toBe(before);
-    // Signed in, the same request is fetched from the owner's share.
     const again = await fetch(new URL(back, server.apiUrl), {
       redirect: "manual",
       headers: { [CLIENT_HEADER]: "203.0.113.2", cookie },
     });
     expect(await refused(again)).toBe("invalid_client");
     expect(await lookups()).toBe(before + 1);
-    // With prompt=none there is no sign-in to send it to.
     const none = authorizeQuery(clientId(), "content:read", pkce(), {
       prompt: "none",
     });
@@ -268,7 +249,6 @@ describe("client ID metadata documents", () => {
   it("answers a signed-out browser as before when the client's host does not answer or every fetch is in use", async () => {
     await server.setFault(`resolve:${STALLED}=stall:4000`);
     try {
-      // Four fetches whose host does not answer hold every fetch there is.
       const stalled = [1, 2, 3, 4].map((a) =>
         authorizing(
           `https://${STALLED}/clients/${String(a)}.json`,
@@ -297,7 +277,6 @@ const BASE = { client_name: "A long-valued app", redirect_uris: [CALLBACK] };
 const URI_AT_BOUND = `https://app.example/${"a".repeat(492)}`;
 const URI_PAST_BOUND = `${URI_AT_BOUND}a`;
 
-/** A scope of exactly `length` characters that names `content:read` and no other offered scope. */
 function scopeOf(length: number): string {
   let scope = "content:read";
   for (let i = 0; scope.length + 8 <= length; i++) {
@@ -306,7 +285,6 @@ function scopeOf(length: number): string {
   return `${scope} ${"z".repeat(length - scope.length - 1)}`;
 }
 
-/** Each case: its name in the test title, the member, a value at its bound and one past it. */
 const OPTIONAL_MEMBERS: [string, string, unknown, unknown][] = [
   ["client_uri", "client_uri", URI_AT_BOUND, URI_PAST_BOUND],
   ["logo_uri", "logo_uri", URI_AT_BOUND, URI_PAST_BOUND],
@@ -380,7 +358,6 @@ describe("a client ID metadata document that sets an optional member past its bo
       ).toBe("/auth/consent");
       expect(await auditedFor("auth.client.created", dropped)).toHaveLength(1);
 
-      // Only the explicit scope excludes the requested write permission.
       const widened = async (id: string) =>
         (await auditedFor("auth.client.scopes_widened", id)).length;
       expect(await widened(kept), `${member} at its bound`).toBe(

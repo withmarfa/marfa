@@ -30,13 +30,7 @@ import {
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * An app asks for more access by authorizing again with the client it holds,
- * and the person approves. The grant it already holds widens in place: it keeps
- * its id and what it made. A person's approval needs the instance's one owner,
- * so this file boots a server of its own, and the subscription case moves that
- * server's clock.
- */
+// Boots a server of its own: approval needs the instance's one owner, and one case moves its clock.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -44,9 +38,7 @@ let receiver: Receiver;
 let origin: string;
 let cookie: string;
 let learned: { rows: number; chunk: number } | undefined;
-/** Paths of the receiver that answer a delivery with a failure to retry. */
 const failing = new Set<string>();
-/** Every job a case queued, so `afterEach` leaves the worker free. */
 const queued: string[] = [];
 let counter = 0;
 const fresh = (what: string): string => `${what}-${String((counter += 1))}`;
@@ -92,21 +84,18 @@ interface Grant {
   granted_at: string;
 }
 
-/** The grants `GET /grants` lists to the operator. */
 async function grants(): Promise<Grant[]> {
   const listed = await operator.rawRequest<{ data: Grant[] }>("/grants");
   expect(listed.status).toBe(200);
   return listed.data.data;
 }
 
-/** The one grant listed for the app. */
 async function grantOf(app: App): Promise<Grant> {
   const own = (await grants()).filter((g) => g.client_id === app.clientId);
   expect(own).toHaveLength(1);
   return own[0]!;
 }
 
-/** The grant as it was: its id, scopes and when it was granted. */
 async function expectStanding(app: App, before: Grant): Promise<void> {
   const now = await grantOf(app);
   expect({
@@ -171,7 +160,6 @@ describe("approving an app again with more access", () => {
       expect.arrayContaining(["core.note:read", "instance.read"]),
     );
 
-    // A request that names only the new access holds what the grant held.
     await connect(server, origin, cookie, app, "audit.read");
     const widest = await grantOf(app);
     expect(widest.id).toBe(before.id);
@@ -210,7 +198,6 @@ describe("approving an app again with more access", () => {
       expect.arrayContaining(["core.note:read", "instance.read"]),
     );
 
-    // An approval that names only new access holds what the grant held.
     expect(wider.scopes).not.toContain("audit.read");
     await approveOnDevicePage(app, "audit.read");
     const widest = await grantOf(app);
@@ -224,7 +211,6 @@ describe("approving an app again with more access", () => {
     const app = await registerApp(server, NOTES);
     const first = await connect(server, origin, cookie, app, NOTES);
     const other = await connect(server, origin, cookie, app, NOTES);
-    // A chain a replay ended is not one that has not ended.
     expect((await refresh(app, other.refresh_token!)).status).toBe(200);
     expect((await refresh(app, other.refresh_token!)).status).toBe(400);
     const before = await grantOf(app);
@@ -238,7 +224,6 @@ describe("approving an app again with more access", () => {
     );
     expect((await grantOf(app)).id).toBe(before.id);
 
-    // The chain the widening left unused refreshes, and so does the new one.
     const kept = await refresh(app, first.refresh_token!);
     expect(kept.status, JSON.stringify(kept.body)).toBe(200);
     expect(await itemsStatus(server, kept.body.access_token!)).toBe(200);
@@ -293,7 +278,6 @@ describe("approving an app again with more access", () => {
     expect(subscription.status, JSON.stringify(subscription.error)).toBe(201);
     const id = subscription.data.id;
 
-    // A delivery the receiver refuses waits for a retry while the grant widens.
     failing.add("/hook/widen");
     const waiting = await note(fresh("widen-waiting"));
     const pending = await waitFor(
@@ -334,8 +318,6 @@ describe("approving an app again with more access", () => {
     );
     expect(stored?.status).toBe("pending");
 
-    // The receiver recovers, the delivery that waited is made, and an event
-    // written after the widening is delivered too.
     failing.delete("/hook/widen");
     await movedClock(server).advance(15 * MINUTE_MS);
     // The moved clock has aged the owner's session, so later cases sign in again.
@@ -393,10 +375,6 @@ describe("approving an app again with more access", () => {
   });
 });
 
-/**
- * What a grant holds that an access token's revocation leaves, as the names of
- * the checks that fail, so a case can assert none fail and a witness that all do.
- */
 async function failedChecks(
   app: App,
   grantId: string,
@@ -428,7 +406,6 @@ async function failedChecks(
   return failed;
 }
 
-/** An app with two sign-ins on one client and a subscription made by the first. */
 async function twoSignIns() {
   const app = await registerApp(server, HOOKS);
   const revoked = await connect(server, origin, cookie, app, HOOKS);
@@ -511,8 +488,6 @@ describe("a client the server does not hold", () => {
     const renewed = await refresh(app, issued.refresh_token!);
     expect(renewed.status, JSON.stringify(renewed.body)).toBe(200);
 
-    // The client the server holds, naming a value that is no token, answers 200
-    // and changes nothing either.
     const harmless = await revoke({
       token: "not a token",
       client_id: app.clientId,
@@ -564,7 +539,6 @@ describe("a client the server does not hold", () => {
   });
 });
 
-/** The device code of `app` for `scope`, approved as the page draws it. */
 async function approveOnDevicePage(app: App, scope: string): Promise<void> {
   const issued = await fetch(`${server.apiUrl}/oauth/device-authorization`, {
     method: "POST",
@@ -605,7 +579,6 @@ async function approveOnDevicePage(app: App, scope: string): Promise<void> {
   expect(polled.status, JSON.stringify(polled.body)).toBe(200);
 }
 
-/** The private local socket, which reads every maker's subscriptions. */
 async function local(path: string): Promise<number> {
   return (await controlRequest(server.controlSocket, path)).status;
 }
@@ -625,10 +598,6 @@ async function deliveriesOf(webhookId: string): Promise<Delivery[]> {
   return (read.body.data ?? []) as Delivery[];
 }
 
-/**
- * An app's job over more items than one chunk, held after its first chunk, so
- * what a case does to the app's grant lands while the job has more to do.
- */
 async function heldJob(): Promise<{
   app: App;
   id: string;

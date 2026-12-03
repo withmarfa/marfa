@@ -19,12 +19,6 @@ import {
   whenCopied,
 } from "../../utils/own-blob-server.js";
 
-/**
- * The settings that change what the copy rules answer, each on a server of
- * the fixture's own, because the run's server has the defaults: the minimum
- * of live copies, the grace an orphan report waits, and the credentials that
- * may reach the operator's operations.
- */
 const servers: FreshServer[] = [];
 
 async function boot(label: string, settings: Record<string, string>) {
@@ -61,9 +55,6 @@ describe("a minimum of copies above the default", () => {
       expect(upload.status).toBe(201);
       await whenCopied(operator, [upload.data.hash]);
 
-      // Two live copies: dropping either would leave one, below two. At the
-      // default minimum of one, the same drop answers 200
-      // (`blob-rules.test.ts`).
       for (const store of stores.data.data) {
         const refused = await operator.deleteBlobCopy(
           upload.data.hash,
@@ -120,7 +111,6 @@ describe("a stored setting that decides a deletion and does not read", () => {
       expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
       expect(await kinds()).toEqual(["s3"]);
 
-      // The last copy: a minimum that reads refuses it 409.
       const s3 = stores.data.data.find((store) => store.kind === "s3")!;
       storeSettingRow(server.sqlitePath, "blob_min_copies", "many");
       const first = await operator.deleteBlobCopy(hash, s3.id);
@@ -206,7 +196,6 @@ describe("a positive grace on the orphan sweep", () => {
       ]);
       expect((await operator.downloadBlob(hash)).status).toBe(200);
 
-      // Past the grace, the next run purges it.
       const due = Date.parse(reportedAt) + graceMs + 250;
       while (Date.now() < due) {
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -227,14 +216,10 @@ describe("an orphan report that holds blobs from more than one run", () => {
   it(
     "lists the orphan report oldest first",
     async () => {
-      // A grace no run in this test comes near, so every run reports and
-      // none purges.
       const { operator, working } = await boot("blob-store-orphan-order", {
         ...DISK_ONLY,
         MARFA_BLOB_CLEANUP_GRACE_SECONDS: "600",
       });
-      // The three blobs with the highest hashes are reported first, so an
-      // order by hash alone would list the later ones ahead of them.
       const contents = Array.from({ length: 6 }, (_, i) =>
         bytesOf(`unreferenced blob ${String(i)}`, 100),
       ).sort((a, b) => hashOf(a).localeCompare(hashOf(b)));
@@ -256,8 +241,6 @@ describe("an orphan report that holds blobs from more than one run", () => {
       expect(report.map((row) => row.hash).sort()).toEqual(
         contents.map(hashOf).sort(),
       );
-      // The earlier run's reports come first and keep their first time, and
-      // the times never go back.
       expect(
         report
           .slice(0, 3)
@@ -319,7 +302,6 @@ describe("an app's access token", () => {
         (await operator.listBlobCopies(hash)).data.data.map((row) => row.kind),
       ).toHaveLength(2);
 
-      // The same drop, from the management key, is the one the minimum allows.
       const dropped = await operator.deleteBlobCopy(hash, s3.id);
       expect(dropped.status).toBe(200);
     },

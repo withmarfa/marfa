@@ -47,7 +47,6 @@ function sha256(bytes: Uint8Array): string {
 
 let minted = 0;
 
-/** A key of this run's own, holding exactly the maps named. */
 async function keyHolding(
   typePermissions: Record<string, string>,
   more: {
@@ -70,7 +69,6 @@ async function keyHolding(
   };
 }
 
-/** This run's own bytes, so no earlier run's item references them. */
 async function upload(words: string): Promise<string> {
   const res = await client.uploadBlob(
     new TextEncoder().encode(`${words} ${ctx.runId}`),
@@ -104,7 +102,6 @@ async function noteSaying(
   return { id: res.data.item.id, version: res.data.item.version };
 }
 
-/** Each reading door's status and error code for one credential. */
 async function readingDoors(
   reader: MarfaClient,
   hash: string,
@@ -115,7 +112,6 @@ async function readingDoors(
   const copies = await reader.listBlobCopies(hash);
   return {
     bytes: [bytes.status, bytes.error?.error.code],
-    // A HEAD answer has no body to carry a code.
     head: [head.status, undefined],
     link: [link.status, link.error?.error.code],
     copies: [copies.status, copies.error?.error.code],
@@ -151,8 +147,6 @@ describe("who may read and upload a blob", () => {
       link: [403, "type_not_permitted"],
       copies: [403, "type_not_permitted"],
     });
-    // The same refusal for a hash nothing holds, so the refusal is not an
-    // answer about the blob.
     const nowhere = `sha256:${"a".repeat(64)}`;
     expect((await empty.client.downloadBlob(nowhere)).status).toBe(403);
 
@@ -160,7 +154,6 @@ describe("who may read and upload a blob", () => {
     const refused = await empty.client.uploadBlob(bytes, "text/plain");
     expect(refused.status).toBe(403);
     expect(refused.error?.error.code).toBe("type_not_permitted");
-    // The operator reads every blob, so its 404 says the bytes were not kept.
     expect((await operator.headBlob(sha256(bytes))).status).toBe(404);
   });
 
@@ -219,7 +212,6 @@ describe("who may read and upload a blob", () => {
     expect(JSON.stringify(versions.data)).toContain(inVersion);
 
     expect(await readingDoors(client, inVersion)).toEqual(UNKNOWN);
-    // Held all the same, and kept by the sweep: only the read is refused.
     expect((await operator.downloadBlob(inVersion)).status).toBe(200);
 
     // The witness: the same key is served it once a property names it.
@@ -301,7 +293,6 @@ describe("who may read and upload a blob", () => {
     expect(await readingDoors(noExtensions.client, hash)).toEqual(UNKNOWN);
     expect(await readingDoors(wrongItemType.client, hash)).toEqual(UNKNOWN);
 
-    // Replacing the namespace without the digest withdraws the reach.
     const replaced = await client.setItemExtension(item.id, namespace, {
       cover: "none",
     });
@@ -344,13 +335,9 @@ describe("who may read and upload a blob", () => {
       cover: extensionDigest,
     });
     expect(planted.ok, JSON.stringify(planted.error)).toBe(true);
-    // The suite's key reads every blob an item names, and these were written
-    // by a key that neither sent the bytes nor could read them.
     expect(await readingDoors(client, edgeDigest)).toEqual(UNKNOWN);
     expect(await readingDoors(client, extensionDigest)).toEqual(UNKNOWN);
 
-    // Written again by the suite's key, the same digest is the same
-    // reference as before and stays dead.
     const patched = await client.updateEdge(edge.data.edge.id, {
       properties: { cover: edgeDigest, title: "retitled" },
       version: edge.data.edge.version,
@@ -364,7 +351,6 @@ describe("who may read and upload a blob", () => {
     expect(await readingDoors(client, edgeDigest)).toEqual(UNKNOWN);
     expect(await readingDoors(client, extensionDigest)).toEqual(UNKNOWN);
 
-    // Dropped and written anew with the proof, each lends.
     const droppedEdge = await client.updateEdge(edge.data.edge.id, {
       properties: { cover: "none" },
       version: patched.data.edge.version,
@@ -408,9 +394,6 @@ describe("who may read and upload a blob", () => {
     trackItem(ctx, note.data.item.id);
     expect(await readingDoors(noteWriter.client, hash)).toEqual(UNKNOWN);
 
-    // Written without proof, the digest stays dead while the note names it,
-    // even once the key sends the bytes and writes it again. Dropping it and
-    // writing it anew with the proof is what lends it.
     expect(
       (await noteWriter.client.uploadBlob(bytes, "text/plain")).status,
     ).toBe(201);
@@ -445,8 +428,6 @@ describe("who may read and upload a blob", () => {
     trackItem(ctx, planted.data.item.id);
     expect(await readingDoors(planter.client, hash)).toEqual(UNKNOWN);
 
-    // The suite's key, which reads every blob, fixes the typo and sends the
-    // body with the hash still in it.
     const fixed = await client.updateItem(planted.data.item.id, {
       properties: { body: `a fixed typo ![it](${hash})` },
       version: planted.data.item.version,
@@ -566,8 +547,6 @@ describe("who may read and upload a blob", () => {
     });
     expect(extension.ok, JSON.stringify(extension.error)).toBe(true);
 
-    // A working key's archive: it reads the notes, the edge and the
-    // namespace, so it is served both blobs.
     const exporter = await keyHolding(
       { "core.note": "read" },
       {
@@ -586,7 +565,6 @@ describe("who may read and upload a blob", () => {
       expect(readEntry(archive.data, blobEntry(hash))).not.toBeNull();
     }
 
-    // Take the items away, which withdraws both reaches, and restore them.
     expect((await client.deleteEdge(edge.data.edge.id)).ok).toBe(true);
     expect((await client.deleteItemExtension(source.id, namespace)).ok).toBe(
       true,
@@ -659,8 +637,6 @@ describe("who may read and upload a blob", () => {
     expect(await readingDoors(client, sha256(unlent))).toEqual(UNKNOWN);
     expect((await operator.downloadBlob(sha256(unlent))).status).toBe(200);
 
-    // The one repair: the owner sends the bytes, drops the digest from the
-    // item, and writes it again. Rewriting it in place changes nothing.
     expect((await client.uploadBlob(unlent, "text/plain")).status).toBe(201);
     const row = await client.getItem(lines[1]!.id);
     expect(row.ok, JSON.stringify(row.error)).toBe(true);
@@ -693,14 +669,12 @@ describe("who may read and upload a blob", () => {
     });
     expect(planted.ok, JSON.stringify(planted.error)).toBe(true);
     trackItem(ctx, planted.data.item.id);
-    // The suite's key holds this version; the planter then removes the hash.
     const removed = await planter.client.updateItem(planted.data.item.id, {
       properties: { body: "nothing here" },
       version: planted.data.item.version,
     });
     expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
 
-    // The suite's edit, made on the old version, still carries the hash.
     const stale = await client.rawRequest<{ item: { id: string } }>(
       `/items/${planted.data.item.id}?conflict=auto`,
       {
@@ -753,7 +727,6 @@ describe("who may read and upload a blob", () => {
     expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
     expect(await readingDoors(planter.client, hash)).toEqual(UNKNOWN);
 
-    // The suite's key, which reads every blob, edits the restored note.
     const back = await client.getItem(id);
     expect(back.ok, JSON.stringify(back.error)).toBe(true);
     const edited = await client.updateItem(id, {
@@ -818,7 +791,6 @@ describe("who may read and upload a blob", () => {
     trackType(ctx, `${namespace}.kind`);
     const later = await attempt(pattern.client, "taken once registered");
     expect(later.res.status, JSON.stringify(later.res.error)).toBe(201);
-    // A grant on a system type still writes nothing registered.
     expect((await attempt(system.client, "still refused")).res.status).toBe(
       403,
     );
@@ -901,12 +873,9 @@ describe("who may read and upload a blob", () => {
       "type_not_permitted",
     ]);
 
-    // A pattern is a pattern whether or not a type matches it: the key
-    // reaches a type, and is told what any key that may not read the blob is.
     expect(await readingDoors(reads.client, hash)).toEqual(UNKNOWN);
     expect(await readingDoors(writes.client, hash)).toEqual(UNKNOWN);
 
-    // An upload is stricter: it takes write on a type that is registered.
     const bytes = new TextEncoder().encode(
       `an unregistered write ${ctx.runId}`,
     );
@@ -924,8 +893,6 @@ describe("who may read and upload a blob", () => {
     const unknown = `sha256:${"c".repeat(64)}`;
     expect((await empty.client.downloadBlob(unknown)).status).toBe(403);
 
-    // blobs.manage admits the lookup even without a type map; an absent
-    // hash still answers unknown.
     expect(await readingDoors(operator, unknown)).toEqual(UNKNOWN);
     const malformed = await operator.downloadBlob("not-a-hash");
     expect(malformed.status).toBe(400);
@@ -961,11 +928,6 @@ describe("who may read and upload a blob", () => {
   });
 });
 
-/**
- * A door that writes properties, named by what it does once it is handed a
- * writer: it prepares whatever item that writer needs, and answers the write
- * that names a digest through the door.
- */
 type Door = (writer: MarfaClient) => Promise<(hash: string) => Promise<void>>;
 
 let doors = 0;
@@ -975,21 +937,12 @@ function succeeded(res: { ok: boolean; error?: unknown }): void {
   expect(res.ok, JSON.stringify(res.error)).toBe(true);
 }
 
-/**
- * Holds one door to the rule that a reference lends when the writer sent the
- * bytes: a writer that neither sent them nor can read them names the digest
- * through the door and lends nothing, and the writer that sent them names it
- * through the same door and lends, so the credit is the proof's and not the
- * door's.
- */
 async function expectDoorCredits(
   door: Door,
   { edges = false }: { edges?: boolean } = {},
 ): Promise<void> {
   doors += 1;
   const writes = { "core.note": "write", "core.bookmark": "write" };
-  // A door that writes an edge's properties needs the edge map as well, on
-  // the writers and on the key that reads back through it.
   const sender = await keyHolding(
     writes,
     edges ? { edge_permissions: { about: "write" } } : {},
@@ -1022,8 +975,6 @@ async function expectDoorCredits(
   await nameAsSender(hash);
   expect(await readingDoors(reader.client, hash)).toEqual(SERVED);
 
-  // Items these keys wrote, a keep-both sibling and a bulk create among them,
-  // are cleaned up with the file's.
   for (const writer of [sender, stranger]) {
     const own = await writer.client.getCurrentKey();
     succeeded(own);
@@ -1051,7 +1002,6 @@ async function noteOf(
   return { id: res.data.item.id, version: res.data.item.version };
 }
 
-/** A note moved on from version 1, so a write based on 1 is stale. */
 async function movedOn(
   writer: MarfaClient,
   first: Record<string, unknown>,
@@ -1142,8 +1092,6 @@ describe("which write that names a digest lends it", () => {
             },
           }),
         );
-        // The write the winner left stands, and the digest is on the
-        // sibling the loser's copy went to.
         const row = await writer.getItem(note.id);
         succeeded(row);
         expect(JSON.stringify(row.data.item.properties)).not.toContain(
@@ -1196,8 +1144,6 @@ describe("which write that names a digest lends it", () => {
     expect(await readingDoors(reader.client, lending)).toEqual(SERVED);
     expect(await readingDoors(reader.client, planted)).toEqual(UNKNOWN);
 
-    // The winner drops the planted digest; the stale write that collides
-    // with it echoes the planted digest, and both land on the copy.
     succeeded(
       await client.updateItem(note.id, {
         properties: { body: "the winner" },
@@ -1223,7 +1169,6 @@ describe("which write that names a digest lends it", () => {
     expect(held).toContain(lending.slice("sha256:".length));
     expect(held).toContain(planted.slice("sha256:".length));
 
-    // With the item rewritten without either digest, only the copy names them.
     const current = await client.getItem(note.id);
     succeeded(current);
     succeeded(
@@ -1259,7 +1204,6 @@ describe("which write that names a digest lends it", () => {
     expect(await readingDoors(reader.client, lending)).toEqual(SERVED);
     expect(await readingDoors(reader.client, planted)).toEqual(UNKNOWN);
 
-    // The key that sent both sets of bytes retypes the item, naming both.
     succeeded(
       await client.rawRequest(`/items/${note.id}`, {
         method: "PATCH",
@@ -1298,7 +1242,6 @@ describe("which write that names a digest lends it", () => {
     succeeded(edited);
     expect(await readingDoors(reader.client, hash)).toEqual(SERVED);
 
-    // A whole rewrite that moves the digest to another property keeps it.
     succeeded(
       await bare.client.rawRequest(`/items/${note.id}`, {
         method: "PATCH",
@@ -1340,7 +1283,6 @@ describe("which write that names a digest lends it", () => {
     succeeded(edited);
     expect(await readingDoors(reader.client, hash)).toEqual(SERVED);
 
-    // A write that names the digest under a second property keeps it too.
     const named = await bare.client.updateEdge(edge.data.edge.id, {
       properties: { alt: hash, title: "named twice" },
       version: edited.data.edge.version,
@@ -1368,8 +1310,6 @@ describe("which write that names a digest lends it", () => {
     );
     expect(await readingDoors(reader.client, hash)).toEqual(SERVED);
 
-    // An extension is replaced whole, so a write beside the digest names it
-    // again, and one that moves it to another property keeps it.
     succeeded(
       await bare.client.setItemExtension(item.id, namespace, {
         cover: hash,
@@ -1420,7 +1360,6 @@ describe("which write that names a digest lends it", () => {
 
   it("lends a digest named by a bulk action only when its writer sent the bytes", async () => {
     await expectDoorCredits(async (writer) => {
-      // Each writer's own tag, so a job names only that writer's note.
       prepared += 1;
       const tag = `blob-action-${String(prepared)}-${ctx.runId}`;
       await noteOf(writer, { body: "tagged" }, { tags: [tag] });
@@ -1506,8 +1445,6 @@ describe("which write that names a digest lends it", () => {
       await noteSaying(bodyNaming(hash));
       hashes.push(hash);
     }
-    // A key whose only write is the folder cannot upload, so what a folder
-    // lends is what its writer could read as it wrote.
     const seeing = await keyHolding({
       "system.folder": "write",
       "core.note": "read",
@@ -1521,8 +1458,6 @@ describe("which write that names a digest lends it", () => {
     }
     const [atCreation, later] = hashes as [string, string];
 
-    // Written through the folder door by the key that cannot read the blob,
-    // a digest lends nothing, on a create and on a patch.
     const blindCreated = await blind.client.createFolder({
       title: bodyNaming(atCreation),
     });
@@ -1879,8 +1814,6 @@ describe("which write that names a digest lends it", () => {
     expect(await readingDoors(reader.client, lending)).toEqual(SERVED);
     expect(await readingDoors(reader.client, planted)).toEqual(UNKNOWN);
 
-    // A stale write that collides forks the note, and the fork copies the
-    // note's edges.
     const winner = await client.updateItem(source.id, {
       properties: { body: "the winner" },
       version: source.version,
@@ -1905,7 +1838,6 @@ describe("which write that names a digest lends it", () => {
     expect(copied.ok, JSON.stringify(copied.error)).toBe(true);
     expect(copied.data.data).toHaveLength(2);
 
-    // With the edges that were copied from gone, only the copies lend.
     for (const original of [lendingEdge, plantedEdge]) {
       expect((await client.deleteEdge(original.data.edge.id)).ok).toBe(true);
     }
@@ -1991,8 +1923,6 @@ describe("which write that names a digest lends it", () => {
     trackItem(ctx, ids.source);
     trackItem(ctx, ids.target);
 
-    // The suite's key reads every namespace and edge, so what it is not
-    // served is a digest the archive did not say lent.
     for (const hash of [namespaceLent, edgeLent]) {
       expect(await readingDoors(client, hash)).toEqual(SERVED);
     }

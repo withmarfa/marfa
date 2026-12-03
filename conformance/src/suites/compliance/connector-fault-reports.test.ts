@@ -15,13 +15,7 @@ import {
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
 
-/**
- * A connector whose run failed is an attention entry, and where error
- * tracking is on, one report of type `ConnectorRunFailed` that names nothing
- * of the connector. A connector that reports problems or has gone quiet is an
- * entry of the same kind and sends no report. The PostHog host is a receiver
- * the fixture runs, on a server of its own.
- */
+// The PostHog host is a receiver the fixture runs, on a server of its own.
 let server: FreshServer;
 let sinks: FaultSinks;
 
@@ -37,7 +31,6 @@ afterAll(async () => {
   await sinks?.close();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A key registered as a connector under `name`. */
 async function connector(name: string): Promise<{ id: string; key: string }> {
   const made = await connectorOn(server, name);
   return { id: made.id, key: made.key };

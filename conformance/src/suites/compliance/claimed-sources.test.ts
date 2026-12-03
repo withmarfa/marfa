@@ -16,24 +16,13 @@ import {
 } from "../../utils/fresh-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * A key may claim sources besides its own, and a write may name one it
- * claims (`keys-and-oauth/claims-answered`, `items/source-claimed`).
- *
- * The natural key is `(source, source_id)` and a key's own source is no other
- * unrevoked key's own, so two keys writing under their own sources never
- * present one natural key: the same file in one folder on two machines
- * would be two items. A claim is how they share one. Every claim here is
- * built from this file's own source, so the items it writes stay the file's.
- */
+// `keys-and-oauth/claims-answered`, `items/source-claimed`
 
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 let owner: MarfaClient;
-/** The source the keys below share, which no key holds as its own. */
 let folder: string;
-/** A second source nothing in this file is given, for the refusals. */
 let elsewhere: string;
 
 beforeAll(async () => {
@@ -50,11 +39,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * A key the owner mints with write on notes, `keys.mint`, and the claims
- * named. The owner may grant any source, which is how a claim reaches a
- * key in this file at all.
- */
 async function claimingKey(
   label: string,
   sources: readonly string[],
@@ -134,9 +118,6 @@ describe("a write naming a source", () => {
     ).toBe(folder);
     await expectMatchesSchema("POST", "/items", 403, refused.error);
 
-    // Nothing was written under the source, and the proof is a key that
-    // may write there: the same natural key is a new item for it, where a
-    // item the refusal left behind would have answered an upsert.
     const claimer = await claimingKey("stranger-witness", [folder]);
     const fresh = await claimer.client.createItem(
       createNote({ source: folder, source_id: sourceId }),
@@ -237,9 +218,6 @@ describe("a write naming a source", () => {
     ).toBe(201);
     trackItem(ctx, claimed.data.item.id);
 
-    // The same `source_id` under the second key's own source, written first,
-    // so a page that looked the pair up under the credential's own source
-    // rather than the one its entry names has an item to land on.
     const own = await second.client.createItem(
       createNote({
         source_id: sourceId,
@@ -319,9 +297,6 @@ describe("a write naming a source", () => {
   });
 
   it("gates a bulk entry resolving a trashed item on the item's type, and names no id", async () => {
-    // A key writing bookmarks and notes under the shared source, and one
-    // writing notes alone under it: the second reaches the first's items
-    // through the source they share, whatever their types.
     const minted = await owner.createKey({
       label: "trashed-writer",
       source: `${ctx.source}-trashed-writer`,
@@ -414,10 +389,6 @@ describe("a write naming a source", () => {
       JSON.stringify(refused),
       "the refusal names the type of an item its key may not read",
     ).not.toContain("core.bookmark");
-    // Its witness is below: the same entry from the key that may write the
-    // trashed item is refused on this same path too, and that refusal names
-    // the item, its id in `details.item_id` and its type in
-    // `details.actual_type`.
 
     const mismatched = await both.bulkItems({ atomic: false, items: [entry] });
     expect(
@@ -444,10 +415,6 @@ describe("a write naming a source", () => {
   });
 
   it("tells a key its natural key is taken, and nothing of an item it may not read", async () => {
-    // A key writing bookmarks under the shared source, one reading them, and
-    // one holding notes alone: the last reaches the bookmark through the
-    // source they share, and may learn that its key is taken and nothing
-    // else, not the item's id, its type or any property.
     const mint = async (
       label: string,
       type_permissions: Record<string, string>,
@@ -493,8 +460,6 @@ describe("a write naming a source", () => {
     const binnedId = await row(binned);
     expect((await writer.deleteItem(binnedId)).ok).toBe(true);
 
-    // Nothing in the answer names the item: not its id, its type, nor a
-    // property it holds.
     const disclosed = (answer: unknown): string[] => {
       const text = JSON.stringify(answer);
       return [
@@ -524,7 +489,6 @@ describe("a write naming a source", () => {
       (named.error as unknown as { current: { id: string } }).current.id,
     ).toBe(liveId);
 
-    // The single create, live and trashed, with and without a version.
     for (const [label, body] of [
       ["a keyed create onto a live item", note(live)],
       ["a conditional keyed create onto a live item", note(live, 0)],
@@ -544,7 +508,6 @@ describe("a write naming a source", () => {
       ).toEqual([]);
     }
 
-    // The bulk door, upserting and creating only.
     const upserted = await notesOnly.bulkItems({
       atomic: false,
       items: [note(live), note(binned)],
@@ -768,9 +731,6 @@ describe("a write naming a source", () => {
       "the rollback names the wrong entry",
     ).toBe(1);
 
-    // The listing under the key's own source surfaces what the key wrote
-    // there, the non-atomic page's good entry among it, so the good entry of
-    // the rolled-back page is absent because it never landed.
     const own = await client.listItems({ source: stranger.source, limit: 100 });
     expect(own.ok, "the listing under the key's own source failed").toBe(true);
     const listed = own.data.data.map((row) => row.source_id);
@@ -825,9 +785,6 @@ describe("a write naming a source", () => {
     ).toBe("version_conflict");
     expect(alone.error?.error.details?.index).toBe(0);
 
-    // Behind it, an entry naming a source the key does not claim. What each
-    // entry names is judged across the page before any entry meets its item,
-    // so the page is refused for the second entry, and at its status.
     const unclaimed = await writer.client.bulkItems({
       items: [
         stale,
@@ -860,8 +817,6 @@ describe("a write naming a source", () => {
       "the rollback does not name the source its entry may not write under",
     ).toBe(elsewhere);
 
-    // The write gate is judged the same way: an entry of a type the key may
-    // not write, behind the same stale entry.
     const unwritable = await writer.client.bulkItems({
       items: [
         stale,
@@ -1025,9 +980,6 @@ describe("a write naming a source", () => {
       "the refused upsert wrote to the item",
     ).toBe(created.data.item.version);
 
-    // Nothing was written by the refused create either: a key still
-    // claiming the source makes a new item under the same natural key, where
-    // an item the refusal left behind would have answered an upsert.
     const claimer = await claimingKey("narrowed-witness", [folder]);
     const fresh = await claimer.client.createItem(
       createNote({ source: folder, source_id: `${sourceId}-after` }),
@@ -1038,9 +990,6 @@ describe("a write naming a source", () => {
     ).toBe(201);
     trackItem(ctx, fresh.data.item.id);
 
-    // An update by id names no source, and the item's never moves, so the
-    // claim is not asked: the item the key wrote under the source stays its
-    // to edit while its type map reaches it.
     const patched = await writer.client.updateItem(created.data.item.id, {
       properties: { title: "edited after the narrowing" },
       version: created.data.item.version,
@@ -1109,8 +1058,6 @@ describe("a key's claims", () => {
       "the mint held a claim named twice twice",
     ).toEqual([folder]);
 
-    // Two distinct claims beside a repeat: both are held, in the order first
-    // named, so a list of one is the repeat folded and not a list cut short.
     const updated = await owner.updateKey(minted.data.id, {
       sources: [elsewhere, folder, elsewhere],
     });
@@ -1128,7 +1075,6 @@ describe("a key's claims", () => {
   });
 
   it("refuses a mint or an update claiming a source its caller does not hold", async () => {
-    // This file's key holds `keys.mint` and claims nothing.
     const refusedMint = await client.createKey({
       label: "unheld",
       source: `${ctx.source}-unheld`,
@@ -1158,8 +1104,6 @@ describe("a key's claims", () => {
     trackKey(ctx, ownGrant.data.id);
     expect(ownGrant.data.sources).toEqual([ctx.source]);
 
-    // A key claiming one source grants it, and is refused the first source
-    // past what it holds.
     const granter = await claimingKey("granter", [folder]);
     const granted = await granter.client.createKey({
       label: "granted",
@@ -1218,8 +1162,6 @@ describe("a key's claims", () => {
     const taken = `${ctx.source}-taken`;
     const claimer = await claimingKey("taken-claimer", [taken]);
 
-    // This file's key claims nothing, so naming the claimed source as a new
-    // key's own would hand that key every item written under it.
     const refused = await client.createKey({ label: "taken", source: taken });
     expect(
       refused.status,
@@ -1243,8 +1185,6 @@ describe("a key's claims", () => {
     ).toBe(201);
     trackKey(ctx, granted.data.id);
 
-    // The source is now another key's own, and the key claiming it still
-    // writes under it: an item's source does not name the key that wrote it.
     const written = await claimer.client.createItem(
       createNote({ source: taken }),
     );
@@ -1284,8 +1224,6 @@ describe("a key's claims", () => {
     trackKey(ctx, minted.data.id);
     expect(minted.data.source).toBe(differing);
 
-    // What makes that safe: the key it minted holds no reach on the claim,
-    // and a write naming it is refused.
     const cased = new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
     const write = await cased.createItem(createNote({ source: claimed }));
     expect(
@@ -1358,8 +1296,6 @@ describe("a key's claims", () => {
   });
 
   it("grants a source under any other prefix, connector: included", async () => {
-    // The OAuth and restored prefixes cannot be held by keys. A connector holds
-    // a key like any other writer, so its source is the key's own choice.
     const own = `connector:${ctx.source}`;
     const claim = `connector:${ctx.source}-claim`;
     const minted = await owner.createKey({
@@ -1473,9 +1409,6 @@ describe("a key's claims", () => {
       "a mint naming nothing did not take the creator's maps either",
     ).toEqual({ "core.note": "write" });
 
-    // The absence, beside the witness above: naming an empty list holds
-    // none, and names reach, so it holds no map either; naming a map and no
-    // claims holds no claim.
     const none = await creator.client.createKey({
       label: "claims-none",
       source: `${ctx.source}-claims-none`,
@@ -1532,8 +1465,6 @@ describe("a key's claims", () => {
           appKey.data.oauth_client_id,
           "the app's key does not say an app made it, so nothing below is about an app's key",
         ).toBeDefined();
-        // Its witness is the widened key below, whose claims the same field
-        // answers.
         expect(
           appKey.data.sources,
           "a key an app made claims a source, though an app claims none to give it",

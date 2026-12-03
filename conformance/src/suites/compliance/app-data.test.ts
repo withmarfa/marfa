@@ -23,16 +23,10 @@ import {
 import { instanceIdOf, itemLinks } from "../../utils/item-links.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * What an app keeps under its `app.<vendor>` namespaces: the owner lists it,
- * removes it, and can remove it when the app is disconnected. Apps are signed
- * in by a person, and the owner's view is the whole instance, so this file
- * boots a server of its own.
- */
+// Boots a server of its own: the owner's view is the whole instance.
 let server: FreshServer;
 let origin: string;
 let cookie: string;
-/** An owner's key holding grants.manage, items.purge and schema.write, with write on `app.*`. */
 let owner: string;
 
 const REGISTERS = "content:write metadata.types:write";
@@ -270,7 +264,6 @@ function ids(listed: Listed): string[] {
   return listed.data.map((item) => item.id).sort();
 }
 
-/** An app holding a vendor with an item in each state, a subtype and its item. */
 async function appWithData(scope = REGISTERS): Promise<{
   vendor: string;
   signed: Signed;
@@ -441,7 +434,6 @@ describe("removing an app's hidden data", () => {
       expect(await typeListed(type)).toBe(false);
     }
     expect(await holder(first.vendor)).toBe(first.signed.app.clientId);
-    // The app keeps its access and registers under its vendor again.
     await registerType(first.signed.token, `${first.vendor}.setting`);
 
     expect(ids(await dataOf(owner, second.vendor))).toEqual(second.items);
@@ -473,7 +465,6 @@ describe("removing an app's hidden data", () => {
     expect(taken.removed_items).toBe(holderApp.items.length + 1);
     expect(ids(await dataOf(owner, third.vendor))).toEqual(third.items);
 
-    // Removing the third app's own vendor leaves what the holder writes anew.
     await registerType(holderApp.signed.token, `${holderApp.vendor}.again`);
     const kept = await createItem(
       holderApp.signed.token,
@@ -896,7 +887,6 @@ describe("an app's hidden data over MCP", () => {
         expect.objectContaining({ vendor, items: items.length }),
       ]);
 
-      // A confirmation for ending the app without its data does not end it with it.
       const without = toolError(
         await callTool(mcp, "marfa_end_sign_in", {
           id: grant.id,
@@ -918,7 +908,6 @@ describe("an app's hidden data over MCP", () => {
       expect(await grantListed(signed.app)).toBe(true);
       expect((await dataOf(owner, vendor)).data.length).toBe(items.length + 1);
 
-      // The stale answer carries a new preview with its own confirmation.
       const confirm = stale.confirm as string;
       expect(typeof confirm).toBe("string");
       const ended = toolResult(
@@ -982,7 +971,6 @@ describe("an app's hidden data over MCP", () => {
   });
 });
 
-/** An app holding a vendor whose own table item has a column naming another of its types. */
 async function appWithOwnTable(): Promise<{
   vendor: string;
   contact: string;
@@ -1074,7 +1062,6 @@ describe("what a vendor's removal judges", () => {
     ).item as { id: string };
     const error = refused(await removeData(owner, vendor), 409);
     expect(error.code).toBe("type_in_use");
-    // The owner's key may not read core.table, so the column is named by its type.
     expect(error.details?.columns).toEqual(["core.table.table.who"]);
     expect(await typeExists(contact)).toBe(true);
     expect((await dataOf(owner, vendor)).data.length).toBe(2);
@@ -1383,7 +1370,6 @@ describe("repeating a marfa_app_data confirmation", () => {
   });
 });
 
-/** An app holding two vendors, where a table item of the second has a column naming a type of the first. */
 async function appWithTwoVendors(): Promise<{
   signed: Signed;
   first: string;

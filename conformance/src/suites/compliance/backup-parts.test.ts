@@ -44,22 +44,13 @@ import { expectMatchesSchema } from "../../utils/openapi.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Backups in parts: each backup is a manifest naming parts stored under
- * `backup-parts/<instance id>/` by the SHA-256 of their bytes, so a part a
- * later backup holds unchanged is stored once. The same tests run against an
- * object store and a backup folder. Each origin server has a destination of
- * its own; the servers a backup is restored into share it, as a new instance
- * replacing an old one does.
- */
+// Each origin server has a destination of its own; the servers a backup is restored into share it.
 const TABLE_PART = 4 * 1024 * 1024;
 const LARGE_ROWS = 1200;
 const TYPE = "user.backup_parts_ledger";
 
-/** A backup destination the fixture reads and changes directly. */
 interface Place {
   env: Record<string, string>;
-  /** The names of the parts stored for `instance`, sorted, leaving out any being written. */
   parts(instance: string): Promise<string[]>;
   readPart(instance: string, name: string): Promise<Uint8Array>;
   writePart(instance: string, name: string, body: Uint8Array): Promise<void>;
@@ -150,7 +141,6 @@ function folderPlace(): Place {
   };
 }
 
-/** A value with every object's keys in order, since JSON gives key order no meaning. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value === null || typeof value !== "object") return value;
@@ -161,7 +151,6 @@ function canonical(value: unknown): unknown {
   );
 }
 
-/** Every line an archive of everything carries, sorted, by line file. */
 async function linesOf(server: FreshServer) {
   const minted = await ownerOf(server).createKey({
     label: "everything",
@@ -187,21 +176,18 @@ async function linesOf(server: FreshServer) {
   );
 }
 
-/** The sizes of the parts a manifest names, by name. */
 function sizesOf(manifest: BackupManifest): Map<string, number> {
   return new Map(
     manifest.parts.map((part) => [partName(part), part.size_bytes]),
   );
 }
 
-/** `body` with one byte in the middle changed, so its size stays the same. */
 function altered(body: Uint8Array): Uint8Array {
   const changed = new Uint8Array(body);
   changed[Math.floor(changed.length / 2)]! ^= 0x01;
   return changed;
 }
 
-/** Bytes that are a part's in name only: stored under the SHA-256 they have. */
 function stray(): { name: string; body: Uint8Array } {
   const body = new Uint8Array(randomBytes(512));
   return { name: `${sha256Of(body)}.ndjson.gz`, body };

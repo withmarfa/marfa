@@ -12,11 +12,7 @@ import { idOf, send } from "../../utils/inbound-sender.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { connectorOn } from "../../utils/registered-connector.js";
 
-/**
- * An app's session token is not a connector's key: a registration keyed to
- * one would be orphaned by its next refresh. A fixture holds one through the
- * device flow, which needs an owner, so the file's server is its own.
- */
+// A session token is held through the device flow, which needs an owner, so the file's server is its own.
 
 let server: FreshServer;
 let token: string;
@@ -41,7 +37,6 @@ beforeAll(async () => {
   own = held.client;
   registrationId = held.id;
 
-  // What the connector holds, so that a refusal leaves something to compare.
   const row = await minter.createItem(createNote());
   expect(row.ok, JSON.stringify(row.error)).toBe(true);
   rowId = row.data.item.id;
@@ -74,7 +69,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** The session token's request, and nothing else a fixture's client adds. */
 async function asApp(
   method: string,
   path: string,
@@ -237,9 +231,6 @@ describe("an app's session token on the connector doors", () => {
       );
     }
 
-    // Nothing the refusals asked for happened. The connector's own key reads
-    // the registration, its hold, its state, its agreement, its endpoint and
-    // its delivery as it left them.
     const read = await own.getConnector(registrationId);
     expect(read.status).toBe(200);
     expect(read.data.last_heartbeat_at).toBeNull();
