@@ -1,18 +1,4 @@
-/**
- * Export streaming.
- *
- * A bounded benchmark over `GET /export`. It separates the two numbers that
- * matter for a streaming endpoint — time to the first record, and time to
- * drain the rest — and checks that a source-scoped export returns exactly the
- * items the calling credential wrote, no more and no fewer.
- *
- * Every export here is narrowed to this file's own credential `source`. An
- * unscoped export streams the whole dataset, which makes the measurement about
- * every other file's items rather than this one's.
- *
- * Self-cleaning: the seeded corpus is tracked on the test context and removed
- * by `cleanup(ctx)` in `afterAll`.
- */
+// Separates time to the first record from time to drain the rest. Every export is narrowed to this file's credential `source`: an unscoped export streams the whole dataset, so the measurement would be of every other file's items.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -28,10 +14,7 @@ const { corpusItems, batchSize } = profile.bench;
 /** Repeats of the full export. Three points give a median without overspending. */
 const EXPORT_REPEATS = 3;
 
-/**
- * The fewest items that tell a stream from a buffered body: a smaller export
- * ends within a round trip of its first byte, whatever the server does.
- */
+// The fewest items that tell a stream from a buffered body: a smaller export ends within a round trip of its first byte, whatever the server does.
 const STREAMED_ITEMS = 600;
 
 describe("export stream performance", () => {
@@ -115,13 +98,7 @@ describe("export stream performance", () => {
 
     expect(errors).toBe(0);
     expect(result.metrics.runs).toBe(EXPORT_REPEATS);
-    // The first record must arrive well before the stream finishes, or the
-    // response was buffered end-to-end and nothing about it was streamed.
-    //
-    // `<=` alone could not fail: first-byte time is measured as a prefix of
-    // total time, so it is bounded by it by construction, and a body buffered
-    // end-to-end would pass it. A real stream delivers its first record in a
-    // small fraction of the total, so that is what gets asserted.
+    // `<=` alone could not fail: first-byte time is a prefix of total time, so a body buffered end-to-end would pass it. A real stream delivers its first record in a small fraction of the total, so that is asserted.
     const medianFirstByte = firstByte.slice().sort((a, b) => a - b)[
       Math.floor(firstByte.length / 2)
     ];

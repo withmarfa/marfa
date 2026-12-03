@@ -52,8 +52,6 @@ describe("lifecycle transitions", () => {
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
 
-    // A value outside the state enum is a body-shape refusal, not a
-    // transition refusal.
     const invalid = await client.transitionItem(r.data.item.id, "nonexistent");
     expect(invalid.status).toBe(400);
     expect(invalid.error?.error.code).toBe("validation_error");
@@ -63,14 +61,7 @@ describe("lifecycle transitions", () => {
   });
 
   it("offers a canonical type three states, and not the fourth", async () => {
-    // Four states exist, and a client that built its enum from this door
-    // would get three. `revoked` is the fourth: a `system.*` type's
-    // terminal state, on a lifecycle where `archived` and `trashed` do not
-    // apply, and no state a canonical type reaches. This door is the
-    // canonical lifecycle's, so `revoked` is outside the values it takes
-    // and is refused as a body would be rather than as a move would be —
-    // which is the same answer `nonexistent` gets above, and is why the
-    // sentence naming the fourth state has to say where it lives.
+    // A fourth state, `revoked`, exists: a `system.*` type's terminal state, which no canonical type reaches. This door is the canonical lifecycle's, so it refuses `revoked` as a body, as it does `nonexistent`.
     const r = await client.createItem(createNote({ source: ctx.source }));
     expect(r.ok).toBe(true);
     trackItem(ctx, r.data.item.id);
@@ -110,7 +101,6 @@ describe("lifecycle transitions", () => {
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
 
-    // Nothing was written: the same natural key lands as a new item.
     const archived = await client.createItem(
       createNote({
         source: ctx.source,
@@ -228,7 +218,6 @@ describe("a transition that names the state it expects", () => {
     );
     expect(await stateOf(id)).toBe("trashed");
 
-    // A repeat under the key is the first answer again.
     const repeat = await client.transitionItem(id, "active", {
       from: "archived",
       headers: { "Idempotency-Key": key },
@@ -318,7 +307,6 @@ describe("a transition that names the state it expects", () => {
 
   it("answers state_conflict rather than invalid_transition when from is wrong and the graph holds no such move", async () => {
     const id = await made("trashed");
-    // Trashed to archived is not a move the graph holds.
     const refused = await client.transitionItem(id, "archived", {
       from: "active",
     });

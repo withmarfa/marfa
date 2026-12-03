@@ -3,11 +3,6 @@ import { cleanup, trackItem } from "../../utils/setup.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 
-/**
- * An agent with a key creates a note, reads it, changes it, tags it, finds
- * it, and takes it through its lifecycle, all from the terminal.
- */
-
 let c: CliContext;
 
 beforeAll(async () => {
@@ -60,8 +55,6 @@ describe("items from the terminal", () => {
     expect(updated.item.properties.status).toBe("done");
     expect(updated.item.properties.title).toBe(title);
 
-    // The version is required, and a stale one is the server's refusal
-    // carried through: exit 1, the server's own code beside the binary's.
     const stale = await c.cli.refused([
       "items",
       "update",
@@ -109,7 +102,6 @@ describe("items from the terminal", () => {
       "core.note",
     ]);
     expect(listed.data.map((row) => row.id)).toContain(created.item.id);
-    // The tag filter reached the wire: the tag just taken off finds nothing.
     const untaggedList = await c.cli.json<{ data: Array<{ id: string }> }>([
       "items",
       "list",
@@ -122,16 +114,12 @@ describe("items from the terminal", () => {
       created.item.id,
     );
 
-    // The history holds the state before the update: one snapshot, at
-    // version 1, without the property the update added.
     const versions = await c.cli.json<{
       data: Array<{ version: number; properties: Record<string, unknown> }>;
     }>(["items", "versions", created.item.id]);
     expect(versions.data.map((row) => row.version)).toEqual([1]);
     expect(versions.data[0]!.properties.status).toBeUndefined();
 
-    // A second update leaves a second snapshot, and the history pages: one
-    // at a time, the cursor the first page answers reaches the second.
     await c.cli.json([
       "items",
       "update",
@@ -164,8 +152,6 @@ describe("items from the terminal", () => {
     expect(second.data.map((row) => row.version)).toEqual([2]);
     expect(second.next_cursor).toBeNull();
 
-    // Grouped by type, the answer is a count per type id; grouped by
-    // state it would be per state, so the key is what proves the flag.
     const stats = await c.cli.json<Record<string, number>>([
       "items",
       "stats",
@@ -215,10 +201,6 @@ describe("items from the terminal", () => {
     expect(restored.item.state).toBe("active");
 
     await c.cli.json(["items", "trash", id]);
-    // The purge is the one destruction; the file's key holds `items.purge`
-    // because it inherited the operator-minted key's whole set. A trashed
-    // item could be restored above; a purged one cannot, which is what
-    // tells the purge from a delete that did nothing.
     await c.cli.json(["items", "purge", id]);
     const purged = await c.cli.refused(["items", "restore", id]);
     expect(purged.envelope.error.code).toBe("not_found");

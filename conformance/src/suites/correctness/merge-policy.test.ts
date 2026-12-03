@@ -26,10 +26,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * The keep-both resolution a client performs on a 409, driven through the raw
- * HTTP client so the wire contract is what is exercised.
- */
 async function resolveConflictKeepBoth(
   laterClient: MarfaClient,
   itemId: string,
@@ -53,8 +49,6 @@ async function resolveConflictKeepBoth(
     for (const field of keepBothFields) {
       siblingProps[field] = laterPatch[field];
     }
-    // One create carries the copy, its tag and its link to the original, as
-    // the server's own resolution writes them in one transaction.
     const sib = await laterClient.createItem({
       type: itemType,
       properties: siblingProps,
@@ -69,8 +63,6 @@ async function resolveConflictKeepBoth(
     siblingId = sib.data.item.id;
   }
 
-  // Keep-both fields are dropped from the retry, so the server's pre-conflict
-  // value stays on the original.
   const lwwProperties: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(laterPatch)) {
     if (!keepBothFields.includes(field)) {
@@ -94,8 +86,6 @@ async function resolveConflictKeepBoth(
 
 describe("core.note — body keep-both, title last-writer-wins", () => {
   it("non-conflicting writes from two clients both apply (different fields)", async () => {
-    // A and B change different fields, so the changed sets are disjoint and
-    // B's write at the stale version 1 merges rather than conflicting.
     const seed = await client.createItem({
       type: "core.note",
       source: ctx.source,
@@ -145,8 +135,6 @@ describe("core.note — body keep-both, title last-writer-wins", () => {
     expect(a.ok).toBe(true);
     expect(a.data.item.version).toBe(2);
 
-    // The stale patch overlaps on body (keep-both) and on title
-    // (last-writer-wins), which is what makes one 409 carry both arms.
     const bPatch = {
       title: "Title from B",
       body: "Body from B",
@@ -188,8 +176,6 @@ describe("core.note — body keep-both, title last-writer-wins", () => {
     ).toEqual([id]);
     expect(sib.data.item.properties.title).toBe("Title from A");
 
-    // Keep-both leaves A's body on the original; title is last-writer-wins, so
-    // B's value lands there.
     const original = await client.getItem(id);
     expect(original.ok).toBe(true);
     expect(original.data.item.properties.body).toBe("Body from A");
@@ -252,8 +238,6 @@ describe("core.bookmark — body+notes keep-both, url+title LWW", () => {
     const sib = await client.getItem(siblingId!);
     expect(sib.ok).toBe(true);
     expect(sib.data.metadata.tags).toContain("conflicted-copy");
-    // Sibling has B's body (keep-both) + A's url and title (server-current,
-    // since they're LWW and the sibling is a coherent copy at conflict time).
     expect(sib.data.item.properties.body).toBe("Body from B");
     expect(sib.data.item.properties.url).toBe("https://example.com/a-from-a");
     expect(sib.data.item.properties.title).toBe("Title from A");
@@ -324,7 +308,6 @@ describe("core.task — body+notes keep-both, status+priority LWW", () => {
     expect(sib.ok).toBe(true);
     expect(sib.data.metadata.tags).toContain("conflicted-copy");
     expect(sib.data.item.properties.body).toBe("B noted the demo deadline.");
-    // Sibling carries server-current (A's) status and priority.
     expect(sib.data.item.properties.status).toBe("in_progress");
     expect(sib.data.item.properties.priority).toBe("low");
 
@@ -342,7 +325,6 @@ describe("core.entity.person — empty keep-both fields, all LWW", () => {
       type: "core.entity.person",
       source: ctx.source,
       properties: {
-        // `name` is required (inherited from core.entity).
         name: "Alex Original",
         given_name: "Alex",
         family_name: "Original",
@@ -367,15 +349,10 @@ describe("core.entity.person — empty keep-both fields, all LWW", () => {
     expect(conflictResp.status).toBe(409);
     const conflict = conflictResp.error as unknown as ConflictResponse;
 
-    // Empty-fields path: resolved policy carries `default` only; per-field
-    // overrides are absent because core.entity.person inherits an empty
-    // `merge_policy.fields` map from core.entity.
     expect(conflict.merge_policy.default).toBe("last_writer_wins");
     expect(conflict.merge_policy.fields ?? {}).toEqual({});
     expect(conflict.conflicting_fields).toEqual(["organization"]);
 
-    // With no keep-both field in play there is nothing to spawn a sibling
-    // from, so the resolution is only the retry at the current version.
     const { siblingId } = await resolveConflictKeepBoth(
       clientB,
       id,
@@ -393,9 +370,6 @@ describe("core.entity.person — empty keep-both fields, all LWW", () => {
 
 describe("custom type with explicit merge_policy override", () => {
   it("a child of core.note can override body from keep_both_copies to last_writer_wins", async () => {
-    // A subtype of core.note that overrides body to last-writer-wins, where
-    // the parent keeps both copies. A last-writer-wins field spawns no
-    // conflicted-copy sibling, so the override changes what resolution does.
     const typeId = `user.evaluator-mp-note-override-${ctx.runId}`;
     const reg = await client.registerType({
       id: typeId,
@@ -421,8 +395,6 @@ describe("custom type with explicit merge_policy override", () => {
     expect(resolved.fields?.body).toBe("last_writer_wins");
     expect(resolved.default).toBe("last_writer_wins");
 
-    // Both writers touch body, which is last-writer-wins for this subtype, so
-    // the 409 carries the child's override rather than the parent's keep-both.
     const seed = await client.createItem({
       type: typeId,
       source: ctx.source,
@@ -452,8 +424,6 @@ describe("custom type with explicit merge_policy override", () => {
     expect(conflict.merge_policy.fields?.body).toBe("last_writer_wins");
     expect(conflict.merge_policy.default).toBe("last_writer_wins");
 
-    // With body last-writer-wins and no keep-both field in play, no sibling
-    // spawns and the retry at the server-current version applies B's values.
     const { siblingId } = await resolveConflictKeepBoth(
       clientB,
       id,

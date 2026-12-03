@@ -1,20 +1,5 @@
-/**
- * A device filling a large image library.
- *
- * A measurement, not a service level. It seeds two sets of items of one shape,
- * one carrying a thumbnail in every item and one carrying none, hydrates a
- * working copy of each with the `marfa` binary, and writes what it saw to
- * `reports/load/hydration.json` beside the load reports. Nothing here asserts
- * a time. It fails only when a hydration fails or does not bring every item,
- * because a number taken from a fill that did not finish says nothing.
- *
- * The plain set runs first so that the items of the heavier set are not on the
- * server while it is measured.
- *
- * The set size is `MARFA_HYDRATION_ROWS`, per set; the nightly run sets it
- * where the issue it answers asks for it, and a run with it unset is small
- * enough to try on a laptop.
- */
+// A measurement, not a service level: nothing here asserts a time, and it fails only when a hydration fails or does not bring every item, because a number from an unfinished fill says nothing.
+// The plain set runs first so the heavier set's items are not on the server while it is measured. `MARFA_HYDRATION_ROWS` sets the size per set; unset, a run is small enough for a laptop.
 
 import { execFile } from "node:child_process";
 import { existsSync, rmSync, statSync } from "node:fs";
@@ -36,7 +21,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 const run = promisify(execFile);
 
-/** Items in each set. */
 const ROWS = positiveInteger("MARFA_HYDRATION_ROWS", 2_000);
 /** Items in a bulk write; a batch of the heavier set stays well under the bulk body cap. */
 const BATCH = 250;
@@ -108,9 +92,7 @@ function spread(values: number[]): Spread {
 }
 
 interface LocalRead {
-  /** The first run after the fill, before anything has read the copy. */
   first_ms: number;
-  /** The runs after it. */
   later_ms: Spread;
   results: number;
 }
@@ -122,22 +104,17 @@ interface SetReport {
   hydration_ms: number;
   rows_per_second: number;
   pages: number;
-  /** Items the fill reported holding; the run fails unless it is `rows`. */
   items: number;
   store_bytes: number;
   server_page: {
     rows_per_page: number;
     pages: number;
-    /** The pages' `Content-Encoding`, `identity` where there is none. */
     encoding: string;
-    /** Bytes of a page as they cross the wire. */
     bytes_per_page: number;
     bytes_per_row: number;
     ms: Spread;
   };
-  /** `items list --limit` of one page, answered from the copy. */
   listing: LocalRead;
-  /** `search`, answered from the copy. */
   search: LocalRead;
 }
 
@@ -190,7 +167,6 @@ async function localRead(env: Environment, args: string[]): Promise<LocalRead> {
   };
 }
 
-/** The size of the copy: its database file and the write-ahead log beside it. */
 function storeBytes(store: string): number {
   return [store, `${store}-wal`]
     .filter((file) => existsSync(file))
@@ -204,11 +180,7 @@ interface PageRead {
   body: { data: unknown[]; next_cursor: string | null };
 }
 
-/**
- * One page as the device asks for it (`items_page` in `core/marfa-core/src/http.rs`),
- * sent with `Accept-Encoding: gzip` as the binary sends it. The time is to the
- * last byte; unpacking and parsing the body are after it.
- */
+// One page as the device asks for it, sent with `Accept-Encoding: gzip` as the binary sends it; the time is to the last byte, before unpacking.
 function readPage(
   url: string,
   key: string,
@@ -264,7 +236,6 @@ function readPage(
   });
 }
 
-/** Pages from the first, following the cursors as a fill does. */
 async function serverPages(
   url: string,
   key: string,
@@ -351,11 +322,7 @@ async function seed(
   return performance.now() - start;
 }
 
-/**
- * Takes the set's items off the server, a bulk action at a time, so a server
- * that outlives the run is not left holding a library. A bulk action refuses to
- * match more than 50,000 items, so each goes at one tagged group of the set.
- */
+// A bulk action refuses to match more than 50,000 items, so each goes at one tagged group of the set.
 async function removeRows(client: MarfaClient, type: string): Promise<void> {
   const step = async (
     input: Parameters<MarfaClient["bulkAction"]>[0],

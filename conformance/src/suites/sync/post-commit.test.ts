@@ -14,45 +14,10 @@ import {
   withStreamAtCursor,
 } from "../../utils/stream.js";
 
-/**
- * "An event is published after its write commits", and the half of the
- * log-order rule that depends on it: an event is published after its write
- * commits, never inside the transaction.
- *
- * The regression this catches is invisible from the event log. A publish
- * moved back inside the write transaction is rolled back with everything
- * else, so the stored log still reads correctly and only a live subscriber
- * sees the phantom — an `item.updated` announcing a version
- * the item never reached. A client applying it holds state the server has
- * never had, and no later event corrects it, because from the server's side
- * nothing happened.
- *
- * **The failure has to be one the transaction is already inside.** That is the
- * whole difficulty of writing this case, and the obvious choice is wrong: a
- * patch naming an edge target that does not exist is refused while the request
- * is still being validated, before any transaction opens, so nothing is
- * written and there is no phantom for a publish to announce from either side
- * of a commit boundary. A test built on it passes against a server that
- * publishes from inside the transaction, which is the one server it exists to
- * fail against.
- *
- * A cycle is the failure that lands in the right place. Its targets exist, so
- * the up-front pass admits them; the check that refuses it runs against the
- * post-delete graph inside the caller's transaction, after the item has
- * been written. `edge_cycle` is asserted rather than the status alone because
- * it is the discriminator: no refusal raised before the transaction opens
- * carries that code, so reading it back is how this test knows it reached the
- * window it is about.
- */
+// A publish moved back inside the write transaction is rolled back with everything else, so the stored log reads correctly and only a live subscriber sees the phantom `item.updated`.
+// The failure has to be one the transaction is already inside: a patch naming a missing edge target is refused during validation, before any transaction opens, and would pass against a server that publishes from inside it. A cycle lands in the right place: its check runs after the item is written, and `edge_cycle` is asserted because no earlier refusal carries that code.
 
-/**
- * Distinctive enough to search the whole stream for.
- *
- * The assertion looks for this string anywhere in any frame rather than for a
- * particular event shape, because a publish inside the transaction could
- * announce the doomed write under more than one event name and matching only
- * `item.updated` would miss the others.
- */
+// Searched for anywhere in any frame rather than by event shape: a publish inside the transaction could announce the doomed write under more than one event name.
 const PHANTOM_BODY = "post-commit-phantom-must-not-be-announced";
 
 let client: MarfaClient;
@@ -91,7 +56,6 @@ describe("post-commit emission", () => {
     trackItem(ctx, parentId);
     trackItem(ctx, id);
 
-    // The hierarchy the rolled-back write below tries to close into a loop.
     const hierarchy = await client.createEdge({
       from_id: parentId,
       to_id: id,
@@ -130,13 +94,7 @@ describe("post-commit emission", () => {
           context.signal,
         );
 
-        // The ordering control, and the reason the phantom leg is worth
-        // anything. The same request with a version the item has already moved
-        // past is refused by the item write itself — which sits at the top of
-        // the transaction, ahead of the edge check — so a 409 here is how this
-        // test knows the item is written before the cycle refuses it. Were the
-        // order the other way round, the answer would be the cycle's 400 and
-        // the rolled-back leg below would be rolling back nothing.
+        // The ordering control: the same request at a version already passed is refused by the item write at the top of the transaction, so a 409 shows the item is written before the cycle refuses it; were it the other way round, the rolled-back leg would roll back nothing.
         const ordering = await client.updateItem(id, {
           properties: { body: PHANTOM_BODY },
           version: committedVersion - 1,
@@ -147,10 +105,6 @@ describe("post-commit emission", () => {
           "a stale version lost to the edge check, so the item is not written before the refusal and this test is not measuring a rollback",
         ).toBe(409);
 
-        // The rolled-back leg. The targets exist, so the up-front pass admits
-        // them and the write proceeds: the item lands, the item's existing
-        // `parent-of` edges are deleted, and only then does the cycle check
-        // refuse the set — inside the transaction, which unwinds all of it.
         const rolledBack = await client.updateItem(id, {
           properties: { body: PHANTOM_BODY },
           // The current version, so this write reaches the in-transaction edge
@@ -160,11 +114,7 @@ describe("post-commit emission", () => {
           edges: { "parent-of": [parentId] },
         });
 
-        // Written after the refusal, and what makes the phantom's absence a
-        // finding rather than a quiet moment. Item events reach a subscriber in
-        // publish order, so once this one has arrived a phantom published from
-        // inside the transaction has arrived too. Waiting out a fixed window
-        // instead would let a busy target hide the very frame under test.
+        // Written after the refusal, so the phantom's absence is a finding rather than a quiet moment: item events arrive in publish order, and a fixed window could let a busy target hide the frame under test.
         const sentinel = await client.createItem({
           type: "core.note",
           source: ctx.source,
@@ -193,9 +143,6 @@ describe("post-commit emission", () => {
       },
     );
 
-    // The write really did fail, and really did fail inside the transaction
-    // rather than at the request validator. Nothing refused before the
-    // transaction opens answers `edge_cycle`.
     expect(outcome.rolledBackStatus).toBe(400);
     expect(
       outcome.rolledBackCode,
@@ -213,7 +160,6 @@ describe("post-commit emission", () => {
       "a rolled-back write was announced to a live subscriber",
     ).toEqual([]);
 
-    // And the item itself never moved, so there was a rollback to announce.
     const after = await client.getItem(id);
     expect(after.ok).toBe(true);
     expect(after.data.item.properties.body).toBe("post-commit-committed");

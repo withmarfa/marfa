@@ -10,12 +10,6 @@ import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
 import { STOP_FAULT, interrupter, transferKit } from "./transfer-support.js";
 import type { Exported, Hooks, Kit, Run } from "./transfer-support.js";
 
-/**
- * `marfa rows import` and `marfa rows export` move one table's rows through
- * files, with made-up data: a wine list, and a ledger whose table is declared
- * by a type.
- */
-
 interface Row {
   id: string;
   values: Record<string, unknown>;
@@ -64,7 +58,6 @@ async function ledger(): Promise<string> {
   return made.item.id;
 }
 
-/** Makes a table of the wine list and answers its item id. */
 async function wineTable(): Promise<string> {
   const { code, run } = await importing(c.cli, [
     "--new-table",
@@ -189,7 +182,6 @@ describe("rows import into a new table", () => {
     });
     expect(again.run.report!.undo.row_batches).toEqual([]);
     expect(await rowsOf(table, "table")).toEqual(before);
-    // With nothing to save there is nothing to ask, so no --yes is needed.
     const quiet = await c.cli.run([
       "rows",
       "import",
@@ -943,7 +935,6 @@ describe("rows import of a large file that stops", () => {
     return `${lines.join("\n")}\n`;
   };
 
-  /** Runs an import that gets Ctrl-C once Marfa has taken its first write. */
   async function stoppedAfterFirstWrite(args: string[], json = true) {
     let interrupt: (() => Promise<void>) | undefined;
     let posts = 0;

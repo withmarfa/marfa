@@ -4,11 +4,6 @@ import { connectorFor } from "../../utils/registered-connector.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext } from "./harness.js";
 
-/**
- * A CLI process writing on a key's behalf, registered as a connector: the
- * key is the identity — heartbeat, run, hold and state are its alone.
- */
-
 let c: CliContext;
 
 beforeAll(async () => {
@@ -32,8 +27,7 @@ interface Connector {
 
 describe("connectors from the terminal", () => {
   it("registers, heartbeats, reports a run, and is removed by the operator", async () => {
-    // A key of the connector's own, so the file's key is not the one
-    // registered and the operator's refusal below is not a self-refusal.
+    // A key of the connector's own, so the operator's refusal below is not a self-refusal.
     const name = unique("cli-connector");
     const made = await connectorFor(c.ctx, name, {
       register: { name, description: "reads a mailbox" },
@@ -103,7 +97,6 @@ describe("connectors from the terminal", () => {
       cleared.data.find((row) => row.id === registered.id)?.problems,
     ).toEqual({});
 
-    // The same key registering again is the same connector, renamed.
     const renamed = await made.register({ name: `${name}-renamed` });
     expect(renamed.id).toBe(registered.id);
     expect(renamed.name).toBe(`${name}-renamed`);
@@ -140,7 +133,6 @@ describe("connectors from the terminal", () => {
       registered.id,
     ]);
     expect(beat.last_heartbeat_at).toMatch(/^\d{4}-/);
-    // The operator's key is not the key this connector is registered under.
     const notItsOwn = await c.operator.refused([
       "connectors",
       "heartbeat",

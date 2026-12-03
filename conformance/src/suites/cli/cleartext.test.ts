@@ -13,19 +13,7 @@ import { cliContext, once, releaseHeld } from "./harness.js";
 import type { Cli, CliContext } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A key goes to a plain `http` address on another host only after the CLI
- * has said so on standard error, and only silently where the caller said it
- * is intended or the address is this machine's.
- *
- * The addresses are listeners of this file's own, because the real server
- * is on this machine. A listener answers nothing a Marfa server would, so
- * the CLI ends in the environment's exit code once it has sent; what a
- * scenario reads is what reached the listener and what the CLI said
- * first. A listener holds each request unanswered for a moment, so the
- * command is still waiting when the scenario reads what it has said, which
- * is how "before it sends" is seen.
- */
+// Listeners of this file's own, since the real server is on this machine; each holds a request unanswered so the command is still waiting when read.
 
 const OLDEST = /OLDEST_SERVER: &str = "(\d+\.\d+\.\d+)"/.exec(
   readFileSync(
@@ -54,11 +42,7 @@ afterAll(async () => {
   await cleanup(c.ctx);
 });
 
-/**
- * An address of this machine that is not loopback, which a request to it is
- * not taken for this machine's. A machine with none fails the scenario
- * rather than skipping it, because a skipped scenario asserts nothing.
- */
+// A machine with no such address fails the scenario rather than skipping it, which would assert nothing.
 function otherHost(): string {
   for (const addresses of Object.values(networkInterfaces())) {
     for (const entry of addresses ?? []) {
@@ -76,11 +60,6 @@ interface Arrival {
   authorization: string | undefined;
 }
 
-/**
- * Records every request, and answers a 503 naming no contract after `holdMs`.
- * With `root`, it answers the root at once as a server of the oldest release a
- * device works with, which a working copy reads before it sends its key.
- */
 class Listener {
   readonly arrivals: Arrival[] = [];
   connections = 0;
@@ -156,7 +135,6 @@ class Listener {
   }
 }
 
-/** A held child with what it has said so far. */
 function watched(child: ChildProcess): {
   stderr: () => string;
   running: () => boolean;
@@ -175,7 +153,6 @@ function watched(child: ChildProcess): {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 250));
 
-/** What a refusal on standard error is: the lines the command printed, the last one its envelope. */
 function lines(stderr: string): string[] {
   return stderr.trim().split("\n");
 }

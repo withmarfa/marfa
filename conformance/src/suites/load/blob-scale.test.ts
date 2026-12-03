@@ -1,19 +1,5 @@
-/**
- * Blob storage round-trips.
- *
- * A bounded benchmark over blob upload and download across a spread of file
- * sizes, plus a check that content addressing actually dedupes. It uploads a
- * fixed number of fixtures from the profile rather than pushing until storage
- * or bandwidth complains, so nothing here describes a capacity limit.
- *
- * **Cleanup contract.** Blobs are content-addressed and the public API exposes
- * no delete, so the bytes this suite writes are not removable the way items
- * are. That is deliberate rather than a leak: fixture bytes are generated from
- * fixed seeds, so every run converges on the same handful of hashes instead of
- * accumulating new ones. Each upload is named by a note, untimed, because a
- * key reads only bytes an item it may read references (`blobs/lend-item`); the
- * notes and the key this suite mints go in `cleanup(ctx)` in `afterAll`.
- */
+// Uploads a fixed number of fixtures from the profile and checks content addressing dedupes.
+// Blobs are content-addressed and the API exposes no delete, so this suite's bytes stay: they come from fixed seeds, so every run converges on the same hashes. Each upload is named by a note, untimed, because a key reads only bytes an item it may read references; the notes and the key go in `cleanup(ctx)`.
 
 import { Buffer } from "node:buffer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -33,12 +19,7 @@ import { computeMetrics, type LoadMetrics } from "./results.js";
 const profile = getLoadProfile();
 const { blobUploads, concurrency } = profile.bench;
 
-/**
- * Smallest fixtures first, so a small profile exercises the size spread it can
- * afford before reaching the multi-megabyte photo fixtures. Cycling with a
- * varying seed keeps larger profiles from re-uploading identical bytes and
- * measuring the dedup path instead of the write path.
- */
+// Smallest fixtures first, so a small profile gets the size spread it can afford. Cycling with a varying seed keeps larger profiles from re-uploading identical bytes and measuring the dedup path.
 const BY_SIZE = [...BLOB_FIXTURES].sort(
   (a, b) => a.targetBytes - b.targetBytes,
 );

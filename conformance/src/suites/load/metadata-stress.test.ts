@@ -1,17 +1,4 @@
-/**
- * Metadata operations against a seeded corpus.
- *
- * A bounded benchmark over the tag sidecar: sequential and parallel tag
- * writes, tag removal, and the tag-filtered list that reads them back. The
- * sample counts come from the profile, so this measures what the operations
- * cost — it never raises the rate until something fails.
- *
- * Tags applied here carry a run-unique suffix, so the read-back assertions do
- * not depend on what else is tagged in the dataset.
- *
- * Self-cleaning: the seeded corpus is tracked on the test context and removed
- * by `cleanup(ctx)` in `afterAll`.
- */
+// Tags applied here carry a run-unique suffix, so the read-back assertions do not depend on what else is tagged in the dataset.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -34,11 +21,7 @@ const { corpusItems, batchSize, writeSamples, readSamples, concurrency } =
   profile.bench;
 
 const CORPUS_SIZE = Math.max(20, Math.round(corpusItems / 2));
-/**
- * Metadata writes cost about what item writes cost, so the parallel pass is
- * kept well below the read concurrency ceiling. The goal is to observe how
- * they behave with a few writers in flight, not to fill a queue.
- */
+// Metadata writes cost about what item writes cost, so the parallel pass stays well below the read concurrency ceiling: a few writers in flight, not a full queue.
 const WRITE_CONCURRENCY = Math.min(6, concurrency);
 
 describe("metadata operations at scale", () => {
@@ -142,12 +125,7 @@ describe("metadata operations at scale", () => {
       durations.push(durationMs);
     }
 
-    // Counted by paging rather than from the timed call, whose page size is
-    // the server's ceiling: the larger profiles tag more items than one page
-    // can return, so reading the count off a single response would compare a
-    // page limit against a sample count and fail wherever they differ.
-    // Unmeasured deliberately — it is a completeness check, not the operation
-    // being benchmarked.
+    // Counted by paging, unmeasured: the timed call's page is the server's ceiling, and larger profiles tag more items than one page returns, so a single response would compare a page limit against a sample count.
     let observed = 0;
     let cursor: string | undefined;
     do {

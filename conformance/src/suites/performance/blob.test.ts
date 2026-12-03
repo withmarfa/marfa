@@ -18,30 +18,14 @@ import {
 } from "../../generators/blob-fixtures.js";
 import { uploadReferenced } from "../../utils/blobs.js";
 
-/**
- * Blob upload and download latency at three payload sizes, from a few
- * kilobytes to a few megabytes.
- *
- * Blobs are content-addressed and the API exposes no delete, so a suite that
- * uploaded fresh bytes on every run would grow the target's storage without
- * bound and could never clean up after itself. This file therefore uploads the
- * byte-identical fixtures every time: repeat runs deduplicate onto the same
- * objects and the footprint stays flat. The consequence is that upload here
- * measures the steady-state path — hash the payload, transfer it, resolve it
- * to an existing object — which is also the path a sync client hits most,
- * since re-offering content the server already has is the common case.
- */
+// Blobs are content-addressed and the API exposes no delete, so every run uploads the same byte-identical fixtures: repeats deduplicate onto the same objects and the footprint stays flat. Upload here therefore measures the steady-state path, which a sync client hits most.
 
-/** Transfer of the largest fixture is a few megabytes; on any link a
- *  conformance run is realistically made over, that is a fraction of a second
- *  of wire time, so one bound covers all three sizes without hiding a
- *  size-specific regression. */
+// The largest fixture is a few megabytes, a fraction of a second of wire time on any link a conformance run is made over, so one bound covers all three sizes without hiding a size-specific regression.
 const BLOB_P50_CEILING_MS = 3_000;
 /** The tail absorbs request queueing behind the larger transfers. */
 const BLOB_P95_CEILING_MS = 7_000;
 
-/** Small, medium, and multi-megabyte. Spanning three orders of magnitude is
- *  what makes a per-byte cost visible against the fixed per-request cost. */
+// Three orders of magnitude of size make a per-byte cost visible against the fixed per-request cost.
 const FIXTURE_NAMES = ["text-note", "mac-screenshot", "iphone-photo"] as const;
 
 const scale = getClientFromEnv().perfScale;
@@ -63,8 +47,6 @@ function sizeLabel(bytes: number): string {
     : `${Math.round(bytes / 1024).toString()}KB`;
 }
 
-/** Kilobytes per second at the median. One unit across three orders of
- *  magnitude of payload keeps the per-byte cost comparable between items. */
 function throughputNote(bytes: number, p50Ms: number): string {
   if (p50Ms <= 0) return "";
   return `${(bytes / 1024 / (p50Ms / 1000)).toFixed(0)} KB/s at p50`;

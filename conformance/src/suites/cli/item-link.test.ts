@@ -15,14 +15,7 @@ import { tempFolder } from "../../utils/temp-folder.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 
-/**
- * `marfa items link` prints the address the server gives an item, or hands it
- * to the system's opener.
- *
- * The real server answers every item with both links, so a server that
- * answers one without them, or from an address other than the API's, is a
- * listener of this file's own.
- */
+// Listeners of this file's own: the real server answers every item with both links, so one without them, or from another address, is a listener.
 
 const UNKNOWN_ID = "01a1ff7f-a1a5-7568-9989-53778f0e85d9";
 
@@ -62,7 +55,6 @@ async function note(): Promise<string> {
   return created.item.id;
 }
 
-/** A server that answers every request with `item`, and the paths it was asked. */
 async function serving(
   item: Record<string, unknown>,
 ): Promise<{ url: string; paths: string[] }> {
@@ -84,7 +76,6 @@ async function serving(
   };
 }
 
-/** A folder on `PATH` holding an opener that writes what it was given to a file. */
 function opener(name: string, status: number): { path: string; seen: string } {
   const folder = join(dir, name);
   mkdirSync(folder);

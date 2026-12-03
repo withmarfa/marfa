@@ -18,20 +18,7 @@ import {
 } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * "Fields that do not collide merge on their own": a conflict is resolved by
- * the server, in the server's transaction, by the type's policy.
- *
- * The half this rule turns on is `keep_both_copies`. Two clients editing
- * different fields already merge, and the correctness suite covers that along
- * with the 409 envelope a `manual` resolution needs — none of which is
- * repeated here. What changes under this rule is who creates the sibling. A
- * client that has to create it makes two writes where the server makes one,
- * and there is no arrangement of two writes that is atomic: a queue that dies
- * between them leaves the conflicted copy unwritten and the original already
- * moved on, so the losing edit is gone with nothing recording that it existed.
- * Every engine then needs its own resolution code, and the two drift.
- */
+// The half this rule turns on is `keep_both_copies`: two clients editing different fields already merge (the correctness suite covers that). A client creating the sibling makes two writes where the server makes one, and no arrangement of two writes is atomic: a queue that dies between them loses the losing edit with nothing recording it.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -119,7 +106,6 @@ describe("the server resolves a conflict", () => {
     expect(out.ok && back.ok).toBe(true);
     const outbound = out.data.data.map((e) => `${e.edge_type}>${e.to_id}`);
     const inbound = back.data.data.map((e) => `${e.from_id}>${e.edge_type}`);
-    // Its place under the same parent, and what it is about.
     expect(inbound).toContain(`${parent.id}>parent-of`);
     expect(outbound).toContain(`about>${topic.id}`);
     // Not the original's children, each of which has one parent, and not a
@@ -127,8 +113,6 @@ describe("the server resolves a conflict", () => {
     // original still holds both.
     expect(outbound).not.toContain(`parent-of>${child.id}`);
     expect(inbound).not.toContain(`${successor.id}>supersedes`);
-    // Its own file writes the supersedes it draws, and the type's
-    // cardinality still keeps it off the copy.
     expect(outbound).not.toContain(`supersedes>${older.id}`);
     const originalOut = await client.listItemEdges(original.id);
     const originalBack = await client.listItemBackrefs(original.id);
@@ -142,8 +126,6 @@ describe("the server resolves a conflict", () => {
   it("gives the conflicted copy no edge its writer could not have made, and none to an item in the bin", async () => {
     requireRule(caps, "serverSideMerge");
 
-    // The writer may write notes and the edges below, only read bookmarks,
-    // and not read tasks at all.
     const keyResp = await client.createKey({
       label: "conflict-copy-narrow",
       source: `${ctx.source}-narrow`,
@@ -206,8 +188,6 @@ describe("the server resolves a conflict", () => {
       };
     };
 
-    // A child's place is written at the child, so the copy takes it, but
-    // only from a parent whose type the writer may write.
     const original = await make("core.note", "narrow original");
     const noteParent = await make("core.note", "note parent");
     await link(noteParent.id, original.id, "parent-of");
@@ -215,8 +195,6 @@ describe("the server resolves a conflict", () => {
     const bookmarkParent = await make("core.bookmark", "bookmark parent");
     await link(bookmarkParent.id, orphan.id, "parent-of");
 
-    // What it is about is written at its source, so the copy takes it, but
-    // only to a target the writer may read.
     const readable = await make("core.bookmark", "readable topic");
     await link(original.id, readable.id, "about");
     const unreadable = await make("core.task", "unreadable topic");
@@ -234,7 +212,6 @@ describe("the server resolves a conflict", () => {
     expect(copied.outbound).toContain(`about>${readable.id}`);
     expect(copied.outbound).not.toContain(`about>${unreadable.id}`);
     expect(copied.outbound).not.toContain(`about>${binned.id}`);
-    // `references` is an edge type the writer's key does not reach.
     expect(copied.outbound).not.toContain(`references>${lacked.id}`);
 
     const orphaned = await conflict(orphan);
@@ -254,8 +231,6 @@ describe("the server resolves a conflict", () => {
       trackItem(ctx, r.data.item.id);
       return r.data.item;
     };
-    // The edge type registered without a schema, an edge stored under it,
-    // and the type registered again with one the stored edge breaks.
     const edgeType = `mock.copy-schema.${ctx.runId}`;
     const registered = await client.registerEdgeType({
       label: "Test edge type",
@@ -429,17 +404,11 @@ describe("the server resolves a conflict", () => {
     const inbound = back.data.data.map((e) => `${e.from_id}>${e.edge_type}`);
     // The witness: an edge the album's own file writes comes with the copy.
     expect(outbound).toContain(`about>${topic.id}`);
-    // An inbound edge the album's own file writes comes with it, and not
-    // one from an item in the bin.
     expect(inbound).toContain(`${over.id}>${under}`);
     expect(inbound).not.toContain(`${binnedOver.id}>${under}`);
-    // An edge no file writes goes out with the copy, and does not come in.
     expect(outbound).toContain(`${unwritten}>${placed.id}`);
     expect(inbound).not.toContain(`${placing.id}>${unwritten}`);
-    // A track names its album; the copy is not made its album too.
     expect(inbound).not.toContain(`${track.id}>in-collection`);
-    // Discarding the copy must not take what the album points at to the bin,
-    // nor be refused for it.
     expect(outbound).not.toContain(`${cascading}>${part.id}`);
     expect(outbound).not.toContain(`${blocking}>${held.id}`);
     expect((await client.deleteItem(copy!)).ok).toBe(true);
@@ -459,8 +428,6 @@ describe("the server resolves a conflict", () => {
     trackItem(ctx, id);
     const base = seed.data.item.version;
 
-    // `body` on core.note is a keep-both field and `title` is
-    // last-writer-wins, so one request exercises both arms of the policy.
     const winner = await client.updateItem(id, {
       properties: {
         title: "title from the winner",
@@ -511,8 +478,6 @@ describe("the server resolves a conflict", () => {
     // does not name, and a listing scoped to this file's credential owns it.
     await trackSourceScopedItems({ client, ctx });
 
-    // The envelope reports the resolution, and the document says this is the
-    // only place the sibling's id appears.
     const resolution = resolved.data.conflict_resolution;
     expect(
       resolution?.strategy?.body,
@@ -537,15 +502,11 @@ describe("the server resolves a conflict", () => {
       "a last-writer-wins field did not take the later writer, so the type's policy was not applied",
     ).toBe("title from the loser");
 
-    // The keep-both arm on the original: the server's value stands.
     expect(
       original.data.item.properties.body,
       "a keep-both field took the losing write on the original item, which is last-writer-wins under another name",
     ).toBe("body from the winner");
 
-    // And the losing text survives somewhere the person can find it. This is
-    // the assertion the rule exists for: a resolution that keeps only one
-    // copy has lost an edit the writer was never told about.
     const siblings = await client.rawRequest<{
       data?: Array<{ id: string; properties: Record<string, unknown> }>;
     }>(`/items?source=${encodeURIComponent(ctx.source)}&limit=200`);
@@ -562,9 +523,6 @@ describe("the server resolves a conflict", () => {
       "the losing copy of a keep-both field was not written anywhere, so an edit the client had accepted is gone with nothing recording it",
     ).toHaveLength(1);
 
-    // The sibling has to be findable as a conflicted copy of the same type,
-    // or a person meets an unexplained second item rather than a copy they can
-    // reconcile.
     const sibling = await client.getItem(kept[0].id);
     expect(sibling.ok).toBe(true);
     expect(sibling.data.item.type).toBe("core.note");
@@ -588,8 +546,6 @@ describe("the server resolves a conflict", () => {
     trackItem(ctx, id);
     const base = seed.data.item.version;
 
-    // `title` is last-writer-wins on core.note and `notes` keeps both, so
-    // one replace that leaves both out meets both arms of the policy.
     const winner = await client.updateItem(id, {
       properties: {
         title: "title from the winner",
@@ -638,8 +594,6 @@ describe("the server resolves a conflict", () => {
     const resolution = resolved.data.conflict_resolution;
     expect(resolution?.strategy?.title).toBe("last_writer_wins");
     expect(resolution?.strategy?.notes).toBe("keep_both_copies");
-    // The later writer's clear takes the last-writer-wins field; the
-    // keep-both field keeps the server's value on the item.
     expect(resolved.data.item.properties).not.toHaveProperty("title");
     expect(resolved.data.item.properties.notes).toBe("notes from the winner");
     expect(resolved.data.item.properties.body).toBe("shared body");
@@ -648,8 +602,6 @@ describe("the server resolves a conflict", () => {
     expect(typeof copyId).toBe("string");
     const sibling = await client.getItem(copyId!);
     expect(sibling.ok).toBe(true);
-    // The losing value of a keep-both field was "absent", so the copy
-    // carries the item without it.
     expect(sibling.data.item.properties).not.toHaveProperty("notes");
     expect(sibling.data.item.properties.title).toBe("title from the winner");
     expect(sibling.data.item.properties.body).toBe("shared body");
@@ -679,9 +631,6 @@ describe("the server resolves a conflict", () => {
     });
     expect(other.ok).toBe(true);
 
-    // The replace echoes the title at the value it read and leaves the
-    // notes out: the clear is a genuine change nobody else touched, so it
-    // lands as a merge would land it, and the flag has nothing to resolve.
     const cleared = await client.rawRequest<{
       item: { version: number; properties: Record<string, unknown> };
       conflict_resolution?: unknown;
@@ -721,9 +670,6 @@ describe("the server resolves a conflict", () => {
     });
     expect(winner.ok).toBe(true);
 
-    // A stale replace that clears the body the winner changed, and moves
-    // the item to a bookmark: the collision is real, and the copy a resolution
-    // would write would belong to neither type.
     const refused = await client.rawRequest(`/items/${id}?conflict=auto`, {
       method: "PATCH",
       body: {
@@ -745,12 +691,6 @@ describe("the server resolves a conflict", () => {
   });
 
   it("resolves a colliding item field to the later writer, and leaves an echoed one alone", async () => {
-    // `tier`, `occurred_at` and `source_id` are the item's own fields
-    // rather than properties, so the type declares no strategy for them
-    // and `keep_both_copies` has nothing to mean: a sibling is a copy of
-    // the item's properties, and a tier on it would be the sibling's own.
-    // They take the later writer, and the resolution says so rather than
-    // naming a field in `fields` with no strategy beside it.
     const seed = await client.createItem(
       createNote({
         source: ctx.source,
@@ -778,9 +718,6 @@ describe("the server resolves a conflict", () => {
     expect(refused.status).toBe(409);
     expect(refused.error?.error.code).toBe("version_conflict");
 
-    // The same write asking the server to resolve, and carrying the tier
-    // this caller read alongside the time it genuinely changed. The tier is
-    // an echo, so resolving must not use it to undo the tier written since.
     const resolved = await client.rawRequest<{
       item: { tier: string; occurred_at: string };
       conflict_resolution?: {
@@ -819,7 +756,6 @@ describe("the server resolves a conflict", () => {
     ).toBe("feed");
   });
 
-  /** The items under this file's source whose `body` or `notes` is `marker`. */
   const holding = async (marker: string): Promise<string[]> => {
     const found: string[] = [];
     let cursor: string | undefined;
@@ -900,7 +836,6 @@ describe("the server resolves a conflict", () => {
     expect(copy.data.item.properties.body).toBe("body from the writer");
     expect(copy.data.item.source).toBe(ctx.source);
     expect(copy.data.item.source_id ?? null).toBeNull();
-    // The original keeps both, so the natural key still names one item.
     const original = await client.getItem(id);
     expect(original.data.item.source).toBe(ctx.source);
     expect(original.data.item.source_id).toBe(sourceId);
@@ -915,7 +850,6 @@ describe("the server resolves a conflict", () => {
         seed: { tier: "library" as const },
         winner: { tier: "feed" as const },
         loser: { tier: "feed" as const },
-        // The loser's tier is the one the item holds, so resolving it stores nothing.
         version: 2,
       },
       {
@@ -1069,7 +1003,6 @@ describe("the server resolves a conflict", () => {
 
     const history = await client.getVersions(id);
     expect(history.data.data.map((v) => v.version)).toEqual([1, 2]);
-    // Version 2 is the item the resolution left, the winner's.
     expect(history.data.data[1]?.properties).toEqual({
       title: "title from the winner",
       body: "body from the winner",
@@ -1113,9 +1046,6 @@ describe("the server resolves a conflict", () => {
       ).ok,
     ).toBe(true);
 
-    // The replace carries a losing value for the keep-both field, which the
-    // resolution copies, and leaves out the required title, whose clear
-    // takes the later writer and so leaves the item short of its type.
     const replace = (properties: Record<string, unknown>) =>
       client.rawRequest<{
         conflict_resolution?: { conflicted_copy_id?: string };
@@ -1341,8 +1271,6 @@ describe("the server resolves a conflict", () => {
       expect(copies[0]).not.toBe(copies[1]);
       expect(answers.map((a) => a.data.item.version).sort()).toEqual([3, 4]);
 
-      // Whichever was ordered last took the title, and the item keeps the
-      // winner's body, which is a keep-both field.
       const row = await client.getItem(id);
       expect(row.data.item.version).toBe(4);
       expect(writers.map((w) => w.title)).toContain(
@@ -1361,7 +1289,6 @@ describe("the server resolves a conflict", () => {
 });
 
 describe("a conflicted copy names its original", () => {
-  /** A note whose next write at `version` collides on `body`. */
   const collidingNote = async (title: string) => {
     const made = await client.createItem(
       createNote({
@@ -1395,7 +1322,6 @@ describe("a conflicted copy names its original", () => {
   it("links the conflicted copy to its original with one derived-from edge, whatever edge grants the writer holds", async () => {
     requireRule(caps, "serverSideMerge");
 
-    // The writer may write notes and no edge type at all.
     const keyResp = await client.createKey({
       label: "conflict-copy-no-edges",
       source: `${ctx.source}-no-edges`,
@@ -1410,9 +1336,6 @@ describe("a conflicted copy names its original", () => {
       apiKey: keyResp.data.key,
     });
 
-    // The original was itself made from something. The copy is made from
-    // the original, so it takes none of the original's own derived-from
-    // edges, and its one edge of that type names the original.
     const origin = await client.createItem(
       createNote({
         source: ctx.source,
@@ -1470,8 +1393,6 @@ describe("a conflicted copy names its original", () => {
       origin.data.item.id,
     ]);
 
-    // The same write again under the same key is its first answer, and
-    // writes neither a second copy nor a second link.
     const replayed = await send();
     expect(replayed.ok, JSON.stringify(replayed.error)).toBe(true);
     expect(replayed.data.conflict_resolution?.conflicted_copy_id).toBe(copy);
@@ -1703,7 +1624,6 @@ describe("a conflicted copy names its original", () => {
       const read = await client.getItem(copy!);
       expect(read.status).toBe(200);
       const edges = await client.listItemEdges(copy!);
-      // The edges the read hydrates are compared through the listing below.
       return {
         item: { ...read.data.item, edges: undefined },
         tags: read.data.metadata.tags,

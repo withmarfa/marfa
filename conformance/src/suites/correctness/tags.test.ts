@@ -45,7 +45,6 @@ describe("tags", () => {
     const itemId = r.data.item.id;
     trackItem(ctx, itemId);
 
-    // The server adds tags as a set union, so the initial tag survives.
     const updated = await client.addTags(itemId, ["updated", "new-tag"]);
     expect(updated.ok).toBe(true);
     await expectMatchesSchema("POST", "/items/{id}/tags", 200, updated.data);
@@ -114,8 +113,6 @@ describe("tags", () => {
         .sort();
     };
 
-    // One tag answers the two items that carry it, so the pair below narrows
-    // by the second tag and not by a tag the items lack.
     expect(
       await ids(`/items?${scope}&tags=${encodeURIComponent(red)}`),
     ).toEqual([both, onlyRed].sort());
@@ -135,8 +132,6 @@ describe("tags", () => {
     expect(await count(encodeURIComponent(blue))).toEqual({ active: 2 });
     expect(await count(pair)).toEqual({ active: 1 });
 
-    // The bulk-action filter takes the tags as a list and holds them to the
-    // same rule.
     const selected = async (tags: string[]): Promise<string[]> => {
       const res = await client.rawRequest<{ ids: string[] }>(
         "/items/bulk-actions",
@@ -210,7 +205,6 @@ describe("tags", () => {
       expect(await counted(tags), tags).toBe(tagged.length);
       expect(await searched(tags), tags).toEqual(tagged);
     }
-    // A real entry beside the blank one still narrows.
     const narrowed = `${name},${encodeURIComponent(blue)},`;
     expect(await listed(narrowed)).toEqual([both]);
     expect(await counted(narrowed)).toBe(1);

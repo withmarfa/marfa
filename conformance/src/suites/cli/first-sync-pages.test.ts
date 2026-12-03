@@ -10,15 +10,7 @@ import {
 import { Cli, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A first sync of a folder against a server that limits requests
- * (`queue-and-verdicts/create-pages`, `queue-and-verdicts/page-carries-tags`).
- * Sent one at a time, each file costs eight requests, its item, its
- * placement and its two tags each written and read back, so a limit of 150
- * a minute would stop this push long before its 1,200 writes end, and a
- * write ahead of the creates that is not a create does not send them one by
- * one.
- */
+// Each file costs eight requests sent one at a time, so a limit of 150 a minute would stop this push long before its 1,200 writes end.
 
 const NOTES = 300;
 let server: FreshServer | undefined;
@@ -58,8 +50,7 @@ it(
       JSON.stringify({ type: "core.note" }),
     ]);
     mkdirSync(files);
-    // First in the queue, a write that is not a create: a note the person
-    // archived, whose move goes on its own door ahead of the creates.
+    // First in the queue, a write that is not a create: an archived note, whose move goes on its own door ahead of the creates.
     writeFileSync(
       join(files, "000-archived.md"),
       "---\ntitle: Archived\nstate: archived\n---\nPut away.\n",
@@ -107,7 +98,6 @@ it(
         titles.add(String(note.properties.title));
       cursor = page.data.next_cursor ?? undefined;
     } while (cursor !== undefined);
-    // The listing leaves out the archived note.
     expect(titles.size).toBe(NOTES);
     expect(titles.has(`Note ${String(NOTES - 1)}`)).toBe(true);
     const listed = await client.listItems({ type: "core.note", limit: 1 });

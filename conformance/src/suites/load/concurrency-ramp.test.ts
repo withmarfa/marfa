@@ -1,22 +1,5 @@
-/**
- * Concurrency ramp.
- *
- * Steps concurrency through a fixed ladder from the profile and records
- * latency, error rate, and throughput at each rung. Reads and writes are
- * ramped separately, because they respond to parallelism differently and one
- * curve would hide the other.
- *
- * **This does not look for a breaking point.** The ladder is bounded and every
- * rung is expected to pass; the output describes how the target behaves across
- * a range a real deployment sees, not where it fails. Finding a saturation
- * point means ramping until errors appear, which needs a target you are
- * willing to degrade and a ladder with no ceiling — neither is true here, and
- * reporting a limit that was never reached would be a fabrication. A rung that
- * does fail is a genuine finding, and the assertions below surface it.
- *
- * Self-cleaning: the seeded corpus and every item the write ramp creates are
- * tracked on the test context and removed by `cleanup(ctx)` in `afterAll`.
- */
+// Steps concurrency through a fixed ladder from the profile; reads and writes are ramped separately, because they respond to parallelism differently.
+// This does not look for a breaking point: the ladder is bounded and every rung is expected to pass, and a rung that fails is a finding the assertions surface.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -44,11 +27,7 @@ const READ_TARGET_COUNT = Math.max(
   rampLevels[rampLevels.length - 1],
   Math.round(readSamples / 2),
 );
-/**
- * Writes cost an order of magnitude more per operation than reads, so the
- * write ladder is truncated and sampled thinly. Whether extra writers buy any
- * throughput is the question the rungs answer, not an assumption behind them.
- */
+// Writes cost an order of magnitude more per operation than reads, so the write ladder is truncated and sampled thinly.
 const WRITE_LEVELS = rampLevels.filter((level) => level <= 8);
 const WRITE_RUNS_PER_LEVEL = Math.max(2, Math.round(writeSamples / 2));
 

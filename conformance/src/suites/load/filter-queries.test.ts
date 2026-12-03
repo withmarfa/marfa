@@ -1,18 +1,4 @@
-/**
- * Filter query performance.
- *
- * A bounded benchmark across the shapes of the `filter=` grammar — system
- * fields, property paths, tag membership, presence, and a conjunction — plus
- * the plain query-parameter narrowing they compete with. It records what each
- * shape costs against a modest corpus. It does not grow the corpus until a
- * shape falls over, so nothing here says where an index stops helping.
- *
- * Every query is scoped to this file's credential `source`, so another file's
- * items cannot inflate the result sets.
- *
- * Self-cleaning: the seeded corpus is tracked on the test context and removed
- * by `cleanup(ctx)` in `afterAll`.
- */
+// Every query is scoped to this file's credential `source`, so another file's items cannot inflate the result sets.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -35,7 +21,6 @@ describe("filter query performance", () => {
   let runTag = "";
   let corpusSize = 0;
 
-  /** Run one filter shape and hand back the page it produced. */
   async function runFilter(expression: string): Promise<MarfaItem[]> {
     const response = await client.listItems({
       source: ctx.source,

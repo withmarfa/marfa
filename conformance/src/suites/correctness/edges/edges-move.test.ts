@@ -9,11 +9,6 @@ import {
 } from "../../../utils/setup.js";
 import { createNote } from "../../../generators/items.js";
 
-/**
- * An end that holds one edge of a type has that edge replaced by moving it:
- * one write, so no reader ever finds the end holding none (`edges/move-no-gap`).
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 
@@ -51,14 +46,12 @@ async function makeEdge(
   return r.data.edge;
 }
 
-/** The sources of an item's inbound edges of one type. */
 async function parentsOf(child: string, edgeType: string): Promise<string[]> {
   const r = await client.listItemBackrefs(child, { edge_type: edgeType });
   expect(r.ok, JSON.stringify(r.error)).toBe(true);
   return r.data.data.map((edge) => edge.from_id);
 }
 
-/** The targets of an item's outbound edges of one type. */
 async function targetsOf(source: string, edgeType: string): Promise<string[]> {
   const r = await client.listItemEdges(source, { edge_type: edgeType });
   expect(r.ok, JSON.stringify(r.error)).toBe(true);

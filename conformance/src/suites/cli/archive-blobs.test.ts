@@ -21,14 +21,7 @@ import { carriedFiles, notCarried, tar } from "../../utils/archive.js";
 import { Cli, releaseHeld, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * An archive the server writes whole but for blobs no store could read, as
- * `marfa export` and `marfa restore` report it.
- *
- * **Why a server of its own.** A blob's bytes read as gone from the server's
- * disk, and no object store may hold a second copy, so the server is booted
- * with its disk store alone.
- */
+// A server of its own, with its disk store alone: a blob's bytes read as gone from its disk, and no object store may hold a second copy.
 let server: FreshServer | undefined;
 let working: MarfaClient;
 let cli: Cli;
@@ -54,7 +47,6 @@ beforeAll(async () => {
   expect(note.status, JSON.stringify(note.error)).toBe(201);
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** The hashes of the files the archive at `path` names and does not carry. */
 function uncarried(path: string): string[] {
   return Object.keys(notCarried(new Uint8Array(readFileSync(path))));
 }
@@ -88,7 +80,6 @@ describe("an archive that lacks a blob it names", () => {
     await cli.json(["export", "--output", path]);
     const earlier = readFileSync(path);
     expect(uncarried(path)).toEqual([]);
-    // An earlier file of the incomplete name is the only file replaced.
     writeFileSync(incomplete, "an earlier incomplete archive");
 
     await loseBlobs(server!, [lost]);
@@ -99,7 +90,6 @@ describe("an archive that lacks a blob it names", () => {
     expect(refused.envelope.error.message).toContain(lost);
     expect(refused.envelope.error.message).toContain(path);
     expect(refused.envelope.error.message).toContain(incomplete);
-    // Written whole: the gzip stream ends, and the archive names the blob.
     expect(uncarried(incomplete)).toEqual([lost]);
     expect(readdirSync(keptDir).sort()).toEqual([
       "nightly.tar",
@@ -223,7 +213,6 @@ describe("an archive that lacks a blob it names", () => {
     expect(lacking.code).toBe(1);
     expect(lacking.envelope.error.code).toBe("blobs_missing");
     expect(lacking.envelope.error.message).toContain(rotten);
-    // The archive that lacks it is kept beside the path, not at it.
     expect(readFileSync(path, "utf8")).toBe("an earlier backup");
     expect(uncarried(`${path}.incomplete`)).toContain(rotten);
     expect(readdirSync(cutDir).sort()).toEqual([

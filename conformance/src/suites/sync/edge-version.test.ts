@@ -10,17 +10,7 @@ import {
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * "A write names the version it read", applied to edges: an edge carries a
- * version, an update names the version it read, and a stale one is refused.
- *
- * An edge without one is the one part of the graph where two devices editing
- * the same edge silently lose an edit. It also breaks the client rule that
- * events apply in log order gated by version: a store applies an inbound
- * payload only when its version is not older than the edge it holds, and with
- * no version on the payload there is nothing to compare, so a late-arriving
- * event overwrites a newer local edge.
- */
+// An edge without a version is the one part of the graph where two devices editing it silently lose an edit, and a late-arriving event would overwrite a newer local edge: a store applies an inbound payload only when its version is not older, and with none there is nothing to compare.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -105,7 +95,6 @@ describe("edges carry a version", () => {
       "an accepted edge update did not move the version, so a second writer cannot be detected",
     ).toBeGreaterThan(firstVersion);
 
-    // The second device, which read the edge before the write above landed.
     const stale = await client.rawRequest<EdgeEnvelope>(`/edges/${edge.id}`, {
       method: "PATCH",
       body: { properties: { note: "second writer" }, version: firstVersion },
@@ -115,14 +104,7 @@ describe("edges carry a version", () => {
       "an edge update against a stale version was accepted, so two devices editing one edge silently lose an edit",
     ).toBe(409);
 
-    // The refusal has to carry the edge as it now stands, and this is not a
-    // convenience: without the body in the refusal a client holding a stale
-    // version has to go and read the edge again before it can rebase, on a
-    // round trip the refusal already had the answer for.
-    //
-    // Under `current`, which is where every `version_conflict` this server
-    // answers puts the live edge (`edges/update-stale-answer`), rather than
-    // under `edge` where the 200 puts it.
+    // The refusal carries the edge as it now stands, under `current` where every `version_conflict` puts the live edge, so a client holding a stale version need not read it again before it can rebase.
     const refused: EdgeEnvelope["edge"] | undefined = (
       stale.data as unknown as { current?: EdgeEnvelope["edge"] }
     ).current;
@@ -150,10 +132,7 @@ describe("edges carry a version", () => {
   it("refuses an update naming no version", async () => {
     requireRule(caps, "edgeVersion");
 
-    // The other half of the rule above. A door that refuses a stale version
-    // but accepts a request naming none has not closed the hole: a client
-    // that simply omits the field gets the blind overwrite back, and the
-    // refusal above protects only the callers that were already careful.
+    // A door that refuses a stale version but accepts a request naming none has not closed the hole: a client that omits the field gets the blind overwrite back.
     const { edge } = await makeEdge();
 
     const refused = await client.rawRequest<EdgeEnvelope>(`/edges/${edge.id}`, {

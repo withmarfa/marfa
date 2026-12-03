@@ -14,8 +14,7 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 let server: FreshServer;
 let local: Cli;
-// A backup folder, so that an instance with nothing to report has a place to
-// put its backups, and the empty list below is the whole of what it checks.
+// A backup folder, so an instance with nothing to report has a place for its backups.
 const backups = tempFolder("marfa-cli-attention-");
 beforeAll(async () => {
   server = await bootFreshServer("cli-attention", {
@@ -83,7 +82,6 @@ it(
       "title",
     ]);
 
-    // A check that cannot answer is one entry naming it, and the others still answer.
     for (const [check, name] of [
       ["health", "Health"],
       ["housekeeping", "Housekeeping"],
@@ -109,7 +107,6 @@ it(
       }
     }
 
-    // A check that does not answer in time is the same entry.
     await server.setFault("hold:attention=connectors");
     try {
       const slow = await local.json<Inventory>(["attention"]);
@@ -142,7 +139,6 @@ it(
     const query = await controlRequest(server.controlSocket, "/attention?x=1");
     expect(query.status).toBe(400);
 
-    // Neither a browser session nor a missing credential reaches the public door.
     expect((await fetch(`${server.apiUrl}/attention`)).status).toBe(401);
     const cookie = await fetch(`${server.apiUrl}/attention`, {
       headers: { cookie: server.ownerCookie, origin: server.apiUrl },
@@ -165,7 +161,6 @@ it(
     ).json<Inventory>(["attention"]);
     expect(managed).toEqual(await local.json<Inventory>(["attention"]));
 
-    // A folder with a conflict reported by a current sign-in.
     const writer = new Cli(requireBinary(), server.apiUrl, server.workingKey);
     const folder = await writer.json<{ item: { id: string } }>([
       "folders",
@@ -195,7 +190,6 @@ it(
     );
     expect(report.status).toBe(200);
 
-    // A job whose last run failed.
     await server.setFault("fail:housekeeping:audit-cleanup");
     try {
       const ended = await local.json(["housekeeping", "run", "audit-cleanup"]);
@@ -204,7 +198,6 @@ it(
       await server.clearFault();
     }
 
-    // A connector that failed its last run, one that reports problems, and one that went quiet.
     const connectorOf = async (label: string) => {
       const made = await connectorOn(server, label);
       const as = new Cli(requireBinary(), server.apiUrl, made.key);
@@ -266,7 +259,6 @@ it(
     expect(byReference.has(quiet.id)).toBe(false);
     await expectMatchesSchema("GET", "/attention", 200, concerns);
 
-    // A revoked folder no longer needs a look.
     await writer.json(["folders", "revoke", folder.item.id]);
     const withoutFolder = await local.json<Inventory>(["attention"]);
     expect(
@@ -290,7 +282,6 @@ it(
         .sort(),
     ).toEqual([soon.id, later.id].sort());
 
-    // Revoked keys no longer need a look.
     await local.json(["keys", "revoke", soon.id]);
     await local.json(["keys", "revoke", later.id]);
     const revoked = await local.json<Inventory>(["attention"]);

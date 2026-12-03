@@ -30,7 +30,6 @@ function hashOf(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-/** A link's bytes, fetched with no credential at all. */
 async function fetchLink(url: string, headers: Record<string, string> = {}) {
   const response = await fetch(url, { headers });
   return {
@@ -40,12 +39,7 @@ async function fetchLink(url: string, headers: Record<string, string> = {}) {
   };
 }
 
-/**
- * A refused link: a status outside 2xx, and none of the blob's bytes. The
- * status itself is the signer's own, and the instance and an object store
- * answer a dead link with different ones; a client holding a link must not
- * care which of them signed it.
- */
+// The refusal's status is the signer's own, and the instance and an object store answer a dead link with different ones; a client must not care which signed it.
 function expectRefused(
   fetched: Awaited<ReturnType<typeof fetchLink>>,
   content: Uint8Array,
@@ -54,7 +48,6 @@ function expectRefused(
   expect(fetched.bytes).not.toEqual(content);
 }
 
-/** This run's own bytes, so no earlier run's item names or types them. */
 function bytesOf(words: string): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(`${words} ${ctx.runId}`);
 }
@@ -66,10 +59,6 @@ interface Answered {
   error?: { code?: string; details?: Record<string, unknown> };
 }
 
-/**
- * One request to the instance with the suite key, for what the client has no
- * method for: a header it would add or a query it would not send.
- */
 async function call(
   method: string,
   path: string,
@@ -439,8 +428,6 @@ describe("blob correctness", () => {
       expect(answer.data.hash).toBe(hashOf(content));
       expect(answer.data.size_bytes).toBe(content.byteLength);
     }
-    // Whichever request got there first fixed the type, and every answer
-    // names that one.
     const recorded = new Set(answers.map((answer) => answer.data.mime_type));
     expect(recorded.size).toBe(1);
     const [fixed] = [...recorded];
@@ -452,7 +439,6 @@ describe("blob correctness", () => {
     expect(served.status).toBe(200);
     expect(served.headers.get("content-type")).toBe(fixed);
     expect(hashOf(new Uint8Array(served.data))).toBe(hash);
-    // One blob, one row per store holding it.
     const copies = (await client.listBlobCopies(hash)).data.data;
     expect(new Set(copies.map((row) => row.store_id)).size).toBe(copies.length);
   });
@@ -478,7 +464,6 @@ describe("blob correctness", () => {
     expect(open.headers.get("content-length")).toBe("6");
     expect(text(open)).toBe("456789");
 
-    // The last byte is in the blob, the first one past it is not.
     const last = await ranged("bytes=9-");
     expect(last.status).toBe(206);
     expect(last.headers.get("content-range")).toBe("bytes 9-9/10");
@@ -490,8 +475,6 @@ describe("blob correctness", () => {
     expect(clamped.headers.get("content-range")).toBe("bytes 7-9/10");
     expect(text(clamped)).toBe("789");
 
-    // A range that ends where it starts is the smallest there is; one that
-    // ends before it starts is refused.
     const single = await ranged("bytes=5-5");
     expect(single.status).toBe(206);
     expect(text(single)).toBe("5");
@@ -607,7 +590,6 @@ describe("blob correctness", () => {
       }
     }
 
-    // An upload takes no query at all, and stores nothing when it is refused.
     const fresh = bytesOf("sent with a stray query key");
     const refusedUpload = await call("POST", `/blobs?${stray}`, {
       body: fresh,
@@ -636,8 +618,6 @@ describe("blob correctness", () => {
     expect(defaulted.status).toBe(200);
     expect(defaulted.data.ttl_seconds).toBe(3600);
 
-    // The smallest lifetime asked for is given, the cap is the most, and
-    // one past the cap is answered with the cap.
     for (const [asked, given] of [
       [1, 1],
       [604_800, 604_800],

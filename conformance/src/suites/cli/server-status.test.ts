@@ -7,16 +7,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Cli, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * `marfa server status` says how the server answered `/health`, and leaves by
- * 0 whenever it can say. The install is a folder of this file's own that
- * names a Docker container, with a stand-in `docker` that reports the
- * container running, and the health door is a listener of this file's own, so
- * what the server answers is what each scenario chooses.
- */
+// The install is a folder of this file's own naming a Docker container, with a stand-in `docker` that reports it running; the health door is a listener of this file's own.
 
 let dir: string;
-/** What the stand-in container answers when asked for its configuration. */
 let held: string;
 let health: Server;
 let answer: { status: number; body: string } = { status: 200, body: "{}" };

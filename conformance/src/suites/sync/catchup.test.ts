@@ -5,19 +5,7 @@ import { createTestContext, trackItem, cleanup } from "../../utils/setup.js";
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * "A modification time moves when the item changes": every reconnect runs an
- * incremental catch-up before resuming the stream, bounded by that time.
- *
- * The catch-up exists because a cursor the log no longer serves leaves a
- * client with nothing to resume from. Reading everything modified since the
- * last pass closes that gap — but only if "modified" means what a client
- * thinks it means. Tags and extensions live in a sidecar table, and a
- * server that writes the sidecar without moving the item's modification time
- * makes a metadata change invisible to this read. What comes back is a short
- * list that looks complete: nothing errors, and the client believes it is
- * caught up.
- */
+// Tags and extensions live in a sidecar table: a server that writes the sidecar without moving the item's modification time makes a metadata change invisible to the incremental catch-up, which reads a short list that looks complete.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -51,11 +39,7 @@ async function idsModifiedSince(boundary: string): Promise<Set<string>> {
 
 describe("the modification time a catch-up reads", () => {
   it("moves when a tag is written, not only when a property is", async () => {
-    // The read this rule serves is bounded by modification time, so a tag
-    // write that does not move it makes the whole catch-up blind to metadata
-    // — and the read still answers 200 with a short list that looks complete.
-    // Checking the bump directly is what catches that, whatever the catch-up
-    // filter itself does with the bound.
+    // Checks the bump directly: a tag write that does not move the modification time leaves the catch-up blind to metadata, and it still answers 200 with a short list.
     const tagged = await client.createItem({
       type: "core.note",
       source: ctx.source,

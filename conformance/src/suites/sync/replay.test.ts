@@ -15,18 +15,7 @@ import {
 } from "../../utils/stream.js";
 import { openEventStream } from "../../utils/sse.js";
 
-/**
- * "A replay is what a live subscriber would have seen": what a reconnecting
- * client reads out of the log has to be what a connected client was sent.
- *
- * Both cases here are about a gap that closes silently. A client resumes from
- * its cursor, receives a backlog, applies it and believes it is caught up. If
- * the replay path resolves a filter differently from the live path, or if a
- * write never reached the log to be replayed, the client is missing items and
- * has no way to know — nothing errors, and the next reconnect replays the same
- * incomplete backlog. Only a full re-import recovers it, and nothing asks for
- * one.
- */
+// Both cases are about a gap that closes silently: if the replay path resolves a filter differently from the live path, or a write never reached the log, the client is missing items with nothing erroring, and only a full re-import recovers it.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -53,7 +42,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Every item id named by any frame in a set. */
 function itemIds(events: { data: unknown }[]): Set<string> {
   return new Set(
     events
@@ -77,7 +65,6 @@ describe("replay", () => {
   it("resolves a type filter through the same subtree the live stream does", async (context) => {
     const eventId = await baselineEventId(apiUrl, apiKey, context.signal);
 
-    // A descendant of the filtered type, and a control that is not one.
     const child = await client.createItem({
       type: childType,
       source: ctx.source,
@@ -97,12 +84,7 @@ describe("replay", () => {
     ).toBe(true);
     trackItem(ctx, unrelated.data.item.id);
 
-    // Written last, and the only reason this read can end on an observation.
-    // A replay is a scan of the log from the resume point, and every item above
-    // was committed before the subscription opened, so a sentinel that has
-    // arrived is proof the scan passed everything ahead of it. Reading to a
-    // quiet window instead would make a slow page and a dropped item the same
-    // result, and the case would then report a filter defect for a pause.
+    // Written last, and the only reason this read can end on an observation: a replay scans the log from the resume point, so an arrived sentinel proves the scan passed everything ahead of it; a quiet window would make a slow page and a dropped item the same result.
     const sentinel = await makeNote("replay-subtype-sentinel");
 
     const { events } = await withStream(
@@ -137,12 +119,7 @@ describe("replay", () => {
     await makeNote("replay-bulk-marker");
     const eventId = await baselineEventId(apiUrl, apiKey, context.signal);
 
-    // `enable_fanout: false` is the point of the case, not a detail. The flag
-    // governs outbound work — webhook delivery and reactive runs — and never
-    // whether the write is recorded. A server that read it as "do not publish"
-    // would drop these items from the log, and the only client that notices is
-    // one catching up after an import: the items are all there on a full read,
-    // and absent from every replay forever.
+    // `enable_fanout: false` is the point of the case: the flag governs outbound work and never whether the write is recorded, and a server that read it as "do not publish" would drop the items from every replay.
     const bulk = await client.bulkItems({
       enable_fanout: false,
       items: [
@@ -162,23 +139,17 @@ describe("replay", () => {
       bulk.ok,
       `the bulk write was refused: ${JSON.stringify(bulk.error)}`,
     ).toBe(true);
-    // Recorded off the write rather than by reading a listing back. A bulk
-    // response reports outcomes rather than items, so an extraction that
-    // assumes the single-create shape silently records nothing and the items
-    // outlive the run.
+    // Recorded off the write rather than a listing: a bulk response reports outcomes, so an extraction assuming the single-create shape silently records nothing and the items outlive the run.
     const bulkIds = bulk.data.results
       .map((r) => r.id)
       .filter((id): id is string => typeof id === "string");
     for (const id of bulkIds) trackItem(ctx, id);
-    // Before anything else, because an entry the server skipped or refused
-    // carries no id: a short list here means items were not written, and every
-    // assertion below would then be reporting on a write that never happened.
+    // Before anything else: a skipped or refused entry carries no id, so a short list means items were not written.
     expect(
       bulkIds,
       `the bulk write did not create two items: ${JSON.stringify(bulk.data.results)}`,
     ).toHaveLength(2);
 
-    // Written last, for the reason the sibling case gives.
     const sentinel = await makeNote("replay-bulk-sentinel");
 
     const { events } = await withStream(

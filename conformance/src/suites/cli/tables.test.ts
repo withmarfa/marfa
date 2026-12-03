@@ -4,12 +4,6 @@ import { cleanup, trackItem, trackType } from "../../utils/setup.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 
-/**
- * An agent with a key declares a type with a table, holds an item of it, and
- * writes, reads, filters, totals, deletes and undoes the item's rows, all
- * from the terminal.
- */
-
 interface Row {
   id: string;
   values: Record<string, unknown>;

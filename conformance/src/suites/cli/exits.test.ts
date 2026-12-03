@@ -11,14 +11,6 @@ import { answers } from "../../device/marfa-answers.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The exit codes `marfa --help` documents but Ctrl-C's 130, which
- * `cli/command-changes-interrupted` holds, each reached once against
- * the real server, so an agent reading the code alone classifies the
- * outcome the way the binary meant it: done, refused, wrong command line,
- * environment, the device rules, the credential.
- */
-
 let c: CliContext;
 let dir: string;
 
@@ -322,7 +314,6 @@ describe("the exit codes", () => {
     const store = join(dir, "copy");
     const made = await c.cli.run(["--json", "device", "--db", store, "status"]);
     expect(made.code, made.stderr).toBe(0);
-    // A never-hydrated copy answers local reads, but has no cursor to catch up.
     expect(
       await c.cli.json(["device", "--db", store, "items", "list"]),
     ).toEqual({ data: [], next_cursor: null, completeness: "complete" });

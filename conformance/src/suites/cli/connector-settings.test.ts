@@ -15,12 +15,7 @@ import {
 } from "../../utils/plugin-connector.js";
 import { Cli, requireBinary } from "./harness.js";
 
-/**
- * An owner sets a plugin connector's settings from the terminal: plain values
- * on the command line, each as its kind, and a secret only on standard input,
- * never printed. The server is this file's own, since plugins are the
- * instance's.
- */
+// A server of its own: plugins are the instance's.
 
 let server: FreshServer;
 let cli: Cli;
@@ -123,7 +118,6 @@ describe("a connector's settings from the terminal", () => {
       set: true,
     });
     expect((await settingOf(name, "pictures")).value).toBe(true);
-    // Text stays text, though it reads as a number.
     expect((await settingOf(name, "code")).value).toBe("0042");
 
     const wrongKind = await cli.refused([
@@ -183,7 +177,6 @@ describe("a connector's settings from the terminal", () => {
     expect(listed.code, listed.stderr).toBe(0);
     expect(listed.stdout + listed.stderr).not.toContain(secret);
 
-    // The connector reads the value as typed, without the line ending.
     const host = await linkedHost(server, owner, `cli ${fresh()}`);
     expect((await owner.assignConnector(name, host.id)).status).toBe(200);
     const connector = await connectorKey(server, host, name);

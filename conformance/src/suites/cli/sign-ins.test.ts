@@ -3,8 +3,6 @@ import { cleanup, trackKey } from "../../utils/setup.js";
 import { cliContext, releaseHeld, unique } from "./harness.js";
 import type { CliContext } from "./harness.js";
 
-/** Sign-ins from the terminal, through the private socket alone. */
-
 let c: CliContext;
 
 beforeAll(async () => {

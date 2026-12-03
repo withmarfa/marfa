@@ -1,8 +1,3 @@
-/**
- * Load test result types and persistence utilities.
- * Each scenario writes structured JSON to reports/load/ for aggregation.
- */
-
 import { writeFile, mkdir } from "fs/promises";
 import { existsSync } from "fs";
 import { percentile } from "../../utils/timing.js";
@@ -16,11 +11,11 @@ export interface LoadMetrics {
   max: number;
   runs: number;
   errors: number;
-  throughput?: number; // ops/sec or items/sec
+  throughput?: number;
 }
 
 export interface LoadThreshold {
-  target: string; // e.g. "p95 < 100ms"
+  target: string;
   passed: boolean;
 }
 

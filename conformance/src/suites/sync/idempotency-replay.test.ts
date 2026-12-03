@@ -26,23 +26,8 @@ import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 
-/**
- * A retained answer is replayed only while the credential asking again is
- * still authorized for everything that answer did and disclosed.
- *
- * `idempotency.test.ts` holds that a repeat is the first write's answer. Here
- * the credential is narrowed between the first request and the repeat with
- * `PATCH /keys/{id}`, so a repeat that is served from the record without a
- * second look at the grants would hand back what the key can no longer see or
- * do. A refused repeat is not a replay: it carries no `Idempotency-Replayed`
- * header, it writes and announces nothing, and it keeps the record, so
- * restoring the grant gets the first answer back with the first status.
- *
- * Each case narrows by the one grant under test and leaves the rest of the
- * key whole, so the refusal can only be that grant's. Each also shows the
- * repeat replays before the narrowing, which is what gives the refusal its
- * meaning: a server that refused every repeat would pass the refusal alone.
- */
+// A retained answer is replayed only while the credential asking again is still authorized for everything the answer did and disclosed: the key is narrowed with `PATCH /keys/{id}` between the first request and the repeat.
+// Each case narrows by the one grant under test, so the refusal can only be that grant's, and shows the repeat replaying before the narrowing: a server that refused every repeat would pass the refusal alone.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -75,7 +60,6 @@ interface Actor {
 
 let minted = 0;
 
-/** A key that holds every grant the cases narrow, under a source of its own. */
 async function mint(overrides: Partial<ApiKeyRequest> = {}): Promise<Actor> {
   const label = `replay-${String(++minted)}`;
   const source = `${ctx.source}-${label}`;
@@ -97,7 +81,6 @@ async function mint(overrides: Partial<ApiKeyRequest> = {}): Promise<Actor> {
   };
 }
 
-/** The owner can assign claims outside the fixture key's own sources. */
 async function grant(
   actor: Actor,
   changes: Partial<ApiKeyRequest>,
@@ -107,7 +90,6 @@ async function grant(
   expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
 }
 
-/** The same request under one fresh key, each time it is called. */
 function keyed(
   actor: Actor,
   method: Method,
@@ -127,7 +109,6 @@ function replayedHeader(answer: Answer): string | null {
   return answer.headers.get("Idempotency-Replayed");
 }
 
-/** The first answer to a key: written, so nothing marks it a replay. */
 function expectFirst(answer: Answer, status: number): void {
   expect(
     answer.status,
@@ -139,7 +120,6 @@ function expectFirst(answer: Answer, status: number): void {
   ).toBeNull();
 }
 
-/** The first answer again, with its status and body, marked as a replay. */
 function expectReplay(answer: Answer, first: Answer): void {
   expect(
     answer.status,
@@ -149,7 +129,6 @@ function expectReplay(answer: Answer, first: Answer): void {
   expect(answer.data).toEqual(first.data);
 }
 
-/** A refused repeat: its own status and code, and no replay marker. */
 function expectRefused(answer: Answer, status: number, code: string): void {
   expect(
     answer.status,
@@ -194,7 +173,6 @@ async function note(
 
 let tableType: string | undefined;
 
-/** An item whose type declares a `spend` table. */
 async function tableHolder(): Promise<MarfaItem> {
   if (tableType === undefined) {
     const type = `user.replay_rows_${ctx.runId.replaceAll("-", "_")}`;
@@ -479,8 +457,6 @@ describe("a retained answer after its credential is narrowed", () => {
   it("refuses the replay of a conflict envelope once the key cannot read the item it disclosed", async () => {
     const actor = await mint();
     const item = await note();
-    // Another writer retypes the item, so the conflict names the item as it is
-    // (a task) and as the stale write read it (a note).
     const moved = await client.updateItem(item.id, {
       version: item.version,
       type: "core.task",
@@ -500,8 +476,6 @@ describe("a retained answer after its credential is narrowed", () => {
     });
     expectReplay(await ask(), first);
 
-    // The key still reads the current item and writes it, but not the
-    // snapshot the stale write was based on.
     await grant(actor, { type_permissions: { "core.task": "write" } });
     expect((await actor.client.getItem(item.id)).status).toBe(200);
     const withoutAncestor = await ask();
@@ -942,7 +916,6 @@ interface Prepared {
   body?: unknown;
 }
 
-/** The request one door answers, with whatever items it acts on made first. */
 async function prepare(door: string): Promise<Prepared> {
   const [method, template] = door.split(" ") as [Method, string];
   const trashed = async (): Promise<MarfaItem> => {
@@ -1149,19 +1122,11 @@ describe("guards the replay on every idempotent write operation", () => {
 });
 
 interface ChangedBetween {
-  /** The request sent twice under one key. */
   send: Prepared;
-  /** What another credential changes between the two sends. */
   between: () => Promise<void>;
-  /** The item's state once the repeat is answered: the change made between. */
   kept: () => Promise<void>;
 }
 
-/**
- * A metadata or extension write sent twice under one key, with another
- * credential's change to the same tags or namespace landing between the two.
- * A repeat applied a second time would undo that change.
- */
 async function changedBetween(door: string): Promise<ChangedBetween> {
   const [method] = door.split(" ") as [Method, string];
   const tags = async (id: string): Promise<string[]> => {
@@ -1317,7 +1282,6 @@ describe("the key on operations that do not take it, and on a refused write", ()
     const ask = (method: Method, path: string, body: unknown) =>
       keyed(actor, method, path, body);
 
-    // POST /items/bulk: each repeat is a create, so two items.
     const tag = `replay-bulk-${ctx.runId}`;
     expect(
       listsIdempotencyKey(document.data.paths, "/items/bulk", "POST"),

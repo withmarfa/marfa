@@ -49,8 +49,6 @@ describe("edge cascade semantics", () => {
     const del = await client.deleteItem(parent);
     expect(del.ok).toBe(true);
 
-    // The child is trashed with its parent: hidden from a direct read and
-    // present in the trashed listing.
     const fetched = await client.getItem(child);
     expect(fetched.status).toBe(404);
     const trashed = await client.listItems({
@@ -81,7 +79,6 @@ describe("edge cascade semantics", () => {
       trackEdge(ctx, edge.data.edge.id);
     }
 
-    // Trashed on its own first, so the parent's trash does not take it.
     expect((await client.deleteItem(alone)).ok).toBe(true);
     expect((await client.deleteItem(parent)).ok).toBe(true);
     for (const id of [child, grandchild]) {
@@ -232,8 +229,6 @@ describe("edge cascade semantics", () => {
     expect((await client.getItem(parent)).status).toBe(404);
     expect((await client.getItem(sibling)).status).toBe(404);
 
-    // The parent's restore still brings back the sibling its trash took,
-    // and answers for the child already back rather than refusing.
     expect((await client.restoreItem(parent)).ok).toBe(true);
     expect((await client.getItem(sibling)).status).toBe(200);
   });
@@ -279,9 +274,6 @@ describe("edge cascade semantics", () => {
   });
 
   it("attached-to takes nothing from the attachment's side: deleting the attachment leaves the host intact", async () => {
-    // attached-to direction: source = attachment, target = host. The host's
-    // side goes the other way: its attachments go with it
-    // (`edges-parts.test.ts`).
     const attachment = await makeItem("attachment");
     const host = await makeItem("host");
 
@@ -488,7 +480,6 @@ describe("edge cascade semantics", () => {
     expect(refused.error?.error.code).toBe("edge_constraint_violation");
     expect(blockedBy(refused).sort()).toEqual([...blockers].sort());
 
-    // A delete of the same item names the same edges.
     const deleted = await client.deleteItem(root);
     expect(deleted.status).toBe(400);
     expect(blockedBy(deleted).sort()).toEqual(blockedBy(refused).sort());
@@ -512,11 +503,7 @@ describe("edge cascade semantics", () => {
       expect(reg.status, JSON.stringify(reg.error)).toBe(201);
     };
 
-    // An item reaches the bin holding an edge of a blocking type only when
-    // the type was registered otherwise at the time: a delete is refused
-    // while a blocking edge stands. So the type is registered to orphan, the
-    // item is trashed holding its edges, and the registration is replaced
-    // by one that blocks.
+    // A delete is refused while a blocking edge stands, so the type is registered to orphan, the item trashed with its edges, and the registration replaced by one that blocks.
     await register("orphan");
     trackEdgeType(ctx, etId);
     const held = await makeItem("pb-held");
@@ -554,7 +541,6 @@ describe("edge cascade semantics", () => {
     expect(blocked.status).toBe(400);
     expect(blocked.error?.error.code).toBe("edge_constraint_violation");
 
-    // Both edges of the trashed item are still stored, held by the type.
     expect((await client.getEdge(inbound.data.edge.id)).status).toBe(200);
     expect((await client.getEdge(outbound.data.edge.id)).status).toBe(200);
 
@@ -589,7 +575,6 @@ describe("edge cascade semantics", () => {
     expect(moved.data.item.state).toBe("trashed");
     expect((await client.getItem(child)).status).toBe(404);
 
-    // Recorded as taken with the parent, so leaving the bin brings it back.
     const back = await client.transitionItem(parent, "active");
     expect(back.status, JSON.stringify(back.error)).toBe(200);
     const restored = await client.getItem(child);
@@ -629,7 +614,6 @@ describe("edge cascade semantics", () => {
     ).toEqual([edgeId]);
     expect((await client.getItem(source)).data.item.state).toBe("active");
 
-    // The bulk-action transition is held by the same edge, per item.
     const tag = `block-bulk-${ctx.runId}`;
     expect((await client.addTags(source, [tag])).ok).toBe(true);
     const queued = await client.bulkAction({
@@ -662,7 +646,6 @@ describe("edge cascade semantics", () => {
     });
     expect(edge.ok).toBe(true);
     trackEdge(ctx, edge.data.edge.id);
-    // Only the parent matches the filter, so the child is taken by the edge.
     expect((await client.addTags(parent, [tag])).ok).toBe(true);
 
     const queued = await client.bulkAction({
@@ -727,7 +710,6 @@ describe("edge cascade semantics", () => {
           Array<{ id: string }> | undefined
       )?.map((e) => e.id) ?? [];
 
-    // A block edge pointing into the item named.
     const named = await makeItem("br-named");
     const pointing = await makeItem("br-pointing");
     const into = await edgeBetween(pointing, named, etId);
@@ -737,7 +719,6 @@ describe("edge cascade semantics", () => {
     expect(blockedBy(refusedInto)).toEqual([into]);
     expect((await client.getItem(named)).data.item.state).toBe("active");
 
-    // A block edge on a child the cascade would take.
     const parent = await makeItem("br-parent");
     const child = await makeItem("br-child");
     const held = await makeItem("br-held");

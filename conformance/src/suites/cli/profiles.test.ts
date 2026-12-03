@@ -16,13 +16,7 @@ import { cliContext, unique } from "./harness.js";
 import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A person names servers in `profiles.toml`, each with where its key comes
- * from, and picks one with `--profile` or `MARFA_PROFILE`. The profile
- * `demo` names the real server, with a key command that prints this file's
- * key; `example` names a listener of this file's own, which records each
- * request's bearer, so a scenario can see which key reached which server.
- */
+// `example` names a listener of this file's own, which records each request's bearer so a scenario can see which key reached which server.
 
 let c: CliContext;
 let dir: string;
@@ -31,11 +25,8 @@ let file: string;
 let listener: Listener;
 let base: Cli;
 
-/** A key that belongs to no server, exported as a person might for another. */
 const OUTSIDE_KEY = "marfa_k1_conformance_outside_key";
-/** The key the listener's profile sends. */
 const EXAMPLE_KEY = "marfa_k1_conformance_example_key";
-/** What a failing key command prints on stdout, which no refusal may show. */
 const PRINTED = "marfa_k1_conformance_printed_by_a_failure";
 
 interface Entry {
@@ -43,7 +34,6 @@ interface Entry {
   key_command?: string[];
 }
 
-/** One section a profile, as a person writes the file by hand. */
 function toml(entries: Record<string, Entry>, extra = ""): string {
   const sections = Object.entries(entries).map(([name, entry]) => {
     const lines = [`[${name}]`, `url = ${JSON.stringify(entry.url)}`];
@@ -76,10 +66,6 @@ function profiles(more: Record<string, Entry> = {}): Record<string, Entry> {
   };
 }
 
-/**
- * Records every request and answers a 503 naming no contract, or, for the
- * root while `root` is set, the real server's root document.
- */
 class Listener {
   readonly bearers: (string | undefined)[] = [];
   root: { contract: string; body: string } | undefined;
@@ -143,8 +129,6 @@ beforeAll(async () => {
       ? join(home, "Library", "Application Support", "Marfa", "profiles.toml")
       : join(home, ".config", "marfa", "profiles.toml");
   write(toml(profiles()));
-  // The variables a person might have exported for another server; each
-  // scenario says which of them it keeps.
   base = c.cli.withEnv({
     HOME: home,
     PROFILE_KEY: c.apiKey,
@@ -205,7 +189,6 @@ describe("profiles", () => {
     expect(who.profile).toBe("demo");
     expect(who.credential?.from).toBe("key_command");
     expect(who.credential?.kind).toBe("key");
-    // Nothing reached the server the variables name, the profile's key least of all.
     expect(listener.bearers).toEqual([]);
   });
 
@@ -230,7 +213,6 @@ describe("profiles", () => {
 
   it("reads no MARFA_PROFILE beside --url or --key", async () => {
     const id = await note();
-    // A profile the file does not have, which would be refused if it were read.
     const missing = base.withEnv({ MARFA_PROFILE: "missing" });
     const missingWitness = await missing
       .withEnv({ MARFA_API_URL: "", MARFA_API_KEY: "" })
@@ -358,7 +340,6 @@ describe("profiles", () => {
       await base.run(["--json", "--profile", "literal", "items", "get", "i1"]);
       expect(listener.bearers).toEqual(["Bearer $PROFILE_KEY"]);
 
-      // What the CLI's standard input carries never reaches the key command.
       const id = await note();
       const read = await base.json<ItemEnvelope>(
         ["--profile", "reader", "items", "get", id],
@@ -591,7 +572,6 @@ describe("profiles", () => {
     expect(jsonRead.code, jsonRead.stderr).toBe(0);
     expect(jsonRead.stderr).toBe("");
 
-    // A refused write prints the line, then the refusal as the last line.
     const refused = await base.run([
       "--json",
       "--profile",

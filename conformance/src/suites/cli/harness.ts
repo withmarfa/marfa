@@ -6,19 +6,6 @@ import { keychainEnv } from "../../utils/keychain.js";
 import { createTestContext } from "../../utils/setup.js";
 import { stopChildAtCleanup } from "../../utils/temp-folder.js";
 
-/**
- * The `marfa` binary, driven as the reference client against the server the
- * run booted.
- *
- * Every scenario here is a person or an agent at a terminal: the binary is
- * spawned with `--json`, its stdout is the answer, its exit code is the
- * verdict, and a refusal is the JSON object on the last line of stderr. The
- * server is reached directly only for a witness (the root document, the
- * published document) or for the person's half of a sign-in, never for the
- * thing a scenario asserts the binary did.
- */
-
-/** The built binary. The same one the device fixtures drive. */
 export function requireBinary(): string {
   const binary = process.env.MARFA_DEVICE_BIN;
   if (binary === undefined || binary === "") {
@@ -29,14 +16,12 @@ export function requireBinary(): string {
   return binary;
 }
 
-/** What one invocation came back with. */
 export interface Outcome {
   code: number;
   stdout: string;
   stderr: string;
 }
 
-/** The refusal envelope the binary prints under `--json`. */
 export interface Refusal {
   error: {
     code: string;
@@ -48,12 +33,7 @@ export interface Refusal {
   exit: number;
 }
 
-/**
- * What the child sees of this process's environment: the system's own
- * variables and the run's folder registry, and nothing of the developer's
- * (a `MARFA_DB`, a kept `MARFA_API_KEY`), so what a scenario passes is all
- * the binary has.
- */
+// The system's own variables and the run's folder registry, and nothing of the developer's (a `MARFA_DB`, a kept key), so what a scenario passes is all the binary has.
 const INHERITED = [
   "PATH",
   "HOME",
@@ -64,11 +44,6 @@ const INHERITED = [
   "MARFA_TEST_FAULT",
 ];
 
-/**
- * Runs the program given after the answer under a terminal, copies what the
- * terminal shows to standard output, types the answer once `[y/N]` appears,
- * and ends with the program's own exit code.
- */
 const TERMINAL = `
 import os, pty, sys
 answer, argv = sys.argv[1], sys.argv[2:]
@@ -93,7 +68,6 @@ _, status = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(status))
 `;
 
-/** The long-running children a file started, killed when the file ends. */
 const held: ChildProcess[] = [];
 
 export class Cli {
@@ -105,17 +79,14 @@ export class Cli {
     readonly extraEnv: Readonly<Record<string, string>> = {},
   ) {}
 
-  /** The same binary under another credential, or under none. */
   as(key: string | undefined): Cli {
     return new Cli(this.binary, this.url, key, undefined, this.extraEnv);
   }
 
-  /** The same binary against another server address. */
   at(url: string): Cli {
     return new Cli(this.binary, url, this.key, undefined, this.extraEnv);
   }
 
-  /** The same binary with more of the environment set. */
   withEnv(extraEnv: Record<string, string>): Cli {
     return new Cli(this.binary, this.url, this.key, this.socketPath, {
       ...this.extraEnv,
@@ -123,7 +94,6 @@ export class Cli {
     });
   }
 
-  /** Selects private machine authority with no ordinary credential. */
   viaSocket(socketPath: string): Cli {
     return new Cli(this.binary, this.url, undefined, socketPath, this.extraEnv);
   }
@@ -147,7 +117,6 @@ export class Cli {
     return { ...env, ...this.extraEnv };
   }
 
-  /** Runs the binary and answers whatever it did, refusal or not. */
   async run(
     args: string[],
     options: {
@@ -155,7 +124,6 @@ export class Cli {
       /** A file redirected onto standard input. A pipe would not stat as that file. */
       stdinPath?: string;
       undecodable?: { name: string; text: string };
-      /** The folder the person runs the command in. */
       cwd?: string;
     } = {},
   ): Promise<Outcome> {
@@ -216,15 +184,7 @@ export class Cli {
     });
   }
 
-  /**
-   * Runs with `--json` and answers the parsed stdout. A non-zero exit throws
-   * with the envelope, because a scenario that meant to be refused asks
-   * through `refused` instead, and one that did not should stop here. An
-   * empty stdout throws too: a binary that printed nothing is not proven
-   * by its exit code alone. A door that answers `204` is printed as
-   * `null`, which is an answer, so a scenario that reads one follows it
-   * with the read that shows what the door did.
-   */
+  // Throws on a non-zero exit or an empty stdout: a binary that printed nothing is not proven by its exit code. A `204` prints as `null`, so follow it with a read.
   async json<T = unknown>(
     args: string[],
     options: { stdin?: string } = {},
@@ -248,12 +208,7 @@ export class Cli {
     }
   }
 
-  /**
-   * Runs with `--json` expecting a refusal, and answers the envelope and the
-   * exit code. The envelope is the last line of stderr, after any plain
-   * line such as a warning or the write line. A zero exit throws: a scenario
-   * asserting a refusal must not pass on a success.
-   */
+  // The envelope is the last line of stderr, after any plain line. A zero exit throws, so a refusal assertion cannot pass on a success.
   async refused(
     args: string[],
     options: { stdin?: string } = {},
@@ -276,14 +231,7 @@ export class Cli {
     return { code: outcome.code, envelope };
   }
 
-  /**
-   * Runs the binary with a terminal for its input and output, as a person
-   * types at it, and sends `answer` and a new line once the terminal shows
-   * a `[y/N]` question. A terminal is made by Python's `pty`, which every
-   * system the contract runs on carries. The terminal holds standard output
-   * and standard error together, so `stdout` answers both and `stderr` is
-   * empty. Colors are off.
-   */
+  // Under a terminal made by Python's `pty`, which every system the contract runs on carries; stdout holds both streams and stderr is empty.
   async runAtTerminal(args: string[], answer: string): Promise<Outcome> {
     const child = spawn(
       "python3",
@@ -309,12 +257,7 @@ export class Cli {
     return { code: code ?? -1, stdout, stderr };
   }
 
-  /**
-   * Starts a long-running command and leaves it to the caller, who reads
-   * its stdout and stderr; the child is killed when the file ends if the
-   * scenario did not see it out, so a failing scenario does not leave a
-   * binary polling a server that is about to stop.
-   */
+  // Killed when the file ends if the scenario did not see it out, so a failing one leaves no binary polling a server that is about to stop.
   hold(args: string[], options: { json?: boolean } = {}): ChildProcess {
     const json = options.json ?? true;
     const child = spawn(
@@ -331,7 +274,6 @@ export class Cli {
   }
 }
 
-/** Ends every held child a file started; part of every file's cleanup. */
 export function releaseHeld(): void {
   for (const child of held.splice(0)) {
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -340,19 +282,12 @@ export function releaseHeld(): void {
 
 export interface CliContext {
   ctx: TestContext;
-  /** The binary under this file's own key, with its own source. */
   cli: Cli;
-  /** The binary under an ordinary key holding all named management permissions. */
   operator: Cli;
   apiUrl: string;
   apiKey: string;
 }
 
-/**
- * A key of this file's own, minted the way every other suite mints one, so
- * every item the scenarios write is attributable to this file and torn down
- * with it.
- */
 export async function cliContext(file: string): Promise<CliContext> {
   const { ctx, apiUrl, apiKey } = await createTestContext("cli", file);
   const binary = requireBinary();
@@ -369,12 +304,10 @@ export async function cliContext(file: string): Promise<CliContext> {
   };
 }
 
-/** A unique tag or title for a scenario, so a search finds only its own. */
 export function unique(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** The item inside a write door's answer. */
 export interface ItemEnvelope {
   item: {
     id: string;
@@ -391,12 +324,7 @@ export interface ItemEnvelope {
   acknowledged?: boolean;
 }
 
-/**
- * The child's exit code once it has closed. A child that closed before
- * this was asked answers at once, because the event it fired is not
- * fired again and a scenario waiting for it would time out with nothing
- * to say.
- */
+// Answers at once for a child already closed: its close event is not fired again, and a wait would time out.
 export async function once(
   process: ChildProcess,
   event: "close" | "exit",

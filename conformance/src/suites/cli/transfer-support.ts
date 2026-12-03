@@ -10,7 +10,6 @@ import { expect } from "vitest";
 import { trackItem } from "../../utils/setup.js";
 import type { Cli, CliContext } from "./harness.js";
 
-/** What `--json` prints for a preview. */
 export interface Preview {
   counts: { new: number; changed: number; unchanged: number; refused: number };
   columns: { header: string; to: string | null }[];
@@ -30,7 +29,6 @@ export interface Preview {
   }[];
 }
 
-/** What `--json` prints for a finished import. */
 export interface Report {
   finish: { command: string | null; note: string } | null;
   saved: boolean;
@@ -57,14 +55,12 @@ export interface Report {
   };
 }
 
-/** The one document an import prints under `--json`. */
 export interface Run {
   preview: Preview;
   saved: boolean;
   report?: Report;
 }
 
-/** What `--json` prints for an export. */
 export interface Exported {
   records: number;
   format: string;
@@ -73,38 +69,27 @@ export interface Exported {
   guarded_cells: number;
 }
 
-/** An answer a front sends in place of the real server's. */
 export interface Answer {
   status: number;
   headers?: Record<string, string>;
   body?: unknown;
 }
 
-/** What a request carried, for a hook to look at. */
 export interface Sent {
   headers: IncomingHttpHeaders;
   body: string;
 }
 
 export interface Hooks {
-  /** Answers in place of the real server; the request goes no further. */
   reply?: (method: string, path: string, sent: Sent) => Promise<Answer | void>;
-  /** Acts before a request goes on; answering true drops the connection instead. */
   before?: (
     method: string,
     path: string,
     sent: Sent,
   ) => Promise<boolean | void>;
-  /** Acts after the real server has answered; answering true drops the connection instead of sending the answer back. */
   after?: (method: string, path: string, sent: Sent) => Promise<boolean | void>;
 }
 
-/**
- * A workbook of the sheets given, each a list of rows. A cell is a text or a
- * number, or one of `{ date: serial }` (a number the date format shows),
- * `{ formula, result }` (a formula with the result the file saved, or none) and
- * `{ error }` (an error cell).
- */
 const WORKBOOK = `
 import sys, json, zipfile
 path, sheets = sys.argv[1], json.loads(sys.argv[2])
@@ -142,11 +127,6 @@ export type Cell =
   | { formula: string; result?: number }
   | { error: string };
 
-/**
- * What the import and export fixtures share: files in a folder of the file's
- * own, an import run under `--json`, and a server on a local port that sends
- * every request on to the real one.
- */
 export function transferKit(c: CliContext, dir: string) {
   const servers: Server[] = [];
   let contract: string | undefined;
@@ -156,7 +136,6 @@ export function transferKit(c: CliContext, dir: string) {
   };
 
   return {
-    /** Writes a workbook of the sheets given and answers its path. */
     workbook(sheets: Record<string, Cell[][]>): string {
       const path = join(dir, `${randomUUID()}.xlsx`);
       const made = spawnSync("python3", [
@@ -170,14 +149,12 @@ export function transferKit(c: CliContext, dir: string) {
       return path;
     },
 
-    /** Writes a file under a name of its own and answers its path. */
     write(name: string, text: string | Buffer): string {
       const path = join(dir, `${randomUUID()}-${name}`);
       writeFileSync(path, text);
       return path;
     },
 
-    /** The address of a server that acts at the moments `hooks` names. */
     async front(hooks: Hooks = {}): Promise<string> {
       const server = createServer((req, res) => {
         const chunks: Buffer[] = [];
@@ -245,7 +222,6 @@ export function transferKit(c: CliContext, dir: string) {
       return `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
     },
 
-    /** Runs an import under `--json`, and tracks every item it made for clean-up. */
     async importing(
       kind: "rows" | "items",
       cli: Cli,
@@ -268,18 +244,12 @@ export function transferKit(c: CliContext, dir: string) {
   };
 }
 
-/** What a debug build says on stderr once it has set its stop, where `stop-notice` is a fault it was given. */
 const STOP_NOTICE = "marfa-test: stop raised";
 const STOP_NOTICE_WAIT_MS = 10_000;
 
-/** The fault that makes a debug build say when its stop is set. */
 export const STOP_FAULT = { MARFA_TEST_FAULT: "stop-notice" };
 
-/**
- * Ctrl-C for a held command started with `STOP_FAULT`, answering once the
- * command says its stop is set, so a request held open until then is
- * answered only to a command that can notice the stop.
- */
+// Ctrl-C once the command says its stop is set, so a request held open until then is answered only to a command that can notice the stop.
 export function interrupter(child: ChildProcess): () => Promise<void> {
   const noticed = new Promise<void>((resolve, reject) => {
     const limit = setTimeout(() => {

@@ -18,39 +18,9 @@ import type { SseEvent } from "../../utils/sse.js";
 import { detectSyncCapabilities, requireRule } from "./capabilities.js";
 import type { SyncCapabilities } from "./capabilities.js";
 
-/**
- * A repeated write under one idempotency key is the same write.
- *
- * Every item and edge write door accepts an `Idempotency-Key`. The header is
- * optional in the sense that the caller chooses whether to send one, never in
- * the sense that the server chooses whether to honor one.
- *
- * The acknowledged repeat in `acknowledged.test.ts` is the other mechanism for
- * a resent write, and the two are easy to confuse: one collapses a retry by a
- * header the caller invents, the other by the item id the caller already
- * minted.
- *
- * **A key is minted per mutation, so it names one request and not a slot.**
- * Sending a different request under a key that has already been used is a
- * caller bug rather than a retry, and the server refuses it with `422
- * idempotency_key_reused` rather than serving an answer to a request nobody
- * made. That refusal is its own case below. It also has to be kept out of the
- * *other* cases: a repeat has to be byte-identical to be a repeat, which is
- * what a queue resends anyway, and writing one of these with a changed body
- * asserts the refusal by accident.
- *
- * This is the rule that makes an offline queue safe to drain. A client that
- * sends a create and loses the response has no way to know whether the write
- * landed; its only options are to retry, or to drop the user's work. It
- * retries, and without a key on the server every retry is a new item — which is
- * the single most common way an offline client corrupts a library, because it
- * happens on exactly the flaky connection that made the queue necessary.
- *
- * The keyed answer has to be the *stored result*, not merely a success. A
- * server that answered a repeat by performing the write again would keep one
- * item and still step the version twice, and a client reconciling against its
- * own pending mutation would see a version it cannot account for.
- */
+// A key is minted per mutation, so it names one request, not a slot: a different request under a used key is refused with `422 idempotency_key_reused`, and a repeat must be byte-identical, as a queue resends it, or a changed body asserts the refusal by accident.
+// The keyed answer has to be the stored result, not merely a success: a server that performed the write again would keep one item and step the version twice.
+// `acknowledged.test.ts` holds the other mechanism: a retry collapsed by the item id the caller minted.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -114,27 +84,13 @@ describe("idempotency keys", () => {
       "a retry under the same key created a second item, which is a duplicate the user never asked for",
     ).toBe(first.data.item.id);
 
-    // The id above already rules out a second item, because a create carrying
-    // no id of its own mints a fresh one every time it executes. This rules
-    // out the other re-run: the write applied a second time onto the item it
-    // had just made, which keeps one item and steps the version twice, and
-    // leaves a client reconciling its own pending write facing a version it
-    // cannot account for.
+    // The id rules out a second item; this rules out the write applied again onto the item it just made, which keeps one item and steps the version twice.
     expect(
       repeat.data.item.version,
       "the repeat performed the write again instead of replaying the stored result",
     ).toBe(first.data.item.version);
 
-    // What the client is actually told. Everything above is inferred from
-    // the item — the same id, the same version — which a client can only
-    // check by holding the first response and comparing. `Idempotency-
-    // Replayed` is the server saying it directly, and it is what lets a
-    // client that lost the first response know which of the two it has.
-    //
-    // Both arms, deliberately. A header sent on every response would
-    // satisfy an assertion that only reads the repeat, and would carry no
-    // information at all — so the absent arm is what gives the present one
-    // its meaning.
+    // `Idempotency-Replayed` says directly what the item only implies. Both arms: a header sent on every response would satisfy an assertion that only reads the repeat, so the absent arm gives the present one its meaning.
     expect(
       first.headers.get("Idempotency-Replayed"),
       "a first write announced itself as a replay, so the header cannot tell a stored result from a fresh one",
@@ -304,10 +260,6 @@ describe("idempotency keys", () => {
     expect(first.ok).toBe(true);
     trackItem(ctx, first.data.item.id);
 
-    // The same key, a different write. Serving this would hand the caller a
-    // 201 naming an item that holds someone else's content, and the write it
-    // believes it made would never have happened — the exact silent loss the
-    // key exists to prevent, arriving from the other side.
     const reused = await client.rawRequest<ItemEnvelope>("/items", {
       method: "POST",
       headers: { "Idempotency-Key": key },
@@ -362,9 +314,6 @@ describe("idempotency keys", () => {
     });
     expect(first.ok).toBe(true);
 
-    // The same request again, exactly as a queue would resend it: the same
-    // key and the same base version. Without the key this is the shape that
-    // conflicts with itself, because the version it names is now stale.
     const repeat = await client.rawRequest<ItemEnvelope>(`/items/${id}`, {
       method: "PATCH",
       headers: { "Idempotency-Key": key },
@@ -395,29 +344,14 @@ describe("idempotency keys", () => {
     ).toBe(first.data.item.version);
     expect(after.data.item.version).toBe(startingVersion + 1);
 
-    // The content, not only the count. A version is a cheap thing to get
-    // right by accident — a server that swallowed the retry without applying
-    // anything, or applied it twice onto a merged value, lands on this same
-    // number — so a version assertion on its own passes on an item whose
-    // content the retry corrupted.
+    // The content, not only the count: a server that swallowed the retry, or applied it twice onto a merged value, lands on the same version.
     expect(
       after.data.item.properties.body,
       "a retried update reached the right version carrying the wrong content",
     ).toBe("idempotent-update-applied");
   });
 
-  /**
-   * Two more of the ten doors, chosen because they are the ones a shared
-   * assertion would miss.
-   *
-   * The marker rides middleware registered per door from a table, not one
-   * hook over the whole app, so each door is a separate mount and a separate
-   * chance to be wrong. Covering only `POST /items` and `PATCH /items/{id}`
-   * would leave the claim about the other eight resting on reading that
-   * table. These two make it measured on a different resource and on a verb
-   * that returns no row: an edge create, and a delete whose replay is the one
-   * that would otherwise 404.
-   */
+  // Two more of the ten doors: the marker rides middleware registered per door from a table, so each door is a separate mount and a separate chance to be wrong. These two cover a different resource and a verb that returns no row: an edge create, and a delete whose replay would otherwise 404.
   it("announces a replayed edge create", async () => {
     requireRule(caps, "idempotencyKeys");
 
@@ -505,10 +439,7 @@ describe("idempotency keys", () => {
       `a delete was refused: ${JSON.stringify(first.error)}`,
     ).toBe(true);
 
-    // Without the key this is the shape that answers 404: the item is
-    // already gone, so the second attempt has nothing to delete. The
-    // replayed success is the whole point, and the marker is what tells a
-    // client which of the two it received.
+    // Without the key this answers 404: the item is already gone. The replayed success is the point, and the marker tells a client which it received.
     const repeat = await client.rawRequest<unknown>(`/items/${id}`, {
       method: "DELETE",
       headers: { "Idempotency-Key": key },
@@ -619,8 +550,6 @@ describe("idempotency keys", () => {
         body: { type: "core.note", source, properties: { body } },
       });
 
-    // A different request from each under one key: neither is refused for
-    // a key only the other used.
     const shared = `sync-shared-${randomUUID()}`;
     const mine = await create(client, shared, "first credential", ctx.source);
     expect(mine.ok).toBe(true);
@@ -639,8 +568,6 @@ describe("idempotency keys", () => {
     expect(theirs.headers.get("Idempotency-Replayed")).toBeNull();
     expect(theirs.data.item.properties.body).toBe("second credential");
 
-    // The same request from each, each stamped with its own source: the
-    // second is its own write, never the first's stored answer.
     const same = `sync-same-${randomUUID()}`;
     const a = await create(client, same, "one body");
     expect(a.ok).toBe(true);
@@ -662,26 +589,9 @@ describe("idempotency keys", () => {
   });
 });
 
-/**
- * The natural key is the other way a write lands on an item that already
- * exists, and unlike an idempotency key it is not a retry marker: a create
- * naming a `(source, source_id)` the server already holds is an upsert, and
- * the caller may or may not have read the item it is about to overwrite.
- *
- * A `version` is how it says which. Sent, the upsert is conditional and
- * answers exactly what the update door answers; omitted, it stays
- * unconditional, because a caller creating an item it has never seen has no
- * version to name. Without that, a client draining a queue of creates against
- * a library another device has been editing overwrites every item it touches,
- * and the door that enforces the version on `PATCH` is walked straight around
- * by a `POST`.
- */
+// The natural key is the other way a write lands on an existing item, and is not a retry marker: sent with a `version`, the upsert is conditional and answers what the update door does; omitted, it stays unconditional, since a caller creating an item it has never seen has no version to name.
 describe("a create that resolves an existing item", () => {
   it("a bulk entry naming a stale version is refused, and rolls the page back or not as atomic says", async () => {
-    // The same walk-around as the create door, through the door a draining
-    // queue is most likely to use. What the batch must not do is fail
-    // whole: ninety-nine good items should not be lost to one stale entry,
-    // so the refusal is that entry's own outcome.
     const staleId = `bulk-version-${randomUUID()}`;
     const freshId = `bulk-version-fresh-${randomUUID()}`;
 
@@ -704,10 +614,7 @@ describe("a create that resolves an existing item", () => {
     });
     expect(advanced.ok).toBe(true);
 
-    // The good entry first and the stale one second, which is what makes the
-    // rollback observable. Processing stops at the first errored entry, so
-    // with the stale one leading, the good one is never attempted and its
-    // absence afterwards would prove nothing about the transaction.
+    // The good entry first and the stale one second, which makes the rollback observable: processing stops at the first errored entry, so with the stale one leading the good one is never attempted.
     const entries = [
       {
         type: "core.note",
@@ -726,16 +633,12 @@ describe("a create that resolves an existing item", () => {
       },
     ];
 
-    // Atomic by default, so a stale entry rolls the page back exactly as
-    // every other per-entry refusal on this door does, with the inner code
-    // in `details.code`. The batch is refused, not the entry.
     const atomic = await client.bulkItems(entries);
     expect(atomic.status).toBe(409);
     expect(atomic.error?.error.code).toBe("bulk_atomic_rollback");
     expect(atomic.error?.error.details?.code).toBe("version_conflict");
     expect(atomic.error?.error.details?.index).toBe(1);
 
-    // And nothing landed, including the entry that was fine.
     const afterAtomic = await client.listItems({ source: ctx.source });
     expect(afterAtomic.ok).toBe(true);
     // Asserting an absence, so the page has to be the whole of it: a
@@ -746,9 +649,6 @@ describe("a create that resolves an existing item", () => {
       "the good entry was written and not rolled back",
     ).toBe(false);
 
-    // With the page non-atomic the refusal is that entry's own outcome and
-    // the rest of the batch lands, which is what a draining queue needs:
-    // ninety-nine good items are not lost to one stale one.
     const perEntry = await client.bulkItems({ items: entries, atomic: false });
     expect(
       perEntry.ok,
@@ -766,7 +666,6 @@ describe("a create that resolves an existing item", () => {
     ).toBe("created");
     if (fresh?.id) trackItem(ctx, fresh.id);
 
-    // And the stale entry wrote nothing either way.
     const read = await client.getItem(seed.data.item.id);
     expect(read.ok).toBe(true);
     expect(read.data.item.properties.title).toBe("moved on");
@@ -789,7 +688,6 @@ describe("a create that resolves an existing item", () => {
     trackItem(ctx, id);
     const staleVersion = seed.data.item.version;
 
-    // The other device's write, which is what makes the version below stale.
     const advanced = await client.updateItem(id, {
       properties: { title: "moved on" },
       version: staleVersion,
@@ -800,11 +698,7 @@ describe("a create that resolves an existing item", () => {
     ).toBe(true);
     expect(advanced.data.item.version).toBeGreaterThan(staleVersion);
 
-    // The same natural key, so this resolves the item above rather than making
-    // a second one, and the version the queued client last read. It collides
-    // on `title` deliberately: a stale write whose fields do not collide is
-    // merged rather than refused, so changing anything else would assert the
-    // merge path and say nothing about the condition.
+    // It collides on `title` deliberately: a stale write whose fields do not collide is merged rather than refused, so changing anything else would assert the merge path.
     const refused = await client.createItem({
       type: "core.note",
       source: ctx.source,
@@ -818,14 +712,8 @@ describe("a create that resolves an existing item", () => {
     ).toBe(409);
     expect(refused.error?.error.code).toBe("version_conflict");
 
-    // The same envelope the update door gives, because the caller is doing
-    // the same thing and has to resolve it the same way. A bare 409 would
-    // leave a queued client with nothing to rebase onto and no route to call
-    // that the refusal did not already have the answer for.
     const body = refused.error as unknown as ConflictResponse;
     expect(body.error).not.toHaveProperty("status");
-    // The request named a key and not an id, so the envelope is the only
-    // place a queued client learns which item refused it.
     expect(
       body.current.id,
       "the refusal did not name the item the natural key resolved in current.id",
@@ -836,10 +724,7 @@ describe("a create that resolves an existing item", () => {
     expect(body.ancestor.properties.title).toBe("original");
     expect(body.conflicting_fields).toEqual(["title"]);
 
-    // The half that proves the upsert was conditional rather than merely
-    // reported as one. Every assertion above passes on a server that answers
-    // 409 and writes anyway, and on this door that write is the one that
-    // silently discards the other device's edit.
+    // The control that the upsert was conditional rather than merely reported as one: every assertion above passes on a server that answers 409 and writes anyway.
     const after = await client.getItem(id);
     expect(after.ok).toBe(true);
     expect(
@@ -854,13 +739,8 @@ describe("a create that resolves an existing item", () => {
       advanced.data.item.version,
     );
 
-    // And it stayed one item: a server that sidestepped the condition by
-    // writing a second item under the same natural key would pass everything
-    // above while leaving the library with a duplicate.
-    //
-    // `next_cursor` is checked first because the count below is only a count of
-    // the whole set when the listing was not a page of it — a truncated page
-    // would make this assertion quietly stop looking at everything.
+    // A server that sidestepped the condition by writing a second item under the same natural key would pass everything above.
+    // `next_cursor` is checked first: the count below covers the whole set only when the listing was not a page of it.
     const listed = await client.listItems({ source: ctx.source, limit: 100 });
     expect(listed.ok).toBe(true);
     expect(
@@ -918,11 +798,7 @@ describe("a create that resolves an existing item", () => {
   });
 
   it("takes a create's version of zero as the claim that there is no item", async () => {
-    // Zero is the version a device sends when its copy holds nothing under
-    // the natural key, and the server never mints it, so no item can ever
-    // carry it. That makes it usable as a precondition and as nothing else:
-    // on an empty key it creates, and on a key that already names an item it
-    // is a stale version like any other.
+    // Zero is the version a device sends when its copy holds nothing under the natural key; the server never mints it, so it works as a precondition and nothing else.
     const emptyKey = `version-zero-${randomUUID()}`;
     const created = await client.createItem({
       type: "core.note",
@@ -936,8 +812,6 @@ describe("a create that resolves an existing item", () => {
       `a create carrying version 0 onto an empty natural key was refused: ${JSON.stringify(created.error)}`,
     ).toBe(true);
     trackItem(ctx, created.data.item.id);
-    // The server mints 1 rather than the 0 it was handed, which is the half
-    // that makes zero safe to mean "I read nothing".
     expect(created.data.item.version).toBe(1);
 
     const refused = await client.createItem({
@@ -1038,13 +912,11 @@ describe("a create that resolves an existing item", () => {
       expect(read.data.item.version, mode).toBe(1);
     }
 
-    // Any other version claims an item that is not there, so nothing is made.
     const handed = `bulk-handed-${randomUUID()}`;
     const five = await client.bulkItems([entry(handed, "handed five", 5)]);
     expect(five.status).toBe(404);
     expect(five.error?.error.details?.code).toBe("item_not_found");
 
-    // A key that names a live item is a version no snapshot covers.
     const held = `bulk-zero-held-${randomUUID()}`;
     const seed = await client.createItem({
       type: "core.note",
@@ -1080,7 +952,6 @@ describe("a create that resolves an existing item", () => {
       outcome: "errored",
       error: { code: "ancestor_unavailable" },
     });
-    // The entry beside it landed only on the page that was not atomic.
     expect(perEntry.data.results[0]?.outcome).toBe("created");
     trackItem(ctx, perEntry.data.results[0]?.id ?? "");
 

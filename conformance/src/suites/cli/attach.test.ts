@@ -6,12 +6,6 @@ import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope, Refusal } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A file attached to a note: its bytes stored by hash, a file item carrying
- * the reference, and an `attached-to` edge from the file to the note. And a
- * file added on its own: the same bytes and file item, and no edge.
- */
-
 let c: CliContext;
 let dir: string;
 
@@ -25,8 +19,7 @@ afterAll(async () => {
   await cleanup(c.ctx);
 });
 
-/** A PNG signature followed by bytes that are not text, so a text path
- *  would corrupt it and a byte-equal download proves the round trip. */
+// Bytes that are not text, so a text path would corrupt them and a byte-equal download proves the round trip.
 function pngBytes(): Buffer {
   const signature = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -91,17 +84,14 @@ describe("attaching a file", () => {
     ]);
     expect(readFileSync(out).equals(bytes)).toBe(true);
 
-    // The same bytes uploaded again answer the same hash: content addressed.
     const again = await c.cli.json<{ hash: string }>(["blobs", "upload", path]);
     expect(again.hash).toBe(attached.blob.hash);
 
-    // The copy record names the store the bytes went to.
     const copies = await c.cli.json<{
       data: { store_id: string; kind: string }[];
     }>(["blobs", "copies", attached.blob.hash]);
     expect(copies.data.map((copy) => copy.kind)).toContain("disk");
 
-    // A link to the bytes, for a reader that cannot carry the key.
     const link = await c.cli.json<{ url: string; ttl_seconds: number }>([
       "blobs",
       "url",
@@ -112,10 +102,7 @@ describe("attaching a file", () => {
     expect(link.url).toContain(attached.blob.hash.replace("sha256:", ""));
     expect(link.ttl_seconds).toBe(120);
 
-    // The last copy cannot be dropped: the door answers its own refusal
-    // with the floor it holds, and the copy record still names it after. A
-    // server with an object store may have replicated the upload by now, so
-    // copies above the floor go first.
+    // The last copy cannot be dropped, so copies above the floor go first: an object store may have replicated the upload by now.
     let kept: { store: string; code: number; envelope: Refusal } | undefined;
     for (let tries = 0; tries < 5 && kept === undefined; tries += 1) {
       const now = await c.cli.json<{ data: { store_id: string }[] }>([

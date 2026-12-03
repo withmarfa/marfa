@@ -7,8 +7,6 @@ import { cliContext, releaseHeld, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/** An instance's archive from the terminal: written to a file, and taken back. */
-
 let c: CliContext;
 let dir: string;
 
@@ -86,7 +84,6 @@ describe("the instance's archive from the terminal", () => {
     expect(report.content_type).toBe("application/x-tar");
     const archive = new Uint8Array(readFileSync(plain));
     expect(readLineFile(archive, "items")).toContain(title);
-    // A plain export keeps everything, the bin included.
     expect(readLineFile(archive, "items")).toContain(binned);
     // The witness: naming a state narrows it, so the bin was producible apart.
     const active = join(dir, "active.tar");
@@ -97,21 +94,15 @@ describe("the instance's archive from the terminal", () => {
     );
     expect(narrowed).toContain(title);
     expect(narrowed).not.toContain(binned);
-    // Standard output is the archive too, as bytes a redirect keeps.
     const piped = await c.cli.run(["export"]);
     expect(piped.code, piped.stderr).toBe(0);
     expect(piped.stdout.startsWith("manifest.json")).toBe(true);
 
-    // The removed text format is refused, not ignored.
     const removed = await c.cli.run(["export", "--format", "ndjson"]);
     expect(removed.code).toBe(2);
   });
 
   it("takes an archive back through the private socket and refuses ordinary keys", async () => {
-    // The other half of the archive round trip, reachable from the client
-    // because the door is published: a published door the reference client
-    // cannot call is a hole, which is what the binary's own coverage gate
-    // is for.
     const title = unique("cli-restore");
     const created = await c.cli.json<ItemEnvelope>([
       "items",
@@ -147,7 +138,6 @@ describe("the instance's archive from the terminal", () => {
     expect(report.duplicates).toBeGreaterThanOrEqual(1);
     expect(report.imported).toBeGreaterThanOrEqual(0);
 
-    // The same archive is refused under both content and management keys.
     const refused = await c.cli.refused(["restore", archive]);
     expect(refused.envelope.error.server?.status).toBe(403);
     const managerRefused = await c.operator.refused(["restore", archive]);

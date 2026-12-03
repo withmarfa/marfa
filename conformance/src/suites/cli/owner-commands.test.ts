@@ -37,7 +37,6 @@ it("ends every browser sign-in at once, sparing a named one and leaving apps and
   const others = (await kinds()).filter((row) => row.kind !== "browser");
   expect(others.length).toBeGreaterThan(0);
 
-  // A misspelled --keep ends nothing; the same call with the right id ends the others.
   const misspelled = await local.refused([
     "sign-ins",
     "end-all",
@@ -79,7 +78,6 @@ it("ends every browser sign-in at once, sparing a named one and leaving apps and
   const plain = await local.run(["sign-ins", "end-all"]);
   expect(plain.stdout.trim()).toBe("ended 0 sign-ins");
 
-  // A key that holds sign_ins.manage ends them too; none is left to end.
   expect(await keyed.json(["sign-ins", "end-all"])).toMatchObject({
     ended: 0,
     failed: [],
@@ -130,7 +128,6 @@ it("holds a sign-in address change until its flag confirms it, and tells a key a
   expect(keyedTry.stderr).toContain("private local command");
   const keyedJson = await keyed.refused(["config", "update", "--body", body]);
   expect(keyedJson.envelope.error.server?.code).toBe("app_sign_in_required");
-  // A refusal's details reach the envelope as the server sent them.
   const malformed = JSON.stringify({
     sign_in_address: "https://a.example/path",
   });
@@ -171,8 +168,6 @@ it("holds a sign-in address change until its flag confirms it, and tells a key a
   expect(heldSet.code).toBe(1);
   expect(heldSet.stderr).toContain("sign_in_address_change_unconfirmed");
   expect(heldSet.stderr).toContain("--confirm-address-change");
-  // Confirmed, it reaches the server's check, which only `config update` and
-  // `config replace` can skip.
   const uncheckedSet = await local.run([
     "config",
     "set",
@@ -186,7 +181,6 @@ it("holds a sign-in address change until its flag confirms it, and tells a key a
   expect(uncheckedSet.stderr).toContain("`config replace`");
   expect(uncheckedSet.stderr).toContain("`--skip-sign-in-address-check`");
 
-  // The address answers nothing, so the server's check refuses the move.
   const unchecked = await local.run([
     "config",
     "update",
@@ -247,7 +241,6 @@ it("holds an unset of the sign-in address until its flag confirms it", async () 
   expect(await stored()).toBeUndefined();
 });
 
-/** Whether `password` signs the owner in at the sign-in page now. */
 async function signsIn(password: string): Promise<boolean> {
   const response = await postSignInForm(
     server.apiUrl,
@@ -260,7 +253,6 @@ async function signsIn(password: string): Promise<boolean> {
   return outcome === "signed_in";
 }
 
-/** How many requests to `path` the server has logged so far. */
 async function logged(path: string): Promise<number> {
   const log = await server.output();
   return log
@@ -295,7 +287,6 @@ it("replaces the owner's password with a key and with the private socket, asking
     new_password: TEST_OWNER.password,
   });
 
-  // A password on the command line is refused whole, and changes nothing.
   for (const argv of [
     ["owner", "password", "a different long password"],
     ["owner", "password", "--new-password", "a different long password"],
@@ -312,8 +303,6 @@ it("replaces the owner's password with a key and with the private socket, asking
   await keyed.json(["owner", "passkeys", "list"]);
   expect(await logged("/owner/passkeys")).toBe(seen + 1);
 
-  // Without a terminal and without --stdin, the command asks for nothing
-  // and the server sees nothing.
   const none = await keyed.refused(["owner", "password"]);
   expect(none.code).toBe(2);
   expect(none.envelope.error.message).toContain("--stdin");
@@ -335,7 +324,6 @@ it("replaces the owner's password with a key and with the private socket, asking
   expect(wrong.envelope.error.message).not.toContain("needs a key");
   expect(wrong.code).toBe(1);
 
-  // A key that just worked is not signed out by a wrong password either.
   const mistyped = await keyed.refused(["owner", "password", "--stdin"], {
     stdin: JSON.stringify({
       current_password: "not the owner's password",
@@ -382,7 +370,6 @@ it("sets one setting by name as the kind it holds, and removes it", async () => 
   await keyed.json(["config", "set", "enrichment_ocr_enabled", "false"]);
   expect((await setting("enrichment_ocr_enabled")).stored).toBe(false);
 
-  // Where files go is changed by a person who signed in just now, or locally.
   const region = ["config", "set", "object_store_region", "eu-west-2"];
   const keyedRegion = await keyed.run(region);
   expect(keyedRegion.code).toBe(1);
@@ -396,7 +383,6 @@ it("sets one setting by name as the kind it holds, and removes it", async () => 
   await local.json(region);
   expect((await setting("object_store_region")).stored).toBe("eu-west-2");
 
-  // A value of another kind, and a name nobody lists, send nothing.
   for (const [name, value] of [
     ["trash_retention_days", "many"],
     ["trash_retention_days", "-1"],
@@ -439,7 +425,6 @@ it("reads a secret setting from standard input and refuses it as an argument", a
   expect(stored.set).toBe(true);
   expect(stored.value).toBeNull();
 
-  // Nothing on standard input is no value, not an empty one.
   const empty = await keyed.refused(["config", "set", name], { stdin: "" });
   expect(empty.code).toBe(2);
   expect((await setting(name)).set).toBe(true);

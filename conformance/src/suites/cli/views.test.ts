@@ -3,8 +3,6 @@ import { cleanup, trackItem, trackView } from "../../utils/setup.js";
 import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 
-/** A saved view, made and read from the terminal. */
-
 let c: CliContext;
 
 beforeAll(async () => {

@@ -19,12 +19,6 @@ import type { CliContext, ItemEnvelope } from "./harness.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The folder round trip, from the terminal: a note dropped in a folder
- * lands in Marfa, an agent with a key changes it from anywhere, and the
- * change comes back to the folder.
- */
-
 let c: CliContext;
 let dir: string;
 
@@ -38,7 +32,6 @@ afterEach(async () => {
   await cleanup(c.ctx);
 });
 
-/** Adds a folder at `<dir>/<name>/notes` and answers the directory listed. */
 async function addNotes(name: string): Promise<string> {
   const settings = await c.cli.json<ItemEnvelope>([
     "folders",
@@ -471,7 +464,6 @@ describe("a folder round trip", () => {
       `---\ntitle: ${unique("linked-ancestor-note")}\n---\nDropped here.\n`,
     );
     const pushed = await c.cli.json<PushReport>(["folders", "push", named]);
-    // The file beside the link is taken in, and the one behind it is not.
     expect(pushed.scan.created).toBe(1);
     const minted = /marfa_id: (\S+)/.exec(
       readFileSync(join(resolved, "dropped.md"), "utf8"),
@@ -481,7 +473,6 @@ describe("a folder round trip", () => {
       "marfa_id",
     );
 
-    // The folder's own directory is not followed when it is the link.
     symlinkSync(resolved, join(dir, "alias"));
     const refused = await c.cli.refused([
       "folders",
@@ -494,8 +485,6 @@ describe("a folder round trip", () => {
     );
     await c.cli.json(["folders", "status", named]);
 
-    // A removal through a link is refused, naming the path the registry
-    // lists.
     const throughLink = await c.cli.refused(["folders", "remove", named]);
     expect(throughLink.envelope.error.code).toBe("invalid");
     expect(throughLink.envelope.error.message).toContain(
@@ -583,7 +572,6 @@ describe("a folder round trip", () => {
     const after = await listed();
     expect(after).toContain(second);
     expect(after).not.toContain(first);
-    // Unlisted now, the same path is a spelling through a link.
     const again = await c.cli.refused(["folders", "remove", first]);
     expect(again.envelope.error.code).toBe("invalid");
     expect(
@@ -715,8 +703,6 @@ describe("a folder round trip", () => {
       expect(unlisted.envelope.error.message).toContain(
         `name the directory it points to, ${third}`,
       );
-      // The listed path takes the folder off the list and leaves the folder
-      // the link leads to.
       const removed = await c.cli.json<{ removed: boolean }>([
         "folders",
         "remove",
@@ -739,9 +725,6 @@ describe("a folder round trip", () => {
     const stores = [first, second, fourth, fifth, third].map((folder) =>
       join(folder, ".marfa", "core.sqlite"),
     );
-    // Links the person made to listed folders, then the listings relinked:
-    // the first folder's own directory to the second folder, and the
-    // directory above the fourth folder to the one holding the fifth.
     symlinkSync(first, join(dir, "alias"));
     symlinkSync(join(dir, "alias"), join(dir, "chain"));
     symlinkSync(fourth, join(dir, "ln"));
@@ -786,9 +769,6 @@ describe("a folder round trip", () => {
     const second = await addNotes("b");
     const third = await addNotes("c");
     const store = join(second, ".marfa", "core.sqlite");
-    // A link the person made to a plain directory inside the first folder,
-    // then the first folder's directory relinked to the directory that holds
-    // the second folder, so the link now reaches the second.
     mkdirSync(join(first, "notes"));
     symlinkSync(join(first, "notes"), join(dir, "into"));
     renameSync(first, join(dir, "a", "notes-moved"));
@@ -847,7 +827,6 @@ describe("a folder round trip", () => {
         id,
         "--yes",
       ];
-      // Listed as typed, in another case than the directory on disk.
       const first = (
         await c.cli.json<{ dir: string }>(
           add(join(dir, "a", "NOTES"), await folder("listed-folded")),
@@ -1038,8 +1017,6 @@ describe("a folder round trip", () => {
     for (const title of titles) {
       expect(readFileSync(join(dir, `${title}.md`), "utf8")).toContain(title);
     }
-    // The placement of each file written is sent by the push that wrote it,
-    // and the report counts it.
     expect(pushed.drain.answered).toBe(pushed.pull.written);
     const status = await c.cli.json<StatusReport>(["folders", "status", dir]);
     expect(status.files.length).toBeGreaterThanOrEqual(titles.length);
@@ -1083,13 +1060,10 @@ describe("a folder round trip", () => {
       dir,
     ]);
     expect(waiting.first_sync.waiting).toBe(true);
-    // Reading the folder sends nothing and writes nothing.
     expect(existsSync(join(dir, `${title}.md`))).toBe(false);
     await c.cli.json(["folders", "confirm", dir]);
     const pushed = await c.cli.json<PushReport>(["folders", "push", dir]);
     expect(existsSync(join(dir, `${title}.md`))).toBe(true);
-    // The dropped file's create and placement, queued when the first sync
-    // was read, and the placement of each file the pull wrote.
     expect(pushed.drain.answered).toBe(2 + pushed.pull.written);
     const status = await c.cli.json<StatusReport>(["folders", "status", dir]);
     expect(
@@ -1141,15 +1115,11 @@ describe("a folder round trip", () => {
     );
     const pushed = await c.cli.run(["folders", "push", dir]);
     expect(pushed.code, pushed.stderr).toBe(0);
-    // The server kept its own text on the item, and the edit's text is in a
-    // sibling the pull wrote as a file.
     expect(readFileSync(path, "utf8")).toContain("Changed elsewhere");
     const copy = join(dir, `${title} (2).md`);
     expect(readFileSync(copy, "utf8")).toContain("Edited here");
     const copyId = /marfa_id: (\S+)/.exec(readFileSync(copy, "utf8"))![1]!;
     trackItem(c.ctx, copyId);
-    // The copy's file names the file it is a copy of, by the original's id
-    // because the two share a title.
     expect(readFileSync(copy, "utf8")).toContain(
       `derived-from:\n  - "[[${id}]]"\n`,
     );
@@ -1161,7 +1131,6 @@ describe("a folder round trip", () => {
       `${title}.md changed in two places; the other edit is in ${title} (2).md`,
     ]);
     expect(pushed.stdout).not.toContain("update_item");
-    // Said once: the next push sends nothing and has nothing to say of it.
     const next = await c.cli.run(["folders", "push", dir]);
     expect(next.stdout).not.toContain("changed in two places");
   });
@@ -1254,7 +1223,6 @@ describe("a folder round trip", () => {
       folder,
     ]);
     expect(waiting.first_sync.waiting).toBe(true);
-    // Nothing was sent: a sent file is given its id.
     expect(readFileSync(path, "utf8")).not.toContain("marfa_id");
 
     const confirmed = await c.cli.json<{ first_sync: boolean }>([
@@ -1280,8 +1248,6 @@ describe("a folder round trip", () => {
     ]);
     trackItem(c.ctx, seed.item.id);
 
-    // The settings are a `system.folder` on the server; this machine keeps
-    // only which one the directory follows.
     const settings = await c.cli.json<ItemEnvelope>([
       "folders",
       "create",
@@ -1327,14 +1293,8 @@ describe("a folder round trip", () => {
     );
     const pushed = await c.cli.json<PushReport>(["folders", "push", dir]);
     expect(pushed.scan.created).toBe(1);
-    // The create and its placement, and the placement of each file the pull
-    // wrote.
     expect(pushed.drain.answered).toBe(2 + pushed.pull.written);
 
-    // It is in Marfa under the id the folder minted and wrote into the
-    // file, with no natural key. The push clears the answered create from
-    // the queue, so the push's own report says what became of it, in the
-    // six-word vocabulary.
     const minted = /^marfa_id: (\S+)$/m.exec(
       readFileSync(join(dir, "dropped.md"), "utf8"),
     )?.[1];
@@ -1358,11 +1318,7 @@ describe("a folder round trip", () => {
     expect(landed.source_id ?? null).toBeNull();
     expect(landed.properties.title).toBe(title);
     expect(landed.properties.status).toBe("dropped in a folder");
-    // The id is written into the file and never sent as a property of the
-    // item.
     expect(landed.properties.marfa_id).toBeUndefined();
-    // Where the file sits is its placement: an edge to the folder's
-    // settings carrying its path.
     const placement = async () =>
       (
         await c.cli.json<{
@@ -1377,7 +1333,6 @@ describe("a folder round trip", () => {
       { to_id: settings.item.id, properties: { path: "dropped.md" } },
     ]);
 
-    // An agent with its own key changes it from anywhere.
     const changed = await c.cli.json<ItemEnvelope>([
       "items",
       "update",
@@ -1391,8 +1346,6 @@ describe("a folder round trip", () => {
     ]);
     expect(changed.item.version).toBe(landed.version + 1);
 
-    // The change comes back to the folder: the working copy catches up,
-    // then the pull writes the file.
     const caughtUp = await c.cli.json<{ applied: number }>([
       "device",
       "--db",
@@ -1410,11 +1363,8 @@ describe("a folder round trip", () => {
     expect(file).toContain("status: changed elsewhere");
     expect(file).toContain("Changed by an agent with its own key.");
     expect(file).toContain(`marfa_id: ${landed.id}`);
-    // A person's own fields keep the order they wrote them in.
     expect(file.indexOf("title:")).toBeLessThan(file.indexOf("status:"));
 
-    // A change to the settings from anywhere reaches the folder's copy
-    // through its stream, and the next new file takes it.
     await c.cli.json([
       "folders",
       "update",
@@ -1451,8 +1401,6 @@ describe("a folder round trip", () => {
     ]);
     expect(tagged.metadata?.tags).toEqual(["from-elsewhere"]);
 
-    // And the other way: an edit of the settings file goes through the
-    // folder door and is the folder's settings on the server.
     const settingsFile = join(dir, ".marfa", "folder.yaml");
     writeFileSync(
       settingsFile,
@@ -1476,7 +1424,6 @@ describe("a folder round trip", () => {
       tags: ["from-the-file"],
     });
 
-    // A move inside the folder sends its placement and no edit of the item.
     const before = await c.cli.json<ItemEnvelope>(["items", "get", landed.id]);
     mkdirSync(join(dir, "moved"));
     renameSync(join(dir, "dropped.md"), join(dir, "moved", "dropped.md"));
@@ -1488,7 +1435,6 @@ describe("a folder round trip", () => {
     expect(moved.item.version).toBe(before.item.version);
   });
 
-  /** A folder following a new `system.folder`, hydrated. */
   async function follow(
     name: string,
     query: Record<string, unknown>,
@@ -1520,7 +1466,6 @@ describe("a folder round trip", () => {
     };
   }
 
-  /** The folders an item is placed in, by path. */
   async function placedIn(item: string): Promise<Record<string, string>> {
     const page = await c.cli.json<{
       data: Array<{
@@ -1536,7 +1481,6 @@ describe("a folder round trip", () => {
     );
   }
 
-  /** One sync of a folder: it scans, drains, catches up, pulls and drains again. */
   async function sync(folder: string): Promise<PushReport> {
     return c.cli.json<PushReport>(["folders", "push", folder]);
   }
@@ -1571,8 +1515,6 @@ describe("a folder round trip", () => {
       "occurred_at: 2026-10-06 # the day\n",
     );
 
-    // A time somebody else gave an item comes into its file as a line, and
-    // an item whose time was never set gets none.
     const made = await c.cli.json<ItemEnvelope>([
       "items",
       "create",
@@ -1607,7 +1549,6 @@ describe("a folder round trip", () => {
     ).not.toContain("occurred_at");
     expect((await sync(own.folder)).scan.updated).toBe(0);
 
-    // An edit of the line is an edit of the item's time, and of nothing else.
     writeFileSync(
       join(own.folder, "day.md"),
       readFileSync(join(own.folder, "day.md"), "utf8").replace(
@@ -1651,20 +1592,13 @@ describe("a folder round trip", () => {
     ).toEqual({});
     expect(trashed.pull).toMatchObject({ removed: 1, ended: 1 });
 
-    // The item comes back as a new one does: by its title, not at the path
-    // it had.
     await c.cli.json(["items", "restore", id]);
     await sync(bin.folder);
     expect(existsSync(join(bin.folder, `${title}.md`))).toBe(true);
     expect(await placedIn(id)).toEqual({ [bin.id]: `${title}.md` });
   });
 
-  /**
-   * Runs a scenario on the registry of a Mac of its own: the folders other
-   * scenarios made have no directory left, and a folder it cannot read holds
-   * a missing file as possibly moved there
-   * (`folder-files/uncertain-move-deferred`).
-   */
+  // On a registry of its own: the folders other scenarios made have no directory left, and a folder it cannot read holds a missing file as possibly moved.
   async function onOwnRegistry(scenario: () => Promise<void>): Promise<void> {
     const shared = process.env.MARFA_FOLDER_REGISTRY;
     process.env.MARFA_FOLDER_REGISTRY = join(dir, "registry", "folders.json");
@@ -1722,7 +1656,6 @@ describe("a folder round trip", () => {
         ?.trim(),
     ).toBe(id);
 
-    // The folder it left finds the file gone from its directory, and moved.
     await sync(one.folder);
     await new Promise((resolve) => setTimeout(resolve, 6_000));
     const swept = await c.cli.json<{ scan: { moved_away: number } }>([
@@ -1742,11 +1675,7 @@ describe("a folder round trip", () => {
   /** What the grace for a missing file is, with a second to spare. */
   const pastTheGrace = () => new Promise((done) => setTimeout(done, 7_000));
 
-  /**
-   * The notes whose body holds a word, in any state, among every note the
-   * server changed since a time. A state the bin holds is not searched, so
-   * the notes are read, every page, and the word picks out the test's own.
-   */
+  // A state the bin holds is not searched, so every note is read, page by page, and the word picks out the test's own.
   async function notesWith(
     word: string,
     since: string,
@@ -1769,10 +1698,6 @@ describe("a folder round trip", () => {
     return found;
   }
 
-  /**
-   * The text of each Markdown file in a folder that holds a word, by the ID
-   * its line holds. A folder also holds every other note the server has.
-   */
   function filesHolding(folder: string, word: string): Record<string, string> {
     return Object.fromEntries(
       readdirSync(folder)
@@ -1790,11 +1715,6 @@ describe("a folder round trip", () => {
     );
   }
 
-  /**
-   * A new note sent from one folder and moved to another before the folder
-   * wrote its ID line into it, with a line added after the move, and both
-   * folders pushed in turn past the grace.
-   */
   async function movedBeforeItsId(created: string, word: string) {
     const since = new Date().toISOString();
     const left = await follow("moved-from", { types: ["core.note"] });
@@ -1848,7 +1768,6 @@ describe("a folder round trip", () => {
     };
   }
 
-  /** What `folders held --trash` or `--keep` settled. */
   async function settleHeld(
     folder: string,
     settle: string[],
@@ -1900,8 +1819,6 @@ describe("a folder round trip", () => {
           word,
         );
         expect(made.trashed).toEqual([]);
-        // A note whose file showed all its item holds is held instead, as
-        // the test before this one shows.
         expect(made.held).toEqual([]);
         expect(made.original.state).toBe("active");
         expect(made.fresh.state).toBe("active");
@@ -2026,7 +1943,6 @@ describe("a folder round trip", () => {
           join(left.folder, "Wander.md"),
           join(reached.folder, "Wander.md"),
         );
-        // Gone.md exercises the same deletion sweep.
         rmSync(join(left.folder, "Gone.md"));
         await sync(reached.folder);
         expect(existsSync(join(reached.folder, "Wander.md"))).toBe(true);

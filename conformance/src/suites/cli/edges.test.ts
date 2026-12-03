@@ -6,8 +6,6 @@ import { cliContext, unique } from "./harness.js";
 import type { CliContext, ItemEnvelope } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/** Link and unlink: an edge between two notes, read from both ends. */
-
 let c: CliContext;
 let dir: string;
 
@@ -223,7 +221,6 @@ describe("a conflicted copy from the terminal", () => {
       "--properties",
       JSON.stringify({ body: "Edited on the device" }),
     ]);
-    // Another writer changes the body first, so the device's edit collides.
     await c.cli.json([
       "items",
       "update",
@@ -240,7 +237,6 @@ describe("a conflicted copy from the terminal", () => {
     const copy = drained.verdicts[0]!.conflicted_copy_id!;
     trackItem(c.ctx, copy);
 
-    // The server holds the link.
     const served = rows(await c.cli.json(["items", "edges", copy]));
     expect(served.map((edge) => `${edge.edge_type} ${edge.to_id}`)).toContain(
       `derived-from ${id}`,

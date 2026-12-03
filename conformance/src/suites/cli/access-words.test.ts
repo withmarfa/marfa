@@ -3,11 +3,6 @@ import { cleanup, trackKey } from "../../utils/setup.js";
 import { cliContext, releaseHeld, unique } from "./harness.js";
 import type { CliContext } from "./harness.js";
 
-/**
- * What the terminal says of the access a key holds: the levels and powers in
- * the words the approval pages use, and none of the key's raw maps.
- */
-
 let c: CliContext;
 
 beforeAll(async () => {
@@ -50,13 +45,11 @@ describe("the access a key holds, as the terminal prints it", () => {
     expect(row("core.task", "Read Only"), outcome.stdout).toBe(true);
     expect(row("edge.references", "Read Only"), outcome.stdout).toBe(true);
     expect(lines).toContain("Powers: Make keys; Empty the trash");
-    // What the key claims and when it was made stay in the readable output.
     expect(outcome.stdout).toMatch(/^ {2}source /m);
     expect(outcome.stdout).toMatch(/^ {2}claims /m);
     expect(outcome.stdout).toMatch(
       /^ {2}created \S+ {2}(never used|last used )/m,
     );
-    // The raw maps are for a script, which asks for them with --json.
     expect(outcome.stdout).not.toMatch(/type_permissions|"write"/);
     const json = await c.cli
       .as(minted.key)

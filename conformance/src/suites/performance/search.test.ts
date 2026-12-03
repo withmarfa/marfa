@@ -15,20 +15,9 @@ import {
 } from "../../utils/perf.js";
 import { Corpus } from "../../generators/corpus.js";
 
-/**
- * Full-text search latency across three selectivities: a token that matches
- * only this run's items, a common word that matches whatever else is in the
- * index, and a type-narrowed query.
- *
- * Selectivity is the axis that matters — an FTS implementation that scans
- * instead of using its index shows the difference between a one-item match and
- * a broad match as an order-of-magnitude latency gap. Absolute numbers depend
- * on how much content the dataset already holds, so the thresholds below are
- * sanity bounds and the printed distribution is the comparable artifact.
- */
+// Selectivity is the axis that matters: an FTS that scans instead of using its index shows a one-item match and a broad match as an order-of-magnitude gap. Absolute numbers depend on the dataset, so the thresholds are sanity bounds.
 
-/** Search does more work than a keyed read, so its median gets more room than
- *  the list benchmarks; still far below anything a user would call slow. */
+// Search does more work than a keyed read, so its median gets more room than the list benchmarks.
 const SEARCH_P50_CEILING_MS = 3_000;
 /** The tail absorbs request queueing. */
 const SEARCH_P95_CEILING_MS = 6_000;

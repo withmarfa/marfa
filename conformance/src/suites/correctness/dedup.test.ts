@@ -17,9 +17,6 @@ afterAll(async () => {
 
 describe("deduplication", () => {
   it("duplicate (source, source_id) upserts onto the existing item (natural-key upsert)", async () => {
-    // The natural-key idempotency contract a retry-safe write relies on: a
-    // create naming a (source, source_id) that already exists upserts onto
-    // the existing item rather than refusing it.
     const dedupSourceId = `dedup-test-${generateId()}`;
 
     const r1 = await client.createItem(
@@ -64,7 +61,6 @@ describe("deduplication", () => {
     trackItem(ctx, id);
     expect(first.data.item.version).toBe(1);
 
-    // The repeat naming other properties: an upsert, not an acknowledgement.
     const repeat = await client.createItem(body("resent"));
     expect(repeat.status, JSON.stringify(repeat.error)).toBe(200);
     expect(repeat.data.item.id).toBe(id);
@@ -72,7 +68,6 @@ describe("deduplication", () => {
     expect(repeat.data.item.properties.body).toBe("resent");
     expect(repeat.data).not.toHaveProperty("acknowledged");
 
-    // An edit made at version 2 is overwritten by the next repeat's properties.
     const edited = await client.updateItem(id, {
       properties: { body: "edited" },
       version: 2,
@@ -80,8 +75,6 @@ describe("deduplication", () => {
     expect(edited.status, JSON.stringify(edited.error)).toBe(200);
     expect(edited.data.item.properties.body).toBe("edited");
 
-    // The contrast: a repeat naming only the id is acknowledged with the item
-    // as it stands, and keeps the edit.
     const acknowledged = await client.createItem(
       createNote({
         id,
@@ -261,11 +254,6 @@ describe("deduplication", () => {
   });
 
   it("refuses an upsert whose natural key lands on an item of another type", async () => {
-    // The other half of the split `id_reused` made: here the caller named
-    // no id, resolved an item by `(source, source_id)`, and declared a type
-    // that item is not. The id was never in question and the declaration
-    // is the mistake, so the code is `type_mismatch` rather than the one
-    // a reused id gets.
     const sourceId = `dedup-retype-${generateId()}`;
     const seed = await client.createItem(
       createNote({ source: ctx.source, source_id: sourceId }),
@@ -298,9 +286,6 @@ describe("deduplication", () => {
   });
 
   it("refuses an update declaring a type the item is not", async () => {
-    // The update door's half of the same rule, and the third place
-    // `type_mismatch` is answered. The path names the item, so the id was
-    // never the caller's to get wrong; what disagrees is the declaration.
     const seed = await client.createItem(createNote({ source: ctx.source }));
     expect(seed.ok).toBe(true);
     trackItem(ctx, seed.data.item.id);

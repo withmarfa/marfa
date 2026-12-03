@@ -10,21 +10,7 @@ import {
 } from "../../utils/setup.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
-/**
- * "A client names its own items": an id is minted by the client and the item
- * keeps it.
- *
- * A durable client renders an item before the write leaves the device, so the id
- * it drew has to be the id the server stores. The regression is not that the
- * create fails — it succeeds either way — but that the event coming back
- * afterwards names a different item. The client then has the item twice: once
- * under the id it minted, once under the id the event brought, and no later
- * event reconciles them because from the server's side there is only ever one
- * item. It shows up as a duplicate in a list that no refresh clears.
- *
- * The event is therefore the assertion, not the create response. A server
- * could echo the requested id in the response and store its own.
- */
+// The event is the assertion, not the create response: a server could echo the requested id and store its own, and the client would then hold the item twice, a duplicate no refresh clears.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -45,10 +31,7 @@ afterAll(async () => {
 describe("client-minted ids", () => {
   it("keeps the id a client mints for an item, on the item and on the event", async (context) => {
     const id = uuidv7();
-    // Carries this run's id, because the stream carries every write on the
-    // server. A fixed literal lets concurrent runs pick up each other's
-    // frames, and the assertion below then reports a client-minted id that was
-    // not kept — a defect message for what is only a collision.
+    // Carries this run's id, because the stream carries every write on the server: a fixed literal lets concurrent runs pick up each other's frames.
     const marker = `identity-item-${ctx.runId}`;
 
     const events = await withStreamAtCursor(
@@ -85,10 +68,7 @@ describe("client-minted ids", () => {
       },
     );
 
-    // Matched on the body rather than the id, so a server that stored its own
-    // id still produces a frame this assertion can catch. Matching on the id
-    // would simply never find the event and report a timeout, which reads as
-    // a stream problem rather than as the defect it is.
+    // Matched on the body rather than the id: matching on the id would never find the event of a server that stored its own id, and report a timeout.
     const announced = events.find(
       (e) =>
         (e.data as { item?: { properties?: { body?: string } } })?.item

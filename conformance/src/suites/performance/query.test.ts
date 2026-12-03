@@ -14,22 +14,9 @@ import {
   type PerfSeries,
 } from "../../utils/perf.js";
 
-/**
- * Read-path latency: point reads, first-page lists, filtered lists, and a
- * multi-id fetch, measured against a seeded working set that belongs to this
- * file's credential.
- *
- * Thresholds are deliberately loose. An assertion here is an order-of-magnitude
- * sanity check — "reads are still interactive" — not a service-level
- * objective. Tightening these to real SLO numbers would make the suite a
- * flakiness generator without catching anything a loose bound misses.
- */
+// Thresholds are deliberately loose: an assertion is an order-of-magnitude sanity check, and tightening to SLO numbers would make the suite a flakiness generator without catching anything a loose bound misses.
 
-/**
- * A warm read of a small page is a sub-second operation on the database this
- * suite targets. A median past this means something structural regressed (a
- * lost index, an N+1 hydration), not that the server was busy.
- */
+// A warm read of a small page is sub-second on the database this suite targets, so a median past this means something structural regressed (a lost index, an N+1 hydration).
 const READ_P50_CEILING_MS = 2_000;
 /** The tail absorbs request queueing. */
 const READ_P95_CEILING_MS = 5_000;
@@ -41,10 +28,7 @@ let client: MarfaClient;
 let ctx: TestContext;
 let seededIds: string[] = [];
 
-/**
- * Every seeded item carries this tag so the tag-filter benchmark reads a
- * populated result set rather than an empty one.
- */
+// Every seeded item carries this tag so the tag-filter benchmark reads a populated set.
 const FILTER_TAG = "perf-query";
 
 function buildSeedItem(index: number): BulkItemInput {
@@ -69,11 +53,7 @@ function buildSeedItem(index: number): BulkItemInput {
       };
 }
 
-/**
- * Shared shape for every benchmark in this file: percentiles printed, the
- * tail bounded, and every call required to have succeeded so a series that is
- * fast because the server is erroring cannot pass.
- */
+// Every call must have succeeded, so a series that is fast because the server is erroring cannot pass.
 function assertHealthySeries(series: PerfSeries, runs: number): void {
   expect(series.errors).toBe(0);
   expect(series.samples.length).toBe(runs);

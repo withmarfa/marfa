@@ -1,7 +1,4 @@
-// A part is the source of an edge whose type deletes `with-hosts`
-// (`attached-to`, `comments-on` or a registered type declaring it); its hosts
-// are that edge's targets. Each absence here sits beside the same path
-// producing the thing.
+// A part is the source of an edge whose type deletes `with-hosts`; its hosts are that edge's targets. Each absence here sits beside the same path producing the thing.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { createHash } from "node:crypto";
 import { MarfaClient } from "../../../client/api.js";
@@ -215,7 +212,6 @@ describe("a part goes to the bin with its hosts", () => {
 
     const preview = await client.previewItemTrash([host]);
     expect(preview.status).toBe(200);
-    // A part with another host out of the bin is not taken.
     expect(preview.data.items[0]?.takes.map((t) => t.id)).toEqual([part]);
     expect(preview.data.count).toBe(2);
   });
@@ -306,7 +302,6 @@ describe("a part goes to the bin with its hosts", () => {
       expect(binned.get(id)?.trashed_by_cascade, id).toBe(true);
       expect(binned.get(id)?.trashed_with, id).toBe(host);
     }
-    // A part whose other host stays out of the bin goes on its own.
     expect(binned.has(kept)).toBe(true);
     expect(binned.get(kept)?.trashed_by_cascade ?? false).toBe(false);
     expect(binned.get(kept)?.trashed_with ?? null).toBeNull();
@@ -338,8 +333,6 @@ describe("a part goes to the bin with its hosts", () => {
 
   for (const order of ["part first", "part last"] as const) {
     it(`sends a named part to the bin with a host another named part's children take, ${order}`, async () => {
-      // `part` is on `host`; `named` is a part of `elsewhere`, which stays
-      // out, and the parent of `host`.
       const setUp = async (tag: string) => {
         const host = await note(tag);
         const part = await note(tag);
@@ -513,7 +506,6 @@ describe("a late part", () => {
     const host = await note(tag);
     await del(host);
 
-    // A create carrying its edges.
     const created = await client.createItem(
       createNote({
         source: ctx.source,
@@ -526,7 +518,6 @@ describe("a late part", () => {
     trackItem(ctx, created.data.item.id);
     expect(await stateOf(created.data.item.id)).toBe("trashed");
 
-    // An update carrying its edges.
     const updated = await note(tag);
     const patch = await client.updateItem(updated, {
       edges: { "attached-to": [host] },
@@ -535,7 +526,6 @@ describe("a late part", () => {
     expect(patch.status, JSON.stringify(patch.error)).toBe(200);
     expect(await stateOf(updated)).toBe("trashed");
 
-    // The bulk door.
     const bulk = await note(tag);
     const sent = await client.bulkEdges({
       edges: [{ from_id: bulk, to_id: host, edge_type: "attached-to" }],
@@ -544,8 +534,6 @@ describe("a late part", () => {
     expect(sent.data.results[0]?.outcome).toBe("created");
     expect(await stateOf(bulk)).toBe("trashed");
 
-    // A move of an edge onto the host: the many-to-one type, whose source
-    // end holds one edge and so can move its target.
     const moved = await note(tag);
     const elsewhere = await note(tag);
     const id = await edge(moved, elsewhere, "comments-on");
@@ -670,7 +658,6 @@ describe("the part filter term", () => {
     await edge(part, host, "attached-to");
     await edge(orphaned, binnedHost, "comments-on");
     await del(binnedHost);
-    // A part restored on its own while its only host is in the bin.
     await restore(orphaned);
 
     const ids = async (filter: string) => {
