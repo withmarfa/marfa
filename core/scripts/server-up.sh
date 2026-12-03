@@ -81,6 +81,7 @@ export MARFA_DATABASE_PATH="${state}/marfa.db"
 export MARFA_BLOB_PATH="${state}/blobs"
 export MARFA_PORT="${port}"
 export MARFA_LISTEN_HOST="127.0.0.1"
+# Nothing listens on the discard port, so a link started here reaches no real Marfa Cloud.
 export MARFA_CLOUD_URL="${MARFA_CLOUD_URL:-http://127.0.0.1:9}"
 
 # A kept data directory can exceed the Unix socket path limit, especially
@@ -96,6 +97,7 @@ export MARFA_CONTROL_SOCKET="${control_dir}/marfa.sock"
 ) >"${log}" 2>&1 &
 pid=$!
 
+# Written before the server is up, so a failed boot can still be stopped.
 write_env() {
   touch "${env_file}"
   chmod 600 "${env_file}"

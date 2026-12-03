@@ -1,3 +1,4 @@
+// The body is untrusted input: it is read from the event file and never reaches a shell.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 

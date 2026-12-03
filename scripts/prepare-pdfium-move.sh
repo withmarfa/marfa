@@ -60,6 +60,7 @@ pdfium_git_url=$(awk '$1 == "git" && $2 == "pdfium" { print $3 }' "${manifest}")
 [[ ${pdfium_git_url} =~ ^https:// ]] ||
   fail "the manifest has no single 'git pdfium <url> ...' line (found '${pdfium_git_url}')"
 
+# Each answer is checked, since a failed `gh` call must not become an empty value that reads as no news.
 published_at() {
   gh api "repos/${UPSTREAM}/releases/tags/$1" | jq -er '.published_at | fromdateiso8601'
 }

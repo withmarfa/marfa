@@ -13,6 +13,8 @@
 #
 # To update every hash and the licence bundle together, run scripts/update-cloudflared.sh.
 # It needs gh, jq, curl, tar, shasum and go.
+#
+# No Intel macOS build: Cloudflare stops publishing them in 2027 (https://developers.cloudflare.com/cloudflare-one/changelog/tunnel/#2026-09-18).
 
 version 2026.11.2
 licence 58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd

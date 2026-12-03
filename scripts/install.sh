@@ -87,6 +87,7 @@ actual=$(sha256_of "$work/$archive")
 [ "$actual" = "$expected" ] ||
   fail "the checksum of $archive does not match the release's. Nothing was installed."
 
+# The checksum file comes from the release it vouches for, so it shows the download is whole and says nothing about who made it.
 workflow=".github/workflows/release.yml"
 tag="v$version"
 issuer="https://token.actions.githubusercontent.com"
@@ -225,6 +226,7 @@ replaced=
 if [ -e "$dir/cloudflared" ] || [ -L "$dir/cloudflared" ]; then
   replaced=1
 fi
+# A copy beside each target and a rename, so a stop part-way leaves the old ones.
 for program in $programs; do
   cp "$work/unpack/$program" "$dir/.$program.$$" || fail "could not write to $dir. Choose another with MARFA_INSTALL_DIR."
 done

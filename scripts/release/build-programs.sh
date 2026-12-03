@@ -15,6 +15,7 @@ NATIVE="$REPO/core/marfa-enrichment/native"
 # shellcheck source=../../core/marfa-enrichment/native/lib.sh
 source "$NATIVE/lib.sh"
 
+# `--inside` is the second half of a Linux build, started in the build image.
 inside=
 if [ "${1:-}" = --inside ]; then
   inside=1

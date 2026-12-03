@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 export const JOBS = [
   "quick-checks",
+  // The build, typecheck and Workspace tests, which run the `ci/` tests.
   "workspace",
   "lint",
   "core-checks",
@@ -24,6 +25,7 @@ export const JOBS = [
   "types-freshness",
   "version-fields",
   "clients-freshness",
+  // `core-live.yml`, which `ci.yml` calls for a pull request.
   "core",
 ] as const;
 
@@ -86,6 +88,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^scripts\/ci-required\.ts$/, ALL],
   [/^\.github\/workflows\/ci\.yml$/, ALL],
   [/^\.github\/workflows\/core-live\.yml$/, ["workspace", "core"]],
+  // `ci/` tests read every workflow.
   [/^\.github\/workflows\//, ["workspace"]],
   [
     /^\.github\/actions\/native-build-image\//,
@@ -105,6 +108,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   [/^\.github\/(ISSUE_TEMPLATE\/|dependabot\.yml$)/, []],
   [/^\.gitattributes$/, ALL],
 
+  // Fixtures and unit tests of the Rust server read these chapters while they run.
   [
     /^conformance\/spec\/errors\.md$/,
     ["workspace", "conformance-offline", "core-checks-linux", ...SERVER_SHARDS],
@@ -122,20 +126,26 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     ["workspace", "conformance-offline", "core-checks-linux"],
   ],
   [/^conformance\/spec\//, ["workspace", "conformance-offline"]],
+  // Read by unit tests of the core and by the compliance and device fixtures.
   [
     /^conformance\/fixtures\/item-display\.json$/,
     ["core-checks-linux", "conformance-offline", ...CONTRACT_SHARDS],
   ],
+  // Read by unit tests of the core and of the Node binding.
   [
     /^conformance\/fixtures\/filter-expressions\.json$/,
     ["core-checks-linux", "core"],
   ],
+  // Read by unit tests of the core and by the compliance fixture for title lookups.
   [
     /^conformance\/fixtures\/name-fold\.json$/,
     ["core-checks-linux", ...SERVER_SHARDS],
   ],
+  // A unit test in `marfa-cli` holds it to the command tree.
   [/^core\/marfa-cli\/COMMANDS\.md$/, ["core-checks-linux"]],
+  // A unit test in `marfa-cli` holds it to the variables the binary reads.
   [/^core\/TELEMETRY\.md$/, ["core-checks-linux"]],
+  // `ci/access-words.test.ts` holds its access words to the CLI and the server.
   [/^GLOSSARY\.md$/, ["workspace"]],
   [
     /^core\/marfa-rules\/icons\/icon-set-[\w-]+\.json$/,
@@ -147,11 +157,13 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       ...RUST,
     ],
   ],
+  // Before the Markdown rule, so a note left in the folder reaches the freshness job.
   [/^core\/marfa-rules\/icons\//, ["types-freshness"]],
   [
     /^core\/marfa-rules\/types\/shipped-shapes\.sha256$/,
     ["types-freshness", "core", ...RUST_LINUX],
   ],
+  // Before the Markdown rule: the writer refuses a Markdown file beside a definition.
   [
     /^core\/marfa-rules\/types\/(?!README\.md$)/,
     [
@@ -166,11 +178,13 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^(?!(.*\/)?(fixtures|__fixtures__|testdata)\/)(?!packages\/client\/src\/generated\/).*\.md$/i,
     [],
   ],
+  // `ci/env-example.test.ts` holds it to the contract's settings table.
   [/^\.env\.example$/, ["workspace"]],
   [/^LICENSE$/, []],
   [/^assets\//, []],
   [/^\.(agents|claude|codex|githooks)\//, []],
 
+  // `ci/test-hooks-release.test.ts` reads it.
   [/^deploy\/Dockerfile$/, ["workspace", "image"]],
   [/^deploy\//, []],
 
@@ -185,6 +199,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^conformance\/scripts\/rust-score\.ts$/,
     ["workspace", "conformance-offline", ...CONTRACT_SHARDS, RELEASE],
   ],
+  // Off the gate: `benchmarks.yml` runs them.
   [
     /^conformance\/src\/suites\/(load|performance|hydration)\//,
     ["workspace", "conformance-offline"],
@@ -193,6 +208,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^conformance\/src\/suites\/compliance\/hook-free-server\.test\.ts$/,
     ["workspace", "conformance-offline", ...SERVER_SHARDS, RELEASE],
   ],
+  // `cli/server-run-updates.test.ts` reads this dump by path too.
   [
     /^conformance\/src\/suites\/compliance\/fixtures\/database-v0\.0\.90\.sql$/,
     ["workspace", "conformance-offline", ...CONTRACT_SHARDS],
@@ -206,6 +222,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     ["workspace", "conformance-offline", ...DEVICE_SHARDS],
   ],
   [/^conformance\/src\/suites\//, ["workspace", ...CONTRACT]],
+  // Only `benchmarks.yml` runs the driver.
   [
     /^conformance\/(src\/utils|scripts)\/scale\//,
     ["workspace", "conformance-offline"],
@@ -254,10 +271,12 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     ["workspace", ...CONTRACT, RELEASE, "restore-drill", "mcp-conformance"],
   ],
 
+  // `ci/` tests read the contract version the core is generated with.
   [
     /^core\/marfa-rules\/src\/(builtin_catalog\.json|contract\.rs)$/,
     [...RUST_LINUX, "core", "clients-freshness", "workspace"],
   ],
+  // The freshness jobs build the rules crate, so what it is built with reaches them.
   [
     /^core\/Cargo\.toml$/,
     [
@@ -269,6 +288,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "clients-freshness",
     ],
   ],
+  // `version-fields` installs the compiler too.
   [
     /^core\/rust-toolchain\.toml$/,
     [
@@ -280,6 +300,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "clients-freshness",
     ],
   ],
+  // `ci/jiff-tzdb-pin.test.ts` reads this lockfile and the Swift crate's.
   [
     /^core\/Cargo\.lock$/,
     [
@@ -303,6 +324,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "clients-freshness",
     ],
   ],
+  // The freshness jobs run the rules crate's tests under nextest.
   [
     /^core\/\.config\//,
     [
@@ -315,6 +337,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "clients-freshness",
     ],
   ],
+  // It can hide a file the client generator writes from the freshness check's `git status`.
   [/^core\/\.gitignore$/, ["clients-freshness"]],
   [
     /^core\/scripts\/test-limits\.sh$/,
@@ -330,12 +353,14 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   ],
   [/^core\/scripts\/(server-up|server-down|seed|binding-proof)\.sh$/, ["core"]],
   [/^core\/scripts\//, ["core-checks", "core-checks-linux", "core"]],
+  // `ci/` tests read the manifest and the lockfile: the budget and the `jiff-tzdb` pin.
   [
     /^core\/bindings\/swift\/(Cargo\.(toml|lock)|\.config\/)/,
     ["core-checks", "core", "workspace", "swift-package"],
   ],
   [/^core\/bindings\/swift\//, ["core-checks", "core", "swift-package"]],
   [/^core\/bindings\/node\/(test|scripts)\//, ["core"]],
+  // The device fixtures drive a debug build that `napi build` makes from these.
   [
     /^core\/bindings\/node\/(package\.json|pnpm-lock\.yaml)$/,
     ["core", ...DEVICE_SHARDS],
@@ -373,19 +398,23 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     /^core\/marfa-server\/src\/app\/blobs\/(folder|disk)\.rs$/,
     ["core-checks", "core-checks-linux", ...RUST_SERVER],
   ],
+  // The settings are what the Dockerfile's environment names.
   [
     /^core\/marfa-server\/src\/settings\//,
     ["core-checks-linux", ...RUST_SERVER, "image"],
   ],
+  // `ci/access-words.test.ts` holds the approval pages' access words to the glossary.
   [
     /^core\/marfa-server\/src\/http\/pages\/words\.rs$/,
     ["workspace", "core-checks-linux", ...RUST_SERVER],
   ],
+  // `coverage-unpublished.test.ts` reads this list of routes.
   [
     /^core\/marfa-server\/src\/http\/document\.rs$/,
     ["core-checks-linux", "conformance-offline", ...RUST_SERVER],
   ],
   [/^core\/[^/]+\/tests\/live[^/]*\.rs$/, ["core-checks-linux", "core"]],
+  // `cargo build` makes the program from `src/` and the manifest, so only the core's own checks run these.
   [/^core\/marfa-server\/tests\//, ["core-checks-linux"]],
   [/^core\/marfa-server\//, ["core-checks-linux", ...RUST_SERVER]],
   [/^core\/[^/]+\/tests\//, ["core-checks", "core-checks-linux", "core"]],
@@ -394,12 +423,14 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     [...RUST, "types-freshness", "clients-freshness"],
   ],
   [/^core\/[^/]+\/Cargo\.toml$/, RUST],
+  // `ci/access-words.test.ts` holds the CLI's access words to the glossary.
   [/^core\/marfa-cli\/src\/access\.rs$/, [...DEVICE, "workspace"]],
   [
     /^core\/(marfa-cli\/|marfa-core\/src\/(folder\/|tests\/|watch\.rs$|file_cache\.rs$|lock\.rs$|priority\.rs$|blob\.rs$|lib\.rs$|(open|types|streams|holds|item_reads|sending|write|edge_writes|files|forgetting_named_tests)\.rs$|stop_tests\.rs$|damage_tests\.rs$|directory[^/]*$))/,
     DEVICE,
   ],
   [/^core\/marfa-core\/src\//, [...DEVICE_LINUX, "core"]],
+  // The freshness jobs write the catalog and the digest from its rules.
   [
     /^core\/marfa-rules\/src\//,
     [...RUST_LINUX, "core", "types-freshness", "clients-freshness"],
@@ -437,6 +468,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
   ],
   [/^eslint\.config\.js$/, ["workspace"]],
   [/^vitest\.config\.ts$/, ["workspace", "version-fields"]],
+  // The conformance config and its server script import it too.
   [
     /^vitest\.(shared|flaky-reporter)\.ts$/,
     [
@@ -448,6 +480,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
       "mcp-conformance",
     ],
   ],
+  // Prettier skips what Git ignores, and a freshness check that asks `git status` cannot see an ignored file.
   [/^\.gitignore$/, ["workspace", "types-freshness", "clients-freshness"]],
   [/^\.prettierignore$/, []],
 ];

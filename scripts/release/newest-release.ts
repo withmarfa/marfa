@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 export const FETCH_TAGS =
   "fetch the tags (`git fetch --tags`, or `git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'` in a shallow checkout)";
 
+// `ci/released-migrations.test.ts` and `Quick checks` both choose the tag here.
 const byVersion = (a: string, b: string): number => {
   const [x, y] = [a, b].map((tag) => tag.slice(1).split(".").map(Number));
   for (let at = 0; at < 3; at += 1) {

@@ -23,6 +23,7 @@ if [[ "$(basename "$(dirname "$1")")" == deps ]]; then
   cap -t 600
   # shellcheck source=no-telemetry.sh
   source "$(dirname "${BASH_SOURCE[0]}")/no-telemetry.sh"
+  # Cargo uses this runner only from under `core/`; `Registry::located` keeps marfa-core's unit tests out of the person's registry too.
   if [[ -z "${MARFA_FOLDER_REGISTRY:-}" ]]; then
     # Resolve the system temporary parent, whose macOS /var spelling is an alias.
     test_temp_parent="$(cd "${TMPDIR:-/tmp}" && pwd -P)"

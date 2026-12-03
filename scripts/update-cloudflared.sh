@@ -49,6 +49,7 @@ bundle="$here/cloudflared-licences.txt"
 stage="$here/.cloudflared-update"
 mkdir "$stage"
 finish() {
+  # A staged pin and a moved bundle mean the second rename did not commit.
   if [[ -e "$stage/pin" && ! -e "$stage/licences" ]]; then
     if [[ -e "$stage/old-licences" ]]; then
       mv -f "$stage/old-licences" "$bundle" || {

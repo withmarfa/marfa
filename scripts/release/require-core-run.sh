@@ -26,6 +26,7 @@ affects_core() {
   return 1
 }
 
+# Each list is read on its own, so that a failed read stops the job.
 on_main=$(gh api "$workflow?branch=main&per_page=100")
 on_commit=$(gh api "$workflow?head_sha=$sha&per_page=100")
 runs=$(jq -s '[.[].workflow_runs[]] | unique_by(.id) | sort_by(.created_at) | reverse' <<< "$on_main$on_commit")

@@ -19,6 +19,7 @@ assert "keys.mint" in key["permissions"], "missing working permission"
 assert "instance.read" in key["permissions"], "missing explicit management permission"'
 }
 
+# The sign-in form trusts the issuer's own origin, which the discovery document names and which need not be the address the server was booted on.
 check_owner() {
   local body origin
   origin="$(curl -fsS --max-time 10 "${MARFA_TEST_URL}/.well-known/oauth-authorization-server" |

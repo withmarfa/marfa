@@ -25,5 +25,6 @@ const steps = [
     ),
 ];
 
+// Every step runs; `every` would stop at the first failure.
 const results = steps.map((step) => step());
 process.exit(results.every(Boolean) ? 0 : 1);

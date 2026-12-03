@@ -155,6 +155,7 @@ ids+=("$uploaded")
 upload "$fixtures/sentence.png" image/png core.file.image "a picture"
 ids+=("$uploaded")
 
+# Automatic reading and a manual sweep share the work and may meet mid-run (409), so judge the text the files end up with.
 last_sweep="no sweep ran"
 deadline=$((SECONDS + READING_SECONDS))
 while :; do

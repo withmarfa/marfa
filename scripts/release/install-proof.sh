@@ -316,6 +316,7 @@ prove() {
 
   local runtime=()
   [ "$current" != docker ] || runtime=(--docker)
+  # Counted before the install runs: a failure halfway still leaves something to remove.
   installed="$installed$current "
   server install ${dir_args[@]+"${dir_args[@]}"} --yes --name "$name" --access proxy --address "$address" --port "$port" \
     ${runtime[@]+"${runtime[@]}"} > "$work/install.log" 2>&1 ||
@@ -391,6 +392,7 @@ gone() {
       ;;
     native-root)
       ! systemctl cat "marfa-$name.service" > /dev/null 2>&1 || fail "The system unit marfa-$name.service is left."
+      # The folder is root:marfa 0750, so only root can see whether it is gone.
       ! sudo test -e /var/lib/marfa-server || fail "The install folder /var/lib/marfa-server is left."
       ;;
     native-user)

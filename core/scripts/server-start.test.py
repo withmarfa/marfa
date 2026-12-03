@@ -128,6 +128,7 @@ with tempfile.TemporaryDirectory(prefix="marfa-start-") as directory:
                 saved_log = (state / "server.log").read_bytes()
                 result = subprocess.run([scripts / "server-up.sh"], env=duplicate, capture_output=True, text=True)
                 observed = original_env.read_bytes() if original_env.exists() else None
+                # Before the asserts, so a failed one still leaves the original process's shutdown metadata.
                 original_env.write_bytes(saved_env)
                 assert result.returncode != 0, "duplicate helper booted"
                 assert observed == saved_env, "duplicate replaced the running server's env file"
