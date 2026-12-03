@@ -3850,7 +3850,7 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.124, the first that serves `POST /items/trash-named` (`items/trash-named`); a server older than that cannot take a delete a device queues for one item alone (`queue-and-verdicts/trash-named-sent`). The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.125, the first that serves `POST /items/trash-named` (`items/trash-named`); a server older than that cannot take a delete a device queues for one item alone (`queue-and-verdicts/trash-named-sent`). The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
