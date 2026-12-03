@@ -2060,7 +2060,7 @@ marfa types delete [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--force` | Remove it even where items of the type exist or a setting names it, leaving both as they are. |
-| `--revision <REVISION>` | The `revision` of the type you read: it is kept if it has changed since. Left out, the command reads it just before it removes the type. |
+| `--revision <REVISION>` | The `revision` of the type you read. The type is not removed if it has changed since. Without this option, the command reads the `revision` just before it removes the type. |
 
 ### marfa types move
 

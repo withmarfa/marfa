@@ -82,7 +82,7 @@ pub enum TypesCommand {
         /// Remove it even where items of the type exist or a setting names it, leaving both as they are.
         #[arg(long)]
         force: bool,
-        /// The `revision` of the type you read: it is kept if it has changed since. Left out, the command reads it just before it removes the type.
+        /// The `revision` of the type you read. The type is not removed if it has changed since. Without this option, the command reads the `revision` just before it removes the type.
         #[arg(long)]
         revision: Option<String>,
     },
@@ -227,8 +227,7 @@ pub fn delete_request(id: &str, force: bool, revision: Option<&str>) -> Request 
         .query_opt("revision", revision.map(String::from))
 }
 
-// A type that does not read, or is not registered, has no `revision`: the write goes without
-// one for the server to answer, which takes none for a type that has one.
+// A type that does not read or is not registered has no `revision`, so the server judges the write.
 fn current_revision(remote: &Remote, id: &str) -> Result<Option<String>, CliError> {
     match remote.json(&get_request(id)) {
         Ok(read) => Ok(read
