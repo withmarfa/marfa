@@ -1327,7 +1327,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let tx = self.unit.tx();
         refuse_uncreatable(&put)?;
         let source = self.put_gates(&put)?;
-        self.refuse_unlisted_source(&put.type_id, &source)?;
+        if put.create_only {
+            self.refuse_unlisted_source(&put.type_id, &source)?;
+        }
         if let Some(tags) = &put.tags {
             validation::tag_count(0, tags.len()).map_err(ruled)?;
         }
@@ -1354,6 +1356,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             }
             return self.acknowledge(&row);
         }
+        self.refuse_unlisted_source(&put.type_id, &source)?;
         refuse_version_missing(&put)?;
         self.create(put, &source)
     }

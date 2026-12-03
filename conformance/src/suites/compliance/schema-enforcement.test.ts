@@ -1045,6 +1045,23 @@ describe("source_allowlist lever", () => {
     expect(acted.errors?.[0]?.code).toBe("forbidden");
     expect(acted.errors?.[0]?.details).toMatchObject(refusal);
 
+    // A write that would leave the item as it stands is refused too.
+    const held = await writer.getItem(mine.id);
+    const same = { body: "under the writer's source" };
+    const unchangedPatch = await writer.updateItem(mine.id, {
+      properties: same,
+      version: held.data.item.version,
+    });
+    expect(unchangedPatch.status, JSON.stringify(unchangedPatch.error)).toBe(
+      403,
+    );
+    const unchangedBulk = await writer.bulkItems({
+      items: [{ id: mine.id, type: "core.note", properties: same }],
+      atomic: false,
+    });
+    expect(unchangedBulk.data.results[0]?.outcome).toBe("errored");
+    expect(unchangedBulk.data.results[0]?.error?.code).toBe("forbidden");
+
     expect(
       (await writer.getItem(mine.id)).data.item.properties.body,
       "an update the list refuses was written",
@@ -1079,6 +1096,60 @@ describe("source_allowlist lever", () => {
       "updated",
     );
     expect((await action(mine.tag)).succeeded).toBe(1);
+    const current = await writer.getItem(mine.id);
+    const acknowledged = await writer.updateItem(mine.id, {
+      properties: current.data.item.properties,
+      version: current.data.item.version,
+    });
+    expect(
+      acknowledged.status,
+      "the unchanged write the list refused is not acknowledged once the list names the source",
+    ).toBe(200);
+    expect(acknowledged.data.acknowledged).toBe(true);
+  });
+
+  it("answers a trashed item the same on POST /items and on a bulk entry, whatever the list names", async () => {
+    const own = `${ctx.source}-upd-bin-${uuidv7().slice(-8)}`;
+    await setConfig(originalConfig);
+    const writer = await clientWithSource("allowlist-upd-bin", own);
+    const sourceId = uuidv7();
+    const entry = {
+      type: "core.note",
+      properties: { body: "a re-sync" },
+      source_id: sourceId,
+    };
+    const made = await writer.createItem(entry);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    trackItem(ctx, made.data.item.id);
+    expect((await writer.deleteItem(made.data.item.id)).ok).toBe(true);
+    await setConfig({
+      enforcement: {
+        source_allowlist: { types: ["core.note"], sources: [ctx.source] },
+      },
+    });
+
+    const single = await writer.createItem(entry);
+    expect(single.status, JSON.stringify(single.error)).toBe(200);
+    expect(single.data.acknowledged).toBe(true);
+    expect(single.data.item.id).toBe(made.data.item.id);
+    const bulk = await writer.bulkItems({ items: [entry] });
+    expect(bulk.status, JSON.stringify(bulk.error)).toBe(200);
+    expect(bulk.data.results[0]).toMatchObject({
+      outcome: "skipped",
+      id: made.data.item.id,
+      reason: "trashed",
+    });
+
+    // The witness: the list does refuse the key's own source, on a create
+    // through either door.
+    const fresh = { ...entry, source_id: uuidv7() };
+    const refused = await writer.createItem(fresh);
+    expect(refused.status, JSON.stringify(refused.error)).toBe(403);
+    const refusedBulk = await writer.bulkItems({
+      items: [fresh],
+      atomic: false,
+    });
+    expect(refusedBulk.data.results[0]?.outcome).toBe("errored");
   });
 
   it("asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does", async () => {

@@ -272,7 +272,7 @@ When the server asks a type's source allow-list (`types/source-allowlist`) of a 
 
 ### `items/source-allow-list-item`
 
-If a `POST /items/bulk` entry that names no `mode: create_only` resolves an item by its `id` or its natural key, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
+If a `POST /items/bulk` entry under `mode: upsert` resolves by its `id` or its natural key an item that is active or archived, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`, whether or not the entry would leave the item as it stands.
 
 **Reason:** an entry that resolves an item by its `id` writes the item under the source the item holds, not the one the entry names, so the list is asked of that source and of no other. `PATCH /items/{id}` (`items/source-allow-list-patch`) and a job that updates items (`items/source-allow-list-job`) ask it of the same source.
 
@@ -280,7 +280,7 @@ If a `POST /items/bulk` entry that names no `mode: create_only` resolves an item
 
 ### `items/source-allow-list-patch`
 
-If `PATCH /items/{id}` writes an item, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
+If `PATCH /items/{id}` names an item the key may write, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`, whether or not the write would leave the item as it stands.
 
 **Reason:** an item's source never moves after its create (`items/source-fixed`), so the source the write resolves to is the one the item holds, whichever credential sends it.
 
@@ -2144,7 +2144,7 @@ When a `POST /items/bulk` entry under `mode: upsert` names a natural key or an `
 
 **Reason:** a connector re-syncing a page that holds an item the person trashed must neither revive it nor fail the page.
 
-**Tests:** `compliance/bulk.test.ts › reads a natural key over trashed items, as the single create does`, `› acknowledges an upsert entry naming the id of an item in the bin, and refuses one of another type`.
+**Tests:** `compliance/bulk.test.ts › reads a natural key over trashed items, as the single create does`, `› acknowledges an upsert entry naming the id of an item in the bin, and refuses one of another type`, `compliance/schema-enforcement.test.ts › answers a trashed item the same on POST /items and on a bulk entry, whatever the list names`.
 
 ### `items/bulk-trashed-unwritable`
 
