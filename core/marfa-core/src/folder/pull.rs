@@ -1006,6 +1006,8 @@ impl Folder {
             return Ok(PlacementWrite::Done);
         }
 
+        // The bytes on the disk, not the mapping's memory of them: a file changed
+        // since the scan read it, or one that cannot be read, is the person's.
         let changed = |bound: &state::Bound| -> Result<Option<&str>> {
             Ok(match self.read(self.root.join(&bound.path)) {
                 Ok(found) => (state::hash(&found) != bound.content_hash).then_some(

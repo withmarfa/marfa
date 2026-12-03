@@ -242,6 +242,7 @@ fn land_flushed(
     }
     let (mut file, beside) = beside(dir)?;
     let landed = (|| {
+        // Refused as a write in place would be, though a rename could replace it.
         if let Some(read) = &read {
             if read.metadata.permissions().readonly() {
                 return Err(Unlanded::Failed(io::Error::from(
@@ -268,6 +269,7 @@ fn land_flushed(
             }
             Flush::Ordered(_) => order(&file)?,
         }
+        // Before the rename: a later path lookup might describe a person's save.
         let written = file.metadata()?;
         save_meanwhile(dir, target);
         if !still(read.as_ref().map(|read| read.bytes.as_slice())) {
@@ -618,6 +620,8 @@ fn let_go(
     ours: Option<&Object>,
     proved: Proved<'_>,
 ) -> io::Result<LetGo> {
+    // Taken before the bytes are checked so a later write shows, and writers asked
+    // before so none can close after the answer with its last bytes unchecked.
     let metadata = proved.file.metadata()?;
     let writers = guard
         .writers
@@ -699,6 +703,7 @@ pub(crate) fn settle_retained(
         file,
         bytes: Proof::Hash(retained.read.hash.as_deref().unwrap_or_default()),
     };
+    // The status is taken before the hash is recorded, so a write after it shows.
     if stated || proved.unchanged()? {
         let kept = Retained {
             read: Object {
@@ -1235,6 +1240,7 @@ fn waits(guard: Guard<'_>, displacement: &Displacement) -> io::Result<bool> {
     )? == Found::Ours)
 }
 
+/// Never falls back to an existence check then a replacing rename where no-replace is unsupported.
 pub(crate) fn rename_new_at(
     from_dir: &Directory,
     from: &Path,

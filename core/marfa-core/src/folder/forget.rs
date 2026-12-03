@@ -98,7 +98,8 @@ pub struct StillHeld {
 impl Folder {
     /// Which listed folders remember `dir` or hold a delete that waits on it,
     /// and what each held delete still waits on once `dir` is forgotten. Reads
-    /// only. `dir` is matched as spelled, never through the file system.
+    /// only. `dir` is matched as spelled, never through the file system. Unless
+    /// the registry lists `dir`, refused where anything but an empty directory stands.
     pub fn remembering(dir: impl AsRef<Path>) -> Result<Remembered> {
         let dir: PathBuf = registry::absolute(dir.as_ref()).components().collect();
         let entries = listed()?;
@@ -138,7 +139,8 @@ impl Folder {
     /// Forgets the directory in each folder `shown` names and releases the
     /// held deletes it showed as released. A folder is changed only if what was
     /// shown still holds when it is read again; otherwise it is named in
-    /// `not_changed`.
+    /// `not_changed`. A `shown` that names no folder is refused. A watch holding
+    /// a folder lets it go while this runs.
     pub fn forget_remembered(shown: &Remembered) -> Result<Forgotten> {
         Folder::forget_waiting(shown, handover::HANDOVER_WAIT)
     }
@@ -429,6 +431,7 @@ fn forget_in(
             },
         )?;
     still_at_path(holder, &registry_read()?, &state_dir)?;
+    // Compared before any open that can write, which tidies the store.
     let read = Core::read_directory(&state_dir, &label)
         .and_then(|core| bound_store(&core, &state_dir))
         .map_err(|error| because("its saved state cannot be read")(&error))?;

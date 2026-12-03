@@ -31,6 +31,7 @@ pub const HANDED_OVER: &str = "handed_over";
 
 pub const PAUSED: &str = "paused";
 
+/// A listed folder whose directory cannot be found; not an error code.
 pub const MISSING: &str = "missing";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,7 +216,9 @@ pub fn follows(registry: &Registry, origin: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Followed {
     pub origin: Option<String>,
+    /// The folder's `system.folder` ID.
     pub folder: Option<String>,
+    /// When a watch's pass last left the folder in step.
     pub last_success_at: Option<String>,
 }
 
