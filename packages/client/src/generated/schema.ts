@@ -3471,6 +3471,11 @@ export interface components {
              * @example 2026-10-03T09:30:00.000Z
              */
             trashed_at: string | null;
+            /**
+             * @description When the item was last brought back from the trash, in UTC, or `null` if it never was. Once set, feed expiry leaves the item alone, whatever its `tier`.
+             * @example 2026-10-06T08:00:00.000Z
+             */
+            restored_at: string | null;
             /** @description Always `true` where present: the item went to the trash with another item, through a cascading edge such as `parent-of`. Present while it stays in the trash. Absent on an item trashed on its own. */
             trashed_by_cascade?: boolean;
             /** @description The ID of the item whose trash took this one into the trash, beside `trashed_by_cascade`, whatever became of that item since. Present only if you can read that item's type. */
@@ -11297,6 +11302,7 @@ export interface operations {
                      *           "version": 1,
                      *           "schema_version": 1,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-55c0-77ac-9589-f7c48fa642b6",
@@ -11321,6 +11327,7 @@ export interface operations {
                      *           "version": 1,
                      *           "schema_version": 1,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -11550,6 +11557,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 1,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-55c0-77ac-9589-f7c48fa642b6",
@@ -11596,6 +11604,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10119-cf61-7ef1-bc70-3c55fcd9f838",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-cf61-7ef1-bc70-3c55fcd9f838",
@@ -11852,6 +11861,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 1,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -12298,6 +12308,7 @@ export interface operations {
                      *         "version": 2,
                      *         "schema_version": 1,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -13004,6 +13015,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": "2026-10-03T09:46:15.967Z",
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-c2a3-78ab-88fe-01dda6454da2",
@@ -13454,6 +13466,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-c2a3-78ab-88fe-01dda6454da2",
@@ -13879,6 +13892,7 @@ export interface operations {
                      *           "version": 2,
                      *           "schema_version": 1,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -14492,6 +14506,7 @@ export interface operations {
                      *           "version": 2,
                      *           "schema_version": 1,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -14515,6 +14530,7 @@ export interface operations {
                      *           "version": 1,
                      *           "schema_version": 0,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011c-2f86-76b6-9594-050c109f4957",
@@ -15541,6 +15557,7 @@ export interface operations {
                      *             "version": 1,
                      *             "schema_version": 1,
                      *             "trashed_at": null,
+                     *             "restored_at": null,
                      *             "read_only": false,
                      *             "web_url": "https://marfa.example/i/01a1012b-8d07-7a13-b5c4-61e0f39a2d78",
                      *             "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1012b-8d07-7a13-b5c4-61e0f39a2d78",
@@ -15567,6 +15584,7 @@ export interface operations {
                      *             "version": 1,
                      *             "schema_version": 1,
                      *             "trashed_at": null,
+                     *             "restored_at": null,
                      *             "read_only": false,
                      *             "web_url": "https://marfa.example/i/01a1012b-5e31-7c42-9a6e-2d4f8b1c7e50",
                      *             "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1012b-5e31-7c42-9a6e-2d4f8b1c7e50",
@@ -21750,6 +21768,7 @@ export interface operations {
                      *             "version": 2,
                      *             "schema_version": 1,
                      *             "trashed_at": null,
+                     *             "restored_at": null,
                      *             "read_only": false,
                      *             "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *             "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -32918,6 +32937,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-54e3-7447-9e6f-91e7d99f361f",
@@ -33176,6 +33196,7 @@ export interface operations {
                      *         "version": 2,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-54e3-7447-9e6f-91e7d99f361f",
@@ -33424,6 +33445,7 @@ export interface operations {
                      *         "version": 3,
                      *         "schema_version": 0,
                      *         "trashed_at": "2026-10-03T10:10:45.735Z",
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10122-54e3-7447-9e6f-91e7d99f361f",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-54e3-7447-9e6f-91e7d99f361f",
@@ -34201,6 +34223,7 @@ export interface operations {
                      *         "version": 1,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10122-ce84-7b6c-b1fd-38287d45e791",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-ce84-7b6c-b1fd-38287d45e791",
@@ -34435,6 +34458,7 @@ export interface operations {
                      *           "version": 2,
                      *           "schema_version": 1,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a1011a-4902-76cf-a4a9-88e99c038c8d",
@@ -34458,6 +34482,7 @@ export interface operations {
                      *           "version": 1,
                      *           "schema_version": 1,
                      *           "trashed_at": null,
+                     *           "restored_at": null,
                      *           "read_only": false,
                      *           "web_url": "https://marfa.example/i/01a10119-55c0-77ac-9589-f7c48fa642b6",
                      *           "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10119-55c0-77ac-9589-f7c48fa642b6",
@@ -35008,6 +35033,7 @@ export interface operations {
                      *         "version": 2,
                      *         "schema_version": 0,
                      *         "trashed_at": null,
+                     *         "restored_at": null,
                      *         "read_only": false,
                      *         "web_url": "https://marfa.example/i/01a10122-ce84-7b6c-b1fd-38287d45e791",
                      *         "app_url": "marfa://01a1011e-87bd-7ab7-bbab-538453d75381/01a10122-ce84-7b6c-b1fd-38287d45e791",
@@ -39991,7 +40017,7 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `label` or `source` is missing, or a lever in `enforcement_override` lacks `types` or `sources`.
-             *     - `validation_error`: a field is invalid, such as an unknown permission level, more than 1,000 `sources`, an `expires_at` that isn't a future time, an `owner_key` that isn't `true` or `false`, or a `source` or claim starting `oauth:` or `restored:`.
+             *     - `validation_error`: a field is invalid, such as an unknown permission level, over 1,000 `sources`, an `expires_at` that isn't a future time, an `owner_key` that isn't `true` or `false`, or a `source` or claim starting `oauth:`, `restored:`, `connector-host:` or `import:`.
              */
             400: {
                 headers: {
