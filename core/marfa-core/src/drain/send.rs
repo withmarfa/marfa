@@ -1111,7 +1111,6 @@ fn failed(error: CoreError) -> Failed {
     }
 }
 
-/// The body decided is saved before the send, so every retry under the write's key sends it again. A create whose tier the slice chose gets it only where a lookup answers that no row holds its natural key (`items/tier-upsert`).
 // Made from the row as it is sent, not as queued: the item can be renamed by
 // the answer to its create, and the version moved by an answer ahead.
 fn named_alone(row: &QueuedWrite) -> Result<String> {
@@ -1124,6 +1123,7 @@ fn named_alone(row: &QueuedWrite) -> Result<String> {
     Ok(serde_json::json!({ "items": [{ "id": id, "version": version }] }).to_string())
 }
 
+/// The body decided is saved before the send, so every retry under the write's key sends it again. A create whose tier the slice chose gets it only where a lookup answers that no row holds its natural key (`items/tier-upsert`).
 fn payload_to_send(
     core: &Core,
     http: &Http,

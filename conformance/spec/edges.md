@@ -1308,7 +1308,7 @@ When a key deletes an item whose `parent-of` children include children whose typ
 
 ## Parts and their hosts
 
-An edge type whose `cascade_on_delete` is `with-hosts`, shipped or registered, makes its from item a part and its to item that part's host. A part goes to the bin when its last host does, but for a host `POST /items/trash-named` moves there (`items/trash-named`), and comes back with any of them. A part whose hosts are all in the bin stays a part in the bin only while it went there with them.
+An edge type whose `cascade_on_delete` is `with-hosts`, shipped or registered, makes its from item a part and its to item that part's host. A part goes to the bin when its last host does, unless `POST /items/trash-named` moved that host there (`items/trash-named`), and comes back with any of them. A part whose hosts are all in the bin stays a part in the bin only while it went there with them.
 
 ### `edges/parts-trash`
 

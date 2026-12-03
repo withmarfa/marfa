@@ -104,9 +104,8 @@ fn trashed_alone_key(id: &str) -> String {
     format!("trashed_alone/{id}")
 }
 
-// Kept apart from the queue and the receipts, which are cleared and age out,
-// while a copy can hold the item in the bin, and a restored server lose that
-// trash, long after both.
+// Kept apart from the queue and the receipts: a server restored from a backup
+// can lose this trash long after both are cleared or aged out.
 pub fn note_trash_scope(conn: &Connection, id: &str, kind: WriteKind) -> Result<(), CoreError> {
     match kind {
         WriteKind::TrashNamedItem => meta_set(conn, &trashed_alone_key(id), "true"),
