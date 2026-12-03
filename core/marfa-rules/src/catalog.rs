@@ -287,7 +287,7 @@ pub fn refuse_declared_provenance(id: &str, row: &Map<String, Value>) -> Result<
     }
 }
 
-/// Answers a declaration's id and the JSON it is kept as, with what a registration requires filled in.
+/// A declaration is an object naming an identifier outside Marfa's, whose fields each have a type and whose parent this copy knows. Answers its id and the JSON it is kept as, with what a registration requires filled in.
 pub fn declaration(
     definition: &Value,
     known: &dyn Fn(&str) -> bool,
@@ -1227,7 +1227,7 @@ impl Catalog {
             .collect()
     }
 
-    /// A `url` field, an array of `url` elements and a `url` list member hold the trimmed address.
+    /// A `url` field, an array of `url` elements and a `url` list member hold the trimmed address. A value the field would refuse is left for validation to name.
     pub fn coerced_properties(
         &self,
         type_id: &str,

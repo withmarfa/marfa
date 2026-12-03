@@ -13,11 +13,13 @@ const DAY_MS: i64 = 86_400_000;
 /// Why a text did not read as a stored time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
+    /// It is not an RFC 3339 date-time as [`rfc3339`] reads one.
     Form,
     /// It is one, but its UTC year is outside 0000 to 9999.
     Range,
 }
 
+/// Days since 1970-01-01 of a proleptic Gregorian date.
 pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);

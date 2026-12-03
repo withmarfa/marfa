@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use crate::error::{Code, FieldError, RuleError, field_code};
 use crate::number;
 
+/// Fewest digits a whole number can have and still be beyond a float's exact range, 2^53.
 const MIN_DIGITS: usize = 16;
 
 fn served_as(source: &str) -> Option<String> {
@@ -87,6 +88,7 @@ pub fn refuse_inexact_integers(text: &str) -> Result<(), RuleError> {
     }
 }
 
+/// The first such number is named, its path from inside the bag; `bag` of `None` covers the whole object.
 pub fn refuse_inexact_integers_in(text: &str, bag: Option<&str>) -> Result<(), RuleError> {
     let found = inexact_integers(text, bag.as_ref().map(std::slice::from_ref), true);
     if found.is_empty() {

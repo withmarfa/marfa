@@ -346,6 +346,7 @@ fn front_matter_end(text: &str) -> Option<usize> {
     None
 }
 
+/// A blank or indented line, a comment, a list item or a `key:` line.
 fn yaml_line(line: &str) -> bool {
     if line.starts_with([' ', '\t', '#']) || line.chars().all(char::is_whitespace) {
         return true;
@@ -479,6 +480,7 @@ fn table_header(text: &str, next: Option<&str>) -> Option<Vec<String>> {
         .then_some(header)
 }
 
+/// The line after at most three spaces; none where it is indented further.
 fn unindented(line: &str) -> Option<&str> {
     let content = line.trim_start_matches(' ');
     (line.len() - content.len() <= 3 && !content.starts_with('\t')).then_some(content)
@@ -510,6 +512,7 @@ fn ends_paragraph(line: &str, next: Option<&str>) -> bool {
         || table_header(strip_blocks(content), next).is_some()
 }
 
+/// The index of the line that underlines the paragraph `first` opens, looking no further than `SETEXT_POINTS`.
 fn setext_underline(first: &str, mut rest: Peekable<Enumerate<Lines>>) -> Option<usize> {
     let content = unindented(first)?;
     let next = rest.peek().map(|&(_, next)| next);
@@ -531,6 +534,7 @@ fn setext_underline(first: &str, mut rest: Peekable<Enumerate<Lines>>) -> Option
     None
 }
 
+/// A row's cells, split at the pipes that are neither escaped nor in a code span.
 fn cells(row: &str) -> Vec<String> {
     let chars: Vec<char> = row.trim().chars().collect();
     let mut cells = Vec::new();
@@ -642,6 +646,7 @@ fn marker<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
 }
 
+/// The text after a heading's marker, one to six `#` and then whitespace or the line's end.
 fn heading(line: &str) -> Option<&str> {
     let hashes = run_of(line, '#');
     if !(1..=6).contains(&hashes) {

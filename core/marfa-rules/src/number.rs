@@ -23,7 +23,7 @@ fn digits_and_point(value: f64) -> (String, i32) {
     (significant.trim_end_matches('0').to_string(), point)
 }
 
-/// The shortest digits that read back as `value`, the even last digit at a tie; outside fixed notation an exponent with its sign, such as `1e+21` and `1.5e-7`. Negative zero is `0`.
+/// The shortest digits that read back as `value`, the even last digit at a tie. Fixed notation from 0.000001 up to below 1e21; outside it an exponent with its sign, such as `1e+21` and `1.5e-7`. Negative zero is `0`.
 pub fn text(value: f64) -> String {
     if value == 0.0 {
         return "0".to_string();
@@ -94,6 +94,7 @@ fn keep_form(next: &mut Value, held: &Value) {
     }
 }
 
+/// A JSON value with every number written as [`text`] writes it, and every object's names in the order they were written.
 pub fn json(value: &Value) -> String {
     render(value)
 }

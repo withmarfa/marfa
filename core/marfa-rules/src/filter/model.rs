@@ -240,6 +240,7 @@ impl FilterCondition {
 }
 
 impl FilterField {
+    /// In the order the refusal message lists them.
     pub fn operators(&self) -> Vec<FilterOperator> {
         OPERATORS
             .into_iter()

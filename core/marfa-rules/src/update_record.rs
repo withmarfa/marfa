@@ -25,6 +25,7 @@ pub const UNFINISHED_STARTS: u32 = 2;
 /// How long a program asked about its release or the database may take to answer.
 pub const ASK_LIMIT: Duration = Duration::from_secs(20);
 
+/// The most of a program's output kept from each of its streams.
 const SAID_BYTES: u64 = 64 << 10;
 
 const PENDING: &str = "pending.json";
@@ -95,6 +96,7 @@ pub struct Last {
 }
 
 impl Last {
+    /// Whether this is the outcome of `pending`'s own attempt, not of an earlier one.
     pub fn ends(&self, pending: &Pending) -> bool {
         self.release == pending.to && self.attempt.is_some() && self.attempt == pending.attempt
     }
@@ -163,6 +165,7 @@ impl Folder {
         self.write(PENDING, &text)
     }
 
+    /// Clears the record of a swap, and the mark of an upgrade that belonged to it.
     pub fn clear_pending(&self) -> io::Result<()> {
         match fs::remove_file(self.0.join(PENDING)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -195,6 +198,7 @@ impl Folder {
         self.read(LAST)
     }
 
+    /// `at` is the time the update ended, as `time::written` gives it, and `attempt` the [`Pending::attempt`] it ends.
     pub fn end(
         &self,
         at: &str,
@@ -432,6 +436,7 @@ pub fn release_record(database: &Path) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// The release [`release_record`] names, or `None` when no server that keeps it has served on `database`.
 pub fn served_release(database: &Path) -> io::Result<Option<String>> {
     let path = release_record(database);
     let mut text = String::new();

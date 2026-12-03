@@ -114,6 +114,7 @@ pub fn compared<S: Sink>(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Texts {
+    /// Byte by byte, for a column whose type the table declares.
     Bytes,
     /// A text that reads as a datetime is its UTC instant, as a sort by the property orders it.
     Instants,
@@ -205,7 +206,7 @@ fn json_path<S: Sink>(out: &mut S, name: &str) {
     out.bind(Bind::Text(format!("$.{name}")));
 }
 
-/// A condition on member `name` of the item's `properties`. A list is judged by its members; `contains` with a number or a boolean uses equality, because a text search would match the digits of another number.
+/// A condition on member `name` of the item's `properties`. A list is judged by its scalar members for text, and for a number or a boolean under `eq`, `neq` or `contains`; `neq` holds when no member is equal, and any other comparison reads the whole value. `contains` with a number or a boolean uses equality, because a text search would match the digits of another number.
 fn property<S: Sink>(out: &mut S, items: &Items, name: &str, op: Op, value: &Literal) {
     let source = items.properties();
     items.guarded(out, |out| {
@@ -302,6 +303,7 @@ fn status_group<S: Sink>(
         (Op::Compare(Compare::Neq), Literal::Text(asked)) => group != asked,
         _ => true,
     };
+    // Types that share a field and the words it selects are compared together.
     let mut selections: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for status in statuses {
         let words: Vec<&str> = status
@@ -420,6 +422,7 @@ fn join<S: Sink>(
     Ok(())
 }
 
+/// Requires alias `r`; `held` and `kind` supply each column's value and JSON type.
 pub fn row_filter<S: Sink>(
     out: &mut S,
     expression: &Expression,
@@ -489,7 +492,7 @@ pub fn adding(columns: &Map<String, Value>) -> Vec<Adding> {
         .collect()
 }
 
-/// `number` gives a value held as a number, `typed` a date as itself (`order_value_key_sql`), `held` the value as stored. A total takes only the values the column's own type takes; a datetime extremum is answered as UTC text.
+/// `count` counts the rows that hold any value. `number` gives a value held as a number, `typed` a date as itself (`order_value_key_sql`), `held` the value as stored. A total takes only the values the column's own type takes; a datetime extremum is answered as UTC text.
 pub fn total<S: Sink>(
     out: &mut S,
     adding: &Adding,

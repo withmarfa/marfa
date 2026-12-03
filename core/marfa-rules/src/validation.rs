@@ -14,6 +14,7 @@ pub const MAX_TAGS_PER_ITEM: usize = 100;
 /// Extension namespaces the server keeps for itself, which no caller writes or restores.
 pub const RESERVED_EXTENSION_NAMESPACES: [&str; 3] = ["core", "marfa", "system"];
 
+/// Longest extension, in characters of its JSON text.
 pub const MAX_EXTENSION_LENGTH: usize = 102_400;
 
 pub fn extension_reserved(namespace: &str) -> bool {
@@ -24,8 +25,10 @@ pub fn extension_too_long(text: &str) -> bool {
     text.chars().count() > MAX_EXTENSION_LENGTH
 }
 
+/// Longest string field value with no `max_length` of its own.
 const STRING_MAX_LENGTH: u64 = 100_000;
 
+/// Longest value of a type's body field with no `max_length` of its own.
 pub const BODY_MAX_LENGTH: u64 = 1_000_000;
 
 struct Problem {
@@ -111,7 +114,7 @@ fn fault(path: &str, code: &'static str, message: impl Into<String>) -> (String,
     )
 }
 
-/// Not empty, not blank, not `.` or `..` (a URL path cannot name them), within the bounds. Refused here so a doomed write is never saved or queued.
+/// At most `MAX_TAGS_PER_ITEM`, duplicates counted; each not empty, not blank, not `.` or `..` (a URL path cannot name them), and at most `MAX_TAG_LENGTH` long. Refused here so a doomed write is never saved or queued.
 pub fn tags(tags: &[String]) -> Result<(), RuleError> {
     let mut faults: Vec<(String, FieldError)> = tags
         .iter()
@@ -365,6 +368,7 @@ pub fn row_values(
     refuse(Code::ValidationError, faults)
 }
 
+/// Whether a write would take `value` for a column of type `kind`, judging its type alone and not the column's bounds, choices or length.
 pub fn of_kind(kind: &str, value: &Value) -> bool {
     if kind == crate::schema::ITEM_KIND {
         return value.as_str().is_some_and(is_id);
@@ -468,6 +472,7 @@ fn in_range(definition: &Value, number: f64) -> Option<Problem> {
         })
 }
 
+/// An `items_type` that names no field type leaves the elements unchecked.
 fn elements(definition: &Value, values: &[Value]) -> Result<Option<Problem>, RuleError> {
     let Some(items) = definition.get("items_type").and_then(Value::as_str) else {
         return Ok(None);
@@ -496,6 +501,7 @@ fn elements(definition: &Value, values: &[Value]) -> Result<Option<Problem>, Rul
     Ok(Problem::all_of(found))
 }
 
+/// A member with no value is left out, and a `null` is no value.
 fn entries(members: &Map<String, Value>, values: &[Value]) -> Result<Option<Problem>, RuleError> {
     let mut found = Vec::new();
     for (index, value) in values.iter().enumerate() {

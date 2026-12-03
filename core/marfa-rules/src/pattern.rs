@@ -101,7 +101,7 @@ fn limited_set(regexes: &[String]) -> Result<RegexSet, regex::Error> {
         .build()
 }
 
-/// Whether the two lists hold no more text together than a device compiles.
+/// Whether the two lists hold no more text together than a device compiles. Counting costs nothing, so it is judged on the settings a write leaves.
 pub fn check_text(include: &[String], ignore: &[String]) -> Result<(), (&'static str, String)> {
     let mut held = 0;
     for (path, lines) in [("include", include), ("ignore", ignore)] {
@@ -118,7 +118,7 @@ pub fn check_text(include: &[String], ignore: &[String]) -> Result<(), (&'static
     Ok(())
 }
 
-/// Whether every line is a pattern and the list compiles within the bound. Each list stands alone.
+/// Whether every line is a pattern and the list compiles within the bound. Each list stands alone, so two lists compile within twice the bound.
 pub fn check_list(list: &str, lines: &[String]) -> Result<(), String> {
     build_list(list, lines)?;
     if list == "include" {
@@ -175,7 +175,7 @@ const SET_LIMIT: usize = 1 << 20;
 /// The characters the include and ignore lists may hold together.
 pub const MAX_TEXT: usize = 6_144;
 
-/// A gitignore line, read as git reads one. Answers the line's regex and what else it says.
+/// A gitignore line, read as git reads one: `!` negates, a leading `/` anchors it to the folder, a trailing `/` matches only a directory, and a line with no other `/` matches a name at any depth. Answers the line's regex and what else it says.
 fn compile(index: usize, line: &str) -> std::result::Result<Option<(String, Line)>, String> {
     if line.starts_with('#') {
         return Ok(None);
@@ -407,6 +407,7 @@ fn folded_with(ch: char) -> &'static [char] {
         .map_or(&[], Vec::as_slice)
 }
 
+/// The widest class range whose members' folded companions a class holds.
 const FOLDED_RANGE_LIMIT: usize = 1024;
 
 fn class_member(out: &mut String, ch: char) {

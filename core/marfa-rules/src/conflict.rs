@@ -43,6 +43,7 @@ impl MergePolicy {
             .unwrap_or(Strategy::LastWriterWins)
     }
 
+    /// Lays `declared` over this policy: its `fields` key by key, its `default` in place of the one held.
     pub fn laid_over_by(mut self, declared: &Value) -> MergePolicy {
         if let Some(fields) = declared.get("fields").and_then(Value::as_object) {
             for (field, word) in fields {

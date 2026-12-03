@@ -40,6 +40,7 @@ pub trait Graph {
 
     fn outbound(&self, id: &str) -> Result<Vec<Link>, Self::Error>;
     fn inbound(&self, id: &str) -> Result<Vec<Link>, Self::Error>;
+    /// The id of an edge of the triple other than `except`.
     fn triple(
         &self,
         from: &str,
@@ -212,6 +213,7 @@ impl<G: Graph> Walk<'_, G> {
         Ok(true)
     }
 
+    /// One not joining now may join once more of its hosts are in.
     fn joining_parts(&mut self) -> Result<Vec<String>, G::Error> {
         let pending: Vec<String> = self
             .candidates

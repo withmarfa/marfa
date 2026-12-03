@@ -962,7 +962,7 @@ fn field_narrowings(path: &str, before: &Value, after: &Value, out: &mut Vec<Nar
     );
 }
 
-/// What `next` changes in `stored` beyond adding.
+/// What `next` changes in `stored` beyond adding: something removed, a status word moved to another group, a field's kind changed, a limit made tighter, or something made required.
 pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
     let mut out = Vec::new();
     if stored.get("parent") != next.get("parent") {

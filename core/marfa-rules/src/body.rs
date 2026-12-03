@@ -33,6 +33,7 @@ impl Typed {
 }
 
 /// With `escaped`, the backslash of a `\|` is part of the bar, so it ends no name or heading.
+/// The name runs to the first `|` or `#`; where `#` comes first, a heading runs to the next `|`; an alias follows the first `|`. Each is trimmed, and an empty heading or alias is none.
 struct Split {
     name: Range<usize>,
     heading: Option<Range<usize>>,

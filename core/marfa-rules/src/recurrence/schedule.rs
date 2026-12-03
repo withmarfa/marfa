@@ -65,6 +65,7 @@ fn day_of_value(value: &str, zone: &Zone) -> Option<i64> {
     }
 }
 
+/// The span an event occupies, in milliseconds; the `recurrence` is not read.
 pub fn span(input: &Input<'_>) -> Result<(i64, i64), Refusal> {
     if input.all_day {
         return Ok(compile(&Input {
@@ -302,6 +303,7 @@ impl Schedule {
         }
     }
 
+    /// Every start overlapping `[from_ms, to_ms)`, ascending; more than `cap` stop the walk.
     pub fn starts(
         &self,
         from_ms: i64,
@@ -385,6 +387,7 @@ impl Schedule {
             .collect())
     }
 
+    /// Why a rule never repeats within the meter, unless it ends by its own COUNT or UNTIL.
     pub fn problem(&self, meter: &mut Meter<'_>) -> Option<String> {
         for rule in &self.rules {
             if rule.count == Some(1) {

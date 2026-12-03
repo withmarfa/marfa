@@ -195,6 +195,7 @@ fn quoted(text: &str) -> String {
     Value::String(text.to_string()).to_string()
 }
 
+/// The value as `json_type` and `json_extract` read it; a whole number past 64 bits reads as a real.
 fn value_of(json_type: &str, raw: Held<'_>) -> Option<Value> {
     Some(match (json_type, raw) {
         ("text", Held::Text(text)) => Value::String(text.to_string()),
@@ -217,7 +218,7 @@ impl Grouping {
         )
     }
 
-    /// The key a row is counted under, as JSON text, or `None` for the null group. `typed` is a date's or datetime's sort key (`order_value_key_sql`), or for an `item` column the id the row records.
+    /// The key a row is counted under, as JSON text, or `None` for the null group. `json_type` and `raw` are the value as `json_type` and `json_extract` read it. `typed` is a date's or datetime's sort key (`order_value_key_sql`), or for an `item` column the id the row records.
     pub fn key(
         &self,
         zone: &Zone,
@@ -271,6 +272,7 @@ impl Grouping {
     }
 }
 
+/// `KEY_FUNCTION(level, json_type, raw, typed, outer)` for grouping `level`; `outer` is the outer key's number for the inner grouping.
 pub fn key_sql<S: Sink>(
     out: &mut S,
     level: usize,
@@ -321,6 +323,7 @@ impl Keys {
         }
     }
 
+    /// The number of the group a value falls in at `level`, within the outer group numbered `outer` for the inner level; the null group is a group too.
     pub fn number(
         &mut self,
         level: usize,
@@ -382,6 +385,7 @@ fn group_of(key: &Value, counted: &Counted) -> Value {
     Value::Object(group)
 }
 
+/// `row_count` and `totals` over every row selected, then the groups in key order, the null group last, each outer group holding its inner ones.
 pub fn answer(
     keys: &Keys,
     row_count: Value,

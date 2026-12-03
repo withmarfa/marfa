@@ -68,6 +68,7 @@ pub(crate) fn read_default(
     }
 }
 
+/// The connector a bundle's `connector` object names, or none where it does not read as one.
 pub fn connector_of(bundle: &Map<String, Value>) -> Option<Connector> {
     let section = bundle.get("connector")?.as_object()?;
     let source = section.get("source")?.as_str()?;
@@ -324,6 +325,7 @@ fn read_named(
     Some(entry)
 }
 
+/// A mapping as `PUT` sends it: its `version` and an entry for every kind, a kind or member it leaves out taken from the default. Judged only for its shape.
 pub fn read_body(
     body: &Value,
     connector: &Connector,
@@ -388,6 +390,7 @@ pub fn read_body(
     }
 }
 
+/// A stored mapping's entries, by kind. `None` where it does not read.
 pub fn stored(value: &Value) -> Option<Kinds> {
     let held = value.as_object()?;
     let mut kinds = Kinds::new();

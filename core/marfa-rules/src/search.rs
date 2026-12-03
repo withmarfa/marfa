@@ -12,6 +12,7 @@ pub const TITLE_WEIGHT: i64 = 3;
 pub const MARK_OPEN: char = '\u{E000}';
 pub const MARK_CLOSE: char = '\u{E001}';
 
+/// HTML whose only markup is `<mark>` around matches.
 pub fn snippet_html(excerpt: &str) -> String {
     let mut html = String::with_capacity(excerpt.len());
     let mut open = false;
@@ -46,6 +47,7 @@ pub fn snippet_html(excerpt: &str) -> String {
 /// Most characters a search's text holds, counted after the surrounding whitespace is trimmed.
 pub const MAX_QUERY_CHARS: usize = 500;
 
+/// Most distinct words a search's text holds.
 pub const MAX_QUERY_TERMS: usize = 16;
 
 pub const MAX_FILTER_TAGS: usize = crate::validation::MAX_TAGS_PER_ITEM;
@@ -108,6 +110,7 @@ pub fn fts_phrases(query: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Refuses a search's text longer than [`MAX_QUERY_CHARS`] characters or holding more than [`MAX_QUERY_TERMS`] distinct words.
 pub fn check_query(query: &str) -> Result<(), PastBound> {
     let query = query.trim();
     if query.chars().count() > MAX_QUERY_CHARS {
@@ -125,7 +128,7 @@ pub fn check_query(query: &str) -> Result<(), PastBound> {
     Ok(())
 }
 
-/// Each tag trimmed, blank ones and repeats dropped, in the order given.
+/// Each tag trimmed, blank ones and repeats dropped, in the order given. Refuses more than [`MAX_FILTER_TAGS`] of them, or one longer than [`MAX_TAG_LENGTH`](crate::validation::MAX_TAG_LENGTH) characters.
 pub fn filter_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Result<Vec<String>, PastBound> {
     let mut kept: Vec<String> = Vec::new();
     for tag in tags

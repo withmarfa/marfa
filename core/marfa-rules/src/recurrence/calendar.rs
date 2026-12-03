@@ -9,6 +9,7 @@ use crate::time::{civil_from_days, days_from_civil};
 pub const DAY: i64 = 86_400;
 pub const LAST_YEAR: i64 = 9999;
 
+/// 0 for Monday through 6 for Sunday.
 pub fn weekday(day: i64) -> i64 {
     (day + 3).rem_euclid(7)
 }
@@ -17,6 +18,7 @@ pub fn week_start(day: i64, wkst: i64) -> i64 {
     day - (weekday(day) - wkst).rem_euclid(7)
 }
 
+/// The week number under `wkst`, and the weeks in that week's year.
 pub fn week_number(day: i64, wkst: i64) -> (i64, i64) {
     let start = week_start(day, wkst);
     let (week_year, _, _) = civil_from_days(start + 3);
@@ -35,6 +37,7 @@ pub enum Clash {
     Repeated,
 }
 
+/// A time zone read from the bundled IANA database.
 #[derive(Clone, Debug)]
 pub struct Zone {
     zone: TimeZone,

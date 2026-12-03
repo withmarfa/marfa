@@ -211,6 +211,7 @@ struct Token {
     pos: usize,
 }
 
+/// An edge type a filter term can name: anything but a closing bracket or whitespace, and not nothing.
 pub fn edge_type_named(edge_type: &str) -> bool {
     !edge_type.is_empty() && !edge_type.contains(']') && !edge_type.chars().any(char::is_whitespace)
 }
@@ -568,8 +569,10 @@ pub fn parse(input: &str) -> Result<Expression> {
     parse_with(input, field)
 }
 
+/// The fields of a table's rows: `values.<column>`, `id` and `updated_at`.
 pub const ROW_FIELDS: [&str; 2] = ["id", "updated_at"];
 
+/// An expression over a table's rows, where `values.<column>` reads as a property term.
 pub fn parse_rows(input: &str) -> Result<Expression> {
     parse_with(input, row_field)
 }

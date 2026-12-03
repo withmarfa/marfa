@@ -92,13 +92,14 @@ impl FromStr for SortDirection {
     }
 }
 
+/// `text` as a `LIKE` pattern matches it, under `ESCAPE '\\'`.
 pub fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
 }
 
-/// Numbers and booleans by value, then text, anything else null. A text that reads as a datetime counts as its UTC instant, any other text as its bytes, so a property orders the same whichever type declares it (see [`crate::schema::text_key_sql`]). `path`'s name must have passed [`SortField::property`].
+/// Numbers and booleans by value, then text, anything else null. A text that reads as a datetime counts as its UTC instant, any other text as its bytes, so a property orders the same whichever type declares it (see [`crate::schema::text_key_sql`]). `source` is the column holding the JSON object, and `path`'s name must have passed [`SortField::property`].
 pub fn property_sort_expression(source: &str, path: &str) -> String {
     scalar_sort_expression(source, path, text_key_sql)
 }
@@ -155,6 +156,7 @@ pub fn list_entry(entry: &str) -> Result<&str> {
     Ok(entry)
 }
 
+/// None for no filter or `*`; a name outside the type grammar is refused.
 pub fn declared_type(declared: Option<&str>) -> Result<Option<&str>> {
     let Some(declared) = declared.filter(|declared| *declared != EVERY_TYPE) else {
         return Ok(None);
