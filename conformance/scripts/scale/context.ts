@@ -1,11 +1,4 @@
-/**
- * What every step of the nightly scale benchmark shares: where the booted
- * server's state is, how to talk to it, and how a step records its figures.
- *
- * A step never reads the URL from the job's environment: a restart can move
- * the server to another port, so each call reads the state directory's env
- * file again.
- */
+/** A step never reads the URL from the job's environment: a restart can move the server to another port. */
 import {
   existsSync,
   mkdirSync,
@@ -22,12 +15,6 @@ import {
 } from "../../src/utils/scale/figures.js";
 import { parseFragment } from "../../src/utils/scale/report.js";
 
-/**
- * The size of the instance. 250,000 items is what the budgets were set at in
- * the scale test of 2 November 2026, and it is the size people reach, so a
- * budget that holds there holds for them. `MARFA_SCALE_ITEMS` shrinks it for a
- * local run, and every figure then carries the size it was measured at.
- */
 export const DEFAULT_ITEMS = 250_000;
 
 export function targetItems(): number {
@@ -52,7 +39,6 @@ export function stateDir(): string {
   return resolve(state);
 }
 
-/** Where fragments and the merged file go, under the conformance folder. */
 export const REPORTS_DIR = resolve("reports", "scale");
 
 export function log(message: string): void {
@@ -78,19 +64,12 @@ export function connect(): Connection {
 
 export interface Answer {
   status: number;
-  /** Milliseconds from sending the request to the whole body read. */
   ms: number;
   text: string;
   json: () => unknown;
 }
 
-/**
- * One request. A 429 is waited out and retried, since it says the server is
- * fine and asks for time; any other answer, or a failure to answer, is
- * returned for the caller to count. A network failure is status 0. The clock
- * starts once, before the first try, so the time a retry waited is in the
- * answer's `ms` and a limiter cannot make a request look quick.
- */
+/** A 429 is waited out and retried. The clock starts once, before the first try, so a limiter cannot make a request look quick. */
 export async function api(
   method: "GET" | "POST" | "DELETE",
   path: string,
@@ -141,11 +120,8 @@ export async function api(
 export const ok = (answer: Answer) =>
   answer.status >= 200 && answer.status < 300;
 
-/** Items the seed step kept for the later steps to read and write against. */
 export interface Sample {
-  /** Ids spread across the whole instance. */
   ids: string[];
-  /** Ids of items that have a parent, so deep in a tree. */
   childIds: string[];
 }
 
@@ -172,11 +148,7 @@ export function readFragment(step: string, partial = false): Fragment | null {
   return fragment;
 }
 
-/**
- * A step's figures. Each one is written to a partial file at once, so a step
- * that crashes or times out later keeps what it had measured; `finish` makes
- * the fragment whole, which is what tells the merge the step completed.
- */
+/** A step's figures are written to a partial file at once, so a step that crashes or times out keeps what it had measured; `finish` makes the fragment whole, which tells the merge the step completed. */
 export class Recorder {
   private figures: Figure[] = [];
   private items: number | undefined;

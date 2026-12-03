@@ -70,77 +70,37 @@ import type {
 export interface MarfaClientOptions {
   baseUrl: string;
   apiKey?: string;
-  /** The private local listener's socket: the client then sends no credential. */
   controlSocket?: string;
 }
 
 export interface CreateItemInput {
   type: string;
-  /**
-   * The item's id, minted by the caller.
-   *
-   * Optional, and omitting it lets the server mint one. A client that renders
-   * an item before its write leaves the device has to name the id itself, or the
-   * item it drew and the item the server stores are two different things.
-   */
   id?: string;
   properties?: Record<string, unknown>;
   source?: string;
   source_id?: string;
   state?: string;
-  /** `create_only` writes nothing where an item already holds the `source_id`
-   *  or the `id`, answering `409 item_exists`; the default `upsert` updates
-   *  the item `source_id` matches. */
   mode?: "upsert" | "create_only";
-  /**
-   * Only meaningful when `source_id` resolves a live item: that upsert is
-   * conditional and answers what the update door answers. Ignored on a
-   * genuine create, which has no version to have read, and on a repeated
-   * `id` or a trashed natural key, which are acknowledged rather than
-   * written and so have no precondition to fail.
-   */
   version?: number;
-  tier?: "library" | "feed"; // Items are curated library content or transient feed content
+  tier?: "library" | "feed";
   occurred_at?: string;
   capture_latitude?: number;
   capture_longitude?: number;
   tags?: string[];
-  /**
-   * Atomic edges on creation — keyed by edge_type → array of target item IDs.
-   * Server creates the item + edges in one transaction.
-   */
   edges?: Record<string, string[]>;
 }
 
 export interface UpdateItemInput {
   properties?: Record<string, unknown>;
-  /** Whether `properties` lays over the item's or is the whole of them, so a
-   *  field left out is cleared (`versions/merge-replace-clear` for a stale write). */
   properties_mode?: "merge" | "replace";
-  /** Properties to remove, leaving every other as it stands
-   *  (`items/update-clear`). */
   clear_properties?: string[];
-  /** Move the item to this type, with `retype`. */
   type?: string;
   retype?: boolean;
-  source_id?: string; // Mutable — updated value round-trips on subsequent GET
+  source_id?: string;
   tier?: "library" | "feed";
-  /** The item's own time. One of the three fields of the item that are not
-   *  properties and that the version check covers (`versions/collision-item-field`). */
   occurred_at?: string;
-  /**
-   * The version the caller read. Required on this door: an update names the
-   * version it is based on, or it is a blind overwrite of whatever arrived
-   * since. A request without one is refused `400 missing_required_field`, so
-   * a fixture that omits it here is asserting that refusal by accident.
-   */
   version: number;
   version_match?: "exact";
-  /**
-   * Edges of each type listed here are set to the targets listed: an edge
-   * to a listed target stays as it is, the others are deleted, and new
-   * targets get new edges. Edges of types not listed remain untouched.
-   */
   edges?: Record<string, string[]>;
 }
 
@@ -149,12 +109,6 @@ export interface ReplaceTagsInput {
   read_tags?: string[];
 }
 
-/**
- * Every failure, including a dropped connection, arrives as data on
- * `ok`/`status`/`error` rather than as a throw, so a fixture can assert on a
- * refusal the same way it asserts on a success.
- */
-/** `?limit=&cursor=` for the arguments given, or nothing. */
 function pageQuery(page: { limit?: number; cursor?: string }): string {
   const query = new URLSearchParams();
   if (page.limit !== undefined) query.set("limit", String(page.limit));
@@ -163,7 +117,6 @@ function pageQuery(page: { limit?: number; cursor?: string }): string {
   return text === "" ? "" : `?${text}`;
 }
 
-/** One extension namespace on an item, with its document. */
 export interface ItemExtension {
   namespace: string;
   document: Record<string, unknown> | null;
@@ -176,7 +129,6 @@ function readRevisionQuery(readRevision: string | undefined): string {
     : `?read_revision=${encodeURIComponent(readRevision)}`;
 }
 
-/** The documents of an extension list, by namespace. */
 export function extensionsOf(page: {
   data: Pick<ItemExtension, "namespace" | "document">[];
 }): Record<string, Record<string, unknown> | null> {
@@ -189,10 +141,8 @@ export class MarfaClient {
   private baseUrl: string;
   private apiKey: string;
   private local: boolean;
-  /** Sends to the local listener's socket, or over the network. */
   private send: typeof fetch;
   private http: typeof ofetch;
-  /** The connector this client last registered, which its heartbeats and run reports name. */
   private registered: string | undefined;
 
   constructor(options: MarfaClientOptions) {
@@ -212,13 +162,6 @@ export class MarfaClient {
     return this.local ? {} : { Authorization: `Bearer ${this.apiKey}` };
   }
 
-  /**
-   * `acknowledged` is present only on a repeat: send an `id` the caller has
-   * already created and the server answers 200 with the stored item rather
-   * than writing a second one. It is optional here because it is absent from
-   * every other answer this door gives, and a caller reading it as a boolean
-   * would take a first create for a repeat.
-   */
   async createItem(input: CreateItemInput): Promise<
     ApiResponse<{
       item: MarfaItem;
@@ -374,18 +317,9 @@ export class MarfaClient {
       direction?: "asc" | "desc";
       limit?: number;
       cursor?: string;
-      /**
-       * Edge-filter shorthand map. `{ about: itemId }` becomes `edge[about]=itemId`.
-       * Multiple entries combine as AND.
-       */
       edge?: Record<string, string>;
-      /** Optional `filter=` expression using the canonical query language. */
       filter?: string;
-      /** Comma-separated `include` tokens: `edges`, `metadata`,
-       *  `extensions`, `system`. */
       include?: string;
-      /** Inbound edge shorthand. `{ about: itemId }` becomes
-       *  `backref[about]=itemId`. */
       backref?: Record<string, string>;
     } = {},
   ): Promise<ApiResponse<PaginatedResult<MarfaItem>>> {
@@ -478,10 +412,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * Hard delete. `deleteItem` is a soft delete, so a suite that only calls it
-   * leaves its fixtures in the database.
-   */
   async purgeItem(
     id: string,
     options?: { version?: number },
@@ -630,8 +560,6 @@ export class MarfaClient {
       sort?: string;
       direction?: "asc" | "desc";
       limit?: number;
-      /** Structured filter expression, the same grammar `GET /items`
-       *  takes — edge terms included. */
       filter?: string;
       cursor?: string;
     } = {},
@@ -719,7 +647,6 @@ export class MarfaClient {
     });
   }
 
-  /** Sent with no credential, whatever this client holds. */
   async redeemConnectorLink(
     body: unknown,
   ): Promise<ApiResponse<Record<string, any>>> {
@@ -787,7 +714,6 @@ export class MarfaClient {
     );
   }
 
-  /** The settings a plugin's connector reads, its secrets opened, by its registration. */
   async readOwnConnectorSettings(
     registration: string,
   ): Promise<ApiResponse<Record<string, any>>> {
@@ -796,7 +722,6 @@ export class MarfaClient {
     );
   }
 
-  /** The access token a plugin's connector asks its own registration for. */
   async getConnectorAccessToken(
     registration: string,
   ): Promise<ApiResponse<Record<string, any>>> {
@@ -842,14 +767,12 @@ export class MarfaClient {
     );
   }
 
-  /** `GET /plugins/{name}/connector`: what the owner wants of the connector. */
   async getConnectorControl(
     name: string,
   ): Promise<ApiResponse<Record<string, any>>> {
     return this.request<Record<string, any>>(`/plugins/${name}/connector`);
   }
 
-  /** `POST /plugins/{name}/connector/{act}`: pause, resume or run now. */
   async controlConnector(
     name: string,
     act: "pause" | "resume" | "run",
@@ -941,10 +864,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * `POST /types/{id}/move`: 200 with what it would do for a dry run, 202
-   * with the queued job otherwise.
-   */
   async moveType(
     from: string,
     body: {
@@ -976,10 +895,6 @@ export class MarfaClient {
     return this.requestText(`/export${query ? `?${query}` : ""}`);
   }
 
-  /**
-   * `GET /export?format=archive` — the tar a restore reads, returned as
-   * raw bytes that `restoreArchive` posts back.
-   */
   async exportArchive(
     filters: {
       type?: string;
@@ -1036,7 +951,6 @@ export class MarfaClient {
     }
   }
 
-  /** `PUT /items/:id/extensions/:namespace` — replace one extension namespace. */
   async setItemExtension(
     id: string,
     namespace: string,
@@ -1052,14 +966,6 @@ export class MarfaClient {
     );
   }
 
-  /**
-   * `GET /items/stats` with no parameters — counts keyed by lifecycle state.
-   *
-   * With no filter the narrowing is entirely the caller's own scope. That is
-   * what makes it worth asserting on: it returns numbers rather than items, so
-   * a filter applied while shaping a response instead of inside the query
-   * leaves this answer unchanged while every other read narrows.
-   */
   async itemStats(): Promise<ApiResponse<Record<string, number>>> {
     return this.request<Record<string, number>>("/items/stats");
   }
@@ -1074,12 +980,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * POST /items/bulk-get — read many items by id in one round-trip. Ids the
-   * caller cannot read (type not permitted, trashed, or non-existent) are
-   * omitted from `data` rather than erroring. `metadata` is present only when
-   * `include` carries `metadata`.
-   */
   async bulkGet(
     ids: string[],
     include?: Array<"edges" | "metadata" | "extensions" | "hidden">,
@@ -1093,8 +993,6 @@ export class MarfaClient {
     );
   }
 
-  /** POST /items/lookup — items by link, natural key or id, in every state,
-   *  and the tombstones purges left for the keys named. */
   async lookupItems(input: LookupInput): Promise<ApiResponse<LookupResponse>> {
     return this.request<LookupResponse>("/items/lookup", {
       method: "POST",
@@ -1102,8 +1000,6 @@ export class MarfaClient {
     });
   }
 
-  /** POST /items/titles: the active and archived items titled by each name,
-   *  once both are folded, one result for each name in the order named. */
   async findItemsByTitle(names: string[]): Promise<
     ApiResponse<{
       data: Array<{
@@ -1139,8 +1035,6 @@ export class MarfaClient {
     });
   }
 
-  /** POST /items/tombstones — moves the named tombstones' `settled_at`
-   *  later, never earlier. */
   async settleTombstones(
     input: Omit<LookupInput, "ids" | "include"> & { settled_at: string },
   ): Promise<ApiResponse<{ data: Tombstone[] }>> {
@@ -1150,17 +1044,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * POST /items/bulk-actions. dry_run stays synchronous (200 with
-   * BulkActionResponse inline); non-dry-run returns 202 with a
-   * BulkActionJob envelope. Callers narrow on `res.status` to decide
-   * which shape they got; use `pollBulkActionJob` to drive a queued
-   * job to a terminal state.
-   *
-   * Returned as `BulkActionResponse | BulkActionJob` because the
-   * envelope changes by status. Tests destructure the union via the
-   * status field.
-   */
   async bulkAction(
     input: BulkActionInput,
     options?: { idempotencyKey?: string },
@@ -1183,7 +1066,6 @@ export class MarfaClient {
     );
   }
 
-  /** Request cancellation of a bulk-action job. Idempotent on a job already in a terminal state. */
   async bulkActionCancel(jobId: string): Promise<ApiResponse<BulkActionJob>> {
     return this.request<BulkActionJob>(
       `/items/bulk-actions/jobs/${encodeURIComponent(jobId)}/cancel`,
@@ -1191,10 +1073,6 @@ export class MarfaClient {
     );
   }
 
-  /**
-   * Tight defaults suit fast in-test convergence; raise them through
-   * `options` where a bulk-action job is expected to outlast them.
-   */
   async pollBulkActionToTerminal(
     jobId: string,
     options: { intervalMs?: number; timeoutMs?: number } = {},
@@ -1226,7 +1104,6 @@ export class MarfaClient {
     }
   }
 
-  /** Restore an archive with recent owner authentication. */
   async restoreArchive(
     archive: ArrayBuffer | Uint8Array,
   ): Promise<ApiResponse<RestoreArchiveResponse>> {
@@ -1246,13 +1123,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * `id` and `acknowledged` mirror `createItem`: a client that mints its own
-   * edge ids keeps them, and a repeat under an id already naming this exact
-   * edge is answered with the stored edge rather than a second one. An id
-   * naming a *different* edge is a collision rather than a repeat and is
-   * refused 409.
-   */
   async createEdge(input: {
     id?: string;
     from_id: string;
@@ -1266,11 +1136,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * `version` is required for the same reason it is on the item door: an edge
-   * update names the version it read or it silently loses the other writer's
-   * edit, and a request naming none is refused `400 missing_required_field`.
-   */
   async updateEdge(
     id: string,
     changes: {
@@ -1347,11 +1212,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * Remove an outbound webhook subscription. Needs `webhooks.manage`. The route
-   * answers 404 to a credential that cannot see the item, so it takes the
-   * credential that registered it.
-   */
   async deleteWebhook(id: string): Promise<ApiResponse<{ ok: boolean }>> {
     return this.request<{ ok: boolean }>(`/webhooks/${id}`, {
       method: "DELETE",
@@ -1376,7 +1236,6 @@ export class MarfaClient {
     return this.requestRaw(`/blobs/${hash}`, headers);
   }
 
-  /** `HEAD /blobs/{hash}`: the headers a download would carry, no body. */
   async headBlob(
     hash: string,
     headers: Record<string, string> = {},
@@ -1384,8 +1243,6 @@ export class MarfaClient {
     return this.requestRaw(`/blobs/${hash}`, headers, "HEAD");
   }
 
-  /** `GET /blobs/stores`: the stores the instance keeps bytes in, and the
-   *  live copies a blob keeps at the least. */
   async listBlobStores(): Promise<
     ApiResponse<PaginatedResult<BlobStoreRow> & { min_copies: number }>
   > {
@@ -1394,7 +1251,6 @@ export class MarfaClient {
     );
   }
 
-  /** `DELETE /blobs/{hash}/copies/{store}`: delete one store's copy. */
   async deleteBlobCopy(
     hash: string,
     store: string,
@@ -1404,62 +1260,52 @@ export class MarfaClient {
     });
   }
 
-  /** `GET /blobs/orphans`: the blobs nothing references. */
   async listBlobOrphans(): Promise<
     ApiResponse<PaginatedResult<BlobOrphanRow>>
   > {
     return this.request<PaginatedResult<BlobOrphanRow>>("/blobs/orphans");
   }
 
-  /** `GET /blobs/{hash}/copies`: the copy record for one blob. */
   async listBlobCopies(
     hash: string,
   ): Promise<ApiResponse<PaginatedResult<BlobCopyRow>>> {
     return this.request<PaginatedResult<BlobCopyRow>>(`/blobs/${hash}/copies`);
   }
 
-  /** `GET /housekeeping`: the jobs the server runs on itself. */
   async listHousekeeping(): Promise<
     ApiResponse<PaginatedResult<HousekeepingJobRow>>
   > {
     return this.request<PaginatedResult<HousekeepingJobRow>>("/housekeeping");
   }
 
-  /** `POST /housekeeping/{name}/run`: one housekeeping job, now. */
   async runHousekeeping(name: string): Promise<ApiResponse<HousekeepingRun>> {
     return this.request<HousekeepingRun>(`/housekeeping/${name}/run`, {
       method: "POST",
     });
   }
 
-  /** `GET /update`: the running release, the newest one found and how to move to it. */
   async getUpdate(): Promise<ApiResponse<UpdateStatus>> {
     return this.request<UpdateStatus>("/update");
   }
 
-  /** `POST /update`: starts an update where the server can make one. */
   async startUpdate(): Promise<ApiResponse<UpdateStatus>> {
     return this.request<UpdateStatus>("/update", { method: "POST" });
   }
 
-  /** `GET /backups`: the backups in the object store, newest first. */
   async listBackups(): Promise<ApiResponse<PaginatedResult<BackupRow>>> {
     return this.request<PaginatedResult<BackupRow>>("/backups");
   }
 
-  /** `POST /backups`: a backup, now. */
   async runBackup(): Promise<ApiResponse<BackupRun>> {
     return this.request<BackupRun>("/backups", { method: "POST" });
   }
 
-  /** `POST /backups/folder/adopt`: a new store in a backup folder whose marker is gone. */
   async adoptBackupFolder(): Promise<ApiResponse<BackupFolderAdopted>> {
     return this.request<BackupFolderAdopted>("/backups/folder/adopt", {
       method: "POST",
     });
   }
 
-  /** `POST /backups/{instance_id}/{name}/restore`: the named backup, read by the server. */
   async restoreBackup(
     instanceId: string,
     name: string,
@@ -1481,8 +1327,6 @@ export class MarfaClient {
     );
   }
 
-  /** `POST /connectors`: register this client's key, or update the
-   *  registration it already has. */
   async registerConnector(input: {
     name: string;
     description?: string;
@@ -1510,10 +1354,6 @@ export class MarfaClient {
     });
   }
 
-  /**
-   * `POST /connectors/{id}/heartbeat`: for the connector this client
-   * registered, or for `id`. With neither, it names a connector nothing holds.
-   */
   async sendConnectorHeartbeat(
     id?: string,
   ): Promise<ApiResponse<{ last_heartbeat_at: string }>> {
@@ -1523,7 +1363,6 @@ export class MarfaClient {
     );
   }
 
-  /** `POST /connectors/{id}/runs`: for the connector this client registered, or for `id`. */
   async reportConnectorRun(
     input: ConnectorRunInput,
     id?: string,
@@ -1550,7 +1389,6 @@ export class MarfaClient {
     );
   }
 
-  /** `POST /connectors/{id}/hold`: take or renew the hold for `process`. */
   async takeConnectorHold(
     id: string,
     process: string,
@@ -1629,7 +1467,6 @@ export class MarfaClient {
     );
   }
 
-  /** `POST /connectors/{id}/endpoints`: an address a sender posts to. */
   async createInboundEndpoint(
     id: string,
     input: { label?: string; duplicate_header?: string } = {},
@@ -1677,8 +1514,6 @@ export class MarfaClient {
     );
   }
 
-  /** The body door answers bytes, which the JSON transport would decode, so
-   *  this answers the response itself. */
   async getInboundDeliveryBody(
     id: string,
     deliveryId: string,
@@ -1798,13 +1633,6 @@ export class MarfaClient {
     return this.request<{ data: ItemExtension[] }>(`/items/${id}/extensions`);
   }
 
-  /**
-   * The item read with its inbound edges hydrated beside it.
-   *
-   * `backrefs` is a sibling of `item` rather than a block on it, because
-   * the outbound edges the read always carries are the item's own and the
-   * inbound ones are other items' statements about it.
-   */
   async getItemWithBackrefs(id: string): Promise<
     ApiResponse<{
       item: MarfaItem;
@@ -1819,10 +1647,6 @@ export class MarfaClient {
     }>(`/items/${id}?include=backrefs`);
   }
 
-  /**
-   * The item read with the extras named in `include` (`backrefs`,
-   * `neighbors`), the outbound `item.edges` always beside it.
-   */
   async getItemIncluding(
     id: string,
     include: Array<"backrefs" | "neighbors">,
@@ -1840,7 +1664,6 @@ export class MarfaClient {
     }>(`/items/${id}?include=${include.join(",")}`);
   }
 
-  /** The item read with the first page of its version history beside it. */
   async getItemWithVersions(id: string): Promise<
     ApiResponse<{
       item: MarfaItem;
@@ -1896,7 +1719,6 @@ export class MarfaClient {
     return this.request<{ edge: MarfaEdge }>(`/edges/${id}`);
   }
 
-  /** `GET /blobs/{hash}/url`: a time-limited link the bytes can be fetched from. */
   async getBlobUrl(
     hash: string,
     ttlSeconds?: number,
@@ -1993,7 +1815,6 @@ export class MarfaClient {
     );
   }
 
-  /** `POST /owner`: one-time machine-issued claim proof. */
   async createOwner(body: {
     code?: string;
     username: string;
@@ -2004,7 +1825,6 @@ export class MarfaClient {
     return this.request<Owner>("/owner", { method: "POST", body });
   }
 
-  /** `POST /oauth/register`: dynamic client registration; no credential. */
   async registerOAuthClient(
     body: Record<string, unknown>,
   ): Promise<ApiResponse<Record<string, unknown>>> {
@@ -2073,20 +1893,7 @@ export class MarfaClient {
     }>("/");
   }
 
-  /**
-   * Issue a request the typed methods above cannot express.
-   *
-   * Every other method on this client names a parameter the server is known
-   * to serve. That is the right default and it is exactly wrong for a suite
-   * whose job is to establish whether a parameter exists at all: a query key
-   * or request header that has not shipped has no typed method to call, and
-   * adding one would assert the surface the test is supposed to be asking
-   * about. This is the escape hatch for that case, and only that case — reach
-   * for a typed method whenever one fits.
-   *
-   * It goes through the same path as everything else, so a failure still
-   * arrives as data on `ok`/`status`/`error` rather than as a throw.
-   */
+  /** Issue a request the typed methods cannot express, such as a query key or header whose existence the test is asking about. */
   async rawRequest<T>(
     path: string,
     options: FetchOptions = {},

@@ -1,11 +1,4 @@
-/**
- * Running the release `marfa` binary the way a person's machine does, for the
- * steps that time its commands, and reading what its processes cost.
- *
- * A step stops only the processes it started, by their process IDs and those
- * of the children found below them: never by name or pattern, since other
- * jobs and sessions may run the same binary.
- */
+/** A step stops only the processes it started, by process ID, never by name or pattern: other jobs and sessions may run the same binary. */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import {
@@ -23,12 +16,6 @@ export function binaryPath(): string {
   return binary;
 }
 
-/**
- * The environment of one `marfa` command: the booted server, a key (the
- * instance's own unless a step names another), no keychain and no telemetry,
- * and a folder registry of the step's own when it names one, so the machine's
- * own folders are never touched.
- */
 export function cliEnv(
   options: { key?: string; registry?: string } = {},
 ): NodeJS.ProcessEnv {
@@ -52,7 +39,6 @@ export function cliEnv(
 }
 
 export interface Ran {
-  /** Null where the command was stopped at its time limit. */
   exit: number | null;
   timedOut: boolean;
   ms: number;
@@ -89,16 +75,13 @@ function alive(pid: number): boolean {
   }
 }
 
-/** Ends a process this module started, and the children found below it. */
 async function endTree(child: ChildProcess): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) return;
   let below: number[] = [];
   try {
     below = descendantsOf(pid, listProcesses());
-  } catch {
-    // Without a process list only the child itself is ended.
-  }
+  } catch {}
   if (child.exitCode === null && child.signalCode === null) {
     child.kill("SIGTERM");
     if (!(await waitForExit(child, 10_000))) child.kill("SIGKILL");
@@ -115,7 +98,6 @@ async function endTree(child: ChildProcess): Promise<void> {
   }
 }
 
-/** One command, run to its end or stopped at `limitMs`. */
 export async function runBounded(
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -150,7 +132,6 @@ export async function runBounded(
   };
 }
 
-/** A command left running, whose lines are handed on as they come. */
 export class HeldProcess {
   private constructor(
     private readonly child: ChildProcess,
@@ -214,7 +195,6 @@ export interface ProcessReading {
   pid: number;
   ppid: number;
   cpuSeconds: number;
-  /** Resident memory in MB, where the platform tells it. */
   rssMb: number | null;
 }
 
@@ -233,7 +213,6 @@ function clockTicks(): number {
   return ticksPerSecond;
 }
 
-/** Every process on the machine: from `/proc` on Linux, from `ps` elsewhere. */
 export function listProcesses(): ProcessReading[] {
   if (process.platform === "linux") {
     const readings: ProcessReading[] = [];
@@ -284,7 +263,6 @@ function residentMb(pid: number): number | null {
   }
 }
 
-/** A process and everything below it, with what each has used so far. */
 export function readTree(root: number): ProcessReading[] {
   const all = listProcesses();
   const members = new Set([root, ...descendantsOf(root, all)]);
@@ -297,7 +275,6 @@ export function readTree(root: number): ProcessReading[] {
     }));
 }
 
-/** Waits for `ready` to be true, or `limitMs` to pass; returns whether it was. */
 export async function waitUntil(
   ready: () => boolean,
   limitMs: number,

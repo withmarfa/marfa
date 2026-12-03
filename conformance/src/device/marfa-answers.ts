@@ -1,15 +1,5 @@
 import type { Answer, RecordedRequest, SseFrame } from "./scripted-server.js";
 
-/**
- * The bodies the scripted server gives back, in the shapes the real server
- * serves them.
- *
- * Every builder here is checked against a live server by `fidelity.test.ts`
- * for the cases a live server can be made to produce. The field names are the
- * ones the server serves at this commit, not the names the vocabulary settles
- * on: a fixture that renamed a field would be testing a server nobody runs.
- */
-
 export interface WireItemOptions {
   id: string;
   type?: string;
@@ -22,23 +12,16 @@ export interface WireItemOptions {
   occurred_at?: string;
   created_at?: string;
   updated_at?: string;
-  /** When the item or a row of its tables last changed; its update where the fixture names none. */
   last_activity_at?: string;
-  /** When the item went to the bin; null where the fixture names none. */
   trashed_at?: string | null;
-  /** Null leaves the field out, as a server from before it does. */
   read_only?: boolean | null;
-  /** The page at the sign-in address. A stand-in: fidelity compares presence. */
   web_url?: string;
-  /** `marfa://`, an instance id, then the item's id. A stand-in, as `web_url` is. */
   app_url?: string;
-  /** The edges the server hydrates onto the item, keyed by edge type. */
   edges?: Record<string, unknown>;
 }
 
 const EPOCH = "2026-09-18T00:00:00.000Z";
 
-/** The source a served item carries where a fixture names none. */
 export const SERVED_SOURCE = "device-fixtures";
 
 export function wireItem(options: WireItemOptions): Record<string, unknown> {
@@ -55,8 +38,6 @@ export function wireItem(options: WireItemOptions): Record<string, unknown> {
     version: options.version ?? 1,
     schema_version: 1,
     source: options.source ?? SERVED_SOURCE,
-    // Omitted rather than null: the server leaves out a column it has nothing
-    // for, and absent and null are two different things to a device.
     ...(options.source_id === undefined || options.source_id === null
       ? {}
       : { source_id: options.source_id }),
@@ -65,16 +46,11 @@ export function wireItem(options: WireItemOptions): Record<string, unknown> {
     updated_at: options.updated_at ?? at,
     last_activity_at: options.last_activity_at ?? options.updated_at ?? at,
     trashed_at: options.trashed_at ?? null,
-    // No connector registration holds a scripted item read only unless a
-    // fixture says so, and null stands for a server that leaves the field out.
     ...(options.read_only === null
       ? {}
       : { read_only: options.read_only ?? false }),
     web_url: options.web_url ?? `https://marfa.example/i/${options.id}`,
     app_url: options.app_url ?? `marfa://instance/${options.id}`,
-    // Present and empty, which is what the server answers for an item with no
-    // edges. Absent would be a different thing to a device, and this is the
-    // shape every door that returns an item returns.
     edges: options.edges ?? {},
   };
 }
@@ -90,7 +66,6 @@ export interface WireEdgeOptions {
   updated_at?: string;
 }
 
-/** An edge as the server answers one, on every door that returns an edge. */
 export function wireEdge(options: WireEdgeOptions): Record<string, unknown> {
   return {
     id: options.id,
@@ -111,9 +86,6 @@ export function withMetadata(
 ): Record<string, unknown> {
   return {
     item,
-    // `item_id` and `extensions` both, because the server answers both on
-    // every door that carries metadata. A scripted block holding only tags
-    // let a device read `metadata.item_id` and be green here.
     metadata: { item_id: item.id, tags, extensions },
   };
 }
@@ -132,10 +104,6 @@ export function itemsPage(
   };
 }
 
-/**
- * A page of `GET /edges`, the listing a hydration walks for an edge type it
- * holds whole.
- */
 export function edgesPage(
   edges: Array<Record<string, unknown>>,
   options: { nextCursor?: string } = {},
@@ -151,35 +119,20 @@ export function wireType(
   id: string,
   options: {
     parent?: string;
-    /** The title field the type declares, `title` unless named; `null` where
-     *  it declares none. */
     titleField?: string | null;
     bodyField?: string;
-    /** Absent where the type does not declare it. */
     nameFromBody?: boolean;
-    /** The icon ID the type declares; absent where it declares none. */
     icon?: string;
-    /** The plural the type declares; absent where it declares none, as the
-     *  list answers it (`types/list-declared-plural`). */
     plural?: string;
     fields?: Record<string, unknown>;
-    /** Declared tables, without inherited tables or generated labels. */
     tables?: Record<string, unknown>;
-    /** Which fields collide how. What decides whether a resolution names a
-     *  sibling (`queue-and-verdicts/success-conflicted`), so a scripted type without one
-     *  describes a server that cannot keep both copies. */
     mergePolicy?: { fields: Record<string, string>; default: string };
-    /** The retention policy the type declares; absent where it declares none. */
     retentionPolicy?: Record<string, unknown>;
-    /** Overrides the fixture's platform or registered provenance. */
     provenance?: Record<string, unknown>;
-    /** Overrides what the listing says of creating items of the type. */
     creatable?: boolean;
-    /** The `revision` the listing answers; absent where the type has none. */
     revision?: string;
   } = {},
 ): Record<string, unknown> {
-  // Core and system roots are shipped; the other fixture roots model registrations.
   const shipped = id.startsWith("core.") || id.startsWith("system.");
   const label = id.split(".").at(-1) ?? id;
   return {
@@ -193,10 +146,6 @@ export function wireType(
       title: { type: "string", description: "Heading or title" },
       body: { type: "string", description: "The body", required: true },
     },
-    // `body_field` only where the type declares one. A default would put it
-    // on every type, and the server puts it on the ones that have a body:
-    // `core.entity.person` has none, so a scripted default is a hint a
-    // device could read and not find.
     display_hints: {
       ...(options.titleField === null
         ? {}
@@ -295,23 +244,11 @@ const FILE_FIELDS = {
   },
 };
 
-/**
- * The types the device fixtures declare, as one list.
- *
- * One definition, read by the catalog the scripted server serves and by the
- * fidelity comparison that holds it against the real registry. Two copies is
- * how the catalog came to carry a `core.note` with two fields while the
- * comparison held a different one with two others, and neither noticed.
- */
 export const SCRIPTED_TYPES: ReadonlyArray<Record<string, unknown>> = [
   wireType("core.note", {
     plural: "Notes",
     bodyField: "body",
     icon: "lucide:sticky-note",
-    // The four the deployment seeds `core.note` with. Mirrored rather than
-    // abbreviated: a device resolving a title field reads this registry, and
-    // a scripted type thinner than the real one is a registry no server
-    // serves.
     fields: {
       body: { type: "string", description: "The text of the note." },
       title: { type: "string", description: "The note's heading." },
@@ -330,7 +267,6 @@ export const SCRIPTED_TYPES: ReadonlyArray<Record<string, unknown>> = [
       default: "last_writer_wins",
     },
   }),
-  // A body kept in a property other than `body`, as `core.event`'s is.
   wireType("core.event", {
     plural: "Events",
     bodyField: "description",
@@ -352,7 +288,6 @@ export const SCRIPTED_TYPES: ReadonlyArray<Record<string, unknown>> = [
       default: "last_writer_wins",
     },
   }),
-  // No title of its own, and a body that does not name it.
   wireType("core.highlight", {
     plural: "Highlights",
     titleField: null,
@@ -430,14 +365,7 @@ export const SCRIPTED_TYPES: ReadonlyArray<Record<string, unknown>> = [
   }),
 ];
 
-/**
- * A registered type declaring a thumbnail (`device/thumbnail-from-item`). A function of
- * its id, because the fidelity comparison registers the same type on the
- * real server under an id of its own run.
- */
 export function snapshotType(id = "user.snapshot"): Record<string, unknown> {
-  // A registered type carries no description and no merge policy unless its
-  // registration names them, and the shipped types have both.
   const {
     description: _description,
     merge_policy: _mergePolicy,
@@ -452,7 +380,6 @@ export function snapshotType(id = "user.snapshot"): Record<string, unknown> {
   return row;
 }
 
-/** One scripted type by id, for a comparison against the served one. */
 export function scriptedType(id: string): Record<string, unknown> {
   const found = SCRIPTED_TYPES.find((row) => row.id === id);
   if (found === undefined) {
@@ -463,11 +390,6 @@ export function scriptedType(id: string): Record<string, unknown> {
   return found;
 }
 
-/**
- * The audio and video file types, which only the fixtures that type a file by
- * its MIME type register. They stay out of `SCRIPTED_TYPES` so the catalog
- * every other fixture reads is the one it always was.
- */
 export const MEDIA_FILE_TYPES: ReadonlyArray<Record<string, unknown>> = [
   wireType("core.file.audio", {
     parent: "core.file",
@@ -507,7 +429,6 @@ export const MEDIA_FILE_TYPES: ReadonlyArray<Record<string, unknown>> = [
   }),
 ];
 
-/** The scripted types, and any a fixture registers beside them. */
 export function typeCatalog(
   registered: ReadonlyArray<Record<string, unknown>> = [],
 ): Answer {
@@ -518,7 +439,6 @@ export function typeCatalog(
   };
 }
 
-/** An edge type as `GET /edge-types` lists it. */
 export interface WireEdgeType {
   id: string;
   label: string;
@@ -535,11 +455,6 @@ export interface WireEdgeType {
   flat: boolean;
 }
 
-/**
- * An edge type as the listing answers one registered through
- * `POST /edge-types` (`edges/types-list` and `edges/types-written-at-listed`): every endpoint taken, orphaned
- * on delete, no properties and written at its source unless named.
- */
 export function edgeType(
   id: string,
   options: Partial<Omit<WireEdgeType, "id">> = {},
@@ -572,8 +487,6 @@ function shipped(
   return edgeType(id, { label, reverse_label, shipped: true, ...options });
 }
 
-/** The shipped edge types as `GET /edge-types` lists them, which
- *  `fidelity.test.ts` holds to the real listing. */
 export const SCRIPTED_EDGE_TYPES: ReadonlyArray<WireEdgeType> = [
   shipped("about", "About", "Subject Of"),
   shipped("attached-to", "Attached To", "Attachments", {
@@ -643,7 +556,6 @@ export const SCRIPTED_EDGE_TYPES: ReadonlyArray<WireEdgeType> = [
   }),
 ];
 
-/** The shipped edge types, and any a fixture registers beside them. */
 export function edgeTypeCatalog(
   registered: ReadonlyArray<WireEdgeType> = [],
 ): Answer {
@@ -678,10 +590,6 @@ export function streamCursor(cursor: string): SseFrame {
   };
 }
 
-/**
- * The frame that ends a replay, naming how far it reached, frames withheld
- * from this reader included. `null` where the server knew no position.
- */
 export function streamLive(cursor: string | null): SseFrame {
   return { event: "stream_live", data: { event_type: "stream_live", cursor } };
 }
@@ -692,25 +600,14 @@ export function itemEvent(
   item: Record<string, unknown>,
   options: { tags?: string[] } = {},
 ): SseFrame {
-  // The sidecar rides on every item frame, empty or not, so a device can learn
-  // that an item's tags were cleared. A frame without it is a shape the server
-  // does not send.
-  // The frame publishes the stored item, and the stored item has no hydrated
-  // edges: `edges` rides on the doors that were asked to include them and on
-  // nothing else. Left on, a device could read a frame's edge block and find
-  // nothing there in production.
   const { edges: _hydrated, ...stored } = item;
   return {
     id,
     event: kind,
-    // The same metadata block every other door carries, built the same way.
-    // A frame whose metadata held only tags is a shape the server does not
-    // send.
     data: { event_type: kind, ...withMetadata(stored, options.tags ?? []) },
   };
 }
 
-/** An edge's event, as the server publishes it: the event type and the edge. */
 export function edgeEvent(
   id: string,
   kind: string,
@@ -723,9 +620,6 @@ export function catchupTooOld(
   minRetainedId: string,
   requested: string,
 ): SseFrame {
-  // No `id:`, as on the real stream (`events/catchup-too-old-no-id`): a client
-  // that ignores the frame reconnects with the cursor it held and is refused
-  // again.
   return {
     event: "catchup_too_old",
     data: {
@@ -736,13 +630,8 @@ export function catchupTooOld(
   };
 }
 
-/** The instance the scripted server's root names unless a fixture names another. */
 export const SCRIPTED_INSTANCE = "00000000-0000-7000-8000-000000000000";
 
-/**
- * The terminal frame a cursor past the log's head gets, which is what a
- * device holds after the server is restored behind it (`events/cursor-ahead`).
- */
 export function cursorAhead(requested: string, head: string): SseFrame {
   return {
     event: "cursor_ahead",
@@ -930,16 +819,6 @@ export function certifiedRead(
   };
 }
 
-/**
- * What `POST /items/bulk-get` answers for ids whose reads by id answer
- * `reads`, in the order the request named them. The server resolves each id
- * as a read by id does, so a `200` gives the id's item and a `404` leaves the
- * id out (`items/bulk-get` and `items/bulk-get-omits`), but for a hidden
- * item, which it leaves out unless `include` names `hidden`
- * (`items/bulk-get-system`). Any other answer is the whole request's. Under a
- * reach the answer is certified only where every read was, and then
- * carries `listed` beside `data` (`reach/listed-bulk-get`).
- */
 export function bulkGetOf(
   reads: Answer[],
   options: { withReach: boolean; hidden: boolean },
@@ -1001,21 +880,14 @@ export function bulkGetOf(
   };
 }
 
-/** The head read a hydration performs before it takes its snapshot. */
 export function headRead(cursor: string): Answer {
   return { kind: "sse", frames: [connected, streamCursor(cursor)] };
 }
 
-/** A replay: the head, then the events after the cursor. */
 export function replay(head: string, frames: SseFrame[]): Answer {
   return { kind: "sse", frames: [connected, streamCursor(head), ...frames] };
 }
 
-/**
- * A replay as a real server completes one: the head, the events after the
- * cursor, the marker naming how far the replay reached, and the stream held
- * open for what comes next. `replay` is a stream that ends before its marker.
- */
 export function liveReplay(
   head: string,
   frames: SseFrame[],
@@ -1028,12 +900,6 @@ export function liveReplay(
   };
 }
 
-/**
- * A held stream that answers each request from the cursor it names, as the
- * server's log does: every frame after `Last-Event-ID`. A fixed answer would
- * give a device that opened the stream again either nothing or every frame
- * again, whatever it had taken, and neither is what the server does.
- */
 export function heldLog(
   frames: SseFrame[],
 ): (request: RecordedRequest) => Answer {
@@ -1052,37 +918,17 @@ export function heldLog(
   };
 }
 
-/**
- * A snapshot inside a 409 envelope, as the real server writes one.
- *
- * The three item fields are here because the version check covers them
- * (`versions/collision-item-field`) and a collision can name one, so the
- * envelope carries both sides' values. `fidelity.test.ts` is what makes that a requirement
- * rather than a nicety: a field the real server sends and the scripted one
- * does not is a device read that goes green here and meets nothing there.
- */
 export interface ConflictSnapshotBody {
-  /** The item: a create names a natural key and not an id, and learns from
-   *  this which item refused it (`queue-and-verdicts/landed-refused`). */
   id: string;
   version: number;
   properties: Record<string, unknown>;
   tier: "library" | "feed";
   occurred_at: string;
   source_id: string | null;
-  /** The type the item had at this version: a stale move onto an item moved
-   *  since collides on it, and the envelope shows both sides. */
   type: string;
 }
 
-/**
- * The two 409 envelopes, the refusals and the failures a device has to
- * classify. Named here rather than inline in a fixture so `fidelity.test.ts`
- * can hold every one of them against the real server's answer for the same
- * case.
- */
 export const answers = {
-  /** The root, answering the contract it is given, as the instance named. */
   root: (
     contract: unknown,
     instanceId: string = SCRIPTED_INSTANCE,
@@ -1105,10 +951,6 @@ export const answers = {
   created: (item: Record<string, unknown>, tags: string[] = []): Answer => ({
     kind: "json",
     status: 201,
-    // Through `withMetadata` rather than a metadata block written here, so
-    // the block a write answers with is the one every other door answers
-    // with. A second hand-written copy drifts silently: it holds whichever
-    // fields it was written with while the server answers the current set.
     body: withMetadata(item, tags),
   }),
   updated: (item: Record<string, unknown>, tags: string[] = []): Answer => ({
@@ -1116,16 +958,11 @@ export const answers = {
     status: 200,
     body: withMetadata(item, tags),
   }),
-  /** A create whose natural key resolved an item the server holds: `200` and
-   *  that item, under its own id, as an update answers
-   *  (`items/natural-key-upsert`). */
   upserted: (item: Record<string, unknown>, tags: string[] = []): Answer => ({
     kind: "json",
     status: 200,
     body: withMetadata(item, tags),
   }),
-  /** A create naming an `id` that is not the item its natural key resolves:
-   *  refused rather than written onto either item. */
   idNotTheKeys: (
     requestedId: string,
     existingId: string,
@@ -1154,11 +991,6 @@ export const answers = {
     body: {
       ...withMetadata(item),
       conflict_resolution: {
-        // The fields that collided, which a device reports as what the
-        // server resolved (`queue-and-verdicts/success-merged` and `queue-and-verdicts/whole-values-sent`). Derived from
-        // the strategy rather than passed separately: the server answers
-        // both and they name the same fields, so two arguments would let a
-        // fixture script a resolution whose two halves disagreed.
         fields: Object.keys(strategy).sort(),
         strategy,
         ...(conflictedCopyId === undefined
@@ -1186,8 +1018,6 @@ export const answers = {
       merge_policy: mergePolicy,
     },
   }),
-  /** An update sent with `version_match: "exact"` at a version the item has
-   *  moved past: the item as it now stands, and nothing to merge against. */
   staleVersion: (
     current: ConflictSnapshotBody,
     requestedVersion: number,
@@ -1204,8 +1034,6 @@ export const answers = {
       current,
     },
   }),
-  /** An edge the server already holds between the same two items under the
-   *  same type, refused rather than made twice. */
   edgeDuplicate: (edge: {
     from_id: string;
     to_id: string;
@@ -1217,8 +1045,6 @@ export const answers = {
       `Edge "${edge.edge_type}" already exists between these items`,
       { ...edge, constraint: "duplicate" },
     ),
-  /** A second edge at an end its type holds one at, a second parent say
-   *  (`edges/card-to-held`). */
   edgeCardinality: (edge: { to_id: string; edge_type: string }): Answer =>
     refusal(
       400,
@@ -1226,8 +1052,6 @@ export const answers = {
       `Edge "${edge.edge_type}" is one-to-many on the to side; the to item already has an inbound edge of this type`,
       { ...edge, constraint: "cardinality" },
     ),
-  /** An edge write refused by the edge type's half of the dual gate
-   *  (`edges/write-edge-type`). */
   edgePermissionDenied: (edgeType: string): Answer =>
     refusal(
       403,
@@ -1235,7 +1059,6 @@ export const answers = {
       `Missing edge.${edgeType}:write permission`,
       { edge_type: edgeType, required: "write" },
     ),
-  /** An edge update naming no properties and moving no end (`edges/update-empty`). */
   edgeChangesNothing: (): Answer =>
     refusal(
       400,
@@ -1243,11 +1066,7 @@ export const answers = {
       "properties is required where no end moves",
       { field: "properties" },
     ),
-  /** An item read by id that the server does not hold, or holds of a type
-   *  the key may not read (`keys-and-oauth/unreadable-as-missing`). */
   itemNotFound: (): Answer => refusal(404, "item_not_found", "Item not found"),
-  /** An item read by id that is in the bin, to a key that may read its type: the
-   *  same refusal, naming the bin and the way to read it. */
   itemInTheBin: (): Answer =>
     refusal(
       404,
@@ -1255,17 +1074,12 @@ export const answers = {
       "This item is in the trash. Read it with state=trashed, or restore it.",
       { trashed: true },
     ),
-  /** An edge end a move names that the server does not hold (`edges/move-end-missing`). */
   edgeEndNotFound: (end: "from" | "to", id: string): Answer =>
     refusal(404, "item_not_found", `Edge ${end} item not found: ${id}`),
-  /** A move of an edge end whose type holds more than one at the end that
-   *  stays (`edges/move-many`). */
   edgeMoveRefused: (field: "from_id" | "to_id", message: string): Answer =>
     refusal(400, "validation_error", message, {
       errors: [{ path: field, message }],
     }),
-  /** `GET /keys/current`: the key the request bears, its edge grants and
-   *  its type grants as named. */
   currentKey: (
     id: string,
     edgePermissions: Record<string, "read" | "write">,
@@ -1291,9 +1105,6 @@ export const answers = {
       last_used_at: null,
     },
   }),
-  /** A stale edge update: the edge as it now stands under `current`, and no
-   *  ancestor, fields or policy, because an edge has no history to merge
-   *  against (`versions/edge-stale-bare`). */
   edgeVersionConflict: (current: Record<string, unknown>): Answer => ({
     kind: "json",
     status: 409,
@@ -1320,13 +1131,11 @@ export const answers = {
       requested_version: requestedVersion,
     },
   }),
-  /** `POST /items/lookup`, answering the items the keys it named hold. */
   lookup: (items: Array<Record<string, unknown>>): Answer => ({
     kind: "json",
     status: 200,
     body: { data: items, tombstones: [] },
   }),
-  /** `POST /items/titles`, one result for each name in the order asked. */
   titles: (
     results: Array<{
       name: string;
@@ -1362,23 +1171,12 @@ export const answers = {
   dropped: (): Answer => ({ kind: "drop" }),
 } as const;
 
-/**
- * The answers the write doors that are not about an item's fields give.
- *
- * None of them carries an `item`. A device that read every `2xx` against the
- * item shape would take a tag write, an edge, an extension and a delete — every one of which the server
- * had already done — as an answer it could not read, count a refusal, and
- * kill the write on the fifth pass. Scripting them as items is what hid
- * exactly that, so these exist to be scripted instead.
- */
 export const writeAnswers = {
-  /** Every tag door: the item's tags, whole. */
   tags: (tags: string[] = []): Answer => ({
     kind: "json",
     status: 200,
     body: { tags },
   }),
-  /** Both extension doors: the namespaces, whole. */
   extensions: (namespaces: Record<string, unknown> = {}): Answer => ({
     kind: "json",
     status: 200,
@@ -1389,30 +1187,22 @@ export const writeAnswers = {
       })),
     },
   }),
-  /** `DELETE /items/{id}` and `DELETE /edges/{id}`. */
   ok: (): Answer => ({ kind: "json", status: 200, body: { ok: true } }),
-  /** `POST /blobs`: the name the server gives the bytes it was sent. */
   uploaded: (hash: string, mimeType: string, size: number): Answer => ({
     kind: "json",
     status: 201,
     body: { hash, mime_type: mimeType, size_bytes: size },
   }),
-  /** `GET /blobs/{hash}/url`: a link to the bytes, and its lifetime. */
   link: (url: string): Answer => ({
     kind: "json",
     status: 200,
     body: { url, ttl_seconds: 3600 },
   }),
-  /** `POST /edges`, which answers `201`, and `PATCH /edges/{id}`, which
-   *  answers `200`. */
   edge: (edge: WireEdgeOptions, status: 200 | 201 = 201): Answer => ({
     kind: "json",
     status,
     body: { edge: wireEdge(edge) },
   }),
-  /** `POST /edges` naming the id of an edge the server holds between the
-   *  same two items under the same type: a repeat, answered with the edge as
-   *  it stands and nothing written. */
   edgeRepeated: (edge: WireEdgeOptions): Answer => ({
     kind: "json",
     status: 200,

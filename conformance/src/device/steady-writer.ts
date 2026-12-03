@@ -1,31 +1,17 @@
 import { Worker } from "node:worker_threads";
 
-/**
- * The shortest pause that may have let a folder watch read the file: its
- * settle window of 250 ms, less 20 ms for the grain of a file system's clock,
- * which can stamp a change up to a tick early and so make the file look older.
- */
+/** The shortest pause that may have let a folder watch read the file: its 250 ms settle window less 20 ms, because a file system's clock can stamp a change up to a tick early. */
 const NEVER_SETTLED_MS = 230;
 
 /**
- * Appends to a file from a thread of its own, so a pause in the test's event
- * loop (the scripted server, a long assertion, a collection) cannot leave the
- * file unchanged for as long as a watch waits before reading it.
- *
- * A machine under load can still stall the thread for that long. The file is
- * then quiet, and a watch may rightly send it, so a test that asserts nothing
- * was sent while the file changed asks `neverSettled` once the writer stopped.
+ * Appends from a thread of its own, so a pause in the test's event loop cannot leave the file unchanged for as long as a watch waits.
+ * A stalled thread can still let a watch rightly send it, so ask `neverSettled` once the writer stopped.
  */
 export interface SteadyWriter {
-  /** Settles once the first append is done, so a watch started afterward
-   *  never sees the file before it began to change. */
+  /** Settles once the first append is done, so a watch started afterward never sees the file before it began to change. */
   started: Promise<void>;
-  /** The longest the file stayed unchanged between two appends so far, in
-   *  milliseconds, by the status change time a watch reads. */
   longestPause(): number;
-  /** Whether no pause so far was long enough to let a watch read the file. */
   neverSettled(): boolean;
-  /** Ends the thread once the append in flight is done. */
   stop(): Promise<void>;
 }
 

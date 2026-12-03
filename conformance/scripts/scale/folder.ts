@@ -1,21 +1,3 @@
-/**
- * A first sync of a notes folder into the full instance: what a person meets
- * bringing an existing folder of linked notes into Marfa.
- *
- * The folder holds 10,000 generated notes, `MARFA_SCALE_NOTES` overriding it
- * for a local run (100 or more). It is bound to a `system.folder` of its own
- * whose query is the notes this folder's key writes, and the key's source is
- * the folder's own, so the notes it makes are found again by that query.
- *
- * The first sync is timed in the three steps `folders push` takes: the
- * hydration, the scan (which resolves every link), and the push (which sends
- * the notes and writes their ids back). `folder_first_sync` is the whole, from
- * before `folders add` to the end of the push, gaps included. The whole is
- * limited to 20 minutes; past that the commands are stopped, the figures so
- * far are kept and the night fails on the step. The sync is complete only if
- * the server holds exactly the notes generated, counted as `core.note` items
- * of the folder's source.
- */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { scalar } from "../../src/utils/scale/figures.js";
@@ -29,7 +11,6 @@ import { api, log, ok, Recorder, stateDir } from "./context.js";
 import { cliEnv, runBounded, type Ran } from "./processes.js";
 
 export const DEFAULT_NOTES = 10_000;
-/** The whole first sync, past which it is an error. */
 const FIRST_SYNC_LIMIT_MS = 20 * 60_000;
 export const FOLDER_SOURCE = "scale-folder";
 
@@ -45,7 +26,6 @@ export function targetNotes(): number {
   return notes;
 }
 
-/** What the later steps need to find the folder again. */
 export interface FolderBench {
   folderId: string;
   key: string;
@@ -72,7 +52,6 @@ function note(ran: Ran, what: string): string {
     : `${what} exited with ${ran.exit}: ${ran.stderr.slice(-300)}`;
 }
 
-/** Writes the notes; the same files every night. */
 function writeNotes(dir: string, notes: number): void {
   rmSync(dir, { recursive: true, force: true });
   for (let n = 1; n <= notes; n++) {
@@ -130,8 +109,7 @@ export async function folder(): Promise<void> {
   const bench: FolderBench = { folderId, key, dir, registry, notes };
   writeFileSync(benchFile(), JSON.stringify(bench));
 
-  // The clock starts before `folders add`, so the figure is what a person
-  // waits from naming the folder to having it pushed.
+  // The clock starts before `folders add`, so the figure is what a person waits from naming the folder to having it pushed.
   const started = performance.now();
   const left = () =>
     Math.max(1_000, FIRST_SYNC_LIMIT_MS - (performance.now() - started));
@@ -189,8 +167,7 @@ export async function folder(): Promise<void> {
 
   const endedAt = performance.now();
 
-  // Counted on the server, not taken from the commands' own reports: the
-  // notes of this folder's source, which must equal the notes generated.
+  // Counted on the server, not taken from the commands' own reports.
   const stats = await api(
     "GET",
     `/items/stats?source=${encodeURIComponent(FOLDER_SOURCE)}&type=core.note`,

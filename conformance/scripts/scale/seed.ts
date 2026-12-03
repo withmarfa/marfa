@@ -1,14 +1,4 @@
-/**
- * Fills the instance with `MARFA_SCALE_ITEMS` items and their edges, in pages
- * of 1,000 (what the core's drain sends), and records the rate and what the
- * server refused.
- *
- * A page the server refuses is counted and reported, never skipped over
- * quietly: `items_seeded` is the count the server confirmed, `seed_errors`
- * fails the night above zero, and the merged file takes the instance's size
- * from the count and not from the target. Three refused pages in a row end
- * the seeding, since going on would only measure a smaller instance.
- */
+/** A page the server refuses is counted and reported, never skipped over quietly. Three refused pages in a row end the seeding, since going on would only measure a smaller instance. */
 import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { edgePlan, scaleItem } from "../../src/utils/scale/generator.js";
@@ -32,7 +22,6 @@ const SAMPLE_CHILDREN = 500;
 export async function seed(): Promise<void> {
   const target = targetItems();
   const recorder = new Recorder("seed");
-  // Position -> id, from 1.
   const ids: (string | undefined)[] = new Array<string | undefined>(target + 1);
   let created = 0;
   let errors = 0;
@@ -152,7 +141,6 @@ export async function seed(): Promise<void> {
           : undefined,
     }),
   );
-  // Items a second over the whole seeding, edges included, as a drain sends them.
   const hostCpus = cpus();
   recorder.add(
     scalar("seed_rate", "per_s", created / seconds, {

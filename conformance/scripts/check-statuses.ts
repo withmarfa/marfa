@@ -1,23 +1,8 @@
 /**
- * Hold the statuses a run observed to the statuses the served document
- * declares. Run after a suite, against the server that suite drove:
- *
+ * Hold the statuses a run observed to the statuses the served document declares, after a suite, against the server that suite drove:
  *   tsx scripts/check-statuses.ts [--state <dir>] [--url <origin>] [--complete]
- *
- * Or, for a run split over shards, after the logs each kept have been
- * gathered, with no server:
- *
+ * Or, for a run split over shards, with no server:
  *   tsx scripts/check-statuses.ts --shards <dir> [--complete [--drawn <dir>]]
- *
- * The document is fetched from the server that wrote the log, so the two
- * describe one process; a shard keeps the one its server served. The observed
- * table it prints is the record of what the fixtures reach. Exit 1 names every
- * status with no declaration, every refusal code a declared status does not
- * list, and every served route the document leaves out without a reason.
- * `--complete` is for the run that reaches every door: it also holds the
- * declared statuses no request drew to the list of the ones nothing can draw.
- * `--drawn` names the logs of the Rust server's shards, which run the files it
- * judges: a status they drew counts as drawn, and is not otherwise checked.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -123,8 +108,6 @@ const parsed = logs.map((path) => ({
 const lines = parsed.flatMap((log) => log.lines);
 const report = reportStatuses(lines, document);
 
-// The server's stdout carries JSON lines only (`conformance/TARGET-INTERFACE.md`), so a
-// line this cannot read is a request it could not check, not noise.
 const unreadable = parsed.flatMap((log) =>
   log.unreadable.map(
     (line) => `${log.path}:${String(line.line)}: ${line.reason}: ${line.text}`,
@@ -141,7 +124,6 @@ if (unreadable.length > 0) {
   process.exitCode = 1;
 }
 
-// An empty log passes every comparison there is, so say what was read.
 if (report.lines === 0) {
   throw new Error(
     `${where} holds no request lines, so nothing was checked. Run a suite against this server first.`,

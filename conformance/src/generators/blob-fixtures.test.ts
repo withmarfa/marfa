@@ -27,9 +27,7 @@ describe("blob fixtures", () => {
       const a = fixture.generate(123);
       const b = fixture.generate(123);
       expect(a.length).toBe(b.length);
-      // Every byte, not the first hundred. A JPEG's fixed header is 147 bytes
-      // long, so a prefix check cannot see the scan data underneath it, which
-      // is the only part a non-deterministic generator would vary.
+      // Every byte, not a prefix: a JPEG's fixed 147-byte header hides the scan data that a non-deterministic generator would vary.
       expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
     }
   });
@@ -113,7 +111,6 @@ describe("text fixture", () => {
     const data = fixture.generate();
     const text = new TextDecoder().decode(data);
     expect(text.length).toBeGreaterThan(100);
-    // Should contain words, not random bytes
     expect(text).toMatch(/[a-zA-Z]{3,}/);
   });
 });

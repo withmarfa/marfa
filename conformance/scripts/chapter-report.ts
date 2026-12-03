@@ -1,23 +1,8 @@
 /**
- * Passes by contract chapter, from a Vitest JSON report of a run of the
- * server's half.
- *
- *   MARFA_FILE_WINDOWS=<windows.json> vitest run --project compliance \\
- *     --reporter=default --reporter=json --outputFile=<vitest.json> \\
- *     --reporter=./src/utils/file-windows.ts
- *   tsx scripts/chapter-report.ts --report <vitest.json>
- *     [--state <dir> --windows <windows.json>] [--json <file>] [--markdown <file>]
- *
- * Prints the Markdown, and writes it to `--markdown` and the JSON to `--json`
- * when they are given. With `--state`, the state directory of the run's
- * server, and `--windows`, it reads `server.log` and the logs
- * `fresh-server-logs/` keeps of the servers fixtures booted, and sorts each
- * failed test file against `openapi.json`. Run it before `marfa:down`, which
- * removes both.
- *
- * The run's server's records are placed in a file by their timestamps, which
- * holds because the files run one at a time. A fixture's own server is placed
- * by when its log was kept, during that file's teardown.
+ * Passes by contract chapter, from a Vitest JSON report of a run of the server's half.
+ *   tsx scripts/chapter-report.ts --report <vitest.json> [--state <dir> --windows <windows.json>] [--json <file>] [--markdown <file>]
+ * Run it before `marfa:down`, which removes the logs it reads.
+ * The run's server's records are placed in a file by their timestamps, which holds because the files run one at a time.
  */
 import {
   existsSync,

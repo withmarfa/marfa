@@ -1,28 +1,3 @@
-/**
- * The folder's watch: how long an edit takes to reach the server, and what a
- * watch costs while nothing changes.
- *
- * The watch is the release `marfa folders watch`, started on the folder the
- * folder step synced and held. The watch prints nothing that says it is
- * working, so two edits that are not counted tell when it is: the first may be
- * found by its first pass over the folder, and the second, written once the
- * first has arrived, can only come from the live watch. Then 30 notes spread
- * evenly across the folder are each edited with a line carrying a marker of
- * its own, and the time from the file write to the start of the first request
- * that finds the marker on the server is the figure. The server is asked, with
- * the key the folder uses, every 250 ms for the 50 notes changed last
- * (`editPollPath`), and a change is found by its marker, never by its place
- * in a reply. An edit that has not arrived `ARRIVAL_LIMIT_MS`
- * after the last one was written counts as an error.
- *
- * Then the edits stop and the watch is left alone for `MARFA_SCALE_QUIET_MINUTES`
- * (10 by default). Its CPU, and that of every process below it, is read every
- * 5 seconds from `/proc` (from `ps` on a Mac), and the figure is the CPU
- * seconds used per minute. Resident memory is recorded with no ceiling.
- *
- * On Linux the watch is inotify; on a Mac it is FSEvents. The figures are
- * those of the machine they ran on, and the nightly job runs on Linux.
- */
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -115,9 +90,7 @@ export async function watch(): Promise<void> {
   };
 
   try {
-    // Not counted. The first edit may be found by the watch's own first pass
-    // over the folder, so it does not say the watch is live. A second one,
-    // written after the first has arrived, can only come from the live watch.
+    // Not counted: the first edit may be found by the watch's own first pass over the folder, and a second, written after the first has arrived, can only come from the live watch.
     const begun = performance.now();
     for (let warm = 0; warm < 2; warm++) {
       const written1 = edit(1);
@@ -137,8 +110,6 @@ export async function watch(): Promise<void> {
       `the watch is live after ${((performance.now() - begun) / 1000).toFixed(1)} s`,
     );
 
-    // The CPU of the counted edits: from when the watch has finished with the
-    // warm ones to when the last has arrived.
     await sleep(SPACING_MS);
     const editMeter = new CpuMeter();
     const sampleEdits = () => {
@@ -147,7 +118,6 @@ export async function watch(): Promise<void> {
     };
     sampleEdits();
 
-    // Spread evenly across the folder, past the notes the warm edits used.
     for (let n = 0; n < EDITS; n++) {
       stillWatching();
       written.push(edit(2 + Math.floor((n * (bench.notes - 1)) / EDITS)));
@@ -195,7 +165,6 @@ export async function watch(): Promise<void> {
   polling = false;
   await poller;
 
-  // Quiet: the watch settles after the last edit, then is only watched.
   const quietMs = quietMinutes() * 60_000;
   try {
     await sleep(SETTLE_MS);

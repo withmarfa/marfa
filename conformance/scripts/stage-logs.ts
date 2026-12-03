@@ -1,10 +1,7 @@
 /**
  * Stage the server logs of a run for upload, with the setup proof taken out:
- *
  *   tsx scripts/stage-logs.ts --state <dir> --to <dir>
- *
- * Run before `marfa:down`, which clears the state directory, and upload the
- * folder it fills, never the state directory itself.
+ * Run before `marfa:down`, which clears the state directory, and upload the folder it fills, never the state directory itself.
  */
 import { resolve } from "node:path";
 import { stageLogs } from "../src/utils/stage-logs.js";

@@ -1,16 +1,4 @@
-/**
- * Reads while a large bulk page is written, what the page costs per entry
- * against smaller pages, and what the server's memory does afterwards.
- *
- * Two readers poll `GET /items/{id}` and `/health` while each page runs. The
- * page's body is serialized before they start and its answer is parsed after
- * they stop, so this process's own work does not show up as the server's
- * wait.
- *
- * The first page is in the default (atomic) mode; the second is best-effort,
- * which is what the core's drain sends. Memory is read a minute after the
- * first page.
- */
+/** The page's body is serialized before the readers start and its answer parsed after they stop, so this process's own work does not show up as the server's wait. */
 import {
   distribution,
   RSS_MARGIN_AFTER_BULK_MB,
@@ -40,7 +28,6 @@ const EDGE_PAGE = 2_000;
 const SMALL_PAGE = 100;
 const MINUTE_MS = Number(process.env.MARFA_SCALE_MINUTE_MS ?? "60000");
 const TEN_SECONDS_MS = Number(process.env.MARFA_SCALE_TEN_S_MS ?? "10000");
-/** Between two polls of one reader, so a reader is a person and not a flood. */
 const POLL_GAP_MS = 10;
 
 interface ReaderResult {
@@ -48,7 +35,6 @@ interface ReaderResult {
   errors: number;
 }
 
-/** Runs `write` while two readers poll, and returns what each saw. */
 async function withReaders<T>(
   ids: string[],
   write: () => Promise<T>,
@@ -77,7 +63,6 @@ async function withReaders<T>(
   }
 }
 
-/** The ids of the entries a bulk answer says it created, in order. */
 function newIds(text: string): string[] {
   try {
     const results = (
@@ -120,8 +105,6 @@ export async function bulk(): Promise<void> {
     run: { get: ReaderResult; health: ReaderResult },
     page: PageJudgement,
   ) => {
-    // A page that fell short measured less work than it claims, so it fails
-    // both figures: each entry it did not write counts as an error.
     const options = (readerErrors: number) => ({
       errors: readerErrors + page.errors,
       ...(page.note === null ? {} : { note: page.note }),
@@ -144,7 +127,6 @@ export async function bulk(): Promise<void> {
     );
   };
 
-  /** Sends one page and judges what it wrote by its counts. */
   const sendPage = async (path: string, body: string, size: number) => {
     const answer = await api("POST", path, body);
     return {
@@ -154,13 +136,11 @@ export async function bulk(): Promise<void> {
     };
   };
 
-  // The resting reading to compare with: the restart step's, else now.
   const restFigure = readFragment("restart")?.figures.find(
     (figure) => figure.name === "rss_at_rest",
   );
   const rest = restFigure?.value ?? readServerMemory(supervisorPid()).rssMb;
 
-  // 1. A 5,000-entry page in the default (atomic) mode.
   const atomicBody = pageBody(takePositions(PAGE), PAGE, undefined);
   const atomic = await withReaders(ids, () =>
     sendPage("/items/bulk", atomicBody, PAGE),
@@ -170,8 +150,7 @@ export async function bulk(): Promise<void> {
     `the atomic page took ${Math.round(atomic.written.ms)} ms; reading memory after 10 s and after a minute`,
   );
 
-  // The server hands memory back soon after bulk work stops (#2609), so the
-  // first reading is 10 s after the page ends, at rest plus a margin.
+  // The server hands memory back soon after bulk work stops, so the first reading is 10 s after the page ends: at rest plus a margin.
   await sleep(TEN_SECONDS_MS);
   const soon = readServerMemory(supervisorPid());
   recorder.add(
@@ -189,19 +168,12 @@ export async function bulk(): Promise<void> {
     }),
   );
 
-  // 2. A 5,000-entry best-effort page, as the core's drain sends it.
   const bestBody = pageBody(takePositions(PAGE), PAGE, false);
   const best = await withReaders(ids, () =>
     sendPage("/items/bulk", bestBody, PAGE),
   );
   readerFigures("best_effort", best, best.written.judgement);
 
-  // 3. A 2,000-entry page of `about` edges. An `about` edge runs from any
-  // type to any type, many to many, and refuses a self-loop and a repeat of
-  // a triple. Each edge here runs from an item the page above just created
-  // to one the seed made, so no edge repeats one the instance holds, none
-  // is a loop, and both ends are known to exist: the page must create all of
-  // them, which is checked by its counts.
   const created = newIds(best.written.text);
   const pool = ids.slice(0, Math.min(ids.length, 1_000));
   const edges = created.slice(0, EDGE_PAGE).map((source, i) => ({
@@ -214,13 +186,13 @@ export async function bulk(): Promise<void> {
       `the best-effort page left ${edges.length} new items to link, not ${EDGE_PAGE}`,
     );
   }
+  // Each edge runs from an item the page above created to one the seed made, so none repeats an edge the instance holds, none is a loop, and both ends exist.
   const edgeBody = JSON.stringify({ edges, mode: "upsert", atomic: false });
   const edgeRun = await withReaders(ids, () =>
     sendPage("/edges/bulk", edgeBody, EDGE_PAGE),
   );
   readerFigures("edge", edgeRun, edgeRun.written.judgement);
 
-  // 4. The same number of entries in pages of 100.
   const small = takePositions(PAGE);
   let smallMs = 0;
   const smallPages: PageJudgement[] = [];
