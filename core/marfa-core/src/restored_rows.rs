@@ -899,8 +899,7 @@ mod tests {
             assert_eq!(kept(&conn), Vec::new(), "{how}");
         }
 
-        // The witness: rows a found restore set aside are judged by their
-        // values too, so the column the restored server lost is kept.
+        // The witness: rows a found restore set aside are judged by their values too, so the column the restored server lost is kept.
         let conn = copy();
         server_row(&conn, "a", mine.clone(), LATER);
         receipt(&conn, "a", LATER, false, false);
@@ -987,8 +986,7 @@ mod tests {
             assert_eq!(left, 0, "{state}");
         }
 
-        // The witness: with no row write waiting on its answer, an event is
-        // another writer's, and nothing is taken as seen.
+        // The witness: with no row write waiting on its answer, an event is another writer's, and nothing is taken as seen.
         let conn = copy();
         conn.execute("UPDATE item_tables SET state = 'online'", [])
             .unwrap();

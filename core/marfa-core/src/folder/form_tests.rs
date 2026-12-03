@@ -250,8 +250,7 @@ fn a_form_changed_alone_rewrites_no_file() {
     assert_eq!((pulled.written, pulled.rewritten), (0, 0), "{pulled:?}");
     assert_eq!(pair.second_file("A decision.md"), before);
 
-    // The witness: a change to the item does rewrite the file, as a rewrite
-    // of a file it had writes it.
+    // The witness: a change to the item does rewrite the file, as a rewrite of a file it had writes it.
     let mut changed = pair.b.core.get(&item).unwrap().unwrap();
     changed
         .properties

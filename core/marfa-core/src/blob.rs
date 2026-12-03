@@ -2364,8 +2364,7 @@ pub(crate) mod tests {
         assert!(!label.exists(), "the partial file was left behind");
         assert!(others(&cache, &hex).is_empty(), "a copy was left behind");
 
-        // The witness: where no upload names the bytes, the fetched file
-        // takes the name.
+        // The witness: where no upload names the bytes, the fetched file takes the name.
         let mut staging = cache.stage(&taken.hash).unwrap();
         let fetched_inode = std::os::unix::fs::MetadataExt::ino(&staging.file.metadata().unwrap());
         staging.file.write_all(&bytes[..4]).unwrap();

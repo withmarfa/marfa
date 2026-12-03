@@ -512,8 +512,7 @@ pub(crate) mod tests {
             assert!(!volume_is_full(place));
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        // The witness: a folder that is not there fails the probe, so a probe
-        // that never made a file would not pass above.
+        // The witness: a folder that is not there fails the probe, so a probe that never made a file would not pass above.
         let missing = dir.path().join("none/store");
         assert!(probe(Place::Named(&missing)).is_err());
         assert!(!volume_is_full(Place::Named(&missing)));

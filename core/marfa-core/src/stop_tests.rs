@@ -757,8 +757,7 @@ fn a_read_started_for_work_at_utility_runs_at_utility_and_one_for_other_work_doe
                 .unwrap()
         })
     };
-    // The witness: asked for from work at the default class, the read is not
-    // lowered.
+    // The witness: asked for from work at the default class, the read is not lowered.
     assert_ne!(read(false), UTILITY);
     assert_eq!(read(true), UTILITY);
 }

@@ -489,8 +489,7 @@ fn a_folder_opened_at_an_origin_it_cannot_confirm_clears_nothing() {
     );
     drop(conn);
 
-    // The witness: once the origin confirms the copy's instance, the
-    // answered writes clear.
+    // The witness: once the origin confirms the copy's instance, the answered writes clear.
     assert_eq!(folder.clear_answered().unwrap(), 0);
     moved.on("/", vec![crate::scripted::root(crate::scripted::INSTANCE)]);
     folder.core.http().unwrap().confirm_origin().unwrap();

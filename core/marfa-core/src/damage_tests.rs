@@ -780,8 +780,7 @@ fn a_listed_folders_store_reached_by_another_name_is_not_removed() {
     std::os::unix::fs::symlink(&state, &link).unwrap();
     let path = link.join(store::FOLDER_STORE);
 
-    // The witness: unlisted, the folder's state reached by another name is
-    // taken for a store of its own.
+    // The witness: unlisted, the folder's state reached by another name is taken for a store of its own.
     overwrite(&path, 0, 100);
     let copy = bytes(&path);
     Core::remove_store_losing_all(&path).unwrap();
@@ -884,8 +883,7 @@ fn a_file_a_set_aside_did_not_make_is_left_where_it_makes_the_new_store() {
     let damaged_bytes = bytes(&path);
     let made = beside(&path, ".carrying");
 
-    // The witness: what a set-aside made before it carried anything is its
-    // own, and is made again.
+    // The witness: what a set-aside made before it carried anything is its own, and is made again.
     {
         let conn = store::open(&made).unwrap();
         store::meta_set(&conn, "set_aside_making", "true").unwrap();
@@ -1123,8 +1121,7 @@ fn verdict_of(path: &Path, id: &str) -> (Option<crate::Verdict>, Option<String>)
 
 #[test]
 fn a_carried_write_whose_guarding_record_does_not_read_is_held() {
-    // The witness: with its record read, the edge is carried waiting, and
-    // the record goes with it.
+    // The witness: with its record read, the edge is carried waiting, and the record goes with it.
     let (_held, path, edge) = store_with_a_lost_bodys_edge();
     damage_table(&path, "items");
     let done = set_aside(&path);
@@ -1466,8 +1463,7 @@ fn a_write_held_record_unread_whose_instance_changed_needs_a_second_release() {
 
 #[test]
 fn a_later_set_aside_keeps_record_unread_writes_held_for_the_instance() {
-    // The witness: with the instance unchanged, a later set-aside's store
-    // sends the write on one release.
+    // The witness: with the instance unchanged, a later set-aside's store sends the write on one release.
     for (damaged, moved, held) in [("items", false, false), ("items", true, true)] {
         let (_dir, path, queued) = carried_record_unread(1);
         if moved {
@@ -1554,8 +1550,7 @@ fn a_conditional_release_of_a_batch_member_checks_its_reason_before_releasing_th
 
 #[test]
 fn a_row_batch_released_from_record_unread_is_held_for_the_instance_as_one() {
-    // The witness: with the instance unchanged, a release by reason sends
-    // the batch.
+    // The witness: with the instance unchanged, a release by reason sends the batch.
     let (_dir, path, queued) = carried_record_unread(2);
     let core = Core::open(&path, None).unwrap();
     one_batch(&core, &queued);
@@ -1630,8 +1625,7 @@ fn emptied_with_log(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrit
 
 #[test]
 fn every_open_refuses_an_empty_file_whose_log_holds_writes_and_a_set_aside_carries_them() {
-    // The witness: a log with nothing committed beside an empty file is an
-    // empty store, which opens.
+    // The witness: a log with nothing committed beside an empty file is an empty store, which opens.
     let (_dir, path, _) = store_with(0);
     store::remove(&path).unwrap();
     empty_with_log(&path, false);
@@ -1826,8 +1820,7 @@ fn present_beside(path: &Path) -> Vec<std::ffi::OsString> {
 
 #[test]
 fn a_write_refused_unsent_whose_record_does_not_read_is_held_past_its_dependencys_release() {
-    // The witness: with its record read, the edge is carried refused, and
-    // releasing the dead write it depends on releases it.
+    // The witness: with its record read, the edge is carried refused, and releasing the dead write it depends on releases it.
     for (damaged, kept) in [("items", None), ("body_edges", Some("record_unread"))] {
         let (_dir, path, edge) = store_with_a_lost_bodys_edge();
         let body: String = {
@@ -2044,8 +2037,7 @@ fn cached(path: &Path, name: &str) -> bool {
 
 #[test]
 fn bytes_a_set_aside_could_not_read_every_write_for_stay_until_the_store_set_aside_goes() {
-    // The witness: after a set-aside that read every write, a trim takes
-    // the bytes no carried write names.
+    // The witness: after a set-aside that read every write, a trim takes the bytes no carried write names.
     let (_dir, path, hash) = store_with_bytes();
     damage_table(&path, "items");
     assert!(set_aside(&path).whole);

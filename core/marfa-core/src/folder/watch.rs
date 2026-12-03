@@ -1902,7 +1902,7 @@ mod tests {
         assert_eq!(gate(ms(0), SECOND).listen_for(now), SETTLE);
         assert_eq!(gate(ms(100), SECOND).listen_for(now), ms(150));
         assert_eq!(gate(ms(10), HELD_MOST - ms(40)).listen_for(now), ms(40));
-        // Witness: with nothing to settle it waits out a tick, as it did.
+        // Witness: with nothing to settle it waits out a tick.
         assert!(gate(SETTLE, SECOND).due(now));
         assert_eq!(gate(SETTLE, SECOND).listen_for(now), TICK);
         assert_eq!(gate(5 * SECOND, SECOND).listen_for(now), TICK);

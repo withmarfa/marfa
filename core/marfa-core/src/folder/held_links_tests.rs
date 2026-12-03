@@ -175,8 +175,7 @@ fn a_name_the_server_refused_to_look_up_is_not_asked_again_while_the_file_is_unc
     let asked = lookups(&server);
     assert!(asked > 0);
 
-    // The witness that the copy changed: a new note is made, and its own
-    // name is no lookup the held file makes.
+    // The witness that the copy changed: a new note is made, and its own name is no lookup the held file makes.
     std::fs::write(dir.path().join("C.md"), "C\n").unwrap();
     let next = folder.scan().unwrap();
     assert_eq!(next.created, 1, "{next:?}");
@@ -275,8 +274,7 @@ fn a_lookup_of_one_name_a_server_has_no_route_for_is_a_refusal_of_the_call_not_o
             "{status}: the name was not looked up again"
         );
     }
-    // The witness: a refusal of one name that is no missing route is said of
-    // that name, and is not the call's.
+    // The witness: a refusal of one name that is no missing route is said of that name, and is not the call's.
     let (dir, folder, _server) = online_folder(refusal(403, "forbidden"));
     std::fs::write(dir.path().join("A.md"), "See [[B]].\n").unwrap();
     let first = folder.scan().unwrap();
@@ -302,8 +300,7 @@ fn a_hold_from_a_store_that_never_recorded_when_to_judge_it_again_is_judged_agai
     assert!(held(&folder, "A.md").is_some_and(|held| held.contains("matches no item")));
     let a = item_at(&folder, "A.md");
 
-    // The witness: held for nothing a change to the copy can fix, the file
-    // is not judged again, even once its target exists.
+    // The witness: held for nothing a change to the copy can fix, the file is not judged again, even once its target exists.
     set_rejudge(&folder, "A.md", Some(state::Rejudge::FileChanged));
     std::fs::write(dir.path().join("B.md"), "B\n").unwrap();
     assert_eq!(folder.scan().unwrap().created, 1);

@@ -473,8 +473,7 @@ fn a_store_a_folder_made_before_it_was_bound_is_refused() {
     queue_one(&path);
     let before = held(&path);
 
-    // The witness: this store names no folder, and the same store anywhere
-    // else is removed.
+    // The witness: this store names no folder, and the same store anywhere else is removed.
     let elsewhere = dir.path().join("copy.sqlite");
     std::fs::copy(&path, &elsewhere).unwrap();
     Core::remove_store(&elsewhere, &q1()).unwrap();

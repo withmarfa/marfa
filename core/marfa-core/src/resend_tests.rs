@@ -575,8 +575,7 @@ fn a_removal_whose_subject_reads_as_absent_is_never_accepted_and_never_sent() {
             "{kind}: a removal nothing could judge went out again"
         );
 
-        // The witness: released, and drained under the credential that sent
-        // it, it goes out again under its key.
+        // The witness: released, and drained under the credential that sent it, it goes out again under its key.
         assert!(core.release(&queued.id).unwrap(), "{kind}");
         drop(core);
         let ok = || certified(scripted::json(200, "{\"ok\":true}"));
@@ -784,8 +783,7 @@ fn a_renewed_token_sends_a_lost_write_again_under_its_key_without_a_read() {
 
     assert_eq!(report.undelivered, 0, "{report:?}");
     assert_eq!(verdict(&core, &queued.id), Some(Verdict::Accepted));
-    // The witness: the renewal happened, and the edit went out under it.
-    // The read is the replayed answer's own, once the edit is taken.
+    // The witness: the renewal happened, and the edit went out under it; the read is the replayed answer's own, once the edit is taken.
     assert_eq!(
         asked_under(&server, &path(EDITED), "fresh"),
         ["write", "write", "read"],

@@ -585,8 +585,7 @@ fn a_file_deleted_after_a_stopped_write_with_no_exchange_is_not_brought_back() {
                 report.flagged
             );
         } else {
-            // The witness: where the new file never landed, the old one goes
-            // back.
+            // The witness: where the new file never landed, the old one goes back.
             assert_eq!(std::fs::read(&target).unwrap(), b"as last written");
             assert!(kept.is_empty(), "{kept:?}");
         }

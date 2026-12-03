@@ -24,8 +24,7 @@ fn taken_upload_then_held_item(server: &Scripted, dir: &std::path::Path) -> (Str
     server.on("/items", vec![scripted::refusal(429, "rate_limited")]);
     let report = core.drain().unwrap();
     assert_eq!(report.undelivered, 1, "the item was not held back");
-    // The witness for what follows: the same key draining again does not
-    // send the bytes again.
+    // The witness for what follows: the same key draining again does not send the bytes again.
     let again = core.drain().unwrap();
     assert_eq!(again.undelivered, 1);
     assert_eq!(authorizations(server, "/blobs"), ["Bearer first"]);
@@ -94,8 +93,7 @@ fn keeps_the_bytes_a_waiting_file_names_after_their_upload_is_taken() {
         "a trim let go of bytes a waiting file still names"
     );
 
-    // The witness: once the file is taken, nothing waits on the bytes and
-    // the same trim lets them go.
+    // The witness: once the file is taken, nothing waits on the bytes and the same trim lets them go.
     let file_id = added.item.item_id.clone().unwrap();
     let r#type = core.get(&file_id).unwrap().unwrap().r#type;
     let (receipt, read) = created(&file_id, &r#type);

@@ -4413,8 +4413,7 @@ mod tests {
 
     #[test]
     fn a_file_item_moved_from_a_document_name_is_followed_whatever_the_query_says() {
-        // The witness first: from a name that is no document, the move is
-        // followed though the query holds no type for `archive.bin`.
+        // The witness first: from a name that is no document, the move is followed though the query holds no type for `archive.bin`.
         for via in [None, Some("notes.md"), Some("notes.markdown")] {
             let (dir, folder) = scanned_folder_with(
                 serde_json::json!({ "query": { "types": ["core.note", "core.file.audio"] } }),
@@ -4683,8 +4682,7 @@ mod tests {
         assert_eq!(report.updated + report.created + report.renamed, 0);
         assert!(body_of(&folder, "a.md").starts_with("body"));
 
-        // The witness: a full pass over the same state reads the file and
-        // takes the edit.
+        // The witness: a full pass over the same state reads the file and takes the edit.
         let report = folder.scan_watching(true, QUICK).unwrap();
         assert_eq!(report.updated, 1, "{report:?}");
         assert!(body_of(&folder, "a.md").starts_with("bad1"));
@@ -5165,8 +5163,7 @@ mod tests {
             assert_eq!(rendered(), 0, "a quiet pass, full: {full}");
             assert_eq!(files_of(dir.path()), files);
 
-            // The witness: the same pass over a copy the server changed
-            // renders the files and writes the change.
+            // The witness: the same pass over a copy the server changed renders the files and writes the change.
             changed_on_the_server(&folder, "a.md", body);
             passes.run(&folder, full).unwrap();
             assert!(rendered() > 0, "full: {full}");
@@ -6215,8 +6212,7 @@ mod tests {
             assert_eq!(server.seen(end).len(), asked + 1, "full: {full}");
         }
 
-        // The witness: once no line names the end, the passes settle and stop
-        // asking for it.
+        // The witness: once no line names the end, the passes settle and stop asking for it.
         folder
             .core
             .conn()
@@ -6354,8 +6350,7 @@ mod tests {
         assert_eq!(folder.scan().unwrap().created, 3);
         let [restored, held_id, graced] = names.map(|name| landed(&folder, name));
 
-        // The witness: a missing file no other folder holds is written back
-        // with its item's change.
+        // The witness: a missing file no other folder holds is written back with its item's change.
         std::fs::remove_file(dir.path().join("restored.txt")).unwrap();
         assert_eq!(folder.scan().unwrap().missing, 1);
         changed_elsewhere(&folder, &restored, "changed elsewhere");
@@ -9065,8 +9060,7 @@ mod tests {
 
     #[test]
     fn a_pull_writes_into_a_present_file_changed_elsewhere() {
-        // The witness for the tests above: the same pull with the file in
-        // place writes the change.
+        // The witness for the tests above: the same pull with the file in place writes the change.
         let (dir, folder) = settled_notes(&["a.md"]);
         let item_id = landed(&folder, "a.md");
         changed_elsewhere(&folder, &item_id, "from b");
@@ -9414,8 +9408,7 @@ mod tests {
         for path in ["a.md", "archive.bin"] {
             assert_eq!(default_refusals(&folder, path).len(), 1, "{path}");
             let item = item_of(&folder, path);
-            // The witness: an edge of that type to another item is not the
-            // edge the default asks for.
+            // The witness: an edge of that type to another item is not the edge the default asks for.
             crate::store::put_server_edge(
                 &folder.core.conn().unwrap(),
                 &crate::store::testing::wire_edge(
@@ -9441,8 +9434,7 @@ mod tests {
             )
             .unwrap();
         }
-        // The witness is the restore test above: without the edge, this
-        // restore queues one edge for each file.
+        // The witness is the restore test above: without the edge, this restore queues one edge for each file.
         put_shelf(&folder, "active");
         folder.scan().unwrap();
         assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
@@ -10150,8 +10142,7 @@ mod tests {
             "01a00000-0000-7000-8000-0000000026a1",
             "01a00000-0000-7000-8000-0000000026a2",
         ];
-        // The witness: an image attached to no note the folder holds is not
-        // the folder's, so its file is sent as new.
+        // The witness: an image attached to no note the folder holds is not the folder's, so its file is sent as new.
         let (_dir, folder) = added_again_over_embeds(
             0,
             &[(one, "Pictures/photo.png", photo, Some(photo))],
@@ -10381,8 +10372,7 @@ mod tests {
     fn a_scan_holds_a_file_an_unreadable_attachment_may_be_and_sends_the_rest() {
         use crate::scripted::refusal;
 
-        // The witness: an image the server says is gone is not the file's
-        // item, so the file is sent as new beside the new note.
+        // The witness: an image the server says is gone is not the file's item, so the file is sent as new beside the new note.
         let (scanned, folder, _dir, _server) =
             scanned_over_an_unread_attachment(6, Some(vec![refusal(404, "item_not_found")]), None);
         let report = scanned.unwrap();
@@ -10512,8 +10502,7 @@ mod tests {
     fn a_pull_holds_the_attachment_whose_read_is_refused_and_writes_the_rest() {
         use crate::scripted::refusal;
 
-        // The witness: an attachment the server says is gone is neither
-        // written nor reported, and the rest is written.
+        // The witness: an attachment the server says is gone is neither written nor reported, and the rest is written.
         let (pulled, dir_folder, dir, _server, _) =
             pulled_over_an_unread_attachment(10, vec![refusal(404, "item_not_found")], None);
         let report = pulled.unwrap();

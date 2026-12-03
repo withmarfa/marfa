@@ -567,8 +567,7 @@ mod tests {
     fn an_event_under_an_ignored_or_unlisted_folder_reaches_nothing() {
         let (lists, root) = (record_lists(), Path::new("/folder"));
         let reached = |relative: &str| !unreached(&lists, root, &root.join(relative));
-        // The witness: what the folder takes, and the folders on the way to
-        // it, are reached.
+        // The witness: what the folder takes, and the folders on the way to it, are reached.
         assert!(reached("Notes/a.md"));
         assert!(reached("Agents/Sessions/001 One.md"));
         assert!(reached("Notes"));
@@ -654,8 +653,7 @@ mod tests {
             });
             (passed, looked.get())
         };
-        // The witness: a file the folder reads is looked at, whether or not
-        // its name is one a secret has.
+        // The witness: a file the folder reads is looked at, whether or not its name is one a secret has.
         assert_eq!(passed_over("Notes/pkg/index.js"), (false, 1));
         assert_eq!(passed_over("Notes/pkg/server.pem"), (false, 1));
         assert_eq!(
@@ -825,8 +823,7 @@ mod tests {
             .open(&mut recorder, &reaching(&["node_modules/"]))
             .unwrap();
         assert!(failures.is_empty());
-        // The witness: the folders a scan walks are watched, parents first,
-        // and the state directory, which holds the settings file, alone.
+        // The witness: the folders a scan walks are watched, parents first, and the state directory, which holds the settings file, alone.
         assert_eq!(
             relative(root, &recorder.asked),
             names(&["", ".marfa", "app", "app/src", "notes", "notes/deep"])
@@ -1034,8 +1031,7 @@ mod tests {
         };
         std::fs::write(&settings, "include: [\"*.md\"]\n").unwrap();
         assert!(starts_a_pass(&settings));
-        // The witness: the state directory's other files are heard and then
-        // passed over.
+        // The witness: the state directory's other files are heard and then passed over.
         let wal = root.join(STATE_DIR).join("core.sqlite-wal");
         std::fs::write(&wal, "w").unwrap();
         assert!(!starts_a_pass(&wal));

@@ -306,8 +306,7 @@ mod tests {
         let homes = [home];
         assert_eq!(found(&icloud, &homes), Some(StorageCause::ICloudDrive));
         assert_eq!(found(&provider, &homes), Some(StorageCause::CloudService));
-        // The witness: the same home and the same checks find nothing for a
-        // directory elsewhere in it.
+        // The witness: the same home and the same checks find nothing for a directory elsewhere in it.
         assert_eq!(found(&elsewhere, &homes), None);
     }
 
@@ -493,8 +492,7 @@ mod tests {
         git(&repo, &["add", ".gitignore", "tracked"]);
         assert!(git_tracked(&repo.join("tracked")));
         assert!(git_tracked(&repo));
-        // The witness above: the same repository, so each of these is a
-        // directory git is asked about and does not track.
+        // The witness above: the same repository, so each of these is a directory git is asked about and does not track.
         assert!(!git_tracked(&repo.join("untracked")));
         assert!(!git_tracked(&repo.join("marfa")));
         assert!(!git_tracked(&repo.join("empty")));

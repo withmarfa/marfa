@@ -336,8 +336,7 @@ fn a_keyed_create_naming_no_tier_leaves_the_held_rows_tier_and_sends_none() {
             ..Default::default()
         };
         let resynced = core.create_item(&keyed("article-1")).unwrap();
-        // The witness: a key naming no held row is queued at the slice's
-        // tier, which the drain sends where a lookup finds no row.
+        // The witness: a key naming no held row is queued at the slice's tier, which the drain sends where a lookup finds no row.
         let fresh = core.create_item(&keyed("article-2")).unwrap();
         let again = core.create_item(&keyed("article-2")).unwrap();
         let shown = |write: &QueuedWrite| {

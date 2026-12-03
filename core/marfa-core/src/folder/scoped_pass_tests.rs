@@ -532,8 +532,7 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
         "the next look is scheduled"
     );
 
-    // The witness: once the pass has judged what it read, a pass an unrelated
-    // event drives before the look is due leaves the directory be.
+    // The witness: once the pass has judged what it read, a pass an unrelated event drives before the look is due leaves the directory be.
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();
     }
@@ -724,8 +723,7 @@ fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     );
     assert!(counted().0 >= 12, "a walk found it");
 
-    // The witness: with every directory on the root's volume, only an event
-    // names a file.
+    // The witness: with every directory on the root's volume, only an event names a file.
     drop(volume);
     let (dir, folder, _server, mut passes) = watched(&all);
     let before = read_hash(&folder, "shared/plan.md");

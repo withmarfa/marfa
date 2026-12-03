@@ -1130,8 +1130,7 @@ fn a_follow_waits_out_a_refill_begun_and_refuses_a_stale_copy_none_has_begun() {
 
 #[test]
 fn a_refusal_of_the_credential_or_reach_before_a_refill_reads_a_page_ends_the_stale_copy() {
-    // The witness: a refusal that says nothing of the credential or the
-    // reach leaves the copy stale.
+    // The witness: a refusal that says nothing of the credential or the reach leaves the copy stale.
     let server = Scripted::start();
     let core = aged_out(&server);
     server.on("/events", vec![scripted::refusal(503, "unavailable")]);

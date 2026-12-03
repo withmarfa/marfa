@@ -1821,8 +1821,7 @@ mod tests {
             [],
         )
         .unwrap();
-        // The witness: SQLite raises `malformed JSON` on that text, whatever
-        // the other rows hold.
+        // The witness: SQLite raises `malformed JSON` on that text, whatever the other rows hold.
         assert!(
             conn.query_row(
                 "SELECT json_type(properties, '$.path') FROM edges WHERE id = 'torn'",

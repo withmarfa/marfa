@@ -171,8 +171,7 @@ fn a_hydration_that_expires_part_way_keeps_the_bytes_of_attachments_and_trims_th
         core.blob_held(&photo).unwrap(),
         "a trim after a hydration expired part way took the bytes of an attachment"
     );
-    // The witness: once a hydration completes without the file, the same
-    // trim takes its bytes.
+    // The witness: once a hydration completes without the file, the same trim takes its bytes.
     store::attachments_whole(&core.conn().unwrap()).unwrap();
     assert_eq!(core.trim_files().unwrap(), 11);
     assert!(!core.blob_held(&photo).unwrap());
@@ -429,8 +428,7 @@ fn removing_fetched_files_keeps_what_the_device_needs_and_leaves_the_budget() {
     assert_eq!(core.file_budget().unwrap(), budget);
     assert_eq!(core.file_cache().unwrap().budget, Some(1_000_000));
 
-    // The witness: once the read and the fetch end, the same call takes
-    // their bytes, and still not those of the attachment or the upload.
+    // The witness: once the read and the fetch end, the same call takes their bytes, but not the attachment's or the upload's.
     drop(reading);
     drop(fetching);
     // A child process spawned by a test running in parallel holds a copy of the lock until it execs.

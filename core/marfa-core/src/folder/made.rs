@@ -101,8 +101,7 @@ mod tests {
         assert!(path.join(DIRECTORY_LOCK).is_file());
         drop(holder);
 
-        // The witness: holding the lock itself, a failed add removes what
-        // the directory did not hold before.
+        // The witness: holding the lock itself, a failed add removes what the directory did not hold before.
         let made = Made {
             state: Some((state.clone(), HashSet::new())),
             lock: Some(Arc::new(crate::Core::claim_directory(&state).unwrap())),

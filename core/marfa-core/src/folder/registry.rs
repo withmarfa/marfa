@@ -853,8 +853,7 @@ pub(crate) mod tests {
         let registry = Registry::at(base.join(FILE_NAME));
         let admitted = folder_at(base, "notes");
         add(&registry, &admitted, "f1", Some("s1")).unwrap();
-        // The witness: a root whose own state is removed is unlisted by the
-        // same read.
+        // The witness: a root whose own state is removed is unlisted by the same read.
         let removed = folder_at(base, "removed");
         add(&registry, &removed, "f2", Some("s2")).unwrap();
         std::fs::remove_dir_all(removed.join(STATE_DIR)).unwrap();
@@ -1551,8 +1550,7 @@ pub(crate) mod tests {
                 if message.ends_with("name the folder by a path without it")
         ));
 
-        // The witness: a link to a folder that no relinked listing reaches is
-        // refused naming the directory it points to.
+        // The witness: a link to a folder that no relinked listing reaches is refused naming the directory it points to.
         let third = base.join("g/notes");
         bound_folder(&third, "01a00000-0000-7000-8000-000000000007");
         drop(Folder::open(&third, None).unwrap());
@@ -1626,8 +1624,7 @@ pub(crate) mod tests {
             assert!(stores(), "{name}");
         }
 
-        // The witness: a link to a folder that no relinked listing reaches is
-        // refused naming the directory it points to.
+        // The witness: a link to a folder that no relinked listing reaches is refused naming the directory it points to.
         std::os::unix::fs::symlink(third, base.join("to-third")).unwrap();
         assert!(matches!(
             Folder::status_of(base.join("to-third")).err(),
@@ -1677,8 +1674,7 @@ pub(crate) mod tests {
                 .all(|dir| dir.join(STATE_DIR).join("core.sqlite").exists())
         );
 
-        // The witness: a link to a folder that no relinked listing reaches is
-        // refused naming the directory it points to.
+        // The witness: a link to a folder that no relinked listing reaches is refused naming the directory it points to.
         std::os::unix::fs::symlink(third, base.join("to-third")).unwrap();
         assert!(matches!(
             Folder::status_of(base.join("to-third")).err(),
@@ -2197,8 +2193,7 @@ pub(crate) mod tests {
         }
         assert!(left.is_empty(), "{}", left.join("\n"));
 
-        // The witness: where nothing refuses it, the same add makes the
-        // directories and the store.
+        // The witness: where nothing refuses it, the same add makes the directories and the store.
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let target = temp.path().join("new/deeper/notes");
         let server = Scripted::start();

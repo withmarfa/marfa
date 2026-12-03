@@ -1217,8 +1217,7 @@ mod tests {
         .unwrap();
         let classes = lock(&machine.classes).clone();
         assert_eq!(classes.len(), 2);
-        // The witness: this thread is not at utility until the supervisor
-        // lowers it, so each folder's thread took its class from the supervisor.
+        // The witness: this thread is not at utility until the supervisor lowers it, so each folder's thread took its class from the supervisor.
         assert_ne!(
             crate::priority::current_class(),
             libc::qos_class_t::QOS_CLASS_UTILITY as u32
@@ -1279,8 +1278,7 @@ mod tests {
         assert!(entry.contains("\"dir\": \"/gone0\""), "{entry}");
         assert!(entry.contains("\"reason\": \"missing\""), "{entry}");
 
-        // The witness: one that is back is watched, and the rest are told
-        // together still.
+        // The witness: one that is back is watched, and the rest are told together still.
         lock(&machine.missing).retain(|missing| missing != Path::new("/gone0"));
         machine.opens("/gone0", vec![Ok(Goes::Lasts)]);
         let machine_back = machine;
@@ -1759,8 +1757,7 @@ mod tests {
             if matches!(state, Some((_, Some(_)))) {
                 failed.store(true, Ordering::SeqCst);
             }
-            // The witness for the test above: with the hold allowed to pass,
-            // the same folder is shown as watched, and its reason is gone.
+            // The witness for the test above: with the hold allowed to pass, the same folder is shown as watched, and its reason is gone.
             failed.load(Ordering::SeqCst)
                 && state == Some((true, None))
                 && count(machine, "watching /a") == 2

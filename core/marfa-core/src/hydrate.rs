@@ -3033,8 +3033,7 @@ mod tests {
             vec!["kept".to_string()],
             "the queue laid over the row more than once"
         );
-        // The witness for the refusal above: a whole copy answers a row it
-        // does not hold as absent.
+        // The witness for the refusal above: a whole copy answers a row it does not hold as absent.
         assert_eq!(core.get("fourth"), Ok(None));
         assert_eq!(core.status().unwrap().items_expected, None);
     }
@@ -3127,8 +3126,7 @@ mod tests {
 
         let status = core.status().unwrap();
         assert_eq!(status.hydration, Hydration::InProgress);
-        // The witness: `items` counts the pin and the waiting create, so set
-        // against the server's count it passes the whole.
+        // The witness: `items` counts the pin and the waiting create, so set against the server's count it passes the whole.
         assert_eq!(status.items, 4);
         assert_eq!(
             (status.items_listed, status.items_expected),

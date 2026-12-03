@@ -1022,8 +1022,7 @@ pub(in crate::folder) mod tests {
             let waiting = if full { 1 } else { 2 };
             assert_eq!(observed.pending_uploads, waiting, "{name}: {observed:?}");
 
-            // The witness: with nothing kept from the scan, the status reads
-            // every file, and finds what it took from the scan.
+            // The witness: with nothing kept from the scan, the status reads every file, and finds what it took from the scan.
             let (taken, _) = folder.health_status(false);
             assert_eq!(files_read(), 0);
             folder.last_reads.lock().unwrap().clear();
@@ -1048,8 +1047,7 @@ pub(in crate::folder) mod tests {
             "the status took a racily clean file's hash"
         );
 
-        // The witness: once their times are a minute old, a full pass keeps
-        // the hashes it read and the status reads no file.
+        // The witness: once their times are a minute old, a full pass keeps the hashes it read and the status reads no file.
         for name in ["a.md", "b.md"] {
             aged(&dir.path().join(name));
         }
@@ -1111,8 +1109,7 @@ pub(in crate::folder) mod tests {
         );
         reuses_what_it_would_compute(&folder);
 
-        // The witness: a full pass after the file changed computes it again.
-        // The server is gone, so the edit stays to be sent.
+        // The witness: a full pass after the file changed computes it again; the server is gone, so the edit stays to be sent.
         drop(server);
         let path = dir.path().join("a.md");
         let text = std::fs::read_to_string(&path).unwrap();

@@ -251,8 +251,7 @@ mod tests {
         let (_temp, dir) = bound_folder();
         let taken = take(&dir, |_| Some(false), &AtomicBool::new(false), || {}).unwrap();
         assert!(matches!(taken, TakeBack::Unlisted));
-        // The witness: the same folder, unlisted before it was let go too,
-        // was never the registry's to lose.
+        // The witness: the same folder, unlisted before it was let go too, was never the registry's to lose.
         let taken = taking_back(
             &dir,
             Some(false),

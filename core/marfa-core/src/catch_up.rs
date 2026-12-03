@@ -2880,8 +2880,7 @@ mod tests {
             run.ended().unwrap();
             heard.try_iter().collect::<Vec<_>>()
         };
-        // The witness: a follow told nothing says nothing of a server it has
-        // at once.
+        // The witness: a follow told nothing says nothing of a server it has at once.
         assert_eq!(events(false), Vec::<ChangeEvent>::new());
         assert_eq!(
             events(true),
@@ -3596,8 +3595,7 @@ mod tests {
         thread::sleep(MS(200));
         run.stop();
         run.ended().unwrap();
-        // The witness, a follow that drains what is left once the drain
-        // under way ends, is the test above.
+        // The witness, a follow that drains what is left once the drain under way ends, is the test above.
         assert_eq!(creates(&server).len(), 1, "a write was sent twice");
         assert!(
             run.changes.try_iter().next().is_none(),
@@ -3750,8 +3748,7 @@ mod tests {
                 run.changes.try_iter().next().is_none(),
                 "a drain of nothing sendable was told for {verdict:?} {reason:?}"
             );
-            // The witness: released, the same write is drained at the next
-            // return.
+            // The witness: released, the same write is drained at the next return.
             assert!(core.release(&row).unwrap());
             back_again.store(true, Ordering::SeqCst);
             let (_, report) = drained(&run);
@@ -6034,8 +6031,7 @@ mod tests {
             let (_dir, core) = hydrated(&server);
             expired(core.catch_up(), &core, "9");
         }
-        // The witness: a log whose head is the cursor is one the copy is in
-        // step with.
+        // The witness: a log whose head is the cursor is one the copy is in step with.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on(

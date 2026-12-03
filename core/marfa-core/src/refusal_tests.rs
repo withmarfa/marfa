@@ -753,9 +753,7 @@ fn a_float_a_binding_hands_over_is_held_in_the_digits_the_server_serves() {
             })
             .unwrap();
         assert_eq!(row, format!(r#"{{"n":{served},"list":[{served}]}}"#));
-        // The witness that the text differs and the number does not: the write
-        // carries the float as it was given, which the server reads as the
-        // same number.
+        // The witness that the text differs and the number does not: the write carries the float as it was given, which the server reads as the same number.
         let payload = payload_of(&core, &queued);
         assert_eq!(payload["properties"]["n"].as_f64(), Some(number));
     }
