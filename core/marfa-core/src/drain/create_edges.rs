@@ -1,10 +1,3 @@
-//! The edges a create was drawn with that its answer leaves out, read from
-//! the item's edge listing as the create settles
-//! (`device/create-edges-read-rest`). Until that read brings the server's
-//! edge, the copy shows the edge under the id it made for it, which the
-//! server never holds, so an edit or delete of it waits while the read is
-//! owed (`device/edge-write-waits-projected`).
-
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -20,22 +13,14 @@ use crate::{store, telemetry};
 
 const OWED: &str = "create_edges/";
 
-/// Given to an edit or delete of a shown edge that a whole read of the
-/// item's edges did not bring (`device/create-edges-unread-refused`).
 const NOT_READ: &str = "a whole read of the item's edges brought no edge this key can read in place of the one the create was shown with";
 
-/// Given to an edit or delete of a shown edge whose read the server refused
-/// for the request itself or answered with something the contract does not
-/// describe (`device/create-edges-read-failed`).
 const READ_FAILED: &str = "the read of the item's edges failed, so the device holds no id of the server's for the edge the create was shown with";
 
-/// One edge type of a create's answer that a read still owes: from `cursor`
-/// where the answer's block was cut, from the start where it carried none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Owed {
     edge_type: String,
     cursor: Option<String>,
-    /// The targets the create named that the answer did not show an edge to.
     targets: Vec<String>,
 }
 
@@ -43,11 +28,7 @@ fn key(item: &str) -> String {
     format!("{OWED}{item}")
 }
 
-/// In the transaction that settles `row`, the create answered with `item`:
-/// records what a read of the item's edges still owes. The answer carries
-/// one page of each type (`edges/hydrate-cap`), none for a type a source
-/// filter leaves out (`edges/read-source-filter`), and none at all for a
-/// repeat answered as acknowledged.
+/// Runs in the transaction that settles `row`. The answer carries one page of each type (`edges/hydrate-cap`), none for a type a source filter leaves out (`edges/read-source-filter`), and none for a repeat answered as acknowledged.
 pub(super) fn owe(conn: &rusqlite::Connection, row: &QueuedWrite, item: &WireItem) -> Result<()> {
     let draft = Draft::from_payload(&store::payload_of(conn, &row.id)?)?;
     let mut owed: BTreeMap<String, Owed> = BTreeMap::new();
@@ -55,7 +36,6 @@ pub(super) fn owe(conn: &rusqlite::Connection, row: &QueuedWrite, item: &WireIte
         let cursor = match item.edges.as_ref().and_then(|edges| edges.get(&edge_type)) {
             None => None,
             Some(block) if block.data.iter().any(|edge| edge.to_id == target) => continue,
-            // A whole block without the target says the server made none.
             Some(block) => match &block.next_cursor {
                 None => continue,
                 Some(cursor) => Some(cursor.clone()),
@@ -77,8 +57,6 @@ pub(super) fn owe(conn: &rusqlite::Connection, row: &QueuedWrite, item: &WireIte
     store::meta_set(conn, &key(&item.id), &serde_json::to_string(&owed)?)
 }
 
-/// Reads what [`owe`] recorded for `item` and takes the edges it brings. A
-/// read the environment stops leaves the record for the next drain.
 pub(super) fn read(core: &Core, pass: &ReachChange, stop: &AtomicBool, item: &str) -> Result<()> {
     let (recorded, context) = {
         let conn = core.conn()?;
@@ -144,9 +122,6 @@ pub(super) fn read(core: &Core, pass: &ReachChange, stop: &AtomicBool, item: &st
     Ok(())
 }
 
-/// The edge from `item` to `to` the copy showed, whose read failed for good:
-/// each write waiting on it is refused unsent, and the edge stays shown as
-/// the create drew it, since the server made it.
 fn keep_unread(conn: &rusqlite::Connection, item: &str, edge_type: &str, to: &str) -> Result<()> {
     let shown = projected_edge_id(item, edge_type, to);
     store::refuse_edge_writes(conn, &shown, READ_FAILED)?;
@@ -172,9 +147,6 @@ fn keep_unread(conn: &rusqlite::Connection, item: &str, edge_type: &str, to: &st
     )
 }
 
-/// Whether `row` is an edit or delete of an edge shown under an id the copy
-/// made, whose read is still owed (`device/edge-write-waits-projected`). An
-/// untaken create holds its edges' writes as a dependency instead.
 pub(super) fn waits(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     if !matches!(row.kind, WriteKind::UpdateEdge | WriteKind::DeleteEdge) {
         return Ok(false);
@@ -194,13 +166,10 @@ pub(super) fn waits(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bo
     }))
 }
 
-/// Whether any read is still owed, which a drain does with nothing queued.
 pub(super) fn any_owed(conn: &rusqlite::Connection) -> Result<bool> {
     Ok(!store::meta_keys(conn, OWED)?.is_empty())
 }
 
-/// Every read a record still owes, tried before the queue is sent. One the
-/// environment stops ends the pass, as a read-back does.
 pub(super) fn read_all(
     core: &Core,
     pass: &ReachChange,
@@ -228,7 +197,6 @@ pub(super) fn read_all(
     Ok(None)
 }
 
-/// The listing of `block`'s type from `item`, from its cursor to the end.
 fn listing(http: &Http, stop: &AtomicBool, item: &str, block: &Owed) -> Result<Vec<WireEdge>> {
     let mut edges = Vec::new();
     let mut cursor = block.cursor.clone();
@@ -242,7 +210,6 @@ fn listing(http: &Http, stop: &AtomicBool, item: &str, block: &Owed) -> Result<V
         edges.extend(page.data);
         match page.next_cursor {
             None => return Ok(edges),
-            // A repeated cursor would loop forever.
             Some(next) if !seen.insert(next.clone()) => {
                 return Err(CoreError::Decoding(
                     "the item's edge listing named a cursor it had already given".into(),

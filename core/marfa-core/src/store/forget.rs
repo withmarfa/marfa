@@ -1,5 +1,3 @@
-//! Forgetting answered writes and discarding writes.
-
 use super::attachments::BYTES_ABSENT;
 use super::covered::effect_key;
 use super::laying::put_back;
@@ -20,13 +18,10 @@ use rusqlite::{Connection, named_params, params};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-/// Keeps releasable writes, refused content and uploads still needed by dependents.
 pub fn forget_answered(conn: &Connection) -> Result<usize, CoreError> {
     forget_answered_inner(conn, None, None, true)
 }
 
-/// `forget_answered`, restricted to the rows named: every other answered row
-/// stays, and an id that names no row, or one not answered, is ignored.
 pub fn forget_answered_ids(conn: &Connection, ids: &[String]) -> Result<usize, CoreError> {
     if ids.is_empty() {
         return Ok(0);
@@ -36,7 +31,6 @@ pub fn forget_answered_ids(conn: &Connection, ids: &[String]) -> Result<usize, C
     forget_answered_inner(conn, Some(&only), None, true)
 }
 
-/// `forget_answered`, keeping every row `kept` names whatever its verdict.
 pub fn forget_answered_except(
     conn: &Connection,
     kept: &HashSet<String>,
@@ -46,9 +40,6 @@ pub fn forget_answered_except(
     forget_answered_inner(conn, None, Some(&except), true)
 }
 
-/// Whether the queue holds a write `forget_answered` may clear: one the
-/// server answered, but a refused write that carried content, which leaves
-/// only by `discard`. Read through the index on the verdict.
 pub fn holds_clearable_answers(conn: &Connection) -> Result<bool, CoreError> {
     let free = content_free_kinds();
     Ok(conn.query_row(
@@ -66,8 +57,6 @@ pub fn holds_clearable_answers(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
-/// Whether the queue holds an edge create the server refused, through the
-/// index on the verdict, so a drain with none reads nothing more for them.
 pub(crate) fn holds_refused_edge_create(conn: &Connection) -> Result<bool, CoreError> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM queue
@@ -77,7 +66,6 @@ pub(crate) fn holds_refused_edge_create(conn: &Connection) -> Result<bool, CoreE
     )?)
 }
 
-/// An edge create the server refused, and what it asked for.
 pub(crate) struct RefusedEdgeCreate {
     pub id: String,
     seq: i64,
@@ -86,10 +74,6 @@ pub(crate) struct RefusedEdgeCreate {
 }
 
 impl RefusedEdgeCreate {
-    /// Whether the copy holds the edge asked for as the server last gave it,
-    /// with everything the create carried. A row of the copy's own has version
-    /// 0, and one with a write waiting or a read owed may not be the server's
-    /// as it stands.
     pub(crate) fn satisfied_by_server(&self, conn: &Connection) -> Result<bool, CoreError> {
         let mut statement = conn.prepare_cached(
             "SELECT properties FROM edges AS edge
@@ -113,12 +97,6 @@ impl RefusedEdgeCreate {
         Ok(false)
     }
 
-    /// Whether a later create of the same edge carries everything this one
-    /// did. An answer the server took says nothing yet of what the copy holds,
-    /// and a dead create or one refused unsent has no answer to stand on. A
-    /// later create can still leave unanswered, withdrawn or lost with its
-    /// body. The file's line and flag still hold the request then, and a
-    /// refused row is never sent again, so this row adds nothing to them.
     pub(crate) fn carried_by_later_create(&self, conn: &Connection) -> Result<bool, CoreError> {
         let mut statement = conn.prepare_cached(
             "SELECT payload FROM queue
@@ -142,9 +120,7 @@ impl RefusedEdgeCreate {
         Ok(false)
     }
 
-    /// Whether nothing still rests on this row: no write depends on or follows
-    /// it, and no receipt or read is owed for it. Finding what depends on it
-    /// reads the queue, so call this last.
+    /// Finding what depends on it reads the queue, so call this last.
     pub(crate) fn nothing_rests_on_it(&self, conn: &Connection) -> Result<bool, CoreError> {
         Ok(conn.query_row(
             "SELECT NOT EXISTS (SELECT 1 FROM meta WHERE key = 'receipt_pending/' || ?1)
@@ -157,17 +133,12 @@ impl RefusedEdgeCreate {
     }
 }
 
-/// Whether `held` holds each of `asked`'s properties with its value.
 fn carries(held: &Map<String, Value>, asked: &Map<String, Value>) -> bool {
     asked
         .iter()
         .all(|(name, value)| held.get(name) == Some(value))
 }
 
-/// The edge creates the server refused, oldest first, through the index on
-/// the verdict. One refused unsent has no answer from the server and may yet
-/// be released, and one whose payload cannot be read asks for nothing this can
-/// compare, so neither is among them.
 pub(crate) fn refused_edge_creates(conn: &Connection) -> Result<Vec<RefusedEdgeCreate>, CoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT id, seq, edge_id, payload FROM queue
@@ -196,8 +167,6 @@ pub(crate) fn refused_edge_creates(conn: &Connection) -> Result<Vec<RefusedEdgeC
     Ok(refused)
 }
 
-/// `only` is a JSON array of the ids to clear, or `None` for any; `except` a
-/// JSON array of the ids to keep, or `None` for none.
 pub(super) fn forget_answered_inner(
     conn: &Connection,
     only: Option<&str>,
@@ -305,9 +274,6 @@ fn forget_answered_once(
         )?)
 }
 
-/// The kinds `carries_content` does not name, as an SQL list. Named by what
-/// carries nothing, so a kind this build does not know, held by an earlier
-/// build's queue that it is counting, is kept as content.
 fn content_free_kinds() -> String {
     WriteKind::ALL
         .into_iter()
@@ -317,12 +283,7 @@ fn content_free_kinds() -> String {
         .join(", ")
 }
 
-/// Takes a refused write out of the queue, the one way a refused write that
-/// carried content leaves it. Answers `false` for a row not refused, or one a
-/// write still waits on, which would then wait on nothing. A create refused
-/// onto a row no read has found goes all the same, and the writes waiting on
-/// it are refused unsent: each names a row the server never held. A row write
-/// goes with every write of its batch, or none does. Call in a transaction.
+/// The one way a refused write that carried content leaves the queue. A row write goes with every write of its batch, or none does. Call in a transaction.
 pub fn discard(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some(row) = queued_write(conn, id)? else {
         return Err(CoreError::NotFound {
@@ -393,9 +354,6 @@ pub fn discard(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(true)
 }
 
-/// The debt of a read carries no owner, so it stays wherever another write
-/// could have owed it: one that names the row, another create landing on it,
-/// or the copy's own row under that id, which a refusal may have put back.
 pub(super) fn read_of_row_owed_elsewhere(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(item_held(conn, id)?
         || conn.query_row(
@@ -407,10 +365,6 @@ pub(super) fn read_of_row_owed_elsewhere(conn: &Connection, id: &str) -> Result<
         )?)
 }
 
-/// Every write to the edge not accepted, refused ones included, leaves the
-/// queue, and the copy is put back as it was beneath them. With `through`, a
-/// queue id, only those queued no later than it leave. Answers the ids that
-/// left.
 pub fn withdraw_edge_writes(
     conn: &Connection,
     edge_id: &str,
@@ -449,7 +403,6 @@ pub fn forget_item(conn: &Connection, id: &str) -> Result<(), CoreError> {
     forget_row(conn, id)
 }
 
-/// `forget_item`, keeping a pin.
 pub(super) fn forget_row(conn: &Connection, id: &str) -> Result<(), CoreError> {
     remove_item(conn, id, "from_id = ?1 OR to_id = ?1", &[])?;
     Ok(())

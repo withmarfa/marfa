@@ -1,5 +1,3 @@
-//! The files the copy holds attached to its items, the uploads that carry their bytes and the bytes sent again.
-
 use super::meta::{meta_delete, meta_get, meta_set};
 use super::verdicts::{Answered, SELF_CLEARING, record_verdict, waits_for_withdrawn};
 use crate::error::CoreError;
@@ -7,11 +5,6 @@ use crate::model::{Verdict, WriteKind};
 use rusqlite::{Connection, named_params, params, params_from_iter};
 use std::collections::{HashMap, HashSet};
 
-/// The largest size any file the copy holds states for the bytes `hash`
-/// names, or `None` where none states one. Only `core.file` and its subtypes
-/// state the size of their bytes, as the server stamps it. A row whose stored
-/// properties are not JSON, or whose size is not a whole number above zero,
-/// states none.
 pub fn stated_size(conn: &Connection, hash: &str) -> Result<Option<u64>, CoreError> {
     let size: Option<i64> = conn.query_row(
         &format!(
@@ -37,37 +30,24 @@ const FILE_TYPES: &str = "file_types(id) AS (
     SELECT 'core.file'
     UNION SELECT types.id FROM types JOIN file_types ON types.parent = file_types.id)";
 
-/// Whether the item `f` is of a file type, beneath `FILE_TYPES`.
 const IS_FILE: &str = "(f.type LIKE 'core.file.%' OR f.type IN (SELECT id FROM file_types))";
 
-/// A file item the copy holds that is attached to an item the copy holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub item_id: String,
-    /// The hash its `blob_ref` names, as written there.
     pub hash: String,
-    /// The size it states for its bytes, if it states a whole number above
-    /// zero.
     pub stated: Option<u64>,
 }
 
-/// Every file item the copy holds, out of the bin, that is the from item of an
-/// `attached-to` edge whose to item the copy holds out of the bin. A row whose
-/// stored properties are not JSON, or that names its bytes by no text, is
-/// none.
 pub fn attachments(conn: &Connection) -> Result<Vec<Attachment>, CoreError> {
     attachments_where(conn, "1", &[])
 }
 
-/// The attachments among `ids` and among the from items of `attached-to` edges
-/// to `ids`: those a change to the rows or edges of `ids` can make or end.
 fn attachments_touching(conn: &Connection, ids: &[&str]) -> Result<Vec<Attachment>, CoreError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
     let marks = vec!["?"; ids.len()].join(", ");
-    // No `attached-to` edge at `ids` means no attachment, which the edge
-    // indexes answer without reading a row.
     let attached: bool = conn
         .prepare_cached(&format!(
             "SELECT EXISTS (SELECT 1 FROM edges WHERE edge_type = '{ATTACHED_TO}' AND from_id IN ({marks}))
@@ -131,8 +111,6 @@ fn attachments_where(
     Ok(found)
 }
 
-/// How many from items of `attached-to` edges to items the copy holds out of
-/// the bin the copy holds no row of.
 pub fn attachments_not_in_copy(conn: &Connection) -> Result<u64, CoreError> {
     let outside: i64 = conn.query_row(
         &format!(
@@ -149,10 +127,7 @@ pub fn attachments_not_in_copy(conn: &Connection) -> Result<u64, CoreError> {
 
 const ATTACHED_TO: &str = "attached-to";
 
-/// Present from the start of a hydration until one completes: the copy is
-/// not whole, so a file whose rows have not arrived again may still be an
-/// attachment, and the kept set (`attachment_bytes`) only grows. Not cleared
-/// when the copy expires, which can happen part way.
+/// Present from the start of a hydration until one completes: the copy is not whole, so the kept set only grows. Not cleared when the copy expires, which can happen part way.
 const META_ATTACHMENTS_GROWING: &str = "attachments_growing";
 
 fn hexes(found: &[Attachment]) -> HashSet<String> {
@@ -163,7 +138,6 @@ fn hexes(found: &[Attachment]) -> HashSet<String> {
         .collect()
 }
 
-/// The bytes the file cache keeps for attachments, by the hex of their hash.
 pub fn kept_attachments(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let mut statement = conn.prepare_cached("SELECT hex FROM attachment_bytes")?;
     let found = statement
@@ -172,7 +146,6 @@ pub fn kept_attachments(conn: &Connection) -> Result<HashSet<String>, CoreError>
     Ok(found)
 }
 
-/// Whether the kept set may only grow, because the copy is not whole.
 pub fn attachments_growing(conn: &Connection) -> Result<bool, CoreError> {
     Ok(meta_get(conn, META_ATTACHMENTS_GROWING)?.is_some())
 }
@@ -190,9 +163,6 @@ pub fn attachments_whole(conn: &Connection) -> Result<(), CoreError> {
     reconcile_attachments(conn)
 }
 
-/// Adds every attachment the copy holds to the kept set and, unless it is
-/// growing, takes out the bytes no attachment names. For a store opened by
-/// this build's writer, whose kept set may not have been kept.
 pub fn reconcile_attachments(conn: &Connection) -> Result<(), CoreError> {
     let now = hexes(&attachments(conn)?);
     if !attachments_growing(conn)? {
@@ -217,10 +187,6 @@ pub(super) fn attachments_before(
     Ok(hexes(&attachments_touching(conn, ids)?))
 }
 
-/// Brings the kept set up to a change to the rows or edges of `ids`, in the
-/// transaction that made it: the bytes of an attachment it made are added,
-/// and the bytes in `before` that no attachment names now go, unless the set
-/// is growing.
 pub(super) fn attachments_changed(
     conn: &Connection,
     ids: &[&str],
@@ -247,8 +213,6 @@ pub(super) fn attachments_changed(
     Ok(())
 }
 
-/// Why the last fetch of each kept attachment's bytes left them unheld, by
-/// hex. Bytes that arrived, or no fetch has failed, have none.
 pub fn attachment_misses(conn: &Connection) -> Result<HashMap<String, String>, CoreError> {
     let mut statement =
         conn.prepare_cached("SELECT hex, miss FROM attachment_bytes WHERE miss IS NOT NULL")?;
@@ -258,8 +222,6 @@ pub fn attachment_misses(conn: &Connection) -> Result<HashMap<String, String>, C
     Ok(found)
 }
 
-/// Writes down why a fetch left the bytes `hex` unheld, or clears it with
-/// `None` once they arrive. Bytes no attachment names are left alone.
 pub fn set_attachment_miss(
     conn: &Connection,
     hex: &str,
@@ -331,14 +293,7 @@ pub fn kept_uploads(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     Ok(hashes)
 }
 
-/// Each taken upload, by its queue id and hash, that was sent with a
-/// credential other than `credential` and that a write the next pass sends
-/// waits on: one unanswered, or blocked for a reason that clears itself.
-///
-/// The server refuses a file write from a credential that neither sent its
-/// bytes nor may read them (`blobs/proof-file-refused`). A write blocked for
-/// good or dead is left until a release makes it unanswered, which the
-/// record of the sending credential still covers.
+/// The server refuses a file write from a credential that neither sent its bytes nor may read them (`blobs/proof-file-refused`).
 pub fn uploads_to_send_again(
     conn: &Connection,
     credential: &str,
@@ -377,9 +332,7 @@ pub fn uploads_to_send_again(
     Ok(rows)
 }
 
-/// A taken upload made unanswered, so the next pass sends it again before
-/// the writes that wait on it. An upload carries no idempotency key: the
-/// door is idempotent by content.
+/// An upload carries no idempotency key: the door is idempotent by content.
 pub fn send_upload_again(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute(
         "UPDATE queue
@@ -402,7 +355,6 @@ pub fn forget_bytes_sent_again(conn: &Connection, id: &str) -> Result<(), CoreEr
     meta_delete(conn, &bytes_sent_again_key(id))
 }
 
-/// Whether the write `id` now waits, once, on its held uploads going again.
 pub fn send_bytes_again(
     conn: &Connection,
     id: &str,

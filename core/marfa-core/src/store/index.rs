@@ -1,5 +1,3 @@
-//! The full-text index of the rows the copy holds.
-
 use super::fts_text;
 use super::open::with_journals_in_memory;
 use super::reads::{split_properties, tags_for_index};
@@ -13,8 +11,6 @@ pub(super) fn reindex(conn: &Connection) -> Result<(), CoreError> {
     reindex_where(conn, None)
 }
 
-/// Indexes the row `id` again from what the copy holds, as `reindex` does for
-/// every row. Nothing changes when the copy holds no such row.
 pub fn reindex_item(conn: &Connection, id: &str) -> Result<(), CoreError> {
     reindex_where(conn, Some(id))
 }
@@ -66,7 +62,6 @@ pub(super) fn index_row(
     Ok(())
 }
 
-/// Replaces the index entry of the row at `seq`.
 fn write_index(conn: &Connection, seq: i64, id: &str, text: IndexEntry) -> Result<(), CoreError> {
     conn.prepare_cached("DELETE FROM items_fts WHERE rowid = ?1")?
         .execute([seq])?;
@@ -89,17 +84,13 @@ fn write_index(conn: &Connection, seq: i64, id: &str, text: IndexEntry) -> Resul
     Ok(())
 }
 
-/// What a row is indexed by, or `None` for a row left out of the index.
 type IndexEntry = Option<marfa_rules::search::FtsText>;
 
 thread_local! {
-    /// The entries a page write holds back, by the row's `seq`.
     static HELD_INDEX: std::cell::RefCell<Option<std::collections::BTreeMap<i64, IndexEntry>>> =
         const { std::cell::RefCell::new(None) };
 }
 
-/// Holds the entry back while a page write is open on this thread, answering
-/// `None`; hands it back to be written at once otherwise.
 fn hold_index(seq: i64, text: IndexEntry) -> Option<IndexEntry> {
     HELD_INDEX.with(|held| match held.borrow_mut().as_mut() {
         Some(held) => {
@@ -110,7 +101,6 @@ fn hold_index(seq: i64, text: IndexEntry) -> Option<IndexEntry> {
     })
 }
 
-/// Ends the hold at the end of the page write, whether it succeeded or not.
 struct IndexHold;
 
 impl IndexHold {
@@ -119,9 +109,7 @@ impl IndexHold {
         IndexHold
     }
 
-    /// Writes the held entries together, for the rows the copy still holds. The
-    /// index flushes its pending rows as a segment at each statement that can
-    /// fail partway, so one entry per row would make a segment per row.
+    /// Writes the held entries together: the index flushes pending rows as a segment at each statement that can fail partway, so one entry per row would make a segment per row.
     fn write(&self, conn: &Connection) -> Result<(), CoreError> {
         let held = HELD_INDEX
             .with(|held| held.borrow_mut().as_mut().map(std::mem::take))
@@ -149,8 +137,6 @@ impl Drop for IndexHold {
     }
 }
 
-/// `with_journals_in_memory` for a page of a server's rows, which indexes the
-/// rows once the page is written.
 pub(crate) fn with_page_write<T>(
     conn: &mut Connection,
     write: impl FnOnce(&rusqlite::Transaction) -> Result<T, CoreError>,

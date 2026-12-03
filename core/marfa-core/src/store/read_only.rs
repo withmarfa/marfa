@@ -1,5 +1,3 @@
-//! The rows last held to the server's `read_only`.
-
 use super::meta::{META_READ_ONLY_READ, meta_get, meta_set};
 use super::stamps::set_beneath;
 use crate::error::CoreError;
@@ -7,8 +5,6 @@ use crate::model::{Item, Subject};
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
-/// Records when the copy last asked the server for `read_only`, whatever
-/// the answer covered.
 pub(crate) fn mark_read_only_read(conn: &Connection) -> Result<(), CoreError> {
     let at = crate::clock::system_time()
         .duration_since(std::time::UNIX_EPOCH)
@@ -17,8 +13,7 @@ pub(crate) fn mark_read_only_read(conn: &Connection) -> Result<(), CoreError> {
     meta_set(conn, META_READ_ONLY_READ, &at.to_string())
 }
 
-/// Whether the copy has gone `every` or longer since its rows were held to
-/// the server's `read_only`. A time ahead of the clock says nothing of how
+/// Whether the copy has gone `every` or longer since its rows were held to the server's `read_only`. A time ahead of the clock says nothing of how
 /// long it has been, so it owes one too.
 pub(crate) fn read_only_owed(
     conn: &Connection,
@@ -35,10 +30,6 @@ pub(crate) fn read_only_owed(
         .map_or(true, |since| since >= every))
 }
 
-/// A row of each source and type the copy holds that the server can answer,
-/// the `skip`-th of them: one it has taken (`items/bulk-get-omits`), outside the
-/// bin (`items/bulk-get`), and with no write waiting, which may have retyped it
-/// here or be a row the server no longer holds.
 pub(crate) fn read_only_samples(
     conn: &Connection,
     skip: usize,
@@ -69,22 +60,14 @@ pub(crate) fn read_only_samples(
         .collect())
 }
 
-/// A row a look at `read_only` asks the server of, and the source and type it
-/// answers for.
 pub(crate) struct ReadOnlySample {
     pub(crate) id: String,
     pub(crate) source: String,
     pub(crate) r#type: String,
 }
 
-/// What the server answers of `read_only`, by source and type.
 pub(crate) type ReadOnlyKnown = HashMap<(String, String), bool>;
 
-/// Holds up to `page` rows of a source and type past `after` to `read_only`,
-/// answering how many changed and where the next page starts, `None` once no
-/// row is left. Only `read_only` moves: a row's version, its fields and its
-/// waiting writes stay as they are, and a row the server has not taken keeps
-/// its false. A row with writes waiting is `hold_read_only_beneath`'s.
 pub(crate) fn hold_read_only_page(
     conn: &Connection,
     (source, r#type): (&str, &str),
@@ -117,10 +100,6 @@ pub(crate) fn hold_read_only_page(
     Ok((changed as u64, Some(last)))
 }
 
-/// Holds up to `page` rows with writes waiting, past the id `after`, to what
-/// `known` says of the row beneath them, which is the server's and names the
-/// server's type where a waiting write retypes it. Answers how many rows of
-/// `items` changed and where the next page starts, `None` once no row is left.
 pub(crate) fn hold_read_only_beneath(
     conn: &Connection,
     known: &ReadOnlyKnown,
@@ -141,7 +120,6 @@ pub(crate) fn hold_read_only_beneath(
         conn.prepare_cached("UPDATE items SET read_only = ?1 WHERE id = ?2 AND read_only <> ?1")?;
     let mut changed = 0;
     for (id, kept) in beneath {
-        // What reads this row reports one it cannot read.
         let Ok(mut held) = serde_json::from_str::<Item>(&kept) else {
             continue;
         };

@@ -1,5 +1,3 @@
-//! Laying the writes still waiting over a row the server gave, and putting a refused write back.
-
 use super::Cached;
 use super::covered::{
     EditField, covered_effect, is_tag_write, tag_field, tag_targets, uncovered_fields,
@@ -24,12 +22,6 @@ use rusqlite::{Connection, params};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
-/// Takes the server's row into the copy and, only where that wrote, lays the
-/// writes still waiting over it, so the copy keeps showing them. A row refused
-/// for a later one held leaves the writes laid over that one. Answers whether
-/// the row went in. The contract is `queue-and-verdicts/waiting-over-answer`,
-/// `queue-and-verdicts/waiting-over-event`, `device/pin-waiting-write` and
-/// `device/catch-up-edge-own-write`.
 pub fn take_server_item(
     conn: &Connection,
     item: &WireItem,
@@ -43,9 +35,6 @@ pub fn take_server_item(
     Ok(true)
 }
 
-/// `take_server_item` for an edge. The edge a create was shown with until
-/// the server's came leaves, and each write waiting on it moves onto the
-/// server's (`device/edge-write-waits-projected`).
 pub fn take_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreError> {
     let shown = crate::model::projected_edge_id(&edge.from_id, &edge.edge_type, &edge.to_id);
     let moved = shown != edge.id && readdress_edge_writes(conn, &shown, &edge.id, true)?;
@@ -62,10 +51,6 @@ pub fn take_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, Core
     Ok(taken)
 }
 
-/// Moves each unsent write naming the edge `from` onto `to`, answering
-/// whether any moved. Where `to` is the server's edge, which a create made at
-/// version 1, an edit based on the edge the create was shown with, at
-/// version 0, is based on version 1.
 pub fn readdress_edge_writes(
     conn: &Connection,
     from: &str,
@@ -94,7 +79,6 @@ pub fn readdress_edge_writes(
     Ok(!waiting.is_empty())
 }
 
-/// Refuses, unsent, each write still waiting on the edge `id`, with `reason`.
 pub fn refuse_edge_writes(conn: &Connection, id: &str, reason: &str) -> Result<(), CoreError> {
     let waiting = read_writes(
         conn,
@@ -116,8 +100,7 @@ pub fn refuse_edge_writes(conn: &Connection, id: &str, reason: &str) -> Result<(
     drop_beneath(conn, Subject::Edge, id)
 }
 
-/// Call after anything puts the server's row into the copy. The row is
-/// indexed as the type it is laid over as, since a waiting retype moves it.
+/// Call after anything puts the server's row into the copy. The row is indexed as the type it is laid over as, since a waiting retype moves it.
 pub fn lay_waiting_writes_over(
     conn: &Connection,
     item_id: &str,
@@ -127,10 +110,6 @@ pub fn lay_waiting_writes_over(
     if waiting.is_empty() {
         return Ok(());
     }
-    // A row whose stored properties cannot be read has nothing to lay the
-    // writes over; they stay queued, and a fresh copy from the server takes
-    // them when it arrives. Failing here would fail a hydration or a catch-up
-    // for one damaged row.
     let mut damaged = Unreadable::Keep(HashMap::new());
     let Some(mut item) = items_by_ids_with(
         conn,
@@ -140,15 +119,14 @@ pub fn lay_waiting_writes_over(
     .pop() else {
         return Ok(());
     };
+    // A row whose stored properties cannot be read has nothing to lay the writes over: they stay queued, and failing here would fail a hydration or a catch-up for one damaged row.
     if damaged.why(item_id).is_some() {
         return Ok(());
     }
     let mut tags = item.tags.clone();
     let mut own_edit_waits = false;
     for mut row in waiting {
-        // An exact update the server will refuse for the version it names
-        // shows nothing, unless this copy's own edit ahead of it may land on
-        // that version first (`queue-and-verdicts/laid-update-exact`).
+        // `queue-and-verdicts/laid-update-exact`
         if row.kind == WriteKind::UpdateItem
             && row.base_version != Some(item.version)
             && !own_edit_waits
@@ -206,7 +184,6 @@ fn retain_edit_fields(body: &mut Value, fields: &HashSet<EditField>) {
     }
 }
 
-/// The properties an item edit's body clears.
 pub fn cleared(body: &Value) -> impl Iterator<Item = &str> {
     body.get("clear_properties")
         .and_then(Value::as_array)
@@ -215,8 +192,7 @@ pub fn cleared(body: &Value) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-/// Keeps the cleared properties `keep` takes, and drops the field once it
-/// names none: the server reads an empty list as no change.
+/// An empty cleared list reads as no change to the server, so the field is dropped once it names none.
 fn retain_cleared(body: &mut Map<String, Value>, keep: impl Fn(&str) -> bool) {
     if let Some(Value::Array(names)) = body.get_mut("clear_properties") {
         names.retain(|name| name.as_str().is_some_and(&keep));
@@ -274,8 +250,6 @@ fn lay_write(
         }
         WriteKind::UpdateItem => {
             if let Some(Value::Object(properties)) = payload.get("properties") {
-                // Only an edit that read the copy knows which properties it
-                // cleared; one said to be read earlier is laid over.
                 let read = match read {
                     Some(read) if replaces_properties(payload) => {
                         read.get("properties").and_then(Value::as_object).cloned()
@@ -284,8 +258,6 @@ fn lay_write(
                 };
                 if let Some(read) = read {
                     lay_changes(&mut item.properties, properties, &read);
-                    // At the row's version the server takes it whole, in the
-                    // order it sends; behind it, the server merges.
                     if row.base_version == Some(item.version) {
                         item.properties = in_sent_order(&item.properties, properties);
                     }
@@ -323,8 +295,7 @@ fn lay_write(
                 item.occurred_at = marfa_rules::time::projected(occurred_at);
             }
         }
-        // A transition the server will refuse for the state it names as
-        // `from` shows nothing (`queue-and-verdicts/laid-transition-from`).
+        // `queue-and-verdicts/laid-transition-from`
         WriteKind::TransitionItem => {
             let from = payload.get("from").and_then(Value::as_str);
             if let Some(state) = payload.get("state").and_then(Value::as_str)
@@ -356,12 +327,6 @@ fn lay_write(
     Ok(())
 }
 
-/// The one way a refusal is recorded, whoever refused: the verdict, and the
-/// copy put back at once to what was beneath the write, so it stops showing
-/// what the server did not take even while the server cannot be read. With
-/// `owe`, the copy owes a read of the server's row, which every drain tries
-/// until it lands; a read the caller has already made, or a row only this
-/// device ever held, owes none.
 pub fn record_refusal(
     conn: &Connection,
     row: &QueuedWrite,
@@ -387,10 +352,6 @@ pub fn record_refusal(
     Ok(())
 }
 
-/// Puts the copy back as it was beneath `row`, which no longer waits: the
-/// server's row as last taken, with every write still waiting laid back
-/// over it. A create's row was only ever this device's, so it goes; its pin
-/// stays until a read says whether the server holds the id.
 pub fn put_back(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
     match row.kind.subject() {
         Some(Subject::Item) => {
@@ -432,8 +393,6 @@ pub fn put_back(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
                     drop_beneath(conn, Subject::Edge, id)?;
                     removal_unsent(conn, Subject::Edge, id)?;
                 }
-                // Where the server moved it to a source the copy does not
-                // hold while the refused write waited.
                 let_go_of_untaken_edge(conn, id)?;
             }
         }
@@ -444,7 +403,6 @@ pub fn put_back(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
 
 pub fn lay_waiting_edge_writes_over(conn: &Connection, edge_id: &str) -> Result<(), CoreError> {
     let waiting = current_edge_writes(conn, edge_id)?;
-    // As for an item: a damaged edge is left as it is under its writes.
     let mut damaged = Unreadable::Keep(HashMap::new());
     let Some(mut edge) = edge_by_id_with(conn, edge_id, &mut damaged)? else {
         return Ok(());
@@ -494,7 +452,6 @@ pub fn lay_waiting_edge_writes_over(conn: &Connection, edge_id: &str) -> Result<
 
 /// Drops every property the edit carries unchanged from what it read: sent on
 /// another version it would overwrite whatever another device wrote since.
-/// An edit with no recorded read moves as it stands.
 pub fn move_edit(
     conn: &Connection,
     id: &str,
@@ -518,13 +475,10 @@ pub fn move_edit(
             if !whole {
                 properties.retain(|key, value| read.get(key) != Some(value));
             } else if let Some(onto) = onto {
-                // Dropping one would clear it, so whole properties move as the
-                // answer's with what the edit changed laid over.
                 let mut moved = onto.clone();
                 lay_changes(&mut moved, properties, &read);
                 *properties = in_sent_order(&moved, properties);
-                // Made against the answer now, so a later move reads its
-                // changes from there, not from what it first read.
+                // Recorded against the answer, so a later move reads its changes from there.
                 record_read(conn, id, &serde_json::json!({ "properties": onto }))?;
             }
         }
@@ -536,9 +490,6 @@ pub fn move_edit(
     rebase(conn, id, version)
 }
 
-/// Lays what a whole-properties edit changed from what it read over a row's
-/// properties: a value it changed, a property it left out cleared, and every
-/// other the row's own.
 fn lay_changes(row: &mut Map<String, Value>, sent: &Map<String, Value>, read: &Map<String, Value>) {
     for (key, was) in read {
         match sent.get(key) {
@@ -561,9 +512,7 @@ fn lay_changes(row: &mut Map<String, Value>, sent: &Map<String, Value>, read: &M
     }
 }
 
-/// `row` with the properties `sent` names first, in the order sent, then the
-/// rest as the row holds them: the order the server answers a whole edit
-/// made at the row's version in (`items/property-order-replace`).
+/// The order the server answers a whole edit made at the row's version in (`items/property-order-replace`).
 fn in_sent_order(row: &Map<String, Value>, sent: &Map<String, Value>) -> Map<String, Value> {
     let mut ordered: Map<String, Value> = sent
         .keys()
@@ -607,7 +556,6 @@ pub fn rebase(conn: &Connection, id: &str, version: i64) -> Result<(), CoreError
     Ok(())
 }
 
-/// Sends an unsent item edit as an edit of the item `to`.
 pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "UPDATE queue SET item_id = ?2 WHERE id = ?1 AND sent = 0",

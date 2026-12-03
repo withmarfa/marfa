@@ -1,5 +1,3 @@
-//! The effects of blocked and dead writes that later accepted writes cover.
-
 use super::laying::{cleared, replaces_properties};
 use super::meta::{meta_get, meta_set};
 use super::queue::read_writes;
@@ -90,7 +88,6 @@ pub(super) fn is_tag_write(row: &QueuedWrite) -> bool {
     )
 }
 
-/// The tags a write names, each once, in the order it names them.
 pub(super) fn tag_targets(row: &QueuedWrite) -> Vec<String> {
     let named: Vec<String> = if row.kind == WriteKind::RemoveTag {
         row.tag.iter().cloned().collect()
@@ -246,8 +243,6 @@ pub(super) fn uncovered_fields(
     }
     if matches!(row.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge) {
         let mut fields = edit_fields(conn, row)?;
-        // An unrecognised or empty request remains held until an explicit
-        // accepted equivalent settles it.
         if fields.is_empty() {
             return Ok(None);
         }

@@ -1,5 +1,3 @@
-//! How a server row comes into the copy: stamps, the rows held beneath writes and the reads owed back.
-
 use super::Cached;
 use super::completeness::refilling;
 use super::meta::meta_set;
@@ -16,11 +14,7 @@ use crate::wire::{WireEdge, WireItem};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-/// Where a row or an edge stands in the order the server writes it: the
-/// version, then the modification time. The version moves only on a write to
-/// the fields, so a transition, a delete, a restore and a tag write share it
-/// with the row before them; the time the server stamps on every write, and
-/// never moves back, orders those.
+/// Where a row stands in the order the server writes it: the version, then the modification time. The version moves only on a write to the fields, so a transition, a delete, a restore and a tag write share it; the time orders those.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stamp {
     pub version: i64,
@@ -62,7 +56,6 @@ pub fn stamp(conn: &Connection, subject: Subject, id: &str) -> Result<Option<Sta
         .optional()?)
 }
 
-/// Whether the copy holds `id` at a stamp later than the one given.
 pub fn holds_later(
     conn: &Connection,
     subject: Subject,
@@ -77,12 +70,7 @@ pub fn holds_later(
     Ok(stamp(conn, subject, id)?.is_some_and(|held| held.later_than(&other)))
 }
 
-/// The one way a server's row comes into the copy, whatever brought it: a
-/// write's answer, a read-back, a landed create, a pin, an event or a
-/// hydration. Refused where the copy holds the row at a later stamp, which a
-/// follow on the same core can have brought while the row was being read;
-/// answers whether it wrote. Either way the copy now holds a row the server
-/// wrote, so a read-back owed for it is settled.
+/// Refused where the copy holds the row at a later stamp, which a follow on the same core can have brought while the row was being read. Answers whether it wrote.
 pub(crate) fn put_server_item(
     conn: &Connection,
     item: &WireItem,
@@ -104,8 +92,6 @@ pub(crate) fn put_server_item(
     Ok(true)
 }
 
-/// Puts the server's `item` in the copy whatever row the copy holds, for a
-/// row the server is known to hold at an earlier point than the copy's.
 pub(crate) fn place_server_item(
     conn: &Connection,
     item: &WireItem,
@@ -126,7 +112,6 @@ pub(crate) fn place_server_item(
     Ok(())
 }
 
-/// `put_server_item` for an edge.
 pub(crate) fn put_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool, CoreError> {
     settle_read_back(conn, Subject::Edge, &edge.id)?;
     if refilling(conn)? {
@@ -146,7 +131,6 @@ pub(crate) fn put_server_edge(conn: &Connection, edge: &WireEdge) -> Result<bool
     Ok(true)
 }
 
-/// `place_server_item` for an edge.
 pub(crate) fn place_server_edge(conn: &Connection, edge: &WireEdge) -> Result<(), CoreError> {
     upsert_edge(conn, edge)?;
     if edge_write_waits(conn, &edge.id)?
@@ -216,9 +200,7 @@ pub fn beneath_edge(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreErr
     }
 }
 
-/// Keeps the row the copy holds as the one beneath its waiting writes, with
-/// `tags` where the copy's own may carry a waiting tag write, or lets it go
-/// where none waits. Call only while the copy holds the server's row as
+/// Keeps the row the copy holds as the one beneath its waiting writes, with `tags` where the copy's own may carry a waiting tag write, or lets it go where none waits. Call only while the copy holds the server's row as
 /// written, before anything is laid over it.
 pub(super) fn keep_beneath_item(
     conn: &Connection,
@@ -237,10 +219,6 @@ pub(super) fn keep_beneath_item(
     set_beneath(conn, Subject::Item, id, &serde_json::to_string(&held)?)
 }
 
-/// Before a local write changes a row: the row as the copy holds it is what
-/// the server holds, unless writes already wait on it, which have kept what
-/// is beneath them, or it is this device's own create the server has not
-/// taken, which has nothing beneath it.
 pub fn hold_beneath_item(conn: &Connection, id: &str) -> Result<(), CoreError> {
     if beneath_row(conn, Subject::Item, id)?.is_some()
         || !untaken_creates_for_item(conn, id)?.is_empty()
@@ -253,7 +231,6 @@ pub fn hold_beneath_item(conn: &Connection, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// `hold_beneath_item` for an edge.
 pub fn hold_beneath_edge(conn: &Connection, id: &str) -> Result<(), CoreError> {
     if beneath_row(conn, Subject::Edge, id)?.is_some()
         || !untaken_create_for_edge(conn, id)?.is_empty()
@@ -266,20 +243,15 @@ pub fn hold_beneath_edge(conn: &Connection, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// A refused write's subject the copy owes a read of the server's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owed {
     pub subject: Subject,
     pub id: String,
-    /// An edge's from item, whose listing of the edge's type it is read from.
     pub from_id: Option<String>,
     pub edge_type: Option<String>,
-    /// The refused write moved the row, so a read outside the slice lets it go.
     pub moved: bool,
 }
 
-/// What a read-back of `row` reads, or `None` where it names nothing the
-/// copy holds a row for.
 pub fn owed_of(conn: &Connection, row: &QueuedWrite) -> Result<Option<Owed>, CoreError> {
     match row.kind.subject() {
         Some(Subject::Item) => Ok(row.item_id.as_ref().map(|id| Owed {
@@ -293,8 +265,6 @@ pub fn owed_of(conn: &Connection, row: &QueuedWrite) -> Result<Option<Owed>, Cor
             let (Some(source), Some(id)) = (row.item_id.as_ref(), row.edge_id.as_ref()) else {
                 return Ok(None);
             };
-            // A delete emptied the copy at queue time, so the type can come
-            // only from the payload.
             let edge_type = match edge_ends(conn, id)? {
                 Some(edge) => Some(edge.edge_type),
                 None => row
@@ -315,7 +285,6 @@ pub fn owed_of(conn: &Connection, row: &QueuedWrite) -> Result<Option<Owed>, Cor
     }
 }
 
-/// An update that moves the row to another type or tier.
 pub fn moves(body: &Value) -> bool {
     body.get("retype") == Some(&Value::Bool(true)) || body.get("tier").is_some()
 }

@@ -1,8 +1,3 @@
-//! Row writes in batches recorded before they go, so a resend is the same request.
-//!
-//! A batch is settled in one transaction: every write of it takes its verdict,
-//! or none does.
-
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
@@ -39,7 +34,6 @@ pub(super) fn joined(conn: &Connection, lead: &str) -> Result<Vec<QueuedWrite>> 
     store::read_writes(conn, "WHERE batched_with = ?1", [lead])
 }
 
-/// As sent, or the ready row writes to the table queued straight after it.
 pub(super) fn gather(
     core: &Core,
     lead: &QueuedWrite,
@@ -200,7 +194,6 @@ fn batch_of<'a>(lead: &'a QueuedWrite, members: &'a [QueuedWrite]) -> Vec<&'a Qu
     std::iter::once(lead).chain(members).collect()
 }
 
-/// Each write of the batch as it now stands, as a drain tells it.
 fn told_as(
     core: &Core,
     writes: &[&QueuedWrite],
@@ -218,7 +211,6 @@ fn told_as(
         .collect()
 }
 
-/// The first write's settlement, with the others told beside it.
 fn lead_with_joined(mut told: Vec<(Settled, crate::drain::DrainVerdict)>) -> Result<Settled> {
     if told.is_empty() {
         return Err(CoreError::Store("a batch settled no write".into()));
@@ -372,9 +364,7 @@ fn undo_answer(row: &QueuedWrite, body: &str) -> std::result::Result<(), String>
     Ok(())
 }
 
-/// `answer` is `None` where the server kept no answer to repeat.
 fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Settled> {
-    // Read as `undo_answer` checked it.
     let read = answer.and_then(|answer| answer_object(&answer.body).ok());
     let batch = read
         .as_ref()
@@ -416,9 +406,7 @@ fn undone(core: &Core, row: &QueuedWrite, answer: Option<&Answer>) -> Result<Set
     })
 }
 
-/// One refusal counted against each write, and `dead` at the ceiling. The
-/// in-flight anchor ends with the count unless the count is an in-flight
-/// answer's own (`ends_anchor` false).
+/// The in-flight anchor ends with the count unless the count is an in-flight answer's own (`ends_anchor` false).
 pub(super) fn counted(
     core: &Core,
     writes: &[&QueuedWrite],
@@ -471,7 +459,6 @@ pub(super) fn counted(
     lead_with_joined(told)
 }
 
-/// `answer` is `None` where the server kept no answer to repeat.
 fn taken(
     core: &Core,
     writes: &[&QueuedWrite],
@@ -587,7 +574,6 @@ fn taken(
     lead_with_joined(told)
 }
 
-/// The operation a refusal names, where it is one of the batch's.
 fn operation_of(refused: &Answer, writes: &[&QueuedWrite]) -> Option<usize> {
     let body: Value = serde_json::from_str(&refused.body).ok()?;
     let at = usize::try_from(body.pointer("/error/details/operation")?.as_u64()?).ok()?;
@@ -638,7 +624,6 @@ fn renumber(envelope: &mut Value, at: usize, local: usize) {
     }
 }
 
-/// The server wrote none of the batch, so only the named write is refused.
 fn split(core: &Core, writes: &[&QueuedWrite], refused: &Answer, at: usize) -> Result<Settled> {
     let lead = writes[0];
     let mut from = 0;
@@ -714,7 +699,6 @@ fn split(core: &Core, writes: &[&QueuedWrite], refused: &Answer, at: usize) -> R
     })
 }
 
-/// Each write as the answer settles one sent on its own.
 fn whole(
     core: &Core,
     writes: &[&QueuedWrite],

@@ -1,5 +1,3 @@
-//! Writing the rows the copy holds, and taking them out.
-
 use super::Cached;
 use super::attachments::{attachments_before, attachments_changed};
 use super::index::{index_row, reindex_item};
@@ -18,7 +16,6 @@ use marfa_rules::number;
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::Value;
 
-/// `tags` replaces the item's tags when given and leaves them alone when not.
 pub fn upsert_item(
     conn: &Connection,
     item: &WireItem,
@@ -78,9 +75,6 @@ pub fn upsert_item(
     attachments_changed(conn, &[&item.id], before)
 }
 
-/// Moves everything the copy says about the minted id `local` onto
-/// `answered`, the id the server answered its create with: a create carrying
-/// a natural key the server holds lands on that row.
 pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Result<(), CoreError> {
     if local == answered {
         return Ok(());
@@ -110,8 +104,6 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
         conn.execute(statement, params![local, answered])?;
     }
     crate::tables::drop_item(conn, local)?;
-    // The names the create's body carries are the row's now; the landing
-    // drops any its answered body does not carry.
     if conn.query_row_cached(
         "SELECT EXISTS (SELECT 1 FROM body_names WHERE item_id = ?1)",
         [local],
@@ -131,7 +123,6 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
     {
         crate::reach::pins_changed(conn)?;
     }
-    // Left where the server's row was pinned already.
     unpin(conn, local)?;
     // The create's pin is somebody's own on the row it lands on, so the
     // release of a pin the body rule or a folder line made there must not
@@ -173,7 +164,6 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
             )?;
         }
     }
-    // A create drawn to the minted row is drawn to `answered`.
     let creates = read_writes(
         conn,
         "WHERE kind = ?1 AND sent = 0 AND (verdict IS NULL OR verdict IN ('blocked', 'dead', 'refused'))",
@@ -200,9 +190,6 @@ pub fn adopt_answered_id(conn: &Connection, local: &str, answered: &str) -> Resu
     attachments_changed(conn, &[local, answered], before)
 }
 
-/// An edge a waiting create is shown with is named by its ends
-/// ([`crate::model::projected_edge_id`]), so where one end moves from `local`
-/// to `answered` the edge takes the name of its new ends.
 fn rename_shown_edges(conn: &Connection, local: &str, answered: &str) -> Result<(), CoreError> {
     let mut shown = conn.prepare(
         "SELECT id, from_id, to_id, edge_type FROM edges
@@ -229,7 +216,6 @@ fn rename_shown_edges(conn: &Connection, local: &str, answered: &str) -> Result<
         upsert_edge(conn, &wire)?;
         readdress_edge_writes(conn, &id, &wire.id, false)?;
     }
-    // A delete already took its edge out of the copy, so the delete names it.
     let deletes = read_writes(
         conn,
         "WHERE kind = ?1 AND sent = 0 AND (item_id = ?2 OR to_id = ?2)",
@@ -253,8 +239,7 @@ fn rename_shown_edges(conn: &Connection, local: &str, answered: &str) -> Result<
     Ok(())
 }
 
-/// Moves the copy onto `answered`, the held row a refused create's natural
-/// key resolved, and returns the dependent writes it refused. Only writes
+/// Moves the copy onto `answered`, the held row a refused create's natural key resolved, and returns the dependent writes it refused. Only writes
 /// that add (a tag, an edge, an edge's end moved to it, an item drawn to it)
 /// carry over: any other was made against this device's row and would act on
 /// another device's.
@@ -285,8 +270,6 @@ pub fn land_on_held_row(
             | WriteKind::RemoveTag
             | WriteKind::WriteExtension
             | WriteKind::DeleteExtension => true,
-            // Not written against an item's create, so never one of its
-            // dependants; refused all the same should one ever be.
             WriteKind::DeleteEdge | WriteKind::UploadBlob | WriteKind::UndoRows => true,
         };
         if replaces {
@@ -295,8 +278,6 @@ pub fn land_on_held_row(
                  and this {} was made against a row the server never made",
                 row.kind
             );
-            // Its row is the minted one, which goes below: there is nothing
-            // of the server's to read back.
             record_refusal(conn, &row, &reason, None, false)?;
             refused.push((row, reason));
             continue;
@@ -350,9 +331,6 @@ pub fn untake_latest_save(
     Ok(())
 }
 
-/// Blocks every unanswered create naming `source` under `credential_refused`
-/// and returns their ids: each carries the same credential and would be
-/// refused the same way.
 pub fn block_creates_naming(conn: &Connection, source: &str) -> Result<Vec<String>, CoreError> {
     let mut blocked = Vec::new();
     for row in read_writes(
@@ -393,9 +371,6 @@ pub fn purge_item(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(removed || unpinned)
 }
 
-/// Keeps the edges of a type in `whole`, edges drawn to the item, as a
-/// hydration holds them, and an edge a waiting write names, with what is kept
-/// beneath it, until that write is answered.
 pub fn evict_item(conn: &Connection, id: &str, whole: &[String]) -> Result<bool, CoreError> {
     crate::body::rule::rows_changed(conn)?;
     crate::body::rule::item_changing(conn, id, None)?;
@@ -410,15 +385,8 @@ pub fn evict_item(conn: &Connection, id: &str, whole: &[String]) -> Result<bool,
     remove_item(conn, id, &edges, whole)
 }
 
-/// A queued write the server has yet to take: unanswered, blocked or dead,
-/// as `waiting_writes` reads them.
 pub(super) const WAITING: &str = "(verdict IS NULL OR verdict IN ('blocked', 'dead'))";
 
-/// The one way a row leaves the copy, with the edges `edges` names (a
-/// condition on `edges`, `?1` the row's id, then `kept`): what is kept
-/// beneath them goes too. Read-back debt requires independent certified
-/// settlement. Whether the copy changed: a purge of an
-/// item already evicted still takes the edges held items drew to it.
 pub(super) fn remove_item(
     conn: &Connection,
     id: &str,
@@ -481,7 +449,6 @@ pub fn takes_edge(
     Ok(whole.iter().any(|held| held == edge_type) || item_held(conn, from_id)?)
 }
 
-/// Keeps an edge a waiting write of this device's is laid over.
 pub fn let_go_of_untaken_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let Some(edge) = edge_ends(conn, id)? else {
         return Ok(false);
@@ -526,8 +493,6 @@ pub fn upsert_edge(conn: &Connection, edge: &WireEdge) -> Result<(), CoreError> 
     attachments_changed(conn, &ends, before)
 }
 
-/// The from item of the edge `id` as the copy holds it, which a change to the
-/// edge can make or end an attachment of.
 fn edge_sources(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached("SELECT from_id FROM edges WHERE id = ?1")?;
     let found = statement
@@ -536,9 +501,6 @@ fn edge_sources(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
     Ok(found)
 }
 
-/// Takes the edge out of what the copy shows and nothing else: for a write
-/// of this device's laid over it. An edge leaving the copy goes by
-/// `forget_edge`.
 pub fn delete_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     crate::body::rule::edge_leaving(conn, id)?;
     let ends = edge_sources(conn, id)?;
@@ -549,8 +511,6 @@ pub fn delete_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(deleted)
 }
 
-/// The edge and its baseline leave together. Read-back debt requires its own
-/// certified settlement, including when local unpinning removes this edge.
 pub fn forget_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     drop_beneath(conn, Subject::Edge, id)?;
     delete_edge(conn, id)
@@ -592,8 +552,6 @@ pub fn replace_tags(conn: &Connection, item_id: &str, tags: &[String]) -> Result
 
 /// The version and the time are the server's, untouched: a row the server
 /// writes after this is ordered against them (`Stamp`).
-/// `at` is when the move was made, recorded as `Item::move_to` records it,
-/// which leaves `updated_at` as the server last sent it.
 pub fn set_item_state(
     conn: &Connection,
     id: &str,
@@ -615,8 +573,6 @@ pub fn set_item_state(
     )?;
     attachments_changed(conn, &[id], before)?;
     if changed > 0 {
-        // The index follows the state as `index_row` has it: a row in the bin
-        // is out of it, and one that leaves the bin is in it again.
         reindex_item(conn, id)?;
     }
     Ok(changed > 0)

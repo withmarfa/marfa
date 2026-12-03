@@ -1,5 +1,3 @@
-//! The writes in the queue: the ones a replaced or removed store would lose, and which of them a folder waits on.
-
 use super::forget::forget_answered_inner;
 use super::open::held_shape;
 use crate::error::CoreError;
@@ -7,9 +5,6 @@ use crate::model::{Verdict, WriteKind};
 use rusqlite::Connection;
 use std::collections::HashSet;
 
-/// The writes the server has not taken whose kind this build does not send,
-/// which only an earlier build's queue can hold, named by kind. Empty where
-/// there are none or the queue cannot be read.
 pub(super) fn unsendable(conn: &Connection) -> String {
     let held = (|| -> rusqlite::Result<Vec<(String, i64)>> {
         let mut query = conn.prepare(
@@ -47,7 +42,6 @@ pub(super) fn unsendable(conn: &Connection) -> String {
     )
 }
 
-/// The id of every write the queue holds.
 pub fn queued_ids(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let mut statement = conn.prepare("SELECT id FROM queue")?;
     let ids = statement
@@ -56,14 +50,7 @@ pub fn queued_ids(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     Ok(ids)
 }
 
-/// Every write the server has not taken that clearing answered writes would
-/// keep: waiting, blocked, refused or dead. Read by clearing a copy of the
-/// queue in the connection's own temporary space, so the count is what
-/// `forget_answered` keeps and a reading connection can take it too. A
-/// folder's store also counts each answered write the queue still holds that
-/// a file's state waits on, which a store without the queue would leave
-/// waiting for ever. `None` where a queue or a folder's record of another
-/// shape cannot be counted.
+/// Counted by clearing a copy of the queue in the connection's own temporary space, so the count is what `forget_answered` keeps and a reading connection can take it.
 pub(crate) fn untaken_count(conn: &Connection) -> Option<u64> {
     untaken(conn).map(|writes| writes.len() as u64)
 }
@@ -100,7 +87,6 @@ pub(crate) fn untaken(conn: &Connection) -> Option<Vec<crate::UnsentWrite>> {
     read.ok()
 }
 
-/// The confirmation `read_unsent` gives with `writes` and a removal checks:
 /// SHA-256 over every field of every write, in queue order, each field
 /// length-prefixed so no two lists encode alike.
 pub(crate) fn confirmation(writes: &[crate::UnsentWrite]) -> String {
@@ -126,10 +112,6 @@ pub(crate) fn confirmation(writes: &[crate::UnsentWrite]) -> String {
     hex::encode(hash.finalize())
 }
 
-/// The writes a replacement of a folder's store would lose: each not yet
-/// sent, as a folder's removal counts them; each refused or dead one but a
-/// refusal the folder has dealt with; and each answered one a file's state
-/// still waits on.
 #[cfg(unix)]
 pub(super) fn folder_unsent(conn: &Connection) -> Option<u64> {
     let counted = (|| -> Result<usize, CoreError> {
@@ -145,16 +127,7 @@ pub(super) fn folder_unsent(conn: &Connection) -> Option<u64> {
     counted.ok().and_then(|count| u64::try_from(count).ok())
 }
 
-/// The refused and dead writes in the queue that the folder has not dealt
-/// with, by id. A dead write may yet have landed, and only its own build can
-/// release it. A refusal of a change the folder records against a file, to
-/// an item a file is bound to (either end, for an edge), the folder has
-/// recorded against that file, or has cleared from it once a later save was
-/// taken; one it has yet to record is still on the file's waiting list, which
-/// `awaited_by_files` counts. That also takes in a placement or a default
-/// edge of a bound item, which no file records: each asks only for what the
-/// file's path or the folder's settings say, and the replacement keeps both.
-/// A refusal of any other kind no file records.
+/// A dead write may yet have landed, and only its own build can release it.
 #[cfg(unix)]
 fn unrecorded_answers(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let recorded_against_files = [
@@ -193,7 +166,6 @@ fn unrecorded_answers(conn: &Connection) -> Result<HashSet<String>, CoreError> {
         let kind: String = row.get(1)?;
         let (item, to): (Option<String>, Option<String>) = (row.get(2)?, row.get(3)?);
         let refused = row.get::<_, String>(4)? == Verdict::Refused.as_str();
-        // A delete of an edge refused as already gone did what it asked.
         let done = kind == WriteKind::DeleteEdge.as_str()
             && row.get::<_, Option<String>>(5)?.as_deref() == Some("edge_not_found");
         let handled =
@@ -214,8 +186,6 @@ fn queue_holds(conn: &Connection, column: &str) -> Result<bool, CoreError> {
     )?)
 }
 
-/// The writes in the queue that a folder's file state names as waiting on
-/// their answer, by id. A record that is not JSON is read, and refused.
 pub(crate) fn awaited_by_files(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let mut statement = match conn.prepare(
         "SELECT writes FROM main.folder_files
@@ -224,7 +194,6 @@ pub(crate) fn awaited_by_files(conn: &Connection) -> Result<HashSet<String>, Cor
              OR json_array_length(writes, '$.landing.before.writes.queued') > 0",
     ) {
         Ok(statement) => statement,
-        // A store with no folder record of this kind records no file.
         Err(error) => {
             let recorded = conn
                 .query_row(

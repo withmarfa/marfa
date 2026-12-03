@@ -1,5 +1,3 @@
-//! Reading the items and edges the copy holds.
-
 use super::Cached;
 use crate::error::CoreError;
 use crate::model::{Edge, Item, ItemState, Tier};
@@ -12,12 +10,10 @@ const ITEM_COLUMNS: &str = "id, type, state, tier, version, schema_version, sour
 const EDGE_COLUMNS: &str =
     "id, from_id, to_id, edge_type, properties, version, created_at, updated_at";
 
-/// Nothing for a trashed row, as the server answers a read by id.
 pub fn item_by_id(conn: &Connection, id: &str) -> Result<Option<Item>, CoreError> {
     item_by_id_with(conn, id, &mut Unreadable::Refuse)
 }
 
-/// Whether the copy holds `id` in the bin. False for an id it does not hold.
 pub(crate) fn in_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn
         .prepare_cached("SELECT 1 FROM items WHERE id = ?1 AND state = 'trashed'")?
@@ -33,7 +29,6 @@ pub fn item_by_id_with(
     Ok(items.pop().filter(|item| item.state != ItemState::Trashed))
 }
 
-/// `ids` without repeats, each where it was first named.
 pub(crate) fn unique(ids: &[String]) -> Vec<&str> {
     let mut seen = HashSet::with_capacity(ids.len());
     ids.iter()
@@ -42,13 +37,8 @@ pub(crate) fn unique(ids: &[String]) -> Vec<&str> {
         .collect()
 }
 
-/// The counts an `IN` list is padded to, so the statement cache holds a few
-/// shapes of each query rather than one for every count of ids.
 const IN_LIST_SIZES: [usize; 4] = [1, 16, 128, 500];
 
-/// `ids` in chunks for `IN (...)`, each beside its placeholders and padded
-/// with its last id to one of `IN_LIST_SIZES`. A repeat in an `IN` list
-/// matches its row once.
 pub(crate) fn in_lists<'a>(
     ids: &'a [&'a str],
 ) -> impl Iterator<Item = (String, Vec<&'a str>)> + 'a {
@@ -64,13 +54,10 @@ pub(crate) fn in_lists<'a>(
         })
 }
 
-/// Items for `ids`, in the order given, skipping ids not held.
 pub fn items_by_ids(conn: &Connection, ids: &[String]) -> Result<Vec<Item>, CoreError> {
     items_by_ids_with(conn, ids, &mut Unreadable::Refuse)
 }
 
-/// `items_by_ids`, with `unreadable` deciding what a row whose stored
-/// properties cannot be read does.
 pub fn items_by_ids_with(
     conn: &Connection,
     ids: &[String],
@@ -101,8 +88,6 @@ pub fn items_by_ids_with(
         .collect())
 }
 
-/// Items matching `where_sql`, with `unreadable` deciding what a row whose
-/// stored properties cannot be read does.
 pub fn items_where(
     conn: &Connection,
     where_sql: &str,
@@ -139,9 +124,6 @@ pub fn edges_to(conn: &Connection, to_id: &str) -> Result<Vec<Edge>, CoreError> 
     edges_at(conn, "to_id", to_id, &mut Unreadable::Refuse)
 }
 
-/// The items at the other end of each edge of `id` that is not of type
-/// `except`, read from the ends alone so an edge whose properties cannot be
-/// read still names them.
 pub(crate) fn edge_neighbors(
     conn: &Connection,
     id: &str,
@@ -209,7 +191,6 @@ pub(super) fn tags_for_index(conn: &Connection, id: &str) -> Result<Vec<String>,
     Ok(rows.collect::<Result<Vec<String>, _>>()?)
 }
 
-/// In the order the row holds them, as a read of the row lists them.
 pub fn tags_held(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
     let mut statement =
         conn.prepare_cached("SELECT tag FROM tags WHERE item_id = ?1 ORDER BY position")?;
@@ -217,15 +198,11 @@ pub fn tags_held(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> 
     Ok(rows.collect::<Result<Vec<String>, _>>()?)
 }
 
-/// `ids` holds no repeat.
 pub(super) fn tags_for(
     conn: &Connection,
     ids: &[&str],
 ) -> Result<HashMap<String, Vec<String>>, CoreError> {
     let mut tags: HashMap<String, Vec<String>> = HashMap::new();
-    // Reading a tag in turn costs about a quarter of looking up a row's tags
-    // by id, so where the copy holds at most four tags for each row asked,
-    // as for a listing of most of it, every tag is read once instead.
     if ids.len() > 1000
         && conn.query_row_cached("SELECT count(*) FROM tags", [], |row| row.get::<_, i64>(0))?
             <= i64::try_from(ids.len())
@@ -262,8 +239,6 @@ pub(super) fn tags_for(
     Ok(tags)
 }
 
-/// A row of `items`, with why its properties are empty where the stored text
-/// could not be read.
 fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Item, Option<String>)> {
     let state: String = row.get(2)?;
     let tier: Option<String> = row.get(3)?;
@@ -312,18 +287,13 @@ fn read_edge(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Edge, Option<String>)
 
 const UNREADABLE_PROPERTIES: &str = "the properties of ";
 
-/// Whether a refusing read failed on a row whose stored properties are not
-/// one JSON object, rather than on the store.
 pub(crate) fn unreadable(error: &CoreError) -> bool {
     matches!(error, CoreError::Store(message) if message.starts_with(UNREADABLE_PROPERTIES))
 }
 
-/// What a read does with a row whose stored properties are not one JSON
-/// object. The text is not echoed: it is the person's content.
+/// What a read does with a row whose stored properties are not one JSON object. The text is not echoed: it is the person's content.
 pub enum Unreadable {
-    /// The read fails.
     Refuse,
-    /// The row stays, with no properties, and its id is noted with the reason.
     Keep(HashMap<String, String>),
 }
 
@@ -348,9 +318,7 @@ impl Unreadable {
     }
 }
 
-/// The stored properties, or none and why they could not be read. Properties
-/// nested deeper than `MAX_JSON_DEPTH` are unreadable, so that no reader of
-/// what the core answers, such as a binding's packed listing, meets them.
+/// Properties nested deeper than `MAX_JSON_DEPTH` are unreadable, so no reader of the core's answers meets them.
 pub(super) fn split_properties(text: &str) -> (Map<String, Value>, Option<String>) {
     match serde_json::from_str::<Value>(text) {
         Ok(value) if deeper_than(&value, crate::MAX_JSON_DEPTH) => (
@@ -372,8 +340,7 @@ pub(super) fn split_properties(text: &str) -> (Map<String, Value>, Option<String
     }
 }
 
-/// Whether `value` nests arrays and objects more than `levels` deep, counting
-/// its own level. The parse refuses nesting past its own limit, so the
+/// Whether `value` nests arrays and objects more than `levels` deep, counting its own level. The parse refuses nesting past its own limit, so the
 /// recursion is bounded.
 fn deeper_than(value: &Value, levels: usize) -> bool {
     match value {
@@ -413,15 +380,11 @@ pub fn edge_by_id(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreError
     edge_by_id_with(conn, id, &mut Unreadable::Refuse)
 }
 
-/// The edge for a reader that needs only its ends and type, such as one
-/// asking whether the copy holds it: where its stored properties cannot be
-/// read, they are empty. A reader that writes from the properties calls
-/// `edge_by_id`, which refuses.
+/// Properties that cannot be read are empty; a reader that writes from them calls `edge_by_id`, which refuses.
 pub fn edge_ends(conn: &Connection, id: &str) -> Result<Option<Edge>, CoreError> {
     edge_by_id_with(conn, id, &mut Unreadable::Keep(HashMap::new()))
 }
 
-/// Edges for `ids`, in the order given, once each, skipping ids not held.
 pub fn edges_by_ids_with(
     conn: &Connection,
     ids: &[String],

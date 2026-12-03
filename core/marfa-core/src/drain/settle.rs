@@ -1,5 +1,3 @@
-//! Taking an answer: what a success or a refusal does to the row, its followers and the copy.
-
 use std::sync::atomic::AtomicBool;
 
 use super::address::Shape;
@@ -24,17 +22,10 @@ use marfa_rules::conflict::Strategy;
 pub(super) struct AnsweredAt<'a> {
     pub(super) version: i64,
     pub(super) item: Option<&'a WireItem>,
-    /// The version the create made, where the answer is a later read of the
-    /// row rather than the create's own answer.
     pub(super) made: Option<i64>,
 }
 
-/// Behind a create, only edits based on 0 move: the placeholder an
-/// unanswered create holds, which the server never mints. A create
-/// acknowledged as a repeat answers the row as it stands now, so the edits
-/// behind it go on 1, the version that create made. So does a create a page
-/// made, which a later read answers, unless the row as read holds what the
-/// edit read.
+/// Behind a create, only edits based on 0 move: the placeholder an unanswered create holds, which the server never mints. A create acknowledged as a repeat answers the row as it stands now, so the edits behind it go on 1.
 pub(super) fn move_edits_behind(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -114,8 +105,6 @@ pub(super) fn move_edits_behind(
     Ok(())
 }
 
-/// Sends each later edit made over the values kept on the conflicted copy
-/// to that copy (`queue-and-verdicts/edit-follows-copy`).
 pub(super) fn move_edits_to_copy(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -177,8 +166,7 @@ pub(super) fn move_edits_to_copy(
     Ok(())
 }
 
-/// What a properties-only edit changes, where it changes only `copied`
-/// fields, each from its value there. An edit with no recorded read never
+/// What a properties-only edit changes, where it changes only `copied` fields, each from its value there. An edit with no recorded read never
 /// moves: its editor may not have read those values.
 fn continues(
     conn: &rusqlite::Connection,
@@ -269,7 +257,6 @@ fn move_deletes_behind(
     Ok(())
 }
 
-/// Takes into a delete's `read` what `create` left the server to choose.
 fn take_server_chosen(
     conn: &rusqlite::Connection,
     create: &QueuedWrite,
@@ -342,8 +329,6 @@ fn back_to(
     Ok(shared.then_some(ahead))
 }
 
-/// What an item edit's body sends for `key`: its value, null where it clears
-/// the property, and nothing where it leaves the property alone.
 fn sent_value<'a>(body: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
     const CLEARED: serde_json::Value = serde_json::Value::Null;
     body.pointer(&format!("/properties/{}", pointer_token(key)))
@@ -381,8 +366,6 @@ pub(super) fn holds(conn: &rusqlite::Connection, id: &str, at: &AnsweredAt<'_>) 
     Ok(true)
 }
 
-/// Whether a conflicted edit collided only with this device's own earlier
-/// write, so the copy set aside holds the newest and the row an older one.
 fn against_its_own(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -419,8 +402,6 @@ fn pointer_token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// `answer` is the answer the queue stored for the row, which the refusal
-/// is read from.
 pub(super) fn verdict_of(
     row: &QueuedWrite,
     settled: &Settled,
@@ -442,9 +423,6 @@ pub(super) fn verdict_of(
     }
 }
 
-/// The verdict the queue holds for a write whose settling ended the pass
-/// after it was committed, with what its answer adds. A write `landed`, on a
-/// natural key or a receipt the server no longer keeps whole, was replayed.
 pub(super) fn committed(
     row: &QueuedWrite,
     answer: Option<&Answer>,
@@ -487,19 +465,12 @@ pub(super) struct Settled {
     pub(super) merged_fields: Vec<String>,
     pub(super) also: Vec<(QueuedWrite, Verdict, String)>,
     pub(super) unclaimed: Option<String>,
-    /// From the read a landed create makes, besides the answer's own.
     pub(super) retry_after_seconds: Option<u64>,
-    /// Set where this write, or a read it needed, could not get through: the
-    /// pass ends here.
     pub(super) unavailable: Option<String>,
-    /// Whether `unavailable` is the server limiting requests.
     pub(super) limited: bool,
     pub(super) conflicts: Vec<RowConflict>,
-    /// The other writes of this one's batch.
     pub(super) joined: Vec<DrainVerdict>,
-    /// Refused for another write's operation, so this one goes again at once.
     pub(super) again: bool,
-    /// Blocked until the bytes it names go again (`waits_for_bytes_again`).
     pub(super) bytes_again: bool,
 }
 
@@ -552,15 +523,12 @@ pub(super) fn same_attempt(conn: &rusqlite::Connection, row: &QueuedWrite) -> Re
     Ok(())
 }
 
-/// A transaction that records what the server answered, made again from its
-/// first read where another program's commit refuses it. A stop does not cut
-/// it short: a write the server took must not be left looking refused.
+/// A stop does not cut it short: a write the server took must not be left looking refused.
 pub(super) fn recorded<T>(core: &Core, write: impl FnMut() -> Result<T>) -> Result<T> {
     crate::busy::retrying(&core.conn, &AtomicBool::new(false), write)
 }
 
-/// `read` is a page's read of what its create made at version 1, made
-/// before the answer was settled; the row can have moved past 1 since.
+/// `read` is a page's read of what its create made at version 1, made before the answer was settled; the row can have moved past 1 since.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn settle_success(
     core: &Core,
@@ -755,10 +723,7 @@ pub(super) fn settle_success(
     Ok(settled)
 }
 
-/// Takes what the server answered an item write with, and `read`, the read of
-/// that answer, in the caller's transaction. `made` is the version the create
-/// made where the answer is a later read of the row. Answers whether it queued
-/// a time clear.
+/// Takes the answer and `read`, the read of it, in the caller's transaction. Answers whether it queued a time clear.
 pub(super) fn land_item_answer(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -829,15 +794,7 @@ pub(super) fn land_item_answer(
     }
 }
 
-/// The person cleared the time of the item a create makes after the create's
-/// body was fixed, so the answer can carry a time of the server's own: a
-/// keyed create's held row keeps its time, and a sent create named one. The
-/// clear is queued as the edit it would have been once the row was known:
-/// the row's creation time. Answers whether it queued one.
-///
-/// An edit of this row the copy refuses is dropped with the clear, since the
-/// same edit would be refused at every later pass. Any other error fails the
-/// settle, which keeps the receipt and the clear for the next drain.
+/// The clear is queued as the edit it would have been once the row was known: the row's creation time. An edit of this row the copy refuses is dropped with the clear, since it would be refused at every later pass.
 fn queue_owed_time_clear(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -854,8 +811,6 @@ fn queue_owed_time_clear(
     {
         return Ok(false);
     }
-    // The read of the answer can find the row in the bin or gone, or leave
-    // it outside the copy's slice: there is no row here to edit.
     let Some(held) = store::item_by_id(conn, &answered.id)? else {
         return Ok(false);
     };
@@ -894,20 +849,10 @@ fn queue_owed_time_clear(
     }
 }
 
-/// Given to an edit or delete of an edge a create was shown with that the
-/// server did not make.
 const UNMADE: &str =
     "the server made no edge to this item when it answered the create the edge was drawn with";
 
-/// The edges a created item was drawn with while its write waited carry
-/// device-own ids. Each leaves where `answered`, the item the server answered
-/// with, shows what the server holds in its place: the answer's edges of its
-/// type are whole, or name the same pair. The answer can carry fewer, as one
-/// page of each type, none under a source filter, or none at all for an
-/// acknowledged repeat, so any other stays until the read
-/// [`create_edges::owe`] records brings the server's edge, which takes its
-/// place. With no answer, as for a refused create, the server drew none of
-/// them.
+/// The answer can carry fewer edges than the create drew (one page of each type, none under a source filter, none for an acknowledged repeat), so any other stays until the read `create_edges::owe` records brings the server's edge.
 pub(super) fn drop_projected_edges(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -935,8 +880,6 @@ pub(super) fn drop_projected_edges(
     Ok(())
 }
 
-/// The edges the server answered a create with, first page of each type. The
-/// rest are read by [`create_edges::read`].
 fn take_answered_edges(conn: &rusqlite::Connection, item: &WireItem) -> Result<()> {
     for block in item.edges.iter().flat_map(|edges| edges.values()) {
         for edge in &block.data {
@@ -1153,11 +1096,7 @@ pub(super) fn settle(
     }
 }
 
-/// Settles a write whose first answer succeeded and was too large for the
-/// server to keep, with the row or edge as a read by id finds it now in place
-/// of that answer. Like any repeat, it answers the subject as it stands
-/// (`queue-and-verdicts/not-retained-accepted`). Where the read finds
-/// nothing, the write settles with no answer to take a version from.
+/// Like any repeat, it answers the subject as it stands (`queue-and-verdicts/not-retained-accepted`).
 fn settle_delivered(
     core: &Core,
     stop: &AtomicBool,
@@ -1172,8 +1111,6 @@ fn settle_delivered(
     };
     let read = match subject {
         None => None,
-        // The server would refuse the read; sent again, the write is
-        // answered the same way once the copy is built again.
         Some(_) if pass.changed() => return Ok(Settled::plain(None, None, row.refusals)),
         Some((collection, id)) => {
             let context = pass.context(&*core.conn()?)?;
@@ -1202,8 +1139,6 @@ fn settle_delivered(
     settle_success(core, stop, row, &answer, shape, pass, true, None)
 }
 
-/// The answer to a write the server holds as done: `read`, its subject as
-/// the server holds it, where its door answers with the subject.
 pub(super) fn found_answer(
     row: &QueuedWrite,
     shape: Shape,

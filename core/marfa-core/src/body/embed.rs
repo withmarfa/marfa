@@ -1,5 +1,3 @@
-//! How an embed's path or name is read, as Obsidian reads one.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -11,12 +9,10 @@ use marfa_rules::names::{folded, name_of, same};
 
 pub(crate) const FILE_TYPE: &str = "core.file";
 
-/// The hash of a file item's bytes; `None` for an item that is not one.
 pub(crate) fn bytes_of<'a>(item: &'a Item, catalog: &Catalog) -> Option<&'a str> {
     blob_ref_of(catalog, &item.r#type, &item.properties)
 }
 
-/// `bytes_of`, for a row's type and properties.
 pub(crate) fn blob_ref_of<'a>(
     catalog: &Catalog,
     r#type: &str,
@@ -42,7 +38,6 @@ pub(crate) fn is_document(path: &Path) -> bool {
     carries_frontmatter(path) || extension_of(path).as_deref() == Some("txt")
 }
 
-/// The directory a path sits in, with its trailing `/`.
 pub(crate) fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |at| &path[..=at])
 }
@@ -67,7 +62,6 @@ pub(crate) fn joined(host: &str, path: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Whether a name is a document's, which an embed shows as a note.
 pub(crate) fn is_note(name: &str) -> bool {
     is_document(Path::new(name_of(name)))
 }
@@ -79,8 +73,6 @@ pub(crate) fn file_like(name: &str) -> bool {
         && crate::blob::mime_type_for(Path::new(name), None) != "application/octet-stream"
 }
 
-/// Whether `path` answers to `name`: the whole path, or its ending at a
-/// directory's edge, as a folder compares names.
 pub(crate) fn answers(path: &str, name: &str) -> bool {
     let (path, name) = (folded(path), folded(name.trim_start_matches('/')));
     path == name || path.ends_with(&format!("/{name}"))
@@ -104,8 +96,6 @@ pub(crate) fn named<'f>(
         .map(str::to_string)
 }
 
-/// An embed's name and whether it is read as Obsidian reads a name; `![[./x]]`
-/// and `![[../x]]` are paths. `None` for a raw-space path.
 pub(crate) fn read_as(embed: &Embed) -> Option<(&str, bool)> {
     match embed {
         Embed::Named { name, .. } if !(name.starts_with("./") || name.starts_with("../")) => {
@@ -116,8 +106,6 @@ pub(crate) fn read_as(embed: &Embed) -> Option<(&str, bool)> {
     }
 }
 
-/// A file item and the names an embed may call it by, folded: its title,
-/// and the file name of each path it sits at.
 pub(crate) struct Candidate {
     pub id: String,
     pub paths: Vec<String>,
@@ -130,9 +118,6 @@ pub(crate) enum Pick {
     None,
 }
 
-/// The candidate an embed names: by a path, the one placed where the path
-/// leads from where the host is placed; else, as by a name, the one whose
-/// title or file name is the embed's file name, as a folder's pull reads it.
 pub(crate) fn pick(
     candidates: &[Candidate],
     host_paths: &[String],

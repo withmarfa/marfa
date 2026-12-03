@@ -1,10 +1,3 @@
-//! A body written through a working copy, read as the edges it names: a
-//! `references` edge for each link and for each embed of a file. An embed
-//! shows a file and attaches nothing: whether the file is part of the item
-//! is its `attached-to` edge, which a body neither makes nor takes away. A
-//! folder reads its own files and keeps its own record, so the edges its
-//! sync makes do not come through here.
-
 use crate::store::Cached;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -31,12 +24,7 @@ pub(crate) const LINK_EDGE: &str = "references";
 pub(crate) const ATTACHMENT_EDGE: &str = "attached-to";
 const PLACEMENT_EDGE: &str = "in-folder";
 
-/// The paths a working copy knows items' files by: their placements in
-/// folders, which every machine reads alike. An item in the bin answers to
-/// no path, as it answers to no title. A placement whose stored
-/// properties are not JSON names no path: SQLite raises on such text, so each
-/// JSON function is behind `json_valid` in a `CASE`, which SQLite evaluates in
-/// order where it promises no order for `AND`.
+/// A placement whose stored properties are not JSON names no path: SQLite raises on such text, so each JSON function is behind `json_valid` in a `CASE`, which SQLite evaluates in order where it promises no order for `AND`.
 pub(crate) struct Placements;
 
 impl Paths for Placements {
@@ -69,12 +57,10 @@ impl Paths for Placements {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum BodyTarget {
-    /// The item it names: for an embed, the file item with the bytes.
     Item {
         id: String,
     },
-    /// Not yet looked up on the server, which a name must be to be known to
-    /// name one item alone.
+    /// Not yet looked up on the server, which a name must be to be known to name one item alone.
     Pending,
     Missing,
     Ambiguous,
@@ -84,10 +70,8 @@ pub enum BodyTarget {
     },
 }
 
-/// One link or embed, as typed in the body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BodyName {
-    /// As it appears in the body: `[[Note|shown]]`, `![[photo.png]]`.
     pub text: String,
     /// What it is read as: before any `|` or `#`, an embed's path or name.
     pub name: String,
@@ -114,10 +98,8 @@ pub enum LinkState {
     Unresolved,
 }
 
-/// The items a link could name, from the copy alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkCandidates {
-    /// The link's text between its brackets, as asked.
     pub target: String,
     pub state: LinkState,
     /// The item it names, where `state` is `bound`.
@@ -175,8 +157,6 @@ fn candidate(conn: &Connection, catalog: &Catalog, item: &Item) -> Result<Candid
     })
 }
 
-/// The file items `host` already references, a link or an embed's edge, that
-/// the copy holds outside the bin and `attached` does not list.
 fn referenced_files(
     conn: &Connection,
     catalog: &Catalog,
@@ -199,7 +179,6 @@ fn referenced_files(
     Ok(found)
 }
 
-/// The file items attached to `host` that the copy holds, outside the bin.
 fn attachments(conn: &Connection, catalog: &Catalog, host: &str) -> Result<Vec<Candidate>> {
     let mut found: Vec<Candidate> = Vec::new();
     for edge in store::edges_to(conn, host)? {
@@ -215,7 +194,6 @@ fn attachments(conn: &Connection, catalog: &Catalog, host: &str) -> Result<Vec<C
     Ok(found)
 }
 
-/// Every file item the copy holds outside the bin.
 fn held_files(conn: &Connection, catalog: &Catalog) -> Result<Vec<Candidate>> {
     let ids: Vec<String> = {
         let mut statement =
@@ -238,11 +216,6 @@ fn held_files(conn: &Connection, catalog: &Catalog) -> Result<Vec<Candidate>> {
     Ok(found)
 }
 
-/// How a body's embeds are read against the copy: its attachments first,
-/// then the files it already references, the held file items loaded only for
-/// an embed neither answers.
-/// `files` may be shared by the bodies of many hosts read against one
-/// catalog.
 struct Embeds<'c> {
     conn: &'c Connection,
     catalog: &'c Catalog,
@@ -270,8 +243,6 @@ impl<'c> Embeds<'c> {
         })
     }
 
-    /// The file the host's own edges say an embed names: an attachment, or
-    /// else a file the host references.
     fn held(&self, name: &str, by_name: bool) -> Pick {
         held(
             &self.attachments,
@@ -289,8 +260,6 @@ impl<'c> Embeds<'c> {
         Ok(self.files.get().expect("set above"))
     }
 
-    /// `None` for an embed of a note, which is text. Otherwise the file
-    /// item the host's edges say, or what the copy alone can say of it.
     fn offline(&self, embed: &Embed) -> Result<Option<(String, Resolved)>> {
         let Some((name, by_name)) = read_as(embed) else {
             return Ok(match embed {
@@ -317,27 +286,15 @@ impl<'c> Embeds<'c> {
     }
 }
 
-/// Which body a link is read as part of, which decides how far the row
-/// recorded for its exact text counts.
 #[derive(Clone, Copy)]
 enum Reading<'a> {
-    /// The body the rows were recorded for, read to learn which edges its
-    /// links stand for: a row names the link's item before anything else.
+    /// The body the rows were recorded for: a row names the link's item before anything else.
     Previous,
-    /// A body written since, whose links the rows may still describe. A row
-    /// answers only a link the body it was recorded for also carried, and an
-    /// id only when the row names that id. `None` is a body the rows were
-    /// recorded for, which carries every one of them.
+    /// A body written since: a row answers only a link the body it was recorded for also carried, and an id only when the row names that id.
     Written(Option<&'a [String]>),
 }
 
-/// What a link names, from the copy alone. A body already written reads in
-/// this order: an id the copy holds; the item the link's edge was made to,
-/// while that edge stands, for a link that body kept; an item the host already
-/// references, by its title or path; else it waits for the server, which alone
-/// can say a name names one item. A name that already names a referenced item
-/// keeps naming it, so its alias or heading is held only to the other
-/// references.
+/// For a body already written, in this order: an id the copy holds; the item the link's edge was made to, while that edge stands; an item the host already references; else it waits for the server.
 fn link_offline(
     conn: &Connection,
     host: &str,
@@ -396,8 +353,6 @@ fn references_of(conn: &Connection, host: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The `references` edge from the item to `other` that a link or an embed
-/// of it stands for, as the copy holds it.
 fn held_edges(conn: &Connection, host: &str, other: &str) -> Result<Vec<Edge>> {
     Ok(store::edges_from(conn, host)?
         .into_iter()
@@ -414,12 +369,8 @@ fn draft(host: &str, other: &str) -> EdgeDraft {
     }
 }
 
-/// Where a drain refuses an edge the body made because the body's write lost
-/// to another device's: the edge is not the item's, and goes unsent.
 const LOST: &str = "the body it was read from was kept as a conflicted copy, not on the item";
 
-/// What the rule records of one link or embed in an item's body: the item it
-/// resolved to, or why it names none yet.
 #[derive(Debug, Clone)]
 struct Row {
     item_id: String,
@@ -428,8 +379,6 @@ struct Row {
     state: String,
     other_id: Option<String>,
     reason: Option<String>,
-    /// How many items the copy held that the name names when the server
-    /// last answered it.
     held: Option<i64>,
     write_id: Option<String>,
 }
@@ -522,9 +471,6 @@ fn recorded(conn: &Connection, host: &str) -> Result<Recorded> {
         .collect())
 }
 
-/// The item a name was resolved to when its edge was made, while that edge
-/// stands and the item is out of the bin: renaming the item does not make the
-/// body's link name nothing, and the server's lookup names no item in the bin.
 fn made_to(
     conn: &Connection,
     recorded: &Recorded,
@@ -545,7 +491,6 @@ fn made_to(
     Ok((!held_edges(conn, host, &other)?.is_empty()).then_some(other))
 }
 
-/// `resolved`, or the item the name was made to where it is not found.
 fn or_made_to(
     conn: &Connection,
     recorded: &Recorded,
@@ -563,8 +508,6 @@ fn or_made_to(
     })
 }
 
-/// A body's links and embeds as the copy alone reads them: each resolved
-/// one with its item, and each it cannot resolve.
 #[derive(Default)]
 struct Read {
     found: Vec<(Kind, String, String)>,
@@ -572,9 +515,6 @@ struct Read {
 }
 
 impl Read {
-    /// Each item the body's links and embeds name, once, with the kind of
-    /// the first to name it: a link and an embed of one item stand for one
-    /// `references` edge.
     fn targets(&self) -> Vec<(Kind, String)> {
         let mut targets: Vec<(Kind, String)> = Vec::new();
         for (kind, _, other) in &self.found {
@@ -599,7 +539,6 @@ fn read_offline(
 
 type LoadOthers = fn(&Connection, &Catalog, &dyn Paths, &[String]) -> Result<Others>;
 
-/// `read_offline`, with the referenced items' names read by `load`.
 fn read_against(
     conn: &Connection,
     catalog: &Catalog,
@@ -669,9 +608,7 @@ fn remember_edge(
     Ok(())
 }
 
-/// Queues what the body `after` holds changes of the edges the body `old`
-/// named, each edge write waiting on `write` while it is unanswered, so an
-/// edge never lands for a body the server refused.
+/// Each edge write waits on `write` while it is unanswered, so an edge never lands for a body the server refused.
 pub(crate) fn derive(
     conn: &Connection,
     catalog: &Catalog,
@@ -744,8 +681,6 @@ pub(crate) fn derive(
         )?;
     }
     for (kind, text, resolved) in &now.unresolved {
-        // A name the body carried before keeps what the server said of it,
-        // so a dangling link costs no lookup at every save.
         let kept = recorded.get(&(kind.as_str(), text.clone())).filter(|row| {
             matches!(
                 row.state.as_str(),
@@ -776,13 +711,7 @@ pub(crate) fn derive(
     Ok(())
 }
 
-/// Defers reading the body a write leaves on `host`, which held `old`, until
-/// its answer, for an edit based on an earlier version and for any write a
-/// copy that is not whole takes. The copy cannot say what the first changed
-/// of the body, only what the server's row holds once it lands; and the
-/// second would queue edge writes a copy that is not whole takes none of,
-/// against names the rows still to arrive may answer. A write is answered
-/// only once the copy is whole.
+/// Defers reading the body a write leaves until its answer: the copy cannot say what an edit based on an earlier version changed of the body, and a copy that is not whole takes no edge writes against names the rows still to arrive may answer.
 pub(crate) fn derive_on_answer(
     conn: &Connection,
     host: &str,
@@ -796,9 +725,6 @@ pub(crate) fn derive_on_answer(
     Ok(())
 }
 
-/// The items whose bodies link to `id` or embed it, or may: the sources of
-/// its `references` edges, and the items it is attached to, whose embeds read
-/// their attachments first.
 fn linking(conn: &Connection, id: &str) -> Result<Vec<String>> {
     let mut statement = conn.prepare(
         "SELECT from_id FROM edges WHERE edge_type = ?1 AND to_id = ?3 AND from_id <> ?3
@@ -809,16 +735,10 @@ fn linking(conn: &Connection, id: &str) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Records, for each of `hosts`, the item each link and embed in its body
-/// that has no row names now, where the edge to that item stands. A body
-/// another device wrote reaches the copy with its edges but no word of which
-/// link made which, and this is the last moment the copy can still tell.
+/// A body another device wrote reaches the copy with its edges but no word of which link made which, and this is the last moment the copy can still tell.
 fn record_unrecorded(conn: &Connection, catalog: &Catalog, hosts: &[String]) -> Result<()> {
     for host in hosts {
         match record_host(conn, catalog, host) {
-            // A row whose stored properties cannot be read, the host's or one
-            // its reading reaches, leaves that body unrecorded and fails no
-            // landing or hydration.
             Err(error) if store::unreadable(&error) => {}
             other => other?,
         }
@@ -865,8 +785,6 @@ fn record_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()> {
         if !open.contains(&(kind, text.clone())) || held_edges(conn, host, &other)?.is_empty() {
             return Ok(());
         }
-        // The write that left the body carrying the text still did, so a
-        // row this copy wrote keeps it.
         let write_id = held
             .get(&(kind.as_str(), text.clone()))
             .and_then(|row| row.write_id.clone());
@@ -887,11 +805,6 @@ fn record_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()> {
     Ok(())
 }
 
-/// Whether a link or embed's row still answers for it: it names an item the
-/// edge to which stands, or it says the server refused the edge, which stays
-/// the answer whatever becomes of the refused write (`device/body-name-refused`).
-/// Any other row, a name the server has not settled or one whose edge has
-/// gone, is replaced by what the copy reads now.
 fn answered(
     conn: &Connection,
     held: &Recorded,
@@ -906,12 +819,7 @@ fn answered(
     })
 }
 
-/// Called before the copy writes `id`'s row, whoever wrote it: `next` is
-/// the row it is about to hold, `None` for a change of state or the row
-/// leaving the copy. A change of what names the item (its type, state or
-/// title), or of whether it holds bytes, which makes a file item one an
-/// embed can name, can take away the name a link or embed was read by, so
-/// what the links to it name is recorded first.
+/// Called before the copy writes `id`'s row, whoever wrote it: a change of what names the item, or of whether it holds bytes, can take away the name a link or embed was read by, so what the links to it name is recorded first.
 pub(crate) fn item_changing(conn: &Connection, id: &str, next: Option<&WireItem>) -> Result<()> {
     if !linked(conn, id)? || !recording(conn)? {
         return Ok(());
@@ -929,8 +837,6 @@ pub(crate) fn item_changing(conn: &Connection, id: &str, next: Option<&WireItem>
             return Ok(());
         };
         if r#type == next.r#type && state == next.state {
-            // Stored text that is not one object names nothing the copy can
-            // read, so the write is taken as changing the item's names.
             let properties = match serde_json::from_str(&properties) {
                 Ok(Value::Object(properties)) => properties,
                 _ => serde_json::Map::new(),
@@ -956,7 +862,6 @@ pub(crate) fn item_changing(conn: &Connection, id: &str, next: Option<&WireItem>
     record_unrecorded(conn, &catalog, &linking(conn, id)?)
 }
 
-/// Whether any body links to `id` or embeds it, or may (`linking`).
 fn linked(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn
         .prepare_cached(
@@ -966,10 +871,7 @@ fn linked(conn: &Connection, id: &str) -> Result<bool> {
         .query_row(params![LINK_EDGE, ATTACHMENT_EDGE, id], |row| row.get(0))?)
 }
 
-/// Called before a hydration clears the slice: it lands every row as the
-/// server holds it now, so a rename the copy has not heard of would land
-/// with no record of which link made which edge. The rows outlast the
-/// clearing.
+/// Called before a hydration clears the slice: it lands every row as the server holds it now, so a rename the copy has not heard of would land with no record of which link made which edge.
 pub(crate) fn before_rebuild(conn: &Connection) -> Result<()> {
     let hosts: Vec<String> = {
         let mut statement = conn.prepare(
@@ -986,11 +888,7 @@ pub(crate) fn before_rebuild(conn: &Connection) -> Result<()> {
     record_unrecorded(conn, &crate::catalog::load(conn)?, &hosts)
 }
 
-/// Called before the copy writes an edge, whoever wrote it. An edge from a
-/// body to an item it did not reference before can make a link's name answer
-/// two of the items it references, a new attachment can do the same for an
-/// embed, and a placement that moves changes the path its item is named by,
-/// so what the affected links and embeds name is recorded first.
+/// Called before the copy writes an edge, whoever wrote it: a new edge or a moved placement can change what links and embeds name, so what they name is recorded first.
 pub(crate) fn edge_changing(conn: &Connection, edge: &WireEdge) -> Result<()> {
     let (host, other) = match edge.edge_type.as_str() {
         LINK_EDGE => (&edge.from_id, &edge.to_id),
@@ -1022,8 +920,6 @@ pub(crate) fn edge_changing(conn: &Connection, edge: &WireEdge) -> Result<()> {
     if !recording(conn)? || edge_held(conn, &edge.edge_type, &edge.from_id, &edge.to_id)? {
         return Ok(());
     }
-    // A link and an embed alike stand for a `references` edge, so with none
-    // yet no link or embed of the body has an edge to be recorded against.
     let any = conn
         .query_row_cached(
             "SELECT 1 FROM edges WHERE from_id = ?1 AND edge_type = ?2 LIMIT 1",
@@ -1053,8 +949,6 @@ fn edge_held(conn: &Connection, edge_type: &str, source: &str, target: &str) -> 
         .is_some())
 }
 
-/// Called before the copy takes an edge out, whoever took it: a placement
-/// that goes takes its path with it.
 pub(crate) fn edge_leaving(conn: &Connection, id: &str) -> Result<()> {
     match store::edge_by_id_with(conn, id, &mut store::Unreadable::Keep(Default::default()))? {
         Some(held) if held.edge_type == PLACEMENT_EDGE => item_changing(conn, &held.from_id, None),
@@ -1062,18 +956,11 @@ pub(crate) fn edge_leaving(conn: &Connection, id: &str) -> Result<()> {
     }
 }
 
-/// Whether the copy records what links name before a change: always but
-/// part way through a hydration, which lands every row as the server holds
-/// it now, so nothing it lands takes away a name the copy could still read
-/// by. A copy that cannot be kept current still records, since a read-back
-/// can land a rename on it and the next hydration reads what it holds.
+/// True always but part way through a hydration, which lands every row as the server holds it now. A copy that cannot be kept current still records, since a read-back can land a rename on it.
 fn recording(conn: &Connection) -> Result<bool> {
     store::hydration_complete(conn)
 }
 
-/// Whether a server row landing on `id` can leave rows its body no longer
-/// carries: the copy holds rows for it, and no edit read on its answer
-/// (`body_checks`) still needs them to read the body it was made against.
 pub(crate) fn drops_on_landing(conn: &Connection, id: &str) -> Result<bool> {
     Ok(conn
         .prepare_cached(
@@ -1083,10 +970,7 @@ pub(crate) fn drops_on_landing(conn: &Connection, id: &str) -> Result<bool> {
         .query_row([id], |row| row.get(0))?)
 }
 
-/// Once a server row has landed on `id` with no write of this copy's laid
-/// over it, drops the row of each link and embed text the landed body does
-/// not carry. A link another device took out and put back is then read
-/// afresh, not by what the link taken out named.
+/// Drops the row of each link and embed text the landed body does not carry, so a link another device took out and put back is read afresh.
 pub(crate) fn landed(conn: &Connection, catalog: &Catalog, id: &str) -> Result<()> {
     let Some(item) = store::item_by_id(conn, id)? else {
         return Ok(());
@@ -1106,8 +990,6 @@ pub(crate) fn landed(conn: &Connection, catalog: &Catalog, id: &str) -> Result<(
     Ok(())
 }
 
-/// The write, where it is still to be answered, so what it carries has not
-/// landed and an edge made from it waits on it.
 fn unanswered(conn: &Connection, write: Option<&str>) -> Result<Option<String>> {
     let Some(write) = write else {
         return Ok(None);
@@ -1124,13 +1006,8 @@ fn unanswered(conn: &Connection, write: Option<&str>) -> Result<Option<String>> 
 
 const RECHECK: &str = "body_recheck";
 
-/// Set once the copy has read every body it holds under the rule that an
-/// embed is a `references` edge.
 const REDERIVED: &str = "body_embeds_references";
 
-/// Notes that the copy's rows changed while a name waits that the server
-/// answered naming nothing or more than one item, so the next pass counts
-/// again what the copy holds of it.
 pub(crate) fn rows_changed(conn: &Connection) -> Result<()> {
     conn.prepare_cached(
         "INSERT OR IGNORE INTO meta (key, value)
@@ -1141,9 +1018,6 @@ pub(crate) fn rows_changed(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Whether a body written here carries a name worth asking about now: one
-/// the server has not answered, or one it answered where the copy's rows
-/// have changed since, which is all a pass asks the server about.
 pub(crate) fn waiting(conn: &Connection) -> Result<bool> {
     let recheck = store::meta_get(conn, RECHECK)?.is_some();
     Ok(conn
@@ -1159,7 +1033,6 @@ pub(crate) fn waiting(conn: &Connection) -> Result<bool> {
         .is_some())
 }
 
-/// Rechecks missing or ambiguous names when the number of local matches changes.
 pub(crate) fn settle(core: &Core, stop: &AtomicBool) -> Result<()> {
     let rows: Vec<Row> = {
         let conn = core.conn()?;
@@ -1239,8 +1112,6 @@ fn settle_rows(core: &Core, catalog: &Catalog, rows: Vec<Row>, stop: &AtomicBool
     Ok(())
 }
 
-/// A name the server answered is asked again only where the copy now holds
-/// a different number of items it names.
 fn worth_asking(row: &Row, held: i64) -> bool {
     !matches!(row.state.as_str(), "missing" | "ambiguous") || row.held != Some(held)
 }
@@ -1356,7 +1227,6 @@ fn settle_one(core: &Core, row: &Row, resolved: Resolved, held: i64) -> Result<(
                 )?;
             }
             Ok(true) => {}
-            // Left pending, for the next pass.
             Err(_) => return Ok(()),
         }
     }
@@ -1404,8 +1274,6 @@ fn releasable_pins(conn: &Connection) -> Result<Vec<String>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Lets go of each row the rule pinned that no `references` edge reaches and
-/// no `attached-to` edge leaves, whoever made the edge.
 fn release_pins(conn: &Connection) -> Result<()> {
     for id in releasable_pins(conn)? {
         conn.execute_cached("DELETE FROM body_pins WHERE item_id = ?1", [&id])?;
@@ -1414,8 +1282,6 @@ fn release_pins(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Durable inputs that can make `after_answers` change the copy, even after
-/// every queued write and read-back has been settled.
 pub(crate) fn has_answer_work(conn: &Connection) -> Result<bool> {
     let tracked: bool = conn.query_row_cached(
         "SELECT EXISTS (SELECT 1 FROM body_edges) OR EXISTS (SELECT 1 FROM body_checks)",
@@ -1425,11 +1291,7 @@ pub(crate) fn has_answer_work(conn: &Connection) -> Result<bool> {
     Ok(tracked || !releasable_pins(conn)?.is_empty() || rederive_due(conn)?)
 }
 
-/// Whether the copy is still to read its bodies once under the rule that an
-/// embed is a `references` edge (`device/body-embed-rederived`), and can: it
-/// holds a body that embeds something, and is whole, since a copy that is
-/// not takes no edge write. A folder's store keeps its own record and has
-/// nothing to read.
+/// Whether the copy is still to read its bodies once under the rule that an embed is a `references` edge (`device/body-embed-rederived`), which needs it to be whole.
 fn rederive_due(conn: &Connection) -> Result<bool> {
     if store::meta_get(conn, REDERIVED)?.is_some()
         || store::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some()
@@ -1445,12 +1307,7 @@ fn rederive_due(conn: &Connection) -> Result<bool> {
     )?)
 }
 
-/// Reads, once, every body the copy holds that embeds something, and queues
-/// the `references` edge of each embed of a file that has none. An embed
-/// once made the file's `attached-to` edge, which stays: whether the file is
-/// part of the item is no longer the body's to say. Nothing is taken out.
-/// Each create is tracked as a body's, so where another device made the same
-/// edge first the server's duplicate refusal settles it as one edge.
+/// An embed once made the file's `attached-to` edge, which stays: nothing is taken out. Each create is tracked as a body's, so where another device made the same edge first the server's duplicate refusal settles it as one edge.
 fn rederive(conn: &Connection) -> Result<()> {
     if !rederive_due(conn)? {
         return Ok(());
@@ -1467,8 +1324,6 @@ fn rederive(conn: &Connection) -> Result<()> {
     };
     for host in ids {
         match rederive_host(conn, &catalog, &host) {
-            // A row whose stored properties cannot be read, the host's or one
-            // its reading reaches, keeps the edges it has.
             Err(error) if store::unreadable(&error) => {}
             other => other?,
         }
@@ -1492,8 +1347,7 @@ fn rederive_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()>
         &recorded(conn, host)?,
         Reading::Previous,
     )?;
-    // Each embed on its own: a link naming the same file first does not
-    // stand for the embed's edge here.
+    // Each embed on its own: a link naming the same file first does not stand for the embed's edge here.
     let mut queued: Vec<&str> = Vec::new();
     for (kind, _, other) in &read.found {
         if *kind == Kind::Embed
@@ -1508,9 +1362,6 @@ fn rederive_host(conn: &Connection, catalog: &Catalog, host: &str) -> Result<()>
     Ok(())
 }
 
-/// Why a body's edge write must not go, where the body's write it was made
-/// from came back conflicted on the body: the server kept another body on
-/// the item, and this one on a conflicted copy.
 pub(crate) fn lost_body(
     conn: &Connection,
     row: &crate::model::QueuedWrite,
@@ -1528,8 +1379,6 @@ pub(crate) fn lost_body(
     Ok(lost_on_body(conn, &body_write, &host)?.then(|| LOST.to_string()))
 }
 
-/// Whether the write came back conflicted on the host's body, or goes to the
-/// conflicted copy that holds it (`queue-and-verdicts/edit-follows-copy`).
 fn lost_on_body(conn: &Connection, write: &str, host: &str) -> Result<bool> {
     let Some(written) = store::queued_write(conn, write)? else {
         return Ok(false);
@@ -1554,20 +1403,12 @@ fn lost_on_body(conn: &Connection, write: &str, host: &str) -> Result<bool> {
     Ok(fields.iter().any(|field| field == body))
 }
 
-/// Reads back what the queue answered of the writes the rule follows: an
-/// edge create refused because the edge exists is done, the edge standing as
-/// one, and leaves the queue, as does an edge a lost body made; any other
-/// refusal is recorded against the names that asked for the edge; and an
-/// edit read on its answer is read now. Run at each drain, before and
-/// after its pass, and before answered writes are forgotten, so a pass that
-/// stopped part way is read at the next.
+/// Run at each drain, before and after its pass, and before answered writes are forgotten, so a pass that stopped part way is read at the next.
 pub(crate) fn after_answers(conn: &mut Connection) -> Result<()> {
     after_answers_of(conn, None)
 }
 
-/// `after_answers`, reading every answer but taking out of the queue only the
-/// writes named: an edge create left by a refusal that was not named stays
-/// where it is, read again by the next call that names it or names none.
+/// Reads every answer but takes out of the queue only the writes named: an edge create left by a refusal that was not named stays for the next call that names it or names none.
 pub(crate) fn after_answers_of(conn: &mut Connection, named: Option<&[String]>) -> Result<()> {
     let tx = conn.transaction()?;
     after_answers_in(&tx, named)?;
@@ -1575,7 +1416,6 @@ pub(crate) fn after_answers_of(conn: &mut Connection, named: Option<&[String]>) 
     Ok(())
 }
 
-/// `after_answers_of`, inside a transaction the caller holds.
 pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Result<()> {
     rederive(tx)?;
     let made: Vec<(String, String, String)> = {
@@ -1596,8 +1436,6 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
                         .as_deref()
                         .is_some_and(crate::folder::placement::is_duplicate);
                 if duplicate || row.reason.as_deref() == Some(LOST) {
-                    // Refused while a write still waits on it, a delete of the
-                    // same edge say, it goes once that one is answered.
                     named.is_none_or(|named| named.contains(&write)) && store::discard(tx, &write)?
                 } else {
                     let reason = row
@@ -1644,8 +1482,6 @@ pub(crate) fn after_answers_in(tx: &Connection, named: Option<&[String]>) -> Res
     Ok(())
 }
 
-/// The item's newest write that can change its body and is still to be
-/// answered, which what the copy shows of the body now waits on.
 fn latest_body_write(conn: &Connection, host: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row_cached(
@@ -1665,8 +1501,6 @@ fn latest_body_write(conn: &Connection, host: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Every link and embed in the host's body that reads as `other` takes the
-/// refusal of the edge it asked for, which stands for all of them.
 fn refuse_names_of(conn: &Connection, host: &str, other: &str, reason: &str) -> Result<()> {
     for row in rows_of(conn, host)? {
         if row.other_id.as_deref() == Some(other) {
@@ -1684,9 +1518,6 @@ fn refuse_names_of(conn: &Connection, host: &str, other: &str, reason: &str) -> 
     Ok(())
 }
 
-/// What each of `targets` names from the copy alone: in the body of `host`
-/// where one is given, by the rules that body's edges are read by, so a link
-/// answers as saving it there would bind it.
 pub(crate) fn candidates(
     conn: &Connection,
     host: Option<&str>,
@@ -1770,8 +1601,6 @@ pub(crate) fn candidates(
     Ok(answers)
 }
 
-/// Each link and embed of a file in an item's body, with the item it names
-/// or why it names none, from the copy alone.
 pub(crate) fn read(conn: &Connection, id: &str) -> Result<BodyLinks> {
     let Some(item) = store::item_by_id(conn, id)? else {
         return Err(CoreError::NotFound {
@@ -1784,8 +1613,6 @@ pub(crate) fn read(conn: &Connection, id: &str) -> Result<BodyLinks> {
     Bodies::new(conn, &catalog).read(&item)
 }
 
-/// Reads the links of many bodies against one catalog, loading the file
-/// items an embed may name at most once for all of them.
 pub(crate) struct Bodies<'c> {
     conn: &'c Connection,
     catalog: &'c Catalog,
@@ -1801,7 +1628,6 @@ impl<'c> Bodies<'c> {
         }
     }
 
-    /// `read` for an item already read from the copy.
     pub(crate) fn read(&self, item: &Item) -> Result<BodyLinks> {
         read_body(self.conn, self.catalog, &self.files, item)
     }
@@ -1888,17 +1714,12 @@ fn target_of(state: &str, reason: Option<String>) -> BodyTarget {
     }
 }
 
-/// A title an embed by name can carry: Obsidian takes what comes before a
-/// `|` or a `#` as the name, and a name with a document's extension is a
-/// note's, shown as text.
+/// Obsidian takes what comes before a `|` or a `#` as the name, and a name with a document's extension is a note's, shown as text.
 fn embeddable(title: &str) -> bool {
     let title = title.trim();
     !title.is_empty() && !title.contains(['[', ']', '|', '#', '^', '\n', '\r']) && !is_note(title)
 }
 
-/// The text that embeds `file`, an attachment of `host`, in `host`'s body:
-/// `![[title]]`, where that names it alone among the host's attachments,
-/// which an embed is read against first.
 pub(crate) fn embed_text(conn: &Connection, host: &str, file: &str) -> Result<String> {
     let catalog = crate::catalog::load(conn)?;
     if store::item_by_id(conn, host)?.is_none() {
@@ -1947,8 +1768,6 @@ pub(crate) fn embed_text(conn: &Connection, host: &str, file: &str) -> Result<St
     }
 }
 
-/// `title`, or the first of `stem 2.ext`, `stem 3.ext` that no attachment of
-/// `host` is called, so an embed of it names it alone.
 pub(crate) fn unique_title(
     conn: &Connection,
     catalog: &Catalog,
@@ -2002,8 +1821,6 @@ mod tests {
             [],
         )
         .unwrap();
-        // The witness: SQLite raises `malformed JSON` on that text, whatever
-        // the other rows hold.
         assert!(
             conn.query_row(
                 "SELECT json_type(properties, '$.path') FROM edges WHERE id = 'torn'",
@@ -2048,7 +1865,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The edge writes queued, as kind, source, target and type.
     fn edge_writes(core: &Core) -> Vec<(WriteKind, String, String)> {
         core.queue()
             .unwrap()
@@ -2121,7 +1937,6 @@ mod tests {
             "[[Target]] and [[Nobody]]",
             "the body is saved as typed"
         );
-        // With no server to ask, a settle changes nothing.
         settle(&core, &AtomicBool::new(false)).unwrap();
         assert!(edge_writes(&core).is_empty());
         assert_eq!(
@@ -2285,8 +2100,6 @@ mod tests {
         );
     }
 
-    /// A host whose body carries `link` to a note called "Plan", which is then
-    /// renamed, and a second note now called "Plan".
     fn plan_renamed_and_taken(core: &Core, link: &str) -> (String, String, String) {
         let plan = note(core, "Plan", "");
         let host = note(core, "Host", "");
@@ -2461,13 +2274,10 @@ mod tests {
         );
     }
 
-    /// Lands `body` on the item as the server's row, as another device's
-    /// write does: no link of it is read or recorded here.
     fn land_remote_body(core: &Core, host: &str, body: &str) {
         land_remote(core, host, serde_json::json!({ "body": body }));
     }
 
-    /// Lands `properties` over the item's as the server's row.
     fn land_remote(core: &Core, id: &str, properties: Value) {
         let conn = core.conn().unwrap();
         let mut item = store::item_by_id(&conn, id).unwrap().unwrap();
@@ -2479,7 +2289,6 @@ mod tests {
             .unwrap();
     }
 
-    /// Lands an edge as the server's, as another device's write does.
     fn land_remote_edge(core: &Core, edge: crate::wire::WireEdge) {
         store::put_server_edge(&core.conn().unwrap(), &edge).unwrap();
     }
@@ -2488,8 +2297,6 @@ mod tests {
         store::testing::wire_edge(&uuid::Uuid::now_v7().to_string(), source, target, LINK_EDGE)
     }
 
-    /// Takes every write out of the queue, so the rows stand as the server's
-    /// and nothing of this copy's waits on them.
     fn as_the_server_s(core: &Core) {
         core.conn()
             .unwrap()
@@ -2515,8 +2322,6 @@ mod tests {
             .collect()
     }
 
-    /// A host whose body `[[Plan]]` and edge to "Plan" landed from another
-    /// device, so this copy has recorded nothing of the link.
     fn plan_from_another_device(core: &Core, body: &str) -> (String, String) {
         let plan = note(core, "Plan", "");
         let host = note(core, "Reader", "");
@@ -2699,7 +2504,6 @@ mod tests {
         let core = copy(&dir);
         let (host, plan, _) = plan_renamed_and_taken(&core, "Plan");
         as_the_server_s(&core);
-        // The copy holds a later version than the one the edit was read at.
         core.conn()
             .unwrap()
             .execute("UPDATE items SET version = 2 WHERE id = ?1", [&host])
@@ -2730,7 +2534,6 @@ mod tests {
         );
     }
 
-    /// Lands a note as the server's row, as another device's create does.
     fn remote_note(core: &Core, id: &str, title: &str) {
         store::put_server_item(
             &core.conn().unwrap(),
@@ -2752,7 +2555,6 @@ mod tests {
         assert_eq!(recorded_texts(&core, &host), vec!["Plan".to_string()]);
         as_the_server_s(&core);
         store::purge_item(&core.conn().unwrap(), &gone).unwrap();
-        // Another device makes a new "Plan" and links the body to it.
         remote_note(&core, "plan-a", "Plan");
         land_remote_edge(&core, link_edge(&host, "plan-a"));
         assert_eq!(
@@ -2857,7 +2659,6 @@ mod tests {
         );
     }
 
-    /// A second host linking `plan`, whose stored properties are torn.
     fn torn_host(core: &Core, plan: &str) {
         remote_note(core, "torn", "Torn");
         land_remote_edge(core, link_edge("torn", plan));
@@ -2867,7 +2668,6 @@ mod tests {
             [],
         )
         .unwrap();
-        // The witness: a refusing read of the row fails.
         assert!(store::item_by_id(&conn, "torn").is_err());
     }
 
@@ -2970,7 +2770,6 @@ mod tests {
             )
             .unwrap();
             store::put_server_edge(&conn, &edge).unwrap();
-            // The cursor has gone, so the copy can only hydrate again.
             store::meta_delete(&conn, store::META_EVENT_CURSOR).unwrap();
         }
         let row = |id: &str, title: &str, body: &str, version: i64, edges: Value| {
@@ -3132,8 +2931,6 @@ mod tests {
         let writes = edge_writes(&core).len();
         let version = core.get(&host).unwrap().unwrap().version;
         assert_eq!(version, 0, "a create not yet answered holds version 0");
-        // An edit naming an earlier version than the copy holds stands for one
-        // made in an editor opened before the copy caught up.
         {
             let conn = core.conn().unwrap();
             conn.execute("UPDATE items SET version = 2 WHERE id = ?1", [&host])
@@ -3179,7 +2976,6 @@ mod tests {
             let before = store::item_by_id(&conn, &host).unwrap().unwrap();
             let old = body_of(&crate::catalog::load(&conn).unwrap(), &before).to_string();
             derive_on_answer(&conn, &host, &old, &write.id).unwrap();
-            // The server took the edit, and its row keeps one link of the two.
             conn.execute(
                 "UPDATE queue SET verdict = 'accepted' WHERE id = ?1",
                 [&write.id],
@@ -3231,7 +3027,6 @@ mod tests {
             )
             .unwrap();
             store::meta_delete(&conn, RECHECK).unwrap();
-            // A drain talks to a server only under a hydration's reach.
             store::meta_set(&conn, store::META_EVENT_CURSOR, "1").unwrap();
             store::meta_set(&conn, crate::reach::FENCE, crate::scripted::FENCE).unwrap();
             store::meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
@@ -3342,8 +3137,6 @@ mod tests {
         );
     }
 
-    /// The targets of `host`'s edges of `edge_type`, and the sources of the
-    /// edges of that type to it, as the copy holds them.
     fn held_out(core: &Core, host: &str, edge_type: &str) -> Vec<String> {
         core.edges_from(host)
             .unwrap()
@@ -3362,7 +3155,6 @@ mod tests {
             .collect()
     }
 
-    /// A host with `photo.png` attached to it, as an attach makes it.
     fn host_with_attachment(core: &Core, dir: &tempfile::TempDir) -> (String, String) {
         let host = note(core, "Host", "");
         let photo = dir.path().join("photo.png");
@@ -3420,7 +3212,6 @@ mod tests {
             &host,
             serde_json::json!({ "body": "![[photo.png]]" }),
         );
-        // The witness: the embed made its reference.
         assert_eq!(held_out(&core, &host, LINK_EDGE), [file.as_str()]);
         edit(&core, &host, serde_json::json!({ "body": "text alone" }));
         assert_eq!(
@@ -3497,8 +3288,6 @@ mod tests {
         assert_eq!(held_out(&core, &host, LINK_EDGE), [file]);
     }
 
-    /// A host whose body embeds a file attached to it, as the earlier rule
-    /// left it: the attachment and no reference.
     fn embedded_by_the_earlier_rule(core: &Core, dir: &tempfile::TempDir) -> (String, String) {
         let (host, file) = host_with_attachment(core, dir);
         as_the_server_s(core);
@@ -3632,7 +3421,6 @@ mod tests {
         held.sort();
         files.sort();
         assert_eq!(held, files, "an embed made no references edge");
-        // Witness: the same names outside a table or an escape bind nothing.
         edit(
             &core,
             &host,
@@ -3651,14 +3439,12 @@ mod tests {
         let core = copy(&dir);
         let plan = note(&core, "Plan", "");
         let host = note(&core, "Host", "");
-        // By its id, which binds without a server.
         let cell = format!("[[{plan}\\|Label]]");
         let held = |body: &str| {
             edit(&core, &host, serde_json::json!({ "body": body }));
             held_out(&core, &host, LINK_EDGE)
         };
 
-        // Witness: outside a table the backslash is part of the name.
         assert_eq!(held(&format!("See {cell}.")), Vec::<String>::new());
         assert_eq!(
             targets(&core.body_links(&host).unwrap().links),
@@ -3681,8 +3467,6 @@ mod tests {
             assert!(links[0].text.contains("\\|"), "{:?}", links[0].text);
         }
 
-        // The same link written with a bare bar outside the table is one link,
-        // so moving it out of the table keeps its edge.
         assert_eq!(held(&format!("See [[{plan}|Label]].")), vec![plan.clone()]);
         assert_eq!(
             targets(&core.body_links(&host).unwrap().links),
@@ -3818,7 +3602,6 @@ mod tests {
         placement.properties = props(serde_json::json!({ "path": "notes/Filed.md" }));
         crate::store::put_server_edge(&conn, &placement).unwrap();
         drop(conn);
-        // The witness: both answer while they are out of the bin.
         assert_eq!(
             candidates_of(&core, None, "Gone").candidates,
             std::slice::from_ref(&gone)
@@ -3850,7 +3633,6 @@ mod tests {
             ["Plan"],
             "the rename recorded no row, so this does not test a recorded row"
         );
-        // The witness: the recorded row binds the link while Plan is out of the bin.
         let answer = candidates_of(&core, Some(&host), "Plan");
         assert_eq!(
             (answer.state, answer.item.as_deref()),
@@ -3922,7 +3704,6 @@ mod tests {
         let kept = note(&core, "Plan", "");
         let other = note(&core, "plan", "");
         let host = note(&core, "Host", "see [[Plan]]");
-        // Without the host's edge the name answers to two items.
         assert_eq!(
             candidates_of(&core, Some(&host), "Plan").state,
             LinkState::Ambiguous
@@ -3946,7 +3727,6 @@ mod tests {
         let read = core.body_links(&host).unwrap();
         assert_eq!(read.links[0].target, BodyTarget::Item { id: kept.clone() });
 
-        // Without a host the same name is ambiguous.
         assert_eq!(
             candidates_of(&core, None, "Plan").state,
             LinkState::Ambiguous

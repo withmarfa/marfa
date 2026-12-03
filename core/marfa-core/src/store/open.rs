@@ -1,5 +1,3 @@
-//! Opening a store: making it, checking its shape, and setting aside or replacing one this build cannot use.
-
 use super::meta::{
     META_RELEASE, META_STORE_ID, RELEASE, is_release, meta_delete, meta_get, meta_set,
 };
@@ -17,10 +15,8 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 /// and appends its step to `UPGRADES`.
 pub const SCHEMA_VERSION: i64 = 15;
 
-/// The oldest version a writer upgrades in place; it refuses an older store.
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
-/// One SQL step per version, starting at `OLDEST_UPGRADED`.
 pub(super) const UPGRADES: &[&str] = &[
     JOURNAL_BY_ITEM,
     HOLDS_WAIT_ON,
@@ -28,8 +24,6 @@ pub(super) const UPGRADES: &[&str] = &[
     CLAIM_ANCHOR,
 ];
 
-/// Keys `folder_journal` by path and item, and keeps with each row the
-/// identity and bytes of the binding the item still has at its path.
 const JOURNAL_BY_ITEM: &str = "
 ALTER TABLE folder_journal RENAME TO folder_journal_before;
 CREATE TABLE folder_journal (
@@ -49,9 +43,6 @@ INSERT INTO folder_journal
 DROP TABLE folder_journal_before;
 ";
 
-/// Keeps with each held row the folders it waits on. A row held before has
-/// none recorded, so its advice to forget an unreachable folder also says
-/// that `folders held` settles the file.
 const HOLDS_WAIT_ON: &str = "
 ALTER TABLE folder_journal RENAME TO folder_journal_before;
 CREATE TABLE folder_journal (
@@ -95,12 +86,6 @@ DELETE FROM meta WHERE key = 'carried_for_instance';
     };
 }
 
-/// Keeps with each write the instance it was made for, and numbers each
-/// write it holds by its place in the queue. A write held `instance_changed`
-/// was made for one the store no longer names, and one held `record_unread`
-/// for the one its set-aside recorded. No older store kept the origin a
-/// write was made for, nor the numbers of writes it cleared, nor the number
-/// an answer came after, so those stay unknown.
 const MADE_FOR_AND_ORDER: &str = concat!(
     "ALTER TABLE queue ADD COLUMN made_for TEXT;
      ALTER TABLE queue ADD COLUMN made_for_origin TEXT;
@@ -136,18 +121,11 @@ const MADE_FOR_AND_ORDER: &str = concat!(
     fill_made_for!()
 );
 
-/// Keeps with each write the time of its latest unanswered send and the send
-/// an in-flight answer is measured from. A write sent before the upgrade is
-/// measured from its next send.
 const CLAIM_ANCHOR: &str = "
 ALTER TABLE queue ADD COLUMN unanswered_sent_at INTEGER;
 ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
-/// How a queue saved at `found` is read into this build's: the columns this
-/// build added since, which the rows leave null for `queue_seq_given` to
-/// number and the SQL to fill once the rows and the old store's `meta` are in. `None` where this build
-/// does not upgrade from `found`.
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
     if found == SCHEMA_VERSION {
         Some((&[], ""))
@@ -178,8 +156,6 @@ pub fn open(path: &Path) -> Result<Connection, CoreError> {
     crate::damage::refuse_emptied(path)?;
     let seen = crate::damage::seen();
     let conn = Connection::open(path)?;
-    // The store may have been named by an environment variable rather than
-    // typed, so the refusal names its path.
     prepare(&conn, Some(Place::Named(path))).map_err(|error| {
         crate::damage::keep_log_if_met(&conn, seen);
         crate::damage::at_path(at_path(error, path), path)
@@ -225,8 +201,6 @@ pub(crate) fn at_path(error: CoreError, path: &Path) -> CoreError {
     }
 }
 
-/// A refusal of the store a folder keeps in its state directory, which
-/// `conn` opened.
 #[cfg(unix)]
 fn in_folder(error: CoreError, label: &Path, conn: &Connection) -> CoreError {
     match at_path(error, label) {
@@ -258,17 +232,10 @@ fn in_folder(error: CoreError, label: &Path, conn: &Connection) -> CoreError {
     }
 }
 
-/// The tables in which a folder records its files: which item each is, what
-/// the folder last read and wrote there, which files went missing, and the
-/// pins that keep each bound item in the copy whatever the query says of it.
-/// A hydration keeps them and brings none of them back, so a replacement of a
-/// folder's store carries them.
 #[cfg(unix)]
 pub(crate) const FOLDER_TABLES: [&str; 4] =
     ["folder_files", "folder_journal", "folder_stats", "pins"];
 
-/// What this build's folder commands can do with the folder store `conn`
-/// opened, which this build refuses `wrong_schema` to read or as a writer.
 #[cfg(unix)]
 fn folder_store(conn: &Connection) -> Result<crate::FolderStore, CoreError> {
     if meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
@@ -283,11 +250,6 @@ fn folder_store(conn: &Connection) -> Result<crate::FolderStore, CoreError> {
     })
 }
 
-/// The first of the folder's tables that `conn`'s store holds with columns
-/// other than this build's, which a replacement cannot carry, or for
-/// `folder_files` with a file's record this build does not read. A change
-/// of a table's checks alone is carried: a row the new check refuses fails
-/// the copy, and the replacement with it.
 #[cfg(unix)]
 fn uncarried(conn: &Connection) -> Result<Option<&'static str>, CoreError> {
     let held = held_shape(conn)?;
@@ -304,8 +266,7 @@ fn uncarried(conn: &Connection) -> Result<Option<&'static str>, CoreError> {
     Ok(None)
 }
 
-/// Opens another process's store to read: makes no store and applies no
-/// schema. Read-only in SQLite rather than by promise, because a read-write
+/// Opens another process's store to read: makes no store and applies no schema. Read-only in SQLite rather than by promise, because a read-write
 /// connection that closes last checkpoints the writer's journal into the file.
 /// SQLite may still create the WAL's two side files, which a WAL reader needs.
 pub fn open_to_read(path: &Path) -> Result<Connection, CoreError> {
@@ -326,8 +287,6 @@ pub fn open_to_read(path: &Path) -> Result<Connection, CoreError> {
     Ok(conn)
 }
 
-/// Why a writer would refuse the store at `path`, read without changing it:
-/// `None` where a writer would open it.
 pub(crate) fn refusal(path: &Path) -> Result<Option<CoreError>, CoreError> {
     let conn = open_refused(path)?;
     match version(&conn)? {
@@ -338,9 +297,7 @@ pub(crate) fn refusal(path: &Path) -> Result<Option<CoreError>, CoreError> {
     }
 }
 
-/// The store at `path` opened to read, whatever its shape, for the caller
-/// that holds its writer lock. SQLite may make a `-shm` index beside a log to
-/// read it.
+/// Opens to read, whatever the store's shape, for the caller that holds its writer lock. SQLite may make a `-shm` index beside a log to read it.
 pub(crate) fn open_refused(path: &Path) -> Result<Connection, CoreError> {
     crate::damage::refuse_emptied(path)?;
     let flags =
@@ -366,10 +323,6 @@ pub(crate) fn open_refused(path: &Path) -> Result<Connection, CoreError> {
     Ok(conn)
 }
 
-/// The file budget the store at `path` records, which this build refuses
-/// `wrong_schema`, read with raw SQL so the store's shape does not matter.
-/// `None` where the store holds none this build reads as a setting, or
-/// cannot be read: the new store then has the default.
 pub(crate) fn refused_file_budget(path: &Path) -> Option<crate::FileBudget> {
     let conn = open_refused(path).ok()?;
     let text: String = conn
@@ -382,11 +335,6 @@ pub(crate) fn refused_file_budget(path: &Path) -> Option<crate::FileBudget> {
     Some(crate::FileBudget::stored(Some(&text))).filter(|setting| setting.to_stored().is_some())
 }
 
-/// The writes the store at `path` holds that the server has not taken, in
-/// queue order, as `read_unsent` lists them, read whatever the store's shape
-/// for the caller that holds its writer lock. A store with no table holds
-/// none. `None` where they cannot be read, as in a file that is not a store.
-/// The caller refuses a folder's store first (`refuse_folders`).
 pub(crate) fn removal_writes(path: &Path) -> Option<Vec<crate::UnsentWrite>> {
     let Ok(conn) = open_refused(path) else {
         return None;
@@ -460,9 +408,7 @@ fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Removes the store at `path` and the logs beside it, logs first, so a log
-/// is never left beside a name a new store can take. A symbolic link at one
-/// of these names is removed, never what it leads to.
+/// Removes the logs first, so none is left beside a name a new store can take; a symbolic link is removed, never what it leads to.
 pub(crate) fn remove(path: &Path) -> Result<(), CoreError> {
     for suffix in STORE_FILES.iter().rev() {
         crate::remove_name(&suffixed(path, suffix))?;
@@ -470,8 +416,7 @@ pub(crate) fn remove(path: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The store file, then the logs SQLite keeps beside it. A log is read into
-/// whatever store holds its name, so each one moves with its store.
+/// The store file, then the logs SQLite keeps beside it. A log is read into whatever store holds its name, so each one moves with its store.
 pub(crate) const STORE_FILES: [&str; 4] = ["", "-journal", "-wal", "-shm"];
 
 pub(crate) fn suffixed(path: &Path, suffix: &str) -> std::path::PathBuf {
@@ -480,13 +425,9 @@ pub(crate) fn suffixed(path: &Path, suffix: &str) -> std::path::PathBuf {
     name.into()
 }
 
-/// The most set-aside copies one store's name can have beside it. Reached
-/// only where something other than a copy keeps taking the names.
 const MOST_SET_ASIDE: u32 = 1000;
 
-/// The name, `<store><label>-<n>` for the first `n` from 1 whose store file
-/// and logs are all absent, so a copy set aside before is never overwritten
-/// or mistaken for part of this one.
+/// The first `<store><label>-<n>` from 1 whose store file and logs are all absent, so a copy set aside before is never overwritten or mistaken for part of this one.
 pub(crate) fn free_set_aside(path: &Path, label: &str) -> Result<std::path::PathBuf, CoreError> {
     for n in 1..=MOST_SET_ASIDE {
         let aside = suffixed(path, &format!("{label}-{n}"));
@@ -515,11 +456,7 @@ pub(crate) fn free_set_aside(path: &Path, label: &str) -> Result<std::path::Path
     )))
 }
 
-/// Replaces the store at `path` with an empty one of this build's shape. The
-/// caller holds the writer lock and has found nothing unsent. The old store
-/// is set aside under a name of its own (`free_set_aside`), logs first, so a
-/// log is never left beside a store that is not its own; it is put back if
-/// the new store cannot be made, and removed only once it has been.
+/// Sets the old store aside, logs first so none is left beside a store that is not its own; puts it back if the new store cannot be made, and removes it only once it has been.
 pub(crate) fn replace(path: &Path) -> Result<Connection, CoreError> {
     let given = open_refused(path).ok().and_then(|old| given_seq(&old));
     let aside = free_set_aside(path, ".refused")?;
@@ -570,10 +507,6 @@ pub(crate) fn replace(path: &Path) -> Result<Connection, CoreError> {
     }
 }
 
-/// The highest queue number a store this build refuses records having
-/// given, or the highest `seq` its queue holds where that is higher, as in a
-/// store that kept no record. Read with raw SQL so its shape does not
-/// matter. `None` where it gave none, or that cannot be read.
 fn given_seq(conn: &Connection) -> Option<i64> {
     conn.query_row(
         "SELECT max(
@@ -586,8 +519,6 @@ fn given_seq(conn: &Connection) -> Option<i64> {
     .filter(|top| *top > 0)
 }
 
-/// Moves what `replace` set aside back to `path`, the store file first.
-/// Names what could not be moved, so the store is never lost from view.
 fn restore_set_aside(path: &Path, aside: &Path, moved: &[&str]) -> String {
     let mut order: Vec<&str> = moved.to_vec();
     order.sort_by_key(|suffix| STORE_FILES.iter().position(|one| one == suffix));
@@ -610,18 +541,12 @@ fn restore_set_aside(path: &Path, aside: &Path, moved: &[&str]) -> String {
     }
 }
 
-/// A folder's store, in the folder's state directory.
 #[cfg(unix)]
 pub(crate) const FOLDER_STORE: &str = "core.sqlite";
 
-/// Where a replacement makes a folder's new store before it takes the old
-/// one's name.
 #[cfg(unix)]
 pub(crate) const FOLDER_STORE_MADE: &str = "core.sqlite.replacing";
 
-/// The values `keys` hold in the meta of the folder store in `vfs`'s
-/// directory, read without its shape checked, as from a store this build
-/// refuses `wrong_schema`. A key the store does not hold is absent.
 #[cfg(unix)]
 pub(crate) fn refused_folder_meta(
     vfs: &crate::directory_vfs::DirectoryVfs,
@@ -646,8 +571,6 @@ fn meta_of(conn: &Connection, keys: &[&str]) -> Result<HashMap<String, String>, 
     Ok(held)
 }
 
-/// Leaves the store `conn` opened as one file, with no log beside it that a
-/// store later at its name would read as its own.
 pub(crate) fn without_log(conn: &Connection) -> Result<(), CoreError> {
     let mode: String = conn.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))?;
     if !mode.eq_ignore_ascii_case("delete") {
@@ -658,13 +581,7 @@ pub(crate) fn without_log(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Replaces the folder store in `state`, which this build refuses
-/// `wrong_schema`, with one of this build's shape that holds the old store's
-/// rows of `FOLDER_TABLES` and the values of its meta keys `carried` keeps,
-/// and answers those values. The caller holds the writer lock and has found
-/// nothing unsent. The new store is made whole under another name, then
-/// takes the old one's in one rename, so a failure or a crash at any step
-/// leaves one whole store at the name.
+/// The new store is made whole under another name, then takes the old one's in one rename, so a failure or a crash leaves one whole store at the name.
 #[cfg(unix)]
 pub(crate) fn replace_folder_store(
     state: &crate::directory::Directory,
@@ -683,8 +600,7 @@ pub(crate) fn replace_folder_store(
             .map(|suffix| named(store, suffix))
             .find(|log| state.entry_kind(log).is_ok())
     };
-    // A store a replacement left part made is that replacement's, never the
-    // person's.
+    // A store a replacement left part made is that replacement's, never the person's.
     let clear_made = || {
         for suffix in STORE_FILES {
             let _ = state.unlink(&named(FOLDER_STORE_MADE, suffix));
@@ -780,8 +696,7 @@ pub(crate) fn replace_folder_store(
     Ok(kept)
 }
 
-/// Copies every row of `table` from `from` to `to`, whose tables are of the
-/// same shape. Two connections, since a folder's store is opened through a
+/// Copies every row of `table` from `from` to `to`, whose tables are of the same shape. Two connections, since a folder's store is opened through a
 /// file system that refuses `ATTACH`.
 #[cfg(unix)]
 fn carry_rows(from: &Connection, to: &Connection, table: &str) -> Result<(), CoreError> {
@@ -831,11 +746,7 @@ pub(crate) fn read_directory(
     Ok(conn)
 }
 
-/// SQLite's default page cache of 2 MiB holds a few thousand rows, so a
-/// listing of a larger copy would read every page again from the file. The
-/// cache grows only as pages are read. The statement cache holds the
-/// statements a read of many bodies prepares for each body, and those a
-/// hydration runs for each row it writes.
+/// SQLite's default 2 MiB page cache holds a few thousand rows, so a listing of a larger copy would read every page again from the file.
 fn tune(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("PRAGMA cache_size = -32768;")?;
     conn.set_prepared_statement_cache_capacity(256);
@@ -848,8 +759,6 @@ fn tune(conn: &Connection) -> Result<(), CoreError> {
 /// checkpoint writes the same pages again.
 const HYDRATION_LOG_PAGES: i64 = 32_768;
 
-/// Raises the checkpoint interval to `HYDRATION_LOG_PAGES` and answers the
-/// one it replaces, for `restore_log_interval`.
 pub(crate) fn lengthen_log_interval(conn: &Connection) -> Result<i64, CoreError> {
     let kept: i64 = conn.query_row("PRAGMA wal_autocheckpoint", [], |row| row.get(0))?;
     conn.execute_batch(&format!(
@@ -858,8 +767,7 @@ pub(crate) fn lengthen_log_interval(conn: &Connection) -> Result<i64, CoreError>
     Ok(kept)
 }
 
-/// Gives back the interval `kept` and empties the log into the store without
-/// waiting on a reader that holds it. Emptying the log only saves its size, so
+/// Gives back the interval `kept` and empties the log into the store without waiting on a reader that holds it. Emptying the log only saves its size, so
 /// a failure there is a warning and never the caller's.
 pub(crate) fn restore_log_interval(conn: &Connection, kept: i64) -> Result<(), CoreError> {
     conn.execute_batch(&format!("PRAGMA wal_autocheckpoint = {kept}"))?;
@@ -880,18 +788,8 @@ pub(crate) fn restore_log_interval(conn: &Connection, kept: i64) -> Result<(), C
     Ok(())
 }
 
-/// `write` in a transaction whose statement journals are held in memory.
-///
-/// Every write to an indexed table inside a transaction keeps a statement
-/// journal. SQLite moves one past 64 KiB to a temporary file, where every
-/// later statement in the transaction writes its pages again, which is nearly
-/// a third of the time a hydration spends writing a page. The in-memory
-/// journal releases pages when the statement or enclosing savepoint ends.
-/// It holds the pages changed within that scope, which for one row is small,
-/// and for a statement that clears a large copy could be most of it, so the
-/// connection takes up the default again once the transaction ends. SQLite
-/// reads the setting when the transaction starts to write, and cannot change
-/// it inside one.
+/// Every write to an indexed table in a transaction keeps a statement journal, which SQLite moves past 64 KiB to a temporary file where each later statement writes its pages again.
+/// The journal is held in memory instead. SQLite reads the setting only when the transaction starts to write, so it cannot change inside one; the default returns once the transaction ends, since a statement that clears a large copy could hold most of it in memory.
 pub(crate) fn with_journals_in_memory<T>(
     conn: &mut Connection,
     write: impl FnOnce(&rusqlite::Transaction) -> Result<T, CoreError>,
@@ -935,8 +833,6 @@ fn read_checked(conn: &Connection, path: &Path, place: Place<'_>) -> Result<(), 
     tune(conn)
 }
 
-/// A number that moves each time another connection commits to the store,
-/// which is how a reader learns the writer saved.
 pub fn data_version(conn: &Connection) -> Result<i64, CoreError> {
     Ok(conn.query_row("PRAGMA data_version", [], |row| row.get(0))?)
 }
@@ -947,8 +843,6 @@ pub fn open_in_memory() -> Result<Connection, CoreError> {
     Ok(conn)
 }
 
-/// `StorageFull` where SQLite could not make the files beside the store
-/// because its volume has no room.
 pub(crate) fn on_volume(error: rusqlite::Error, place: Option<Place<'_>>) -> CoreError {
     if matches!(
         error.sqlite_error_code(),
@@ -960,9 +854,7 @@ pub(crate) fn on_volume(error: rusqlite::Error, place: Option<Place<'_>>) -> Cor
     error.into()
 }
 
-/// Reads the store's version before anything that writes to it, so a store
-/// this build refuses is left as it was found. `place` is where the store
-/// is, for a failure to open it, and `None` for a store in memory.
+/// Reads the store's version before anything that writes to it, so a store this build refuses is left as found.
 pub(super) fn prepare(conn: &Connection, place: Option<Place<'_>>) -> Result<(), CoreError> {
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -1021,8 +913,6 @@ enum Step {
     Upgrade,
 }
 
-/// Makes this build's schema in an empty store, in one transaction, so a
-/// crash leaves the store empty or whole.
 pub(super) fn make(conn: &Connection) -> Result<(), CoreError> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     // Another program may have made it between the read and the lock.
@@ -1037,8 +927,6 @@ pub(super) fn make(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Makes a store at `path`, an empty file, with `marks` in its meta, in one
-/// transaction, so a crash leaves it holding no tables or holding the marks.
 pub(crate) fn make_marked(path: &Path, marks: &[(&str, &str)]) -> Result<(), CoreError> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -1086,7 +974,6 @@ pub(crate) fn make_marked(path: &Path, marks: &[(&str, &str)]) -> Result<(), Cor
     without_log(&conn)
 }
 
-/// A crash must leave the store at its original version or the target version.
 pub(super) fn upgrade(conn: &Connection, oldest: i64, steps: &[&str]) -> Result<(), CoreError> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let target = oldest + steps.len() as i64;
@@ -1121,7 +1008,6 @@ pub(crate) fn holds_tables(conn: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
-/// The refusal of a store at version `found`, with what it holds.
 pub(crate) fn refused(conn: &Connection, found: i64) -> CoreError {
     // Closing would otherwise checkpoint the log into a store this build refuses.
     let _ = conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true);
@@ -1146,13 +1032,9 @@ pub(crate) fn store_id(conn: &Connection) -> Result<String, CoreError> {
     })
 }
 
-/// Each table's statement as SQLite recorded it, keyed by table.
 type Shape = HashMap<String, String>;
 
-/// Without comments or whitespace outside its quoted strings and names, so
-/// a comment or a line break in `schema.sql` is no change of shape, and a
-/// change inside a string is. SQLite records a statement as it was written,
-/// comments inside it included.
+/// Without comments or whitespace outside quoted strings and names: SQLite records a statement as written, comments included, so those must not count as a change of shape.
 pub(super) fn statement(sql: &str) -> String {
     let mut kept = String::with_capacity(sql.len());
     let mut rest = sql.chars().peekable();
@@ -1188,9 +1070,7 @@ pub(super) fn held_shape(conn: &Connection) -> rusqlite::Result<Shape> {
     held_statements(conn, "table")
 }
 
-/// Each statement of `kind`, `table` or `trigger`, that SQLite records, keyed
-/// by name in lowercase, since SQLite folds the case of ASCII letters in a
-/// name.
+/// Keyed by lowercase name, since SQLite folds the case of ASCII letters in a name.
 fn held_statements(conn: &Connection, kind: &str) -> rusqlite::Result<Shape> {
     let mut query =
         conn.prepare("SELECT name, sql FROM sqlite_master WHERE type = ?1 AND sql IS NOT NULL")?;
@@ -1203,8 +1083,6 @@ fn held_statements(conn: &Connection, kind: &str) -> rusqlite::Result<Shape> {
     rows.collect()
 }
 
-/// A table's columns as SQLite records them: name, declared type, `NOT
-/// NULL`, default, place in the primary key and whether hidden.
 #[cfg(unix)]
 type Columns = Vec<(String, String, bool, Option<String>, i64, i64)>;
 
@@ -1227,8 +1105,6 @@ fn columns(conn: &Connection, table: &str) -> rusqlite::Result<Columns> {
     rows.collect()
 }
 
-/// The columns of each folder table this build makes, read from SQLite
-/// rather than from the file so they are compared as SQLite records them.
 #[cfg(unix)]
 fn built_columns() -> Result<&'static HashMap<&'static str, Columns>, CoreError> {
     static BUILT: std::sync::OnceLock<HashMap<&'static str, Columns>> = std::sync::OnceLock::new();

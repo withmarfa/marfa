@@ -1,5 +1,3 @@
-//! The write queue: adding a write, finding the write ahead of it and reading what waits.
-
 use super::Cached;
 use super::covered::uncovered_fields;
 use super::meta::meta_get;
@@ -19,8 +17,6 @@ pub(super) const QUEUE_COLUMNS: &str = "id, kind, item_id, to_id, edge_id, names
      environmental_streak, last_failure, row_table, batched_with, conflicts, queued_seq, \
      answered_after_seq";
 
-/// The highest queue number the store has given, as SQL. The trigger
-/// `queue_seq_given` keeps it.
 pub(super) const QUEUE_SEQ_GIVEN: &str =
     "(SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'queue_seq')";
 
@@ -37,9 +33,7 @@ pub struct NewWrite<'a> {
     pub depends_on: &'a [String],
 }
 
-/// Refuses a body the server would refuse for its nesting
-/// (`items/json-depth`), and that a later read of the queue could not parse.
-/// One pass over the text, with no tree, so it also bounds a hostile value.
+/// Refuses a body the server would refuse for its nesting (`items/json-depth`), in one pass with no tree.
 fn refuse_too_deep(payload: &str) -> Result<(), CoreError> {
     let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
     for byte in payload.bytes() {
@@ -79,8 +73,6 @@ pub fn enqueue(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, C
     insert(conn, write)
 }
 
-/// Queues a write to an item whose id this device just minted, which no
-/// removal out can hold by name.
 pub fn enqueue_fresh(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreError> {
     insert(conn, write)
 }
@@ -95,7 +87,6 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
         Some(serde_json::to_string(write.depends_on)?)
     };
     let follows = write_ahead(conn, write)?;
-    // The trigger `queue_seq_given` gives the write its queue number.
     conn.execute_cached(
         "INSERT INTO queue (
              id, kind, item_id, to_id, edge_id, namespace, tag, blob,
@@ -124,9 +115,6 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
     queued_write(conn, &id)?.ok_or_else(|| CoreError::Store("the queued write vanished".into()))
 }
 
-/// Raises the highest queue number the store has given to `given` and to every
-/// `answered_after_seq` the queue holds, for writes carried from another
-/// store, so no number that store gave or an answer recorded is given again.
 pub(crate) fn raise_queue_seq(conn: &Connection, given: Option<i64>) -> Result<(), CoreError> {
     conn.execute(
         &format!(
@@ -157,8 +145,6 @@ fn write_ahead(conn: &Connection, write: &NewWrite<'_>) -> Result<Option<String>
     if subject != Subject::Item {
         return Ok(direct);
     }
-    // A create carrying this row's natural key lands on this row, so it is a
-    // write to it too.
     let keyed: Option<(String, i64)> = conn
         .query_row_cached(
             "SELECT queue.id, queue.seq FROM queue, items
@@ -196,8 +182,6 @@ fn write_ahead(conn: &Connection, write: &NewWrite<'_>) -> Result<Option<String>
     })
 }
 
-/// The last write queued to `named` that the server has not written. A
-/// refused one counts: one the drain refused unsent can still be released.
 pub fn last_write_to(
     conn: &Connection,
     subject: Subject,
@@ -242,8 +226,6 @@ pub fn item_under_key(
         .map(Option::flatten)
 }
 
-/// Orders a create carrying a held row's natural key behind that row's last
-/// unwritten write, since the server lands the create on that row.
 pub fn follow_row_under_key(
     conn: &Connection,
     create: &QueuedWrite,
@@ -269,9 +251,6 @@ pub fn follow_row_under_key(
     Ok(())
 }
 
-/// Rebuilds `follows` for the writes to `item_id` in queue order, for a row
-/// a landed create's writes were just moved onto. `answered` is that create,
-/// which orders nothing.
 pub fn refollow(conn: &Connection, item_id: &str, answered: &str) -> Result<(), CoreError> {
     let kinds = Subject::Item.kinds();
     let places = vec!["?"; kinds.len()].join(", ");
@@ -311,15 +290,10 @@ pub fn queued_write(conn: &Connection, id: &str) -> Result<Option<QueuedWrite>, 
     Ok(read_writes(conn, "WHERE id = ?1", [id])?.pop())
 }
 
-/// A blocked create counts: a write sent past one is refused
-/// `item_not_found`, and the reconcile that follows forgets the row.
 pub fn untaken_creates_for_item(
     conn: &Connection,
     item_id: &str,
 ) -> Result<Vec<String>, CoreError> {
-    // A create refused onto a row no read has found yet still decides where a
-    // later write to its row goes, or whether it goes at all. Looking up each
-    // create by key avoids scanning unrelated pending landings.
     let mut waiting = Vec::new();
     for row in read_writes(
         conn,
@@ -335,10 +309,6 @@ pub fn untaken_creates_for_item(
     Ok(waiting)
 }
 
-/// Whether a create of `item_id` that this copy showed at version 0 has yet
-/// to have its answer taken: unanswered, blocked, dead, or answered with the
-/// read that settles it still owed. The edits behind it move onto the version it made
-/// when its answer is taken.
 pub fn own_create_untaken(conn: &Connection, item_id: &str) -> Result<bool, CoreError> {
     for row in read_writes(
         conn,
@@ -365,8 +335,6 @@ pub fn queued_writes(conn: &Connection) -> Result<Vec<QueuedWrite>, CoreError> {
     read_writes(conn, "", [])
 }
 
-/// The writes the queue holds of those `ids` names, in queue order, each
-/// found through the index on its id.
 pub fn queued_writes_named(
     conn: &Connection,
     ids: &[String],
@@ -385,12 +353,10 @@ pub fn queued_writes_named(
 
 #[cfg(test)]
 thread_local! {
-    /// How many queue rows this thread has read, for tests that count them.
     pub(crate) static ROWS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Reports and projections use the same current attempt's effects. Queue
-/// bodies and captured reads remain immutable, including after cleanup.
+/// The current attempt's effects, which reports and projections use; queue bodies and captured reads stay immutable.
 pub fn current_waiting_writes(
     conn: &Connection,
     queue: &[QueuedWrite],
@@ -421,8 +387,7 @@ pub(super) fn current_edge_writes(
     current_waiting_writes(conn, &waiting_writes_for_edge(conn, id)?)
 }
 
-/// Raw unanswered and releasable work, even if its content effects are now
-/// covered. Queue lifecycle and recovery guards must still protect it.
+/// Raw unanswered and releasable work, even where its content effects are covered: lifecycle and recovery guards must still protect it.
 pub fn waiting_writes(conn: &Connection) -> Result<Vec<QueuedWrite>, CoreError> {
     read_writes(
         conn,
@@ -431,9 +396,6 @@ pub fn waiting_writes(conn: &Connection) -> Result<Vec<QueuedWrite>, CoreError> 
     )
 }
 
-/// Whether any write is yet to be sent or answered. A write the server
-/// answered, accepted or refused, or one released only by a person, has a
-/// verdict.
 pub fn has_unanswered_writes(conn: &Connection) -> Result<bool, CoreError> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM queue WHERE verdict IS NULL)",
@@ -442,9 +404,6 @@ pub fn has_unanswered_writes(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
-/// The items with a create or edit the server has yet to answer: none
-/// answered and none dead, since a dead write is not sent again unless it
-/// is released.
 pub fn items_awaiting_their_write(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let mut statement = conn.prepare(
         "SELECT DISTINCT item_id FROM queue
@@ -464,8 +423,6 @@ pub fn items_awaiting_their_write(conn: &Connection) -> Result<HashSet<String>, 
     Ok(items)
 }
 
-/// A keyed create's version-zero row can still name an unseen server target.
-/// A natural key added by a later edit does not change a plain create's origin.
 pub fn unanswered_keyed_create(conn: &Connection, item: &Item) -> Result<bool, CoreError> {
     if item.version != 0 {
         return Ok(false);
@@ -482,7 +439,6 @@ pub fn unanswered_keyed_create(conn: &Connection, item: &Item) -> Result<bool, C
         }))
 }
 
-/// Whether a write to the row itself waits, not an edge from it.
 pub(super) fn row_writes_wait(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(waiting_writes_for_item(conn, id)?
         .iter()
@@ -493,8 +449,7 @@ pub fn item_waits(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(!waiting_writes_for_item(conn, id)?.is_empty())
 }
 
-/// Raw waiting work through the index, including covered Dead rows that
-/// remain releasable. Projection must explicitly request current effects.
+/// Raw waiting work, covered Dead rows included, which remain releasable.
 pub fn waiting_writes_for_item(conn: &Connection, id: &str) -> Result<Vec<QueuedWrite>, CoreError> {
     read_writes(
         conn,
@@ -518,10 +473,6 @@ pub(super) fn waiting_writes_for_edge(
     )
 }
 
-/// Waiting writes queued under another item that reach row `id`: a create
-/// under its natural key, or a move of an edge to start from it. A create
-/// that names no source counts, since it goes under its credential's source,
-/// which may be the row's.
 pub fn waiting_writes_reaching_item(
     conn: &Connection,
     id: &str,
@@ -544,8 +495,6 @@ pub fn waiting_writes_reaching_item(
     )
 }
 
-/// The rows other than its own item that `write` reaches, on the rule
-/// `waiting_writes_reaching_item` counts by.
 pub(crate) fn rows_reached_by(
     conn: &Connection,
     write: &QueuedWrite,
@@ -569,8 +518,6 @@ pub(crate) fn rows_reached_by(
     }
 }
 
-/// The rows other than `except` that a create naming `source_id` lands on:
-/// under `source`, or under any source where it is not known.
 pub(crate) fn rows_under_key(
     conn: &Connection,
     source_id: &str,
@@ -759,10 +706,6 @@ struct RawWrite {
     answered_after_seq: Option<i64>,
 }
 
-/// The only write an edit or a delete of the edge cannot go without; the
-/// writes ahead of one only order it. That is the waiting create that makes
-/// the edge `edge_id`: its own create, or the create of an item shown drawn
-/// with it under an id the copy made.
 pub fn untaken_create_for_edge(conn: &Connection, edge_id: &str) -> Result<Vec<String>, CoreError> {
     let mut creates: Vec<String> = waiting_writes_for_edge(conn, edge_id)?
         .into_iter()

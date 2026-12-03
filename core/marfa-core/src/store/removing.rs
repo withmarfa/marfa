@@ -1,6 +1,3 @@
-//! The items a trash or a purge this core has out at the server holds
-//! against new writes.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -9,10 +6,8 @@ use rusqlite::functions::FunctionFlags;
 
 use crate::error::CoreError;
 
-/// Held for every item, by a trash whose preview cut what it takes.
 pub(crate) const EVERY_ITEM: &str = "*";
 
-/// The code a write is refused with while a trash or a purge of its item is out.
 pub(crate) const ITEM_BEING_REMOVED: &str = "item_being_removed";
 
 /// How a store helper reads the holds: through the connection it writes
@@ -34,8 +29,7 @@ impl Removing {
     }
 }
 
-/// In memory, not in the store: a hold ends with its request however that
-/// ends, and none outlives the process. Taken only under the connection's
+/// In memory, not in the store: a hold ends with its request however that ends, and none outlives the process. Taken only under the connection's
 /// lock, which every write to the queue also holds.
 #[derive(Default)]
 pub(crate) struct Removals(Mutex<HashMap<String, Removing>>);
@@ -50,7 +44,6 @@ impl Removals {
         held.get(id).or_else(|| held.get(EVERY_ITEM)).copied()
     }
 
-    /// Lets `conn` read these holds, for `refuse_removing`.
     pub(crate) fn serve(self: &Arc<Self>, conn: &Connection) -> Result<(), CoreError> {
         let removals = Arc::clone(self);
         conn.create_scalar_function(HELD_BY, 1, FunctionFlags::SQLITE_UTF8, move |context| {
@@ -60,8 +53,6 @@ impl Removals {
         Ok(())
     }
 
-    /// Holds `ids` until what it answers is dropped, refused where a removal
-    /// already out holds one of them.
     pub(crate) fn hold(
         self: &Arc<Self>,
         ids: Vec<String>,
@@ -89,7 +80,6 @@ impl Removals {
         })
     }
 
-    /// Refuses a write sent at once rather than queued to `item`.
     pub(crate) fn refuse(&self, item: &str) -> Result<(), CoreError> {
         match self.holder(item) {
             Some(by) => Err(being_removed(item, by)),
@@ -128,8 +118,6 @@ fn being_removed(id: &str, by: Removing) -> CoreError {
     }
 }
 
-/// Refuses a write to an item a trash or a purge has out at the server: the
-/// write would reach a row in the bin or gone.
 pub(crate) fn refuse_removing(conn: &Connection, item: &str) -> Result<(), CoreError> {
     let by: Option<String> = conn
         .prepare_cached(&format!("SELECT {HELD_BY}(?1)"))?

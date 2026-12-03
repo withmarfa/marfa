@@ -1,5 +1,3 @@
-//! What a pass reports: its counts, the verdicts it told and a pass that ended in an error.
-
 use serde::Serialize;
 
 use crate::Result;
@@ -8,26 +6,15 @@ use crate::model::{Refusal, RowConflict, Verdict, WriteKind};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DrainReport {
-    /// Writes the server answered this pass, whatever it answered.
     pub answered: usize,
     pub held: usize,
     /// Includes uploads whose bytes cannot be opened, even when set aside.
     pub undelivered: usize,
-    /// Writes this pass gave a verdict without sending them: refused for a
-    /// write they waited on or for bytes no longer held, or settled by
-    /// another write's answer.
+    /// Writes given a verdict without being sent: refused for a write they waited on or for bytes no longer held, or settled by another write's answer.
     pub unsent: usize,
-    /// Writes whose request could not be made, such as a header the
-    /// transport would not build: each is counted against its write and
-    /// waits for the next drain, or is dead at the ceiling. With `answered`,
-    /// `held`, `undelivered` and `unsent`, every write the pass came to; the
-    /// writes a refused credential parks are counted in `stopped`.
+    /// Writes whose request could not be made, such as a header the transport would not build. Each is counted against its write and waits for the next drain, or is dead at the ceiling. With `answered`, `held`, `undelivered` and `unsent`, every write the pass came to; the writes a refused credential parks are counted in `stopped`.
     pub unmade: usize,
-    /// Why the pass ended before the queue was through: the server could not
-    /// be reached, failed, or asked to be left alone for a while.
     pub unavailable: Option<String>,
-    /// Whether the pass ended because the server answered `429`: it limited
-    /// requests, so it was reached.
     #[serde(skip)]
     pub limited: bool,
     /// Also holds rows settled without being sent, by another write's answer.
@@ -35,7 +22,6 @@ pub struct DrainReport {
     /// Set when a refused credential parks the queue. An answer on another
     /// contract ends the drain as an error instead.
     pub stopped: Option<String>,
-    /// The server's answer behind `stopped`.
     #[serde(skip)]
     pub refused_by: Option<Box<crate::error::ServerAnswer>>,
     /// Reported because `credential_refused` alone reads as a key that no
@@ -64,8 +50,6 @@ impl DrainReport {
         }
     }
 
-    /// Whether the pass sent what it could and has no wait, outage or
-    /// credential stop to tell.
     pub(super) fn has_nothing_left(&self) -> bool {
         self.unavailable.is_none()
             && self.stopped.is_none()
@@ -74,8 +58,6 @@ impl DrainReport {
             && self.unmade == 0
     }
 
-    /// Takes in a later pass of the same drain, so the two read as one: what
-    /// was sent adds up, and what still waits is what the later pass left.
     pub(crate) fn absorb(&mut self, later: DrainReport) {
         self.answered += later.answered;
         self.unsent += later.unsent;
@@ -96,9 +78,6 @@ impl DrainReport {
     }
 }
 
-/// A drain that ended in an error, with what it settled before it: the queue
-/// holds each of those verdicts already, so a caller that goes on, as a
-/// folder push does after rebuilding its copy, tells them with its own.
 #[derive(Debug)]
 pub(crate) struct Cut<T = DrainReport> {
     pub error: CoreError,
@@ -124,7 +103,6 @@ pub struct DrainVerdict {
     /// `None` where the write was sent and not answered.
     pub verdict: Option<Verdict>,
     pub reason: Option<String>,
-    /// A terminal or credential refusal, read from what the queue stored.
     pub refusal: Option<Refusal>,
     pub conflicted_copy_id: Option<String>,
     pub refusals: i64,
