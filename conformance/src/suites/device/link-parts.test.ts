@@ -8,15 +8,6 @@ import type {
 } from "../../device/protocol.js";
 import { hydratedHarness, startHarness, type Harness } from "./harness.js";
 
-/**
- * "An app reads a link's parts and what it could name from the core."
- *
- * An editor highlights a link's name, heading and alias where they sit in its
- * text, and offers the items a link could name, without a parser of its own.
- * Both are read from the copy alone: the scripted server answers nothing, and
- * the harness throws at `stop` if the device asks it anything.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -88,8 +79,6 @@ describe("a link's parts", () => {
       heading: null,
       alias: { text: "x" },
     });
-    // A link to a heading of the same text names nothing, and is still a link
-    // an editor shows.
     expect(found[2]).toMatchObject({
       name: { text: "" },
       heading: { text: "Local" },
@@ -302,14 +291,11 @@ describe("a link's candidates", () => {
       item: null,
     });
     expect(sorted(plan.candidates)).toEqual(plans);
-    // A held item that alone answers is still unresolved: the copy holds a
-    // slice, and the server's lookup decides.
     expect(decomposed).toMatchObject({
       state: "unresolved",
       candidates: [composed],
     });
     expect(cafe).toMatchObject({ state: "unresolved", candidates: [bare] });
-    // Inner whitespace is part of the name.
     expect(single).toMatchObject({ state: "unresolved", candidates: [] });
     expect(untrimmed).toMatchObject({
       state: "unresolved",

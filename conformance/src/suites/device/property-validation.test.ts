@@ -164,9 +164,6 @@ describe("a working copy checks the fields its catalog holds", () => {
 
   it("judges an inherited field as the nearest type in the chain declares it", async () => {
     harness = await startHarness("property-validation-inherited");
-    // The child redeclares the parent's field as required, which is the one
-    // change a subtype may make to it (`types.md`); the grandchild declares
-    // nothing of its own.
     const code = { type: "string", max_length: 3 };
     scriptHydration(harness.server, {
       head: "10",
@@ -287,7 +284,6 @@ describe("a working copy checks the fields its catalog holds", () => {
       items: {
         "fixture.tight": [
           {
-            // The type has since tightened `note`, `count` and `extra`.
             item: {
               id: held,
               type: "fixture.tight",
@@ -340,12 +336,10 @@ describe("a working copy checks the fields its catalog holds", () => {
       }),
       "note",
     );
-    // A required field the item lacks is judged on the whole item.
     invalid(
       await device.update(unmet, { version: 1, properties: { title: "U" } }),
       "extra",
     );
-    // A keyed create is an edit of the held item and is judged the same way.
     invalid(
       await device.create({
         type: "fixture.tight",
@@ -404,8 +398,6 @@ describe("a working copy checks the fields its catalog holds", () => {
         },
       ]),
       items: {
-        // Held without the title its type requires, as an item written before
-        // the type required it is.
         [TYPE]: [
           {
             item: {

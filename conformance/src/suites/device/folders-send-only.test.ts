@@ -18,15 +18,7 @@ import {
   sentUpdates,
 } from "./folders.shared.js";
 
-/**
- * "A folder can send what it holds without pulling."
- *
- * Every rule here is about something a send-only run does not do, so each
- * case runs the same setup once with the flag as the witness that the thing
- * was there to be done: the plain push writes the server's item and removes
- * the trashed item's file, and the send-only run leaves the directory byte
- * for byte as it found it.
- */
+/** Every rule here is about something a send-only run does not do, so each case runs the same setup once with the flag as the witness that the thing was there to be done: the plain push writes the server's item and removes the trashed item's file. */
 
 let harness: FolderHarness | undefined;
 let witness: FolderHarness | undefined;
@@ -46,7 +38,6 @@ const rows = { "core.note": [{ item: remote }] };
 const typed = (title: string): string =>
   `---\ntitle: ${title}\n---\nwritten by hand\n`;
 
-/** Every file under the directory outside `.marfa`, by path, with its bytes. */
 function directory(made: FolderHarness, below = ""): Record<string, string> {
   const held: Record<string, string> = {};
   for (const name of readdirSync(join(made.dir, below))) {
@@ -62,7 +53,6 @@ function directory(made: FolderHarness, below = ""): Record<string, string> {
   return held;
 }
 
-/** The content writes a folder has sent, as the method and path. */
 function writesSent(made: FolderHarness): string[] {
   return made.server.requests
     .filter(isContentWrite)

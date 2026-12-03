@@ -51,7 +51,6 @@ afterAll(async () => {
   if (store) rmSync(dirname(store), { recursive: true, force: true });
 });
 
-/** The digits a float is served as, for each number a write is refused for. */
 const KEPT_AS: Record<string, string> = {
   "1500000000000000001": "1500000000000000000",
   "1152921504606846976": "1152921504606847000",

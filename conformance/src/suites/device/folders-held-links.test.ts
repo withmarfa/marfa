@@ -28,20 +28,6 @@ import {
   sentEdgeWrites,
 } from "./folders.shared.js";
 
-// A document is created whatever its links name, and a link held because
-// its name matched no item, or more than one, is resolved again once the
-// working copy changes (`folder-documents/create-before-links`,
-// `folder-documents/edge-held-retried`, `folder-documents/edge-held-quiet`,
-// `folder-documents/edge-held-created`, `folder-documents/edge-held-cleared`,
-// `folder-documents/edge-held-never-guessed`). A name
-// the server refused to look up on its own is not asked again
-// (`folder-documents/edge-lookup-no-repeat`), while the names of a lookup it refused
-// as a whole wait and are asked again at the next scan
-// (`folder-documents/edge-lookup-call-retried`). A held file the person deletes, or one
-// whose edit the server refused, goes to the bin unless another device
-// changed its item (`folder-files/missing-held-line-unchanged`,
-// `folder-files/missing-refused-edit-unchanged`).
-
 let folder: FolderHarness | undefined;
 afterEach(async () => {
   await folder?.stop();
@@ -59,10 +45,6 @@ const put = (name: string, text: string) => {
   writeFileSync(join(folder!.dir, name), text);
 };
 
-/** A folder of notes whose server holds `items`, takes the folder's writes
- *  as the real one does, answers a title lookup that carries a name `lookup`
- *  answers with that answer, and serves the event frames `elsewhere` and
- *  `edgeElsewhere` add. */
 async function seed(
   items: WireItemOptions[] = [],
   lookup?: (name: string) => Answer | undefined,
@@ -94,7 +76,6 @@ async function seed(
       itemDoor = made;
     },
   });
-  /** As another device's change reaches the server and its event stream. */
   const elsewhere = (
     item: WireItemOptions,
     event:
@@ -105,8 +86,6 @@ async function seed(
       copyItemEvent(String(frames.length + 2), event, wireItem(item)),
     );
   };
-  /** As another device's create or delete of an edge reaches the server
-   *  and its event stream. */
   const edgeElsewhere = (
     event: "edge.created" | "edge.deleted",
     edge: WireEdgeOptions,
@@ -118,7 +97,6 @@ async function seed(
   return { elsewhere, edgeElsewhere, door, itemDoor: itemDoor! };
 }
 
-/** A push, which scans the folder, sends what it queued and pulls. */
 async function push() {
   const result = await folder!.folder.push();
   expect(result.ok, JSON.stringify(result)).toBe(true);
@@ -134,7 +112,6 @@ async function fileAt(path: string) {
   return found!;
 }
 
-/** The id of the item the folder created with this title. */
 function created(title: string): string {
   const sent = sentCreates(folder!).find(
     (create) => (create.properties as Record<string, unknown>).title === title,
@@ -143,33 +120,26 @@ function created(title: string): string {
   return String(sent!.id);
 }
 
-/** The edges created, placements aside, as `create <source> <type>
- *  <target>`, sorted. A file leaving the folder deletes its placement. */
 function edges(): string[] {
   return sentEdgeWrites(folder!)
     .filter((write) => write.startsWith("create "))
     .sort();
 }
 
-/** The title lookups the folder sent the server, each for up to 200 names. */
 function lookups(): number {
   return titleCalls().length;
 }
 
-/** The names each title lookup carried, in the order sent. */
 function titleCalls(): string[][] {
   return folder!.server.requests
     .filter((request) => request.pathname === "/items/titles")
     .map((request) => (JSON.parse(request.body) as { names: string[] }).names);
 }
 
-/** Writes `first`, pushes, then writes `then` and pushes again: A.md
- *  links B.md in its body, and B.md names A.md as its parent. */
 async function twoPasses(first: "A.md" | "B.md", then: "A.md" | "B.md") {
   await seed();
   const text = {
     "A.md": "See [[B]].\n",
-    // A child naming a parent not yet created.
     "B.md": '---\nchild-of: "[[A]]"\n---\nB\n',
   };
   put(first, text[first]);
@@ -210,8 +180,6 @@ describe("links held until their target exists", () => {
     // The witness: the first push asked the server for the name.
     const asked = lookups();
     expect(asked).toBeGreaterThan(0);
-    // The push after the first takes in what the first sent; from then on
-    // the folder is quiet.
     await push();
     const settled = lookups();
     for (let pass = 0; pass < 3; pass++) await push();
@@ -241,7 +209,6 @@ describe("links held until their target exists", () => {
     expect(first.flagged[0]?.reason).toContain("matches no item");
 
     elsewhere(note(1, "Remote"), "item.created");
-    // The push that pulls it in, and the one after, which resolves the line.
     await push();
     const resolved = await push();
     expect(resolved.flagged).toEqual([]);
@@ -278,9 +245,6 @@ describe("links held until their target exists", () => {
     expect(first.flagged.map((file) => file.flag)).toEqual(["edges"]);
     expect(first.flagged[0]?.reason).toContain("more than one item");
 
-    // Judged again after the copy changes, it is still not guessed, and the
-    // server is not asked: no answer of its could make a name the copy holds
-    // twice into one.
     await push();
     const asked = lookups();
     put("Other.md", "other\n");
@@ -377,7 +341,6 @@ describe("links held until their target exists", () => {
   });
 
   it("holds the links a server without the title lookup left waiting, says so once, and resolves them once it has one, the files unedited", async () => {
-    // A server older than `POST /items/titles` answers it as no route.
     let upgraded = false;
     await seed([note(1, "Target")], () =>
       upgraded ? undefined : refusal(404, "not_found", "Not found"),
@@ -417,8 +380,6 @@ describe("links held until their target exists", () => {
   });
 
   it("holds the one link a server without the title lookup refused, as the call's refusal and not the name's", async () => {
-    // The refusal of a route the server does not have is the same for a call
-    // of one name as for a call of many.
     let upgraded = false;
     await seed([note(1, "Target")], () =>
       upgraded ? undefined : refusal(404, "not_found", "Not found"),
@@ -439,8 +400,6 @@ describe("links held until their target exists", () => {
     ).not.toContain("could not be looked up");
     expect(old.lookup_refused).toContain("no title lookup");
 
-    // Unlike a name refused on its own, it is asked again with the file
-    // unedited.
     upgraded = true;
     const now = await push();
     expect(now.flagged).toEqual([]);
@@ -478,8 +437,6 @@ describe("a held file the person deletes", () => {
   const parent = note(12, "Parent");
   const path = () => join(folder!.dir, "Ticket.md");
 
-  /** Ticket.md as the folder wrote it, given a parent no item is named for
-   *  and then deleted, and scanned once since. */
   async function deletedHeldTicket() {
     const seeded = await seed([ticket]);
     await push();
@@ -500,7 +457,6 @@ describe("a held file the person deletes", () => {
     return seeded;
   }
 
-  /** The items the folder queued a delete for. */
   async function deletesQueued(): Promise<string[]> {
     const queued = await folder!.folder.device().queue();
     expect(queued.ok).toBe(true);
@@ -510,8 +466,6 @@ describe("a held file the person deletes", () => {
       .map((row) => String(row.item_id));
   }
 
-  /** A pull that leaves Ticket.md deleted, and a sweep once the grace has
-   *  run out. */
   async function sweptUnwritten() {
     const pulled = await folder!.folder.pull();
     expect(pulled.ok).toBe(true);
@@ -571,8 +525,6 @@ describe("a held file the person deletes", () => {
     ).toEqual([]);
   });
 
-  /** Ticket.md with a `line` line naming Parent, which the server took,
-   *  then naming Missing too, so held, and deleted and scanned once since. */
   async function deletedHeldLine(line: "child-of" | "about") {
     const seeded = await seed([ticket, parent]);
     await push();
@@ -601,8 +553,6 @@ describe("a held file the person deletes", () => {
     return seeded;
   }
 
-  /** A catch-up that takes in one change, a pull inside the grace that
-   *  writes Ticket.md back, and a sweep after it that sends no delete. */
   async function writtenBack(): Promise<string> {
     const caught = await folder!.folder.device().catchUp();
     expect(caught.ok && caught.value.applied).toBe(1);
@@ -643,8 +593,6 @@ describe("a held file the person deletes", () => {
     expect(await writtenBack()).toContain("[[Other]]");
   });
 
-  /** Ticket.md given an edit the server refused, then deleted, and scanned
-   *  once since. Answers the version line the file showed. */
   async function deletedRefusedTicket() {
     const seeded = await seed([ticket]);
     await push();
@@ -675,7 +623,6 @@ describe("a held file the person deletes", () => {
 
   it("writes back a deleted file whose edit the server refused when another device archives its item", async () => {
     const { elsewhere, version } = await deletedRefusedTicket();
-    // The server changes an item's state without a version step.
     elsewhere({ ...ticket, version, state: "archived" }, "item.state_changed");
     const caught = await folder!.folder.device().catchUp();
     expect(caught.ok && caught.value.applied).toBe(1);

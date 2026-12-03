@@ -315,7 +315,6 @@ it("refuses an update that sets a bad entry on both paths, naming the field, the
   expect(good.ok).toBe(true);
 });
 
-/** The digits a float is served as, for each number a write is refused for. */
 const KEPT_AS: Record<string, string> = {
   "1500000000000000001": "1500000000000000000",
   "9223372036854775807": "9223372036854776000",
@@ -328,7 +327,6 @@ const KEPT_AS: Record<string, string> = {
 const message = (digits: string) =>
   `Must be a whole number that Marfa serves back with the same digits, not ${digits}, which it serves as ${KEPT_AS[digits]}. An integer field takes a whole number from -9007199254740991 to 9007199254740991, and a property that takes text takes it as a string.`;
 
-/** What the server answers a create of `text` (the request's properties as JSON text), and what the device queues and then the server stores. */
 async function bothPaths(text: string) {
   const server = await client.rawRequest<{
     item: { id: string; properties: Record<string, unknown> };
@@ -377,7 +375,6 @@ it.each([
   },
 );
 
-/** An item pair and an edge between them, on the server and held by the device. */
 let linked: { from: string; to: string; edge: string; version: number };
 async function linkedItems() {
   if (linked) return linked;

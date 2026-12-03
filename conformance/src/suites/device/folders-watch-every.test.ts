@@ -44,11 +44,6 @@ import { ownKeychain } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * `folders watch` with no directory: one process keeping every folder the
- * machine's registry lists in step.
- */
-
 const made: FolderHarness[] = [];
 const held: HeldCommand[] = [];
 const cleanups: Array<() => void> = [];
@@ -59,17 +54,12 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-/** Two folders on one machine and one server, each holding the notes tagged
- *  with its own tag; `events` are the server's changes since both hydrated. */
 async function twoFolders(
   label: string,
   options: {
     events?: (edges: EdgeDoor) => void;
-    /** Answers that come before the folder doors', so the first write meets them. */
     before?: (server: ScriptedServer) => void;
-    /** More folders' settings the server holds, for folders the fixture adds. */
     others?: FolderSettings[];
-    /** Notes the server holds for the first folder when it hydrates. */
     items?: Record<string, Array<{ item: WireItemOptions; tags?: string[] }>>;
   } = {},
 ): Promise<{
@@ -109,7 +99,6 @@ function tagged(tag: string): FolderSettings {
   };
 }
 
-/** A note the server took since the folders hydrated, as its event. */
 function created(
   edges: EdgeDoor,
   id: string,
@@ -126,7 +115,6 @@ function created(
   );
 }
 
-/** What a watch has printed, one JSON value a line. */
 function linesOf(watch: HeldCommand): Array<Record<string, unknown>> {
   // The last line may still be arriving.
   return watch.stdout
@@ -191,7 +179,6 @@ describe("a watch of every folder", () => {
         `a server change did not reach each folder: ${watch.stdout}${watch.stderr}`,
       ).toBe(true);
       expect(sentTitles(a).sort()).toEqual(["Disk A", "Disk B"]);
-      // The pass that sent each is told once it ends.
       for (const harness of [a, b]) {
         expect(
           linesFor(watch, harness.dir).filter(
@@ -203,7 +190,6 @@ describe("a watch of every folder", () => {
     }, WAIT);
     expect(watch.running(), watch.stderr).toBe(true);
     expect(read(a, "Server A.md")).toContain("Server A body");
-    // Each folder holds only what its query names.
     expect(existsSync(join(a.dir, "Server B.md"))).toBe(false);
     const lines = linesOf(watch);
     expect(
@@ -221,7 +207,6 @@ describe("a watch of every folder", () => {
     put(a, "Disk A.md", "---\ntitle: Disk A\n---\nwritten in a\n");
     put(b, "Disk B.md", "---\ntitle: Disk B\n---\nwritten in b\n");
     const before = stores.map(bytesOf);
-    // Another process holds each folder's writer role.
     const locks = [a, b].map((harness) => {
       const lock = new DatabaseSync(
         join(harness.dir, ".marfa", "core.sqlite.writer-lock"),
@@ -290,7 +275,6 @@ describe("a watch of every folder", () => {
       registry: a.registry,
     });
     made.push(gone);
-    // Another process holds b, a watch of it alone.
     const alone = hold(b.folder.watch());
     await vi.waitFor(() => expect(alone.stderr).toContain("watching"), WAIT);
     renameSync(gone.dir, `${gone.dir}-away`);
@@ -300,8 +284,6 @@ describe("a watch of every folder", () => {
       watch.stdout
         .split("\n")
         .filter((line) => line.startsWith(`${dir}: not watched`));
-    // A folder whose directory cannot be found is told with every other
-    // such folder, in one line.
     const missingLines = (): string[] =>
       watch.stdout
         .split("\n")
@@ -343,7 +325,6 @@ describe("a watch of every folder", () => {
       "a line about one folder did not name it",
     ).toEqual([]);
 
-    // Each is taken up once what kept it out is gone.
     alone.interrupt();
     await alone.exited();
     expect((await waiting.folder.confirm()).ok).toBe(true);
@@ -398,8 +379,6 @@ describe("a watch of every folder", () => {
         .split("\n")
         .filter((line) => gone.some((dir) => line.startsWith(`${dir}: `))),
     ).toEqual([]);
-    // Kept listed, since a volume that is away cannot be told from a
-    // directory deleted.
     const after = JSON.parse(readFileSync(a.registry, "utf8")) as {
       folders: Array<{ dir: string }>;
     };
@@ -446,8 +425,6 @@ describe("a watch of every folder", () => {
       expect(existsSync(join(a.dir, "Seed.md"))).toBe(true);
     }, WAIT);
 
-    // An empty directory stands where the folder was, and the folder is
-    // elsewhere.
     const away = `${realpathSync(a.dir)}-away`;
     const told = linesFor(watch, a.dir).length;
     renameSync(a.dir, away);
@@ -467,8 +444,6 @@ describe("a watch of every folder", () => {
     ).toEqual([a.settings.id, b.settings.id].sort());
     await new Promise((resolve) => setTimeout(resolve, 2_000));
 
-    // The original returns, and its edit reaches the server with nothing
-    // added again.
     rmSync(a.dir, { recursive: true });
     renameSync(away, a.dir);
     edit(a, "Seed.md", "\nseed\n", "\nedited after the folder returned\n");
@@ -554,7 +529,6 @@ describe("a watch of every folder", () => {
     put(joined, "Joined.md", "---\ntitle: Joined\n---\njoined the watch\n");
     await vi.waitFor(() => expect(sentTitles(a)).toContain("Joined"), WAIT);
 
-    // Its directory taken away, the folder can be removed, by its listing.
     renameSync(leaving.dir, `${leaving.dir}-away`);
     const removed = await leaving.folder.remove();
     expect(removed.ok, JSON.stringify(removed)).toBe(true);
@@ -634,7 +608,6 @@ describe("a watch of every folder", () => {
     release();
     expect(took, `the watch took ${took} ms to end`).toBeLessThan(3_000);
     expect(watch.exitCode(), watch.stderr).toBe(130);
-    // Each store is whole, and the edit waits for the next sync.
     for (const harness of [a, b]) {
       const status = await harness.folder.status();
       expect(status.ok, JSON.stringify(status)).toBe(true);
@@ -655,8 +628,7 @@ describe("a watch of every folder", () => {
   });
 
   describe("a folder whose sign-in ended", ON_MACOS, () => {
-    // Runs set a server and a key for the whole suite, as the shell does: the
-    // device must run under neither, or the kept sign-in is never the credential.
+    // Runs set a server and a key for the whole suite, as the shell does: the device must run under neither, or the kept sign-in is never the credential.
     beforeEach(() => {
       vi.stubEnv("MARFA_API_URL", "http://127.0.0.1:9");
       vi.stubEnv("MARFA_API_KEY", "marfa_k1_ambient");
@@ -665,9 +637,6 @@ describe("a watch of every folder", () => {
       vi.unstubAllEnvs();
     });
 
-    /** A folder on a second server, which the keychain holds a sign-in for and
-     *  the server has since ended: the write it meets is refused, and the
-     *  token that would renew the sign-in is refused too. */
     async function signedOut(label: string, registry?: string) {
       const b = await folderHarness(label, {
         settings: tagged("b"),
@@ -766,8 +735,7 @@ describe("a watch of every folder", () => {
       expect(watch.exitCode(), watch.stderr).toBe(0);
     });
 
-    /** Runs the watch through about fifteen retries of a folder whose sign-in
-     *  ended, and gives back what the server was sent and the reasons told. */
+    /** Runs the watch through about fifteen retries of a folder whose sign-in ended, and gives back what the server was sent and the reasons told. */
     async function throughRetries(label: string, keptAgain: boolean) {
       const { b, keychain } = await signedOut(label);
       put(b, "Signed out.md", "---\ntitle: Signed out\n---\nmeets the end\n");
@@ -789,8 +757,6 @@ describe("a watch of every folder", () => {
         ).toHaveLength(1);
       }, WAIT);
       const sent = b.server.requests.length;
-      // Ending the sign-in dropped it from the keychain; keeping it again
-      // leaves each retry to find the one that ended, held.
       if (keptAgain) keepSignIn(keychain.path, b.server.url);
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       expect(watch.running(), watch.stderr).toBe(true);
@@ -833,7 +799,6 @@ describe("a watch of every folder", () => {
       const keychain = ownKeychain("marfa-every-keychain-");
       cleanups.push(keychain.remove);
       keepKey(keychain.path, b.server.url, "device-fixture-key-kept-for-b");
-      // The server at b's address is replaced by another instance.
       b.server.answer(
         "GET",
         "/",
@@ -995,7 +960,6 @@ describe("a watch of every folder", () => {
         expect(sentTitles(a), watch.stdout).toEqual(["On A"]);
         expect(sentTitles(b), watch.stdout).toEqual(["On B"]);
       }, WAIT);
-      // A server's root is read with no credential at all.
       const sentToB = b.server.requests
         .slice(from)
         .map((request) => request.headers.authorization)
@@ -1034,7 +998,6 @@ describe("a watch of every folder", () => {
   });
 });
 
-/** Keeps a sign-in for `origin` as `login` would, whose renewal the server refuses. */
 function keepSignIn(keychain: string, origin: string): void {
   execFileSync("security", [
     "add-generic-password",
@@ -1058,7 +1021,6 @@ function keepSignIn(keychain: string, origin: string): void {
   ]);
 }
 
-/** Keeps `key` for `origin`, as `keys keep` would. */
 function keepKey(keychain: string, origin: string, key: string): void {
   execFileSync("security", [
     "add-generic-password",

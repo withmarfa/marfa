@@ -12,14 +12,7 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * A device refuses a server older than the oldest release it works with, at
- * the server's root, before it asks for anything else.
- *
- * Scripted, because the server under test runs the release it was built as.
- * The oldest release is read off the constant the core holds, so the fixture
- * moves with it.
- */
+/** Scripted, because the server under test runs the release it was built as; the oldest release is read off the constant the core holds. */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const OLDEST = /OLDEST_SERVER: &str = "(\d+\.\d+\.\d+)"/.exec(
@@ -30,7 +23,6 @@ const OLDEST = /OLDEST_SERVER: &str = "(\d+\.\d+\.\d+)"/.exec(
 )?.[1];
 if (OLDEST === undefined) throw new Error("the core names no oldest server");
 
-/** The release before `release`, with the last number one lower. */
 function before(release: string): string {
   const [major, minor, patch] = release.split(".").map(Number) as [
     number,
@@ -41,7 +33,6 @@ function before(release: string): string {
   return `${major}.${minor}.${patch - 1}`;
 }
 
-/** The release after `release`, with the last number one higher. */
 function after(release: string): string {
   const [major, minor, patch] = release.split(".").map(Number) as [
     number,
@@ -51,7 +42,6 @@ function after(release: string): string {
   return `${major}.${minor}.${patch + 1}`;
 }
 
-/** The root of a server running `version`, written as the root writes it. */
 function running(version: unknown): Answer {
   const root = answers.root(Number(BUILT_FOR));
   if (root.kind !== "json") throw new Error("the root is not JSON");

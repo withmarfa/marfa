@@ -11,13 +11,7 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * "A device fetches a file larger than its file budget."
- *
- * A budget of 1,000 bytes stands for a budget a long video is over, and a file
- * of 5,000 bytes for the video: the rules are about a file larger than the
- * budget, and no fixture can fetch gigabytes to see them.
- */
+/** A budget of 1,000 bytes stands for one a long video is over, and a file of 5,000 bytes for the video: no fixture can fetch gigabytes. */
 
 let harness: Harness | undefined;
 
@@ -31,7 +25,6 @@ const SIZE = 5000;
 const BUDGET = "1000";
 const TB = 1_000_000_000_000;
 
-/** Bytes that differ from every other seed's and never repeat within a file. */
 function bytesOf(seed: number, size = SIZE): Buffer {
   const bytes = Buffer.alloc(size);
   for (let at = 0; at < size; at += 1) {
@@ -53,7 +46,6 @@ function volume(free: number): string {
   return `volume=${String(TB)}:${String(free)}`;
 }
 
-/** What the cache's folder holds, by name; none where it is not made yet. */
 function inCache(device: CliDevice): string[] {
   const folder = `${device.store}.blobs`;
   return existsSync(folder) ? readdirSync(folder).sort() : [];
@@ -63,18 +55,12 @@ function heldAt(device: CliDevice, hash: string): string {
   return `${device.store}.blobs/${hash.slice("sha256:".length)}`;
 }
 
-/** The bytes the device says its file cache holds. */
 async function heldBytes(device: CliDevice): Promise<number | null> {
   const status = await device.status();
   if (!status.ok) throw new Error(`no status: ${JSON.stringify(status)}`);
   return (status.value as Status).file_cache.held;
 }
 
-/**
- * A device whose copy holds a file item that states `stated` bytes for `hash`,
- * and a note for each of `notes`, which states its own size for the bytes it
- * names.
- */
 async function hydratedWith(
   label: string,
   files: Array<{ hash: string; stated?: number }>,
@@ -117,18 +103,11 @@ async function hydratedWith(
   return made;
 }
 
-/** What a link is asked for, and how it answers. */
 interface Links {
-  /** The `Range` header of each ask of a link, `undefined` where it had none. */
   asked: Array<string | undefined>;
-  /** The path of each link the server gave. */
   given: string[];
 }
 
-/**
- * The blob's link door gives a new link each time, and each link answers as
- * `serve` says for the attempt and the first byte asked for.
- */
 function scriptLinks(
   { server }: Harness,
   hash: string,
@@ -161,7 +140,6 @@ function whole(bytes: Buffer, extra: Partial<Answer> = {}): Answer {
   return { kind: "bytes", status: 200, body: bytes, ...extra } as Answer;
 }
 
-/** What a server that honours ranges answers `from` with. */
 function ranged(bytes: Buffer, from: number): Answer {
   if (from === 0) return whole(bytes);
   return {
@@ -193,7 +171,6 @@ describe("a file larger than the file budget", () => {
   it("is fetched with no stated size, bounded by the link's length", async () => {
     const bytes = bytesOf(2);
     const hash = hashOf(bytes);
-    // The copy holds no item that names the bytes, so it states no size.
     harness = await startHarness("large-unstated");
     const { device } = harness;
     expect((await device.status()).ok).toBe(true);
@@ -249,8 +226,6 @@ describe("a file larger than the file budget", () => {
     const hash = hashOf(bytes);
     harness = await hydratedWith("large-overlong", [{ hash, stated: 3000 }]);
     const { device } = harness;
-    // Once with a length the link states, once with none: the body is longer
-    // than the bound either way.
     const links = scriptLinks(harness, hash, (attempt) =>
       whole(bytes, { unsized: attempt === 2 }),
     );
@@ -284,9 +259,7 @@ describe("a file larger than the file budget", () => {
     expect((await device.blob(bigHash)).ok).toBe(true);
     expect(inCache(device)).toHaveLength(2);
 
-    // The small file was read longest ago, so a trim that went by reading
-    // alone would take it first and then the big one as well. Taking the big
-    // file first leaves the small one, which fits.
+    // The small file was read longest ago, so a trim that went by reading alone would take it first and then the big one as well.
     const set = await device.fileBudget(BUDGET);
     expect(set.ok, JSON.stringify(set)).toBe(true);
     if (set.ok) expect(set.value.trimmed_bytes).toBe(SIZE);
@@ -316,15 +289,13 @@ describe("the file cache after a file larger than the budget is fetched", () => 
     expect((await device.blob(aHash)).ok).toBe(true);
     expect((await device.blob(bHash)).ok).toBe(true);
 
-    // The budget is 1,000 bytes and the file 5,000: the trim after the fetch
-    // cannot take the file being read, and must not take the rest for it.
+    // The budget is 1,000 bytes and the file 5,000: the trim after the fetch cannot take the file being read, and must not take the rest for it.
     const fetched = await device.blob(bigHash);
     expect(fetched.ok, JSON.stringify(fetched)).toBe(true);
     expect(readFileSync(heldAt(device, aHash))).toEqual(a);
     expect(readFileSync(heldAt(device, bHash))).toEqual(b);
     expect(readFileSync(heldAt(device, bigHash))).toEqual(big);
 
-    // Nothing reads it now, so the next trim takes it first, and only it.
     const trimmed = await device.fileBudget(BUDGET);
     expect(trimmed.ok, JSON.stringify(trimmed)).toBe(true);
     if (trimmed.ok) expect(trimmed.value.trimmed_bytes).toBe(SIZE);
@@ -419,8 +390,7 @@ describe("a fetch the volume has no room for", () => {
     expect(broken.ok).toBe(false);
     expect(inCache(device)).toHaveLength(1);
 
-    // 2,000 bytes are still to come: 1,999 free is too few, and 2,000 is
-    // enough, which a check against the whole 5,000 would refuse.
+    // 2,000 bytes are still to come: 1,999 free is too few, and 2,000 is enough, which a check against the whole 5,000 would refuse.
     const refused = await withFault(volume(1999), () => device.blob(hash));
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.refusal.code).toBe("no_room");
@@ -458,7 +428,6 @@ describe("a fetch that stops part way", () => {
     const broken = await device.blob(hash);
     expect(broken.ok).toBe(false);
     if (!broken.ok) expect(broken.refusal.code).toBe("bytes_absent");
-    // The bytes that arrived are kept, named by the hash, and are not the blob.
     const hex = hash.slice("sha256:".length);
     const kept = inCache(device).filter((name) => name.includes(hex));
     expect(kept).toHaveLength(1);
@@ -502,7 +471,6 @@ describe("a fetch that stops part way", () => {
       if (attempt === 1) return whole(bytes, { cut: 3000 });
       if (attempt === 2) return { ...whole(Buffer.alloc(0)), status: 500 };
       if (attempt === 3) {
-        // A range from the wrong place.
         return {
           kind: "bytes",
           status: 206,
@@ -517,13 +485,11 @@ describe("a fetch that stops part way", () => {
     const refused = await device.blob(hash);
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(refused.refusal.code).toBe("bytes_absent");
-    // A link that failed says nothing against the bytes held.
     expect(inCache(device)).toHaveLength(1);
 
     const wrong = await device.blob(hash);
     expect(wrong.ok, "a range from the wrong place was appended").toBe(false);
     if (!wrong.ok) expect(wrong.refusal.code).toBe("bytes_absent");
-    // The bytes held cannot be told to be a start of this file, so they go.
     expect(inCache(device)).toEqual([]);
 
     const fresh = await device.blob(hash);
@@ -598,8 +564,6 @@ describe("a fetch that stops part way", () => {
   });
 
   it("is taken when the link goes quiet part way, as a link that stops", async () => {
-    // A link that sends its length and then fewer bytes, then closes: the
-    // bytes that came are the start of the file, not a file.
     const bytes = bytesOf(15);
     const hash = hashOf(bytes);
     harness = await hydratedWith("resume-short", [{ hash, stated: SIZE }]);
@@ -624,8 +588,6 @@ describe("a fetch that stops part way", () => {
     );
     expect(full.ok, "a fetch that could not write was taken").toBe(false);
     if (!full.ok) expect(full.refusal.code).toBe("storage_full");
-    // A full disk is the one failure that keeps nothing: what was kept would
-    // hold the space the person needs back.
     expect(inCache(device)).toEqual([]);
 
     // The witness: the same fetch, with the disk not full, is taken.

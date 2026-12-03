@@ -11,13 +11,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A purge through a working copy (the device chapter's section "Purging"),
- * against a real server and the real binary: sent at once and never queued,
- * refused with the copy and the queue left as they were, and the item, its
- * edges and its pin taken out once the server answers.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -117,7 +110,6 @@ it("takes the item and its pin out once the server accepts, and the event after 
 
   const device = await hydrated("pinned", ["items.purge"]);
   value(await device.pin(pinned.id));
-  // Trashed by another client, so the copy holds both items in the bin.
   expect((await client.deleteItem(doomed.id)).ok).toBe(true);
   expect((await client.deleteItem(pinned.id)).ok).toBe(true);
   value(await device.catchUp());
@@ -206,7 +198,6 @@ it("refuses a purge the key may not make, keeping the item", async () => {
   expect(refused.ok, "a key without items.purge purged an item").toBe(false);
   if (!refused.ok) expect(refused.refusal.code).toBe("forbidden");
   expect(await trashed(device)).toContain(doomed.id);
-  // Still on the server: the owner's key brings it back.
   expect((await client.restoreItem(doomed.id)).ok).toBe(true);
   expect(value(await device.queue())).toEqual([]);
 });
@@ -217,8 +208,6 @@ it("refuses a purge of an item that moved since the copy read it, keeping it", a
   expect((await client.deleteItem(moved.id)).ok).toBe(true);
   const device = await hydrated("moved", ["items.purge"]);
   expect(await trashed(device)).toContain(moved.id);
-  // Another client brings it back, changes it and trashes it again: the
-  // version moves and the state ends where the copy saw it.
   expect((await client.restoreItem(moved.id)).ok).toBe(true);
   const edited = await client.updateItem(moved.id, {
     properties: { title: "changed elsewhere" },

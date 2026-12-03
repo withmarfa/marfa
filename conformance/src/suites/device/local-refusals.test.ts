@@ -17,18 +17,6 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * "What a device may never do locally, and must refuse."
- *
- * Every rule here is a refusal, and each is a refusal because the silent
- * version is invisible. A dropped filter answers every item and reads as a
- * filter that matched; a dropped tag reads as an item that never had one; a
- * locally resolved conflict reads as agreement. None of them raises anything
- * anywhere, which is why each is written as a refusal rather than as a best
- * effort.
- */
-
-/** An item the copy already holds, so an update has something to be based on. */
 const HELD = { id: "01a00000-0000-7000-8000-00000000000a", version: 3 };
 
 let harness: Harness | undefined;
@@ -50,12 +38,6 @@ async function hydrated(label: string): Promise<Harness> {
   return started;
 }
 
-/**
- * Each expression the server's listing grammar refuses with
- * `validation_error`, beside the reason. An expression the device dropped
- * instead would answer every item, and one it refused some other way would
- * tell a caller something different from what the server tells them.
- */
 const OUTSIDE_THE_GRAMMAR: Array<[string, string]> = [
   ['properties.meta.author.name eq "n1"', "a property path of three names"],
   ['title eq "n1"', "a field the grammar does not know"],
@@ -88,11 +70,6 @@ const OUTSIDE_THE_GRAMMAR: Array<[string, string]> = [
   ["tags contains null", "a null literal after tags contains"],
 ];
 
-/**
- * A refusal refused as the server refuses it: the binary's `validation`
- * class, carrying the server's own `validation_error` beside it, which is
- * what the same expression sent to the server comes back as.
- */
 function expectRefusedAsTheServerDoes(
   outcome: Outcome<unknown>,
   why: string,
@@ -356,8 +333,7 @@ describe("a device refuses a condition its copy cannot answer as the server does
     };
     expect(await ids("backref[parent-of] exists")).toEqual(["n2"]);
     expect(await ids("backref[parent-of] not_exists")).toEqual(["n1"]);
-    // Every note reads "body of <id>", so "body" matches both: the filter,
-    // not the words, leaves one.
+    // Every note reads "body of <id>", so "body" matches both: the filter, not the words, leaves one.
     const hits = async (filter?: string) => {
       const searched = await device.search(
         "body",
@@ -624,8 +600,6 @@ describe("a device refuses a write only the server may make", () => {
         `${type} was refused on a search, and it names no unknown type`,
       ).toEqual([]);
     }
-    // A mistyped name, and a well-formed one nothing registers, are
-    // refused as the server refuses them: `unknown_type`, not an empty page.
     for (const type of ["core.taks", "acme.memo", "core.note.todo"]) {
       for (const outcome of [
         await device.list({ type }),
@@ -682,7 +656,6 @@ describe("a device refuses a write only the server may make", () => {
       "a purge the device could not send was held for later",
     ).toEqual([]);
 
-    // A purge is an item's: the binary offers none outside `items`.
     const bare = await harness.device.attempt(["purge", "n1"]);
     expect(bare.ok).toBe(false);
     if (!bare.ok) expect(bare.refusal.code).toBe("usage");
@@ -723,8 +696,6 @@ describe("a device refuses a write only the server may make", () => {
         elsewhere.server.requests[0].headers.authorization,
       ).toBeUndefined();
 
-      // And nothing reached the store, which is the half the rule is about:
-      // a refusal reported after an item had landed would be a refusal in name.
       const after = await harness!.device.status();
       expect(after.ok).toBe(true);
       if (after.ok) {
@@ -744,10 +715,7 @@ describe("a device refuses a write only the server may make", () => {
         "core.note": [{ item: { id: HELD.id, version: HELD.version } }],
       },
     });
-    // A write the server accepts and never answers, so the drain sending it
-    // stays running and holds the store. `catch-up` will not do: it ends
-    // when it reaches the head whatever the stream does, so a second
-    // command meeting it would be meeting a race rather than a rule.
+    // A write the server accepts and never answers, so the drain sending it stays running and holds the store; `catch-up` will not do, as it ends at the head whatever the stream does.
     const queued = await harness.device.create({
       type: "core.note",
       properties: { title: "held open", body: "held open" },
@@ -759,9 +727,7 @@ describe("a device refuses a write only the server may make", () => {
     scriptWrites(harness.server, { create: [{ kind: "stall" }] });
 
     const writer = harness.device.hold(["drain"]);
-    // Waited for rather than assumed: the claim is taken when the process
-    // opens the store, and a fixture that raced it would read the refusals
-    // below as a device with no lock at all.
+    // Waited for rather than assumed: the claim is taken when the process opens the store, and a fixture that raced it would read the refusals below as a device with no lock at all.
     await vi.waitFor(
       () => {
         expect(
@@ -796,9 +762,7 @@ describe("a store opened to read writes nothing from the server either", () => {
         "core.note": [{ item: { id: HELD.id, version: HELD.version } }],
       },
     });
-    // Named a server that is not one: a reading handle is refused before
-    // any server is resolved, so resolving one cannot fail it, or refresh
-    // a kept token for a command that will never send.
+    // A reading handle is refused before any server is resolved, so naming a server that is not one cannot fail it.
     const readsBefore = harness.server.requests.length;
     const reader = harness.device.reopen({
       reader: true,
@@ -835,11 +799,9 @@ describe("a store opened to read writes nothing from the server either", () => {
   });
 });
 
-/** Every write door, against a device that is not the writer. */
 async function expectRefusedAsReader(
   second: DeviceUnderTest,
   writer: { running: () => boolean },
-  /** The one write the fixture queued on purpose, to hold the store open. */
   holding: string,
 ): Promise<void> {
   const created = await second.create({
@@ -864,14 +826,11 @@ async function expectRefusedAsReader(
     "a second opener drained the queue, so it would write verdicts onto writes the writer is still sending",
   ).toBe(false);
 
-  // Reading still works, which is the whole point of it being a handle
-  // rather than a refusal to open.
   const read = await second.list();
   expect(
     read.ok,
     `a reading handle could not read, so the second opener is refused rather than limited: ${JSON.stringify(read)}`,
   ).toBe(true);
-  // And nothing the reader attempted reached the store.
   const queue = await second.queue();
   expect(queue.ok).toBe(true);
   if (!queue.ok) return;
@@ -879,10 +838,7 @@ async function expectRefusedAsReader(
     queue.value.map((row) => row.id),
     "a write from a reading handle was refused and queued anyway, so the refusal is a message and not a rule",
   ).toEqual([holding]);
-  // The control on all of it: the writer was still running, so the
-  // refusals above are the handle rather than a store that refuses
-  // everybody. Read last, because a writer that exited partway through
-  // would make the earlier refusals mean nothing.
+  // The control on all of it: the writer was still running, so the refusals above are the handle rather than a store that refuses everybody. Read last, because a writer that exited partway would make the earlier refusals mean nothing.
   expect(
     writer.running(),
     "the process holding the writer handle exited while this ran, so the refusals above were a store with no writer at all rather than a store with another one",
@@ -910,8 +866,6 @@ describe("a device refuses to decide what the server decides", () => {
     });
     expect(edit.ok).toBe(true);
 
-    // The read after the answer finds the item one version on, with a line
-    // another device wrote, so the answer and the read tell apart.
     scriptWrites(harness.server, {
       read: [
         answers.updated(
@@ -941,11 +895,6 @@ describe("a device refuses to decide what the server decides", () => {
       harness.server.requests.find((request) => request.method === "PATCH")
         ?.body ?? "{}",
     ) as { properties: Record<string, string> };
-    // Four values are in play: the one the copy held, the one the caller
-    // wrote, the one the answer carried and the one the read after it
-    // returned. A device that merged would produce a fifth, and nothing
-    // anywhere would show it: the copy would simply hold a value neither
-    // writer ever wrote.
     expect(
       sent.properties.body,
       "the device sent something other than the value it was handed, so it combined its own field with the one the copy held",
@@ -971,8 +920,7 @@ describe("a device refuses to decide what the server decides", () => {
       },
     });
 
-    // A local create: version 0, which the server never mints. Not 1, which
-    // would be a version the device decided the item was at.
+    // A local create: version 0, which the server never mints; not 1.
     const created = await harness.device.create({
       type: "core.note",
       properties: { title: "local", body: "local" },
@@ -987,9 +935,6 @@ describe("a device refuses to decide what the server decides", () => {
       "an item the server has never seen carries a version the server mints, so nothing can tell it from an item the server has answered for",
     ).toBe(0);
 
-    // An update to a held item: the version stays where the server put it
-    // until the server answers. A device that advanced it would base its
-    // next write on a version that exists nowhere.
     const edit = await harness.device.update(HELD.id, {
       properties: { title: "edited" },
       version: HELD.version,
@@ -1003,15 +948,12 @@ describe("a device refuses to decide what the server decides", () => {
       "the device advanced the version of an item nobody has answered for, so the next update is based on a version the server never minted",
     ).toBe(HELD.version);
 
-    // And the server's number is taken when it arrives, which is the
-    // control: the version moves, it just does not move here.
+    // And the server's number is taken when it arrives, which is the control: the version moves, it just does not move here.
     scriptWrites(harness.server, {
       read: [
         answers.updated(
           wireItem({ id: created.value.item_id ?? "a", version: 1 }),
         ),
-        // The read after the update's answer finds the item a version on from
-        // the one the answer names.
         answers.updated(wireItem({ id: HELD.id, version: HELD.version + 2 })),
       ],
       create: [
@@ -1061,8 +1003,6 @@ describe("a device refuses to decide what the server decides", () => {
     if (!drained.ok) return;
     expect(drained.value.verdicts[0]?.verdict).toBe("blocked");
 
-    // It reports and stops. Nothing is written on the device's authority:
-    // not a chosen value, not a version, not a second write.
     const read = await harness.device.get(HELD.id);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
@@ -1078,7 +1018,6 @@ describe("a device refuses to decide what the server decides", () => {
       "the device sent a resolution of its own after the server refused to make one",
     ).toBe(before);
 
-    // And the binary offers no door for resolving one by hand.
     const offered = await harness.device.attempt(["resolve", HELD.id]);
     expect(
       offered.ok,
@@ -1094,9 +1033,6 @@ describe("a device refuses to send less than it was given", () => {
         "core.note": [{ item: { id: HELD.id, version: HELD.version } }],
       },
     });
-    // Tags it can queue: each becomes its own write, waiting on the create.
-    // Not dropped, and not folded into the create's body — where one verdict
-    // would answer for the item and the tags together.
     const created = await harness.device.create({
       type: "core.note",
       properties: { title: "asked for tags", body: "asked for tags" },
@@ -1116,10 +1052,6 @@ describe("a device refuses to send less than it was given", () => {
       "the create dropped the tags it was asked for and answered as though it had not been asked, which is the one failure nothing anywhere reports",
     ).toEqual(["alpha", "beta"]);
 
-    // An edge it cannot queue from this door: the create offers no way to
-    // name one, so a caller naming one is refused rather than having it
-    // quietly ignored. A door that accepted the flag and did nothing with it
-    // is exactly what this statement forbids.
     const withEdge = await harness.device.attempt([
       "items",
       "create",
@@ -1140,8 +1072,6 @@ describe("a device refuses to send less than it was given", () => {
         `the create refused the edge for some other reason than not offering it: ${withEdge.refusal.raw}`,
       ).toBe("usage");
     }
-    // And the refusal left nothing behind, which is what refusing the create
-    // rather than part of it means.
     const after = await harness.device.queue();
     expect(after.ok).toBe(true);
     if (!after.ok) return;
@@ -1157,10 +1087,6 @@ describe("a device refuses to send less than it was given", () => {
         "core.note": [{ item: { id: HELD.id, version: HELD.version } }],
       },
     });
-    // A property this build has never heard of, beside one it has. The
-    // rule is that neither is dropped: a device that quietly sent only the
-    // fields it knew would answer as though it had not been asked for the
-    // other, and nothing anywhere would say so.
     const edit = await harness.device.update(HELD.id, {
       properties: {
         title: "known",
@@ -1250,8 +1176,6 @@ describe("a device holds an edge only from an item it holds", () => {
       "the refused edge is held all the same",
     ).toEqual([]);
 
-    // A type the slice holds whole is held whatever its source, so the same
-    // edge of that type is taken.
     expect(
       (
         await device.hydrate(["core.note"], "library", {

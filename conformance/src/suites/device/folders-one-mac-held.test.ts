@@ -110,7 +110,6 @@ describe("folders on one Mac", () => {
         version: 1,
       }),
     );
-    // Heard without a pull, so only the sweep can bring the file back.
     const heard = await a.folder.device().catchUp();
     expect(heard.ok && heard.value.applied).toBe(1);
 
@@ -180,7 +179,6 @@ describe("folders on one Mac", () => {
       "a folder cannot sit inside another",
     );
 
-    // A folder inside, on another machine's registry say, is its own.
     mkdirSync(join(harness.dir, "inner", ".marfa"), { recursive: true });
     copyFileSync(
       join(harness.dir, ".marfa", "core.sqlite"),
@@ -195,7 +193,6 @@ describe("folders on one Mac", () => {
       sentTitles(harness),
       "the walk went into a folder inside this one",
     ).toEqual(["Ours"]);
-    // Nor does a pull write where its walk never reads back.
     expect(
       existsSync(join(harness.dir, "inner", "Placed.md")),
       "a pull wrote into a folder inside this one",
@@ -221,7 +218,6 @@ describe("folders on one Mac", () => {
         )?.id,
       );
 
-    // Another folder's state lands in the directory, and a file goes.
     mkdirSync(join(harness.dir, "inner", ".marfa"), { recursive: true });
     copyFileSync(
       join(harness.dir, ".marfa", "core.sqlite"),
@@ -303,7 +299,6 @@ describe("folders on one Mac", () => {
     put(a, "Loose.txt", "loose only here\n");
     expect((await a.folder.push()).ok).toBe(true);
     const loose = String(sentCreates(a)[0]?.id);
-    // Copied and deleted, each is a new inode where it went.
     for (const name of ["Moved.md", "Loose.txt"]) {
       copyFileSync(join(a.dir, name), join(b.dir, name));
       rmSync(join(a.dir, name));
@@ -317,8 +312,6 @@ describe("folders on one Mac", () => {
       [moved, loose].map((id) => deletesOf(a.server, id)),
       "a file moved by copy and delete was trashed: its id or its bytes were not looked for",
     ).toEqual([0, 0]);
-    // The note's copy carries its id line. The text file's carries nothing,
-    // so the other folder knows it only by the binding kept here.
     const from = b.server.requests.length;
     expect((await b.folder.push()).ok).toBe(true);
     expect(
@@ -366,7 +359,6 @@ describe("folders on one Mac", () => {
   });
 
   it("takes a file item at a document name moved to another folder as that item, and holds one found in no folder until the person trashes it", async () => {
-    // Plain text a server holds as files, each at a document name.
     const files = {
       moved: ["01a00000-0000-7000-8000-0000000042a1", "notes.md"],
       copied: ["01a00000-0000-7000-8000-0000000042a2", "copied.markdown"],
@@ -442,9 +434,6 @@ describe("folders on one Mac", () => {
   it.each(["leaving", "arriving"])(
     "keeps one item when a file item both folders hold moves between them and the %s folder scans first",
     async (first) => {
-      // File items carry nothing that names their item, so only the
-      // binding the folder they left keeps tells the other folder which
-      // item each is. `skip.dat` goes where the other folder ignores it.
       const files = {
         photo: ["01a00000-0000-7000-8000-0000000043a1", "photo.bin"],
         notes: ["01a00000-0000-7000-8000-0000000043a2", "notes.md"],
@@ -452,7 +441,6 @@ describe("folders on one Mac", () => {
         gone: ["01a00000-0000-7000-8000-0000000043a4", "gone.bin"],
       } as const;
       const taken = [files.photo, files.notes];
-      // A note carries its id line, so it is followed by that line.
       const plan = "01a00000-0000-7000-8000-0000000043a5";
       const bytesOf = (name: string) => Buffer.from(`the bytes of ${name}\n`);
       const both = { types: ["core.file", "core.note"] };
@@ -489,7 +477,6 @@ describe("folders on one Mac", () => {
         const swept = await a.folder.push();
         expect(swept.ok, JSON.stringify(swept)).toBe(true);
         if (!swept.ok) return;
-        // The file found nowhere carries no id line, so it is held.
         expect(swept.value.scan.trashed).toEqual([]);
         expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
           files.gone[1],
@@ -498,8 +485,6 @@ describe("folders on one Mac", () => {
           expect(swept.value.scan.moved_away).toBe(4);
           return;
         }
-        // Not yet taken there, the file items keep their bindings here, and
-        // nothing is written over them; the note is followed by its id.
         expect(swept.value.scan.moved_away).toBe(2);
         expect(swept.value.pull?.elsewhere).toBe(3);
         for (const name of ["photo.bin", "notes.md", "Plan.md"]) {
@@ -508,7 +493,6 @@ describe("folders on one Mac", () => {
             `${name} was written again before the other folder took it`,
           ).toBe(false);
         }
-        // A file the other folder does not take is written again here.
         expect(readFileSync(join(a.dir, "skip.dat"))).toEqual(
           bytesOf("skip.dat"),
         );
@@ -524,8 +508,6 @@ describe("folders on one Mac", () => {
         await arriving();
         await leaving();
       }
-      // Once taken there, the folder it left lets the bindings go and, as
-      // its query still holds the items, writes their files again.
       const settled = await a.folder.push();
       expect(settled.ok, JSON.stringify(settled)).toBe(true);
       expect((await b.folder.push()).ok).toBe(true);
@@ -565,7 +547,6 @@ describe("folders on one Mac", () => {
 
   it("gives a fresh id to a moved file whose item the server will not show, and pins one it shows", async () => {
     const shown = "01a00000-0000-7000-8000-0000000039d1";
-    // Trashed, or of a type this key cannot read: the server answers both alike.
     const unseen = "01a00000-0000-7000-8000-0000000039d2";
     const note = (id: string, title: string) => ({
       item: { id, properties: { title, body: `${title}\n` } },
@@ -661,8 +642,6 @@ describe("folders on one Mac", () => {
     expect((await a.folder.pull()).ok).toBe(true);
     renameSync(join(a.dir, "Kept.md"), join(b.dir, "Kept.md"));
     expect((await b.folder.push()).ok).toBe(true);
-    // An editor there saves it atomically, unchanged: a new inode, bound to
-    // the item, and nothing sent that would write the file back here.
     saveAtomically(b, "Kept.md", read(b, "Kept.md"));
     expect((await b.folder.push()).ok).toBe(true);
 
@@ -698,7 +677,6 @@ describe("folders on one Mac", () => {
         { tags: ["b"] },
       ),
     );
-    // This folder hears first, and keeps the file it no longer holds.
     const left = await a.folder.push();
     expect(left.ok && left.value.pull?.unmatched).toBe(1);
     copyFileSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
@@ -854,13 +832,11 @@ describe("folders on one Mac", () => {
     rmSync(join(a.dir, "Gone.md"));
     const kept = await b.folder.push();
     expect(kept.ok && kept.value.pull?.unmatched).toBe(1);
-    // The folder it left sees it gone while the other folder is listed.
     expect((await a.folder.push()).ok).toBe(true);
     const removed = await b.folder.remove();
     expect(removed.ok, JSON.stringify(removed)).toBe(true);
     expect(idIn(b, "Plan.md")).toBe(plan.id);
 
-    // A folder it remembers and can no longer open may hold either file.
     await heldAfterMove(a, { id: plan.id, path: "Plan.md" }, gone.id, {
       seen: true,
     });
@@ -899,7 +875,6 @@ describe("folders on one Mac", () => {
     expect((await b.folder.push()).ok).toBe(true);
     expect(edges.placements(b.settings.id).get(photo)).toBe("photo.bin");
     expect((await a.folder.push()).ok).toBe(true);
-    // An editor there replaces it, and that folder sends the new bytes.
     saveAtomically(b, "photo.bin", Buffer.from("edited photo bytes\n"));
     const sent = await b.folder.push();
     expect(sent.ok, JSON.stringify(sent)).toBe(true);
@@ -945,7 +920,6 @@ describe("folders on one Mac", () => {
     const widened = await b.folder.push();
     expect(widened.ok, JSON.stringify(widened)).toBe(true);
     expect(idIn(b, "Plan.md")).toBe(plan.id);
-    // The widened folder writes the other item's file too.
     expect(idIn(b, "Gone.md")).toBe(gone.id);
 
     await heldAfterMove(a, { id: plan.id, path: "Plan.md" }, gone.id);
@@ -991,7 +965,6 @@ describe("folders on one Mac", () => {
     );
     const left = await a.folder.push();
     expect(left.ok && left.value.pull?.unmatched).toBe(1);
-    // The earlier take-in preserved the inode and recorded a folder write.
     renameSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
     rmSync(join(a.dir, "Gone.md"));
     expect((await b.folder.push()).ok).toBe(true);
@@ -1121,7 +1094,6 @@ describe("folders on one Mac", () => {
     );
     expect((await a.folder.pull()).ok).toBe(true);
     expect((await b.folder.pull()).ok).toBe(true);
-    // The other folder's file of the item becomes another name of this one's.
     rmSync(join(b.dir, "Plan.md"));
     linkSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
     expect((await b.folder.push()).ok).toBe(true);
@@ -1416,7 +1388,6 @@ describe("folders on one Mac", () => {
       expect((await a.folder.push()).ok).toBe(true);
       expect((await b.folder.push()).ok).toBe(true);
 
-      // The item leaves the first folder by a tag and enters the second.
       edges.events.push(
         copyItemEvent(
           String(edges.events.length + 2),
@@ -1459,8 +1430,7 @@ describe("folders on one Mac", () => {
         caught.value.pull?.unmatched,
       ]).toEqual(byState ? [1, 0] : [0, 1]);
 
-      // Gone.md exercises the same deletion sweep, which holds it while
-      // another folder is on the Mac.
+      // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
       rmSync(join(a.dir, "Gone.md"));
       expect((await a.folder.push()).ok).toBe(true);
       await pastTheGrace();
@@ -1496,7 +1466,6 @@ describe("folders on one Mac", () => {
       properties: { title: "Brief", body: "the brief\n" },
     };
     const picture = Buffer.from("a picture fetched in the brief's pull\n");
-    // The creation time puts the blob fetch in the pull that writes Brief.md.
     const image = {
       id: "01a00000-0000-7000-8000-0000000041d4",
       type: "core.file.image",
@@ -1622,14 +1591,12 @@ describe("folders on one Mac", () => {
     const left = await a.folder.pull();
     expect(left.ok && left.value.unmatched, JSON.stringify(left)).toBe(1);
 
-    // The person's edit is read and queued, not sent.
     writeFileSync(
       join(a.dir, "Plan.md"),
       read(a, "Plan.md").replace("the plan\n", "the plan, edited\n"),
     );
     const queued = await a.folder.scan();
     expect(queued.ok && queued.value.updated, JSON.stringify(queued)).toBe(1);
-    // Newer metadata rewrites the file, with the queued edit in it.
     edges.events.push(
       copyItemEvent(
         String(edges.events.length + 2),
@@ -1727,8 +1694,6 @@ describe("folders on one Mac", () => {
     const other = scriptFolderItem(harness.server, {
       query: { types: ["core.note"] },
     });
-    // Its state removed by hand and the directory added again under
-    // another folder: listed under the one it follows now.
     rmSync(join(harness.dir, ".marfa"), { recursive: true, force: true });
     const again = await harness.folder.add(other.id);
     expect(again.ok, JSON.stringify(again)).toBe(true);
@@ -1738,7 +1703,6 @@ describe("folders on one Mac", () => {
       "the registry kept the folder the directory followed before",
     ).toEqual([other.id]);
 
-    // A hand-written duplicate reads once, however its directory is spelled.
     const written = JSON.parse(readFileSync(harness.registry, "utf8")) as {
       folders: Array<{ dir: string; folder: string }>;
     };
@@ -1749,7 +1713,6 @@ describe("folders on one Mac", () => {
     const once = await harness.folder.list();
     expect(once.ok && once.value.length, "an entry was listed twice").toBe(1);
 
-    // A directory that reads and holds no folder is no folder.
     rmSync(join(harness.dir, ".marfa"), { recursive: true, force: true });
     const dropped = await harness.folder.list();
     expect(
@@ -1836,7 +1799,6 @@ describe("folders on one Mac", () => {
     const listed = await a.folder.list();
     expect(listed.ok && listed.value.length).toBe(2);
 
-    // The folder lists itself under its new name at its next pass.
     const there = new CliFolder(renamed, {
       binary: requireBinary(),
       url: a.server.url,

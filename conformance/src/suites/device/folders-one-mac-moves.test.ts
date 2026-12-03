@@ -202,8 +202,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       const here = await harness.folder.list();
       expect(here.ok && here.value.length).toBe(2);
 
-      // A folder whose directory is missing stays listed, since it cannot
-      // be told from one renamed or unmounted, until it is removed.
       const gone = await folderHarness("registry-gone", {
         sharing: { server: harness.server, key: KEY },
         registry: harness.registry,
@@ -227,8 +225,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       await elsewhere.stop();
     }
 
-    // Removing one takes it off the list and leaves its files, and is
-    // refused while a write waits, which would be lost with it.
     scriptFolderWrites(second);
     put(second, "kept.md", "---\ntitle: Kept\n---\nstays\n");
     expect((await second.folder.scan()).ok).toBe(true);
@@ -254,7 +250,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const { a, b, edges } = await onOneMac(
       "copy-or-move",
       { query: { types: ["core.note"] } },
-      // Its copy holds every note, and its query none of these.
       { query: { types: ["core.note"], filter: 'tags contains "b"' } },
       {
         "core.note": [
@@ -266,7 +261,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       },
     );
     expect((await a.folder.pull()).ok).toBe(true);
-    // A file that cannot carry an id moves by its identity.
     put(a, "Loose.txt", "loose words\n");
     expect((await a.folder.push()).ok).toBe(true);
     const loose = String(sentCreates(a)[0]?.id);
@@ -294,7 +288,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     ).toBe("Moving.md");
     expect(edges.placements(b.settings.id).get(loose)).toBe("Loose.txt");
 
-    // The folder it left finds both moved, and trashes nothing.
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
     const swept = await a.folder.push();
@@ -318,7 +311,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect((await a.folder.push()).ok).toBe(true);
     const notes = sentCreates(a).map((sent) => String(sent.id));
     expect(notes).toHaveLength(2);
-    // Moved, the file keeps its identity; copied and deleted, its bytes.
     renameSync(join(a.dir, "Loose.txt"), join(b.dir, "Loose.md"));
     copyFileSync(join(a.dir, "Copied.txt"), join(b.dir, "Copied.md"));
     rmSync(join(a.dir, "Copied.txt"));
@@ -343,8 +335,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     ]);
     for (const sent of creates) expect(notes).not.toContain(sent.id);
 
-    // The folder it left sweeps its missing files: the words live on in the
-    // new items, and a new item is never the one trashed.
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
     expect((await a.folder.push()).ok).toBe(true);
@@ -438,8 +428,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     renameSync(join(a.dir, "Moved.md"), join(b.dir, "Moved.md"));
     rmSync(join(a.dir, "Deleted.md"));
 
-    // With no server to read its item from, the moved file waits rather
-    // than becoming a new item.
     const early = await b.folder.scan();
     expect(early.ok, JSON.stringify(early)).toBe(true);
     if (!early.ok) return;
@@ -448,8 +436,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       ["Moved.md", "waiting"],
     ]);
 
-    // The folder it left looks on the disk, and does not wait for the
-    // folder it went to to scan it.
+    // The folder it left looks on the disk, and does not wait for the folder it went to to scan it.
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
     const swept = await a.folder.push();
@@ -466,8 +453,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(swept.value.scan.unsure.map((file) => file.path)).toEqual([
       "Deleted.md",
     ]);
-    // Written anew here before the other folder takes it, the moved file
-    // would read there as a copy.
     expect(swept.value.pull?.elsewhere).toBe(1);
     expect(
       swept.value.pull?.flagged.filter((file) => file.item === moved),
@@ -475,7 +460,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     ).toEqual([]);
     expect(existsSync(join(a.dir, "Moved.md"))).toBe(false);
 
-    // Where it went, it is the same item.
     const taken = await b.folder.push();
     expect(taken.ok, JSON.stringify(taken)).toBe(true);
     expect(sentCreates(b)).toEqual([]);
@@ -513,9 +497,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     ).toBe(false);
     expect(pulled.value.unwritten).toBe(1);
 
-    // The next pass journals it and writes nothing back. The file never
-    // carried its id, so the folder it went to makes it a new item, and the
-    // grace sweep settles the old one (`folder-files/delete-grace`).
     const left = await a.folder.push();
     expect(left.ok, JSON.stringify(left)).toBe(true);
     if (!left.ok) return;
@@ -549,7 +530,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
             },
           },
         ],
-        // Another folder's file of the same name is not the missing one.
         "core.bookmark": [
           {
             item: {
@@ -663,8 +643,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       expect(read(b, "Plan.md")).toContain("changed elsewhere\n");
       expect(edges.placements(b.settings.id).get(plan.id)).toBe("Plan.md");
 
-      // Gone.md exercises the same deletion sweep, which holds it while
-      // another folder is on the Mac.
+      // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
       rmSync(join(a.dir, "Gone.md"));
       expect((await a.folder.push()).ok).toBe(true);
       await pastTheGrace();
@@ -854,8 +833,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     ).toBe(false);
     expect(edges.placements(b.settings.id).get(plan.id)).toBe("Plan.md");
 
-    // The other way round: the folder holding the item writes its own file
-    // first, and the folder it left keeps its file, and so its placement.
     retag(brief);
     expect((await b.folder.push()).ok).toBe(true);
     const stayed = await a.folder.push();
@@ -877,8 +854,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     );
   });
 
-  /** Two directories of one folder on the Mac, each with a file of `kept`
-   *  and of `left`, which a narrowing to `vkeep` leaves out. */
   async function sameFolderTwice(label: string) {
     const kept = {
       id: "01a00000-0000-7000-8000-0000000023c1",
@@ -920,7 +895,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     return { ...held, kept, left, query };
   }
 
-  /** Pushes `folder` and asserts it kept `VB.md` as unmatched. */
   async function keptUnmatched(folder: FolderHarness, why: string) {
     const before = read(folder, "VB.md");
     const pushed = await folder.folder.push();
@@ -964,7 +938,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     } finally {
       chmodSync(a.dir, 0o755);
     }
-    // Readable again, the other directory has not read the narrowing yet.
     await keptUnmatched(
       b,
       "a directory took the file away once the other directory of its folder, not yet narrowed, could be read",
@@ -1098,8 +1071,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect((await b.folder.push()).ok).toBe(true);
     const moved = read(a, "Plan.md");
     renameSync(join(a.dir, "Plan.md"), join(b.dir, "Plan.md"));
-    // Gone.md exercises the same deletion sweep, which holds it while
-    // another folder is on the Mac.
+    // Gone.md is the witness: the same deletion sweep holds it while another folder is on the Mac.
     rmSync(join(a.dir, "Gone.md"));
     const kept = await b.folder.push();
     expect(kept.ok && kept.value.pull?.unmatched).toBe(1);
@@ -1123,7 +1095,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "a folder ended its placement of an item its own query still holds",
     ).toBe("Plan.md");
 
-    // The file stays where the person put it, unmatched there.
     const again = await b.folder.push();
     expect(again.ok && again.value.pull?.unmatched).toBe(1);
     expect(
@@ -1138,7 +1109,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       deletesOf(a.server, plan.id) + deletesOf(b.server, plan.id),
       "a folder sent a delete of the item whose file the person moved",
     ).toBe(0);
-    // The scripted server drops an item it is sent a delete of.
     await trashHeldFiles(a, ["Gone.md"]);
     expect(door.rows.has(gone.id)).toBe(false);
     expect(door.rows.get(plan.id)?.properties.body).toBe("the plan\n");
@@ -1214,7 +1184,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
   ])(
     "adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)",
     async ({ mode, previous }) => {
-      // The bytes the fault `create-before-rename` writes.
       const bytes = Buffer.from("appeared meanwhile\n");
       const photo = {
         id: "01a00000-0000-7000-8000-0000000023e1",
@@ -1314,7 +1283,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
         );
       };
       expect(await deletes()).toEqual([]);
-      // The replacement at this path belongs to a different item.
       expect(await heldIn(b)).toEqual(previous ? ["photo.png"] : []);
       if (previous) {
         const trashed = await b.folder.trashHeld(["photo.png"]);
@@ -1488,8 +1456,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     expect(moved.ok && moved.value.scan.created).toBe(0);
     expect(idIn(b, "Plan.md")).toBe(plan.id);
 
-    // An editor that held the file saves it back, inside the grace: the
-    // binding of that path still names the item.
     const scanned = await a.folder.scan();
     expect(scanned.ok && scanned.value.missing).toBe(1);
     writeFileSync(
@@ -1521,12 +1487,10 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     put(a, "Loose.txt", "shared words\n");
     expect((await a.folder.push()).ok).toBe(true);
     const loose = String(sentCreates(a)[0]?.id);
-    // Its own item in the other folder, with the same bytes.
     put(b, "Unrelated.txt", "shared words\n");
     expect((await b.folder.push()).ok).toBe(true);
     expect(sentCreates(a)).toHaveLength(2);
 
-    // And a copy of that one it has not scanned: bytes it knows as another item.
     put(b, "Unrelated copy.txt", "shared words\n");
 
     rmSync(join(a.dir, "Loose.txt"));
@@ -1535,7 +1499,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
-    // A text file carries no id line, so its delete waits for the person.
     expect(swept.value.scan.moved_away).toBe(0);
     expect(deletesOf(a.server, loose)).toBe(0);
     expect(await heldIn(a)).toEqual(["Loose.txt"]);
@@ -1594,7 +1557,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "this directory stands alone, since the folder registry cannot be read",
     );
 
-    // Adding a folder rebuilds the registry before the other folders list themselves.
     const added = await folderHarness("unreadable-registry-c", {
       sharing: { server: a.server, key: KEY },
       folder: third,
@@ -1677,7 +1639,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "Held.md",
     ]);
 
-    // Inside the grace, the move cannot be told either.
     rmSync(join(a.dir, "Graced.md"));
     expect((await a.folder.push()).ok).toBe(true);
     changeElsewhere(held, graced);
@@ -1707,7 +1668,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const { a, b, door, edges } = await onOneMac(
       "move-changed-elsewhere",
       { query: { types: ["core.note"] } },
-      // Its copy holds the note, and its query does not.
       { query: { types: ["core.bookmark"] } },
       { "core.note": [{ item: moved }] },
     );
@@ -1760,8 +1720,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       notes: "their annotation",
     });
 
-    // Past the grace, the folder it left finds it moved and trashes nothing,
-    // and neither folder makes another item of it.
     await pastTheGrace();
     const swept = await a.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
@@ -1788,12 +1746,10 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       { "core.note": [{ item: note }] },
     );
     expect((await a.folder.pull()).ok).toBe(true);
-    // A note at a name that cannot carry an id follows by its identity.
     put(a, "Loose.txt", "loose words\n");
     expect((await a.folder.push()).ok).toBe(true);
     const loose = String(sentCreates(a)[0]?.id);
 
-    // Edited, not yet scanned or sent, and then moved.
     writeFileSync(
       join(a.dir, "Moved.md"),
       read(a, "Moved.md").replace("words\n", "words, edited before the move\n"),
@@ -1817,7 +1773,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "loose words, edited before\n",
     );
 
-    // Edited again where it went.
     writeFileSync(
       join(b.dir, "Moved.md"),
       read(b, "Moved.md").replace(
@@ -1834,7 +1789,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       "loose words, edited after\n",
     );
 
-    // Past the grace the folder it left trashes nothing and makes nothing.
     expect((await a.folder.push()).ok).toBe(true);
     await pastTheGrace();
     const swept = await a.folder.push();
@@ -1862,7 +1816,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       { "core.note": [{ item: note }] },
     );
     expect((await a.folder.pull()).ok).toBe(true);
-    // The scan reads the edit and queues it; nothing sends it before the move.
     writeFileSync(
       join(a.dir, "Queued.md"),
       read(a, "Queued.md").replace("words\n", "words, edited and queued\n"),
@@ -1885,10 +1838,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       door.rows.get(note.id)?.properties.body,
       "the edit the folder had queued when the file moved was lost",
     ).toBe("the person's words, edited and queued\n");
-    // The edit queued in the folder it left is sent beside the receiving
-    // folder's own copy of it, from the same version, so the server keeps
-    // the later of the two as a conflicted copy of the item. The move itself
-    // makes no item.
     const others = [...door.rows.entries()].filter(
       ([id, row]) => row.type === "core.note" && id !== note.id,
     );
@@ -1974,7 +1923,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
     const pulled = await a.folder.push();
     expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
     if (!pulled.ok) return;
-    // The other folder's file of the item is its own, not this one moved.
     expect(
       pulled.value.pull?.revived,
       "a file deleted where both folders hold its item was not written back from another device's change",
@@ -2027,7 +1975,6 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       chmodSync(b.dir, 0o755);
     }
 
-    // Readable again, the folder it went to takes it as the item.
     const from = b.server.requests.length;
     expect((await a.folder.push()).ok).toBe(true);
     expect(existsSync(join(a.dir, "Moved.md"))).toBe(false);

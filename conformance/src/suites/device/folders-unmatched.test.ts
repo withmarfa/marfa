@@ -30,15 +30,6 @@ import {
 
 const execute = promisify(execFile);
 
-/**
- * "A folder's unmatched files can be listed and removed after confirmation."
- *
- * An unmatched file is one the folder keeps because its item left the query
- * by a retype. Three items start out in the folder and are retyped out of the
- * query at the next catch-up, so each file is unmatched; the cases then make
- * some of them ones that must stay.
- */
-
 const started: FolderHarness[] = [];
 afterEach(async () => {
   for (const made of started.splice(0)) await made.stop();
@@ -55,7 +46,6 @@ interface Made {
   door: ReturnType<typeof scriptFolderWrites>;
 }
 
-/** A folder holding `count` notes, each written as a file and then retyped out of its query. */
 async function unmatchedFolder(label: string, count = 3): Promise<Made> {
   const items = Array.from({ length: count }, (_, at) => note(at + 1));
   const harness = await folderHarness(label, {
@@ -100,7 +90,6 @@ async function unmatchedFolder(label: string, count = 3): Promise<Made> {
   return { harness, edges, door };
 }
 
-/** The paths the door holds an `in-folder` placement for. */
 function placedPaths(edges: EdgeDoor): string[] {
   return [...edges.edges.values()]
     .filter((edge) => edge.edge_type === "in-folder")
@@ -108,18 +97,12 @@ function placedPaths(edges: EdgeDoor): string[] {
     .sort();
 }
 
-/** Every file in the directory outside `.marfa`. */
 function files(made: FolderHarness): string[] {
   return readdirSync(made.dir)
     .filter((name) => name !== ".marfa")
     .sort();
 }
 
-/**
- * Runs `folders unmatched --remove` at a terminal. When it asks, `between`
- * runs on the folder, as the person does while the question is open, and the
- * answer is typed.
- */
 async function atTerminal(
   made: FolderHarness,
   answer: string,
@@ -204,10 +187,8 @@ finally:
 describe("a folder's unmatched files", () => {
   it("lists them, and says which removing would keep", async () => {
     const { harness: made } = await unmatchedFolder("unmatched-list");
-    // Changed and read, so an edit waits to be sent.
     appendFileSync(join(made.dir, "Note 3.md"), "changed and scanned\n");
     expect((await made.folder.scan()).ok).toBe(true);
-    // Changed on disk, not yet read by a scan.
     appendFileSync(join(made.dir, "Note 2.md"), "changed by hand\n");
     const bytes = files(made).map((name) => read(made, name));
 
@@ -266,7 +247,6 @@ describe("a folder's unmatched files", () => {
     } = await unmatchedFolder("unmatched-yes");
     appendFileSync(join(made.dir, "Note 3.md"), "changed and scanned\n");
     expect((await made.folder.scan()).ok).toBe(true);
-    // Changed after the scan, so no scan has read these bytes.
     appendFileSync(join(made.dir, "Note 2.md"), "changed by hand\n");
     const kept = [read(made, "Note 2.md"), read(made, "Note 3.md")];
     expect(placedPaths(edges)).toEqual(["Note 1.md", "Note 2.md", "Note 3.md"]);
@@ -298,7 +278,6 @@ describe("a folder's unmatched files", () => {
       ).toBeTruthy();
     }
 
-    // The placement ends at the next push, and nothing else about the item changes.
     const pushed = await made.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     expect(
@@ -414,8 +393,6 @@ describe("a folder's unmatched files", () => {
       "unmatched-last-look",
       2,
     );
-    // The fault saves into each file after its check passed and its
-    // placement ended, just before it would go.
     const removed = await withFault("save-before-last-look", () =>
       made.folder.removeUnmatched({ yes: true }),
     );
@@ -648,7 +625,6 @@ describe("a folder's unmatched files", () => {
     ]);
     expect(removed.value.kept).toEqual([]);
     expect(existsSync(join(made.dir, "shelved.md"))).toBe(false);
-    // Its record is over: the item is neither counted nor listed again.
     const later = await made.folder.pull();
     expect(later.ok && later.value.unmatched, JSON.stringify(later)).toBe(0);
   });
@@ -664,7 +640,6 @@ describe("a folder's unmatched files", () => {
       const removed = await made.folder.removeUnmatched({ yes: true });
       expect(removed.ok, JSON.stringify(removed)).toBe(true);
       expect(files(made)).toEqual([]);
-      // The watch let the folder go for the removal, and goes on.
       expect(watched.running(), watched.stderr).toBe(true);
       expect(watched.stdout).toContain('"code":"handed_over"');
     } finally {

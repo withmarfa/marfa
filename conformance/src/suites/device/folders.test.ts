@@ -79,16 +79,6 @@ import {
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * "A folder is a directory bound to a `system.folder`, whose query decides
- * what it holds."
- *
- * Most of the rules below exist because their absence is silent: a file bound
- * to the wrong item has one note written over another, and nothing anywhere
- * says so. So each is written as a rule the folder either keeps or refuses to
- * act on.
- */
-
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;
 
@@ -99,7 +89,6 @@ afterEach(async () => {
   second = undefined;
 });
 
-/** The paths the door holds an `in-folder` placement for, in order. */
 function placedPaths(edges: EdgeDoor): string[] {
   return [...edges.edges.values()]
     .filter((edge) => edge.edge_type === "in-folder")
@@ -107,25 +96,17 @@ function placedPaths(edges: EdgeDoor): string[] {
     .sort();
 }
 
-/** How many edge creates the folder has sent. */
 function postedEdges(harness: FolderHarness): number {
   return harness.server.requests.filter(
     (request) => request.method === "POST" && request.pathname === "/edges",
   ).length;
 }
 
-/**
- * What a stream of the server's changes meets: the conflicted copies the door
- * holds so far, as created, which the stream a device opens after its write
- * was answered carries and the one it opened before did not. Ended at once,
- * so a watch opens it again.
- */
 function copiesAsTheyArrive(door: () => FolderDoor | undefined) {
   return (request: RecordedRequest): Answer => {
     const copies = door()?.conflictedCopies() ?? [];
     const seen = BigInt(request.headers["last-event-id"] ?? "0");
-    // The log's head moves only once there is something in it to take, and
-    // never back: a head behind the cursor the copy holds makes it build again.
+    // The log's head moves only once there is something in it, and never back: a head behind the cursor the copy holds makes it build again.
     if (copies.length === 0) return copyReplay("2", []);
     return seen >= 3n
       ? copyReplay("3", [])
@@ -232,7 +213,6 @@ describe("what a folder is", () => {
     expect(existsSync(join(harness.dir, "tagged a.md"))).toBe(true);
     expect(existsSync(join(harness.dir, "tagged b.md"))).toBe(false);
 
-    // Another device changes the settings; the push's catch-up brings them.
     harness.settings.settings = after;
     harness.settings.version = 2;
     changed = folderItem(harness.settings);
@@ -442,8 +422,6 @@ describe("what a folder is", () => {
 
   it("refuses to follow settings its key cannot read, naming the permission", async () => {
     const id = "01a00000-0000-7000-8000-0000000001f1";
-    // The server answers a folder the key cannot read as no folder, so the
-    // two keys differ only in what `GET /keys/current` says they hold.
     for (const [types, named] of [
       [{ "core.*": "write" }, true],
       [{ "*": "write" }, false],
@@ -472,8 +450,6 @@ describe("what a folder is", () => {
           added.refusal.raw.includes("system.folder:read"),
           `the refusal to a key holding ${JSON.stringify(types)}: ${added.refusal.raw}`,
         ).toBe(named);
-        // Written by every add that succeeds (`› writes its settings out as
-        // one file in .marfa/`).
         expect(existsSync(join(dir, ".marfa", "folder.yaml"))).toBe(false);
       } finally {
         await server.stop();
@@ -537,8 +513,6 @@ describe("what a folder is", () => {
     const current = readFileSync(settingsFile(harness), "utf8");
     expect(current).toContain("version: 2");
 
-    // A file older than the settings that names the settings in force
-    // changes none of them.
     writeFileSync(
       settingsFile(harness),
       current.replace("version: 2", "version: 1"),
@@ -553,7 +527,6 @@ describe("what a folder is", () => {
     expect(readFileSync(settingsFile(harness), "utf8")).toBe(current);
     expect(stale.value.settings.written).toBe(true);
 
-    // One changed value makes it an older file's edit, sent whole.
     writeFileSync(
       settingsFile(harness),
       current
@@ -568,8 +541,6 @@ describe("what a folder is", () => {
       defaults: { tags: ["landed"] },
     });
 
-    // So is one that only leaves a setting out, which may be one added
-    // since; the door keeps a setting nobody sends.
     const third = readFileSync(settingsFile(harness), "utf8");
     expect(third).toContain("version: 3");
     writeFileSync(
@@ -673,11 +644,9 @@ describe("what a folder is", () => {
     ).toEqual([{ version: 1, defaults: { tags: ["edited"] } }]);
     expect(pushed.value.settings).toMatchObject({ sent: true, flagged: null });
     expect(readFileSync(settingsFile(harness), "utf8")).toContain("version: 2");
-    // In force at once: the push's own new file took it.
     const queued = await harness.folder.device().queue();
     expect(queued.ok && queued.value.map((row) => row.tag)).toContain("edited");
 
-    // A watch wakes for that one file under `.marfa`.
     const watching = harness.folder.watch();
     try {
       await new Promise((resolve) => setTimeout(resolve, 2_000));
@@ -781,7 +750,6 @@ describe("what a folder is", () => {
             .map((row) => row.tag),
         `an edit refused ${refused} was put in force anyway`,
       ).toEqual(["kept"]);
-      // Said in words too, and the same refused text is not sent again.
       const text = await harness.folder.pushText();
       expect(text.ok && text.value, refused).toContain("not in force");
       const pulled = await harness.folder.pullText();
@@ -791,8 +759,6 @@ describe("what a folder is", () => {
         refused.startsWith("by the folder door") ? 1 : 0,
       );
       if (refused === "by the folder door, for a conflict") {
-        // As the reason says: deleted, the file is written back from the
-        // settings in force.
         rmSync(settingsFile(harness));
         const reset = await harness.folder.push();
         expect(reset.ok && reset.value.pull?.settings.written).toBe(true);
@@ -850,7 +816,6 @@ describe("what a folder is", () => {
     };
     harness.settings.version = 2;
     changed = folderItem(harness.settings);
-    // A pull alone sends nothing, and leaves the edit where it is.
     const caught = await harness.folder.device().catchUp();
     expect(caught.ok ? caught.value.applied : 0).toBe(1);
     const pulled = await harness.folder.pull();
@@ -879,7 +844,6 @@ describe("what a folder is", () => {
       ],
     });
     scriptFolderWrites(harness);
-    // An editor holds the text as the folder first wrote it.
     const held = readFileSync(settingsFile(harness), "utf8");
     harness.settings.settings = {
       ...harness.settings.settings,
@@ -890,7 +854,6 @@ describe("what a folder is", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     expect(readFileSync(settingsFile(harness), "utf8")).toContain("version: 2");
 
-    // It saves its old buffer, with a new title, over the rewrite.
     writeFileSync(
       settingsFile(harness),
       held.replace("title: folder", "title: renamed"),
@@ -911,8 +874,6 @@ describe("what a folder is", () => {
       query: { types: ["core.note"] },
     });
 
-    // A line naming no version the server mints edits on the one last
-    // written.
     writeFileSync(
       settingsFile(harness),
       readFileSync(settingsFile(harness), "utf8")
@@ -922,8 +883,6 @@ describe("what a folder is", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sent[1]).toEqual({ version: 3, title: "again" });
 
-    // A line written as text, or as `3.0`, names that version, as a
-    // Markdown file's does.
     for (const [line, title] of [
       ['version: "3"', "quoted"],
       ["version: 3.0", "decimal"],
@@ -1002,7 +961,6 @@ describe("what a folder is", () => {
       }
     }
 
-    // Written into the settings file, it is flagged and not sent.
     harness = await folderHarness("folder-defaults-refused-file");
     scriptFolderWrites(harness);
     const sent = scriptFolderChanges(harness);
@@ -1019,7 +977,6 @@ describe("what a folder is", () => {
     await harness.stop();
     harness = undefined;
 
-    // Changed on another device, the next pass refuses it.
     let changed: Record<string, unknown> = {};
     harness = await folderHarness("folder-defaults-refused-later", {
       events: [
@@ -1080,7 +1037,6 @@ describe("what a folder is", () => {
     expect((await harness.folder.pull()).ok).toBe(true);
 
     put(harness, "new.md", "---\ntitle: New\nstatus: mine\n---\nbody\n");
-    // A file naming its own parent leaves no blank for the default's.
     put(
       harness,
       "own.md",
@@ -1108,8 +1064,6 @@ describe("what a folder is", () => {
       (note?.properties as Record<string, unknown>).body,
       "a default for the body field went over the file's body",
     ).toBe("body\n");
-    // A default title is a property the file leaves blank, taken over the
-    // file's name.
     const plain = creates.find(
       (sent) =>
         (sent.properties as Record<string, unknown>).body === "a text file\n",
@@ -1174,7 +1128,6 @@ describe("what a folder is", () => {
     harness = await folderHarness("folder-one", {
       settings: { query: { types: ["core.note"] } },
     });
-    // One Mac: both are listed in one registry, and still independent.
     second = await folderHarness("folder-two", {
       settings: { query: { types: ["core.bookmark"] } },
       registry: harness.registry,
@@ -1203,8 +1156,6 @@ describe("what a folder is", () => {
       "the two folders share a queue row, so they are one device with two faces rather than two devices",
     ).toBe(false);
 
-    // And each folder's slice is its own: the types differ, so the item each
-    // created is of the type its own folder declares.
     const [firstSent] = sentCreates(harness);
     const [secondSent] = sentCreates(second);
     expect(firstSent?.type).toBe("core.note");
@@ -1215,8 +1166,6 @@ describe("what a folder is", () => {
   });
 
   it("hydrates into an empty directory and pushes without holding anything else", async () => {
-    // A folder in a container: nothing about it depends on the directory
-    // outliving the work, so it starts empty and everything it needs is made.
     harness = await folderHarness("folder-container", {
       items: {
         "core.note": [
@@ -1252,8 +1201,6 @@ describe("what a folder is", () => {
       "the folder queued the work and sent none of it, so discarding the container would lose it",
     ).toBeGreaterThan(0);
 
-    // Discarded. Outside the directory only the registry's entry names the
-    // folder, and it holds none of the folder's state.
     rmSync(harness.dir, { recursive: true, force: true });
     expect(
       (await harness.folder.scan()).ok,
@@ -1279,7 +1226,6 @@ describe("what a folder's query holds", () => {
     edge_type: "parent-of",
   });
 
-  /** The Markdown files a pull left in the folder. */
   const files = (made: FolderHarness): string[] =>
     readdirSync(made.dir)
       .filter((name) => name.endsWith(".md"))
@@ -1296,8 +1242,6 @@ describe("what a folder's query holds", () => {
       condition: "type, with its subtree",
       settings: { query: { types: ["core.note"] } },
       rows: {
-        // Served on the note page so the copy holds the bookmark, and the
-        // pull's own type rule is what leaves it out.
         "core.note": [
           note("01a00000-0000-7000-8000-000000000201", "a note"),
           note("01a00000-0000-7000-8000-000000000202", "a meeting", {
@@ -1462,7 +1406,6 @@ describe("what a folder's query holds", () => {
     },
   ];
 
-  // One case per condition, each on a folder of its own.
   it("holds exactly what its query matches", async () => {
     for (const { condition, settings, rows, edges, held } of queries) {
       harness = await folderHarness("folder-query", {
@@ -1518,7 +1461,6 @@ describe("what a folder's query holds", () => {
   });
 
   it("refuses a query condition it does not implement", async () => {
-    // At a later pass, where the settings change to one it cannot answer.
     let changed: Record<string, unknown> = {};
     harness = await folderHarness("folder-query-refused-later", {
       events: [
@@ -1722,7 +1664,6 @@ describe("what a folder's query holds", () => {
     },
   ];
 
-  // By tag, property, state, edge and beneath, each on a folder of its own.
   it("adds an item that starts to match", async () => {
     for (const { condition, settings, item, edges, change } of joins) {
       harness = await folderHarness("folder-joins", {
@@ -1750,8 +1691,6 @@ describe("what a folder's query holds", () => {
 
 describe("a query naming no type", () => {
   it("takes every type, and any default type, where its query names no type or the star", async () => {
-    // The star excludes hidden types, so a folder naming it holds,
-    // writes and takes exactly what a folder naming no type does.
     for (const query of [{}, { types: ["*"] }, { types: [" * "] }]) {
       const system = "01a00000-0000-7000-8000-0000000002c1";
       const note = "01a00000-0000-7000-8000-0000000002c2";
@@ -1819,14 +1758,12 @@ describe("files and items", () => {
     });
     scriptFolderWrites(harness);
 
-    // An item in the slice is a file in the folder.
     expect((await harness.folder.pull()).ok).toBe(true);
     expect(
       read(harness, "from-server.md"),
       "an item in the slice did not become a file, so half the folder is a one-way street",
     ).toContain("pulled");
 
-    // A file in the folder is an item on the server.
     put(harness, "from-here.md", "---\ntitle: From here\n---\npushed\n");
     const pushed = await harness.folder.push();
     expect(pushed.ok).toBe(true);
@@ -1848,7 +1785,6 @@ describe("files and items", () => {
     put(
       harness,
       "note.md",
-      // A line named for the body field is overwritten by the body.
       "---\ntitle: A note\ncount: 3\nundeclared_field: kept\nnested:\n  deep: true\nbody: a line of its own\n---\nThe body.\n",
     );
     expect((await harness.folder.push()).ok).toBe(true);
@@ -1881,10 +1817,7 @@ describe("files and items", () => {
     );
     expect((await harness.folder.push()).ok).toBe(true);
 
-    // The file's own fields, and only those. A field the type declares is
-    // ordered by the type: a real server answers `body` and `title` first
-    // whatever order they were sent in, so asserting where `title` lands
-    // would be asserting something only the scripted server does.
+    // A field the type declares is ordered by the type: a real server answers `body` and `title` first, so asserting where `title` lands would assert something only the scripted server does.
     const own = ["zebra", "apple", "mango"];
     const written = read(harness, "note.md");
     expect(
@@ -2009,8 +1942,7 @@ describe("files and items", () => {
   it("treats a body opening with a horizontal rule as a body", async () => {
     harness = await folderHarness("folder-rule");
     scriptFolderWrites(harness);
-    // Two horizontal rules, which look exactly like a fence pair. Read as
-    // frontmatter, the first paragraph is gone and the loss is written back.
+    // Two horizontal rules, which look exactly like a fence pair: read as frontmatter, the first paragraph is gone.
     const text = "---\n\nA paragraph after a rule.\n\n---\n\nAnother.\n";
     put(harness, "rule.md", text);
     expect((await harness.folder.push()).ok).toBe(true);
@@ -2028,8 +1960,6 @@ describe("files and items", () => {
       "the rule yielded properties, which means part of the body became fields",
     ).toEqual([]);
 
-    // And it comes back out as itself, so the next scan does not push a
-    // change nobody made.
     expect((await harness.folder.pull()).ok).toBe(true);
     const again = await harness.folder.scan();
     expect(again.ok).toBe(true);
@@ -2089,9 +2019,6 @@ describe("files and items", () => {
     );
     expect((await harness.folder.push()).ok).toBe(true);
 
-    // The person takes the line out. The edge is the folder's own kind and
-    // its target is a file in the same folder, so it is the folder's to
-    // remove.
     writeFileSync(
       join(harness.dir, "source.md"),
       "---\ntitle: Source\n---\nsee nothing for more\n",
@@ -2139,10 +2066,6 @@ describe("files and items", () => {
       "the two files never became items, so there is nothing for an edge to join",
     ).toBe(2);
 
-    // An agent with its own key joins them. The folder holds the edge from
-    // this moment on, and no file in the folder mentions it, because nothing
-    // has rendered it yet — which is exactly what a link the person deleted
-    // also looks like.
     const made = await device.createEdge({
       source: ids[0]!,
       target: ids[1]!,
@@ -2203,10 +2126,6 @@ describe("files and items", () => {
       "the links never became edges, so there is nothing here for a later scan to remove",
     ).toBe(2);
 
-    // A link naming nothing looks like one gone, so while `targt` names
-    // nothing, taking out `other` removes nothing. A link the folder already
-    // resolved keeps naming its item through a rename
-    // (`folder-documents/body-link-retitled-unflagged`), so the edit retypes it.
     renameSync(join(harness.dir, "target.md"), join(harness.dir, "moved.md"));
     writeFileSync(
       join(harness.dir, "source.md"),
@@ -2276,8 +2195,6 @@ describe("files and items", () => {
       "the two links never became edges, so there is nothing for a later removal to land on",
     ).toBe(2);
 
-    // `two` stops resolving, in the same window as an edit. The folder stands
-    // the removal down — and must not forget that the file carried the link.
     renameSync(join(harness.dir, "two.md"), join(harness.dir, "moved.md"));
     writeFileSync(
       join(harness.dir, "source.md"),
@@ -2285,9 +2202,6 @@ describe("files and items", () => {
     );
     expect((await harness.folder.scan()).ok).toBe(true);
 
-    // The person takes the stale link out. Every link left resolves, so the
-    // removal runs — and it can only reach the edge if the folder still
-    // remembers the file used to carry it.
     writeFileSync(
       join(harness.dir, "source.md"),
       "---\ntitle: Source\n---\nsee [[one]] only\n",
@@ -2329,7 +2243,6 @@ describe("files and items", () => {
       "the link never became an edge, so there is nothing here of any kind to keep",
     ).toBeDefined();
 
-    // A second edge between the same two, of a kind a folder never writes.
     const made = await device.createEdge({
       source: edge!.item_id as string,
       target: edge!.to_id as string,
@@ -2402,8 +2315,7 @@ describe("files and items", () => {
       read(harness, "elsewhere.md"),
       "a push wrote the folder out from a copy that never heard of the change another device made",
     ).toContain("changed on another device");
-    // Taken from the log: the witness that a push can hydrate is `› hydrates
-    // again at a push whose cursor the log has aged past`.
+    // Taken from the log: the witness that a push can hydrate is `› hydrates again at a push whose cursor the log has aged past`.
     expect(pushed.value.catch_up.caught_up?.applied).toBe(1);
     expect(
       [pushed.value.hydrated, pushed.value.catch_up.hydrated ?? null],
@@ -2486,8 +2398,7 @@ describe("files and items", () => {
     scriptFolderWrites(harness);
     const log = put(harness, "log.md", "a log\n");
     let lines = 0;
-    // Faster than the watch's debounce lets the folder settle, and for the
-    // whole run, so nothing below can be waiting for it to stop.
+    // Faster than the watch's debounce, and for the whole run, so nothing below can be waiting for it to stop.
     const writing = setInterval(() => {
       lines += 1;
       appendFileSync(log, `line ${lines}\n`);
@@ -2535,8 +2446,7 @@ describe("files and items", () => {
         .map((request) => request.raw);
     const copying = join(harness.dir, "movie.bin");
     writeFileSync(copying, Buffer.alloc(0));
-    // Faster than the watch's debounce, for longer than it waits for the
-    // folder to settle, so passes run while the copy is under way.
+    // Faster than the watch's debounce, for longer than it waits for the folder to settle, so passes run while the copy is under way.
     const writing = writeSteadily(copying, 50);
     await writing.started;
     const watching = harness.folder.watch();
@@ -2557,8 +2467,7 @@ describe("files and items", () => {
       await new Promise((resolve) => setTimeout(resolve, 6_000));
       await writing.stop();
       whole = readFileSync(copying);
-      // A stall of the writer longer than the settle window lets the watch
-      // send the file part-way, so the whole file is the upload to wait for.
+      // A stall of the writer longer than the settle window lets the watch send the file part-way, so the whole file is the upload to wait for.
       await vi.waitFor(
         () => {
           expect(sentTitles(harness!)).toContain("movie.bin");
@@ -2601,9 +2510,7 @@ describe("files and items", () => {
         },
         { timeout: 30_000, interval: 100 },
       );
-      // Each note below is sent by a pass that began after the one that spoke,
-      // and `watch-settle-ceiling` starts the next pass while the file keeps
-      // changing, so the watch has passed twice more with the file unsettled.
+      // Each note below is sent by a pass that began after the one that spoke; `watch-settle-ceiling` starts the next pass while the file keeps changing, so the watch has passed twice more with the file unsettled.
       for (const title of ["after-first", "after-second"]) {
         writeFileSync(join(harness.dir, `${title}.md`), `# ${title}\n`);
         await vi.waitFor(
@@ -2628,7 +2535,6 @@ describe("files and items", () => {
       ).toEqual([]);
       expect(watching.running(), watching.stderr).toBe(true);
     } finally {
-      // The writer's own failure is thrown, so the watch is stopped either way.
       try {
         await writing.stop();
       } finally {
@@ -2638,15 +2544,6 @@ describe("files and items", () => {
   });
 
   describe("a copy whose reach changes under a push", () => {
-    /**
-     * A folder of notes whose server, at the read after the first write it
-     * answers, says the copy's reach has changed, as it does once the
-     * folder's key is replaced. A hydration lists every note created since,
-     * as the server would, and reads the catalog through `catalog` once the
-     * reach has changed. Where `again`, every read by id is refused. The create
-     * of the note titled `refused` is refused `validation_error`, and the read
-     * its refusal owes is answered.
-     */
     async function rekeyed(
       label: string,
       {
@@ -2660,8 +2557,6 @@ describe("files and items", () => {
         items: { "core.note": notes },
       });
       let changed = false;
-      // The refused create's item, which the door must not hold, and whose
-      // read the refusal owes is answered before the reach changes.
       const refusedIds = new Set<string>();
       const held = scriptFolderWrites(made, {
         creating: (answer, request) => {
@@ -2686,8 +2581,6 @@ describe("files and items", () => {
         },
         reading: (answer, request) => {
           if (changed && !again) return answer;
-          // A bulk read resolves each id through this door too, and a
-          // hydration's reads are answered: only a read by id is refused.
           if (!made.server.requests.includes(request)) return answer;
           if (refusedIds.has(request.pathname.split("/").at(-1) ?? "")) {
             return answer;
@@ -2702,7 +2595,6 @@ describe("files and items", () => {
       return { harness: made, changed: () => changed };
     }
 
-    /** The copy-stream bootstraps a hydration starts with. */
     function hydrations(made: FolderHarness): number {
       return made.server.requests.filter(
         (request) =>
@@ -2778,7 +2670,6 @@ describe("files and items", () => {
         refusals.map((verdict) => verdict.refusal?.code),
         `the refusal from before the rebuild left the push's report: ${JSON.stringify(pushed.value.drain)}`,
       ).toEqual(["validation_error"]);
-      // A refusal is the write's verdict, not a write left waiting.
       expect(pushed.value.exit, JSON.stringify(pushed.value)).toBe(0);
       expect(pushed.value.drain.undelivered).toBe(0);
       expect(
@@ -2818,8 +2709,6 @@ describe("files and items", () => {
           ],
         },
       });
-      // The read of the first placement the pull queued is refused, as the
-      // server does once the folder's key is replaced.
       let changed = false;
       edges.reading = () => {
         if (changed) return undefined;
@@ -2934,7 +2823,6 @@ describe("files and items", () => {
         "the push said the copy expired rather than why the rebuild failed",
       ).toBe("server");
       expect(pushed.refusal.raw).toContain('"exit":3');
-      // The first create was taken before the reach changed; the second waits.
       expect(sentTitles(harness)).toHaveLength(1);
       const queued = await harness.folder.device().queue();
       expect(queued.ok, JSON.stringify(queued)).toBe(true);
@@ -2967,8 +2855,6 @@ describe("files and items", () => {
               "Write access to edge type denied",
             )
           : undefined;
-      // The read the refusal owes, to learn whether the edge was made, is
-      // refused, as the server does once the folder's key is replaced.
       let changed = false;
       edges.reading = () => {
         if (changed) return undefined;
@@ -3025,8 +2911,6 @@ describe("files and items", () => {
         items: { "core.note": notes },
       });
       const rows = scriptFolderWrites(harness, { edges });
-      // At the read of the first placement the pull queued, the reach changes:
-      // the new key reads Three and no longer reads Two.
       let changed = false;
       edges.reading = () => {
         if (changed) return undefined;
@@ -3071,8 +2955,6 @@ describe("files and items", () => {
       frames: [connected, copyStreamCursor("900"), catchupTooOld("500", "1")],
     };
 
-    /** A folder with one note written out, whose later hydrations serve
-     *  `later` in its place. */
     async function behind(
       label: string,
       events: Responder[],
@@ -3110,7 +2992,6 @@ describe("files and items", () => {
       const pushed = await harness.folder.push();
       expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
       if (!pushed.ok) return;
-      // The note, and the folder's own settings, which it pins.
       expect(pushed.value.catch_up.hydrated?.items).toBe(2);
       expect(
         read(harness, "aged.md"),
@@ -3255,7 +3136,6 @@ describe("files and items", () => {
         `the push after a failed hydration failed too: ${JSON.stringify(next)}`,
       ).toBe(true);
       if (!next.ok) return;
-      // The note, and the folder's own settings, which it pins.
       expect(next.value.hydrated?.items).toBe(2);
       expect(read(harness, "aged.md")).toContain("changed elsewhere");
     });
@@ -3503,9 +3383,6 @@ describe("files and items", () => {
       },
     });
     scriptFolderWrites(harness, { edges });
-    // A file made here, whose create and placement the first drain sends:
-    // the server fails the placement, so the push has nothing to ask of it
-    // again for the file its pull wrote.
     put(harness, "Here.md", "---\ntitle: Here\n---\nmade here\n");
     const failed = await harness.folder.push();
     expect(failed.ok, JSON.stringify(failed)).toBe(true);
@@ -3585,8 +3462,6 @@ describe("files and items", () => {
     acceptUploads(harness.server);
     writeFileSync(join(harness.dir, "photo.png"), Buffer.from("png bytes"));
     expect((await harness.folder.scan()).ok).toBe(true);
-    // A cached copy of the bytes the drain cannot open: not the server's
-    // failure, so no refusal and no unreachable server.
     const cache = join(harness.dir, ".marfa", "core.sqlite.blobs");
     const held = readdirSync(cache, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
@@ -3641,7 +3516,6 @@ describe("files and items", () => {
     expect(next.ok, JSON.stringify(next)).toBe(true);
     if (!next.ok) return;
     expect([next.value.drain.undelivered, next.value.exit]).toEqual([0, 0]);
-    // The create the limit refused is sent again, so one title is asked twice.
     expect([...new Set(sentTitles(harness))].sort()).toEqual([
       "One",
       "Three",
@@ -3691,7 +3565,6 @@ describe("files and items", () => {
 
   it("counts a file whose create died unchanged, not waiting", async () => {
     harness = await folderHarness("scan-dead-not-waiting");
-    // An answer the device cannot read, until the write dies.
     scriptFolderWrites(harness, {
       creating: () =>
         ({ kind: "json", status: 200, body: "not json at all" }) as Answer,
@@ -3721,8 +3594,7 @@ describe("files and items", () => {
 
   it("sends again when the Retry-After a rate limit named is over, without waiting for a change", async () => {
     harness = await folderHarness("watch-waits-out-rate-limit");
-    // A monotonic clock, so an adjustment of the wall clock cannot move the
-    // gap this measures.
+    // A monotonic clock, so an adjustment of the wall clock cannot move the gap this measures.
     const attempts: number[] = [];
     scriptFolderWrites(harness, {
       creating: (answer) => {
@@ -3738,8 +3610,7 @@ describe("files and items", () => {
         () => expect(attempts, watching.stderr).toHaveLength(1),
         { timeout: 60_000, interval: 100 },
       );
-      // The limit names 2 seconds; without the pause, the pass a tick later
-      // sends again. The bound is generous so a loaded machine meets it.
+      // The limit names 2 seconds; without the pause, the pass a tick later sends again. The bound is generous so a loaded machine meets it.
       await vi.waitFor(
         () => expect(attempts, watching.stderr).toHaveLength(2),
         { timeout: 40_000, interval: 100 },
@@ -3850,9 +3721,7 @@ describe("files and items", () => {
   it("makes an edge between two files that arrive together", async () => {
     harness = await folderHarness("folder-links-same-scan");
     scriptFolderWrites(harness);
-    // Both new in one scan, each naming the other. The walk returns them
-    // sorted, so one is reached before the other is bound; the first names
-    // the second in a line too.
+    // The walk returns them sorted, so one is reached before the other is bound.
     put(
       harness,
       "alpha.md",
@@ -3897,7 +3766,6 @@ describe("files and items", () => {
       "source.md",
       "---\ntitle: Source\n---\nsee [[target]] for more\n",
     );
-    // An embed is not a link.
     put(harness, "shows.md", "---\ntitle: Shows\n---\n![[target]]\n");
     expect((await harness.folder.push()).ok).toBe(true);
 
@@ -3924,10 +3792,7 @@ describe("files and items", () => {
       "the edge points at something this folder did not create, so the link resolved to the wrong item",
     ).toBeDefined();
 
-    // And the other direction, with a witness that it ran. The body above
-    // already carries its link, so writing it back proves only that nothing
-    // was lost; an edge the file does not mention is what makes the folder
-    // add one.
+    // And the other direction, with a witness that it ran: an edge the file does not mention is what makes the folder add one.
     expect((await harness.folder.pull()).ok).toBe(true);
     expect(
       bodyOf(harness, "source.md"),
@@ -3938,9 +3803,6 @@ describe("files and items", () => {
       "an edge the body links was repeated as a line",
     ).not.toContain("references");
 
-    // A second folder, hydrated on an item that carries an edge in its own
-    // body-free form: the file has no link, and the edge is what has to put
-    // one there.
     second = await folderHarness("folder-edges-to-links", {
       items: {
         "core.note": [
@@ -4041,8 +3903,6 @@ describe("what a folder takes", () => {
       sentTitles(harness).sort(),
       "the folder took a file its include list does not name, or left out one it does, so the list decides nothing",
     ).toEqual(["Deeper", "Inside", "Kept"]);
-    // The pull half: an item whose file would land where the list takes
-    // nothing is not written, and is counted rather than dropped silently.
     expect(
       existsSync(join(harness.dir, "Elsewhere.md")),
       "the pull wrote a file where the include list takes nothing, so the next scan reads it as gone and deletes its item",
@@ -4079,8 +3939,7 @@ describe("what a folder takes", () => {
     put(harness, "keys/Deploy.KEY", "hunter2-key\n");
     put(harness, "keys/credentials", "hunter2-credentials\n");
     put(harness, "ssh/id_ed25519", "hunter2-ssh\n");
-    // The controls: the include list reaches these, so it is the secrets
-    // alone that are refused.
+    // The controls: the include list reaches these, so it is the secrets alone that are refused.
     writeFileSync(
       join(harness.dir, "keys", "diagram.png"),
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]),
@@ -4248,7 +4107,6 @@ describe("what a folder takes", () => {
     ).toBe(1);
     expect(read(harness, "drafts/draft.md")).toContain("edited while ignored");
 
-    // Taken again, the file is its item's, and the edit made meanwhile goes.
     writeFileSync(
       settingsFile(harness),
       readFileSync(settingsFile(harness), "utf8").replace(
@@ -4276,8 +4134,6 @@ describe("what a folder takes", () => {
     const top = idIn(harness, "top.md");
     expect(top).toBeDefined();
 
-    // A line that names every directory and nothing at the top: the folder's
-    // own directory is not a path a line matches, whatever it names.
     scriptFolderChanges(harness);
     writeFileSync(
       settingsFile(harness),
@@ -4291,8 +4147,6 @@ describe("what a folder takes", () => {
     const narrowed = await harness.folder.push();
     expect(narrowed.ok, JSON.stringify(narrowed)).toBe(true);
     if (!narrowed.ok) return;
-    // As a file a list change stops taking: not reached, not deleted, its
-    // edits held and its bytes left as they are.
     expect([
       narrowed.value.scan.missing,
       narrowed.value.scan.unreached,
@@ -4301,7 +4155,6 @@ describe("what a folder takes", () => {
     expect(read(harness, "top.md")).toContain("edited while not taken");
     expect(idIn(harness, "top.md")).toBe(top);
 
-    // Taken again, the file is still its item's.
     writeFileSync(
       settingsFile(harness),
       readFileSync(settingsFile(harness), "utf8").replace(
@@ -4327,7 +4180,6 @@ describe("what a folder takes", () => {
     scriptFolderWrites(harness);
     put(harness, ".notes/idea.md", "---\ntitle: Idea\n---\nbody\n");
     put(harness, ".notes/deep/more.md", "---\ntitle: More\n---\nbody\n");
-    // `*.md` names this file too, and names no dot-led name on its way.
     put(harness, ".cache/stale.md", "---\ntitle: Stale\n---\nbody\n");
     put(harness, "plain.md", "---\ntitle: Plain\n---\nbody\n");
     expect((await harness.folder.push()).ok).toBe(true);
@@ -4441,9 +4293,7 @@ describe("what a folder takes", () => {
   it("says in a watch the file a conflicted copy became, once it is one", async () => {
     const id = "01a00000-0000-7000-8000-0000000055a8";
     let door: FolderDoor | undefined;
-    // The copy reaches the copy only once the watch has said it is not a
-    // file yet: heard sooner, the pass that reports the verdict has already
-    // written it, and names its file at once (`folder-sync/conflict-copy-file`).
+    // The copy reaches the copy only once the watch has said it is not a file yet: heard sooner, the pass that reports the verdict has already written it (`folder-sync/conflict-copy-file`).
     let told = false;
     harness = await folderHarness("folder-conflict-watch-copy", {
       items: {
@@ -4513,8 +4363,6 @@ describe("what a folder takes", () => {
       },
     });
     expect((await harness.folder.pull()).ok).toBe(true);
-    // Another machine changes the body the file carries, and the person
-    // edits the file as it was read.
     door?.update(id, { properties: { body: "theirs\n" }, version: 1 });
     put(
       harness,
@@ -4549,8 +4397,7 @@ describe("what a folder takes", () => {
     put(harness, "going.md", "---\ntitle: Going\n---\nbody\n");
     put(harness, ".env", "TOKEN=not-a-real-one\n");
     expect((await harness.folder.push()).ok).toBe(true);
-    // Gone before the watch starts, which journals it at its first pass, so
-    // no pass of the watch races the removal.
+    // Gone before the watch starts, which journals it at its first pass, so no pass of the watch races the removal.
     rmSync(join(harness.dir, "going.md"));
     const watching = harness.folder.watchText();
     let quiet = "";
@@ -4560,14 +4407,12 @@ describe("what a folder takes", () => {
         { timeout: 20_000, interval: 100 },
       );
       quiet = watching.stdout;
-      // Inside the grace, which is five seconds from the pass that finds the
-      // file gone: every pass of it finds the file still gone.
+      // Inside the grace, which is five seconds from the pass that finds the file gone: every pass of it finds the file still gone.
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       expect(
         watching.stdout,
         "a pass that only waited out the grace was told",
       ).toBe(quiet);
-      // The pass that sends the delete says so.
       await vi.waitFor(
         () =>
           expect(watching.stdout, watching.stdout).toMatch(
@@ -4595,8 +4440,6 @@ describe("what a folder takes", () => {
         { timeout: 20_000, interval: 100 },
       );
       await new Promise((resolve) => setTimeout(resolve, 1_500));
-      // A pass that reports something, inside the grace, with the secret
-      // still standing.
       put(harness, "fresh.md", "---\ntitle: Fresh\n---\nbody\n");
       await vi.waitFor(
         () =>
@@ -4622,7 +4465,6 @@ describe("what a folder takes", () => {
   });
 
   it("says a refused title lookup once while another notice changes and other passes report", async () => {
-    // A server older than `POST /items/titles` answers it as no route.
     harness = await folderHarness("folder-lookup-refused-watch", {
       lookup: () => refusal(404, "not_found", "Not found"),
     });
@@ -4634,7 +4476,6 @@ describe("what a folder takes", () => {
         () => expect(watching.stdout).toContain("no title lookup"),
         { timeout: 20_000, interval: 100 },
       );
-      // A notice of another kind changes, with the refusal still standing.
       put(harness, ".env", "TOKEN=not-a-real-one\n");
       await vi.waitFor(
         () =>
@@ -4644,7 +4485,6 @@ describe("what a folder takes", () => {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       const passes = () => watching.stdout.split(" created, ").length - 1;
       const before = passes();
-      // A pass that reports something, with the refusal still standing.
       put(harness, "fresh.md", "---\ntitle: Fresh\n---\nbody\n");
       await vi.waitFor(
         () => expect(passes(), watching.stdout).toBeGreaterThan(before),
@@ -4662,9 +4502,6 @@ describe("what a folder takes", () => {
   const keptId = "01a00000-0000-7000-8000-0000000055a5";
   const otherId = "01a00000-0000-7000-8000-0000000055a6";
 
-  /** A folder holding only the tagged note, whose copy also holds, by a
-   *  pin, a note outside its query that a write of the device's own
-   *  conflicts on. */
   async function conflictedElsewhere(label: string) {
     harness = await folderHarness(label, {
       settings: {
@@ -4751,7 +4588,6 @@ describe("what a folder takes", () => {
       // Passes enough for a line said at every one to show more than once.
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       quiet = watching.stdout;
-      // One arriving while it watches is said as it arrives.
       put(harness, "id_ed25519", "not a real key\n");
       await vi.waitFor(
         () => expect(watching.stdout).toContain("id_ed25519: not taken"),
@@ -4895,7 +4731,6 @@ describe("what a folder takes", () => {
         (create.properties as Record<string, unknown>).title === "Gone",
     );
     expect(gone).toBeDefined();
-    // Changed elsewhere, so the pull tries to write a file it cannot reach.
     changed = wireItem({
       id: String(inner?.id),
       version: 2,
@@ -4907,7 +4742,6 @@ describe("what a folder takes", () => {
     const locked = join(harness.dir, "locked");
     chmodSync(locked, 0o000);
     try {
-      // An unread directory could hide a move from any other path.
       rmSync(join(harness.dir, "gone.md"));
       put(harness, "after.md", "---\ntitle: After\n---\nbody\n");
       const pushed = await harness.folder.push();
@@ -4925,8 +4759,6 @@ describe("what a folder takes", () => {
         "an incomplete inventory must hold missing paths outside the unread directory too",
       ).toEqual([0, 1]);
       expect(pushed.value.scan.deleted).toBe(0);
-      // The deleted file is neither journaled nor written back: only a
-      // complete scan can tell a delete from a move into the unread directory.
       expect(pushed.value.pull?.unwritten).toBe(2);
       expect(
         pushed.value.pull?.flagged.map((entry) => entry.path).sort(),
@@ -4942,7 +4774,6 @@ describe("what a folder takes", () => {
       [readable.value.unreached, readable.value.created],
       "the file lost its binding when the pull could not write it, and came back as a second item",
     ).toEqual([0, 0]);
-    // With the directory readable, the scan can establish absence.
     expect(readable.value.missing).toBe(1);
     expect((await harness.folder.push()).ok).toBe(true);
     expect(read(harness, "locked/inner.txt")).toBe("changed elsewhere\n");
@@ -4996,8 +4827,6 @@ describe("what a folder takes", () => {
     }
     expect([pulled.value.beside, pulled.value.unwritten]).toEqual([4, 0]);
 
-    // A line and a link typed in another case and form name the item all
-    // the same.
     put(
       harness,
       "Link.md",
@@ -5121,7 +4950,6 @@ describe("what a folder takes", () => {
   });
 
   it("keeps its own state in .marfa and never pushes it", async () => {
-    // An include line naming `.marfa/` takes nothing under it either.
     harness = await folderHarness("folder-state", {
       settings: { query: { types: ["core.note"] }, include: [".marfa/", "*"] },
     });
@@ -5155,17 +4983,13 @@ describe("what a folder takes", () => {
               properties: { title: "note", body: "body\n" },
             },
           },
-          // The control. A guard that refuses everything satisfies the
-          // assertions below, and a pull that writes nothing at all is the
-          // plausible way to write one.
+          // The control: a guard that refuses everything satisfies the assertions below, and a pull that writes nothing at all is the plausible way to write one.
           {
             item: {
               id: "01a00000-0000-7000-8000-00000000000f",
               properties: { title: "ordinary", body: "body\n" },
             },
           },
-          // The link that points back in: a write through it lands on
-          // another file and truncates it.
           {
             item: {
               id: "01a00000-0000-7000-8000-000000000010",
@@ -5200,9 +5024,6 @@ describe("what a folder takes", () => {
       item: "01a00000-0000-7000-8000-000000000010",
     });
 
-    // The note moves into a directory, which is then replaced by a link out
-    // of the folder. The walk never descends the link, and the pull must not
-    // write through it.
     mkdirSync(join(harness.dir, "out"));
     renameSync(
       join(harness.dir, "note.md"),
@@ -5274,8 +5095,6 @@ describe("what a folder takes", () => {
       item: "01a00000-0000-7000-8000-000000000011",
     });
 
-    // The next scan pushes the file as a new item, and never as the item
-    // that wanted its path.
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     expect(sentTitles(harness)).toEqual(["Mine"]);
@@ -5300,10 +5119,6 @@ describe("what a folder takes", () => {
     harness = await folderHarness("folder-recover-a", { items: rows });
     scriptFolderWrites(harness);
     expect((await harness.folder.pull()).ok).toBe(true);
-    // The bytes this item renders to, which only this item can render: the
-    // render carries its id. A second folder on the same item stands in for
-    // the folder whose mapping lost the file — a write that made the file and
-    // failed before the bytes landed unbinds exactly this way.
     const bytes = read(harness, "note.md");
     expect(bytes, "the first folder wrote nothing to copy").toContain(
       "01a00000-0000-7000-8000-000000000013",
@@ -5327,8 +5142,7 @@ describe("what a folder takes", () => {
       "the folder neither wrote the file nor took it back, so the assertion below is about a binding nothing made",
     ).toBe(1);
 
-    // The binding is what this is for: without it the next scan makes the
-    // file a second item.
+    // The binding is what this is for: without it the next scan makes the file a second item.
     const scanned = await second.folder.scan();
     expect(scanned.ok).toBe(true);
     if (!scanned.ok) return;
@@ -5349,9 +5163,7 @@ describe("what a folder takes", () => {
               properties: { title: "served", body: "in the slice\n" },
             },
           },
-          // An item of a type this folder does not hold, arriving through
-          // the same page. Without one the pull's own slice rule is never
-          // exercised, and the assertion below is about the push half only.
+          // Without an item of a type this folder does not hold, the pull's own slice rule is never exercised.
           {
             item: {
               id: "01a00000-0000-7000-8000-00000000000b",
@@ -5363,10 +5175,8 @@ describe("what a folder takes", () => {
       },
     });
     scriptFolderWrites(harness);
-    // A file the folder does not carry: not a document, so not a note.
     put(harness, "photo.png", "not text at all");
     put(harness, "inside.md", "---\ntitle: Inside\n---\nin the slice\n");
-    // A document is pushed whatever type its line names.
     put(
       harness,
       "typed.md",
@@ -5398,7 +5208,6 @@ describe("what a folder takes", () => {
       "the folder rewrote a file it does not carry",
     ).toBe("not text at all");
 
-    // The pull half: an item outside the slice does not become a file.
     expect(
       existsSync(join(harness.dir, "outside.md")),
       "an item of a type this folder does not hold became a file in it, so a folder declaring one type writes every type it is sent",
@@ -5504,8 +5313,7 @@ describe("large removals, status and size", () => {
   });
 
   it("follows the settings' removal threshold", async () => {
-    // More than one file and more than a tenth of the folder: two of six
-    // pass it where three of six passed the tighter setting above.
+    // More than one file and more than a tenth of the folder: two of six pass it where three of six passed the tighter setting above.
     harness = await sixLessThree("folder-removal-threshold", {
       ...tight,
       removal_threshold: { files: 1, fraction: 0.1 },
@@ -5563,8 +5371,6 @@ describe("large removals, status and size", () => {
       },
     });
     scriptFolderWrites(harness);
-    // The first file's bytes are served until it is removed from the disk,
-    // and refused after, as the server refuses bytes nobody may read.
     let refused = false;
     const [lost, ...served] = files;
     const lostHash = hashOf(lost!);
@@ -5610,7 +5416,6 @@ describe("large removals, status and size", () => {
       "the item of a file the restore could not write was sent to the bin",
     ).toEqual([]);
 
-    // Once its bytes can be fetched again, a pull writes the file.
     refused = false;
     const again = await harness.folder.pull();
     expect(again.ok).toBe(true);
@@ -5629,7 +5434,6 @@ describe("large removals, status and size", () => {
     }
     const paused = await harness.folder.scan();
     expect(paused.ok && paused.value.paused).toBe(3);
-    // Another file arrives at one of the three paths while the removal waits.
     const foreign = "---\ntitle: Something else\n---\nnot the note\n";
     put(harness, "Note 0.md", foreign);
     const restored = await harness.folder.restore();
@@ -5715,7 +5519,6 @@ describe("large removals, status and size", () => {
     }
     const paused = await harness.folder.scan();
     expect(paused.ok && paused.value.paused).toBe(3);
-    // Another device archives one of the three, which the query leaves out.
     const caught = await harness.folder.device().catchUp();
     expect(caught.ok ? caught.value.applied : 0).toBe(1);
     const restored = await harness.folder.restore();
@@ -5730,8 +5533,6 @@ describe("large removals, status and size", () => {
       "restore counted as put back a file no pull will write, since the query no longer holds its item's state",
     ).toBe(2);
     expect(existsSync(join(harness.dir, "Note 0.md"))).toBe(false);
-    // The file that left for good took its placement with it, and the two put
-    // back kept theirs.
     const placing = await harness.folder.device().queue();
     expect(
       placing.ok &&
@@ -5806,12 +5607,10 @@ describe("large removals, status and size", () => {
       warned("large.md"),
       "the status did not name the text near the limit",
     ).toMatch(/\d/);
-    // With no limit named, it promises no hold.
     expect(warned("large.md")).toContain(
       "past that a server on its default size does not take it",
     );
     expect(warned("small.md")).toBeUndefined();
-    // A push says it in words for the file its own scan takes.
     put(
       harness,
       "later.md",
@@ -5832,7 +5631,6 @@ describe("large removals, status and size", () => {
     put(harness, "queued.md", "---\ntitle: Queued\n---\nbody\n");
     put(harness, "broken.md", "---\ntitle: [unclosed\n---\nbody\n");
     put(harness, "bogus.md", "---\ntitle: Bogus\ntier: bogus\n---\nbody\n");
-    // Readable, but no document can be one of these, so the scan holds them.
     put(
       harness,
       "unknown.md",
@@ -5854,13 +5652,10 @@ describe("large removals, status and size", () => {
       "held",
       "unreadable",
     ]);
-    // Its YAML parses, but no item can hold that tier.
     expect([of("bogus.md")?.status, of("bogus.md")?.flag]).toEqual([
       "held",
       "unreadable",
     ]);
-    // The scan holds each of these and sends nothing for it, so the status
-    // says held and why, never that the file waits to be sent.
     for (const path of ["unknown.md", "system.md", "filetype.md"]) {
       expect(
         [of(path)?.status, of(path)?.flag],
@@ -5873,7 +5668,6 @@ describe("large removals, status and size", () => {
     );
     expect(of("system.md")?.reason).toContain("never as a document");
     expect(of("filetype.md")?.reason).toContain("is a file type");
-    // What the status holds, the scan held: the same files and reasons.
     expect(
       scanned.ok &&
         scanned.value.flagged
@@ -5900,9 +5694,6 @@ describe("reading only what changed", () => {
   const idOf = (h: FolderHarness, name: string) =>
     /^marfa_id: "?([^"\n]+)"?$/m.exec(read(h, name))?.[1] ?? "";
 
-  /** Two notes in step and a watch past its first pass; `kept.md` is then
-   *  edited at the same size with its modification time put back, and
-   *  `edited.md` edited the same way but with the time left moved. */
   async function editedUnderWatch(label: string): Promise<FolderHarness> {
     const made = await folderHarness(label);
     scriptFolderWrites(made);
@@ -5914,10 +5705,7 @@ describe("reading only what changed", () => {
     try {
       await settle();
       const kept = join(made.dir, "kept.md");
-      // Staged outside the folder with the file's own time, and copied in
-      // by one `cp -p`, which writes the file in place and puts the time
-      // back at once: a pass between a write and a separate `touch` would
-      // see the time moved and read the file.
+      // Staged outside the folder with the file's own time, and copied in by one `cp -p`, which writes in place and puts the time back at once: a pass between a write and a separate `touch` would see the time moved and read the file.
       const staged = join(tempFolder("marfa-time-"), "kept.md");
       writeFileSync(staged, read(made, "kept.md").replace("first", "FIRST"));
       chmodSync(staged, statSync(kept).mode);
@@ -6015,7 +5803,6 @@ describe("a file's permission", () => {
     // The witness: a file its owner may not run carries no property.
     expect(created("data.bin")?.properties).not.toHaveProperty("executable");
 
-    // Changed alone, under a watch past its first pass.
     const watching = harness.folder.watch();
     try {
       await new Promise((resolve) => setTimeout(resolve, 3_000));
@@ -6106,8 +5893,6 @@ describe("a file's permission", () => {
     expect(runs(harness, "plain.bin")).toBe(false);
     expect(runs(harness, "later.bin")).toBe(false);
 
-    // The push's catch-up brings the changes, and its pull gives them to
-    // the files in place, sending nothing back.
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
       [runs(harness, "later.bin"), runs(harness, "tool.bin")],
@@ -6117,8 +5902,6 @@ describe("a file's permission", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     expect(sentUpdates(harness)).toEqual([]);
 
-    // Changed by the person since the scan read it, the permission is theirs:
-    // a pull leaves it, and the next push sends it.
     chmodSync(join(harness.dir, "plain.bin"), 0o755);
     expect((await harness.folder.pull()).ok).toBe(true);
     expect(
@@ -6137,8 +5920,6 @@ describe("a file's permission", () => {
 
 describe("a folder that cannot reach the server", () => {
   it("says once that a watch cannot reach the server, and once that it can again", async () => {
-    // Every stream ends as it opens, so the follow asks again while the
-    // server is away, as the watch's passes do.
     harness = await folderHarness("folder-watch-reach", {
       events: [copyHeadRead("1")],
     });
@@ -6204,7 +5985,6 @@ describe("a folder that cannot reach the server", () => {
       body: { error: { code: "access_denied", message: "at the edge" } },
       contract: null,
     };
-    // The stream and the first create both meet the gateway, then the server.
     harness = await folderHarness("folder-watch-gateway", {
       events: [unnamed, unnamed, copyHeadRead("1")],
     });
@@ -6289,7 +6069,6 @@ describe("a folder that cannot reach the server", () => {
 describe("a folder whose server answers as another instance", () => {
   const other = "11111111-1111-7111-8111-111111111111";
 
-  /** The refusal envelope a command printed last on stderr. */
   function envelopeOf(stderr: string): {
     error: { code: string; message: string };
     exit: number;
@@ -6300,7 +6079,6 @@ describe("a folder whose server answers as another instance", () => {
     };
   }
 
-  /** A watch of the one folder, waited on until it ends. */
   async function watchedToItsEnd(folder: FolderHarness): Promise<HeldCommand> {
     const watching = folder.folder.watch();
     try {
@@ -6340,8 +6118,6 @@ describe("a folder whose server answers as another instance", () => {
   });
 
   it("says a folder's stop for another instance in its status only until a later watch leaves the folder in step", async () => {
-    // The edges the watch writes read back, so its pass can leave the folder
-    // in step.
     const edges = new EdgeDoor();
     harness = await folderHarness("folder-status-instance-back", {
       events: [edges.stream()],
@@ -6379,7 +6155,6 @@ describe("a folder whose server answers as another instance", () => {
         },
         { timeout: 30_000, interval: 100 },
       );
-      // Ended as a person ends it, so its entry says it ended.
       again.interrupt();
       await again.exited();
     } finally {
@@ -6394,12 +6169,6 @@ describe("a folder whose server answers as another instance", () => {
     ).toBeNull();
   });
 
-  /**
-   * A folder that sent five notes, then changed, added, deleted and moved
-   * some, read by a scan, before its server answered as another instance,
-   * and changed and added more after: with the count of writes its removal
-   * was refused for while that server was its own.
-   */
   async function stoppedWithChanges(
     name: string,
   ): Promise<{ folder: FolderHarness; count: string }> {
@@ -6434,7 +6203,6 @@ describe("a folder whose server answers as another instance", () => {
     if (pushed.ok) throw new Error("pushed");
     expect(pushed.refusal.code).toBe("copy_expired");
     expect(pushed.refusal.raw).toContain("instance_changed");
-    // Changed after the copy stopped, so no scan read them.
     put(folder, "Later edit.md", "---\ntitle: Later edit\n---\nedited later\n");
     put(folder, "Later.md", "---\ntitle: Later\n---\nnever scanned\n");
     return { folder, count: count! };
@@ -6547,14 +6315,12 @@ describe("a folder whose server answers as another instance", () => {
     if (refused.ok) return;
     expect(refused.refusal.raw).toContain("not yet sent");
     expect(existsSync(join(harness.dir, ".marfa", "core.sqlite"))).toBe(true);
-    // And the record of the other instance is gone with its answer.
     await harness.server.stop();
     const still = await harness.folder.remove();
     expect(still.ok, JSON.stringify(still)).toBe(false);
     expect(existsSync(join(harness.dir, ".marfa", "core.sqlite"))).toBe(true);
   });
 
-  /** The files a removal answered, by kind, path and where one moved from. */
   function removedFiles(
     removed: Awaited<ReturnType<FolderHarness["folder"]["remove"]>>,
   ): Array<{ change: string; path?: string | null; from?: string }> {
@@ -6574,7 +6340,6 @@ describe("a folder whose server answers as another instance", () => {
     }));
   }
 
-  /** Stops the folder: its server now answers as another instance. */
   async function stopByAnotherInstance(folder: FolderHarness): Promise<void> {
     folder.server.answer("GET", "/", answers.root(Number(BUILT_FOR), other));
     const pushed = await folder.folder.push();
@@ -6711,9 +6476,6 @@ describe("a watch started straight after a folder is added", () => {
     const slow = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // A confirmed add hydrates nothing, so the watch's follow does it, and
-    // the server is slow to answer the first read of a hydration, before the
-    // copy marks itself in progress.
     harness = await folderHarness("folder-watch-first-hydration", {
       hydrate: false,
       statsHeldUntil: slow,
@@ -6732,9 +6494,7 @@ describe("a watch started straight after a folder is added", () => {
     scriptFolderWrites(harness);
     const watching = harness.folder.watch();
     try {
-      // Past the watch's first passes, which run while the hydration waits.
-      // A watch that ends on one cannot exit while its follow waits on the
-      // held read, so what shows it is the state after the release.
+      // Past the watch's first passes, which run while the hydration waits; a watch that ends on one cannot exit while its follow waits on the held read.
       await new Promise((resolve) => setTimeout(resolve, 2_500));
       release();
       await vi.waitFor(
@@ -6766,20 +6526,17 @@ describe("a folder's first sync", () => {
   const typed = (title: string): string =>
     `---\ntitle: ${title}\n---\nwritten by hand\n`;
 
-  /** Content writes, so a folder awaiting confirmation has sent no content. */
   function writesSent(made: FolderHarness): string[] {
     return made.server.requests
       .filter(isContentWrite)
       .map((request) => `${request.method} ${request.pathname}`);
   }
 
-  /** A folder that waits, holding two items on the server and what `files` names on disk. */
   async function waiting(
     label: string,
     files: Record<string, string> = {},
     items: typeof remote | null = remote,
   ): Promise<FolderHarness> {
-    // The add reads the folder for its plan, which hydrates the copy.
     const made = await folderHarness(label, {
       confirm: false,
       hydrate: false,
@@ -6841,12 +6598,10 @@ describe("a folder's first sync", () => {
     expect(existsSync(join(harness.dir, "Remote B.md"))).toBe(true);
 
     const again = await harness.folder.push();
-    // A sync, not the first sync's plan.
     expect(again.ok && again.value.scan).toBeDefined();
     expect(sentTitles(harness)).toEqual(["Mine"]);
     const status = await harness.folder.status();
     expect(status.ok && status.value.first_sync).toBeUndefined();
-    // Added again over its own state, the folder keeps the answer it had.
     const readded = await harness.folder.add(harness.settings.id, {
       confirm: false,
     });
@@ -6866,7 +6621,6 @@ describe("a folder's first sync", () => {
     }
     expect(watching.exitCode()).not.toBe(0);
     expect(watching.stderr).toContain("first sync waits for confirmation");
-    // The program-readable run names the code, not only the sentence.
     const coded = harness.folder.watch();
     try {
       await vi.waitFor(() => expect(coded.running()).toBe(false), {
@@ -6905,8 +6659,6 @@ describe("a folder's first sync", () => {
     });
     expect((await harness.folder.confirm()).ok).toBe(true);
     expect((await harness.folder.push()).ok).toBe(true);
-    // Both end up in the folder, one with a number in its name, and the
-    // person's words are in one of them.
     const names = readdirSync(harness.dir).filter((name) =>
       name.startsWith("Remote A"),
     );
@@ -6925,8 +6677,6 @@ describe("a folder's first sync", () => {
     harness = await waiting("first-sync-beside-case", {
       "remote a.md": typed("Remote A"),
     });
-    // The file is sent, so it is bound at its path; the item's file is
-    // written beside it, whatever case either name is in.
     expect(harness.added.first_sync).toEqual({
       waiting: true,
       write: 2,
@@ -6979,8 +6729,6 @@ describe("a folder's first sync", () => {
   it("says it leaves a file it cannot send where an item's file would go, and writes no file there", async () => {
     const broken = "---\ntitle: [unclosed\n---\nthe person's words\n";
     harness = await waiting("first-sync-left", { "Remote A.md": broken });
-    // Remote B is written; Remote A is not, because a file the folder holds
-    // back is at its path. No number is added, as there is none to add.
     expect(harness.added.first_sync).toEqual({
       waiting: true,
       write: 1,
@@ -7027,7 +6775,6 @@ describe("a folder's first sync", () => {
 
   it("is canceled by removing the folder, which leaves its files", async () => {
     harness = await waiting("first-sync-cancel", { "mine.md": typed("Mine") });
-    // The scan has queued the file's create, which is not yet sent.
     const queued = await harness.folder.device().queue();
     expect(queued.ok && queued.value.length).toBeGreaterThan(0);
     expect((await harness.folder.remove()).ok).toBe(true);

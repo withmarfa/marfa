@@ -9,14 +9,7 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * "Which writes were queued before this answer?"
- *
- * A caller that lays its own changes over what the server answered has to
- * know which of its writes the answer already saw. The times on a write say
- * so only while the clock runs forward. The queue's own number says so
- * whatever the clock does, as long as no number is given twice.
- */
+/** The times on a write say which were queued before an answer only while the clock runs forward; the queue's own number says so whatever the clock does. */
 
 let harness: Harness | undefined;
 
@@ -27,7 +20,6 @@ afterEach(async () => {
 
 const AN_HOUR_BACK = `clock-offset=${-60 * 60_000}`;
 
-/** Every create and the read that settles it answered as the server would. */
 function answerEveryCreate(harness: Harness): void {
   const id = (request: RecordedRequest): string =>
     (JSON.parse(request.body) as { id: string }).id;
@@ -71,7 +63,6 @@ async function found(
   return write!;
 }
 
-/** Drains, then clears every answered write, so the queue holds none. */
 async function answerAndClear(device: DeviceUnderTest): Promise<void> {
   expect((await device.drain()).ok).toBe(true);
   expect(

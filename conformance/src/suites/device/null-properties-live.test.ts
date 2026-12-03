@@ -11,11 +11,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * What a null in a write does on the copy, held to what the server does with
- * it (`queue-and-verdicts/update-sends-nulls` and `queue-and-verdicts/create-null-optional`), before the drain and after.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let device: CliDevice;

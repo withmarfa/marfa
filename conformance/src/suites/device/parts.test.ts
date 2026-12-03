@@ -15,16 +15,6 @@ import { refusedCode } from "../../device/refusal.js";
 import type { SseFrame } from "../../device/scripted-server.js";
 import { scriptHydration, startHarness, type Harness } from "./harness.js";
 
-/**
- * A working copy answers the `part` filter term as the server does, from the
- * items and edges it holds: an item out of the bin with an edge of a
- * `with-hosts` type to a host out of the bin is a part, and a host the copy
- * does not hold counts as out of the bin (`device/filter-part`). It applies
- * no part rule of its own on a delete: the parts of a host it deletes
- * offline follow from the server's events once it syncs
- * (`device/bin-parts-follow`).
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -34,7 +24,6 @@ afterEach(async () => {
 
 const VIEW = "01a00000-0000-7000-8000-00000000face";
 const UNHELD = "01a00000-0000-7000-8000-0000000000ff";
-/** A registered edge type that keeps its source with its hosts. */
 const ANNOTATES = "acme.annotates";
 
 function on(
@@ -97,12 +86,10 @@ const ROWS = {
     note("on-unheld", [["attached-to", UNHELD]]),
     note("on-shelved", [["comments-on", "shelved"]]),
     note("annotation", [[ANNOTATES, "host"]]),
-    // A part of a host in the bin and of one out of it is a part.
     note("both", [
       ["comments-on", "binned"],
       ["attached-to", "host"],
     ]),
-    // An edge of a type that does not keep its source with its hosts.
     note("mention", [["references", "host"]]),
     note("plain"),
     note("binned-part", [["comments-on", "host"]], {
@@ -123,7 +110,6 @@ const OTHERS = [
   "shelved",
 ];
 
-/** What the log holds after the hydration's head, which a catch-up reads. */
 let log: SseFrame[] = [];
 
 async function hydrated(
@@ -176,7 +162,6 @@ function value<T>(answer: Outcome<T>): T {
   return answer.value;
 }
 
-/** A read the server never sees: the requests stay where they were. */
 async function offline<T>(
   started: Harness,
   read: () => Promise<T>,
@@ -278,8 +263,6 @@ describe("a working copy answers the part term from what it holds", () => {
       expect(answer.completeness).toBe("complete");
       return answer.data.map((item) => item.id).sort();
     });
-    // The view asks for active notes, so the part on an archived host is
-    // listed and the archived host is not.
     expect(listed).toEqual(PARTS);
     const counted = await offline(started, async () => {
       const answer = value(
@@ -310,7 +293,6 @@ describe("a working copy applies no part rule on a delete", () => {
         ["comment", "annotation", "both"].map((id) => held.get(id)),
         "the copy binned a part on its own delete",
       ).toEqual(["active", "active", "active"]);
-      // With their hosts in the bin, they are no longer parts.
       expect(await ids(device, "part eq true")).toEqual([
         "on-shelved",
         "on-unheld",
@@ -324,7 +306,6 @@ describe("a working copy applies no part rule on a delete", () => {
       status: 200,
       body: { ok: true },
     });
-    // The device reads the item its delete binned back from the server.
     server.copyAnswer(
       "GET",
       "/items/host",
@@ -344,8 +325,6 @@ describe("a working copy applies no part rule on a delete", () => {
       server.requests.filter((request) => request.method === "DELETE").length,
     ).toBe(1);
 
-    // The server's delete took the parts it left with no host out of the
-    // bin.
     const binned = (id: string, at: string) =>
       copyItemEvent(
         at,

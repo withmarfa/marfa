@@ -20,13 +20,6 @@ import type { FolderHarness } from "./harness.js";
 import { put, scriptFolderWrites, sentTitles } from "./folders.shared.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A watch noticing that a new build of marfa is installed at the path it was
- * started by, as an upgrade does: a link moved to another build, or a file
- * replaced. The new build here is a script that says another version, so no
- * second build of marfa is needed; the watch only asks it its version.
- */
-
 const WAIT = { timeout: 30_000, interval: 100 };
 /** How often the watch looks at its path, in place of ten seconds. */
 const LOOK = { MARFA_TEST_NEW_BUILD_CHECK_MS: "200" };
@@ -49,14 +42,12 @@ function scratchDir(label: string): string {
   return dir;
 }
 
-/** The version the binary under test says it is. */
 function running(): string {
   return execFileSync(requireBinary(), ["--version"], { encoding: "utf8" })
     .trim()
     .replace(/^marfa /, "");
 }
 
-/** A program that answers `--version` as `body` says, made executable. */
 function script(dir: string, name: string, body: string): string {
   const path = join(dir, name);
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
@@ -67,14 +58,12 @@ function script(dir: string, name: string, body: string): string {
 const says = (version: string) =>
   `if [ "$1" = "--version" ]; then echo "marfa ${version}"; exit 0; fi\nexit 64`;
 
-/** Moves `link` to lead to `target` in one step, as a package manager does. */
 function retarget(link: string, target: string): void {
   const next = `${link}.next`;
   symlinkSync(target, next);
   renameSync(next, link);
 }
 
-/** The folder, run through `binary` in place of the binary under test. */
 function through(harness: FolderHarness, binary: string): CliFolder {
   return new CliFolder(harness.dir, {
     binary,
@@ -98,7 +87,6 @@ interface Said {
   reason?: string;
 }
 
-/** What the watch said of the path it was started by, in order. */
 function said(watch: HeldCommand): Said[] {
   return watch.stdout
     .split("\n")
@@ -169,7 +157,6 @@ describe("a watch and a new build at the path it was started by", () => {
     expect(watch.running()).toBe(true);
     expect(said(watch)).toEqual([]);
 
-    // An edit made just before the upgrade, which this watch may not reach.
     put(
       harness,
       "Edited at the swap.md",
@@ -183,8 +170,6 @@ describe("a watch and a new build at the path it was started by", () => {
     ]);
     expect(entryOf(harness, watch.pid())?.ended_at).not.toBeNull();
 
-    // The service manager starts what the link leads to: here, the build
-    // under test again, standing in for the new one.
     retarget(link, requireBinary());
     const after = hold(
       folder.hold(
@@ -280,8 +265,7 @@ describe("a watch and a new build at the path it was started by", () => {
       ),
     );
     await watching(harness, watch);
-    // A new file renamed over the path; writing into the running file
-    // itself is refused on Linux and breaks the running process on macOS.
+    // A new file renamed over the path: writing into the running file is refused on Linux and breaks the running process on macOS.
     const next = script(dir, "marfa.partial", says(NEXT));
     renameSync(next, binary);
     await watch.exited();
@@ -322,7 +306,6 @@ describe("a watch and a new build at the path it was started by", () => {
     expect(said(watch)).toHaveLength(1);
     expect(watch.running()).toBe(true);
 
-    // A file that says no version, such as a half-written install.
     retarget(link, script(dir, "broken", "exit 1"));
     await vi.waitFor(() => expect(said(watch)).toHaveLength(2), WAIT);
     expect(said(watch)[1]).toMatchObject({
@@ -338,14 +321,11 @@ describe("a watch and a new build at the path it was started by", () => {
     expect(said(watch)).toHaveLength(2);
     expect(watch.running()).toBe(true);
 
-    // The very build it runs, back at the path, is no new build.
     retarget(link, requireBinary());
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(said(watch)).toHaveLength(2);
     expect(watch.running()).toBe(true);
 
-    // A copy of it is: the watch cannot tell a build of the same version
-    // from the one it runs.
     const copy = join(dir, "marfa-copy");
     copyFileSync(requireBinary(), copy);
     retarget(link, copy);
@@ -464,8 +444,6 @@ describe("a watch and a new build at the path it was started by", () => {
       `the watch of this folder (process ${process.pid}) runs marfa 0.0.1, and this command is marfa ${running()}; run \`marfa folders autostart on\` again so the watch started at login moves to each new build by itself, or start a watch you run yourself again`,
     );
 
-    // An entry without a version: from a build too early to write it, or
-    // rewritten by one.
     writeFileSync(recordPath(harness), JSON.stringify(entry(undefined)));
     expect(await status()).toMatchObject({ build_version: null });
     expect(await text()).toContain(
@@ -540,7 +518,6 @@ describe("a watch and a new build at the path it was started by", () => {
       "since it started, the watch that holds this folder has used 12.5 s of CPU, 50.0 MB of memory, at most 75.0 MB, 3 full and 120 quick pass(es), 1234 file(s) followed, across 2 folders",
     );
 
-    // An entry from a build before the figures: nothing is shown as zero.
     writeFileSync(recordPath(harness), JSON.stringify(entry(undefined)));
     expect(await status()).toBeNull();
     expect(await text()).not.toContain("since it started");

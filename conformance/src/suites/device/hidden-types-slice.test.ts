@@ -11,14 +11,6 @@ import {
   wireType,
 } from "../../device/marfa-answers.js";
 
-/**
- * A slice that names a visible type takes no hidden subtype of it
- * (`device/slice-hidden-subtype`), and a hidden item a copy already holds stays
- * in it and is left out of what the copy lists and searches, as the server
- * leaves it out (`device/read-hidden`), while its updates still reach it
- * (`device/keep-held-hidden`).
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -80,7 +72,6 @@ it("keeps a hidden item an earlier release held and applies its update, and list
   expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
   expect((await device.pin("s1")).ok).toBe(true);
 
-  // A copy an earlier release made held s1, listed and unpinned, by an event.
   const db = new DatabaseSync(device.store);
   try {
     db.prepare("DELETE FROM pins WHERE item_id = 's1'").run();

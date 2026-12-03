@@ -13,11 +13,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * A slice of every type holds no hidden `app.*` item (`device/hydrate-every-type`),
- * against a real server and the real binary.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;

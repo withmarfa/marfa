@@ -10,12 +10,6 @@ import {
   wireType,
 } from "../../device/marfa-answers.js";
 
-/**
- * A slice of every type, declared as `*` alone, for an app and a folder alike
- * (`device/hydrate-every-type`). The listing it reads names no type, which
- * leaves hidden types (`system.*` and `app.*`) out.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
