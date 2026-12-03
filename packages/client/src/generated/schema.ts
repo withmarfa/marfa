@@ -49064,6 +49064,8 @@ export interface operations {
                         enforcement_added: ("strict_mode" | "source_allowlist" | "source_filter")[];
                         /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read. */
                         enforcement_skipped: ("strict_mode" | "source_allowlist" | "source_filter")[];
+                        /** @description Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type. */
+                        types_without_writer?: string[];
                         /** @description How many connector state documents Marfa stored, for sources the instance held none for. */
                         connector_states_added: number;
                         /** @description How many connector state documents Marfa skipped because the instance already holds one for the source. */
@@ -49870,6 +49872,8 @@ export interface operations {
                         enforcement_added: ("strict_mode" | "source_allowlist" | "source_filter")[];
                         /** @description The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read. */
                         enforcement_skipped: ("strict_mode" | "source_allowlist" | "source_filter")[];
+                        /** @description Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type. */
+                        types_without_writer?: string[];
                         /** @description How many connector state documents Marfa stored, for sources the instance held none for. */
                         connector_states_added: number;
                         /** @description How many connector state documents Marfa skipped because the instance already holds one for the source. */

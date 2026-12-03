@@ -1856,15 +1856,15 @@ When `PUT /config` or `PATCH /config` sets an `enforcement.source_allowlist` tha
 
 ### `types/allowlist-writerless-named`
 
-When `PUT /config` or `PATCH /config` sets `enforcement.source_allowlist`, the server MUST name in the answer's `types_without_writer`, in the order listed, each listed type that no credential of `types/allowlist-writer` may create an item of under a listed source.
+When `PUT /config` or `PATCH /config` sets `enforcement.source_allowlist`, or `POST /restore` adds the archive's, the server MUST name in the answer's `types_without_writer`, in the order listed, each listed type that no credential of `types/allowlist-writer` may create an item of under a listed source.
 
 **Reason:** every app and key would be refused for such a type, the owner's own included, until the rule changes or such a credential exists.
 
-**Tests:** `compliance/enforcement-writes.test.ts › names each listed type that no key under a listed source may write, and keeps the list as sent`, `› holds the settings tool to the revision it is sent`.
+**Tests:** `compliance/enforcement-writes.test.ts › names each listed type that no key under a listed source may write, and keeps the list as sent`, `› holds the settings tool to the revision it is sent`, `› names each type a restored allow-list leaves without a writer, and none once a key may write it`.
 
 ### `types/allowlist-writer`
 
-When the server answers `types_without_writer`, the server MUST count as a credential that may write each key neither revoked nor expired and each app grant not ended, judged as an item write under that source would judge it on the state the configuration write commits.
+When the server answers `types_without_writer`, the server MUST count as a credential that may write each key neither revoked nor expired and each app grant not ended, judged as an item write under that source would judge it on the state the configuration write or the restore commits.
 
 **Reason:** that takes in the type permissions, wildcards and `app.*` included, the sources a key claims or may name for an import, and an allow-list the key's own override sets.
 
@@ -1872,9 +1872,9 @@ When the server answers `types_without_writer`, the server MUST count as a crede
 
 ### `types/allowlist-writers-quiet`
 
-When a `PUT /config` or `PATCH /config` sets no `enforcement.source_allowlist`, or one whose listed types each have a writer, the server MUST NOT answer `types_without_writer`.
+When a `PUT /config` or `PATCH /config` sets, or a `POST /restore` adds, no `enforcement.source_allowlist` or one whose listed types each have a writer, the server MUST NOT answer `types_without_writer`.
 
-**Tests:** `compliance/enforcement-writes.test.ts › answers a write that removes the allow-list, or sets none, with no types_without_writer`, `› counts a grant through a wildcard, a claimed source and an import source`.
+**Tests:** `compliance/enforcement-writes.test.ts › answers a write that removes the allow-list, or sets none, with no types_without_writer`, `› counts a grant through a wildcard, a claimed source and an import source`, `› answers a restore that adds no allow-list with no types_without_writer`, `› names each type a restored allow-list leaves without a writer, and none once a key may write it`.
 
 ### `types/source-filter`
 

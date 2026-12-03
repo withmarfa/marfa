@@ -101,6 +101,24 @@ async function writerless(
 
 const fresh = (name: string) => `${name}-${randomUUID().slice(0, 8)}`;
 
+// A key restores nothing: the private local command does.
+async function restore(enforcement: Record<string, unknown>) {
+  const local = new MarfaClient({
+    baseUrl: server.apiUrl,
+    controlSocket: server.controlSocket,
+  });
+  const restored = await local.restoreArchive(
+    editLineFile(
+      itemsArchive([]),
+      "instance",
+      () => `${JSON.stringify({ enforcement })}\n`,
+    ),
+  );
+  expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+  await expectMatchesSchema("POST", "/restore", 200, restored.data);
+  return restored.data;
+}
+
 describe("the revision of the enforcement", () => {
   it("answers an enforcement_revision that changes with the enforcement and not with another setting", async () => {
     try {
@@ -259,18 +277,7 @@ describe("the revision of the enforcement", () => {
     try {
       await clear();
       const seen = await read();
-      const archive = editLineFile(
-        itemsArchive([]),
-        "instance",
-        () => `${JSON.stringify({ enforcement: strict("core.note") })}\n`,
-      );
-      // A key restores nothing: the private local command does.
-      const local = new MarfaClient({
-        baseUrl: server.apiUrl,
-        controlSocket: server.controlSocket,
-      });
-      const restored = await local.restoreArchive(archive);
-      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      await restore(strict("core.note"));
       const after = await read();
       expect(after.enforcement).toEqual(strict("core.note"));
 
@@ -512,6 +519,48 @@ describe("the types a source allow-list leaves without a writer", () => {
       });
       expect(ended.status).toBe(200);
       expect(await writerless(["core.note"], [source])).toEqual(["core.note"]);
+    } finally {
+      await clear();
+    }
+  });
+
+  it("names each type a restored allow-list leaves without a writer, and none once a key may write it", async () => {
+    try {
+      await clear();
+      const source = fresh("restored");
+      const list = allowlist(["core.task", "core.note"], [source]);
+      const unwritable = await restore(list);
+      expect(unwritable.enforcement_added).toEqual(["source_allowlist"]);
+      expect(unwritable.types_without_writer).toEqual([
+        "core.task",
+        "core.note",
+      ]);
+      expect((await read()).enforcement).toEqual(list);
+
+      await clear();
+      await key(source, { "core.note": "write", "core.task": "write" });
+      const written = await restore(list);
+      expect(written.enforcement_added).toEqual(["source_allowlist"]);
+      expect("types_without_writer" in written).toBe(false);
+    } finally {
+      await clear();
+    }
+  });
+
+  it("answers a restore that adds no allow-list with no types_without_writer", async () => {
+    try {
+      await clear();
+      const list = allowlist(["core.note"], [fresh("unheld")]);
+      // The witness: the same list, added, is answered with the type.
+      expect((await restore(list)).types_without_writer).toEqual(["core.note"]);
+
+      const kept = await restore(list);
+      expect(kept.enforcement_skipped).toEqual(["source_allowlist"]);
+      expect("types_without_writer" in kept).toBe(false);
+
+      const other = await restore(strict("core.note"));
+      expect(other.enforcement_added).toEqual(["strict_mode"]);
+      expect("types_without_writer" in other).toBe(false);
     } finally {
       await clear();
     }

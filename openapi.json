@@ -83389,6 +83389,13 @@
                       },
                       "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
                     },
+                    "types_without_writer": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type."
+                    },
                     "connector_states_added": {
                       "type": "number",
                       "description": "How many connector state documents Marfa stored, for sources the instance held none for."
@@ -84843,6 +84850,13 @@
                         ]
                       },
                       "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                    },
+                    "types_without_writer": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type."
                     },
                     "connector_states_added": {
                       "type": "number",

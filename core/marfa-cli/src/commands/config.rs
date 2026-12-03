@@ -252,6 +252,13 @@ pub fn run(command: ConfigCommand, remote: &Remote, out: &Printer) -> Result<(),
 }
 
 fn with_writerless(done: String, answer: &Value) -> String {
+    match writerless(answer) {
+        Some(note) => format!("{done}\n{note}"),
+        None => done,
+    }
+}
+
+pub fn writerless(answer: &Value) -> Option<String> {
     let types: Vec<&str> = answer
         .get("types_without_writer")
         .and_then(Value::as_array)
@@ -259,13 +266,12 @@ fn with_writerless(done: String, answer: &Value) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    if types.is_empty() {
-        return done;
-    }
-    format!(
-        "{done}\nNo key or app may create items of these types under a source the allow-list names: {}",
-        types.join(", ")
-    )
+    (!types.is_empty()).then(|| {
+        format!(
+            "No key or app may create items of these types under a source the allow-list names: {}",
+            types.join(", ")
+        )
+    })
 }
 
 #[cfg(test)]
