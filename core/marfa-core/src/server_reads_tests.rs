@@ -1,12 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crate::body::resolve::{Resolved, Resolver};
+use crate::body::resolve::Resolver;
 use crate::body::rule::Placements;
 use crate::scripted::{self, Scripted};
 use crate::stop_tests::copy_in_keyed;
 use crate::tables::RowsAsked;
 use crate::{Core, CoreError, Handle, Server, store};
+use marfa_rules::resolve::Resolved;
 
 const OTHER: &str = "00000000-0000-7000-8000-000000000001";
 const ITEM: &str = "01a1011a-4902-76cf-a4a9-88e99c038c8d";

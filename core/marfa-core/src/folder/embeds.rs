@@ -7,14 +7,14 @@ use super::lists::Lists;
 use super::placement::{cleaned, path_of};
 use super::{Flagged, Folder, LINK_EDGE, bytes_of, fields, pull, state};
 use crate::Result;
-use crate::body::embed::{
-    Candidate, Pick, answers, carries_frontmatter, dir_of, file_like, held, is_note, joined, named,
-    read_as,
-};
+use crate::body::embed::{answers, named};
 use crate::model::{Item, ItemState};
 use marfa_rules::body::{self as text, Embed};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{folded, name_of, same};
+use marfa_rules::resolve::{
+    Candidate, Pick, carries_frontmatter, dir_of, file_like, held, is_note, joined, read_as,
+};
 
 pub const ATTACHMENT_EDGE: &str = "attached-to";
 
@@ -204,19 +204,11 @@ impl Folder {
                 .map(|bound| bound.path)
                 .into_iter()
                 .collect();
-            let mut names: Vec<String> = paths.iter().map(|path| folded(name_of(path))).collect();
-            if let Some(title) = item
+            let title = item
                 .properties
                 .get(fields::title_field(catalog, &item.r#type))
-                .and_then(Value::as_str)
-            {
-                names.push(folded(title.trim()));
-            }
-            found.push(Candidate {
-                id: item.id,
-                paths,
-                names,
-            });
+                .and_then(Value::as_str);
+            found.push(Candidate::new(&item.id, title, paths));
         }
         Ok(found)
     }

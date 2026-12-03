@@ -5,6 +5,7 @@ import {
   cleanup,
   createTestContext,
   trackEdge,
+  trackFolder,
   trackItem,
   trackKey,
   trackView,
@@ -42,19 +43,77 @@ async function note(title: string, body = "a target"): Promise<string> {
   return r.data.item.id;
 }
 
+/** A name no other item or placed file answers to, with no space. */
+const slug = (label: string) => `${label}-${ctx.runId}-${(counter += 1)}`;
+
+async function folder(): Promise<string> {
+  const made = await client.createFolder({ title: named("folder") });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  trackFolder(ctx, made.data.item.id);
+  return made.data.item.id;
+}
+
+async function place(item: string, into: string, path: string) {
+  const made = await client.createEdge({
+    from_id: item,
+    to_id: into,
+    edge_type: "in-folder",
+    properties: { path },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  trackEdge(ctx, made.data.edge.id);
+  return made.data.edge;
+}
+
+async function file(title?: string): Promise<string> {
+  const upload = await client.uploadBlob(
+    new TextEncoder().encode(slug("bytes")),
+    "image/png",
+  );
+  expect(upload.ok, JSON.stringify(upload.error)).toBe(true);
+  const made = await client.createItem({
+    type: "core.file",
+    source: ctx.source,
+    properties: {
+      blob_ref: upload.data.hash,
+      mime_type: "image/png",
+      ...(title === undefined ? {} : { title }),
+    },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  trackItem(ctx, made.data.item.id);
+  return made.data.item.id;
+}
+
+async function link(from: string, type: string, to: string): Promise<void> {
+  const made = await client.createEdge({
+    from_id: from,
+    to_id: to,
+    edge_type: type,
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  trackEdge(ctx, made.data.edge.id);
+}
+
 async function conflict(
   body: string | ((original: string) => string),
-  options: { title?: string; writer?: MarfaClient } = {},
+  options: {
+    title?: string;
+    writer?: MarfaClient;
+    base?: string;
+    before?: (original: string) => Promise<void>;
+  } = {},
 ): Promise<{ original: string; copy: string }> {
   const title = options.title ?? named("original");
   const made = await client.createItem({
     type: "core.note",
     source: ctx.source,
-    properties: { title, body: "before" },
+    properties: { title, body: options.base ?? "before" },
   });
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
   const original = made.data.item.id;
   trackItem(ctx, original);
+  await options.before?.(original);
   const { version } = made.data.item;
   const winner = await client.updateItem(original, {
     properties: { body: "the winner's body" },
@@ -473,5 +532,226 @@ describe("a conflicted copy's references", () => {
 
     expect(await typed(copy, "references")).toEqual([shared]);
     expect(await typed(original, "references")).toEqual([gone, shared].sort());
+  });
+
+  it("links a conflicted copy by the path or file name of a placed file, with or without its extension", async () => {
+    const into = await folder();
+    const forms = ["path", "path-bare", "name", "name-bare"].map(slug);
+    const placed = await Promise.all(
+      forms.map(async (stem) => {
+        const item = await note(named("placed"));
+        await place(item, into, `Work/${stem}.md`);
+        return item;
+      }),
+    );
+    const [path, pathBare, name, nameBare] = forms;
+
+    const { copy } = await conflict(
+      [
+        `[[Work/${path}.md]]`,
+        `[[work/${pathBare!.toUpperCase()}]]`,
+        `[[${name}.MD]]`,
+        `[[${nameBare}#a part|shown]]`,
+      ].join("\n"),
+    );
+
+    expect(await typed(copy, "references")).toEqual(placed.sort());
+  });
+
+  it("does not link a conflicted copy to a title a placed file's name also answers, or to a name two placed files answer", async () => {
+    const into = await folder();
+    const shared = slug("shared");
+    const titled = await note(shared);
+    const twin = slug("twin");
+    const first = await note(named("first"));
+    await place(first, into, `one/${twin}.md`);
+    const body = `[[${shared}]] [[${twin}]]`;
+
+    // The witness: each name links while one item answers it.
+    const open = await conflict(body);
+    expect(await typed(open.copy, "references")).toEqual(
+      [titled, first].sort(),
+    );
+
+    await place(await note(named("filed")), into, `${shared}.md`);
+    await place(await note(named("second")), into, `two/${twin}.md`);
+    const closed = await conflict(`${body} [[one/${twin}]]`);
+    expect(await typed(closed.copy, "references")).toEqual([first]);
+  });
+
+  it("reads a placed name as the placement stands, through a move, the bin, a restore and its removal", async () => {
+    const into = await folder();
+    const [old, moved] = [slug("old"), slug("moved")];
+    const item = await note(named("moving"));
+    const edge = await place(item, into, `${old}.md`);
+    const body = `[[${old}]] [[${moved}]]`;
+    const linked = async () =>
+      typed((await conflict(body)).copy, "references");
+
+    expect(await linked()).toEqual([item]);
+
+    const renamed = await client.updateEdge(edge.id, {
+      properties: { path: `deep/${moved}.md` },
+      version: edge.version,
+    });
+    expect(renamed.ok, JSON.stringify(renamed.error)).toBe(true);
+    expect(await typed((await conflict(`[[${old}]]`)).copy, "references"))
+      .toEqual([]);
+    expect(await linked()).toEqual([item]);
+
+    expect((await client.deleteItem(item)).ok).toBe(true);
+    expect(await linked()).toEqual([]);
+    // A placement in the bin makes no name ambiguous.
+    const other = await note(named("other"));
+    await place(other, into, `else/${moved}.md`);
+    expect(await linked()).toEqual([other]);
+
+    expect((await client.restoreItem(item)).ok).toBe(true);
+    expect(await linked()).toEqual([]);
+
+    expect((await client.deleteEdge(edge.id)).ok).toBe(true);
+    expect(await linked()).toEqual([other]);
+  });
+
+  it("reads a link among the items its original references before any other", async () => {
+    const into = await folder();
+    const twin = slug("twin");
+    const [held, elsewhere] = await Promise.all([note(twin), note(twin)]);
+    const byFile = slug("file");
+    const filed = await note(named("filed"));
+    await place(filed, into, `${byFile}.md`);
+    await note(byFile);
+
+    // The witness: neither name reads as one item for an original that references none of them.
+    const open = await conflict(`[[${twin}]] [[${byFile}]]`);
+    expect(await typed(open.copy, "references")).toEqual([]);
+
+    // Dropping the link drops the edge the original holds to the item it read as.
+    const dropped = await conflict("no links now", {
+      base: `[[${twin}]] [[${byFile}]]`,
+      before: async (original) => {
+        await link(original, "references", held);
+        await link(original, "references", filed);
+      },
+    });
+    expect(await typed(dropped.copy, "references")).toEqual([]);
+    expect(await typed(dropped.original, "references")).toEqual(
+      [held, filed].sort(),
+    );
+    expect(held).not.toBe(elsewhere);
+  });
+
+  it("links a conflicted copy to each file its body embeds, by name or path, and to no note", async () => {
+    const into = await folder();
+    const [titledName, placedName, twinName, attachedName] = [
+      "titled",
+      "placed",
+      "twin",
+      "attached",
+    ].map((label) => `${slug(label)}.png`);
+    const titled = await file(titledName);
+    const placed = await file();
+    await place(placed, into, `pics/${placedName}`);
+    const [near, far] = await Promise.all([file(), file()]);
+    await place(near, into, `notes/img/${twinName}`);
+    await place(far, into, `other/${twinName}`);
+    const [attached, namesake] = await Promise.all([
+      file(attachedName),
+      file(attachedName),
+    ]);
+    const word = slug("word");
+    await note(word);
+    const missing = `${slug("missing")}.png`;
+    const hostPath = `notes/${slug("host")}.md`;
+    const before = async (original: string) => {
+      await place(original, into, hostPath);
+      await link(attached, "attached-to", original);
+    };
+
+    const { copy } = await conflict(
+      [
+        `![[${titledName!.toUpperCase()}]]`,
+        `![[${placedName}]]`,
+        `![alt](img/${twinName})`,
+        `![[${attachedName}]]`,
+        `![[${word}]]`,
+        `![[${word}.md]]`,
+        `![[${missing}]]`,
+        "![remote](https://example.com/x.png)",
+        `\`![[${titledName}]]\``,
+      ].join("\n"),
+      { before },
+    );
+
+    expect(await typed(copy, "references")).toEqual(
+      [titled, placed, near, attached].sort(),
+    );
+    expect(namesake).not.toBe(attached);
+
+    // Two files answer each bare name, and nothing of the original's picks one.
+    const ambiguous = await conflict(
+      `![[${twinName}]] ![[${attachedName}]]`,
+    );
+    expect(await typed(ambiguous.copy, "references")).toEqual([]);
+
+    const rooted = await conflict(`![alt](/other/${twinName})`, {
+      before: async (original) => {
+        await place(original, into, `deep/${slug("host")}.md`);
+      },
+    });
+    expect(await typed(rooted.copy, "references")).toEqual([far]);
+  });
+
+  it("gives a conflicted copy no references edge to a file its body no longer embeds", async () => {
+    const name = `${slug("dropped")}.png`;
+    const embedded = await file(name);
+    const before = (original: string) =>
+      link(original, "references", embedded);
+
+    const kept = await conflict(`![[${name}]] edited`, {
+      base: `![[${name}]]`,
+      before,
+    });
+    expect(await typed(kept.copy, "references")).toEqual([embedded]);
+
+    const dropped = await conflict("no embed now", {
+      base: `![[${name}]]`,
+      before,
+    });
+    expect(await typed(dropped.copy, "references")).toEqual([]);
+  });
+
+  it("reads no placed name for a writer that may not read in-folder edges", async () => {
+    const into = await folder();
+    const stem = slug("hidden-path");
+    const placed = await note(named("placed"));
+    await place(placed, into, `${stem}.md`);
+    const titled = await note(slug("plain"));
+    const body = `[[${stem}]] [[${await titleOf(titled)}]]`;
+
+    const key = async (label: string, edges: Record<string, string>) => {
+      const made = await client.createKey({
+        label,
+        source: `${ctx.source}-${label}`,
+        permissions: [],
+        type_permissions: { "core.note": "write" },
+        edge_permissions: edges as Record<string, "read" | "write">,
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      trackKey(ctx, made.data.id);
+      return new MarfaClient({ baseUrl: apiUrl, apiKey: made.data.key });
+    };
+    const reads = await key(slug("reads-folders"), {
+      references: "write",
+      "in-folder": "read",
+    });
+    const blind = await key(slug("blind-to-folders"), { references: "write" });
+
+    const witness = await conflict(body, { writer: reads });
+    expect(await typed(witness.copy, "references")).toEqual(
+      [placed, titled].sort(),
+    );
+    const without = await conflict(body, { writer: blind });
+    expect(await typed(without.copy, "references")).toEqual([titled]);
   });
 });
