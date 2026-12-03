@@ -1187,7 +1187,14 @@
             "items": {
               "$ref": "#/components/schemas/TypeSetting"
             },
-            "description": "On a type move, every folder, view and webhook setting that named the old type when the job finished. Absent otherwise."
+            "description": "On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed. Absent otherwise."
+          },
+          "settings_left": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeSetting"
+            },
+            "description": "On a type move sent with `confirm`, every setting naming the old type when the job finished that the dry run didn't list. Marfa left each as it was. Absent otherwise."
           },
           "remaining": {
             "type": "integer",
@@ -5855,7 +5862,7 @@
           },
           "revision": {
             "type": "string",
-            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Leave it out to replace whatever the type holds."
+            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none."
           },
           "creatable": {
             "type": "boolean",
@@ -5996,6 +6003,10 @@
               "$ref": "#/components/schemas/TypeGrant"
             },
             "description": "The keys and apps whose type map names `from`, which the move doesn't change. Keys are listed if you have `keys.manage`, and apps if you have `grants.manage`."
+          },
+          "confirm": {
+            "type": "string",
+            "description": "Stands for what this dry run found: `to`, the items and the settings. Send it as `confirm` to move only that."
           }
         },
         "required": [
@@ -6005,7 +6016,8 @@
           "matched",
           "ids",
           "settings",
-          "grants"
+          "grants",
+          "confirm"
         ],
         "description": "What a type move would do, written nowhere."
       },
@@ -6047,6 +6059,41 @@
                 "enum": [
                   "core_type_immutable",
                   "type_not_permitted"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "ConfirmationStaleRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "confirmation_stale"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -47118,7 +47165,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `fields` is missing.\n- `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.\n- `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors` names each path).\n- `property_shadows_field`: a field has the name of one every item has.\n- `inheritance_violation`: a field's shape differs in a parent or subtype.",
+            "description": "- `missing_required_field`: `fields` or `revision` is missing (`details.field`).\n- `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.\n- `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors` names each path).\n- `property_shadows_field`: a field has the name of one every item has.\n- `inheritance_violation`: a field's shape differs in a parent or subtype.",
             "content": {
               "application/json": {
                 "schema": {
@@ -47430,10 +47477,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Leave it out to delete whatever the type holds."
+              "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none."
             },
             "required": false,
-            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Leave it out to delete whatever the type holds.",
+            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none.",
             "name": "revision",
             "in": "query"
           },
@@ -47471,11 +47518,11 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `missing_required_field`: `revision` is missing.\n- `validation_error`: the query has a parameter this endpoint doesn't take.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
                 }
               }
             },
@@ -47775,6 +47822,10 @@
                   "dry_run": {
                     "type": "boolean",
                     "description": "`true` returns the items and settings the move would change and writes nothing. Defaults to `false`."
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The `confirm` a dry run returned. The move then starts only if the items and settings are still what the dry run found, and rewrites only those settings. Not taken with `dry_run`."
                   }
                 },
                 "required": [
@@ -47855,7 +47906,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `to` is missing.\n- `validation_error`: `to` is malformed or names the type itself.\n- `unknown_type`: no type has the identifier `to`.",
+            "description": "- `missing_required_field`: `to` is missing.\n- `validation_error`: `to` is malformed or names the type itself, or `confirm` is sent with `dry_run`.\n- `unknown_type`: no type has the identifier `to`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -47960,13 +48011,16 @@
             }
           },
           "409": {
-            "description": "- `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite. `details.settings` lists each, with its `reason`. Change them, then move.\n- `type_move_blocked`: an item holds rows in a table the target type doesn't declare. `details.tables` lists them.",
+            "description": "- `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite. `details.settings` lists each, with its `reason`. Change them, then move.\n- `type_move_blocked`: an item holds rows in a table the target type doesn't declare. `details.tables` lists them.\n- `confirmation_stale`: the items or settings that name the type, or `to`, are not what the `confirm` was given for. Nothing moves. Dry run again.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/TypeMoveBlockedRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConfirmationStaleRefusal"
                     },
                     {
                       "$ref": "#/components/schemas/InstanceChangedRefusal"
@@ -53560,9 +53614,12 @@
                   "version": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "The version of the webhook you read. If the webhook has changed since, Marfa refuses the change. Leave it out to change the webhook whatever its version."
+                    "description": "The version of the webhook you read. If the webhook has changed since, Marfa refuses the change."
                   }
                 },
+                "required": [
+                  "version"
+                ],
                 "additionalProperties": false
               }
             }
@@ -53602,11 +53659,11 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: a field is invalid. For example, `url` isn't `http` or `https`, carries a user name or password, or names an IP address that isn't public; `events` is empty or names an unknown event or `*`; or `type_filter` is `*`, malformed or a list; or the body has a field this endpoint doesn't take.",
+            "description": "- `missing_required_field`: `version` is missing.\n- `validation_error`: a field is invalid. For example, `url` isn't `http` or `https`, carries a user name or password, or names an IP address that isn't public; `events` is empty or names an unknown event or `*`; or `type_filter` is `*`, malformed or a list; or the body has a field this endpoint doesn't take.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
                 }
               }
             },

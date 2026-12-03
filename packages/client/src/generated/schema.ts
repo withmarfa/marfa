@@ -3747,8 +3747,10 @@ export interface components {
             errors?: components["schemas"]["BulkActionError"][];
             /** @description On a purge job, how many distinct blobs the purged items referenced, whether or not anything still references them. Absent otherwise. */
             blob_hashes_referenced?: number;
-            /** @description On a type move, every folder, view and webhook setting that named the old type when the job finished. Absent otherwise. */
+            /** @description On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed. Absent otherwise. */
             settings?: components["schemas"]["TypeSetting"][];
+            /** @description On a type move sent with `confirm`, every setting naming the old type when the job finished that the dry run didn't list. Marfa left each as it was. Absent otherwise. */
+            settings_left?: components["schemas"]["TypeSetting"][];
             /** @description On a type move, how many items you can see are still of the old type when the job finished, in any state: those it left unchanged and any written since the move began. Absent otherwise. */
             remaining?: number;
             /** @description On a type move, `true` if items your source filter hides are still of the old type. A move takes only items you can see. Absent otherwise. */
@@ -5713,7 +5715,7 @@ export interface components {
             id?: string;
             /** @description The guidance of the types above, accepted when replacing a read response. This field changes nothing. */
             ancestor_guidance?: components["schemas"]["TypeGuidance"][];
-            /** @description The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Leave it out to replace whatever the type holds. */
+            /** @description The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none. */
             revision?: string;
             /** @description Taken so you can send a type back as you read it. Marfa works `creatable` out itself and stores nothing you send. */
             creatable?: boolean;
@@ -5776,6 +5778,8 @@ export interface components {
             settings: components["schemas"]["TypeSetting"][];
             /** @description The keys and apps whose type map names `from`, which the move doesn't change. Keys are listed if you have `keys.manage`, and apps if you have `grants.manage`. */
             grants: components["schemas"]["TypeGrant"][];
+            /** @description Stands for what this dry run found: `to`, the items and the settings. Send it as `confirm` to move only that. */
+            confirm: string;
         };
         /** @description A key or app whose type map names a type outright. */
         TypeGrant: {
@@ -5801,6 +5805,23 @@ export interface components {
                  * @enum {string}
                  */
                 code: "core_type_immutable" | "type_not_permitted";
+                /** @description A description of the error for a person to read. It can change, so don't match on it. */
+                message: string;
+                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
+                details?: {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        /** @description An error response. */
+        ConfirmationStaleRefusal: {
+            /** @description What went wrong. */
+            error: {
+                /**
+                 * @description A machine-readable code for the error. Use it in your logic.
+                 * @enum {string}
+                 */
+                code: "confirmation_stale";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -28048,7 +28069,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `missing_required_field`: `fields` is missing.
+             * @description - `missing_required_field`: `fields` or `revision` is missing (`details.field`).
              *     - `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.
              *     - `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors` names each path).
              *     - `property_shadows_field`: a field has the name of one every item has.
@@ -28218,7 +28239,7 @@ export interface operations {
             query?: {
                 /** @description Delete the type even if items of it exist, in any state, or a folder, view or webhook names it. It doesn't cover subtypes. */
                 force?: boolean;
-                /** @description The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Leave it out to delete whatever the type holds. */
+                /** @description The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none. */
                 revision?: string;
             };
             header?: {
@@ -28249,7 +28270,10 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /**
+             * @description - `missing_required_field`: `revision` is missing.
+             *     - `validation_error`: the query has a parameter this endpoint doesn't take.
+             */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -28258,7 +28282,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
                 };
             };
             /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
@@ -28417,6 +28441,8 @@ export interface operations {
                     };
                     /** @description `true` returns the items and settings the move would change and writes nothing. Defaults to `false`. */
                     dry_run?: boolean;
+                    /** @description The `confirm` a dry run returned. The move then starts only if the items and settings are still what the dry run found, and rewrites only those settings. Not taken with `dry_run`. */
+                    confirm?: string;
                 };
             };
         };
@@ -28481,7 +28507,7 @@ export interface operations {
             };
             /**
              * @description - `missing_required_field`: `to` is missing.
-             *     - `validation_error`: `to` is malformed or names the type itself.
+             *     - `validation_error`: `to` is malformed or names the type itself, or `confirm` is sent with `dry_run`.
              *     - `unknown_type`: no type has the identifier `to`.
              */
             400: {
@@ -28549,6 +28575,7 @@ export interface operations {
             /**
              * @description - `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite. `details.settings` lists each, with its `reason`. Change them, then move.
              *     - `type_move_blocked`: an item holds rows in a table the target type doesn't declare. `details.tables` lists them.
+             *     - `confirmation_stale`: the items or settings that name the type, or `to`, are not what the `confirm` was given for. Nothing moves. Dry run again.
              */
             409: {
                 headers: {
@@ -28558,7 +28585,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeMoveBlockedRefusal"] | components["schemas"]["InstanceChangedRefusal"];
+                    "application/json": components["schemas"]["TypeMoveBlockedRefusal"] | components["schemas"]["ConfirmationStaleRefusal"] | components["schemas"]["InstanceChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -31996,8 +32023,8 @@ export interface operations {
                     type_filter?: string | null;
                     /** @description `false` stops sending events and cancels pending deliveries. `true` starts again. */
                     active?: boolean;
-                    /** @description The version of the webhook you read. If the webhook has changed since, Marfa refuses the change. Leave it out to change the webhook whatever its version. */
-                    version?: number;
+                    /** @description The version of the webhook you read. If the webhook has changed since, Marfa refuses the change. */
+                    version: number;
                 };
             };
         };
@@ -32029,7 +32056,10 @@ export interface operations {
                     "application/json": components["schemas"]["Webhook"];
                 };
             };
-            /** @description - `validation_error`: a field is invalid. For example, `url` isn't `http` or `https`, carries a user name or password, or names an IP address that isn't public; `events` is empty or names an unknown event or `*`; or `type_filter` is `*`, malformed or a list; or the body has a field this endpoint doesn't take. */
+            /**
+             * @description - `missing_required_field`: `version` is missing.
+             *     - `validation_error`: a field is invalid. For example, `url` isn't `http` or `https`, carries a user name or password, or names an IP address that isn't public; `events` is empty or names an unknown event or `*`; or `type_filter` is `*`, malformed or a list; or the body has a field this endpoint doesn't take.
+             */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -32038,7 +32068,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
                 };
             };
             /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */

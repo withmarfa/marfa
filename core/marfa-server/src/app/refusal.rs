@@ -95,6 +95,7 @@ codes! {
     RequestTimeout = "request_timeout", 408;
     AncestorUnavailable = "ancestor_unavailable", 409;
     CloudLinkExists = "cloud_link_exists", 409;
+    ConfirmationStale = "confirmation_stale", 409;
     Conflict = "conflict", 409;
     ConnectorHeld = "connector_held", 409;
     ConnectorMappingStale = "connector_mapping_stale", 409;

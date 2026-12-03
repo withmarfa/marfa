@@ -49,12 +49,17 @@ pub enum TypesCommand {
     ///
     /// A replacement without guidance removes the type's guidance, and adding, changing or removing guidance needs `schema.write`. A replacement that leaves it as it is needs nothing more.
     ///
+    /// A replacement names the `revision` of the type it replaces, and is refused if the type has changed since. It is the one `--revision` gives, or else the one in the definition, as `types get --json` prints it, or else the one the command reads just before it writes.
+    ///
     /// `metadata.types:write` alone covers adding optional fields that no stored item holds a value under, adding a table or an optional column, and naming an order for a table without one. It also covers changes to the type's label, plural, description, display hints and version, to field, table and column labels and descriptions, and to status word descriptions. Removing a field, table or column needs `schema.write`.
     Replace {
         /// The type id.
         id: String,
         #[command(flatten)]
         body: BodySource,
+        /// The `revision` of the type you read.
+        #[arg(long)]
+        revision: Option<String>,
     },
     /// Set the icon the owner wants for a type, one Marfa ships included. Reads of the type then answer it in place of the author's icon, and a subtype with no icon of its own inherits it. Needs `schema.write` and write on the type in the key's type map, as replacing the type does. The owner's own sign-in and a local command can always set it.
     ///
@@ -77,10 +82,15 @@ pub enum TypesCommand {
         /// Remove it even where items of the type exist or a setting names it, leaving both as they are.
         #[arg(long)]
         force: bool,
+        /// The `revision` of the type you read: it is kept if it has changed since. Left out, the command reads it just before it removes the type.
+        #[arg(long)]
+        revision: Option<String>,
     },
     /// Move every item of a type, in any state, to another type. Needs write on both types in the key's type map.
     ///
     /// It moves only the items the key can see. Once no item of the type remains, the folders, views and webhooks that name it are changed to name the new one. An item the new type refuses stays where it is, and the command names it. The command waits for the move to finish, and exits with an error, saying why, when it leaves the settings unchanged: an item it couldn't move, one written while it ran, one the key can't see, or a setting it can't change. Run it again once those are dealt with.
+    ///
+    /// To move only what you have seen, run it with `--dry-run`, then again with the `--confirm` value the dry run printed.
     Move(MoveArgs),
 }
 
@@ -96,6 +106,9 @@ pub struct MoveArgs {
     /// Properties to merge into every item as it moves, as a JSON object, such as a field the new type requires.
     #[arg(long, value_name = "JSON")]
     pub properties: Option<String>,
+    /// The value a dry run printed. Nothing moves if the items or settings that name the type have changed since, and only the settings the dry run showed are changed; any other is listed and left.
+    #[arg(long, conflicts_with = "dry_run")]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -208,8 +221,22 @@ pub fn replace_request(id: &str, definition: serde_json::Value) -> Request {
     Request::put(&["types", id]).json(definition)
 }
 
-pub fn delete_request(id: &str, force: bool) -> Request {
-    Request::delete(&["types", id]).query_flag("force", force)
+pub fn delete_request(id: &str, force: bool, revision: Option<&str>) -> Request {
+    Request::delete(&["types", id])
+        .query_flag("force", force)
+        .query_opt("revision", revision.map(String::from))
+}
+
+// A type that does not read has no `revision`, and is replaced or removed without one.
+fn current_revision(remote: &Remote, id: &str) -> Result<Option<String>, CliError> {
+    match remote.json(&get_request(id)) {
+        Ok(read) => Ok(read
+            .get("revision")
+            .and_then(Value::as_str)
+            .map(String::from)),
+        Err(CliError::Refused { code, .. }) if code == "type_chain_unresolvable" => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub fn set_icon_request(id: &str, icon: &str) -> Request {
@@ -228,6 +255,9 @@ pub fn move_request(args: &MoveArgs) -> Result<Request, CliError> {
             "properties".into(),
             Value::Object(object(properties, "--properties")?),
         );
+    }
+    if let Some(confirm) = &args.confirm {
+        body.insert("confirm".into(), Value::String(confirm.clone()));
     }
     let request = Request::post(&["types", &args.from, "move"]);
     Ok(if args.dry_run {
@@ -255,16 +285,41 @@ pub fn run(
         TypesCommand::Get { id } => get_request(id),
         TypesCommand::Register(body) => register_request(definition(body)?),
         TypesCommand::Normalize(body) => normalize_request(definition(body)?),
-        TypesCommand::Replace { id, body } => replace_request(id, definition(body)?),
-        TypesCommand::Delete { id, force } => delete_request(id, *force),
+        TypesCommand::Replace { id, body, revision } => {
+            let mut replacement = definition(body)?;
+            let remote = remote()?;
+            if let Value::Object(members) = &mut replacement {
+                let named = match revision {
+                    Some(revision) => Some(revision.clone()),
+                    None if members.contains_key("revision") => None,
+                    None => current_revision(&remote, id)?,
+                };
+                if let Some(named) = named {
+                    members.insert("revision".into(), Value::String(named));
+                }
+            }
+            let answer = remote.json(&replace_request(id, replacement))?;
+            return out.report(&answer, |answer| type_line("replaced", answer));
+        }
+        TypesCommand::Delete {
+            id,
+            force,
+            revision,
+        } => {
+            let remote = remote()?;
+            let revision = match revision {
+                Some(revision) => Some(revision.clone()),
+                None => current_revision(&remote, id)?,
+            };
+            let answer = remote.json(&delete_request(id, *force, revision.as_deref()))?;
+            return out.report(&answer, |_| format!("removed type {id}"));
+        }
         TypesCommand::SetIcon { id, icon } => set_icon_request(id, icon),
         TypesCommand::ClearIcon { id } => clear_icon_request(id),
     };
     let answer = remote()?.json(&request)?;
     match &command {
-        TypesCommand::Delete { id, .. } => out.report(&answer, |_| format!("removed type {id}")),
         TypesCommand::Register(_) => out.report(&answer, |answer| type_line("registered", answer)),
-        TypesCommand::Replace { .. } => out.report(&answer, |answer| type_line("replaced", answer)),
         TypesCommand::SetIcon { id, .. } => {
             out.report(&answer, |_| format!("set the icon of type {id}"))
         }
@@ -526,6 +581,13 @@ fn dry_run_words(answer: &Value) -> String {
             .to_string()
         }));
     }
+    let confirm = field(answer, "confirm");
+    if !confirm.is_empty() {
+        lines.push(format!(
+            "to move only this, run it again with --confirm {}",
+            crate::output::printable(confirm)
+        ));
+    }
     lines.join("\n")
 }
 
@@ -594,6 +656,17 @@ fn moved_words(args: &MoveArgs, job: &Value) -> String {
         lines.extend(
             settings
                 .iter()
+                .map(|setting| format!("  {}", setting_line(setting))),
+        );
+    }
+    let left = list(result, "settings_left");
+    if !left.is_empty() {
+        lines.push(format!(
+            "these settings name {} and the dry run didn't show them, so they are left as they are:",
+            args.from
+        ));
+        lines.extend(
+            left.iter()
                 .map(|setting| format!("  {}", setting_line(setting))),
         );
     }
@@ -808,6 +881,7 @@ mod said_tests {
             to: "user.b".into(),
             dry_run: false,
             properties: None,
+            confirm: None,
         };
         let job = json!({
             "status": "failed", "error": FORGED, "matched": 1, "succeeded": 0,

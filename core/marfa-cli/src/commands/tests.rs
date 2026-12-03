@@ -848,12 +848,20 @@ fn types_are_reached_at_their_doors_and_a_forced_delete_says_so() {
         Method::Put
     );
     assert_eq!(
-        query(&types::delete_request("user.x", true), "force").as_deref(),
+        query(&types::delete_request("user.x", true, None), "force").as_deref(),
         Some("true")
     );
     assert_eq!(
-        query(&types::delete_request("user.x", false), "force"),
+        query(&types::delete_request("user.x", false, None), "force"),
         None
+    );
+    assert_eq!(
+        query(
+            &types::delete_request("user.x", false, Some("r1")),
+            "revision"
+        )
+        .as_deref(),
+        Some("r1")
     );
     assert_eq!(
         edge_types::register_request(json!({})).path(),
@@ -869,7 +877,17 @@ fn a_type_move_posts_its_target_and_a_dry_run_reads() {
         to: "acme.contract".into(),
         dry_run,
         properties: properties.map(String::from),
+        confirm: None,
     };
+    let confirmed = types::move_request(&types::MoveArgs {
+        confirm: Some("seen".into()),
+        ..args(false, None)
+    })
+    .unwrap();
+    assert_eq!(
+        confirmed.body,
+        Body::Json(json!({ "to": "acme.contract", "confirm": "seen" }))
+    );
     let moved = types::move_request(&args(false, Some(r#"{"stage":"won"}"#))).unwrap();
     assert_eq!(moved.path(), "/types/acme.deal/move");
     assert!(moved.writes);
@@ -1429,6 +1447,13 @@ fn webhooks_are_registered_with_their_events_and_paused_by_a_flag() {
         ..Default::default()
     });
     assert_eq!(body(&paused), &json!({ "active": false }));
+    let guarded = webhooks::update_request(&webhooks::WebhookUpdateArgs {
+        id: "w".into(),
+        active: true,
+        version: Some(3),
+        ..Default::default()
+    });
+    assert_eq!(body(&guarded), &json!({ "active": true, "version": 3 }));
     assert_eq!(
         query(
             &webhooks::deliveries_request(

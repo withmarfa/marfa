@@ -444,9 +444,12 @@ async fn finish(app: &App, id: &str) -> Result<()> {
         };
         let tx = unit.tx();
         let mut result = gathered(tx, &job)?;
-        if let Action::TypeMove { from, to, .. } = &job.queued.action {
+        if let Action::TypeMove {
+            from, to, listed, ..
+        } = &job.queued.action
+        {
             let held = unit.for_holder(caller, false);
-            types::finish_move(&held, &cache, from, to, &mut result)?;
+            types::finish_move(&held, &cache, from, to, listed.as_deref(), &mut result)?;
         }
         store::end(
             tx,

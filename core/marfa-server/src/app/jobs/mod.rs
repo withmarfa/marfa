@@ -19,6 +19,7 @@ use super::items::Selected;
 use super::items::write::RowAct;
 use super::query::{self, Ask};
 use super::refusal::{Code, Refusal, Result};
+use super::types::Listed;
 use super::unit::Unit;
 use crate::db::Write;
 
@@ -54,6 +55,8 @@ pub enum Action {
         from: String,
         to: String,
         properties: Option<Map<String, Value>>,
+        // The only settings the job rewrites; every setting naming the type when there is none.
+        listed: Option<Vec<Listed>>,
     },
 }
 

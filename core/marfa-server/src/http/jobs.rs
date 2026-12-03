@@ -28,7 +28,7 @@ const FILTER: [&str; 8] = [
     "occurred_before",
     "filter",
 ];
-const MOVE_FIELDS: [&str; 3] = ["to", "properties", "dry_run"];
+const MOVE_FIELDS: [&str; 4] = ["to", "properties", "dry_run", "confirm"];
 const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
 const TARGET_STATES: [&str; 3] = ["active", "archived", "trashed"];
 const TIERS: [&str; 2] = ["library", "feed"];
@@ -343,10 +343,16 @@ fn move_of(body: &ReadBody) -> Result<Move> {
             return Err(invalid_field("properties", "properties must be an object."));
         }
     };
+    let dry_run = flag(&sent, "dry_run")?;
+    let confirm = text_of(&sent, "confirm")?;
+    if dry_run && confirm.is_some() {
+        return Err(invalid_field("confirm", "A dry run takes no confirm."));
+    }
     Ok(Move {
         to,
         properties,
-        dry_run: flag(&sent, "dry_run")?,
+        dry_run,
+        confirm,
     })
 }
 
