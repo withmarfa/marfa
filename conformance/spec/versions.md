@@ -62,7 +62,7 @@ When the server answers a write to an item with `acknowledged: true` because the
 
 ### `versions/unchanged-upsert`
 
-When `POST /items`, without `mode: create_only`, names a natural key that resolves an item and the item as the write would store it is the item as it stands, the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
+When `POST /items`, without `mode: create_only`, names a natural key that resolves an item, the item as the write would store it is the item as it stands, and no source allow-list (`types/source-allowlist`) refuses the item's source, the server MUST answer `200` with the item at the version it holds and `acknowledged: true`.
 
 **Tests:** `correctness/item-versioning.test.ts › answers an upsert of a natural key whose item would not change as unchanged at the version held, and writes no version`.
 
