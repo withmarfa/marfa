@@ -15,7 +15,7 @@ export { CONTRACT_VERSION };
 /** The header that carries the contract version, on every request but `/` and `/health` and on every answer. */
 export const CONTRACT_HEADER = "X-Marfa-Contract";
 
-/** An answer came from a server on another contract, or named none. */
+/** An answer came from a server on another contract, or named none. Its body is not handed on. */
 export class ContractMismatchError extends Error {
   constructor(
     /** The header as it arrived, or `null` when the answer carried none. */
@@ -96,6 +96,7 @@ export function createClient(options: ClientOptions): MarfaClient {
     const served = response.headers.get(CONTRACT_HEADER);
     if (served === expected) return response;
     if (served === null && !response.ok) return response;
+    // Released here: the collector would hold the connection open until it ran.
     await response.body?.cancel();
     throw new ContractMismatchError(served, response.status);
   };
@@ -107,6 +108,7 @@ export function createClient(options: ClientOptions): MarfaClient {
   };
 
   const send = async (request: Request): Promise<Response> => {
+    // Before the credential is added: a per-request `baseUrl` or a caller's middleware can name another server.
     if (!request.url.startsWith(root)) {
       throw new Error(
         `This client is for ${baseUrl}; it refuses to send ${request.url}.`,
@@ -168,7 +170,7 @@ interface Init {
   headers?: HeadersOptions;
 }
 
-// Replaces the `application/json` openapi-fetch sets on every body. It wraps
+// Overrides the `application/json` openapi-fetch sets on every body. It wraps
 // each call because a serializer cannot change headers and middleware no
 // longer sees the body.
 function labelBytes(client: MarfaClient): void {
@@ -224,6 +226,7 @@ export async function* pages<T>(
   const followed = new Set<string>();
   for (;;) {
     const page = await fetchPage(cursor);
+    // Before a row is handed on: a page with no readable cursor cannot be trusted to hold the next rows.
     if (page.next_cursor !== null && typeof page.next_cursor !== "string") {
       throw new Error(
         "A page answered no next_cursor, so the walk cannot continue.",

@@ -15,6 +15,7 @@ const BYTES = ts.factory.createUnionTypeNode(
   ),
 );
 
+// CI empties the folder first, to catch a file no generator writes.
 mkdirSync(fileURLToPath(new URL("../src/generated/", import.meta.url)), {
   recursive: true,
 });
