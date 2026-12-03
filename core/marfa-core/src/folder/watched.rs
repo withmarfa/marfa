@@ -1,7 +1,3 @@
-//! What a watch listens to: which events can matter to a pass, and, where the
-//! platform watches one directory at a time, which directories it is asked to
-//! watch.
-
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -12,11 +8,8 @@ use super::lists::Lists;
 use super::scoped::Touched;
 use super::{SETTINGS_FILE, STATE_DIR, StorageCause};
 
-/// The most directories `Reach` remembers of each kind, so a stream of new
-/// directory names cannot grow it without end.
 const REMEMBERED: usize = 4096;
 
-/// A thing that watches directories one by one.
 pub(super) trait Directories {
     fn watch(&mut self, directory: &Path) -> notify::Result<()>;
     fn unwatch(&mut self, directory: &Path) -> notify::Result<()>;
@@ -36,7 +29,6 @@ impl<W: Watcher> Directories for W {
     }
 }
 
-/// Whether the `watch-refuse` fault lists a name that ends `directory` or an ancestor.
 #[cfg(debug_assertions)]
 fn refused_by_fault(directory: &Path) -> bool {
     crate::fault::named("watch-refuse")
@@ -48,19 +40,13 @@ fn refused_by_fault(directory: &Path) -> bool {
         })
 }
 
-/// Whether a fixture has the watch register directories one by one on every
-/// platform, so that `watch-refuse` has a registration to refuse.
 fn by_directory_forced() -> bool {
     cfg!(debug_assertions) && crate::fault::named("watch-refuse").is_some()
 }
 
-/// The folder's rules, and the directories they were found to leave out. An
-/// event inside one is dropped from its path alone, with no read of the disk.
 pub(super) struct Reach {
     lists: Option<Lists>,
-    /// Directories, as paths inside the folder, that a scan does not enter.
     ignored: HashSet<String>,
-    /// Directories a scan enters.
     entered: HashSet<String>,
 }
 
@@ -73,9 +59,6 @@ impl Reach {
         }
     }
 
-    /// Takes the rules a new read of the settings gave. Returns whether they
-    /// differ from the ones held, in which case what was learned of them is
-    /// forgotten.
     pub(super) fn replace(&mut self, lists: Option<Lists>) -> bool {
         let same = match (&self.lists, &lists) {
             (Some(held), Some(new)) => held.same_rules(new),
@@ -89,8 +72,6 @@ impl Reach {
         !same
     }
 
-    /// Whether a scan enters the directory at `relative`, a path inside the
-    /// folder.
     fn enters(&self, relative: &str) -> bool {
         match &self.lists {
             Some(lists) => lists.enters(relative),
@@ -102,10 +83,6 @@ impl Reach {
         }
     }
 
-    /// Whether an event starts no pass: it names only paths no pass can find,
-    /// or is an access. An event that says events were lost, or names no
-    /// path, is never passed over. A path where `stands` holds is one that
-    /// counts as found by no pass.
     pub(super) fn passes_over(
         &mut self,
         event: &notify::Event,
@@ -134,9 +111,7 @@ impl Reach {
     }
 }
 
-/// Whether `path` lies inside a directory the scan does not enter, found from
-/// the names alone. What a scan would never read cannot start a pass, a
-/// secret's name included.
+/// What a scan would never read cannot start a pass, a secret's name included.
 fn inside_ignored(
     lists: &Lists,
     (ignored, entered): (&mut HashSet<String>, &mut HashSet<String>),
@@ -175,12 +150,7 @@ pub(super) fn settings_file(root: &Path, path: &Path) -> bool {
     path == root.join(STATE_DIR).join(SETTINGS_FILE)
 }
 
-/// Whether no pass can find anything at `path`, which an event names: it is
-/// a directory the walk does not enter, or a file the folder does not take,
-/// or it is gone and was neither. A directory is reached unless a line
-/// excludes it by itself, since `include` may match the files inside it by
-/// name. A path outside the folder's root or the root itself is never
-/// unreached.
+/// A directory is reached unless a line excludes it by itself, since `include` may match the files inside it by name.
 fn unreached(lists: &Lists, root: &Path, path: &Path) -> bool {
     let Some(relative) = path
         .strip_prefix(root)
@@ -209,22 +179,14 @@ fn dot_led(root: &Path, path: &Path) -> bool {
         .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
 }
 
-/// A watch of a directory and the directories below it, as the platform
-/// offers: one watch of the whole tree where it can only watch a tree whole,
-/// and where it watches a directory at a time, one for each directory a scan
-/// enters and none below one it leaves out.
 pub(super) struct Listening<W> {
     watcher: W,
     pub(super) reach: Reach,
     tree: Option<Tree>,
-    /// Whether the watch is of a place where another machine's change fires
-    /// no event, so no event can be taken to name all that changed.
     remote: bool,
 }
 
 impl<W: Watcher> Listening<W> {
-    /// Starts the watch of `root`. The first failure to watch the root is an
-    /// error; a directory below it that cannot be watched is returned.
     pub(super) fn start(
         mut watcher: W,
         root: &Path,
@@ -247,8 +209,6 @@ impl<W: Watcher> Listening<W> {
 }
 
 impl<W: Directories> Listening<W> {
-    /// Starts a watch that watches `root` and each directory below it a scan
-    /// enters, one by one.
     pub(super) fn by_directory(
         mut watcher: W,
         root: &Path,
@@ -267,15 +227,11 @@ impl<W: Directories> Listening<W> {
         ))
     }
 
-    /// Notes where the folder is stored. On a network file system every
-    /// registration succeeds, yet a change another machine makes fires no
-    /// event, so the watch is then never trusted to name what changed.
+    /// On a network file system every registration succeeds, yet another machine's change fires no event (inotify(7)), so the watch is never trusted to name what changed.
     pub(super) fn stored(&mut self, cause: Option<&StorageCause>) {
         self.remote = matches!(cause, Some(StorageCause::NetworkFileSystem(_)));
     }
 
-    /// Takes the rules a new read of the settings gave. Returns whether they
-    /// changed, and the directories that a change left unwatchable.
     pub(super) fn reload(&mut self, lists: Option<Lists>) -> (bool, Vec<notify::Error>) {
         let changed = self.reach.replace(lists);
         let failures = match &mut self.tree {
@@ -285,7 +241,6 @@ impl<W: Directories> Listening<W> {
         (changed, failures)
     }
 
-    /// Follows the directories an event shows come and go.
     pub(super) fn follow(&mut self, event: &notify::Event) -> Vec<notify::Error> {
         match &mut self.tree {
             Some(tree) => tree.follow(&mut self.watcher, &self.reach, event),
@@ -293,18 +248,11 @@ impl<W: Directories> Listening<W> {
         }
     }
 
-    /// Watches the folder again where its directory went away and is back,
-    /// which a watch by directory dropped when it left. `None` where the watch
-    /// stands, or the directory is still away; otherwise the directories that
-    /// could not be watched. Events from before are lost, so a pass that
-    /// follows walks.
     pub(super) fn restore(&mut self) -> Option<Vec<notify::Error>> {
         let tree = self.tree.as_mut()?;
         tree.reopen(&mut self.watcher, &self.reach)
     }
 
-    /// The directories that could not be watched, and are not now. No event
-    /// names a change in one, or in any directory below it.
     pub(super) fn unwatched(&self) -> Vec<PathBuf> {
         self.tree
             .as_ref()
@@ -312,7 +260,6 @@ impl<W: Directories> Listening<W> {
             .unwrap_or_default()
     }
 
-    /// The files on disk in and below `directories`.
     pub(super) fn files_beneath(&self, root: &Path, directories: &[PathBuf]) -> BTreeSet<PathBuf> {
         let mut found = BTreeSet::new();
         let mut pending = directories.to_vec();
@@ -339,11 +286,6 @@ impl<W: Directories> Listening<W> {
         found
     }
 
-    /// Readies the watch for a pass. A directory that could not be watched is
-    /// tried again. While the folder is on a network file system, or the
-    /// directory has only now come back, no event names what changed, so the
-    /// pass walks. Returns the directories that could not be watched and were
-    /// not told of before, or `None` where there are none.
     pub(super) fn ready(&mut self, touched: &mut Touched) -> Option<Vec<notify::Error>> {
         let mut failures = Vec::new();
         if let Some(tree) = &mut self.tree {
@@ -363,12 +305,9 @@ impl<W: Directories> Listening<W> {
     }
 }
 
-/// The directories watched one by one.
 struct Tree {
     root: PathBuf,
     held: BTreeSet<PathBuf>,
-    /// Directories a scan enters that the platform would not watch, until one
-    /// is watched or no longer wanted.
     unwatched: BTreeSet<PathBuf>,
 }
 
@@ -381,8 +320,6 @@ impl Tree {
         }
     }
 
-    /// Watches the root, which must work, then every directory below it a
-    /// scan enters.
     fn open(
         &mut self,
         watcher: &mut impl Directories,
@@ -393,7 +330,6 @@ impl Tree {
         Ok(self.sync(watcher, reach))
     }
 
-    /// Opens the watch again where the root was dropped and is a directory.
     fn reopen(
         &mut self,
         watcher: &mut impl Directories,
@@ -408,8 +344,6 @@ impl Tree {
         )
     }
 
-    /// Watches the directories a scan enters, and the state directory, which
-    /// holds the settings file, and no others.
     fn sync(&mut self, watcher: &mut impl Directories, reach: &Reach) -> Vec<notify::Error> {
         let mut wanted: BTreeSet<PathBuf> = entered_under(&self.root, &self.root, reach)
             .into_iter()
@@ -433,11 +367,6 @@ impl Tree {
         self.add(watcher, wanted, false)
     }
 
-    /// Tries again to watch the directories that could not be, without saying
-    /// again that they could not, and watches what a scan enters below each one
-    /// that now is, which was out of sight while it was not. Returns the
-    /// directories found below that could not be watched. The first refusal for
-    /// want of watches ends the round with the rest still unwatched.
     fn retry(&mut self, watcher: &mut impl Directories, reach: &Reach) -> Vec<notify::Error> {
         let mut failures = Vec::new();
         let mut pending = std::mem::take(&mut self.unwatched).into_iter();
@@ -472,9 +401,6 @@ impl Tree {
         self.root.join(STATE_DIR)
     }
 
-    /// Watches each of `wanted` not yet watched, a parent before its
-    /// children. With `stopping`, the first refusal for want of watches leaves
-    /// the rest of `wanted` unwatched without asking for them.
     fn add(
         &mut self,
         watcher: &mut impl Directories,
@@ -492,7 +418,6 @@ impl Tree {
                     self.unwatched.remove(&directory);
                     self.held.insert(directory);
                 }
-                // It went between the walk and the watch.
                 Err(error) if matches!(error.kind, notify::ErrorKind::PathNotFound) => {
                     self.unwatched.remove(&directory);
                 }
@@ -540,9 +465,6 @@ impl Tree {
         failures
     }
 
-    /// Watches the directory at `path`, and the ones below it a scan enters,
-    /// where it is one inside a directory watched; the state directory alone,
-    /// when that is the one. A link is not followed, as a scan does not.
     fn arrived(
         &mut self,
         watcher: &mut impl Directories,
@@ -570,7 +492,6 @@ impl Tree {
         self.add(watcher, wanted, false)
     }
 
-    /// Stops watching `path` and everything below it.
     fn left(&mut self, watcher: &mut impl Directories, path: &Path) {
         let gone: Vec<PathBuf> = self
             .held
@@ -595,8 +516,6 @@ fn is_directory(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
 }
 
-/// `from` and the directories below it that a scan enters, found without
-/// following a link.
 fn entered_under(root: &Path, from: &Path, reach: &Reach) -> Vec<PathBuf> {
     let mut found = vec![from.to_path_buf()];
     let mut pending = vec![from.to_path_buf()];
@@ -648,8 +567,6 @@ mod tests {
     fn an_event_under_an_ignored_or_unlisted_folder_reaches_nothing() {
         let (lists, root) = (record_lists(), Path::new("/folder"));
         let reached = |relative: &str| !unreached(&lists, root, &root.join(relative));
-        // The witness: what the folder takes, and the folders on the way to
-        // it, are reached.
         assert!(reached("Notes/a.md"));
         assert!(reached("Agents/Sessions/001 One.md"));
         assert!(reached("Notes"));
@@ -666,9 +583,6 @@ mod tests {
 
     #[test]
     fn a_path_that_is_gone_is_reached_unless_both_lists_exclude_it() {
-        // None of these exist: a gone path may have been a directory or a
-        // file, so it is passed over only when no pass could have found it
-        // as either.
         let (lists, root) = (record_lists(), Path::new("/folder"));
         let reached = |relative: &str| !unreached(&lists, root, &root.join(relative));
         for relative in ["_tmp/clone/file.rs", "README.md"] {
@@ -684,7 +598,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let lists = Lists::new(&[], &["/Repos/".to_string()]).unwrap();
-        // No include list: a file called `Repos` would be taken.
         std::fs::create_dir(root.join("Repos")).unwrap();
         std::fs::write(root.join("Repos/a.rs"), "").unwrap();
         std::fs::write(root.join("notes.md"), "").unwrap();
@@ -692,7 +605,6 @@ mod tests {
         assert!(unreached(&lists, root, &root.join("Repos/a.rs")));
         assert!(!unreached(&lists, root, &root.join("notes.md")));
         assert!(!unreached(&lists, root, &root.join("Other/new.md")));
-        // Gone, it may have been a file the lists take.
         std::fs::remove_dir_all(root.join("Repos")).unwrap();
         assert!(!unreached(&lists, root, &root.join("Repos")));
         std::fs::write(root.join("Repos"), "").unwrap();
@@ -707,15 +619,12 @@ mod tests {
         std::fs::create_dir_all(root.join("Moved/in")).unwrap();
         std::fs::write(root.join("Moved/in/a.md"), "").unwrap();
         std::fs::write(root.join("Moved/in/b.txt"), "").unwrap();
-        // One event names only the directory.
         assert!(!unreached(&lists, root, &root.join("Moved")));
         assert!(!unreached(&lists, root, &root.join("Moved/in")));
-        // The witness: a file include does not match, and an ignored folder.
         assert!(unreached(&lists, root, &root.join("Moved/in/b.txt")));
         std::fs::create_dir_all(root.join("Repos/x")).unwrap();
         assert!(unreached(&lists, root, &root.join("Repos")));
         assert!(unreached(&lists, root, &root.join("Repos/x")));
-        // Gone, it may have been a directory holding files the folder took.
         assert!(!unreached(&lists, root, &root.join("Gone")));
     }
 
@@ -742,12 +651,8 @@ mod tests {
             });
             (passed, looked.get())
         };
-        // The witness: a file the folder reads is looked at, whether or not
-        // its name is one a secret has.
         assert_eq!(passed_over("Notes/pkg/index.js"), (false, 1));
         assert_eq!(passed_over("Notes/pkg/server.pem"), (false, 1));
-        // The scan never enters the folder, so even a secret's name there
-        // names nothing for a pass to find.
         assert_eq!(
             passed_over("Repos/app/node_modules/pkg/index.js"),
             (true, 0)
@@ -764,7 +669,6 @@ mod tests {
         let root = Path::new("/folder");
         let ignored = || root.join("Repos/app/out.o");
         let create = || notify::Event::new(EventKind::Create(CreateKind::File));
-        // The witness: the same event on an ignored path is passed over.
         assert!(over(
             &create().add_path(ignored()),
             root,
@@ -809,17 +713,13 @@ mod tests {
 
     #[test]
     fn a_path_inside_an_ignored_folder_is_dropped_from_its_name_alone() {
-        // Nothing here exists on the disk, so a path judged by looking at it
-        // would be reached.
         let root = Path::new("/folder");
         let mut reach = Reach::new(Some(Lists::new(&[], &lines(&["node_modules/"])).unwrap()));
         let mut judge =
             |relative: &str| reach.passes_over(&created(root.join(relative)), root, |_| false);
         assert!(judge("app/node_modules/pkg/deep/x.js"));
         assert!(judge("app/node_modules/pkg/y.js"));
-        // The witness: the same names under a folder the scan enters.
         assert!(!judge("app/src/pkg/deep/x.js"));
-        // A dot-led folder is one the scan does not enter either.
         assert!(judge(".git/objects/ab/cd"));
         assert!(!judge("notes/a.md"));
     }
@@ -830,8 +730,6 @@ mod tests {
         let ignoring = || Some(Lists::new(&[], &lines(&["build/"])).unwrap());
         let mut reach = Reach::new(ignoring());
         let event = created(root.join("build/out/a.o"));
-        // A path under a folder that is not there is reached only where a scan
-        // would take it, so the witness is the same event once the rule goes.
         assert!(reach.passes_over(&event, root, |_| false));
         assert!(!reach.replace(ignoring()));
         assert!(reach.passes_over(&event, root, |_| false));
@@ -855,7 +753,6 @@ mod tests {
         );
     }
 
-    /// Watches nothing: records which directories it was asked to.
     #[derive(Default)]
     struct Recorder {
         asked: Vec<PathBuf>,
@@ -921,8 +818,6 @@ mod tests {
             .open(&mut recorder, &reaching(&["node_modules/"]))
             .unwrap();
         assert!(failures.is_empty());
-        // The witness: the folders a scan walks are watched, parents first,
-        // and the state directory, which holds the settings file, alone.
         assert_eq!(
             relative(root, &recorder.asked),
             names(&["", ".marfa", "app", "app/src", "notes", "notes/deep"])
@@ -938,14 +833,12 @@ mod tests {
         let mut tree = Tree::new(root.to_path_buf());
         let reach = reaching(&[]);
         tree.open(&mut recorder, &reach).unwrap();
-        // A watch that stands is left alone.
         assert!(tree.reopen(&mut recorder, &reach).is_none());
         let away = root.with_file_name("away");
         let moved = notify::Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From)))
             .add_path(root.to_path_buf());
         tree.follow(&mut recorder, &reach, &moved);
         std::fs::rename(root, &away).unwrap();
-        // The witness: with the directory away, nothing is watched anew.
         assert!(tree.reopen(&mut recorder, &reach).is_none());
         recorder.asked.clear();
         std::fs::rename(&away, root).unwrap();
@@ -978,7 +871,6 @@ mod tests {
         let mut tree = Tree::new(root.to_path_buf());
         tree.open(&mut recorder, &reach).unwrap();
         recorder.asked.clear();
-        // A directory moved in from an ignored folder, with its children.
         std::fs::create_dir_all(root.join("notes/moved/inner/node_modules/x")).unwrap();
         let moved = notify::Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::To)))
             .add_path(root.join("notes/moved"));
@@ -987,21 +879,17 @@ mod tests {
             relative(root, &recorder.asked),
             names(&["notes/moved", "notes/moved/inner"])
         );
-        // The same event again watches nothing twice.
         recorder.asked.clear();
         tree.follow(&mut recorder, &reach, &moved);
         assert!(recorder.asked.is_empty());
-        // A directory made ignored by its name is not watched.
         recorder.asked.clear();
         std::fs::create_dir_all(root.join("notes/node_modules")).unwrap();
         let made = created(root.join("notes/node_modules"));
         tree.follow(&mut recorder, &reach, &made);
         assert!(recorder.asked.is_empty());
-        // Nor is one made inside a folder that is not watched.
         std::fs::create_dir_all(root.join("elsewhere/new")).unwrap();
         tree.follow(&mut recorder, &reach, &created(root.join("elsewhere/new")));
         assert!(recorder.asked.is_empty());
-        // A file is no directory.
         std::fs::write(root.join("notes/a.md"), "").unwrap();
         tree.follow(&mut recorder, &reach, &created(root.join("notes/a.md")));
         assert!(recorder.asked.is_empty());
@@ -1019,7 +907,6 @@ mod tests {
         std::fs::create_dir_all(root.join(".marfa/inner")).unwrap();
         tree.follow(&mut recorder, &reach, &created(root.join(".marfa")));
         assert_eq!(relative(root, &recorder.asked), names(&[".marfa"]));
-        // A rule that changes keeps it watched.
         let mut reach = reach;
         assert!(reach.replace(Some(Lists::new(&[], &lines(&["notes/"])).unwrap())));
         recorder.asked.clear();
@@ -1039,12 +926,10 @@ mod tests {
         let removed = notify::Event::new(EventKind::Remove(notify::event::RemoveKind::Folder))
             .add_path(root.join("a"));
         tree.follow(&mut recorder, &reach, &removed);
-        // Not the sibling that begins with the same letters.
         assert_eq!(
             relative(root, &recorder.dropped),
             names(&["a", "a/b", "a/b/c"])
         );
-        // Moved to a new name: the old paths go and the new ones are watched.
         std::fs::rename(root.join("ab"), root.join("renamed")).unwrap();
         let renamed = notify::Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Both)))
             .add_path(root.join("ab"))
@@ -1067,7 +952,6 @@ mod tests {
             relative(root, &recorder.asked),
             names(&["", "keep", "cache", "cache/deep"])
         );
-        // `cache` becomes ignored, and `node_modules` stops being.
         assert!(reach.replace(Some(Lists::new(&[], &lines(&["cache/"])).unwrap())));
         recorder.asked.clear();
         assert!(tree.sync(&mut recorder, &reach).is_empty());
@@ -1140,8 +1024,6 @@ mod tests {
         };
         std::fs::write(&settings, "include: [\"*.md\"]\n").unwrap();
         assert!(starts_a_pass(&settings));
-        // The witness: the state directory's other files are heard and then
-        // passed over.
         let wal = root.join(STATE_DIR).join("core.sqlite-wal");
         std::fs::write(&wal, "w").unwrap();
         assert!(!starts_a_pass(&wal));
@@ -1162,7 +1044,6 @@ mod tests {
         let (mut listening, failures) =
             Listening::start(watcher, &root, reaching(&["node_modules/"])).unwrap();
         assert!(failures.is_empty());
-        // Follows each event as the watch does, until one names `wanted`.
         let mut hears = |wanted: &Path| {
             let deadline = Instant::now() + Duration::from_secs(5);
             while let Some(left) = deadline.checked_duration_since(Instant::now()) {
@@ -1176,22 +1057,17 @@ mod tests {
             }
             false
         };
-        // The witness: a write in a folder a scan walks is heard.
         std::fs::write(root.join("notes/a.md"), "a").unwrap();
         assert!(hears(&root.join("notes/a.md")));
-        // A folder made there is watched, and so is what is written in it.
         std::fs::create_dir(root.join("notes/new")).unwrap();
         assert!(hears(&root.join("notes/new")));
         std::fs::write(root.join("notes/new/b.md"), "b").unwrap();
         assert!(hears(&root.join("notes/new/b.md")));
-        // Nothing of an ignored folder is heard: a write there, then a
-        // later one the watch does hear, which would have come after it.
         std::fs::write(root.join("node_modules/pkg/x.js"), "x").unwrap();
         std::fs::write(root.join("notes/z.md"), "z").unwrap();
         assert!(!hears(&root.join("node_modules/pkg/x.js")));
     }
 
-    /// Refuses the directories named in `refused` until they are taken out.
     struct Refusing {
         refused: BTreeSet<PathBuf>,
     }
@@ -1221,7 +1097,6 @@ mod tests {
             refused: BTreeSet::from([root.join("a"), root.join("b"), root.join("c")]),
         };
         let mut tree = Tree::new(root.to_path_buf());
-        // The witness: nothing is unwatched while every directory is watched.
         let mut other = Tree::new(root.to_path_buf());
         let mut everything = Refusing {
             refused: BTreeSet::new(),
@@ -1232,10 +1107,8 @@ mod tests {
         let failures = tree.open(&mut watcher, &reach).unwrap();
         assert_eq!(failures.len(), 3);
         assert_eq!(tree.unwatched.len(), 3);
-        // Tried again, it fails without being told again, and stays unwatched.
         tree.retry(&mut watcher, &reach);
         assert_eq!(tree.unwatched.len(), 3);
-        // One is watched at last; one is removed; one is no longer entered.
         watcher.refused.remove(&root.join("a"));
         std::fs::remove_dir(root.join("b")).unwrap();
         tree.retry(&mut watcher, &reach);
@@ -1257,10 +1130,7 @@ mod tests {
         };
         let mut tree = Tree::new(root.to_path_buf());
         assert_eq!(tree.open(&mut watcher, &reach).unwrap().len(), 1);
-        // Made, and one moved in, while `a` was not watched: no event named
-        // either, and the watch of `a` found neither.
         std::fs::create_dir_all(root.join("a/new/deep")).unwrap();
-        // The witness: still refused, the retry reaches nothing below.
         assert!(tree.retry(&mut watcher, &reach).is_empty());
         assert_eq!(tree.unwatched, BTreeSet::from([root.join("a")]));
         assert!(!tree.held.contains(&root.join("a/new")));
@@ -1270,7 +1140,6 @@ mod tests {
         for held in ["a", "a/new", "a/new/deep"] {
             assert!(tree.held.contains(&root.join(held)), "{held}");
         }
-        // One of them refused is told, and tried again without being told.
         std::fs::create_dir(root.join("b/more")).unwrap();
         tree.held.remove(&root.join("b"));
         tree.unwatched.insert(root.join("b"));
@@ -1319,7 +1188,6 @@ mod tests {
             listening.ready(&mut touched);
             touched.scope().is_none()
         };
-        // The witness: every directory watched and no remote storage.
         assert!(!ready(None));
         assert!(!ready(Some(StorageCause::ICloudDrive)));
         assert!(ready(Some(StorageCause::NetworkFileSystem("nfs".into()))));
@@ -1340,7 +1208,6 @@ mod tests {
             listening.ready(&mut touched);
             (listening.unwatched().len(), touched.scope().is_none())
         };
-        // The witness: a watch the system will not trust does make a pass walk.
         let (_, walks) = {
             let (mut listening, _) = Listening::by_directory(
                 Refusing {
@@ -1391,8 +1258,6 @@ mod tests {
                     .collect::<Vec<_>>(),
             )
         };
-        // Everything beneath a directory, none of what a scan leaves out, and
-        // none of a directory that is not named.
         assert_eq!(
             named(&["a"]),
             BTreeSet::from(["a/deeper/two.md".to_string(), "a/one.md".to_string()])

@@ -123,7 +123,6 @@ impl RemovalThreshold {
     }
 }
 
-/// Additions have higher defaults because they create items rather than remove them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdditionThreshold {
@@ -142,16 +141,12 @@ impl AdditionThreshold {
         self.fraction.unwrap_or(0.25)
     }
 
-    /// Whether `count` new files wait for confirmation in a folder that holds
-    /// `of` files. A folder with none has no fraction to compare, and the
-    /// count alone decides.
+    /// Whether `count` new files wait for confirmation in a folder that holds `of` files; with none, the count alone decides.
     pub fn exceeded(&self, count: usize, of: usize) -> bool {
         past(self.files(), self.fraction(), count, of)
     }
 }
 
-/// More than `files` and more than `fraction` of `of`. Where `of` is 0 the
-/// fraction is 0 and any count above `files` passes it.
 fn past(files: u64, fraction: f64, count: usize, of: usize) -> bool {
     count as u64 > files && count as f64 > fraction * of as f64
 }
@@ -205,9 +200,6 @@ impl Settings {
         Ok(())
     }
 
-    /// In any state, and unchecked: a revoked folder's settings still say
-    /// what it held, and settings no folder follows are still the row's. The
-    /// server's `revoked_at` beside them is not a setting.
     pub(crate) fn parse(
         id: &str,
         r#type: &str,
@@ -286,8 +278,6 @@ impl Settings {
         })
     }
 
-    /// Whether the query holds the type new files become, which only the
-    /// working copy's catalog can say.
     pub(crate) fn check_types(&self, catalog: &Catalog) -> Result<()> {
         marfa_rules::folder::check_default_type(
             catalog,
@@ -297,9 +287,6 @@ impl Settings {
         .map_err(CoreError::Invalid)
     }
 
-    /// Whether the query names no type or names `*`: every type but
-    /// the hidden types. The one reading of the star, so a folder naming it holds,
-    /// writes and reports exactly what a folder naming no type does.
     pub(crate) fn names_every_type(&self) -> bool {
         marfa_rules::folder::names_every_type(&self.query.types)
     }
@@ -308,12 +295,7 @@ impl Settings {
         marfa_rules::folder::holds_type(catalog, &self.query.types, named)
     }
 
-    /// What the query holds, as clauses on `items`: the one evaluation a
-    /// folder's pass and a list or full-text search in a folder share, so the two
-    /// cannot hold different items. `whole_edges` is the edge types the copy
-    /// holds whole, which a view's `backref` term needs; a folder passes none,
-    /// as `Settings::of` has refused its `backref`. A hidden type is never held,
-    /// and nothing is beneath a path with no item yet.
+    /// The one evaluation a folder's pass and a list or full-text search in a folder share, so the two cannot hold different items.
     pub(crate) fn narrow(
         &self,
         catalog: &Catalog,
@@ -326,7 +308,6 @@ impl Settings {
             .narrow(catalog, whole_edges, clauses, values)
     }
 
-    /// The folder's types and tier, as clauses on `items`.
     pub(crate) fn narrow_types(
         &self,
         catalog: &Catalog,
@@ -353,8 +334,6 @@ impl Settings {
         Ok(())
     }
 
-    /// The path of the file the query narrows beneath while that file has no
-    /// item to name.
     pub(crate) fn pending_beneath(&self) -> Option<&str> {
         match marfa_rules::folder::Beneath::of(self.query.beneath.as_deref()?) {
             marfa_rules::folder::Beneath::File(path) => Some(path),
@@ -362,15 +341,12 @@ impl Settings {
         }
     }
 
-    /// These settings with `query.beneath` naming `item`.
     pub(crate) fn beneath_item(&self, item: &str) -> Settings {
         let mut named = self.clone();
         named.query.beneath = Some(item.to_string());
         named
     }
 
-    /// The query past its types and tier, as a file is judged by it. A path
-    /// with no item yet narrows nothing here.
     pub(crate) fn slice_query(&self) -> crate::slice::SliceQuery {
         crate::slice::SliceQuery {
             states: self.query.state.clone(),
@@ -384,8 +360,6 @@ impl Settings {
         }
     }
 
-    /// The query past its types and tier, as the folder holds items by it:
-    /// beneath a path with no item yet, none.
     fn held_query(&self) -> crate::slice::SliceQuery {
         crate::slice::SliceQuery {
             nothing: self.pending_beneath().is_some(),
@@ -393,15 +367,11 @@ impl Settings {
         }
     }
 
-    /// What a copy of the folder holds past its types and tier
-    /// (`folder-setup/copy-holds-query`), `None` where that is all of them.
+    /// folder-setup/copy-holds-query
     pub(crate) fn copy_query(&self) -> Result<Option<crate::slice::SliceQuery>> {
         self.held_query().for_copy()
     }
 
-    /// Refuses where the copy's slice does not take every item the query
-    /// can hold: answered from part of the folder, a list would read as the
-    /// whole of it.
     pub(crate) fn refuse_unless_answerable(
         &self,
         conn: &rusqlite::Connection,
@@ -495,9 +465,6 @@ impl Settings {
         &self.query.types
     }
 
-    /// The types a copy of the folder declares: `*` where the query names no
-    /// type or names `*`, which `narrow` reads as every type, and the types
-    /// otherwise.
     pub(crate) fn slice_types(&self) -> Vec<String> {
         marfa_rules::folder::slice_types(&self.query.types)
     }
@@ -676,7 +643,6 @@ mod tests {
             assert!(message.contains(setting), "{message}");
             assert!(message.contains("marfa folders update"), "{message}");
         }
-        // The witness: defaults at the bound are taken.
         assert!(
             read(json!({
                 "defaults": { "tags": ["a".repeat(128)], "properties": { "named": 1 } }
@@ -713,7 +679,6 @@ mod tests {
             assert!(message.contains("first_placement"), "{message}");
             assert!(message.contains("core.note"), "{message}");
         }
-        // The witness: the same directories without the refused part are taken.
         for dir in ["Notes/Tickets", "Notes/./Tickets/Open", "Notes", "ab:c/d"] {
             assert!(
                 read(json!({ "first_placement": { "core.note": dir } })).is_ok(),
@@ -913,7 +878,6 @@ mod tests {
         }
         let starred = read(json!({ "query": { "types": ["*"] } })).unwrap();
         assert_eq!(starred.new_type(&catalog), "core.note");
-        // The witness: a named type still holds only itself.
         let named = read(json!({ "query": { "types": ["core.bookmark"] } })).unwrap();
         assert!(!named.holds_type(&catalog, "core.note"));
     }

@@ -20,11 +20,7 @@ pub struct FileStatus {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
-    /// `in_step`, `waiting`, `held`, `unmatched`, `unreached` or `outside`.
-    /// `outside` is a file that is not bound and that the folder does not
-    /// take: an empty file item, or a file the query holds no type for. It is
-    /// not the pull report's `outside` count, which is an item whose path the
-    /// folder will not write to.
+    /// `in_step`, `waiting`, `held`, `unmatched`, `unreached` or `outside`. `outside` is a file that is not bound and that the folder does not take: an empty file item, or a file the query holds no type for.
     pub status: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits: Vec<&'static str>,
@@ -41,24 +37,18 @@ pub struct StatusReport {
     pub files: Vec<FileStatus>,
     pub paused: Paused,
     pub directories: Vec<Flagged>,
-    /// Where the first sync waits to be confirmed, what the last read of the
-    /// folder said it will do; `plan` is empty until a read has.
+    /// What the last read of the folder said the first sync will do, where it waits to be confirmed; `plan` is empty until a read has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_sync: Option<FirstSyncStatus>,
-    /// The path of the file the folder's query narrows beneath while that
-    /// file has no item to name; the folder holds nothing from the server
-    /// until it has.
+    /// The path of the file the folder's query narrows beneath while that file has no item to name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beneath_waiting: Option<String>,
-    /// Why `beneath_waiting` still names no item, as the last sync that tried
-    /// to name it found.
+    /// Why `beneath_waiting` still names no item, as the last sync that tried to name it found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub beneath_waiting_reason: Option<String>,
-    /// The person paused the directory's sync. Read by `Folder::status_of`
-    /// alone.
+    /// The person paused the directory's sync. Read by `Folder::status_of` alone.
     pub sync_paused: bool,
-    /// How many directories a watch last found it could not watch, from the
-    /// last report of the folder's health. Read by `Folder::status_of` alone.
+    /// How many directories a watch last found it could not watch. Read by `Folder::status_of` alone.
     pub unwatched: u64,
 }
 
@@ -113,9 +103,6 @@ impl FileStatus {
 }
 
 impl Folder {
-    /// What the server answered the create of `item_id` with, while the queue
-    /// keeps that refusal. A create refused unsent has a device's reason, not
-    /// the server's.
     fn refused_create(&self, item_id: &str) -> Result<Option<String>> {
         Ok(self
             .refused_creates(item_id, 1)?
@@ -124,8 +111,6 @@ impl Folder {
             .and_then(|row| row.reason))
     }
 
-    /// The hold on a file whose create the drain refused unsent for its size,
-    /// which a device decided and the next scan judges again.
     pub(super) fn create_over_limit(&self, item_id: &str) -> Result<Option<String>> {
         Ok(self
             .refused_creates(item_id, 0)?
@@ -152,8 +137,6 @@ impl Folder {
         self.status_reading(None, None)
     }
 
-    /// `status`, noting in `reads` what it read of each file it walked, and
-    /// over `walked` where the caller has just walked the folder.
     pub(super) fn status_reading(
         &self,
         mut reads: Option<&mut super::health::Reads>,
@@ -249,7 +232,6 @@ impl Folder {
                 _ => None,
             })
             .collect();
-        // A file at another path can carry the bound file's identity or item ID.
         let carried: HashMap<String, (String, String)> = journaled
             .iter()
             .cloned()
@@ -341,10 +323,7 @@ impl Folder {
                     (&settings, &catalog, &edge_types),
                 ),
             };
-            // As the scan measures: the text of a document it sends, which a
-            // file item's bytes are not and no other file's are. Sent as
-            // JSON, a byte takes at most six, so a file under a sixth of the
-            // limit is not read for it.
+            // As the scan measures. Sent as JSON, a byte takes at most six, so a file under a sixth of the limit is not read for it.
             let short = captured.is_some_and(|captured| {
                 usize::try_from(captured.metadata.borrow().len())
                     .is_ok_and(|len| len.saturating_mul(6) < near(limit))
@@ -353,8 +332,6 @@ impl Folder {
                 .reason
                 .as_deref()
                 .is_some_and(|reason| reason.starts_with(super::OVER_LIMIT_SAID));
-            // A file trusted unchanged is not read for a warning no health
-            // report carries.
             entry.warning = (!file_item
                 && is_document(path)
                 && !short
@@ -415,8 +392,6 @@ impl Folder {
                 }
             });
         }
-        // A hold whose path another item, or no item, now holds still waits
-        // for the person.
         for row in &journaled {
             if let Some(state::Kept::Unsure(state::Unsure { reason, .. })) = &row.kept
                 && by_path
@@ -497,7 +472,6 @@ impl Folder {
                 "its item left elsewhere with more files than the removal threshold lets go at once, so the file stays: `folders confirm` takes it away, and `folders restore` brings its item back",
             ));
         }
-        // A refused create forgets its row, and the file keeps the reason.
         if items.of(self, &bound.item_id, catalog)?.is_none() {
             if changed {
                 return Ok(waits(entry, vec!["scan"]));
@@ -559,7 +533,6 @@ impl Folder {
                 let message = refusal.message.as_deref().unwrap_or(code);
                 entry = entry.because("credential_refused", format!("{code}: {message}"));
             }
-            // An upload the write waits on names no item of its own.
             for upload in waiting
                 .iter()
                 .filter(|other| row.depends_on.contains(&other.id))
@@ -570,8 +543,6 @@ impl Folder {
                 }
             }
         }
-        // A default edge's refusal stands until it is mended, so it shows only
-        // where nothing about the person's own edits does.
         if entry.flag.is_none()
             && let Some(refused) = bound.writes.refused.last()
         {
@@ -600,7 +571,6 @@ impl Folder {
         if !is_document(path) && bytes.is_some_and(<[u8]>::is_empty) {
             return entry.because("empty", "it is empty, and a file item holds bytes");
         }
-        // Held by the scan before anything binds it, so read as the scan reads.
         if is_document(path)
             && !file_item
             && let Some(held) =
@@ -617,11 +587,6 @@ impl Folder {
         )
     }
 
-    /// Whether the scan sends a file at a document name as a file item's
-    /// bytes. A status runs no claim, so this follows the one a file meets:
-    /// one naming a note's id is that note's, and any other is the item its
-    /// identity is bound to, or else the item bound at its path where no
-    /// other file's identity names that binding.
     fn file_item_at(
         &self,
         path: &Path,
@@ -666,8 +631,6 @@ impl Folder {
             .is_some_and(|seen| seen.named))
     }
 
-    /// Why the scan holds a document it has not bound, where it does: its
-    /// text cannot be read, or the copy would refuse it as a new item.
     fn held_document(
         &self,
         key: &str,
@@ -690,7 +653,6 @@ impl Folder {
         {
             return Some(unreadable(reason));
         }
-        // A document of a file type is sent as its bytes, never as a draft.
         if self.file_type_of(path, settings, catalog).is_some() {
             return None;
         }
@@ -732,24 +694,16 @@ impl StatusReport {
     }
 }
 
-/// What a status asks of an item's file, the one catalog it loaded being
-/// fixed.
 #[derive(Clone, Copy)]
 struct Seen {
-    /// The item is a file item: its bytes are its file.
     file: bool,
-    /// A document naming the item's id is its file.
     named: bool,
 }
 
-/// The answers a status took from each item it read, so one item is read
-/// once however many questions about its file it answers, and no item's
-/// properties stay in memory.
 #[derive(Default)]
 struct Items(RefCell<HashMap<String, Option<Seen>>>);
 
 impl Items {
-    /// `None` where the item is missing.
     fn of(&self, folder: &Folder, id: &str, catalog: &Catalog) -> Result<Option<Seen>> {
         if let Some(seen) = self.0.borrow().get(id) {
             return Ok(*seen);
@@ -763,11 +717,9 @@ impl Items {
     }
 }
 
-/// The bindings a status reads a file's item from.
 struct Rows<'a> {
     by_path: &'a HashMap<&'a str, &'a state::Bound>,
     by_mark: HashMap<&'a str, &'a state::Bound>,
-    /// Every walked file's identity.
     marked: HashSet<String>,
     items: Items,
 }
@@ -799,8 +751,6 @@ fn display_dir(path: &str) -> String {
     }
 }
 
-/// Names each carried item on the file the last sweep found carrying it, and
-/// answers the bound paths it named.
 fn name_carriers<'a>(
     carried: &'a HashMap<String, (String, String)>,
     files: &mut [FileStatus],
@@ -840,8 +790,6 @@ mod tests {
         }
     }
 
-    /// A folder holding one new `core.note` file per name in `notes`, read
-    /// through a reader copy, and the connection that writes the copy.
     fn folder_of_new_notes(notes: &[&str]) -> (tempfile::TempDir, rusqlite::Connection, Folder) {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let state_dir = dir.path().join(super::super::STATE_DIR);
@@ -934,7 +882,6 @@ mod tests {
         .unwrap();
         assert_eq!(folder.refused_create(&item).unwrap(), None);
 
-        // The witness: the same row, once it went out, is the server's answer.
         store::mark_sent(&folder.core.conn().unwrap(), &create.id).unwrap();
         assert_eq!(
             folder.refused_create(&item).unwrap().as_deref(),
@@ -973,8 +920,6 @@ mod tests {
                 )
                 && !witnessed.swap(true, Ordering::SeqCst)
             {
-                // The next catalog is unreadable. This status began with the
-                // previous one and must not combine the two revisions.
                 store::replace_catalog(&writing, &wire_catalog("unreadable")).unwrap();
             }
             Authorization::Allow
@@ -997,7 +942,6 @@ mod tests {
         );
     }
 
-    /// How many times a status read the item catalog's types.
     fn catalog_reads_of_a_status(notes: &[&str]) -> usize {
         let _reads = crate::catalog::uncached();
         let (_dir, _writing, folder) = folder_of_new_notes(notes);

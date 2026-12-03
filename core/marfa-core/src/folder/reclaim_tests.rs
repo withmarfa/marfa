@@ -1,6 +1,3 @@
-//! A watch gives a copy's freed pages back to the disk, soon after it starts
-//! on a copy whose rows left before, and not while it is told to stop.
-
 use super::held_links_tests::{nothing_found, online_folder};
 use super::*;
 
@@ -32,7 +29,6 @@ fn the_first_pass_over_a_copy_that_let_its_rows_go_gives_the_disk_back() {
         "{:?}",
         passes.reclaimed
     );
-    // The rule is false now, so the next pass tells nothing.
     assert!(folder.reclaim_space(&[]).is_none());
 }
 

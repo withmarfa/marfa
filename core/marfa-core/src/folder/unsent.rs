@@ -41,9 +41,6 @@ pub struct UnsentFile {
 }
 
 impl Folder {
-    /// Every file whose change the server has not received: the files of the
-    /// `waiting` writes, and the files changed, added or gone since the last
-    /// scan read them.
     pub(super) fn unsent_files(&self, waiting: &[QueuedWrite]) -> Result<Vec<UnsentFile>> {
         let (bound, left) = {
             let conn = self.core.conn()?;
@@ -65,9 +62,7 @@ impl Folder {
                 .get(item)
                 .is_some_and(|kinds| kinds.contains(&WriteKind::CreateItem))
         };
-        // Where the server holds an item whose file moved or went unsent.
         let held_at = |item: &str| left.get(item).filter(|_| leaving.contains(item));
-        // Read from the store as it stands, since the copy is expired.
         let held =
             crate::store::items_by_ids(&*self.core.conn()?, std::slice::from_ref(&self.folder))?
                 .pop();

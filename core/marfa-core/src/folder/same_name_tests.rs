@@ -1,5 +1,3 @@
-//! First placement of items with equivalent names.
-
 use serde_json::json;
 
 use super::tests::folder_with;
@@ -189,8 +187,6 @@ fn of_three_notes_the_written_one_keeps_the_plain_name_and_the_others_follow_in_
 
 #[test]
 fn names_are_given_by_when_items_were_made_and_files_are_written_in_the_listing_order() {
-    // A memo's first placement is a directory named as a note's file: the
-    // newer note keeps `Brief.md`, so the older memo cannot be written there.
     let folder = pulling_with(
         json!({ "query": {}, "first_placement": { "user.memo": "Brief.md" } }),
         Some(json!([{ "id": "user.memo", "parent": "core.note" }])),

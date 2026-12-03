@@ -1,7 +1,3 @@
-//! A folder a watch let go to a command, taken back once the command ends.
-//! The command line's watch and a watch an app runs through a binding share
-//! it, so each takes a folder back the same way.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -13,15 +9,11 @@ use crate::Result;
 use crate::error::CoreError;
 use crate::priority::lowered;
 
-/// How often the stop is looked at while the next try waits.
 const POLL: Duration = Duration::from_millis(100);
 
 /// What became of a folder a watch let go.
 pub enum TakeBack {
-    /// The folder, opened again. `held` says that another process, with no
-    /// command asking for it, kept the folder past [`HANDOVER_WAIT`] first.
-    ///
-    /// [`HANDOVER_WAIT`]: super::HANDOVER_WAIT
+    /// The folder, opened again. `held` says that another process, with no command asking for it, kept the folder past [`HANDOVER_WAIT`](super::HANDOVER_WAIT) first.
     Folder { folder: Box<Folder>, held: bool },
     /// The watch was stopped while the folder was away.
     Stopped,
@@ -31,41 +23,21 @@ pub enum TakeBack {
     Unlisted,
 }
 
-/// How long each wait lasts.
 #[derive(Clone, Copy)]
 struct Timing {
-    /// Between two tries to open the folder again.
     retry: Duration,
-    /// The folder is another process's once no command has asked for it
-    /// this long.
     held: Duration,
 }
 
 impl Folder {
-    /// Whether the machine's registry lists the folder at `root`; `None`
-    /// where there is no registry or it cannot be read. Read before a folder
-    /// is let go, it is what [`Folder::take_back`] compares the registry with
-    /// to see that a command took the folder off it.
+    /// Whether the machine's registry lists the folder at `root`; `None` where there is none or it cannot be read. Read before a folder is let go, it is what [`Folder::take_back`] compares the registry with.
     pub fn listed_at(root: &Path) -> Option<bool> {
         let registry = Registry::located()?;
         let entries = registry.read().ok()??;
         Some(entries.iter().any(|entry| entry.dir == root))
     }
 
-    /// The folder at `root`, which a watch let go to a command, once that
-    /// command lets it go: tried every [`RETRY_HANDED`] through `reopen`,
-    /// which must not ask for the folder. A folder some process holds with no
-    /// command asking for it for longer than a command waits is another
-    /// process's, and `held_elsewhere` is called once for it; the folder is
-    /// tried on until that process lets it go. A failure of the machine for a
-    /// moment is tried again; any other ends the wait.
-    ///
-    /// `listed_before` is [`Folder::listed_at`] as it stood before the folder
-    /// was let go. Opened, a folder would be listed again, so one a command
-    /// took off the registry is not opened.
-    ///
-    /// On Apple platforms the calling thread runs at utility quality of
-    /// service until this returns, as the watch it belongs to does.
+    /// Reopens the folder at `root` that a watch let go to a command, once the command lets it go, trying every [`RETRY_HANDED`] through `reopen`, which must not ask for the folder. A folder some process holds with no command asking for it for longer than a command waits is another process's: `held_elsewhere` is called once for it, and the folder is tried on until that process lets it go. `listed_before` is [`Folder::listed_at`] from before it was let go: opened, a folder would be listed again, so one a command took off the registry is not opened. On Apple platforms the calling thread runs at utility quality of service until this returns.
     pub fn take_back<E>(
         root: &Path,
         listed_before: Option<bool>,
@@ -181,7 +153,6 @@ mod tests {
         )
     }
 
-    /// Asks for the folder at `dir`, as a command waiting for it does.
     fn asking(dir: &Path) -> WriterLock {
         let state = Directory::open(&dir.join(STATE_DIR)).unwrap();
         let vfs = DirectoryVfs::new(state.file()).unwrap();
@@ -225,8 +196,6 @@ mod tests {
                     || Ok::<(), ()>(()),
                 )
             });
-            // Longer than a folder is kept before it is called another
-            // process's: a command asking for it is not another process.
             std::thread::sleep(3 * QUICK.held);
             ended.store(true, Ordering::SeqCst);
             drop(request);
@@ -282,8 +251,6 @@ mod tests {
         let (_temp, dir) = bound_folder();
         let taken = take(&dir, |_| Some(false), &AtomicBool::new(false), || {}).unwrap();
         assert!(matches!(taken, TakeBack::Unlisted));
-        // The witness: the same folder, unlisted before it was let go too,
-        // was never the registry's to lose.
         let taken = taking_back(
             &dir,
             Some(false),
@@ -326,7 +293,6 @@ mod tests {
             refused,
             Err(WatchError::Core(CoreError::Store(_)))
         ));
-        // The witness: one that can clear is tried again.
         let tries = AtomicUsize::new(0);
         let taken = taking_back(
             &dir,

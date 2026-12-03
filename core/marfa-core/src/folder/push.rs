@@ -56,13 +56,9 @@ impl OwnChanges {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Standing {
-    /// The version the copy holds: sent whole, own lines and all.
     Current,
-    /// Behind only by an edit of its own, which it holds.
     Spent,
-    /// An older version: merged against it, with no own-field change.
     Behind(i64),
-    /// No version line, or one newer than the copy's.
     Lineless,
 }
 
@@ -74,7 +70,6 @@ struct OwnRead {
     state: Option<ItemState>,
 }
 
-/// Three-way against the folder's own last write of the file.
 fn own_changes(
     lines: &fields::Lines,
     standing: Standing,
@@ -85,8 +80,6 @@ fn own_changes(
     let now = fields::Own::of(held);
     let was = bound.and_then(|bound| bound.own.as_ref());
     let written = was.filter(|was| Some(was.line) == file_line);
-    // An own line is told from an old buffer's only against a write of this
-    // line, or where the line is the copy's own.
     let unknown = match standing {
         Standing::Current => false,
         Standing::Spent => written.is_none(),
@@ -119,7 +112,6 @@ fn own_changes(
     let moved = written
         .map(|written| written.moved.clone())
         .unwrap_or_default();
-    // Only where the folder wrote this line's own lines is an absent one empty.
     let clears = written.is_some();
     let mut changes = OwnChanges::default();
     let mut agreed = base.clone();
@@ -242,15 +234,11 @@ fn unsuited_type(r#type: &str, catalog: &Catalog) -> Option<String> {
         .then(|| format!("{type} is a file type, whose items are bytes rather than documents"))
 }
 
-/// What a document the folder has not bound would be created as.
 pub(super) struct NewDocument {
     pub(super) draft: Draft,
     pub(super) read: fields::Read,
 }
 
-/// The draft a new document makes, or the hold the scan puts on it instead:
-/// the type it names is one no document can be. The scan and the status make
-/// it the same way, so the status says a file is held when the scan holds it.
 pub(super) fn new_document(
     key: &str,
     document: &document::Document,
@@ -291,10 +279,6 @@ pub(super) fn new_document(
     Ok(NewDocument { draft, read })
 }
 
-/// The draft of a new file item. Its type is its bytes', so of the defaults
-/// it takes only the tier and the tags. It carries the properties the copy
-/// gives the item from its bytes, as the create does, so the query is judged
-/// on the item the file becomes.
 pub(super) fn file_item_draft(
     file: &Scanned,
     file_type: String,
@@ -330,8 +314,6 @@ pub(super) fn file_item_draft(
     }
 }
 
-/// What the copy says of a draft before queueing it: the hold the scan puts
-/// on a document the copy would refuse.
 pub(super) fn admission_hold(catalog: &Catalog, key: &str, draft: &Draft) -> Option<Flagged> {
     match crate::check_create(catalog, draft) {
         Err(error) if local_admission_refusal(&error) => Some(Flagged::of(
@@ -343,9 +325,6 @@ pub(super) fn admission_hold(catalog: &Catalog, key: &str, draft: &Draft) -> Opt
 }
 
 impl Folder {
-    /// Whether the file's item was made. A file naming a type no document
-    /// can be is flagged instead; a default edge the copy refuses flags the
-    /// file and leaves its item made and bound.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn queue_create(
         &self,
@@ -357,7 +336,6 @@ impl Folder {
         work: &mut Vec<EdgeWork>,
         flagged: &mut Vec<Flagged>,
     ) -> Result<bool> {
-        // An embedded file goes as its bytes' type whatever the query holds.
         let file_type = self
             .file_type_of(&file.path, settings, catalog)
             .or_else(|| embedded.then(|| bytes_type(&file.path, catalog)).flatten());
@@ -389,7 +367,6 @@ impl Folder {
             save: 1,
             ..state::Writes::default()
         };
-        // The item starts active, and a file's own line can say otherwise.
         self.record_made_outside(
             &item_id,
             read.lines.state.unwrap_or(ItemState::Active),
@@ -416,8 +393,7 @@ impl Folder {
                 Err(error) => return Err(error),
             }
         }
-        // Before the links, so a link naming a default's target adds no
-        // second edge; a line the file writes fills that blank itself.
+        // Before the links: a link naming a default's target must not add a second edge.
         self.queue_default_edges(
             &file.key,
             &item_id,
@@ -477,8 +453,7 @@ impl Folder {
         Ok(())
     }
 
-    /// Records the item of a new file made in a state the query does not hold,
-    /// so its file stays (`folder-files/new-file-outside-state-kept`).
+    /// folder-files/new-file-outside-state-kept
     fn record_made_outside(
         &self,
         item_id: &str,
@@ -494,8 +469,6 @@ impl Folder {
         state::set_new_outside_state(&conn, &outside)
     }
 
-    /// Its type is its bytes', so of the defaults it takes only the tier, the
-    /// tags and the edges.
     fn queue_create_file(
         &self,
         file: &Scanned,
@@ -528,8 +501,6 @@ impl Folder {
         self.bind_scanned(file, &item_id, Default::default(), Vec::new(), kept)
     }
 
-    /// Whole only where the file's version line is the copy's. `retitle` is
-    /// the title a rename gives an item whose title line was not rewritten.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn queue_update(
         &self,
@@ -549,8 +520,6 @@ impl Folder {
                 file.key
             )));
         };
-        // The item decides, not the extension: a file item pulled under a
-        // name that reads as a document is still bytes.
         if bytes_of(&held, catalog).is_some()
             && let Some(bound) = bound
         {
@@ -567,11 +536,7 @@ impl Folder {
         });
         let read = fields::read(&document.front, edge_types).unwrap_or_default();
         let spent = bound.and_then(state::Bound::spent);
-        // Bytes set aside in a conflicted copy against this device's own
-        // earlier save go on the version they were read at.
         let untaken = bound.and_then(|bound| state::untaken_read_version(&bound.content_hash));
-        // The file's last bytes showed the item as the server last answered
-        // it, but for their line: a version step no file shows, or its own edit.
         let current_but_line = untaken.is_none()
             && file.line.is_some_and(|line| line != held.version)
             && !crate::store::item_waits(&*self.core.conn()?, item_id)?
@@ -597,7 +562,6 @@ impl Folder {
         let standing = match file.line {
             _ if untaken.is_some() => Standing::Spent,
             Some(line) if line == held.version || current_but_line => Standing::Current,
-            // Behind only by the file's own edit, which it holds.
             Some(line) if line < held.version && spent.is_some_and(|spent| line <= spent) => {
                 Standing::Spent
             }
@@ -620,8 +584,6 @@ impl Folder {
         let into = fields::body_field(catalog, changes.r#type.as_deref().unwrap_or(&held.r#type));
         let from = fields::body_field(catalog, &held.r#type);
         if into != from {
-            // A retype drops no text: the file's line for the new body field
-            // wins where it holds any, and the old body field keeps the body.
             if properties.get(into).is_none_or(blank) {
                 properties.insert(into.into(), body.clone());
             }
@@ -629,10 +591,7 @@ impl Folder {
         } else {
             properties.insert(into.into(), body);
         }
-        // A title sent while the file's line was left as it was only keeps
-        // that line from being sent as a title: while the line shows what it
-        // did, it is no edit, whatever title the item holds now. A changed
-        // line, or a pull, ends it, and the save is an ordinary one.
+        // A title line left as it was is no edit, whatever title the item holds now.
         let deferred = match retitle {
             Some(retitle) => document
                 .front
@@ -649,18 +608,13 @@ impl Folder {
         if let Some(retitle) = retitle {
             properties.insert(retitle.field.clone(), Value::String(retitle.title.clone()));
         } else if let Some(deferred) = &deferred {
-            // Left out, so the line sends nothing: the item's own title would
-            // read as a change against the older version the file was read
-            // at. A save that replaces every property keeps the item's.
+            // Left out so the line sends nothing: the item's title would read as a change against the older version.
             match held.properties.get(&deferred.field).filter(|_| whole) {
                 Some(held) => properties.insert(deferred.field.clone(), held.clone()),
                 None => properties.remove(&deferred.field),
             };
         }
         if whole {
-            // No file can carry these, so leaving them out is no clear. A
-            // `type` line holding no type identifier reads as the property,
-            // and the person's word replaces the one an app set.
             for (field, value) in &held.properties {
                 if !fields::carried(field, value, edge_types)? {
                     properties
@@ -681,8 +635,6 @@ impl Folder {
             &properties,
             whole,
         );
-        // An unchanged stored null is presentation, even though sending it
-        // under replace would clear the property.
         for (field, value) in &properties {
             if value.is_null() && held.properties.get(field).is_some_and(Value::is_null) {
                 effective_properties.insert(field.clone(), Value::Null);
@@ -694,8 +646,6 @@ impl Folder {
                     .get(field)
                     .is_some_and(|held| marfa_rules::number::same_value(value, held))
             });
-        // A save that changes nothing the item holds, a reformatting or only
-        // the id or version line, sends nothing.
         let in_step = unchanged && changes.is_empty()
             || bound.is_some_and(|bound| {
                 bound.content_hash == file.hash && !local_properties_refusal(bound)
@@ -729,11 +679,7 @@ impl Folder {
                     .bind_held(file, item_id, bound, held_for, named.as_ref())
                     .map(|()| false);
             }
-            // The tags are checked before the edit is queued, so a tag the
-            // server would refuse leaves no write of the file half queued.
-            // The server takes tag writes one at a time in queue order, which
-            // queues a file's removals ahead of its adds, so its count is
-            // checked as those writes will leave the item.
+            // Checked before the edit is queued, so a refused tag leaves no write half queued. The server takes tag writes one at a time, removals before adds, so count as they will leave the item.
             let kept: HashSet<&str> = held
                 .tags
                 .iter()
@@ -752,7 +698,6 @@ impl Folder {
                     .bind_held(file, item_id, bound, held_for, named.as_ref())
                     .map(|()| false);
             }
-            // Tags and a state are writes of their own, and need no edit.
             if !unchanged
                 || changes.r#type.is_some()
                 || changes.tier.is_some()
@@ -771,16 +716,12 @@ impl Folder {
                     replace_properties: whole,
                     ..Edit::default()
                 };
-                // The edges the file's lines no longer name go before a
-                // retype, which the server holds to every edge still standing,
-                // so taking out the line that blocks it works in one save.
+                // Edges go before a retype: the server holds a retype to every edge still standing.
                 let mut removed: Vec<state::Line> = Vec::new();
                 if changes.r#type.is_some() && bound.is_some() {
                     let mut ids = Vec::new();
                     let mut resolver =
                         Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
-                    // A line that cannot be read yet removes nothing, and the
-                    // retype is judged with its edge standing.
                     if let Err(error) = self.queue_edges(
                         &self.edge_work(file, item_id, bound),
                         edge_types,
@@ -813,7 +754,6 @@ impl Folder {
                     Err(error) if local_admission_refusal(&error) => {
                         let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
                         flagged.push(Flagged::of(&file.key, &held_for));
-                        // The removals stand: the file no longer names them.
                         let removing = bound.filter(|_| !queued.is_empty()).map(|bound| {
                             let mut kept = bound.clone();
                             kept.lines.retain(|line| !removed.contains(line));
@@ -861,8 +801,6 @@ impl Folder {
                 }
             }
         } else if let Some(retitle) = retitle {
-            // Bytes already answered send nothing of their own, so the new
-            // name's title goes alone, spending no version line.
             match self.queue_title(item_id, retitle, &retitle.title, file.line) {
                 Err(error) if local_admission_refusal(&error) => {
                     let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
@@ -882,7 +820,6 @@ impl Folder {
                 line,
                 default: false,
             }));
-        // A refused change the file no longer carries holds it no longer.
         let agrees = unchanged
             && changes.r#type.is_none()
             && changes.tier.is_none()
@@ -894,7 +831,6 @@ impl Folder {
                 own.tags.as_ref().is_none_or(|tags| !tags.contains(tag))
             }
             state::Change::State(state) => own.state.is_none_or(|shown| shown == *state),
-            // The file's edge work decides these.
             state::Change::Edge { .. }
             | state::Change::DefaultEdge { .. }
             | state::Change::InitialPlacement => true,
@@ -927,9 +863,6 @@ impl Folder {
         Ok(!in_step)
     }
 
-    /// The title a person's rename of a document's file gives its item: the
-    /// new name's stem, where the name changed and is not the one the title
-    /// makes. The title is the line `shown` says, else the item's.
     pub(super) fn renamed_title(
         &self,
         item_id: &str,
@@ -967,10 +900,6 @@ impl Folder {
         }))
     }
 
-    /// The file as it is once its title line says the rename's title, every
-    /// other byte kept. `None` where it shows no title line or the line says
-    /// it already, its frontmatter cannot be edited in place, or it changed
-    /// since the scan read it.
     pub(super) fn retitle_file(&self, file: &Scanned, retitle: &Retitle) -> Option<Scanned> {
         let document = file.document();
         let shown = document.front.get(&retitle.field)?;
@@ -1016,9 +945,6 @@ impl Folder {
         })
     }
 
-    /// Queues `title` as an edit of the rename's title property alone, on the
-    /// version the file last showed, `line`, unless the item holds it
-    /// already. Answers the write's id.
     pub(super) fn queue_title(
         &self,
         item_id: &str,
@@ -1051,9 +977,6 @@ impl Folder {
         Ok(Some(written.id))
     }
 
-    /// The title a document's agreed presentation goes on showing where the
-    /// person edited its title line away from the title its name was made
-    /// from, so the pull renames the file once the new title is the item's.
     fn named_title(
         &self,
         bound: &state::Bound,
@@ -1075,7 +998,6 @@ impl Folder {
             .then(|| (field.to_string(), was.cloned()))
     }
 
-    /// A move carries the new name as the title where the old name was it.
     pub(super) fn queue_update_file(
         &self,
         bound: &state::Bound,
@@ -1140,7 +1062,6 @@ impl Folder {
             },
             ..Kept::default()
         };
-        // Counted, as a document's is, so a refusal of an earlier save reads as stale.
         kept.writes.save += i64::from(bound.content_hash != file.hash);
         self.bind_scanned(file, &held.id, Default::default(), Vec::new(), kept)?;
         Ok(queued)

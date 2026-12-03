@@ -19,12 +19,6 @@ use super::{
     placement, stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
 
-/// The text the scan keeps of a file. A document whose bytes are not UTF-8
-/// is held as one whose frontmatter does not parse is: decoded, it would be
-/// sent and written back with every byte that is not replaced. Any other file
-/// is decoded only where a text item asks for its body (`Scanned::document`).
-/// Neither is copied here, so a large file that is not text is never held in
-/// memory twice.
 fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static str>) {
     if !is_document(path) {
         return (String::new(), None);
@@ -47,26 +41,20 @@ enum Arrival {
     Waits(String),
 }
 
-/// Whether a scan may change a file in the directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Files {
     Write,
     Keep,
 }
 
-/// Whether a pass that read the whole folder goes on to let go of the
-/// missing files past the grace, or only journals them for a confirmation
-/// to decide.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Journal {
     Sweep,
     Hold,
 }
 
-/// What a pass has read from the copy before it walks the directory.
 struct ScanStart {
     report: ScanReport,
-    /// The registry, where the copy's own folder was lost from it.
     doubt: Option<String>,
     settings: Settings,
     guard: Guard,
@@ -75,12 +63,9 @@ struct ScanStart {
     lists: Lists,
 }
 
-/// Set once the folder has read its documents' edges again under the rule
-/// that an embed is a `references` edge, attaching only a file the query
-/// does not hold (`folder-documents/embed-rederived`).
+/// folder-documents/embed-rederived
 pub(super) const EMBEDS_REREAD: &str = "folder_embeds_references";
 
-/// What a pass holds between its phases.
 struct ScanState {
     /// When the pass began, before it captured any file's size and time.
     began: std::time::SystemTime,
@@ -89,11 +74,7 @@ struct ScanState {
     guard: Guard,
     scope: Option<Scoping>,
     skipped_keys: Vec<String>,
-    /// A quick pass found a bound file missing that no journal row covers,
-    /// which only a walk can tell no other file carries.
     walk_again: bool,
-    /// Whether this pass reads every document's edges again
-    /// (`EMBEDS_REREAD`).
     reread_embeds: bool,
     settle: Option<Duration>,
     mode: Files,
@@ -104,56 +85,37 @@ struct ScanState {
     edge_types: EdgeTypes,
     lists: Lists,
     walked: Walked,
-    /// Whether the walk, or a read after it, left part of the folder unread.
     incomplete: bool,
-    /// The copy's bindings as the pass began.
     snapshot: Vec<state::Bound>,
-    /// Every file the walk found, whether or not it is pushed: leaving one
-    /// out journals it missing and deletes the item bound to it.
+    /// Every file the walk found, pushed or not: leaving one out journals it missing and deletes its item.
     seen: HashSet<String>,
     paths: Vec<PathBuf>,
     keys: Vec<String>,
-    /// Files a scan must not call unchanged.
     unanswered: HashSet<String>,
-    /// Each file's size and time, taken before its read, so a change made
-    /// during the read differs from what is recorded.
+    /// Taken before each read, so a change made during the read differs from what is recorded.
     stats: Vec<(String, String)>,
-    /// Keys of the files a quick pass skips.
     unchanged: HashSet<String>,
-    /// The bytes of the files read before the rest.
     early: HashMap<PathBuf, Vec<u8>>,
     shown: HashMap<String, Vec<(String, embeds::Target)>>,
     embedded: HashSet<String>,
-    /// Files read only because an embed names them.
     only_embedded: HashSet<String>,
     files: Vec<Scanned>,
-    /// Why each stale save waits, by path.
     stale: HashMap<String, String>,
-    /// Each path whose file waits while another file carries the item bound
-    /// there.
     held_carried: HashMap<String, HeldCarried>,
-    /// Paths held for an unresolved removal, with the reason for each hold.
     removing: HashMap<String, String>,
 }
 
-/// The item bound at a path whose file waits, and the file that carries it.
 struct HeldCarried {
     item_id: String,
     carrier: String,
-    /// The carrier's identity, where only its path named it.
     identity: Option<String>,
 }
 
-/// What a pass that looked only at named paths keeps for its end.
 struct Scoping {
-    /// The last pass's inventory, its keys held in `seen`.
     inventory: Inventory,
     vanished: Vec<String>,
 }
 
-/// Why a file naming an id the copy does not hold waits, from the server's
-/// answer to that id: none where the server holds the item, or shows none,
-/// since an item the server will not show leaves a new item.
 fn unheld_waits(answer: Result<bool>) -> Option<String> {
     match answer {
         Ok(_) | Err(CoreError::NotFound { .. } | CoreError::Forbidden { .. }) => None,
@@ -170,8 +132,6 @@ fn bound_by_path(snapshot: &[state::Bound]) -> HashMap<&str, &state::Bound> {
         .collect()
 }
 
-/// Each path a claimed file embeds, folded, with the items the files that
-/// embed it are.
 fn embedded_by(
     files: &[Scanned],
     claims: &[Option<Claim>],
@@ -196,21 +156,14 @@ fn embedded_by(
 
 pub(super) enum Missing {
     Moved,
-    /// Still bound and journaled, until the folder it went to binds it.
     Arriving,
     Unsure(String),
-    /// Changed elsewhere in what the file showed, so still bound and
-    /// journaled for a pull to write back; or put back, so still bound and
-    /// no longer journaled.
     Changed(&'static str),
     Deleted,
     Gone,
-    /// Still bound, while another file carries it.
     Carried,
 }
 
-/// Who lets a missing file go: a sweep, the person confirming a paused
-/// removal, or the person trashing a held file's item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Letting {
     Sweep,
@@ -218,27 +171,19 @@ pub(super) enum Letting {
     Trash,
 }
 
-/// Why a file at the path of an item another file carries is not sent.
 pub(super) fn carried_path_waits(carrier: &str) -> String {
     format!(
         "Marfa still holds this path for an item that {carrier} carries. Move {carrier} to a name the folder sends, or delete it, and this file is sent"
     )
 }
 
-/// Bounded, so a row another device keeps changing ends the sweep's decision
-/// with its file written back rather than holding the sweep.
 const DECIDE_ATTEMPTS: usize = 3;
 
-/// Read once for every missing file a sweep or a confirm lets go of.
 #[derive(Default)]
 pub(super) struct Sweep {
     members: OnceCell<HashSet<String>>,
     shown: OnceCell<(EdgeTypes, Names)>,
-    /// Whether each missing file's item changed in what the file showed, with
-    /// what the decision read of it, made before the sweep queued any delete.
-    /// A delete the sweep queues takes its item out of the names and links
-    /// other files render, so a file decided on afterwards would read as
-    /// changed.
+    /// Decided before the sweep queues any delete, since a queued delete takes its item out of the names and links other files render, so a file decided on afterwards would read as changed.
     decided: RefCell<HashMap<String, (Seen, bool)>>,
 }
 
@@ -256,16 +201,13 @@ impl Sweep {
     }
 }
 
-/// What a pass reads: every file where `every`, and `full` where it is the
-/// full pass the caller asked for, not one that rereads every file once.
 #[derive(Clone, Copy)]
 struct Reads {
     every: bool,
     full: bool,
 }
 
-/// A time this cannot read has not passed, since a delete cannot be taken
-/// back.
+/// A time this cannot read has not passed, since a delete cannot be taken back.
 pub(super) fn elapsed_past(since: &str, now_ms: i64, grace: Duration) -> bool {
     millis_of(since).is_some_and(|since| now_ms.saturating_sub(since) >= grace.as_millis() as i64)
 }
@@ -275,9 +217,6 @@ fn millis_of(stamp: &str) -> Option<i64> {
 }
 
 impl Folder {
-    /// Whether a missing file's grace had yet to run out at `at`, which only
-    /// the passing of time moves on: the sweep acts on it once it has. A stamp
-    /// this cannot read never runs out, so nothing waits on it.
     pub(super) fn grace_running(&self, at: std::time::SystemTime) -> Result<bool> {
         let now = crate::store::millis_at(at);
         let grace = RENAME_GRACE.as_millis() as i64;
@@ -293,32 +232,18 @@ impl Folder {
         self.scan_as(true, None, Files::Write, Reading::Walk, Journal::Sweep)
     }
 
-    /// A quick pass that journals each missing file and lets go of none, so
-    /// a confirmation alone decides on the files it confirms. A renamed file
-    /// is still found, since its new path has no binding and so is read.
     pub(super) fn scan_holding_missing(&self) -> Result<ScanReport> {
         self.scan_as(false, None, Files::Write, Reading::Walk, Journal::Hold)
     }
 
-    /// `scan`, but no file in the directory is written, moved or removed: a
-    /// rename is sent as the new title with its title line as it is, an old
-    /// buffer saved where a pull moved the file from stays there, and a
-    /// temporary file a crashed write left stays, all for a pass that writes
-    /// files.
     pub(super) fn scan_keeping_files(&self) -> Result<ScanReport> {
         self.scan_as(true, None, Files::Keep, Reading::Walk, Journal::Sweep)
     }
 
-    /// A watch's pass. Short of `full`, it skips a file whose size, time and
-    /// identity are as the last read left them, which a full pass catches.
-    /// Either way it leaves for a later pass a file that is not a document,
-    /// or is a file item at a document name, and changed within `settle`,
-    /// which a copy or a download may still be writing.
     pub fn scan_watching(&self, full: bool, settle: Duration) -> Result<ScanReport> {
         self.scan_watching_within(full, settle, Reading::Walk)
     }
 
-    /// `scan_watching`, where `reading` says how a quick pass finds its files.
     pub(super) fn scan_watching_within(
         &self,
         full: bool,
@@ -341,8 +266,6 @@ impl Folder {
             ControlFlow::Break(report) => return Ok(report),
             ControlFlow::Continue(start) => start,
         };
-        // The first pass under the rule reads every file, so no document
-        // is skipped as unchanged.
         let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.is_none();
         let watching = !full && !reread_embeds && mode == Files::Write && settle.is_some();
         let plan = match reading {
@@ -422,9 +345,6 @@ impl Folder {
         Ok(scan.report)
     }
 
-    /// Keeps what the pass found for the next quick pass, but not where it set
-    /// a save aside or folded a name, which only a walk follows, nor where the
-    /// walk entered another volume, which may change with no event heard.
     fn leave_inventory(&self, scan: &mut ScanState) {
         if scan.walked.crossed {
             self.forget_inventory();
@@ -481,9 +401,6 @@ impl Folder {
         self.keep_inventory(inventory);
     }
 
-    /// Reads the root where a file is held over the limit it last named, so a
-    /// limit raised since lets the file go in this pass, with nothing else
-    /// waiting to send. A root that does not answer leaves the limit as it was.
     fn read_limit_if_holding(&self) {
         let holding = self
             .core
@@ -494,7 +411,6 @@ impl Folder {
         }
     }
 
-    /// Only a full pass reads every file, so only it can say none is held.
     fn note_limit_holds(&self, report: &ScanReport, full: bool) -> Result<()> {
         let held = report.flagged.iter().any(Flagged::over_limit);
         if held || full {
@@ -503,8 +419,6 @@ impl Folder {
         Ok(())
     }
 
-    /// The pass's first phase: that the folder's root is there, then what
-    /// the pass reads from the copy.
     fn scan_root(&self, mode: Files) -> Result<ControlFlow<ScanReport, ScanStart>> {
         if let Some(gone) = self.root_gone() {
             return Ok(ControlFlow::Break(ScanReport {
@@ -517,7 +431,6 @@ impl Folder {
             self.settle_retained()?;
         }
         self.settle_landings()?;
-        // Every pass, so a watch lists its folder again too.
         let (registry, lost) = self.register();
         let doubt = registry.clone().filter(|_| lost);
         let report = ScanReport {
@@ -542,9 +455,6 @@ impl Folder {
         }))
     }
 
-    /// Walks the directory, clears what a crashed write left behind, and
-    /// takes the copy's bindings and the file list the later phases work
-    /// through.
     fn walk_for_scan(
         &self,
         start: ScanStart,
@@ -601,8 +511,6 @@ impl Folder {
             }
         };
         let incomplete = walked.incomplete();
-        // Only a complete walk of the whole folder shows a reserved name is
-        // in none of it.
         if scoped.is_none() && reads.full && !incomplete {
             self.clear_unfound(&walked.kept)?;
         }
@@ -700,12 +608,6 @@ impl Folder {
         }))
     }
 
-    /// With a quick pass (short of `full`), skips the files whose size, time
-    /// and identity are as the last read left them, and reads the Markdown
-    /// files first, so a file only an embed names is sent too. A file
-    /// carrying the item id of a skipped file is read, and so is the skipped
-    /// file, until no skipped file's item is named. A quick pass over named
-    /// paths looks at such a file outside them too, or breaks where it cannot.
     fn read_unchanged_and_documents(&self, scan: &mut ScanState) -> Result<ControlFlow<()>> {
         let full = scan.full;
         let by_path = bound_by_path(&scan.snapshot);
@@ -740,13 +642,14 @@ impl Folder {
                 if let Some(bound) = by_path.get(key.as_str())
                     && bound.held.is_none()
                     && !bound.holds_refusal()
-                    // A save set aside is sent again by the next scan.
                     && state::untaken_read_version(&bound.content_hash).is_none()
                     && bound.identity.is_some()
                     && marks.get(path).map(|found| found.key()) == bound.identity
-                    && let Some(stat) = walked.opened.get(path).and_then(|captured| stat_metadata(&captured.metadata.borrow()))
+                    && let Some(stat) = walked
+                        .opened
+                        .get(path)
+                        .and_then(|captured| stat_metadata(&captured.metadata.borrow()))
                     && state::stat_of(&conn, key)?.as_deref() == Some(stat.as_str())
-                    // A file whose item the copy lost is said to be at every pass.
                     && crate::store::held_version(&conn, &bound.item_id)?.is_some()
                 {
                     unchanged.insert(key.clone());
@@ -792,7 +695,6 @@ impl Folder {
                 {
                     stats.push((key.clone(), stat));
                 }
-                // Held below; its id line, which is ASCII, still names its item.
                 let Ok(text) = text_of(&bytes) else {
                     named.extend(document::id_line_of(&bytes));
                     early.insert(path.clone(), bytes);
@@ -821,8 +723,6 @@ impl Folder {
                 }
                 early.insert(path.clone(), bytes);
             }
-            // A file carrying the id of a skipped file's item may be its copy,
-            // and which keeps the id is decided with both read.
             let mut next: Vec<usize> = (0..paths.len())
                 .filter(|at| {
                     unchanged.contains(&keys[*at])
@@ -835,7 +735,6 @@ impl Folder {
                 unchanged.remove(&keys[*at]);
             }
             if let Some(scoping) = scope.as_ref() {
-                // Files outside the pass that a file read names.
                 let outside = named
                     .iter()
                     .filter_map(|id| by_item.get(id.as_str()).copied())
@@ -875,8 +774,6 @@ impl Folder {
         Ok(ControlFlow::Continue(()))
     }
 
-    /// Counts the files left unread as unchanged, or as waiting where the
-    /// server has not answered their item's write.
     fn count_unchanged(&self, scan: &mut ScanState) {
         let by_path = bound_by_path(&scan.snapshot);
         let unanswered = &scan.unanswered;
@@ -906,8 +803,6 @@ impl Folder {
         scan.report.unchanged += unchanged - waiting;
     }
 
-    /// Reads every file the pass has not skipped or read, and holds what the
-    /// folder pushes, what an embed names and what is already a file item.
     fn read_rest(&self, scan: &mut ScanState) -> Result<()> {
         let settle = scan.settle;
         let (settings, catalog, edge_types) = (&scan.settings, &scan.catalog, &scan.edge_types);
@@ -916,9 +811,6 @@ impl Folder {
         let (unchanged, embedded) = (&scan.unchanged, &scan.embedded);
         let (early, stats, report) = (&mut scan.early, &mut scan.stats, &mut scan.report);
         let (only_embedded, skipped_keys) = (&mut scan.only_embedded, &mut scan.skipped_keys);
-        // A file already a file item is read whatever the query says, so one
-        // no longer embedded, or moved, is followed rather than journaled. A
-        // file item may be bound at a document name, which the item says.
         let bound_paths: HashSet<&str> = snapshot
             .iter()
             .map(|row| row.path.as_str())
@@ -959,13 +851,11 @@ impl Folder {
                 skipped_keys.push(key.clone());
             }
         }
-        // Resolved over pushed files only, so a file the folder never touches
-        // cannot withhold a note's identity by sharing it.
+        // Resolved over pushed files only, so a file the folder never touches cannot withhold a note's identity by sharing it.
         let identities = captured_identities(&held, walked);
         let mut files = Vec::new();
         for path in held {
-            // Unread bytes still claim their file's identity before another
-            // file at its old path can take its item.
+            // Unread bytes still claim their file's identity before another file at its old path can take its item.
             let deferred = || {
                 Scanned::deferred(
                     &self.root,
@@ -974,8 +864,6 @@ impl Folder {
                     walked.opened.get(&path),
                 )
             };
-            // Unreadable now, a dataless placeholder say: the next scan reads
-            // it, and the folder holds what it last agreed with meanwhile.
             let bytes = match early.remove(&path) {
                 Some(bytes) => bytes,
                 None => {
@@ -1009,7 +897,6 @@ impl Folder {
                     bytes
                 }
             };
-            // No blob the server holds is empty.
             if bytes.is_empty() && !is_document(&path) {
                 files.push(deferred()?);
                 report.skipped += 1;
@@ -1026,7 +913,6 @@ impl Folder {
                 }),
                 Some(reason) => Some(reason.to_string()),
             };
-            // An unreadable file still names its item, so a move keeps it.
             let id = id_named(&path, &bytes, read.as_ref());
             let line = read
                 .as_ref()
@@ -1059,7 +945,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Whether the root has gone, said on the report.
     fn root_left(&self, scan: &mut ScanState) -> ControlFlow<()> {
         match self.root_gone() {
             Some(gone) => {
@@ -1070,12 +955,8 @@ impl Folder {
         }
     }
 
-    /// Reloads the catalog from the server where a file changed, so a file
-    /// read against an old list is not sent against it.
     fn refresh_catalog(&self, scan: &mut ScanState) -> Result<()> {
         let (files, snapshot) = (&scan.files, &scan.snapshot);
-        // A file read against an old list would send a new type's line as a
-        // property; where the list cannot be read, the one kept stands.
         let changed = files.iter().filter(|file| !file.deferred).any(|file| {
             !snapshot
                 .iter()
@@ -1093,8 +974,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Settles which item each read file belongs to, and holds the files
-    /// that wait: a stale save, and what the claim cannot yet give.
     fn claim_scanned(
         &self,
         scan: &mut ScanState,
@@ -1109,7 +988,6 @@ impl Folder {
                 waiting.insert(at, reason.clone());
             }
         }
-        // Not the carried item's file, so its record stands.
         scan.held_carried = carried
             .into_iter()
             .filter(|(path, held)| {
@@ -1124,12 +1002,6 @@ impl Folder {
         Ok((claims, waiting))
     }
 
-    /// Each binding whose path a read file with another identity stands at,
-    /// or that the journal records another file carrying, while a file the
-    /// pass holds or skips carries it, by path. A quick pass, which walks
-    /// when it touches a recorded carrier, keeps the record's where it did
-    /// not look at the carrier; so does a walk that could not read every file
-    /// that may carry it.
     fn still_carried(&self, scan: &ScanState) -> Result<HashMap<String, HeldCarried>> {
         let recorded: HashMap<(String, String), String> = state::journaled(&*self.core.conn()?)?
             .into_iter()
@@ -1188,9 +1060,6 @@ impl Folder {
         Ok(carried)
     }
 
-    /// Embeds are read by name, before the claim says whose each file is. A
-    /// file item's bytes are no document, so the embeds of a file the claim
-    /// gives a file item are dropped, with the files only they named.
     fn follow_embeds_of_documents(
         &self,
         scan: &mut ScanState,
@@ -1219,9 +1088,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Sends each read file to its item: a create, an update, a rename or a
-    /// follow of an unread file, or flags it. Collects the edge work the
-    /// files leave for the end. Ends the pass where the root goes.
     fn queue_scanned(
         &self,
         scan: &mut ScanState,
@@ -1279,26 +1145,18 @@ impl Folder {
                 self.follow_unread(file, claim, catalog, &withheld, report)?;
                 continue;
             }
-            // A file item's file is its bytes, whatever its name says.
             let bytes_item = || -> Result<bool> {
                 match &claim {
                     Some(claim) => self.file_item(&claim.item_id, catalog),
                     None => Ok(false),
                 }
             };
-            // A file at a document name is read at once, since the claim needs
-            // its id line, so only the claim says whether it is a file item's,
-            // which a copy or a download may still be writing.
             let settling = settle.is_some_and(|settle| {
                 walked
                     .opened
                     .get(&file.path)
                     .is_some_and(|captured| captured.changed_within(settle))
             });
-            // No blob the server holds is empty, so a file item emptied in
-            // place, as an editor does before it writes, keeps its bytes until
-            // there are some. The item decides, not the name: a note may be
-            // empty.
             let emptied = file.source.as_deref().is_some_and(<[u8]>::is_empty);
             if (settling || emptied) && bytes_item()? {
                 let unread = Scanned::deferred(
@@ -1342,9 +1200,6 @@ impl Folder {
                         self.follow_refused_state(bound, file)?;
                         continue;
                     }
-                    // The server has answered these bytes already; the file of
-                    // an item purged or in the bin, of the folder's own bytes,
-                    // is the pull's to take away (35).
                     if bound.path == file.key
                         && bound.content_hash == file.hash
                         && self.create_over_limit(&item_id)?.is_none()
@@ -1381,7 +1236,6 @@ impl Folder {
             }
             match claim {
                 None if held_outside.contains(&at) || held_back.contains(&at) => {
-                    // Read again by the next pass, which counts the drop anew.
                     unsettled.insert(file.key.clone());
                 }
                 None => {
@@ -1431,8 +1285,6 @@ impl Folder {
                 }) if bound.path == file.key => {
                     if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
                         let waiting = unanswered.contains(&item_id);
-                        // A permission changed alone leaves the bytes as they
-                        // were.
                         if let Some(runs) = file.executable
                             && let Some(held) = self.core.get(&item_id)?
                             && bytes_of(&held, catalog).is_some()
@@ -1442,10 +1294,6 @@ impl Folder {
                             report.updated += 1;
                             continue;
                         }
-                        // Under the earlier rule an embed attached its file
-                        // and recorded it so; read once more, it references
-                        // the file and attaches only one the query does not
-                        // hold.
                         let reread = reread_embeds
                             && (shown.contains_key(&file.key)
                                 || bound.lines.iter().any(|line| {
@@ -1463,9 +1311,7 @@ impl Folder {
                             Again::IfMoved(at) => moved_since.push((at, unchanged())),
                             Again::No => {}
                         }
-                        // An editor's atomic save gives the same bytes a new
-                        // inode, and a stale record would lose the next rename;
-                        // and a file taken back by its bytes has no record yet.
+                        // An editor's atomic save gives the same bytes a new inode, so a stale record would lose the next rename.
                         let recorded = file.recorded_mark();
                         if bound.identity != recorded || !by_path.contains_key(file.key.as_str()) {
                             let conn = self.core.conn()?;
@@ -1498,8 +1344,6 @@ impl Folder {
                         report
                             .warnings
                             .extend(self.size_warning(file, &item_id, catalog)?);
-                        // Edited where the pull moved it, it is no longer
-                        // the file an old buffer was read from.
                         if !file.folded {
                             state::clear_moved_from(&*self.core.conn()?, &item_id)?;
                         }
@@ -1514,20 +1358,16 @@ impl Folder {
                     self.unbind_if_still(&bound)?;
                     state::note_left(&*self.core.conn()?, &self.folder, &item_id, &bound.path)?;
                     state::clear_moved_from(&*self.core.conn()?, &item_id)?;
-                    // A file item's bytes are no document, whatever its name now.
                     let document = (carries_frontmatter(&file.path)
                         && !self.file_item(&item_id, catalog)?)
                     .then(|| file.document());
                     let retitle =
                         self.renamed_title(&item_id, &bound, file, document.as_ref(), catalog)?;
-                    // A title typed in the line in the same pass goes first,
-                    // so the item's history holds it as well as the name's.
+                    // A title typed in the line in the same pass goes first, so the item's history holds it as well as the name's.
                     let typed = retitle
                         .as_ref()
                         .zip(document.as_ref())
                         .and_then(|(retitle, document)| typed_title(&bound, document, retitle));
-                    // A title the copy would refuse leaves the file as the
-                    // person wrote it, held, and only its placement moves.
                     if let Some(error) = retitle.as_ref().and_then(|retitle| {
                         typed
                             .iter()
@@ -1557,10 +1397,7 @@ impl Folder {
                         .as_ref()
                         .filter(|_| mode == Files::Write)
                         .and_then(|retitle| self.retitle_file(file, retitle));
-                    // Where the title line was not rewritten, the title goes
-                    // beside the file's bytes.
                     let sent_title = retitle.as_ref().filter(|_| rewritten.is_none());
-                    // The title line it now says is not what this pass read.
                     if rewritten.is_some() {
                         unsettled.insert(file.key.clone());
                     }
@@ -1592,35 +1429,26 @@ impl Folder {
                 .filter(|(at, _)| *at != now)
                 .map(|(_, pending)| pending),
         );
-        // Without its stat, the next quick pass reads it again.
         scan.stats.retain(|(key, _)| !unsettled.contains(key));
 
         Ok(ControlFlow::Continue(work))
     }
 
-    /// File-level errors hold the affected file for a later scan.
     fn queue_edge_work(&self, scan: &mut ScanState, mut work: Vec<EdgeWork>) -> Result<()> {
         let (catalog, edge_types) = (&scan.catalog, &scan.edge_types);
         let (shown, report) = (&mut scan.shown, &mut scan.report);
-        // Every file is bound now, so a link or a line naming one that
-        // arrived in the same scan resolves.
+        // Every file is bound now, so a link naming one that arrived in the same scan resolves.
         let mut resolver = Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
         let now = state::copy_moment(&*self.core.conn()?)?;
         for pending in &mut work {
             pending.embeds = shown.remove(&pending.path).unwrap_or_default();
         }
-        // The names of every file go to the server together, so a folder of
-        // many links costs a few calls and not several for each link. A name
-        // this leaves out is asked for alone where its file asks, and a
-        // failure here is judged there, file by file, so it is not raised.
         let names: Vec<String> = work
             .iter()
             .flat_map(|pending| pending.lookup_names(edge_types))
             .collect();
         let _ = resolver.prefetch(names.iter().map(String::as_str));
         for pending in work {
-            // A failed edge batch leaves the file waiting with its previous
-            // link record, while the scan continues with the other files.
             let mut queued = Vec::new();
             let judged = self.queue_edges(
                 &pending,
@@ -1678,14 +1506,11 @@ impl Folder {
                         line: None,
                         default: false,
                     }));
-                // A refused edge the file no longer asks for holds it no longer,
-                // and one the copy refused was judged again in this pass.
                 writes.refused.retain(|refused| match &refused.change {
                     state::Change::Edge { .. } if rejudged && copy_refused(refused) => false,
                     state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
                     _ => true,
                 });
-                // Refused by the copy, a line is held as one the server refused.
                 for (line, reason) in outcome.refused {
                     report.flagged.push(Flagged {
                         path: pending.path.clone(),
@@ -1722,8 +1547,7 @@ impl Folder {
         Ok(())
     }
 
-    /// Records the size and time each file had before its read, and keeps
-    /// them with the hash of the bytes read, for health.
+    /// Records the size and time each file had before its read.
     fn record_stats(&self, scan: &ScanState) -> Result<()> {
         let conn = self.core.conn()?;
         state::set_stats(&conn, &scan.stats, scan.full)?;
@@ -1755,8 +1579,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Journals the bound files the walk did not find, rather than deleting
-    /// them, and sweeps the journal where the pass saw the whole folder.
     fn sweep(&self, scan: &mut ScanState, peers: &Peers<'_>) -> Result<ControlFlow<()>> {
         let removing = std::mem::take(&mut scan.removing);
         let (seen, lists, walked, settings) =
@@ -1764,10 +1586,8 @@ impl Folder {
         let (mut incomplete, report) = (scan.incomplete, &mut scan.report);
         let quick = scan.scope.is_some();
         let mut carriers: Option<Carriers> = None;
-        // Journaled rather than deleted: the first half of a rename looks
-        // exactly like a delete.
+        // Journaled rather than deleted: the first half of a rename looks exactly like a delete.
         let bound = state::bound_paths(&*self.core.conn()?)?;
-        // By path and item: another item's file at the path answers no delete.
         let journaled: HashMap<(String, String), Option<state::Kept>> = {
             let conn = self.core.conn()?;
             state::journaled(&conn)?
@@ -1819,14 +1639,11 @@ impl Folder {
                     report.carried += 1;
                     continue;
                 }
-                // Back inside the grace, so the server never hears of it.
                 state::journal_clear(&conn, &path, &item_id)?;
                 continue;
             }
-            // Not reached is not gone: the item of a file the lists stopped
-            // taking, or one the walk could not read or passed over, is not trashed.
+            // Not reached is not gone: the item of an unreadable or passed-over file is not trashed.
             if !self.reaches(lists, &path) || walked.passed_over(&path) {
-                // A hold waits for the person, whatever a pass can read.
                 if held && !matches!(row, Some(Some(state::Kept::Unsure(_)))) {
                     let conn = self.core.conn()?;
                     state::journal_clear(&conn, &path, &item_id)?;
@@ -1834,15 +1651,13 @@ impl Folder {
                 report.unreached += 1;
                 continue;
             }
-            // An interrupted move can leave a binding at its missing source path.
             if present.contains(&item_id) {
                 let conn = self.core.conn()?;
                 state::unbind(&conn, &path)?;
                 state::journal_clear(&conn, &path, &item_id)?;
                 continue;
             }
-            // An unread part of the inventory may hold a file moved from
-            // any other path, so no missing path proves a deletion this pass.
+            // An unread part of the inventory may hold a file moved from any path, so no missing path proves a deletion this pass.
             if incomplete {
                 continue;
             }
@@ -1850,7 +1665,6 @@ impl Folder {
                 Some(ref carriers) => carriers,
                 None => match self.carriers(walked, &scan.paths, &scan.skipped_keys)? {
                     Ok(found) => carriers.insert(found),
-                    // Unread, it may carry this item or any other.
                     Err((key, error)) => {
                         report.flagged.push(Flagged {
                             path: key,
@@ -1882,8 +1696,6 @@ impl Folder {
                 report.carried += 1;
                 continue;
             }
-            // A quick pass that touched a carrier walks instead, so this one
-            // did not look at the file that carries it.
             if quick && was_carried {
                 report.carried += 1;
                 continue;
@@ -1918,8 +1730,6 @@ impl Folder {
         Ok(ControlFlow::Continue(()))
     }
 
-    /// The files `one_per_name` held and those the pass skipped, which are no
-    /// documents and so carry no id line.
     fn carriers(
         &self,
         walked: &Walked,
@@ -1944,16 +1754,7 @@ impl Folder {
         ))
     }
 
-    /// An editor that did not follow a pull's move of a document saves its old
-    /// buffer where the file was. In a scan that writes files, such a save at
-    /// that name as the volume compares names, never one held for its name,
-    /// naming the item and a version line no newer than the item's when it
-    /// moved, takes the place of the item's file where that file holds nothing
-    /// the device has not read and sent. Otherwise it waits, keyed by path
-    /// with why. A scan that keeps the files takes none and holds the saves
-    /// a scan that writes would hold. Never a new item, and never a byte of
-    /// the item's file lost: that file is renamed aside, checked there, and
-    /// only then removed.
+    /// Never a new item, and never a byte of the item's file lost: that file is renamed aside, checked, then removed.
     fn fold_stale_saves(
         &self,
         files: &mut Vec<Scanned>,
@@ -1966,7 +1767,6 @@ impl Folder {
             let conn = self.core.conn()?;
             (state::moved_from(&conn)?, state::stale_waits(&conn)?)
         };
-        // Held until the person changes or removes the old buffer itself.
         for path in held.keys() {
             if !self.exists(self.root.join(path)) {
                 state::clear_stale_wait(&*self.core.conn()?, path)?;
@@ -2007,10 +1807,7 @@ impl Folder {
                 at += 1;
                 continue;
             };
-            // Moving files is writing them: a scan that keeps the files
-            // leaves the save where it is for a scan that writes. A save
-            // that scan would hold is held now, in the state alone, since
-            // reading the moved file below ends what makes it an old buffer.
+            // Moving files is writing them: a scan that keeps the files leaves the save for a scan that writes, but holds one that scan would hold, since reading the moved file ends what makes it an old buffer.
             if mode == Files::Keep {
                 let reason = match self.stale_save_refusal(bound) {
                     Some(reason) => {
@@ -2063,8 +1860,6 @@ impl Folder {
         Ok(waiting)
     }
 
-    /// Whether the volume reads `moved` and `key` as one name: the same bytes,
-    /// or another case or form of it that the volume finds the same file by.
     fn one_name_on_volume(&self, moved: &str, key: &str) -> bool {
         moved == key
             || (marfa_rules::names::same(moved, key)
@@ -2077,9 +1872,6 @@ impl Folder {
                 ))
     }
 
-    /// Why a save of an old buffer of `bound`'s file is held and not taken, as
-    /// `take_stale_save` decides before it moves anything: the file holds a
-    /// change of its own, or bytes the device has not read. Moves nothing.
     fn stale_save_refusal(&self, bound: &state::Bound) -> Option<String> {
         let own = |reason: &str| Some(format!("it is an old copy of {}, {reason}", bound.path));
         if bound.held.is_some() || bound.holds_refusal() {
@@ -2096,19 +1888,13 @@ impl Folder {
         }
     }
 
-    /// Moves `file` to `bound`'s path, every step a rename that replaces
-    /// nothing: the bound file aside, checked to be the file read with the
-    /// bytes it is bound to, the save in its place, and only then the bound
-    /// file removed. Answers why not, where it did not.
+    /// Every step is a rename that replaces nothing: the bound file aside, checked, the save in its place, then the aside removed.
     fn take_stale_save(
         &self,
         file: &Scanned,
         bound: &state::Bound,
     ) -> Result<std::result::Result<(), String>> {
         let own = |reason: &str| Err(format!("it is an old copy of {}, {reason}", bound.path));
-        // A held or refused file holds the person's bytes, which the server
-        // does not. Any other change read since the move is an earlier old
-        // buffer, since an edit of the moved file ends its record.
         if bound.held.is_some() || bound.holds_refusal() {
             return Ok(own("which holds a change of its own; keep one of the two"));
         }
@@ -2161,9 +1947,7 @@ impl Folder {
         })
     }
 
-    /// Held ids decide first; then the binding by identity across every file
-    /// before any by path, so a path never takes an item another file is by
-    /// identity.
+    /// Held ids decide first; then the binding by identity across every file before any by path, so a path never takes an item another file is by identity.
     fn claim(
         &self,
         scan: &ScanState,
@@ -2176,8 +1960,6 @@ impl Folder {
             .iter()
             .filter_map(|row| row.identity.as_deref().map(|mark| (mark, row)))
             .collect();
-        // Another file carries such a binding, so a file at its path is not
-        // its item's.
         let by_path: HashMap<&str, &state::Bound> = snapshot
             .iter()
             .filter(|row| !carried.contains_key(&row.path))
@@ -2194,8 +1976,6 @@ impl Folder {
             }
         };
 
-        // A copy bound to its own item before its id line was rewritten stays
-        // that item's file.
         let kept_by_path = |file: &Scanned, id: &str| {
             by_path
                 .get(file.key.as_str())
@@ -2276,7 +2056,6 @@ impl Folder {
                 .or_else(|| {
                     members.iter().min_by(|a, b| {
                         let (a, b) = (&files[**a], &files[**b]);
-                        // No birth time sorts after any.
                         (a.born.is_none(), a.born, &a.key).cmp(&(b.born.is_none(), b.born, &b.key))
                     })
                 });
@@ -2314,8 +2093,6 @@ impl Folder {
                 });
             }
         }
-        // Sent as new, it would take the path and so the carried item's
-        // binding, its identity and what the folder agreed with the server.
         for (at, file) in files.iter().enumerate() {
             if claims[at].is_some() || waiting.contains_key(&at) {
                 continue;
@@ -2324,11 +2101,8 @@ impl Folder {
                 waiting.insert(at, carried_path_waits(&held.carrier));
             }
         }
-        // A directory added again can recognize its own ID-less files by placement and bytes.
         let mut placed: Option<HashMap<String, Vec<crate::model::Edge>>> = None;
-        // Each path a Markdown file here embeds, with the items those files are.
         let mut embedders: Option<HashMap<String, HashSet<String>>> = None;
-        // Each attachment the scan could not read, with why.
         let mut unread: HashMap<String, String> = HashMap::new();
         for (at, file) in files.iter().enumerate() {
             if file.deferred
@@ -2341,8 +2115,6 @@ impl Folder {
             let placed = match &mut placed {
                 Some(placed) => placed,
                 None => {
-                    // Before a folder's first pull, its copy holds no
-                    // attachment outside the query, nor where it is placed.
                     unread = self.hold_attachments(
                         members.get_or_init(|| self.members(settings).unwrap_or_default()),
                     )?;
@@ -2375,8 +2147,6 @@ impl Folder {
                 let Some(item) = self.core.get(&edge.from_id)? else {
                     continue;
                 };
-                // A note's Markdown file carries its id line, so one without
-                // it is only ever a file item's.
                 if carries_frontmatter(&file.path) && bytes_of(&item, catalog).is_none()
                     || !self.holds_bytes(&item, file, catalog)
                 {
@@ -2393,8 +2163,6 @@ impl Folder {
                         content_hash: file.hash.clone(),
                         presentation: None,
                         blob,
-                        // The item's own bytes, as a pull would have written
-                        // them, so the file is the folder's to take away.
                         written_hash: Some(file.hash.clone()),
                         links: Vec::new(),
                         embeds: Vec::new(),
@@ -2407,8 +2175,7 @@ impl Folder {
                 });
                 break;
             }
-            // Neither new nor that item until it can be read, since a pull
-            // writes that item's file beside the new one's as a second copy.
+            // Neither new nor that item until it can be read: a pull would write that item's file beside the new one's.
             if claims[at].is_none() && !unread.is_empty() {
                 let embedders = embedders.get_or_insert_with(|| embedded_by(files, &claims, shown));
                 for host in embedders
@@ -2437,8 +2204,6 @@ impl Folder {
                 }
             }
         }
-        // A file that carries no id, moved here from another folder on this
-        // machine, is the item that folder bound it to.
         for (at, file) in files.iter().enumerate() {
             if file.deferred
                 || claims[at].is_some()
@@ -2465,8 +2230,6 @@ impl Folder {
                     taken.insert(theirs.item_id.clone());
                     claims[at] = Some(Claim {
                         item_id: theirs.item_id.clone(),
-                        // What that folder's binding says of the bytes, and
-                        // nothing of its queue.
                         bound: Some(state::Bound {
                             edit_line: None,
                             held: None,
@@ -2481,9 +2244,6 @@ impl Folder {
         Ok((claims, waiting))
     }
 
-    /// A file the scan did not read, its bytes still settling or empty or
-    /// unreadable now: its item follows it by identity, or by name, and the
-    /// folder holds what it last agreed with meanwhile.
     fn follow_unread(
         &self,
         file: &Scanned,
@@ -2507,8 +2267,6 @@ impl Folder {
                 &bound.item_id,
                 &bound.path,
             )?;
-            // The name alone says the title; the unread line is the pull's
-            // to rewrite.
             let shown = bound
                 .presentation
                 .as_ref()
@@ -2604,15 +2362,7 @@ impl Folder {
         }
     }
 
-    /// Reads together (`folder-files/narrowed-arrival-read-batched`) each id of
-    /// `arriving` that the copy does not hold and the server may: a narrowed
-    /// copy leaves out items the folder does not show, so such an id may
-    /// still name an item on the server, read before the file makes a new one
-    /// (`folder-files/narrowed-arrival-read`). Answers each id read with why its
-    /// file waits, if it does. A file whose id the server answered it does
-    /// not show is not asked again until its bytes or its id change
-    /// (`folder-files/narrowed-arrival-read-once`), and the bin is not asked,
-    /// since an item there leaves a new item too.
+    /// folder-files/narrowed-arrival-read, folder-files/narrowed-arrival-read-batched, folder-files/narrowed-arrival-read-once
     fn read_arrivals(
         &self,
         files: &[Scanned],
@@ -2635,8 +2385,7 @@ impl Folder {
             if peers.carry(id) {
                 continue;
             }
-            // Peers read this copy's store as they load, so its lock is let go
-            // before they are asked.
+            // Peers read this copy's store as they load, so its lock is let go before they are asked.
             let held = crate::store::item_held(&*self.core.conn()?, id)?;
             if held || !(narrowed || peers.held_elsewhere(id)) {
                 continue;
@@ -2682,8 +2431,6 @@ impl Folder {
             .contains(id)
     }
 
-    /// `Some` with why where the item cannot be asked now. An item the server
-    /// will not show leaves a new item.
     fn read_unheld(&self, id: &str) -> Result<Option<String>> {
         if crate::store::item_held(&*self.core.conn()?, id)? {
             return Ok(None);
@@ -2695,14 +2442,6 @@ impl Folder {
             .and_then(|(_, answer)| unheld_waits(answer)))
     }
 
-    /// The new files of this pass that wait for the person: those of a pass
-    /// that, with the new files the folder sent in the last ten minutes,
-    /// come to more than `addition_threshold` allows. The threshold judges
-    /// how fast files arrive, so a note saved now and then is never held and
-    /// a large directory is held however it is copied in. A held file stays
-    /// unbound and unsent and is counted again by every pass, so deleting
-    /// some of them, or raising the threshold, lets the rest go at the next
-    /// scan.
     fn hold_additions(
         &self,
         scan: &mut ScanState,
@@ -2716,8 +2455,6 @@ impl Folder {
         let every = self.every_addition.swap(false, Ordering::AcqRel);
         let first_scan = !state::additions_gated(&conn)?;
         if first_scan && !super::first::waiting(&conn)? {
-            // The first sync's scan takes in what the directory holds, which
-            // the first sync's own gate asked about.
             state::gate_additions(&conn)?;
         }
         drop(conn);
@@ -2728,8 +2465,6 @@ impl Folder {
             .filter(|at| self.would_send(&scan.files[*at], scan))
             .collect();
         let conn = self.core.conn()?;
-        // A file a person let through is not a drop to count, now or against
-        // the next one.
         let counted: Vec<usize> = new
             .iter()
             .copied()
@@ -2741,10 +2476,6 @@ impl Folder {
         let mut held = HashSet::new();
         let mut paths = Vec::new();
         if !first_scan && !counted.is_empty() {
-            // While a pause stands the files that arrive join it and the set
-            // is judged against the window as it was when the pause began,
-            // so the window emptying never lets it go. A pause stands only
-            // while a file it held is still here.
             let standing = {
                 let held = state::paused_additions(&conn)?;
                 counted.iter().any(|at| held.contains(&scan.files[*at].key))
@@ -2768,12 +2499,9 @@ impl Folder {
                 }
                 state::set_paused_base(&conn, base)?;
             } else {
-                // Held files are not sent, so they are not recorded as sent.
                 state::record_sent(&mut sent, now_ms, counted.len());
             }
         }
-        // Written only where it changed, which a watch at rest would
-        // otherwise see at every pass.
         state::set_additions_sent(&conn, &sent)?;
         paths.sort();
         state::set_paused_additions(&conn, &paths)?;
@@ -2781,9 +2509,6 @@ impl Folder {
         Ok(held)
     }
 
-    /// The files with no item yet that this pass may send: the ones a person
-    /// could be asked about, not those that wait, are read later or cannot be
-    /// read.
     fn new_files(
         &self,
         scan: &ScanState,
@@ -2805,13 +2530,6 @@ impl Folder {
             .collect()
     }
 
-    /// The new files this pass holds on disk because the folder's
-    /// `outside_query` is `hold` and the query would not hold what they
-    /// become. A held file has no item and no binding, so a pass judges it
-    /// again: it is sent once it matches, or once the setting says `send`.
-    /// An embedded file is an attachment of a note and goes with it, and a
-    /// file that is not a document and whose type the query does not hold is
-    /// never sent, held or not.
     fn hold_outside(
         &self,
         scan: &mut ScanState,
@@ -2843,9 +2561,6 @@ impl Folder {
         Ok(held)
     }
 
-    /// Whether the query would not hold the item a new file becomes, or
-    /// `None` where that cannot be told. What the copy would refuse to make
-    /// is not judged here: it is flagged where it is made.
     fn is_outside(
         &self,
         file: &Scanned,
@@ -2886,8 +2601,6 @@ impl Folder {
         Ok(self.judge_outside(settings, catalog, &made.draft, state, &edges))
     }
 
-    /// `None` where the dry run failed: a file is never sent on an answer
-    /// that is not known, and is judged again by the next pass.
     fn judge_outside(
         &self,
         settings: &Settings,
@@ -2909,8 +2622,6 @@ impl Folder {
             .map(|held| !held)
     }
 
-    /// Whether a new file would be sent as an item: not one the scan holds
-    /// as a document the copy would refuse, which no threshold need ask about.
     fn would_send(&self, file: &Scanned, scan: &ScanState) -> bool {
         let (settings, catalog, edge_types) = (&scan.settings, &scan.catalog, &scan.edge_types);
         let embedded = scan.embedded.contains(&file.key);
@@ -2926,8 +2637,6 @@ impl Folder {
         }
     }
 
-    /// Sends only a move's placement, so a pull leaves the file and a move
-    /// keeps its item.
     fn hold_unreadable(
         &self,
         file: &Scanned,
@@ -2980,7 +2689,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Leaves the old path to another file bound there earlier in this scan.
     fn unbind_if_still(&self, bound: &state::Bound) -> Result<()> {
         Self::unbind_item_at(&*self.core.conn()?, &bound.path, &bound.item_id)
     }
@@ -2993,11 +2701,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Past the grace, a file whose binding the last sweep kept is looked for
-    /// in the other folders again by a full pass, and by a quick pass once
-    /// `KEPT_LOOK` has passed since the last look, so that looking walks the
-    /// other folders at most once each `KEPT_LOOK` however often the watch
-    /// scans, and a kept file does not wait for the full pass.
     fn sweep_journal(
         &self,
         settings: &Settings,
@@ -3009,13 +2712,10 @@ impl Folder {
             let conn = self.core.conn()?;
             (state::journaled(&conn)?, state::bound_count(&conn)?)
         };
-        // A held file waits for the person, so it is no part of a removal.
         let (held, journaled): (Vec<state::Journaled>, Vec<state::Journaled>) = journaled
             .into_iter()
             .filter(|row| !row.carried())
             .partition(state::Journaled::held);
-        // Counted over every missing file, not only those past the grace, so
-        // files a watch meets a pass apart are one removal.
         if settings.removal_threshold.exceeded(journaled.len(), of) {
             let mut paths: Vec<String> = journaled.into_iter().map(|row| row.path).collect();
             paths.dedup();
@@ -3033,7 +2733,6 @@ impl Folder {
             let Some(state::Kept::Unsure(state::Unsure { reason, .. })) = row.kept else {
                 continue;
             };
-            // An item already in the bin or gone lets its held file go.
             let left = crate::store::items_by_ids(
                 &*self.core.conn()?,
                 std::slice::from_ref(&row.item_id),
@@ -3088,9 +2787,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Counts a pass that could not sweep, or stopped at the removal
-    /// threshold, as the look at the files a sweep kept, once one is due, so
-    /// the next look is `KEPT_LOOK` off and a watch at rest wakes no sooner.
     fn note_kept_look_passed(&self) -> Result<()> {
         if self.kept_look_due()?
             && state::journaled(&*self.core.conn()?)?
@@ -3106,8 +2802,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Whether a quick pass looks again for the files a sweep kept: none has
-    /// looked yet, or `KEPT_LOOK` has passed since one did.
     fn kept_look_due(&self) -> Result<bool> {
         let looked = *self
             .kept_looked
@@ -3116,9 +2810,6 @@ impl Folder {
         Ok(looked.is_none_or(|at| crate::clock::now() >= at + KEPT_LOOK))
     }
 
-    /// When a watch at rest scans to look again for a kept file, or `None`
-    /// where the sweep keeps none: nothing in the folder or the copy tells
-    /// that the other folder took the file, or can be read again.
     pub(super) fn kept_look_at(&self) -> Result<Option<std::time::Instant>> {
         if !state::journaled(&*self.core.conn()?)?
             .iter()
@@ -3126,9 +2817,6 @@ impl Folder {
         {
             return Ok(None);
         }
-        // A watch that has not looked yet, as one just started over a kept
-        // file, counts from now, so it never wakes each tick for a look due
-        // in the past.
         let mut looked = self
             .kept_looked
             .lock()
@@ -3137,7 +2825,6 @@ impl Folder {
         Ok(Some(at + KEPT_LOOK))
     }
 
-    /// Lets `by` pass on the clock a kept file's look is counted by.
     #[cfg(test)]
     pub(super) fn age_kept_look(&self, by: Duration) {
         if let Some(at) = self.kept_looked.lock().unwrap().as_mut() {
@@ -3145,9 +2832,7 @@ impl Folder {
         }
     }
 
-    /// Decides for every file of `missing`, a path and its item, whether its
-    /// item changed in what the file showed, before `let_go_missing` queues
-    /// the first delete (`folder-files/missing-file-trashed`).
+    /// folder-files/missing-file-trashed
     pub(super) fn decide_changed(
         &self,
         missing: &[(String, String)],
@@ -3193,8 +2878,6 @@ impl Folder {
         sweep: &Sweep,
         letting: Letting,
     ) -> Result<Missing> {
-        // Only a row gone or in the bin sends nothing; anything else the store
-        // says is an error, not a reason to skip the delete.
         let (held, bound, journaled) = {
             let conn = self.core.conn()?;
             if state::journal_is_carried(&conn, path, item_id)? {
@@ -3206,14 +2889,11 @@ impl Folder {
                 state::journaled_at(&conn, path, item_id)?,
             )
         };
-        // An item already in the bin is where the delete would put it, and the
-        // server refuses a second delete `404`.
         let mut leaves = true;
         let missing = if let Some(item) = held.filter(|item| item.state != ItemState::Trashed) {
             let holds = self.holds(item_id, settings, &sweep.members);
             let catalog = crate::catalog::load(&*self.core.conn()?)?;
             let file_item = bytes_of(&item, &catalog).is_some();
-            // Another item's file at the path leaves what the journal recorded.
             let lost = match (&bound, &journaled) {
                 (Some(bound), _) => Lost::from(bound),
                 (None, Some(row)) => Lost::from(row),
@@ -3227,18 +2907,14 @@ impl Folder {
             let trash = letting == Letting::Trash;
             let among = if trash { Among::Readable } else { Among::Every };
             let look = match peers.moved_to(&lost, holds, file_item, among) {
-                // The person asked for the delete knowing it may have moved.
                 Look::Unsure(_) if trash => Look::Nowhere,
                 look => look,
             };
             match look {
-                // A folder that still holds the item writes its file again.
                 Look::Moved => {
                     leaves = !holds;
                     Missing::Moved
                 }
-                // That folder knows the file as the item only by this
-                // binding, so it stays, and a pull writes no file over it.
                 Look::Arriving => {
                     state::journal_keep(
                         &*self.core.conn()?,
@@ -3248,7 +2924,6 @@ impl Folder {
                     )?;
                     return Ok(Missing::Arriving);
                 }
-                // Held as a delete is while offline, until it can be told.
                 Look::Unsure(unsure) => {
                     let reason = unsure.reason.clone();
                     let kept = state::Kept::Unsure(unsure);
@@ -3258,22 +2933,17 @@ impl Folder {
                 Look::Nowhere => {
                     let mut decided = sweep.decided.borrow_mut().remove(item_id);
                     let mut attempts = 0;
-                    // A file at a path another item's binding holds is that
-                    // item's, and answers nothing for this one.
                     let put_back = || -> Result<Option<Missing>> {
                         if bound.is_none() {
                             return Ok(None);
                         }
                         match self.file_at(&self.root.join(path)) {
                             Ok(false) => Ok(None),
-                            // A held file stays held until a scan reads it.
                             Ok(true) if trash => {
                                 Ok(Some(Missing::Changed("a file is at its path again")))
                             }
                             Ok(true) => {
-                                // No longer missing, so a scan that moves the
-                                // file elsewhere finds no row to delete the
-                                // item by.
+                                // No longer missing, so a scan that moves the file elsewhere finds no row to delete the item by.
                                 state::journal_clear(&*self.core.conn()?, path, item_id)?;
                                 Ok(Some(Missing::Changed("a file is at its path again")))
                             }
@@ -3293,8 +2963,7 @@ impl Folder {
                         }
                     };
                     loop {
-                        // Neither a decision made earlier in the sweep nor the
-                        // file-item read looks at the disk.
+                        // Neither a decision made earlier in the sweep nor the file-item read looks at the disk.
                         if let Some(missing) = put_back()? {
                             return Ok(missing);
                         }
@@ -3310,17 +2979,14 @@ impl Folder {
                         let (seen, changed) = match decided.take() {
                             Some(decided) => decided,
                             None => {
-                                // Read first, so a change after it is one the
-                                // delete finds.
+                                // Read first, so a change after it is one the delete finds.
                                 let Some(seen) = self.core.seen(item_id)? else {
                                     break Missing::Gone;
                                 };
                                 if seen.item().state == ItemState::Trashed {
                                     break Missing::Gone;
                                 }
-                                // No pull writes the file of an item the query
-                                // no longer holds, so the person's delete of it
-                                // stands.
+                                // No pull writes the file of an item the query no longer holds, so the person's delete of it stands.
                                 let changed = match bound.as_ref().filter(|_| holds) {
                                     Some(bound) => {
                                         let (edge_types, names) = sweep.shown(self, &catalog)?;
@@ -3335,11 +3001,7 @@ impl Folder {
                                 (seen, changed)
                             }
                         };
-                        // A row that goes on moving while the sweep decides is
-                        // as good as changed.
                         if changed && !trash || attempts == DECIDE_ATTEMPTS {
-                            // Unkept, so the pull reaches it; a held file
-                            // stays the person's.
                             if !trash {
                                 state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
                             }
@@ -3349,14 +3011,11 @@ impl Folder {
                         }
                         #[cfg(debug_assertions)]
                         crate::fault::hold(|| format!("folder-sweep-decided:{item_id}"));
-                        // Restoring a file changes neither its item nor its
-                        // edges, so the queued delete would not notice.
+                        // Restoring a file changes neither its item nor its edges, so the queued delete would not notice.
                         if let Some(missing) = put_back()? {
                             return Ok(missing);
                         }
-                        // Queued only while the item is as the decision read
-                        // it, so a change heard meanwhile is decided again
-                        // rather than trashed.
+                        // Queued only while the item is as the decision read it, so a change heard meanwhile is decided again.
                         let delete = || -> Result<bool> {
                             state::note_left(&*self.core.conn()?, &self.folder, item_id, path)?;
                             Ok(self.core.delete_item_at(item_id, &seen)?.is_some())
@@ -3402,19 +3061,12 @@ impl Folder {
     }
 }
 
-/// Whether an unchanged file's links and lines are judged again.
 enum Again {
     Now,
-    /// Once the copy has moved from where it stood when the file was held.
     IfMoved(String),
     No,
 }
 
-/// Lines only the server can resolve are asked again at each scan that can
-/// ask it, and so are lines the copy refused, since what refused them can
-/// change without the file. Names that matched no item, or several, are
-/// asked again once the copy has changed. A name whose lookup the server
-/// refused is answered with that refusal until the file changes.
 fn edges_again(bound: &state::Bound) -> Again {
     let held = bound.held.as_deref().unwrap_or_default();
     if held.starts_with(state::EDGES_WAITING)
@@ -3430,7 +3082,6 @@ fn edges_again(bound: &state::Bound) -> Again {
     match &bound.writes.rejudge {
         Some(state::Rejudge::Moved(at)) => Again::IfMoved(at.clone()),
         Some(state::Rejudge::FileChanged) => Again::No,
-        // Held before any judgment recorded when to judge it again.
         None => Again::Now,
     }
 }
@@ -3442,7 +3093,6 @@ mod tests {
 
     #[test]
     fn the_scan_keeps_no_text_of_a_document_that_is_not_text() {
-        // Lone continuation bytes, none of them UTF-8.
         let binary: Vec<u8> = (0..4096).map(|at| 0x80 | (at % 64) as u8).collect();
         let wide = "wide\n"
             .encode_utf16()
@@ -3453,11 +3103,9 @@ mod tests {
             assert_eq!((text.as_str(), reason), ("", Some(NOT_UTF8)), "{name}");
             let (text, reason) = kept_text(Path::new(name), &wide);
             assert_eq!((text.as_str(), reason), ("", Some(HOLDS_NUL)), "{name}");
-            // The witness: the same name with text in it keeps the text.
             let (text, reason) = kept_text(Path::new(name), b"a note\n");
             assert_eq!((text.as_str(), reason), ("a note\n", None), "{name}");
         }
-        // A file that is no document is decoded by no one but a text item.
         let (text, reason) = kept_text(Path::new("a.bin"), &binary);
         assert_eq!((text.as_str(), reason), ("", None));
     }

@@ -9,12 +9,9 @@ use crate::{Core, CoreError, Result, store};
 pub(crate) const META_FOLDER: &str = "folder_id";
 const META_WRITTEN: &str = "folder_file";
 const META_WRITTEN_VERSION: &str = "folder_file_version";
-/// Kept so the same refused text is flagged rather than sent again.
 const META_REFUSED: &str = "folder_file_refused";
-/// The text and version written before, kept while a write has not landed.
 const META_LANDING: &str = "folder_file_landing";
 
-/// Keys the file carries beside the settings; never sent.
 const FOLDER_KEY: &str = "folder";
 const VERSION_KEY: &str = "version";
 
@@ -65,12 +62,7 @@ impl Folder {
         self.root.join(STATE_DIR).join(SETTINGS_FILE)
     }
 
-    /// Records the text before the bytes land, so a watch never reads the
-    /// write back as an edit, and keeps the text before it until they do, so
-    /// a crash in between leaves the old file the folder's own. `over` is the
-    /// text the file must still hold, or no file at all; with none, whatever
-    /// is there is replaced. A file changed from `over` meanwhile is the
-    /// person's edit, and stays.
+    /// Records the text before the bytes land, so a watch never reads the write back as an edit, and keeps the old text until they do, so a crash in between leaves the old file the folder's own.
     pub(super) fn write_settings_file(
         &self,
         properties: &Map<String, Value>,
@@ -122,8 +114,6 @@ impl Folder {
         })
     }
 
-    /// Puts back the text and version written before a write that did not
-    /// land.
     fn put_settings_back(&self) -> Result<()> {
         let conn = self.core.conn()?;
         let Some(before) = store::meta_get(&conn, META_LANDING)? else {
@@ -142,7 +132,6 @@ impl Folder {
         store::meta_delete(&conn, META_LANDING)
     }
 
-    /// Settles a write a crash cut off between its record and its landing.
     fn settle_settings(&self) -> Result<()> {
         let (landing, written) = {
             let conn = self.core.conn()?;
@@ -164,8 +153,6 @@ impl Folder {
         self.put_settings_back()
     }
 
-    /// The text, and why the bytes are not text where they are not: the text
-    /// of bytes that are not only names the edit, and is never sent.
     fn edited_settings(&self) -> Result<Option<(String, Option<&'static str>)>> {
         self.settle_settings()?;
         super::swap_root(&self.root, "replace-root-before-settings-read");
@@ -293,7 +280,6 @@ impl Folder {
             .unwrap_or(written_version);
         let base = document::read_map(&written).unwrap_or_default();
         let setting = |key: &String| key != FOLDER_KEY && key != VERSION_KEY;
-        // A file naming the settings in force changes none, whatever its line.
         let in_force = edited.iter().filter(|(key, _)| setting(key)).count()
             == base.keys().filter(|key| setting(key)).count()
             && edited
@@ -314,8 +300,6 @@ impl Folder {
                 ),
             );
         }
-        // A stale file sends every setting it names, and the door merges
-        // away those unchanged since its version.
         let changed: Map<String, Value> = edited
             .iter()
             .filter(|(key, value)| setting(key) && (stale || base.get(*key) != Some(*value)))

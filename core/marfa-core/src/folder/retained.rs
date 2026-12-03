@@ -1,6 +1,3 @@
-//! Files a pull set aside while a program might still write to them, kept
-//! under their reserved names until a pass settles them.
-
 use super::fields::VERSION_FIELD;
 use super::{
     Directory, Folder, Rows, carries_frontmatter, device, document, identity, in_state, joined,
@@ -13,20 +10,16 @@ use serde::Serialize;
 use crate::Result;
 use crate::directory::{Mode, OFlags};
 
-/// A file a directory keeps under a reserved name because a program might
-/// still write to it.
+/// A file a directory keeps under a reserved name because a program might still write to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct KeptFile {
     /// The file's path in the directory.
     pub path: String,
     /// The path Marfa replaced or removed the file at.
     pub from: String,
-    /// What the last look found: `open` where a program holds the file open
-    /// for writing, `unknown` where Marfa cannot tell, and `none` where it
-    /// has not looked since it set the file aside.
+    /// What the last look found: `open` where a program holds the file open for writing, `unknown` where Marfa cannot tell, `none` where it has not looked since it set the file aside.
     pub writers: &'static str,
-    /// The day, in UTC, Marfa deletes the file if it is still unchanged,
-    /// where it cannot tell whether a program writes to it.
+    /// The day, in UTC, Marfa deletes the file if it is still unchanged, where it cannot tell whether a program writes to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
     pub reason: String,
@@ -37,15 +30,12 @@ pub struct KeptFile {
 pub struct KeptDiscarded {
     /// The files deleted, each unchanged since Marfa set it aside.
     pub discarded: Vec<String>,
-    /// The paths a file a program wrote to went back to, in place of being
-    /// deleted, and those Marfa kept such a file beside.
+    /// The paths a file a program wrote to went back to instead of being deleted, and those Marfa kept such a file beside.
     pub put_back: Vec<String>,
     /// The files still kept, where Marfa could not reach them.
     pub kept: Vec<KeptFile>,
 }
 
-/// The day, in UTC, a file kept where Marfa cannot tell whether a program
-/// writes to it is deleted if unchanged.
 fn until(retained: &landing::Retained) -> String {
     i64::try_from(retained.since.saturating_add(landing::RETAINED_FOR))
         .ok()
@@ -88,7 +78,6 @@ fn left_reason(left: &str) -> String {
     )
 }
 
-/// Why a file set aside at `path` is kept, by what the last look found.
 pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> String {
     let set_aside =
         format!("Marfa replaced or removed {path} and set the file it held aside under this name");
@@ -108,15 +97,8 @@ pub(super) fn retained_reason(path: &str, retained: &landing::Retained) -> Strin
     }
 }
 
-/// How many kept files one look at the programs writing files covers, which
-/// bounds the files held open at once.
 const SETTLED_AT_ONCE: usize = 128;
 
-/// Settles one file kept because a program may still write to it, opened
-/// from `aside` as `file`, with `writers`, what the look found, at `now`.
-/// Where it changed and went back to its path, the binding there takes it,
-/// keeping the content last agreed with the server, so the next scan sends
-/// what the program wrote. Answers whether it is still kept.
 fn settle_retained_row(
     conn: &rusqlite::Connection,
     row: &state::Retained,
@@ -143,7 +125,6 @@ fn settle_retained_row(
     let settled = match landing::settle_retained(dir, guard, &retained, file, writers, now) {
         Ok(settled) => settled,
         Err(error) => {
-            // Tried again at the next pass, and reported until it settles.
             state::put_kept(
                 conn,
                 &joined(&row.aside, &retained.kept),
@@ -188,8 +169,6 @@ fn settle_retained_row(
                     &tx,
                     &state::Bound {
                         identity: identity::of(&metadata).map(|found| found.key()),
-                        // A remote edit since meets what the program wrote as
-                        // any concurrent edit does.
                         content_hash: read_at
                             .map_or(bound.content_hash.clone(), state::untaken_read_at),
                         ..bound
@@ -223,11 +202,6 @@ fn settle_retained_row(
     }
 }
 
-/// The version a document put back at `path` was read at, where `file` is
-/// the kept file now there and `replaced` the file the pull wrote. Where the
-/// kept file was set aside as `replaced` but for its version line, the pull
-/// moved only that line past this device's own edit, and the file holds what
-/// `replaced` shows; otherwise it holds what its own line says.
 fn put_back_read_at(
     path: &str,
     file: &std::fs::File,
@@ -259,8 +233,6 @@ fn put_back_read_at(
     line_of(&document::read(&kept).front)
 }
 
-/// Where in `text` its front matter's `marfa_version` line is, with its
-/// line ending.
 fn version_line(text: &str) -> Option<std::ops::Range<usize>> {
     let mut lines = text.split_inclusive('\n');
     let first = lines.next()?;
@@ -281,25 +253,15 @@ fn version_line(text: &str) -> Option<std::ops::Range<usize>> {
     None
 }
 
-/// What settling one kept file left.
 enum RowSettled {
-    /// Still kept.
     Kept,
-    /// Deleted, unchanged.
     Discarded,
-    /// Back at its path.
     Back,
-    /// Kept beside its path, which holds a newer save, at this path.
     Beside(String),
-    /// Changed, and left under its reserved name, which no pass settles, as
-    /// it could not go back to or beside its path.
     Stayed,
-    /// No longer under its reserved name.
     Gone,
 }
 
-/// `row`'s file and the new file at its path on `dir`'s device, where the
-/// volume was mounted again since the row was recorded.
 fn remounted_retained(
     row: &state::Retained,
     dir: &Directory,
@@ -322,20 +284,16 @@ fn remounted_retained(
 }
 
 impl Folder {
-    /// Whether a file is kept because a program may still write to it.
     pub(super) fn retains(&self) -> Result<bool> {
         state::any_retained(&*self.core.conn()?)
     }
 
-    /// The files the directory at `root` keeps because a program might
-    /// still write to them, read from its store without claiming it, so it
-    /// answers beside a running watch.
+    /// The files the directory at `root` keeps, read from its store without claiming it, so it answers beside a running watch.
     pub fn kept_of(root: impl AsRef<Path>) -> Result<Vec<KeptFile>> {
         Folder::reading(root.as_ref())?.kept_files()
     }
 
-    /// The files this folder keeps because a program might still write to
-    /// them, in path order.
+    /// The files this folder keeps because a program might still write to them, in path order.
     pub fn kept_files(&self) -> Result<Vec<KeptFile>> {
         let conn = self.core.conn()?;
         let mut moved = std::collections::HashMap::new();
@@ -390,10 +348,7 @@ impl Folder {
         Ok(files)
     }
 
-    /// Deletes each file kept because a program might still write to it,
-    /// whatever programs hold it, where it is unchanged since Marfa set it
-    /// aside. One a program wrote to goes back to its path, as a pass would
-    /// put it back.
+    /// Deletes each kept file that is unchanged since Marfa set it aside, whatever programs hold it. One a program wrote to goes back to its path.
     pub fn discard_kept(&self) -> Result<KeptDiscarded> {
         let mut done = KeptDiscarded::default();
         for (row, settled) in self.settle_retained_as(true)? {
@@ -416,18 +371,11 @@ impl Folder {
         Ok(done)
     }
 
-    /// Settles each file kept because a program may still write to it, with
-    /// one fresh look at the programs writing files for each batch of them,
-    /// so the cost grows with what is kept, not with the folder. Each file is
-    /// opened before the look, which then sees every program that opened it
-    /// before. A file that went back to its path is one only a walk finds,
-    /// so the next pass walks.
+    /// Each file is opened before the look, which then sees every program that opened it before.
     pub(super) fn settle_retained(&self) -> Result<()> {
         self.settle_retained_as(false).map(|_| ())
     }
 
-    /// The same, or, where `discard`, settles each as though no program held
-    /// it. Answers each file it looked at and what became of it.
     fn settle_retained_as(&self, discard: bool) -> Result<Vec<(KeptFile, RowSettled)>> {
         let conn = self.core.conn()?;
         self.settle_discarding(&conn)?;
@@ -447,7 +395,6 @@ impl Folder {
                                 opened.push((row, open));
                             }
                         }
-                        // Left for the owner to discard.
                         Err(row) if discard => {
                             let settled = self.discard_unread(&conn, row)?;
                             looked.push((unread_file(row), settled));
@@ -494,7 +441,6 @@ impl Folder {
         Ok(looked)
     }
 
-    /// Restore the kept name so the retained record can settle the file.
     fn settle_discarding(&self, conn: &rusqlite::Connection) -> Result<()> {
         let marks = state::discarding(conn)?;
         if marks.is_empty() {
@@ -545,10 +491,7 @@ impl Folder {
         Ok(())
     }
 
-    /// Deletes the file of a row that does not read, which only the owner's
-    /// discard does, and only where its bytes are still the ones the row
-    /// says were set aside: anything else may be what a program wrote, and
-    /// stays listed.
+    /// Deletes the file of a row that does not read, only where its bytes are still the ones the row says were set aside: anything else may be what a program wrote.
     fn discard_unread(
         &self,
         conn: &rusqlite::Connection,
@@ -597,7 +540,6 @@ impl Folder {
         let settled = match landing::discard_checked(&aside, name, None, still, mark) {
             Ok(landing::Discard::Removed) => RowSettled::Discarded,
             Ok(landing::Discard::Absent) => RowSettled::Gone,
-            // Listed still, for the owner to look at or another try.
             Ok(landing::Discard::Changed | landing::Discard::Left) | Err(_) => {
                 return Ok(RowSettled::Kept);
             }
@@ -606,10 +548,6 @@ impl Folder {
         Ok(settled)
     }
 
-    /// `row`'s directory, the directory its reserved name is in, and the file
-    /// there, opened read-only. Ends a row whose file is gone, and one whose
-    /// directory has been away from where it was for as long as a file is
-    /// kept, reporting its file kept wherever the directory went.
     #[allow(clippy::type_complexity)]
     fn retained_open(
         &self,
@@ -639,7 +577,6 @@ impl Folder {
                 }
                 return Ok(None);
             }
-            // Tried again at the next pass.
             Err(_) => return Ok(None),
         };
         match aside.open_file(Path::new(&retained.kept), OFlags::RDONLY, Mode::empty()) {
@@ -677,8 +614,6 @@ mod tests {
             .collect()
     }
 
-    /// A folder whose `Notes/Plan.md` is bound to an item the server has
-    /// changed since, so the next pull replaces it. Answers the item's id.
     fn changed_on_the_server(dir: &Path, folder: &Folder) -> String {
         std::fs::create_dir(dir.join("Notes")).unwrap();
         std::fs::write(dir.join("Notes/Plan.md"), "as it was\n").unwrap();
@@ -710,7 +645,6 @@ mod tests {
         assert!(!holds(&root, "changed elsewhere"));
         assert!(reserved_in(&root.join("Notes")).is_empty());
 
-        // The witness: the same pull, with the program gone, writes it.
         drop(writer);
         let report = folder.pull().unwrap();
         assert_eq!(report.busy, 0, "{report:?}");
@@ -765,7 +699,6 @@ mod tests {
         let reserved = reserved_in(&root.join("Notes"));
         assert_eq!(reserved.len(), 1);
         let path = format!("Notes/{}", reserved[0]);
-        // The witness: while its record reads, it is listed.
         assert_eq!(folder.kept_files().unwrap()[0].path, path);
         folder
             .core
@@ -807,7 +740,6 @@ mod tests {
         let reserved = reserved_in(&root.join("Notes"));
         assert_eq!(reserved.len(), 1);
         let kept_at = root.join("Notes").join(&reserved[0]);
-        // A mode, its times and an extended attribute change; the bytes do not.
         std::fs::set_permissions(&kept_at, std::fs::Permissions::from_mode(0o640)).unwrap();
         let file = std::fs::File::options().write(true).open(&kept_at).unwrap();
         file.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1))
@@ -853,9 +785,6 @@ mod tests {
             let (dir, folder) = scanned_folder();
             let root = dir.path().canonicalize().unwrap();
             let id = changed_on_the_server(&root, &folder);
-            // The scan's create still waits, so the pull counts version 2 as
-            // this device's own edit, and the file's line alone would put the
-            // edit on 2.
             {
                 let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
                 folder.pull().unwrap();
@@ -900,7 +829,6 @@ mod tests {
         }
     }
 
-    /// Whether a file in `Notes`, kept or not, holds `text`.
     #[cfg(debug_assertions)]
     fn kept_somewhere(root: &Path, text: &str) -> bool {
         std::fs::read_dir(root.join("Notes")).unwrap().any(|entry| {
@@ -978,7 +906,6 @@ mod tests {
         assert!(holds(&root, "the person's edit"));
     }
 
-    /// Creates a retained file with a readable or damaged record.
     #[cfg(debug_assertions)]
     fn kept_aside(
         unread: bool,
@@ -1011,7 +938,6 @@ mod tests {
         (dir, folder, root, format!("Notes/{}", reserved[0]))
     }
 
-    /// Each kept path listed, and whether a file is there.
     #[cfg(debug_assertions)]
     fn listed(root: &Path, kept: &[super::KeptFile]) -> Vec<(String, bool)> {
         kept.iter()

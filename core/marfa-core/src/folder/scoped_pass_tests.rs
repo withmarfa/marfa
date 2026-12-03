@@ -1,6 +1,3 @@
-//! A quick pass that heard which paths changed looks at those, whatever the
-//! size of the folder, and sends each change a walk would have found.
-
 use super::health::tests::aged;
 use super::tests::{
     FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, unsynced_fixtures,
@@ -10,8 +7,6 @@ use super::watched;
 use super::*;
 use crate::scripted::{Scripted, refusal};
 
-/// The files a pass took the metadata of and the files it read, since the
-/// last call.
 fn counted() -> (usize, usize) {
     (
         FILES_CAPTURED.with(std::cell::Cell::take),
@@ -23,8 +18,6 @@ fn names(count: usize) -> Vec<String> {
     (0..count).map(|at| format!("n{at:03}.md")).collect()
 }
 
-/// A watched folder of notes with these names, whose server turns each write
-/// away for now: a pass sends the edit and the test reads what it queued.
 fn watched(names: &[String]) -> (ScannedDir, Folder, Scripted, watch::Passes) {
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let (dir, folder, server, mut passes) = watched_notes(&refs);
@@ -37,7 +30,6 @@ fn watched(names: &[String]) -> (ScannedDir, Folder, Scripted, watch::Passes) {
         );
     }
     drop(conn);
-    // As files a scan read some time ago, which a status takes as they were.
     for name in names {
         aged(&dir.path().join(name));
     }
@@ -77,7 +69,6 @@ fn a_quick_pass_after_one_edit_looks_at_the_same_files_in_a_folder_of_any_size()
         "a folder ten times the size is looked at no more"
     );
 
-    // The witness: the same edit found by a walk takes a look at each file.
     let (dir, folder, _server, mut passes) = watched(&names(40));
     edit(dir.path(), "n001.md");
     counted();
@@ -105,8 +96,6 @@ fn renamed(from: PathBuf, to: PathBuf) -> notify::Event {
     .add_path(to)
 }
 
-/// Each file the folder keeps a record of, and what waits to be sent for it,
-/// and each path journaled gone.
 fn kept(folder: &Folder) -> (Vec<(String, usize, bool)>, Vec<String>) {
     let conn = folder.core.conn().unwrap();
     let mut rows: Vec<_> = state::every_bound(&conn)
@@ -128,15 +117,10 @@ fn kept(folder: &Folder) -> (Vec<(String, usize, bool)>, Vec<String>) {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Looks {
-    /// Only the files the events named.
     Few,
-    /// The folder, as a walk does.
     All,
 }
 
-/// Makes `change` to a folder of notes and runs a quick pass that heard the
-/// events it returns, and the same change to another run by a walk. The
-/// record each leaves must be the same, and not the one before the change.
 fn finds_what_a_walk_finds(change: impl Fn(&Path) -> Vec<notify::Event>, looks: Looks) {
     let mut all = names(12);
     all.push("sub/deep.md".into());
@@ -357,8 +341,6 @@ fn a_file_that_returns_with_no_event_the_watch_acts_on_leaves_no_journal_row() {
         "the witness: it was missed"
     );
 
-    // Back as it was, so the watch passes its event over and the next pass
-    // names nothing.
     std::fs::rename(&aside, &path).unwrap();
     passes.hearing(&folder, &[]).unwrap();
     assert!(journaled(&folder).is_empty(), "{:?}", journaled(&folder));
@@ -392,8 +374,6 @@ fn a_file_whose_item_the_copy_lost_is_judged_by_a_pass_that_names_nothing() {
     assert_eq!(named.lost, walked.lost, "{named:?}");
 }
 
-/// Every file the status would take as the scan read it holds the bytes the
-/// scan read.
 fn only_what_the_files_hold(folder: &Folder, dir: &Path) {
     let last = folder.last_reads.lock().unwrap();
     assert!(!last.is_empty(), "the witness: the scan kept what it read");
@@ -454,7 +434,6 @@ fn a_rename_that_retitles_leaves_what_the_scan_read_true() {
     only_what_the_files_hold(&folder, dir.path());
 }
 
-/// Watches every directory but the one it is told to refuse.
 struct Refusing(std::rc::Rc<std::cell::RefCell<Option<PathBuf>>>);
 
 impl watched::Directories for Refusing {
@@ -470,7 +449,6 @@ impl watched::Directories for Refusing {
     }
 }
 
-/// The folder's watch, refusing `sub` until the returned cell is cleared.
 fn listening_refusing_sub(
     folder: &Folder,
 ) -> (
@@ -495,7 +473,6 @@ fn read_hash(folder: &Folder, name: &str) -> String {
         .content_hash
 }
 
-/// A quick pass driven by an event at `n001.md`, after an edit at `name`.
 fn edit_then_pass(
     (dir, folder): (&Path, &Folder),
     passes: &mut watch::Passes,
@@ -522,7 +499,6 @@ fn edit_then_pass(
     counted().0
 }
 
-/// Makes the look at the unwatched directories due, as its time coming does.
 fn look_is_due(telling: &mut watch::Telling) {
     telling.unwatched_due = Some(crate::clock::now());
 }
@@ -544,7 +520,6 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
         (captured, read_hash(&folder, "sub/deep.md"))
     };
 
-    // No event names the edit in `sub`: the first pass looks at once.
     let (captured, hash) = pass(&mut passes, &mut listening, &mut telling, "sub/deep.md");
     assert!(
         captured < 6,
@@ -556,8 +531,6 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
         "the next look is scheduled"
     );
 
-    // The witness: once the pass has judged what it read, a pass an unrelated
-    // event drives before the look is due leaves the directory be.
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();
     }
@@ -576,8 +549,6 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
     );
     assert!(seen.insert(hash), "the look took no note of the edit");
 
-    // Registration succeeds: the pass that retries it looks once more, since
-    // an event before it was watched named nothing.
     edit(dir.path(), "sub/deep.md");
     *refused.borrow_mut() = None;
     let (captured, hash) = pass(&mut passes, &mut listening, &mut telling, "sub/deep.md");
@@ -591,25 +562,21 @@ fn a_quick_pass_while_a_directory_is_unwatched_reads_that_directory_only_when_th
     );
     assert_eq!(telling.unwatched_due, None, "nothing is left to look at");
 
-    // The witness: with every directory watched, a quick pass stays scoped.
     let (captured, _) = pass(&mut passes, &mut listening, &mut telling, "n002.md");
     assert!(captured < 6, "took the metadata of {captured} files");
 }
 
-/// A directory of more files than a pass names.
 #[test]
 fn the_look_at_an_unwatched_directory_of_300_files_reads_it_and_no_more_of_the_folder() {
     look_at_unwatched_beneath(300);
 }
 
-/// A directory of more files than a quick pass looks at.
 #[test]
 fn the_look_at_an_unwatched_directory_of_1100_files_reads_it_and_no_more_of_the_folder() {
     look_at_unwatched_beneath(1100);
 }
 
 fn look_at_unwatched_beneath(beneath: usize) {
-    // The fixtures are thousands of commits, and nothing here is about what a stop keeps.
     let _unsynced = unsynced_fixtures();
     let mut all = names(40);
     all.extend((0..beneath).map(|at| format!("sub/f{at:04}.md")));
@@ -641,8 +608,6 @@ fn look_at_unwatched_beneath(beneath: usize) {
         "{beneath} beneath: no look is scheduled"
     );
 
-    // Before the next look is due, a pass an unrelated event drives walks
-    // nothing of the folder.
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();
     }
@@ -658,7 +623,6 @@ fn look_at_unwatched_beneath(beneath: usize) {
     );
     assert_eq!(after, read_hash(&folder, "sub/f0007.md"));
 
-    // Due again, the look finds the edit made since.
     look_is_due(&mut telling);
     let captured = edit_then_pass(
         (dir.path(), &folder),
@@ -686,7 +650,6 @@ fn a_write_through_a_link_outside_the_folder_is_found_by_a_quick_pass_an_event_e
     passes.run(&folder, true).unwrap();
     settle(&folder, &mut passes);
 
-    // The link's directory is not watched: a write through it names no path.
     let before = read_hash(&folder, "n002.md");
     let mut text = std::fs::read_to_string(&link).unwrap();
     text.push_str("written through the other name\n");
@@ -699,7 +662,6 @@ fn a_write_through_a_link_outside_the_folder_is_found_by_a_quick_pass_an_event_e
     assert_ne!(before, read_hash(&folder, "n002.md"), "the write was found");
     assert!(counted().0 >= 12, "a walk found it");
 
-    // The witness: a file with no other name is looked at only by an event.
     let (dir, folder, _server, mut passes) = watched(&names(12));
     let before = read_hash(&folder, "n002.md");
     edit(dir.path(), "n002.md");
@@ -710,7 +672,6 @@ fn a_write_through_a_link_outside_the_folder_is_found_by_a_quick_pass_an_event_e
     assert_eq!(before, read_hash(&folder, "n002.md"), "no event named it");
 }
 
-/// Has the folder see `directory` on another volume until dropped.
 #[cfg(unix)]
 struct OnAnotherVolume;
 
@@ -738,18 +699,14 @@ fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     all.push("shared/plan.md".into());
     let (dir, folder, _server, mut passes) = watched(&all);
     let volume = OnAnotherVolume::at(&dir.path().join("shared"));
-    // The walk that follows finds the mount, and keeps no inventory; quick
-    // passes that follow have none to scope by.
     passes.run(&folder, true).unwrap();
     for _ in 0..3 {
         passes.run(&folder, false).unwrap();
     }
 
-    // Another computer's edit fires no event, and one elsewhere drives each pass.
     let before = read_hash(&folder, "shared/plan.md");
     edit(dir.path(), "shared/plan.md");
     edit(dir.path(), "n001.md");
-    // A file changed within the settle time is left for a later pass.
     std::thread::sleep(Duration::from_millis(400));
     counted();
     passes
@@ -762,8 +719,6 @@ fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     );
     assert!(counted().0 >= 12, "a walk found it");
 
-    // The witness: with every directory on the root's volume, only an event
-    // names a file.
     drop(volume);
     let (dir, folder, _server, mut passes) = watched(&all);
     let before = read_hash(&folder, "shared/plan.md");
@@ -779,7 +734,6 @@ fn a_quick_pass_walks_while_the_scan_enters_a_directory_on_another_volume() {
     );
 }
 
-/// Every journaled file as missing since before the grace.
 fn past_every_grace(folder: &Folder) {
     let long_ago =
         crate::store::iso_at(crate::clock::system_time() - RENAME_GRACE - Duration::from_secs(1));
@@ -822,7 +776,6 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
         .item_id;
     std::fs::rename(dir.path().join("n001.md"), dir.path().join("n001.bin")).unwrap();
     std::fs::write(dir.path().join("n001.md"), "a different note altogether\n").unwrap();
-    // The witness: a file saved anew at a path whose file went is its edit.
     std::fs::remove_file(dir.path().join("n002.md")).unwrap();
     std::fs::write(dir.path().join("n002.md"), "words saved anew\n").unwrap();
     let created = |path: PathBuf| {
@@ -841,7 +794,6 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
         )
         .unwrap();
     let (captured, _) = counted();
-    // A walk takes all twelve and more.
     assert!(captured < 10, "took the metadata of {captured} files");
     assert_eq!(queued(&folder, "n002.md"), 1);
     assert_eq!(queued(&folder, "n001.md"), 0, "the carried item was edited");
@@ -853,7 +805,6 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
         super::tests::kept(&folder, "n001.md"),
         Some(state::Kept::Carried("n001.bin".into()))
     );
-    // A walk afterwards holds it too.
     passes.run(&folder, true).unwrap();
     assert_eq!(queued(&folder, "n001.md"), 0, "the carried item was edited");
     assert!(deletes_queued(&folder).is_empty());
@@ -871,7 +822,6 @@ fn a_quick_pass_keeps_the_item_of_a_file_moved_to_a_name_the_folder_does_not_sen
             .map(|row| row.item_id)
     };
     let kept_item = item("a.md").unwrap();
-    // Turned away for now, so each delete stays queued for the test to read.
     for id in [&kept_item, &item("b.md").unwrap()] {
         server.on(
             &format!("/items/{id}"),
@@ -886,11 +836,9 @@ fn a_quick_pass_keeps_the_item_of_a_file_moved_to_a_name_the_folder_does_not_sen
         passes.touching(&folder, &[&dir.path().join(name)]).unwrap();
         past_every_grace(&folder);
     }
-    // The witness: the file gone under every name is let go by a quick pass.
     assert_eq!(item("b.md"), None);
     assert_eq!(deletes_queued(&folder).len(), 1);
     assert_eq!(item("a.md").as_ref(), Some(&kept_item));
-    // Once no file carries it, its item goes too.
     std::fs::remove_file(dir.path().join("a.bin")).unwrap();
     passes
         .touching(&folder, &[&dir.path().join("a.bin")])
@@ -974,8 +922,6 @@ fn pass_bench_times_a_quick_pass_after_one_save() {
     let names: Vec<String> = (0..count).map(|at| format!("n{at:05}.md")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let (dir, folder, server, mut passes) = watched_notes(&refs);
-    // The server turns each save away for now, so a pass queues the edit and
-    // sends nothing else.
     for name in &names[..9] {
         let item = state::bound_at(&folder.core.conn().unwrap(), name)
             .unwrap()

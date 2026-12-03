@@ -1,6 +1,4 @@
-//! Wiki links to an item retitled since they were written, rewritten in the
-//! bodies of this folder's documents to name it by its new title, as Obsidian
-//! does (`folder-documents/body-link-retitled`).
+//! folder-documents/body-link-retitled
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -18,33 +16,18 @@ use crate::{Based, Body, Result, store};
 use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 
-/// The meta key of a rewrite this folder queued, by its write's id, so the
-/// next pull settles it.
 const QUEUED: &str = "folder_relink/";
-/// The meta key of a document whose rewrite the server refused, holding the
-/// version it was refused at: the rewrite is not tried again until the
-/// document changes.
 const REFUSED: &str = "folder_relink_refused/";
 
-/// What a stale link names its item by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Rename {
     id: String,
-    /// The item's new title, where it names the item alone and can be a
-    /// link's name. Without one, the link names the item by id and shows the
-    /// name it had.
     title: Option<String>,
 }
 
-/// A link as the folder reads it: its name, heading and alias.
 type Read = (String, Option<String>, Option<String>);
 
 impl Folder {
-    /// Settles the rewrites queued earlier, then queues one for each
-    /// document here whose body links to an item by a name that no longer
-    /// names it. Answers whether the copy changed, so the pull writes the
-    /// files again. An error that leaves the store writable is counted in
-    /// `unrelinked` and ends only the document or the settling it came from.
     pub(super) fn relink(&self, report: &mut PullReport) -> Result<bool> {
         let mut changed = self.settle_relinks(report)?;
         let (links, catalog) = {
@@ -70,9 +53,6 @@ impl Folder {
         Ok(changed)
     }
 
-    /// Queues the rewrite of `host`'s links that no longer name their item.
-    /// The file is read, and every title in the copy loaded into `names`,
-    /// only once a link is found stale.
     fn relink_document(
         &self,
         host: &str,
@@ -91,8 +71,6 @@ impl Folder {
                 store::meta_set(&*self.core.conn()?, &format!("{QUEUED}{}", write.id), host)?;
                 Ok(true)
             }
-            // The copy will not take the edit as it stands; the next change
-            // to the document tries again.
             Err(
                 CoreError::Invalid(_)
                 | CoreError::Validation { .. }
@@ -103,11 +81,7 @@ impl Folder {
         }
     }
 
-    /// The edit that rewrites `host`'s stale links, where the folder may
-    /// write its body now: its file is as the folder last read or wrote it,
-    /// nothing holds it, no write of it waits, each item it links to took
-    /// its new title on the server, and the body reads as the same links
-    /// after the rewrite (`folder-documents/body-link-retitled-reparsed`).
+    /// folder-documents/body-link-retitled-reparsed
     fn relinked_body(
         &self,
         host: &str,
@@ -119,8 +93,6 @@ impl Folder {
         let mut stale = Vec::new();
         for (text, id) in links {
             if resolve::answers_to(&conn, catalog, &BoundFiles, &Typed::new(text).name, id)?
-                // A title this copy has not heard the server take names
-                // nothing yet.
                 || row_waits(&conn, id)?
             {
                 continue;
@@ -159,7 +131,6 @@ impl Folder {
         if refused_at.is_some_and(|version| version == item.version.to_string()) {
             return Ok(None);
         }
-        // Bytes the person changed since are theirs, and the scan sends them.
         match self.read(self.root.join(&bound.path)) {
             Ok(bytes) if state::hash(&bytes) == bound.content_hash => {}
             _ => return Ok(None),
@@ -201,13 +172,7 @@ impl Folder {
         }))
     }
 
-    /// Forgets each rewrite the server took. One it refused is taken out of
-    /// the queue and not tried again until the document changes. One blocked
-    /// for a reason a withdraw settles, such as another writer's change
-    /// (`version_conflict`) or a key spent (`key_spent`), is withdrawn alone,
-    /// so every write behind it goes on (`folder-documents/body-link-retitled-behind`,
-    /// `folder-documents/body-link-retitled-withdrawn`), and worked out again
-    /// against what the server holds.
+    /// folder-documents/body-link-retitled-behind, folder-documents/body-link-retitled-withdrawn
     fn settle_relinks(&self, report: &mut PullReport) -> Result<bool> {
         let queued = store::meta_under(&*self.core.conn()?, QUEUED)?;
         let mut changed = false;
@@ -217,7 +182,6 @@ impl Folder {
         Ok(changed)
     }
 
-    /// Settles the rewrite whose write is `id`, answering whether the copy changed.
     fn settle_relink(&self, id: &str, host: &str) -> Result<bool> {
         let refused = format!("{REFUSED}{host}");
         let row = store::queued_write(&*self.core.conn()?, id)?;
@@ -252,8 +216,6 @@ impl Folder {
     }
 }
 
-/// The writes of the rewrites this folder queued and has yet to settle, by
-/// id, each of which settles on its answer.
 pub(super) fn unsettled(conn: &Connection) -> Result<HashSet<String>> {
     Ok(store::meta_under(conn, QUEUED)?
         .into_iter()
@@ -261,9 +223,6 @@ pub(super) fn unsettled(conn: &Connection) -> Result<HashSet<String>> {
         .collect())
 }
 
-/// `result`, or none where it failed with an error that leaves the store
-/// writable, which is counted. Only a store that can no longer be written
-/// ends the pull.
 fn contain<T>(result: Result<T>, report: &mut PullReport) -> Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -281,15 +240,12 @@ fn contain<T>(result: Result<T>, report: &mut PullReport) -> Result<Option<T>> {
     }
 }
 
-/// Whether a write to the row itself waits, not one to an edge from it.
 fn row_waits(conn: &Connection, id: &str) -> Result<bool> {
     Ok(store::waiting_writes_for_item(conn, id)?
         .iter()
         .any(|write| write.kind.subject() == Some(Subject::Item)))
 }
 
-/// Each document a link record says links to another item, with the text of
-/// each such link and the item it names.
 fn linking_hosts(conn: &Connection) -> Result<BTreeMap<String, Vec<(String, String)>>> {
     let mut statement = conn.prepare(
         "SELECT item_id, text, other_id FROM body_names
@@ -311,7 +267,6 @@ fn linking_hosts(conn: &Connection) -> Result<BTreeMap<String, Vec<(String, Stri
     Ok(hosts)
 }
 
-/// The refusals recorded for documents the copy no longer holds.
 fn forget_refusals_of_gone(conn: &Connection) -> Result<()> {
     conn.execute(
         "DELETE FROM meta
@@ -322,8 +277,6 @@ fn forget_refusals_of_gone(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// The name a link to `id` takes: its title where that names it alone and
-/// can be a link's name, or else its id.
 fn renamed_to(title: &str, id: &str, names: &Names) -> Rename {
     let usable = !title.is_empty()
         && !title.contains(['[', ']', '|', '#', '^', '\n', '\r'])
@@ -341,11 +294,6 @@ fn renamed_to(title: &str, id: &str, names: &Names) -> Rename {
     }
 }
 
-/// `body` with its stale links renamed, where it then reads as the same
-/// links naming the items meant: by title where each can be, or else all by
-/// id. None where neither does, such as a title that opens a code span or a
-/// comment over the text after it, or a link in a table row the reader does
-/// not take apart.
 fn relinked(body: &str, renamed: &HashMap<String, Rename>) -> Option<String> {
     let new = rewritten(body, renamed);
     if reads_as_meant(body, &new, renamed) {
@@ -362,10 +310,6 @@ fn relinked(body: &str, renamed: &HashMap<String, Rename>) -> Option<String> {
     reads_as_meant(body, &new, &by_id).then_some(new)
 }
 
-/// `body` with the name of each link whose text is a key of `renamed`
-/// replaced, its heading and alias kept. A link by id keeps the name it
-/// showed as its alias. Links in code, comments and embeds are not links,
-/// and are left as they are.
 fn rewritten(body: &str, renamed: &HashMap<String, Rename>) -> String {
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for link in text::link_parts(body) {
@@ -379,7 +323,6 @@ fn rewritten(body: &str, renamed: &HashMap<String, Rename>) -> String {
             None => {
                 edits.push((start, end, rename.id.clone()));
                 if link.alias.is_none() {
-                    // The end of the text inside the brackets.
                     let inner = byte_at(body, link.end) - "]]".len();
                     edits.push((inner, inner, format!("|{}", link.name.text.trim())));
                 }
@@ -393,10 +336,6 @@ fn rewritten(body: &str, renamed: &HashMap<String, Rename>) -> String {
     new
 }
 
-/// Whether `new` reads as `old` with its links renamed as `renamed` says
-/// and nothing else changed: the same links in the same order, each naming
-/// what was meant with the heading and alias meant, the same embeds, and
-/// the same cells in each table row.
 fn reads_as_meant(old: &str, new: &str, renamed: &HashMap<String, Rename>) -> bool {
     let meant: Vec<Read> = text::link_parts(old)
         .into_iter()
@@ -429,10 +368,7 @@ fn reads_as_meant(old: &str, new: &str, renamed: &HashMap<String, Rename>) -> bo
     meant == read && text::embeds(old) == text::embeds(new) && cells(old) == cells(new)
 }
 
-/// Whether each line of `text` is a row of a table: a line with a `|`
-/// followed by a delimiter row, and each line after it up to a blank one.
 fn table_rows(text: &str) -> Vec<bool> {
-    // A table in a blockquote or callout is read without its `>` markers.
     let lines: Vec<&str> = text
         .split('\n')
         .map(|line| line.trim_start().trim_start_matches(['>', ' ', '\t']))
@@ -460,8 +396,6 @@ fn table_rows(text: &str) -> Vec<bool> {
     rows
 }
 
-/// The number of bars not escaped by a backslash in each table row of
-/// `text`, which is what divides the row into cells.
 fn cells(text: &str) -> Vec<(usize, usize)> {
     let rows = table_rows(text);
     text.split('\n')
@@ -485,7 +419,6 @@ fn cells(text: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// The byte offset of the UTF-16 offset `unit` in `text`.
 fn byte_at(text: &str, unit: u64) -> usize {
     let mut units = 0u64;
     for (at, character) in text.char_indices() {
@@ -565,7 +498,6 @@ mod tests {
         for title in ["It`s", "Before <!-- after"] {
             let body = "See [[Old]] and `x` here, then [[Other]] <!-- c --> -->.\n";
             let renamed = titled(&[("Old", title)]);
-            // The witness: renamed by title, the body reads as other links.
             let by_title = rewritten(body, &renamed);
             assert_ne!(
                 text::link_parts(&by_title).len(),
@@ -602,12 +534,9 @@ mod tests {
                 "| Note | Link |\n| --- | --- |\n| One | [[{ID}|Old]] |\n\n[[{ID}|Old]] outside\n"
             )
         );
-        // The alias's bar would end the cell, so the document is left alone,
-        // in a table under a blockquote or callout too.
         assert_eq!(relinked(body, &renamed), None);
         let quoted = "> [!note]\n> | Note | Link |\n> | --- | --- |\n> | One | [[Old]] |\n";
         assert_eq!(relinked(quoted, &renamed), None);
-        // The witness: the same link outside a table is rewritten.
         let outside = "[[Old]] outside\n";
         assert_eq!(
             relinked(outside, &renamed),
@@ -669,8 +598,6 @@ mod tests {
 
     #[test]
     fn a_link_outside_a_table_is_renamed_as_it_was_read() {
-        // Outside a table the backslash is part of the name, and the name is
-        // what a rename replaces.
         let body = "[[Old\\|Label]] and `[[Old\\|Label]]`\n";
         let renamed = titled(&[("Old\\|Label", "New")]);
         assert_eq!(

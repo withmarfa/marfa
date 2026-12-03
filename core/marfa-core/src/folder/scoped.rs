@@ -1,7 +1,3 @@
-//! A quick pass that looks only at the paths the watch's events named, and at
-//! the few files every pass judges again. Everything else stands as the last
-//! pass left it; a full pass still reads every file.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -16,29 +12,22 @@ use super::{
     identity, landing, lists, state, take_file,
 };
 
-/// The most paths one quick pass looks at by name; beyond that a walk is no dearer.
 pub(super) const MOST_TOUCHED: usize = 256;
 
-/// The paths the events heard since the last pass named.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Touched {
     scope: Scope,
-    /// The next pass walks.
     untrusted: bool,
 }
 
-/// The paths a quick pass looks at.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Scope {
     pub(super) keys: BTreeSet<String>,
-    /// The paths a rename event named.
     pub(super) renamed: BTreeSet<String>,
-    /// The files a look at the unwatched directories found, however many.
     pub(super) beneath: BTreeSet<String>,
 }
 
 impl Touched {
-    /// A watch before its first pass has heard nothing it can trust.
     pub(super) fn untrusted() -> Touched {
         Touched {
             untrusted: true,
@@ -46,7 +35,6 @@ impl Touched {
         }
     }
 
-    /// Takes in the paths of an event a pass is to look at.
     pub(super) fn hear(&mut self, root: &Path, event: &notify::Event) {
         if event.need_rescan() || event.paths.is_empty() {
             self.distrust();
@@ -95,7 +83,6 @@ impl Touched {
         }
     }
 
-    /// Names files no event named; `false` where one is outside the folder.
     pub(super) fn name(&mut self, root: &Path, paths: impl IntoIterator<Item = PathBuf>) -> bool {
         for path in paths {
             let Ok(key) = identity::relative(root, &path) else {
@@ -107,29 +94,23 @@ impl Touched {
         true
     }
 
-    /// Says the paths cannot be trusted to be all that changed.
     pub(super) fn distrust(&mut self) {
         self.untrusted = true;
         self.scope = Scope::default();
     }
 
-    /// The paths to look at, or `None` where only a walk will do.
     pub(super) fn scope(&self) -> Option<Scope> {
         (!self.untrusted).then(|| self.scope.clone())
     }
 
-    /// Forgets what a pass that ran to its end took in.
     pub(super) fn taken(&mut self) {
         self.scope = Scope::default();
         self.untrusted = false;
     }
 }
 
-/// The most files one quick pass looks at without a walk.
 const MOST_ACTIVE: usize = 1024;
 
-/// What a quick pass's reading of the folder rests on; a pass that finds it
-/// changed walks.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Guard {
     pub(super) settings: Settings,
@@ -138,39 +119,31 @@ pub(super) struct Guard {
 
 pub(super) struct Inventory {
     pub(super) guard: Guard,
-    /// Every file the walk found.
     pub(super) keys: HashSet<String>,
     pub(super) index: embeds::Files,
-    /// The files the last pass read or judged, which this one judges again.
     pub(super) dirty: HashSet<String>,
-    /// Files nothing sends and no embed names.
     pub(super) skipped: HashSet<String>,
     pub(super) directories: Vec<Flagged>,
     pub(super) secrets: Vec<String>,
 }
 
-/// The files of a quick pass that looks at named paths alone.
 pub(super) struct Plan {
     /// Taken before any file's metadata was.
     pub(super) began: std::time::SystemTime,
     pub(super) inventory: Inventory,
     pub(super) snapshot: Vec<state::Bound>,
-    /// The files to look at that stand, in path order.
     pub(super) found: Vec<(PathBuf, String)>,
     pub(super) opened: HashMap<PathBuf, Captured>,
     pub(super) vanished: Vec<String>,
 }
 
-/// What one named path is now.
 pub(super) enum Looked {
     Gone,
-    /// A file the folder does not take.
     Ignored,
     Secret,
     File(PathBuf, Box<Captured>),
 }
 
-/// Whether a pull left every file where the last pass found it.
 pub(super) fn keeps_the_files(pull: &PullReport) -> bool {
     pull.written
         + pull.moved
@@ -186,12 +159,10 @@ pub(super) fn keeps_the_files(pull: &PullReport) -> bool {
 }
 
 impl Folder {
-    /// Forgets what the last pass found, so the next walks.
     pub(super) fn forget_inventory(&self) {
         *self.inventory.lock().expect("inventory lock") = None;
     }
 
-    /// The files the last pass found beneath `directories`.
     pub(super) fn kept_beneath(&self, root: &Path, directories: &[PathBuf]) -> Option<Vec<String>> {
         let directories: HashSet<String> = directories
             .iter()
@@ -214,9 +185,6 @@ impl Folder {
         })
     }
 
-    /// The files a quick pass is to look at, or `None` where only a walk will
-    /// do. The inventory is taken either way; only a pass that ends well puts
-    /// one back.
     pub(super) fn plan_scoped(
         &self,
         settings: &Settings,
@@ -229,7 +197,6 @@ impl Folder {
         let began = std::time::SystemTime::now();
         let (snapshot, journaled, lost) = {
             let conn = self.core.conn()?;
-            // A save set aside by a pull is judged by the walk that moved it.
             if !state::moved_from(&conn)?.is_empty() || !state::stale_waits(&conn)?.is_empty() {
                 return Ok(None);
             }
@@ -258,8 +225,6 @@ impl Folder {
         let (named, mut gone) = self.spelled(&inventory, scope);
         let mut active: BTreeSet<String> = named;
         active.extend(inventory.dirty.iter().cloned());
-        // What the folder judges again whatever the file's bytes say, and each
-        // file missing, which no event may say has returned.
         active.extend(journaled.into_iter().map(|row| row.path));
         active.extend(
             snapshot
@@ -308,7 +273,6 @@ impl Folder {
                     }
                 }
                 Some(Looked::File(path, captured)) => {
-                    // The other half of a rename an event named one half of.
                     if let Some(old) = identity::of(&captured.metadata.borrow())
                         .and_then(|found| by_identity.get(found.key().as_str()).copied())
                         && old != key
@@ -329,8 +293,6 @@ impl Folder {
         {
             return Ok(None);
         }
-        // A file that is gone is a delete or half a rename; only one that
-        // turned up elsewhere is a move this pass sees whole.
         let turned_up: HashSet<String> = opened
             .values()
             .filter_map(|captured| identity::of(&captured.metadata.borrow()))
@@ -372,10 +334,7 @@ impl Folder {
         }))
     }
 
-    /// The paths events named as their directories spell them, which an event
-    /// may spell in another Unicode form or case, and those gone under the
-    /// name an event gave. Only a new path or a renamed one can differ, so no
-    /// other costs a read of its directory.
+    /// An event may spell a path in another Unicode form or case than its directory does.
     fn spelled(&self, inventory: &Inventory, scope: &Scope) -> (BTreeSet<String>, HashSet<String>) {
         let mut named = BTreeSet::new();
         let mut gone = HashSet::new();
@@ -394,7 +353,6 @@ impl Folder {
                     .entry(spelt.clone())
                     .or_insert_with(|| self.names_in(&spelt));
                 let Some(names) = names else {
-                    // Where it cannot be listed, the look at the path says.
                     spelt = key.clone();
                     break;
                 };
@@ -427,7 +385,6 @@ impl Folder {
         (named, gone)
     }
 
-    /// The names in the directory at `relative`, where it can be listed.
     fn names_in(&self, relative: &str) -> Option<Vec<String>> {
         let directory = if relative.is_empty() {
             self.root_dir.clone()
@@ -443,9 +400,6 @@ impl Folder {
         )
     }
 
-    /// The folder as the last quick pass left it, for a status that takes the
-    /// metadata of no file the scan read and no event has named since. `None`
-    /// where only a walk will do.
     pub(super) fn inventory_walked(&self) -> Option<Walked> {
         let lists = self.settings().ok()?.lists().ok()?;
         let guard = self.inventory.lock().expect("inventory lock");
@@ -487,7 +441,6 @@ impl Folder {
         Some(walked)
     }
 
-    /// The bytes of a file a status trusted unchanged.
     pub(super) fn read_unchanged(&self, key: &str) -> Option<std::io::Result<Vec<u8>>> {
         let lists = self.settings().ok()?.lists().ok()?;
         let looked = {
@@ -500,8 +453,6 @@ impl Folder {
         }
     }
 
-    /// What the path `key` is now, as a walk would find it, or `None` where
-    /// only a walk can settle it.
     pub(super) fn look_at(
         &self,
         lists: &Lists,
@@ -517,7 +468,6 @@ impl Folder {
             Ok(FileType::Directory) => return None,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 if known {
-                    // Its directory must stand for the file to be gone.
                     self.parent_stands(relative).then_some(Looked::Gone)?
                 } else if landing::left_behind(relative)
                     || !inventory
@@ -527,22 +477,17 @@ impl Folder {
                 {
                     Looked::Ignored
                 } else {
-                    // A directory that went takes its files with it.
                     return None;
                 }
             }
-            // A link or another kind the walk passes over: a file it found
-            // there is lost to it, which only a walk can say.
             Ok(_) => {
                 if known {
                     return None;
                 }
                 Looked::Ignored
             }
-            // A path this cannot place, such as one with `..` in it.
             Err(_) => return None,
         };
-        // A secret that went, or stopped being one, changes what the pass says.
         (!secret || matches!(looked, Looked::Secret)).then_some(looked)
     }
 
@@ -559,8 +504,6 @@ impl Folder {
         }
     }
 
-    /// The file at `key`, which stands, reached through the directories the
-    /// walk enters.
     fn look_at_file(&self, lists: &Lists, known: bool, key: &str) -> Option<Looked> {
         let ignored = || (!known).then_some(Looked::Ignored);
         let mut directory = self.root_dir.clone();
@@ -626,7 +569,6 @@ impl Folder {
     }
 }
 
-/// The `keys` beneath any of `directories`, by each key's ancestors.
 fn beneath(keys: &HashSet<String>, directories: &HashSet<String>) -> Vec<String> {
     keys.iter()
         .filter(|key| {
@@ -637,8 +579,6 @@ fn beneath(keys: &HashSet<String>, directories: &HashSet<String>) -> Vec<String>
         .collect()
 }
 
-/// Whether two spellings are one name to a volume that ignores case or Unicode
-/// form.
 fn same_name(one: &str, other: &str) -> bool {
     let fold = |name: &str| name.nfc().collect::<String>().to_lowercase();
     fold(one) == fold(other)
@@ -655,15 +595,10 @@ pub(super) fn linked_elsewhere(_: &std::fs::Metadata) -> bool {
     true
 }
 
-/// How a pass finds the files to look at.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Reading<'a> {
-    /// Walks the folder and keeps nothing for a later pass.
     Walk,
-    /// Walks the folder, and keeps what it finds for a quick pass that looks
-    /// at the paths events named.
     Keeping,
-    /// Looks at the paths events named, where the last pass left what it found.
     Named(&'a Scope),
 }
 

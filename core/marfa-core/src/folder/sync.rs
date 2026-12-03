@@ -20,22 +20,16 @@ pub struct SyncReport {
     pub hydrated: Option<HydrateReport>,
     pub settings: SettingsFileReport,
     pub scan: ScanReport,
-    /// Every write the sync sent, those the pull queued after the first
-    /// drain included.
+    /// Every write the sync sent, including those the pull queued after the first drain.
     pub drain: Drained,
-    /// What the sync did to name the item the query narrows beneath, where
-    /// the query named the path of a file; `None` where it named none.
+    /// What the sync did to name the item the query narrows beneath; `None` where the query named no file path.
     pub beneath: Option<BeneathReport>,
-    /// The hydration the drain took where the server said the copy's read
-    /// reach had changed, before it sent the writes still waiting.
+    /// The hydration the drain took where the server said the copy's read reach had changed.
     pub rebuilt: Option<HydrateReport>,
     /// Why the catch-up could not reach the server, where it could not; the
     /// sync goes on to write out the copy it holds.
     pub catch_up: std::result::Result<CaughtUp, CoreError>,
-    /// `None` where the catch-up failed after the copy expired, which leaves
-    /// nothing to pull from until a later sync hydrates. Where the sync
-    /// pulled again after a rebuild, the later pull's, with the files both
-    /// wrote.
+    /// `None` where the catch-up failed after the copy expired. Where the sync pulled again after a rebuild, the later pull's.
     pub pull: Option<PullReport>,
 }
 
@@ -52,14 +46,7 @@ pub struct SendReport {
 }
 
 impl Folder {
-    /// Everything a folder does, once: resumes an unfinished hydration, sends
-    /// an edit of the settings file, scans, drains, catches up, pulls, and
-    /// drains again where the pull queued the placement of a file it wrote,
-    /// the end of one, or a body rewritten for a retitled link. Where that
-    /// drain rebuilt the copy for a changed read reach, or sent such a body,
-    /// pulls once more, and drains again where that pull placed a file.
-    /// A folder whose first sync waits to be confirmed is only read, and says
-    /// what the sync will do.
+    /// Everything a folder does, once: resumes an unfinished hydration, sends a settings edit, scans, drains, catches up, pulls, and drains and pulls again where those queued placements. A folder whose first sync waits to be confirmed is only read.
     pub fn sync(&self) -> Result<Synced> {
         self.refuse_while_paused()?;
         let result = self.sync_observed();
@@ -105,28 +92,19 @@ impl Folder {
             Err(error) => self.health_observe(false, true, None, Some(error), false),
         }
         self.health_send();
-        // A pass that went through, whatever the server said: the copy is
-        // whole, and what it let go of is given back to the disk. A failure
-        // is tried again at a later pass.
         if matches!(result, Ok(Synced::Done(_))) {
             let _ = self.reclaim_space(&[]);
         }
         result
     }
 
-    /// Scans the folder and sends what it holds, and goes no further: it
-    /// catches up with nothing and pulls nothing, so it writes no file into
-    /// the directory and removes none. A copy that never hydrated hydrates
-    /// first, which writes only the store. A later `sync` pulls what this
-    /// left. Refused while the first sync waits to be confirmed, before
-    /// anything is sent.
+    /// Scans the folder and sends what it holds, and goes no further: it writes no file into the directory and removes none. A copy that never hydrated hydrates first. Refused while the first sync waits to be confirmed.
     pub fn send_only(&self) -> Result<SendReport> {
         self.refuse_while_paused()?;
         self.refuse_while_waiting()?;
         let result = self.send_only_observed();
         match &result {
             Ok(report) => self.health_observe(
-                // Never a complete pass: the copy was not caught up or pulled.
                 false,
                 true,
                 None,
@@ -176,7 +154,6 @@ impl Folder {
         // After the file is sent, and before the catch-up reads the copy
         // under the id.
         let beneath = self.resolve_beneath()?;
-        // The files held while the path had no item can be judged now.
         if scan.held_outside > 0 && beneath.as_ref().is_some_and(|said| said.resolved.is_some()) {
             scan.absorb_rescan(self.scan()?);
             drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
@@ -194,11 +171,7 @@ impl Folder {
         if sends_again(catch_up.is_ok(), &drain.report) && pull.as_ref().is_some_and(places) {
             let rebuilt_before = rebuilt.is_some();
             drain.absorb(self.drain_rebuilding(&mut rebuilt)?);
-            // The rebuild read the copy under the new reach after the pull
-            // wrote it out, and a body rewritten for a retitled link was
-            // written at the version it was sent from, so the directory is
-            // brought to the copy once more. The run has rebuilt already, so
-            // a change at the drain after this pull ends it.
+            // A body rewritten for a retitled link was written at the version it was sent from, so the directory is brought to the copy once more.
             let relinked = pull.as_ref().is_some_and(|pulled| pulled.relinked > 0);
             if !rebuilt_before && rebuilt.is_some() || relinked {
                 let mut again = self.pull()?;
@@ -224,13 +197,6 @@ impl Folder {
         })
     }
 
-    /// A drain that the server ends by saying the copy's reach changed,
-    /// as it does once the folder's key is replaced or narrowed, builds the
-    /// copy again into `rebuilt` and drains once more, so the writes still
-    /// waiting go out in this run rather than the next. What the first drain
-    /// settled is told with what the second sent. Once a run: where `rebuilt`
-    /// holds a rebuild already, a change ends the run. A rebuild that fails
-    /// ends it with its own error, the queue kept.
     fn drain_rebuilding(&self, rebuilt: &mut Option<HydrateReport>) -> Result<Drained> {
         match self.drain_keeping(false) {
             Ok(drained) => Ok(drained),
@@ -247,21 +213,12 @@ impl Folder {
         }
     }
 
-    /// Takes the folder at `dir` off this machine: its own state under
-    /// `.marfa` goes, and its files stay. Refused while writes wait, unless
-    /// the first sync still waits to be confirmed or another instance
-    /// answered at the folder's server (`Folder::remove`). No symbolic link is
-    /// followed, and a path through one is taken only where it is the path
-    /// the registry lists. A listed folder's state goes
-    /// only where the store at its listed path is the one the registry lists
-    /// for it; otherwise its entry alone is taken off the registry.
+    /// Takes the folder at `dir` off this machine: its own state goes and its files stay. Refused while writes wait, unless the first sync still waits to be confirmed or another instance answered at the folder's server. No symbolic link is followed.
     pub fn remove_at(dir: impl AsRef<Path>) -> Result<Removal> {
         Folder::remove_waiting(dir.as_ref(), None)
     }
 
-    /// `remove_at`, but where another process holds the folder, asks it to
-    /// let the folder go and waits up to `HANDOVER_WAIT`, as `open_asking`
-    /// does.
+    /// As `remove_at`, but where another process holds the folder, asks it to let go and waits up to `HANDOVER_WAIT`.
     pub fn remove_at_asking(dir: impl AsRef<Path>) -> Result<Removal> {
         Folder::remove_waiting(dir.as_ref(), Some(super::HANDOVER_WAIT))
     }
@@ -315,8 +272,6 @@ impl Folder {
         }
     }
 
-    /// Bound to the store the registry lists for `entry`, so a folder that
-    /// has taken its directory's place is never removed in its stead.
     fn remove_listed(entry: Registered, wait: Option<Duration>) -> Result<Removal> {
         let reason = if let Some(link) = registry::first_link(&entry.dir) {
             format!("{} is now a symbolic link", link.display())
@@ -353,9 +308,7 @@ impl Folder {
 /// What a removal did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Removal {
-    /// The folder's own state at this directory went; its files stay.
-    /// `unsent` is what waited that no server could take, because another
-    /// instance answers at the folder's server.
+    /// The folder's own state at this directory went; its files stay. `unsent` is what waited that no server could take, because another instance answers at the folder's server.
     Deleted {
         dir: PathBuf,
         folder: String,
@@ -366,7 +319,6 @@ pub enum Removal {
     Unlisted { dir: PathBuf, reason: String },
 }
 
-/// Whose state a listed folder's directory holds instead of its own.
 fn whose(store: &str) -> String {
     let holder = registry::listing()
         .into_iter()
@@ -387,7 +339,6 @@ fn held(root: &Path) -> bool {
         .is_ok()
 }
 
-/// The failure a drain that could not finish shows, for the folder's health.
 fn stopped_by(drain: &crate::DrainReport) -> Option<CoreError> {
     drain
         .unavailable
@@ -402,15 +353,10 @@ fn stopped_by(drain: &crate::DrainReport) -> Option<CoreError> {
         })
 }
 
-/// Whether a pull queued the placement of a file it wrote, the end of one, or
-/// a body rewritten for a retitled link.
 fn places(pulled: &PullReport) -> bool {
     pulled.placed + pulled.ended + pulled.relinked > 0
 }
 
-/// Not where the first drain or the catch-up shows the server cannot take
-/// writes (unreachable, credential refused, a write left undelivered): the
-/// report says why, and the placements wait for the next sync.
 fn sends_again(caught_up: bool, first: &crate::DrainReport) -> bool {
     caught_up && first.unavailable.is_none() && first.stopped.is_none() && first.undelivered == 0
 }
@@ -461,8 +407,6 @@ mod tests {
             gave_way: 0,
             withdrawn: withdrawn.iter().map(|id| id.to_string()).collect(),
         };
-        // `cleared` has left the queue as an answered write the folder
-        // recorded, not as a write giving way withdrew.
         let mut first = drained(vec![told("kept"), told("withdrawn"), told("cleared")], &[]);
         first.absorb(drained(vec![told("later")], &["withdrawn"]));
         assert_eq!(

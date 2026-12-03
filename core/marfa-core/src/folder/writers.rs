@@ -1,11 +1,4 @@
-//! Whether a program holds a file open for writing, asked of a file this
-//! process holds open read-only.
-//!
-//! Linux answers from the kernel with a read lease, which it refuses while
-//! any process holds the file open for writing. macOS has no such lease for
-//! an application, so it answers from one look at the open files of every
-//! process this user runs. Processes of root and of other accounts are
-//! outside the look.
+//! Linux answers from the kernel with a read lease, which it refuses while any process holds the file open for writing. macOS has no such lease for an application, so it looks at the open files of every process this user runs; root's and other accounts' are outside the look.
 
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -13,32 +6,22 @@ use std::fs::File;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Writers {
-    /// No program holds it open for writing.
     None,
-    /// A program holds it open for writing.
     Open,
-    /// The platform, the volume or an incomplete look leaves it unknown.
     Unknown,
 }
 
-/// What a folder knows of the files programs hold open for writing.
-///
-/// On macOS one census of this user's processes, taken when first asked and
-/// kept until [`Census::fresh`] or for `CENSUS_KEPT`: a program that opens a
-/// file after the census is not in it. Elsewhere each answer asks the kernel.
+/// On macOS one census of this user's processes, kept for `CENSUS_KEPT` or until [`Census::fresh`]: a program that opens a file after the census is not in it.
 #[derive(Default)]
 pub(crate) struct Census {
     #[cfg(target_os = "macos")]
     taken: std::sync::Mutex<Option<(std::time::Instant, std::sync::Arc<darwin::Snapshot>)>>,
 }
 
-/// How long one census answers, which bounds how stale an answer is in a
-/// long pass.
 #[cfg(target_os = "macos")]
 const CENSUS_KEPT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Census {
-    /// Forgets the census taken, so the next answer takes another.
     pub(crate) fn fresh(&self) {
         #[cfg(target_os = "macos")]
         {
@@ -49,15 +32,12 @@ impl Census {
         }
     }
 
-    /// Whether an answer of [`Census::of`] covers every program that opened
-    /// the file before it was asked. Where it does not, only a census taken
-    /// after a moment covers what opened the file before that moment.
+    /// Whether an answer covers every program that opened the file before it was asked; where it does not, only a census taken after a moment covers what opened before it.
     pub(crate) fn current(&self) -> bool {
         cfg!(target_os = "linux")
     }
 
-    /// Whether a program holds `file` open for writing. `file` must be open
-    /// read-only in this process while it is asked.
+    /// `file` must be open read-only in this process while it is asked.
     pub(crate) fn of(&self, file: &File) -> Writers {
         if forced("writers-unknown") {
             return Writers::Unknown;
@@ -101,7 +81,6 @@ impl Census {
     }
 }
 
-/// Whether a test or a fixture makes every answer `point`'s.
 fn forced(point: &str) -> bool {
     #[cfg(debug_assertions)]
     return crate::fault::fails(|| point) || crate::fault::named(point).is_some();
@@ -198,16 +177,11 @@ mod darwin {
     const PROC_PIDFDVNODEINFO: i32 = 1;
     const FWRITE: u32 = 0x2;
 
-    /// A file by its device and inode.
     type Vnode = (u32, u64);
 
     pub(super) struct Snapshot {
-        /// Every file a process of this user holds open for writing.
         writing: HashSet<Vnode>,
-        /// Every file this process holds open, which a file asked about must
-        /// be among, as witness that the census saw the files it was asked of.
         held: HashSet<Vnode>,
-        /// Whether every process of this user was read.
         whole: bool,
     }
 
@@ -225,8 +199,6 @@ mod darwin {
         Writers::None
     }
 
-    /// Whether `file` is on a volume of this machine, which no program on
-    /// another machine writes.
     fn local(file: &File) -> bool {
         // SAFETY: `statfs` is plain data, written by `fstatfs` before it is read.
         let mut volume: libc::statfs = unsafe { std::mem::zeroed() };
@@ -281,7 +253,6 @@ mod darwin {
             if filled <= 0 {
                 return None;
             }
-            // A full buffer may have left some out.
             if filled >= room {
                 pids.resize(pids.len() * 2, 0);
                 continue;
@@ -311,7 +282,6 @@ mod darwin {
                 )
             };
             if filled < 0 {
-                // A process that ended holds nothing open.
                 if errno() != libc::ESRCH {
                     *whole = false;
                 }
@@ -347,7 +317,6 @@ mod darwin {
             return Some(info);
         }
         match errno() {
-            // Closed or ended since the list.
             libc::EBADF | libc::ESRCH => {}
             // The system withholds a few files, such as those under data
             // vault protection, even from their own user, while it shows the
@@ -377,7 +346,6 @@ mod tests {
         std::fs::write(&path, "first\n").unwrap();
         let census = Census::default();
         let read = File::open(&path).unwrap();
-        // Witness: the same file with no writer is seen as such.
         assert_eq!(census.of(&read), Writers::None);
 
         let mut writer = std::fs::OpenOptions::new()
@@ -443,7 +411,6 @@ mod tests {
         let census = Census::default();
         assert_eq!(census.of(&read), Writers::None);
 
-        // Witness: the same file, held open for writing, answers open.
         let writer = std::fs::OpenOptions::new()
             .append(true)
             .open(&path)

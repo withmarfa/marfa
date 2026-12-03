@@ -15,33 +15,20 @@ use super::{
 use crate::error::CoreError;
 use crate::priority::{inheriting, lowered};
 
-/// An editor saves a file in several steps; a scan between two of them
-/// would push a half-written file.
+/// An editor saves a file in several steps; a scan between two would push a half-written file.
 const SETTLE: Duration = Duration::from_millis(250);
 
-/// Nothing on the filesystem marks a journaled delete's grace running out.
-/// A tick starts a pass only while the last one left such work.
 const TICK: Duration = Duration::from_secs(1);
 
-/// Finds a change that size and time did not show. A folder's own
-/// `full_pass_interval_seconds` replaces it.
 const FULL_PASS: Duration = Duration::from_secs(600);
 
-/// A file written more often than `SETTLE`, a log say, would otherwise hold
-/// off every pass for as long as it is written.
 const HELD_MOST: Duration = Duration::from_secs(5);
 
-/// No file event says a program closed a file, so a watch at rest looks again
-/// at one held open for writing: first after this, then twice as long each
-/// time, up to `WRITER_LOOK_MOST`.
 const WRITER_LOOK_FIRST: Duration = Duration::from_secs(2);
 const WRITER_LOOK_MOST: Duration = Duration::from_secs(60);
-/// How often a watch looks again at the directories it could not register.
 const UNWATCHED_EVERY: Duration = Duration::from_secs(30);
 
-/// Whether `kind` says a file's bytes may have changed. A read, which Linux
-/// reports and macOS does not, says nothing: a pass's own look at a file it
-/// set aside would otherwise wake the next pass.
+/// A read, which Linux reports and macOS does not, says nothing.
 fn wrote(kind: &notify::EventKind) -> bool {
     use notify::event::{AccessKind, AccessMode};
     match kind {
@@ -53,20 +40,15 @@ fn wrote(kind: &notify::EventKind) -> bool {
 
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 
-/// The longest a watch waits before trying a failed hydration again, unless
-/// the server names a longer wait.
+/// The longest wait before a failed hydration is tried again, unless the server names longer.
 pub const RETRY_MOST: Duration = Duration::from_secs(30);
 
-/// The longest a watch waits between passes that keep failing. A change on
-/// disk, a server change or the server answering again ends the wait.
 const PASS_RETRY_MOST: Duration = Duration::from_secs(300);
 
 /// What a watch tells its caller, each when it happens.
 #[derive(Debug, Clone)]
 pub enum WatchEvent {
-    /// The directory is watched, as its resolved path, and passes begin.
-    /// `storage` says why it is in cloud-synced or network storage, where it
-    /// is.
+    /// The directory is watched, as its resolved path; `storage` says why it is in cloud-synced or network storage, where it is.
     Watching {
         dir: PathBuf,
         storage: Option<StorageCause>,
@@ -80,35 +62,22 @@ pub enum WatchEvent {
     /// The server cannot be reached, for `Some` reason, or answers again,
     /// for `None`. Told only when it changes.
     Reach(Option<String>),
-    /// The server limited requests, and the watch waits the `wait` it named
-    /// before sending any more, or its own backoff where it named none. The
-    /// server answered, so this is no loss of reach.
+    /// The server limited requests; the watch waits the `wait` it named, or its own backoff. Not a loss of reach.
     Limited { wait: Option<Duration> },
-    /// The folder's directory is gone, and the watch waits for it to come
-    /// back. Told once for as long as it stays gone.
+    /// The folder's directory is gone; told once while it stays gone.
     Waiting {
         settings: SettingsFileReport,
         scan: Box<ScanReport>,
     },
-    /// A pass that did something, or whose standing conditions differ from
-    /// the pass before it.
+    /// A pass that did something, or whose standing conditions differ from the pass before.
     Passed(Box<WatchPass>),
-    /// More than one pass a second has started, on average, within a minute,
-    /// which a folder at rest never needs: `passes` is how many started in
-    /// that minute. Told at most once a minute, to a log; the bindings do not
-    /// carry it.
+    /// More than one pass a second on average within a minute; `passes` started in it. Told to a log only.
     Busy { passes: usize },
-    /// The hourly render of every file rewrote the file at `path`, which the
-    /// watch's choice of the files a change reaches would have left as it
-    /// was: a change that choice does not follow. Told to a log; the
-    /// bindings do not carry it.
+    /// The hourly render rewrote the file at `path`, which the watch's choice of files a change reaches would have left. Told to a log only.
     Missed { path: String },
-    /// The copy's file was mostly free pages, from rows that left, and was
-    /// rewritten without them: its size in bytes before and after. Told to a
-    /// log; the bindings do not carry it.
+    /// The copy's file was mostly free pages and was rewritten: its size in bytes before and after. Told to a log only.
     Reclaimed { from: u64, to: u64 },
-    /// The rewrite failed and left the copy as it was; it is tried again
-    /// after a wait. Told to a log; the bindings do not carry it.
+    /// The rewrite failed and left the copy as it was; retried after a wait. Told to a log only.
     ReclaimFailed(String),
 }
 
@@ -122,21 +91,15 @@ pub struct WatchPass {
     pub pull: PullReport,
     /// The files the scan and the pull held, each once.
     pub flagged: Vec<Flagged>,
-    /// The embeds the pass found, with those a quick pass, which reads no
-    /// unchanged file, carries from the pass before.
+    /// The embeds the pass found, including those a quick pass carries from the pass before.
     pub embeds: Vec<Flagged>,
-    /// Whether the count of placements the server refused differs from the
-    /// pass before.
+    /// Whether the count of refused placements differs from the pass before.
     pub unplaced_changed: bool,
     /// Whether why the drain stopped differs from the pass before.
     pub stopped_changed: bool,
-    /// Whether anything a pass says on a line of its own while it stands, a
-    /// refused secret or a held file say, differs from the pass before. A
-    /// pass that did something else says them again only where it does.
+    /// Whether anything a pass says on a line of its own while it stands differs from the pass before.
     pub notices_changed: bool,
-    /// Whether the refusal of the folder's title lookups, which a pass says
-    /// when it changes and apart from the other notices, differs from the
-    /// pass before.
+    /// Whether the refusal of the folder's title lookups differs from the pass before.
     pub lookup_changed: bool,
 }
 
@@ -145,22 +108,18 @@ pub struct WatchPass {
 pub enum WatchEnd {
     /// Its stop was raised.
     Stopped,
-    /// A command asked for the folder, and the watch stopped at the end of
-    /// a step of its pass. The caller drops the folder, so the command can
-    /// take it, and opens it again once the command lets it go.
+    /// A command asked for the folder and the watch stopped at the end of a step; the caller drops the folder, then opens it again.
     HandedOver,
 }
 
 /// Why a watch ended other than by its stop.
 #[derive(Debug)]
 pub enum WatchError<E> {
-    /// The server refused the credential, so nothing the watch sends can
-    /// land until a working one replaces it.
+    /// The server refused the credential, so nothing the watch sends can land until a working one replaces it.
     CredentialRefused(CoreError),
     /// The server's changes stopped reaching the directory.
     FollowEnded(CoreError),
-    /// Another Marfa instance answers at the folder's server, `server`, which holds
-    /// neither the folder nor its key, so no retry can reach the folder.
+    /// Another Marfa instance answers at the folder's server, so no retry can reach the folder.
     InstanceChanged { server: String },
     /// The directory could not be watched.
     Unwatchable(String),
@@ -170,7 +129,6 @@ pub enum WatchError<E> {
     Told(E),
 }
 
-/// A thread of the watch panicked.
 fn faulted<E>(said: &str) -> WatchError<E> {
     WatchError::Core(CoreError::Fault(said.into()))
 }
@@ -181,8 +139,7 @@ impl<E> From<CoreError> for WatchError<E> {
     }
 }
 
-/// What a watch says when the server refuses its credential: where, why, and
-/// that it stopped with changes not yet sent still waiting.
+/// What a watch says when the server refuses its credential.
 pub fn credential_refused_said(server: &str, said: &CoreError) -> String {
     format!(
         "the server at {server} refused this watch's credential ({said}), so the watch stopped; \
@@ -211,9 +168,8 @@ pub fn is_instance_changed(error: &CoreError) -> bool {
 }
 
 impl Folder {
-    /// Whether the folder's server answers, at its root, as the instance the
-    /// folder's copy names, read with one request. A copy that names no
-    /// instance has nothing to compare.
+    /// Whether the server answers, at its root, as the instance the copy names, read with one request.
+    /// A copy that names no instance has nothing to compare.
     pub fn answers_as_its_instance(&self) -> Result<bool, CoreError> {
         let held = crate::store::meta_get(&*self.core.conn()?, crate::store::META_INSTANCE_ID)?
             .filter(|held| !held.is_empty());
@@ -229,10 +185,7 @@ struct FollowHealth {
     generation: u64,
     consumed: u64,
     live: bool,
-    /// The follow's latest hydration attempt failed because the server could
-    /// not be reached or answered with its own trouble (`is_unreachable`), so
-    /// the copy is not merely slow to fill; cleared as each attempt begins
-    /// (`folder-sync/health-hydrating`).
+    /// folder-sync/health-hydrating
     hydration_failing: bool,
 }
 
@@ -244,7 +197,6 @@ impl FollowHealth {
         }
     }
 
-    /// Clears the failure of the attempt before, which says whether it was.
     fn begin_attempt(&mut self) -> bool {
         std::mem::replace(&mut self.hydration_failing, false)
     }
@@ -266,31 +218,18 @@ impl FollowHealth {
 }
 
 enum Wake {
-    /// What the watcher delivered, with when it delivered it: a pass can run
-    /// for seconds before the loop reads it.
     File(notify::Result<notify::Event>, Instant),
-    /// The copy changed, as of when the follow had applied the change, with
-    /// the item the change names where it names one.
     Server(Instant, Option<String>),
     Retrying(CoreError, Duration),
     QueryWaits(CoreError, Duration),
-    /// Why the server cannot be reached, or `None` where it answers again.
     Reach(Option<String>),
-    /// The changes stream was limited, for the wait the server named.
     Limited(Option<Duration>),
     Ended(CoreError),
-    /// A command asks for the folder.
     Asked,
 }
 
 impl Folder {
-    /// Keeps the folder in step until `stop` is raised: each change on disk
-    /// the folder takes, once it settles, and each change on the server starts
-    /// a pass. A pass also runs every second while the last one left work that
-    /// time alone moves on, such as a delete's grace running out, and a full
-    /// one each interval the folder names. A pass under way when `stop` is raised finishes
-    /// first. On Apple platforms the calling thread runs at utility quality of
-    /// service until this returns, and so do the threads the watch starts.
+    /// Keeps the folder in step until `stop` is raised; a pass under way finishes first. On Apple platforms the calling thread and the watch's threads run at utility quality of service until it returns.
     pub fn watch<E>(
         &self,
         stop: &AtomicBool,
@@ -299,9 +238,7 @@ impl Folder {
         self.watching(stop, None, tell).map(|_| ())
     }
 
-    /// `watch`, but a command asking for the folder, as `open_asking` does,
-    /// ends it with `WatchEnd::HandedOver` once the step of the pass under
-    /// way ends, and at once where one asks as it starts.
+    /// As `watch`, but a command asking for the folder ends it with `WatchEnd::HandedOver` once the step under way ends.
     pub fn watch_handing_over<E>(
         &self,
         stop: &AtomicBool,
@@ -322,13 +259,8 @@ impl Folder {
     ) -> Result<WatchEnd, WatchError<E>> {
         let _lowered = lowered();
         self.refuse_while_paused()?;
-        // Only a person's go-ahead lets it write or send, and none can reach
-        // a folder this watch holds.
         self.refuse_while_waiting()?;
-        // Raised as the passes end, whatever ended them, so the follow and a
-        // hydration it runs end with them.
         let ended = AtomicBool::new(false);
-        // Interrupt the follow for a refill, or after `ended` for shutdown.
         let refill = AtomicBool::new(false);
         let asked = AtomicBool::new(false);
         let (sender, wakes) = mpsc::channel::<Wake>();
@@ -405,11 +337,7 @@ impl Folder {
         self.count_unwatched(&listening, &mut telling);
         let mut last_full: Option<Instant> = None;
         let mut send_again_at = self.kept_wait();
-        // Whether anything has happened since the last pass began that it
-        // did not see.
         let mut changed = true;
-        // Whether `lists` may no longer be the settings' lists: a settings
-        // change on disk or from the server.
         let mut stale = false;
         let mut rate = PassRate::default();
         let mut backoff = Backoff::default();
@@ -429,10 +357,7 @@ impl Folder {
                 Some(wake) => Ok(wake),
                 None => {
                     let now = crate::clock::now();
-                    // Where a pass is due, only the events already queued are
-                    // read first. One write arrives as several events, and
-                    // after the last one, passed over, nothing else would wake
-                    // the loop for a tick.
+                    // One write arrives as several events, so queued events are read before a due pass.
                     let due = changed
                         && send_again_at.is_none_or(|at| now >= at)
                         && !backoff.waiting(now)
@@ -476,8 +401,6 @@ impl Folder {
                         && wrote(&event.kind)
                         && self.retains()?
                     {
-                        // A program wrote to a file a pull set aside, which
-                        // a pass puts back.
                         changed = true;
                         backoff.reset();
                         gate.changed(delivered);
@@ -489,8 +412,6 @@ impl Folder {
                 }
                 Ok(Wake::File(Err(error), delivered)) => {
                     touched.distrust();
-                    // The watcher may have lost events, so nothing says the
-                    // folder is unchanged.
                     changed = true;
                     gate.changed(delivered);
                     tell(WatchEvent::WatcherFailed(error.to_string())).map_err(WatchError::Told)?;
@@ -535,15 +456,12 @@ impl Folder {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            // What arrived while a pass ran is read, in order, before the gate
-            // is asked: a change heard first is older than one still waiting.
+            // What arrived while a pass ran is read, in order, before the gate is asked: a change heard first is older than one still waiting.
             unread = events.try_recv().ok();
             if unread.is_some() && gate.reads_first(crate::clock::now()) {
                 continue;
             }
-            // No pass runs while the server's rate limit lasts, since a write
-            // sent before it ends is refused again: changes on disk wait
-            // unscanned and nothing is pulled.
+            // No pass runs while the rate limit lasts: a write sent before it ends is refused again.
             if send_again_at.is_some_and(|at| crate::clock::now() < at)
                 || backoff.waiting(crate::clock::now())
                 || !gate.due(crate::clock::now())
@@ -551,8 +469,6 @@ impl Folder {
                 continue;
             }
             if stale {
-                // A changed interval counts from the last full pass, so it
-                // takes effect without a restart.
                 if self.reload(&mut listening, &mut full_every, tell)? {
                     changed = true;
                 }
@@ -613,7 +529,6 @@ impl Folder {
             }
             let failed = match passed {
                 Err(WatchError::Core(error)) if hydrated_by_the_follow(&error) => true,
-                // The next pass reads the copy again.
                 Err(WatchError::Core(error))
                     if super::copy_changed(&error) || matches!(error, CoreError::StoreBusy(_)) =>
                 {
@@ -644,7 +559,6 @@ impl Folder {
         Ok(WatchEnd::Stopped)
     }
 
-    /// Keeps the count of unwatched directories, and reports it when it changes.
     pub(super) fn count_unwatched<W: Directories>(
         &self,
         listening: &Listening<W>,
@@ -657,7 +571,6 @@ impl Folder {
         }
     }
 
-    /// Names the files of the unwatched directories for the pass, each time the look is due.
     pub(super) fn look_at_unwatched<W: Directories>(
         &self,
         listening: &Listening<W>,
@@ -682,7 +595,6 @@ impl Folder {
         };
     }
 
-    /// Names the files in `uncovered` and those the last pass found there.
     fn name_unwatched<W: Directories>(
         &self,
         listening: &Listening<W>,
@@ -700,9 +612,6 @@ impl Folder {
         );
     }
 
-    /// Reads the settings again. Returns whether the rules for which paths
-    /// the folder takes changed, which leaves files unread that no pass has
-    /// looked at under them.
     fn reload<E>(
         &self,
         listening: &mut Listening<notify::RecommendedWatcher>,
@@ -718,9 +627,6 @@ impl Folder {
         Ok(changed)
     }
 
-    /// Ends early, telling nothing, where a command asks for the folder: each
-    /// step has committed what it did, so the next pass, or the command,
-    /// takes up from there.
     fn pass<E>(
         &self,
         full: bool,
@@ -746,12 +652,9 @@ impl Folder {
             }
         });
         telling.scan_began = Some(crate::clock::now());
-        // Earlier than the sweep's own clock, so a grace that ends after the
-        // sweep passed its file over still keeps the ticks running.
+        // Earlier than the sweep's own clock, so a grace ending after the sweep passed its file over keeps the ticks running.
         let before_sweep = crate::clock::system_time();
         let scan = self.scan_watching_within(full, SETTLE, reading)?;
-        // Told once, and every tick looks again, so the watch goes on where
-        // it left off once the directory is back.
         if scan.root_gone.is_some() {
             telling.pulled = None;
             telling.selection.forget();
@@ -781,10 +684,8 @@ impl Folder {
         if asking() {
             return Ok(None);
         }
-        // The path of the file the folder narrows beneath becomes its item's
-        // id once the drain has sent the file.
+        // The path of the file the folder narrows beneath becomes its item's id once the drain has sent the file.
         self.resolve_beneath()?;
-        // The follow's completed refill wakes the pass that writes the files.
         if self.refill_due()? {
             refill.store(true, Ordering::SeqCst);
         }
@@ -804,8 +705,6 @@ impl Folder {
                 && self.still_barred(&last.barred)
         }) {
             Some(last) => {
-                // The settings file is in the folder's state directory, which
-                // no scan reads, and putting it back renders no file.
                 let pull = PullReport {
                     settings: self.write_settings_if_moved()?,
                     ..last.report.clone()
@@ -894,12 +793,7 @@ impl Folder {
         drop(progress);
         let refused = credential_refused(&drain);
         let wait = rate_limit_wait(&drain.report);
-        // Only what time alone moves on keeps the ticks running. A file that
-        // stays missing or a directory that cannot be read stands as it is
-        // until a file event, a server change or the next full pass, and a
-        // pass a second would only find it again. A held delete or a file
-        // waiting on another folder is looked for again once a minute
-        // (`kept_look`), which walks the other folders.
+        // Only what time alone moves on keeps the ticks running: a pass a second would only find a missing file again.
         telling.at_rest = wait.is_none()
             && refused.is_none()
             && !stirred(&settings, &scan, &drain, &pull)
@@ -947,25 +841,16 @@ impl Folder {
     }
 }
 
-/// A watch's passes run one at a time on the calling thread, with no follow
-/// and no file events, for a test to say when each runs.
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct Passes {
     telling: Telling,
     health: Mutex<FollowHealth>,
-    /// The paths each `Missed` the passes told named.
     pub(super) missed: Vec<String>,
-    /// What the passes told of freed pages given back.
     pub(super) reclaimed: Vec<WatchEvent>,
-    /// The ticks since the last full pass.
     ticks: u64,
-    /// The folder's interval between full passes as the watch last read it,
-    /// which it does at its start, after each pass and where `stale` says the
-    /// settings may have changed.
     every: Option<Duration>,
     touched: Option<Touched>,
-    /// Whether the settings may have changed since they were read.
     stale: bool,
 }
 
@@ -1001,7 +886,6 @@ impl Passes {
         passed
     }
 
-    /// Runs a quick pass as one that heard events naming `paths`.
     pub(super) fn touching(&mut self, folder: &Folder, paths: &[&Path]) -> Result<(), CoreError> {
         let events: Vec<notify::Event> = paths
             .iter()
@@ -1015,7 +899,6 @@ impl Passes {
         self.hearing(folder, &events)
     }
 
-    /// Runs a quick pass as one that heard these events.
     pub(super) fn hearing(
         &mut self,
         folder: &Folder,
@@ -1024,8 +907,6 @@ impl Passes {
         self.hearing_ready(folder, events, |_| ())
     }
 
-    /// Runs a quick pass as one that heard these events, after `ready` has
-    /// readied the watch for it as the watch does.
     pub(super) fn hearing_ready(
         &mut self,
         folder: &Folder,
@@ -1051,16 +932,10 @@ impl Passes {
         self.every.unwrap_or(FULL_PASS)
     }
 
-    /// What a settings change on disk or a change the server sends tells the
-    /// watch, which reads the settings again before its next pass.
     pub(super) fn settings_may_have_changed(&mut self) {
         self.stale = true;
     }
 
-    /// Runs what a second's tick of a watch that hears no file event and no
-    /// server change runs: a full pass each interval the folder names, and
-    /// otherwise a quick pass only where the last pass left the folder short
-    /// of rest. Answers whether a pass ran.
     pub(super) fn tick(&mut self, folder: &Folder) -> Result<bool, CoreError> {
         self.ticks += 1;
         if self.every.is_none() || self.stale {
@@ -1082,8 +957,6 @@ impl Passes {
         self.run(folder, full).map(|()| true)
     }
 
-    /// Runs what the watch runs when its follow says the server's reach was
-    /// lost, with why, or is back. Answers whether a pass ran.
     pub(super) fn reach(
         &mut self,
         folder: &Folder,
@@ -1096,28 +969,22 @@ impl Passes {
         self.run(folder, false).map(|()| true)
     }
 
-    /// Lets `by` pass on the key's clock: the key read a refusal stands under
-    /// grows older, and the watch's wake for it with it.
     #[cfg(debug_assertions)]
     pub(super) fn elapse_key(&mut self, folder: &Folder, by: Duration) {
         folder.age_key_read(by);
         self.telling.key_due = self.telling.key_due.and_then(|due| due.checked_sub(by));
     }
 
-    /// The pulls the passes ran rather than reused since the last call.
     pub(super) fn pulls(&mut self) -> usize {
         std::mem::take(&mut self.telling.pulls)
     }
 
-    /// Makes the next pull render every file, as an hour after the last
-    /// that did.
     #[cfg(debug_assertions)]
     pub(super) fn render_all_next(&mut self) {
         self.telling.selection.render_all_next();
     }
 }
 
-/// What to tell of directories the platform could not watch, as one message.
 fn unwatchable(failures: &[notify::Error]) -> Option<String> {
     let first = failures.first()?;
     Some(match failures.len() {
@@ -1127,8 +994,6 @@ fn unwatchable(failures: &[notify::Error]) -> Option<String> {
 }
 
 impl Folder {
-    /// A follow that ended for its credential, refused or signed out, is the
-    /// credential's; a panic of the core's is not the server's.
     fn follow_ended<E>(&self, error: CoreError) -> WatchError<E> {
         if is_instance_changed(&error) {
             let server = self.core.http().map_or_else(
@@ -1150,8 +1015,6 @@ fn follow_ended<E>(error: CoreError) -> WatchError<E> {
     }
 }
 
-/// The write the drain stopped at says why: only a refused credential ends
-/// the watch, as it ends a one-off command.
 fn credential_refused(drain: &Drained) -> Option<CoreError> {
     let credential = drain
         .report
@@ -1170,7 +1033,6 @@ fn credential_refused(drain: &Drained) -> Option<CoreError> {
         })
 }
 
-/// Raises its flag when dropped, unwinding included.
 pub(super) struct Raise<'a>(pub(super) &'a AtomicBool);
 
 impl Drop for Raise<'_> {
@@ -1186,14 +1048,10 @@ fn follow(
     health: &Mutex<FollowHealth>,
 ) -> Result<(), CoreError> {
     let mut retry = RETRY_FIRST;
-    // Tell once per failure run, and again if a changed query starts waiting.
     let mut said: Option<bool> = None;
-    // Carried into the next follow, which otherwise says nothing of a server
-    // it has at once, and the watch would go on telling it unreachable.
+    // Carried into the next follow, which otherwise says nothing of a server it reaches at once.
     let mut unreachable = false;
     while !ended.load(Ordering::SeqCst) {
-        // Down until this attempt fails, so a retry that is filling shows
-        // as filling and only a fresh failure shows `unavailable`.
         let was_failing = health.lock().expect("follow health lock").begin_attempt();
         let refilling = folder.refill_due().unwrap_or(false);
         let resumed = folder.resume_until(ended);
@@ -1203,8 +1061,6 @@ fn follow(
                 .expect("follow health lock")
                 .attempt_failed(error);
         }
-        // A run of failures ends only when the work that failed recovers: a
-        // hydration that ran, or a follow that reached the server's head.
         let mut recovered = matches!(resumed, Ok(Some(_)));
         let resumed_ok = resumed.is_ok();
         let followed = resumed.and_then(|hydrated| {
@@ -1241,7 +1097,6 @@ fn follow(
             retry = RETRY_FIRST;
             said = None;
         }
-        // A refill asked while an attempt failed is that attempt's retry.
         if !ended.load(Ordering::SeqCst) && refill.swap(false, Ordering::SeqCst) && resumed_ok {
             continue;
         }
@@ -1271,7 +1126,6 @@ fn follow(
     Ok(())
 }
 
-/// Raises `asked` once a command asks for the folder, and wakes the watch.
 fn look(mut requests: Requests, ended: &AtomicBool, asked: &AtomicBool, wakes: mpsc::Sender<Wake>) {
     while !ended.load(Ordering::SeqCst) {
         if requests.asked() {
@@ -1283,19 +1137,11 @@ fn look(mut requests: Requests, ended: &AtomicBool, asked: &AtomicBool, wakes: m
     }
 }
 
-/// Where the folder's store keeps, in milliseconds since the Unix epoch on the
-/// engine's wall clock, the time before which the server asked for no write.
-/// Kept in the store rather than the watch, so a watch that hands its folder
-/// to a command, and is started again, waits out what the server last said.
+/// Milliseconds since the Unix epoch on the engine's wall clock before which the server asked for no write. Kept in the store so a restarted watch waits it out.
 pub(super) const SEND_AGAIN_AT: &str = "folder_send_again_at";
 
 impl Folder {
-    /// Whether the file at `path` is as the last scan or pull left it: the
-    /// identity, size and time it was read at, and the bytes the folder bound
-    /// it with. A pass has nothing to find in it, so an event naming it, such
-    /// as the pull's own write, starts none. A different file with the same
-    /// size, time and bytes is not that file: a later rename of it would move
-    /// no item if the binding still named the old identity.
+    /// A different file with the same size, time and bytes is not that file: a later rename of it would move no item.
     pub(super) fn stands_as_read(&self, path: &Path) -> bool {
         self.file_stands_as_read(path).unwrap_or(false)
     }
@@ -1333,15 +1179,7 @@ impl Folder {
         }))
     }
 
-    /// Whether a server change the copy took at `applied`, to `item` where it
-    /// names one, is one the last pass did not act on. The pull read every
-    /// change applied before it began, but it leaves a held file be, and only
-    /// the scan judges such a file's links again. So a change applied after
-    /// the scan began is news to the pass where a file is held or refused and
-    /// the change is to an item no file is bound to, which may be what a held
-    /// link names. Bound items are excluded to avoid another pass for the
-    /// echo of an edit this pass sent. A bound item's rename can also change
-    /// a held link's target; the next full pass judges that link again.
+    /// Bound items are excluded to avoid another pass for the echo of an edit this pass sent.
     fn unseen_by_pass(&self, telling: &Telling, applied: Instant, item: Option<&str>) -> bool {
         telling.unseen_by_pull(applied)
             || (telling.scan_began.is_none_or(|began| applied >= began)
@@ -1354,8 +1192,6 @@ impl Folder {
                 }))
     }
 
-    /// Read in one transaction, so a change committed between two of the
-    /// reads is not half seen.
     fn mark(&self) -> Result<Mark, CoreError> {
         let conn = self.core.conn()?;
         let read = conn.unchecked_transaction()?;
@@ -1368,7 +1204,6 @@ impl Folder {
         Ok(mark)
     }
 
-    /// Pending work can change the next pull even if the working copy stays the same.
     fn left_nothing(&self, pull: &PullReport) -> bool {
         pull.written
             + pull.rewritten
@@ -1395,10 +1230,7 @@ impl Folder {
             && pull.root_gone.is_none()
     }
 
-    /// Keeps the wait a drain of this folder was told, whoever drained: a
-    /// later answer replaces an earlier one, and a later drain with no wait
-    /// ends it where the server took writes or writes were left undelivered
-    /// (`folder-sync/watch-rate-limit-handover`).
+    /// folder-sync/watch-rate-limit-handover
     pub(super) fn keep_wait(&self, drain: &crate::DrainReport) -> Result<(), CoreError> {
         let conn = self.core.conn()?;
         if let Some(wait) = rate_limit_wait(drain) {
@@ -1416,9 +1248,7 @@ impl Folder {
         }
     }
 
-    /// When the wait the store keeps ends on the clock the watch runs by.
-    /// Never further off than the longest wait a drain keeps, so a wall
-    /// clock set back cannot hold the watch.
+    /// Never further off than the longest wait a drain keeps, so a wall clock set back cannot hold the watch.
     fn kept_wait(&self) -> Option<Instant> {
         let conn = self.core.conn().ok()?;
         let millis: u64 = crate::store::meta_get(&conn, SEND_AGAIN_AT)
@@ -1431,8 +1261,6 @@ impl Folder {
     }
 }
 
-/// How long the server asked the watch to leave its writes alone, where a
-/// pass left some undelivered: no pass runs until it is over.
 fn rate_limit_wait(drain: &crate::DrainReport) -> Option<Duration> {
     if drain.stopped.is_some() || drain.undelivered == 0 {
         return None;
@@ -1451,9 +1279,6 @@ fn doubled(wait: Duration, most: Duration) -> Duration {
     (wait * 2).min(most)
 }
 
-/// The wait before the next pass after passes that failed: one second,
-/// doubling to `PASS_RETRY_MOST`, and none once a pass succeeds or something
-/// changes.
 struct Backoff {
     next: Duration,
     until: Option<Instant>,
@@ -1491,7 +1316,6 @@ fn wait_unless_stopped(stop: &AtomicBool, wait: Duration) {
     crate::clock::wait(stop, wait, Duration::from_millis(250));
 }
 
-/// The wait between looks at the unwatched directories.
 fn unwatched_every(full_every: Duration) -> Duration {
     #[cfg(debug_assertions)]
     if let Some(millis) = crate::fault::named("unwatched-every").and_then(|ms| ms.parse().ok()) {
@@ -1500,7 +1324,6 @@ fn unwatched_every(full_every: Duration) -> Duration {
     UNWATCHED_EVERY.min(full_every)
 }
 
-/// Where a watch ends, clears the unwatched count and reports once.
 pub(super) struct Uncounted<'a>(pub(super) &'a Folder);
 
 impl Drop for Uncounted<'_> {
@@ -1517,10 +1340,6 @@ fn full_due(last: Option<Instant>, now: Instant, every: Duration) -> bool {
 }
 
 impl Folder {
-    /// What a watch reads of the folder's settings, once: the lists that say
-    /// which events matter, and the interval between full passes, or `kept`
-    /// while the settings cannot be read, since a refused or missing row does
-    /// not change the watch's pace.
     pub(super) fn watch_settings(&self, kept: Duration) -> (Option<Lists>, Duration) {
         match self.settings() {
             Ok(settings) => (settings.lists().ok(), settings.full_pass_interval()),
@@ -1542,21 +1361,17 @@ impl Gate {
         }
     }
 
-    /// A change that was delivered at `at`. Never moves the last change back:
-    /// the loop reads what arrived during a pass in the order it came, after
-    /// the pass, and a later change stands.
+    /// Never moves the last change back: the loop reads what arrived during a pass in order, after the pass.
     fn changed(&mut self, at: Instant) {
         self.last_change = self.last_change.max(at);
     }
 
-    /// Call at a pass's end: its own reads are events passed over, and from
-    /// its start a pass longer than a tick would set off the next one.
+    /// Call at a pass's end: its own reads are events passed over, and from its start a pass longer than a tick would set off the next one.
     fn passed(&mut self, now: Instant) {
         self.last_pass = now;
     }
 
-    /// inotify reports every open, so a reader faster than the tick would
-    /// otherwise keep the receive from ever timing out.
+    /// inotify reports every open, so a reader faster than the tick would otherwise keep the receive from ever timing out.
     fn passed_over_is_due(&self, now: Instant) -> bool {
         now.duration_since(self.last_pass) >= TICK && now.duration_since(self.last_change) >= TICK
     }
@@ -1566,14 +1381,10 @@ impl Gate {
             || now.duration_since(self.last_pass) >= HELD_MOST
     }
 
-    /// Whether events already waiting are read before a pass is considered:
-    /// until the longest a steady change holds a pass off is over.
     fn reads_first(&self, now: Instant) -> bool {
         now.duration_since(self.last_pass) < HELD_MOST
     }
 
-    /// How long to wait for an event before looking again: the settle time
-    /// a change still has to run, or a tick where no pass waits on it.
     fn listen_for(&self, now: Instant) -> Duration {
         let settles = (self.last_change + SETTLE).saturating_duration_since(now);
         let held = (self.last_pass + HELD_MOST).saturating_duration_since(now);
@@ -1584,7 +1395,6 @@ impl Gate {
     }
 }
 
-/// Where the copy and the folder's record stood as a pull began.
 #[derive(Debug, Clone, PartialEq)]
 struct Mark {
     revision: u64,
@@ -1592,8 +1402,6 @@ struct Mark {
     record: [u8; 32],
 }
 
-/// A pull that changed nothing and left nothing to do, where it began, and
-/// where the disk kept it from writing.
 #[derive(Debug, Clone)]
 struct Pulled {
     from: Mark,
@@ -1601,12 +1409,6 @@ struct Pulled {
     report: PullReport,
 }
 
-/// Whether a pass's settings step, scan and drain found nothing to do and
-/// nothing still on its way: a file settling or waiting on an answer, or a
-/// write the server has not taken. A file that stays missing, a held
-/// removal, an unsure delete or a directory that cannot be read is not on
-/// its way: each stands in the folder's record, which a pull's mark covers,
-/// or in the disk, which its barred paths cover.
 fn quiet(settings: &SettingsFileReport, scan: &ScanReport, drain: &Drained) -> bool {
     !settings.sent
         && !settings.written
@@ -1635,8 +1437,6 @@ fn quiet(settings: &SettingsFileReport, scan: &ScanReport, drain: &Drained) -> b
         && drain.report.unclaimed_sources.is_empty()
 }
 
-/// Whether the pass did anything a person would want told: its edits and the
-/// server's answers to them too, which leave a later pass no work.
 fn happened(
     settings: &SettingsFileReport,
     scan: &ScanReport,
@@ -1646,8 +1446,6 @@ fn happened(
     stirred(settings, scan, drain, pull) || scan.updated + drain.report.answered > 0
 }
 
-/// Whether the pass changed something a later pass still needs to observe.
-/// A completed edit or writeback alone leaves no work for that pass.
 fn stirred(
     settings: &SettingsFileReport,
     scan: &ScanReport,
@@ -1667,51 +1465,28 @@ fn stirred(
         > 0
 }
 
-/// What the passes have told, so a standing condition is told once, not
-/// once a second.
 #[derive(Debug, Default)]
 pub(super) struct Telling {
     standing: Option<Standing>,
     unreachable: bool,
-    /// Last pass failure reported.
     unsettled: Option<&'static str>,
-    /// The last pass ran to its end with a problem that keeps the folder
-    /// from being in step, such as a server it could not reach.
     failing: bool,
     health_changed: bool,
-    /// The last pass ran to its end and left nothing that time alone would
-    /// move on.
     at_rest: bool,
-    /// When the key a refused placement is held under can be asked again,
-    /// which ends the rest: only a pass meets a grant that came back.
     key_due: Option<Instant>,
-    /// When a sweep's look in the other folders for a file it keeps is next
-    /// due, which ends the rest: only a pass meets a folder that took the
-    /// file or can be read again.
     kept_look: Option<Instant>,
-    /// When a pass is next due to look again at a file a program held open
-    /// for writing, which ends the rest, and how long the last such wait was.
     writer_look: Option<Instant>,
     writer_wait: Duration,
-    /// While directories stand unwatched, when the next look at them is due,
-    /// which ends the rest.
     pub(super) unwatched_due: Option<Instant>,
-    /// When the last pass began its scan.
     scan_began: Option<Instant>,
-    /// When the last pass began to read the copy for its pull.
     pull_began: Option<Instant>,
-    /// The last pull, where a pass that finds the copy and the record as it
-    /// began, and the disk still in the way where it was, would render every
-    /// file as it was, so pulls nothing.
     pulled: Option<Pulled>,
     selection: Selection,
-    /// The pulls the passes ran rather than reused.
     #[cfg(test)]
     pulls: usize,
 }
 
 impl Telling {
-    /// Whether a tick leaves the folder be.
     fn rests(&self, full: bool, changed: bool) -> bool {
         !full
             && !changed
@@ -1724,9 +1499,7 @@ impl Telling {
                 .is_none_or(|due| crate::clock::now() < due)
     }
 
-    /// Whether a change the copy took at `applied` is one the last pull did not
-    /// read. The follow applies a change before it tells it, so a change told
-    /// before the pull began was in the copy the pull read.
+    /// The follow applies a change before it tells it, so a change told before the pull began was in the copy the pull read.
     fn unseen_by_pull(&self, applied: Instant) -> bool {
         self.pull_began.is_none_or(|began| applied >= began)
     }
@@ -1740,7 +1513,6 @@ struct Standing {
     lost: usize,
     unreached: usize,
     carried: usize,
-    /// Each as its path and reason.
     directories: Vec<(String, String)>,
     secrets: Vec<String>,
     settling: Vec<String>,
@@ -1764,7 +1536,6 @@ struct Standing {
 }
 
 impl Standing {
-    /// Whether the conditions a pass says on lines of their own are these.
     fn same_notices(&self, other: &Standing) -> bool {
         self.registry == other.registry
             && self.unsure == other.unsure
@@ -1809,7 +1580,6 @@ impl Telling {
     }
 
     fn waiting(&mut self, settings: SettingsFileReport, scan: ScanReport) -> Option<WatchEvent> {
-        // A pass that read nothing heard nothing from the server.
         let now = Standing {
             root_gone: scan.root_gone.clone(),
             lookup_refused: self
@@ -1834,9 +1604,6 @@ impl Telling {
         drain: Drained,
         pull: PullReport,
     ) -> Option<WatchEvent> {
-        // The refusal stands as the last pass that asked the server found it,
-        // until a pass hears the server answer or refuse again: a pass that
-        // asked no name, or whose calls failed with no answer, proves neither.
         let mut scan = scan;
         if scan.lookup_refused.is_none()
             && !scan.lookup_answered
@@ -1852,7 +1619,6 @@ impl Telling {
                 embeds.push(embed.clone());
             }
         }
-        // A quick pass reads no unchanged file, so finds none of its embeds.
         if !full && let Some(before) = &self.standing {
             for embed in &before.embeds {
                 if !embeds.iter().any(|said| same_line(said, embed)) {
@@ -1935,24 +1701,18 @@ impl Telling {
     }
 }
 
-/// Whether two embeds read as one line.
 fn same_line(one: &Flagged, other: &Flagged) -> bool {
     one.path == other.path && one.reason == other.reason
 }
 
-/// How often passes start, so a loop of them shows in a log.
 #[derive(Debug, Default)]
 struct PassRate {
-    /// When the passes of the last minute started, oldest first.
     recent: std::collections::VecDeque<Instant>,
 }
 
 impl PassRate {
     const WINDOW: Duration = Duration::from_secs(60);
 
-    /// Counts a pass starting at `now`. Returns how many passes started in
-    /// the last minute when they exceed one a second, then forgets them so a
-    /// minute is told once.
     fn started(&mut self, now: Instant) -> Option<usize> {
         while self
             .recent
@@ -1971,9 +1731,6 @@ impl PassRate {
     }
 }
 
-/// The follow hydrates a copy that is part way through a hydration or has
-/// expired, and a pass that meets either finds the copy whole a pass later.
-/// A drain refuses both before it sends anything.
 fn hydrated_by_the_follow(error: &CoreError) -> bool {
     matches!(
         error,
@@ -2018,7 +1775,6 @@ mod tests {
                 "a credential that ended is the credential's"
             );
         }
-        // The witness: the follow's other endings stay as they were.
         assert!(matches!(
             follow_ended::<()>(CoreError::NoServer),
             WatchError::FollowEnded(_)
@@ -2144,9 +1900,7 @@ mod tests {
         let ms = Duration::from_millis;
         assert_eq!(gate(ms(0), SECOND).listen_for(now), SETTLE);
         assert_eq!(gate(ms(100), SECOND).listen_for(now), ms(150));
-        // The longest a steady change holds a pass off bounds the wait too.
         assert_eq!(gate(ms(10), HELD_MOST - ms(40)).listen_for(now), ms(40));
-        // Witness: with nothing to settle it waits out a tick, as it did.
         assert!(gate(SETTLE, SECOND).due(now));
         assert_eq!(gate(SETTLE, SECOND).listen_for(now), TICK);
         assert_eq!(gate(5 * SECOND, SECOND).listen_for(now), TICK);
@@ -2164,7 +1918,6 @@ mod tests {
             gate.due(ended),
             "a file written two seconds before the pass ended is read at once"
         );
-        // Witness: a change that arrives as the pass ends still settles first.
         gate.changed(ended);
         assert!(!gate.due(ended));
         assert!(gate.due(ended + SETTLE));
@@ -2190,7 +1943,6 @@ mod tests {
         };
         assert!(gate(SECOND).reads_first(now));
         assert!(gate(HELD_MOST - Duration::from_millis(1)).reads_first(now));
-        // Witness: past the ceiling the gate is asked whatever waits.
         assert!(!gate(HELD_MOST).reads_first(now));
     }
 
@@ -2201,11 +1953,9 @@ mod tests {
             unwatched_due,
             ..Telling::default()
         };
-        // With nothing unwatched, a tick starts no pass: the watch wakes itself for nothing.
         assert!(at_rest(None).rests(false, false));
         let now = crate::clock::now();
         assert!(at_rest(Some(now + Duration::from_secs(60))).rests(false, false));
-        // The witness: a look that is due ends the rest.
         assert!(!at_rest(Some(now)).rests(false, false));
         assert_eq!(
             unwatched_every(Duration::from_secs(600)),
@@ -2226,11 +1976,9 @@ mod tests {
             pull_began: Some(began),
             ..Telling::default()
         };
-        // The witness: one applied as the pull began, or later, is not in it.
         assert!(telling.unseen_by_pull(began));
         assert!(telling.unseen_by_pull(began + SECOND));
         assert!(!telling.unseen_by_pull(began - Duration::from_millis(1)));
-        // Before any pull, every change waits for one.
         assert!(Telling::default().unseen_by_pull(began));
     }
 
@@ -2244,8 +1992,6 @@ mod tests {
             pull_began: Some(scan_began + 2 * SECOND),
             ..Telling::default()
         };
-        // The scan judged the held file's links before this change was
-        // applied, and the pull leaves a held file be.
         let between = scan_began + SECOND;
         assert!(
             folder.unseen_by_pass(&telling, between, Some("an-item-no-file-is-bound-to")),
@@ -2255,8 +2001,6 @@ mod tests {
             folder.unseen_by_pass(&telling, between, None),
             "a change naming no item, with a file held, started no pass"
         );
-        // The witnesses: the echo of an edit to a bound item, one the scan
-        // had, one after the pull's start, and one where no file is held.
         assert!(!folder.unseen_by_pass(&telling, between, Some(&bound_item)));
         assert!(!folder.unseen_by_pass(
             &telling,
@@ -2284,9 +2028,7 @@ mod tests {
             ..PullReport::default()
         };
         assert!(!stirred(&settings, &scan, &drain, &pull));
-        // It is still told, as an eventful pass.
         assert!(happened(&settings, &scan, &drain, &pull));
-        // The witness: a file the pass has yet to see made, or moved, is work.
         scan.created = 1;
         assert!(stirred(&settings, &scan, &drain, &pull));
         scan.created = 0;
@@ -2346,16 +2088,13 @@ mod tests {
         let start = Instant::now();
         let at = |seconds: f64| start + Duration::from_secs_f64(seconds);
         let mut rate = PassRate::default();
-        // A pass every half second: the sixty-first within a minute is told.
         for step in 0..60 {
             assert_eq!(rate.started(at(step as f64 * 0.5)), None);
         }
         assert_eq!(rate.started(at(30.0)), Some(61));
-        // A pass a second or fewer never is, however long it goes on.
         for second in 31..300 {
             assert_eq!(rate.started(at(second as f64)), None);
         }
-        // A minute is told once however many passes follow.
         for step in 0..60 {
             assert_eq!(rate.started(at(400.0 + step as f64 * 0.01)), None);
         }
@@ -2370,11 +2109,9 @@ mod tests {
         for step in 0..40 {
             assert_eq!(rate.started(at(step as f64 * 0.1)), None);
         }
-        // Nothing for ten minutes, then more: forty and thirty are not seventy.
         for step in 0..30 {
             assert_eq!(rate.started(at(600.0 + step as f64 * 0.1)), None);
         }
-        // The witness: thirty-one more within the same minute are told.
         for step in 30..60 {
             rate.started(at(600.0 + step as f64 * 0.1));
         }
@@ -2420,7 +2157,6 @@ mod tests {
             folder.kept_wait().is_some(),
             "a rate limit's wait was not kept"
         );
-        // A drain that sent nothing says nothing of the wait.
         folder.keep_wait(&drained().report).unwrap();
         assert!(folder.kept_wait().is_some());
 
@@ -2549,8 +2285,6 @@ mod tests {
             secrets: vec![".env".into()],
             ..ScanReport::default()
         };
-        // The first pass to meet the standing secret says it; the passes
-        // after it, though a file is missing at each, have nothing to say.
         assert!(told(
             &mut telling,
             false,
@@ -2596,9 +2330,6 @@ mod tests {
         assert!(cleared.notices_changed, "a notice that clears is told");
     }
 
-    /// A pass that heard a whole-call refusal, one that heard the server
-    /// answer, and one that heard nothing: no name was asked, or every call
-    /// failed with no answer.
     fn refused() -> ScanReport {
         ScanReport {
             lookup_refused: Some("links by name wait".into()),
@@ -2661,7 +2392,6 @@ mod tests {
                 passed_with(&mut telling, full, heard_nothing()).is_none(),
                 "a pass that asked the server nothing lifted the refusal (full: {full})"
             );
-            // The witness: the same pass lifts it where the server answered.
             let lifted = passed_with(&mut telling, full, answered()).unwrap();
             assert!(lifted.lookup_changed, "full: {full}");
             assert_eq!(lifted.scan.lookup_refused, None, "full: {full}");
@@ -2672,7 +2402,6 @@ mod tests {
     fn a_quick_pass_that_hears_the_server_answer_lifts_the_refusal_and_it_stays_lifted() {
         let mut telling = Telling::default();
         passed_with(&mut telling, true, refused()).unwrap();
-        // Held files are judged again on a quick pass, and the server answers.
         let lifted = passed_with(&mut telling, false, answered()).unwrap();
         assert!(lifted.lookup_changed);
         assert_eq!(lifted.scan.lookup_refused, None);
@@ -3029,7 +2758,6 @@ mod tests {
                 .join()
                 .unwrap()
         });
-        // The witness: the thread that calls is not at utility until it watches.
         assert_ne!(before, UTILITY);
         assert_eq!(during, Some(UTILITY));
         assert_eq!(after, before);
@@ -3043,8 +2771,6 @@ mod wrote_tests {
 
     #[test]
     fn a_read_of_a_set_aside_file_is_not_a_write_and_a_closed_write_is() {
-        // A pass reading the file it set aside: Linux reports these, and
-        // they woke a pass every tick.
         assert!(!super::wrote(&EventKind::Access(AccessKind::Open(
             AccessMode::Read
         ))));
@@ -3052,7 +2778,6 @@ mod wrote_tests {
             AccessMode::Read
         ))));
         assert!(!super::wrote(&EventKind::Access(AccessKind::Any)));
-        // The witness: a program's write still counts.
         assert!(super::wrote(&EventKind::Access(AccessKind::Close(
             AccessMode::Write
         ))));
@@ -3063,8 +2788,6 @@ mod wrote_tests {
     }
 }
 
-/// A real watch over a scripted server, on the manual clock, so a fixed
-/// simulated time can be counted in passes and requests.
 #[cfg(all(test, debug_assertions))]
 mod backoff_tests {
     use super::*;
@@ -3077,8 +2800,6 @@ mod backoff_tests {
 
     const OTHER_INSTANCE: &str = "11111111-1111-7111-8111-111111111111";
 
-    /// Ten simulated minutes, a second at a time, each given only once the
-    /// watch itself waits on the clock.
     fn ten_minutes(probe: &Probe, ended: &AtomicBool, mut each: impl FnMut(usize)) {
         for second in 0..600 {
             if !until("the watch never waited on the clock", ended, || {
@@ -3091,8 +2812,6 @@ mod backoff_tests {
         }
     }
 
-    /// Waits for `signal` from the watch, or for the watch to end, which it
-    /// reports as `false`. A watch that gives no signal fails the test.
     fn until(what: &str, ended: &AtomicBool, signal: impl Fn() -> bool) -> bool {
         let gave_up = Instant::now() + Duration::from_secs(60);
         while !signal() {
@@ -3123,7 +2842,6 @@ mod backoff_tests {
                 ended.store(true, Ordering::SeqCst);
                 watched
             });
-            // Raised on a panic too, so the scope's wait for the watch ends.
             let _stop = Raise(&stop);
             ten_minutes(&probe, &ended, |_| {});
             stop.store(true, Ordering::SeqCst);
@@ -3221,16 +2939,11 @@ mod backoff_tests {
         let (_dir, folder, server) = online_folder(nothing_found());
         server.on("/", vec![root(OTHER_INSTANCE)]);
         assert!(!folder.answers_as_its_instance().unwrap());
-        // The witness: the instance the copy names answers again.
         server.on("/", vec![root(crate::scripted::INSTANCE)]);
         assert!(folder.answers_as_its_instance().unwrap());
         assert_eq!(server.seen("/").len(), 2, "one read of the root each");
     }
 
-    /// Watches `folder` through ten simulated minutes of passes that fail
-    /// against a closed port, makes `change` to the file named `touched` at
-    /// the ninth minute and fifty seconds, and answers the passes started
-    /// before it and five seconds after the watch took it.
     fn failing_then(folder: &Folder, touched: &OsStr, change: impl FnOnce()) -> (usize, usize) {
         let probe = Arc::new(Probe::default());
         let (stop, ended) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -3239,14 +2952,11 @@ mod backoff_tests {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let _heard = probe.install();
-                // A pass keeps a kept file, as where it cannot tell who writes.
                 let _unknown = crate::fault::fail_on_this_thread("writers-unknown");
                 let _ = folder.watch(&stop, |_| Ok::<(), ()>(()));
                 ended.store(true, Ordering::SeqCst);
             });
-            // Raised on a panic too, so the scope's wait for the watch ends.
             let _stop = Raise(&stop);
-            // The window starts once the watch has taken the change.
             let mut taken_at = None;
             ten_minutes(&probe, &ended, |second| {
                 if second == 590 {
@@ -3266,13 +2976,11 @@ mod backoff_tests {
             stop.store(true, Ordering::SeqCst);
         });
         assert!(!ended_early, "the watch ended before it was stopped");
-        // The report counts each pass the watch ran, full or quick.
         let used = super::super::usage::Used::now();
         assert_eq!(
             (used.full_passes + used.quick_passes) as usize,
             probe.passes()
         );
-        // The witness: the passes ran and failed.
         assert!(before >= 2, "{before} passes");
         assert!(
             before <= 12,
@@ -3281,8 +2989,6 @@ mod backoff_tests {
         (before, after)
     }
 
-    /// A folder whose writes the server never takes, as every request meets
-    /// a closed port, on the manual clock for as long as the guard lives.
     fn unreachable_folder() -> (
         crate::folder::tests::ScannedDir,
         Folder,

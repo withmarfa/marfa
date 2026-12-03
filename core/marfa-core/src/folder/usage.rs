@@ -1,6 +1,3 @@
-//! What a folder watch's process costs: kept in the watch record for a reader,
-//! and reported once a day, and at the start, through the core's telemetry.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -10,24 +7,18 @@ use serde::{Deserialize, Serialize};
 use super::Folder;
 use crate::telemetry::WatchReport;
 
-/// How long after the watch starts its first report waits for every folder to
-/// be watched, so that it can count folders and files.
 pub(super) const START_WAIT: Duration = Duration::from_secs(5);
 
-/// The time from one report to the next.
 pub(super) const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 static FULL_PASSES: AtomicU64 = AtomicU64::new(0);
 static QUICK_PASSES: AtomicU64 = AtomicU64::new(0);
 
-/// Counts a pass that a folder's watch started.
 pub(super) fn passed(full: bool) {
     let passes = if full { &FULL_PASSES } else { &QUICK_PASSES };
     passes.fetch_add(1, Ordering::Relaxed);
 }
 
-/// What the watch process has used since it started, as the record holds it.
-/// `None` where the system does not say.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Used {
     pub(super) cpu_millis: Option<u64>,
@@ -74,9 +65,6 @@ impl Schedule {
         }
     }
 
-    /// Takes the report due at `now`, if any: the first once every folder is
-    /// watched or after `START_WAIT`, the rest a day apart. `followed` is the
-    /// folders held and their files, `None` while none is counted.
     pub(super) fn take(
         &mut self,
         now: SystemTime,
@@ -122,7 +110,6 @@ impl Schedule {
 }
 
 impl Folder {
-    /// How many files the folder follows.
     pub(super) fn files_followed(&self) -> Option<u64> {
         let conn = self.core.conn().ok()?;
         let count: i64 = conn
@@ -159,7 +146,6 @@ mod tests {
         assert_eq!((next.folders, next.files), (2, Some(7)));
         assert_eq!(next.uptime_seconds, wait + day);
 
-        // Every folder watched sends the first at once.
         let mut watched = Schedule::new(at(0));
         assert!(watched.take(at(0), true, (3, Some(3))).is_some());
     }
@@ -176,8 +162,6 @@ mod tests {
         let day = EVERY.as_secs();
         let mut schedule = Schedule::new(at(1_000));
         assert!(schedule.take(at(1_000), true, (1, Some(1))).is_some());
-        // Half a day passes, the clock goes back a week, and a quarter of a
-        // day passes on the earlier time.
         assert!(
             schedule
                 .take(at(1_000 + day / 2), true, (1, Some(1)))
@@ -189,7 +173,6 @@ mod tests {
         assert!(schedule.take(earlier, true, (1, Some(1))).is_none());
         let later = earlier + Duration::from_secs(day / 4);
         assert!(schedule.take(later, true, (1, Some(1))).is_none());
-        // Three quarters of a day have passed in all, not a week and a half.
         let due = later + Duration::from_secs(day / 4);
         let report = schedule.take(due, true, (1, Some(1))).unwrap();
         assert_eq!(report.uptime_seconds, day);
@@ -198,8 +181,6 @@ mod tests {
     #[test]
     fn a_step_of_years_counts_as_a_day_and_sends_one_report() {
         let day = EVERY.as_secs();
-        // A clock that reads 1970 when the watch starts and the time now once
-        // the network sets it.
         let mut schedule = Schedule::new(SystemTime::UNIX_EPOCH);
         let years = Duration::from_secs(50 * 365 * day);
         let first = schedule
