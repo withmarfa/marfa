@@ -87,7 +87,7 @@ Everything else has a better home, and one fact lives in one place:
 
 So never: narration or restating, history ("previously", "no longer", "used to"), our issue numbers, people, `TODO` or `FIXME` (file an issue), a paragraph where one line does, a contract statement's text (its ID alone, where the code already names IDs), or text repeated between layers. Generated files are never edited by hand: fix their text where it is generated, which for API text is the server's API descriptions.
 
-`scripts/check-comments.ts`, run by `ci.yml`'s `Quick checks`, fails a change whose added whole-line comments carry one of our issue or pull request numbers, `TODO` or `FIXME`, "previously" or "used to be", or that leave a doc paragraph (`///`, `//!` or a `/** */` block) of more than four lines. Lists and code blocks do not count as paragraphs. Generated files, Markdown and agent files are not checked, and `scripts/check-comments.test.ts` pins the rules. A pattern cannot catch everything this section bans, so review holds the rest.
+`scripts/check-comments.ts`, run by `ci.yml`'s `Quick checks`, fails a change whose added whole-line comments carry one of our issue or pull request numbers, `TODO` or `FIXME`, "previously" or "used to be", or that leave a doc paragraph (`///`, `//!` or a `/** */` block) of more than four lines. Lists and code blocks do not count as paragraphs, nor does clap help text (the docs of an item deriving `Parser`, `Args`, `Subcommand` or `ValueEnum`), which `COMMANDS.md` is generated from. Generated files, Markdown and agent files are not checked, and `scripts/check-comments.test.ts` pins the rules. A pattern cannot catch everything this section bans, so review holds the rest.
 
 ## Versions
 
