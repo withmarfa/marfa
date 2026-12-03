@@ -17,9 +17,7 @@ fn assignment(line: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, value))
 }
 
-/// A value as the `compose-go` dotenv parser reads it. A quote with no partner on
-/// the line is left as written, since a multi-line value is beyond a line reader.
-/// `$` and `${}` are not expanded, which needs Compose's environment.
+/// Read as the `compose-go` dotenv parser reads it; `$` and `${}` are not expanded, which needs Compose's environment.
 fn read_value(raw: &str) -> String {
     let raw = raw.trim_start();
     let Some(quote @ ('\'' | '"')) = raw.chars().next() else {
@@ -114,7 +112,6 @@ impl EnvFile {
         Ok(())
     }
 
-    /// Every assignment, with its value read as Compose reads it.
     pub fn entries(&self) -> Vec<(String, String)> {
         self.lines
             .iter()
@@ -135,7 +132,6 @@ impl EnvFile {
     }
 }
 
-/// A secret of 64 hexadecimal characters from the system's random source.
 pub fn secret() -> Result<String, CliError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)

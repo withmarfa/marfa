@@ -1,6 +1,3 @@
-//! Questions asked on the terminal. With `--yes` or no terminal the flag or default
-//! answers, and a question with neither is refused.
-
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use crate::error::CliError;
@@ -33,7 +30,6 @@ impl Prompter {
         Ok(answer.trim().to_string())
     }
 
-    /// One of `options`, by number or by name. `flag` is what to pass instead.
     pub fn choose(
         &self,
         question: &str,

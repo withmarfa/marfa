@@ -1,5 +1,3 @@
-//! Tailscale Serve, which gives a machine on a tailnet an `https` address.
-
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,7 +8,6 @@ use crate::error::CliError;
 
 const MAC_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
-/// A file this user may run, as a shell judges it.
 fn is_program(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let Ok(text) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
@@ -39,7 +36,6 @@ fn resolve(named: Option<&OsStr>, path: Option<&OsStr>, app: &Path) -> Option<Pa
     }
 }
 
-/// A process list (`ps -Axo comm=`) with the Mac app running.
 fn judge_processes(processes: &str, app: &Path) -> Result<(), CliError> {
     if processes
         .lines()
@@ -54,7 +50,6 @@ fn judge_processes(processes: &str, app: &Path) -> Result<(), CliError> {
     }
 }
 
-/// Avoid invoking Tailscale while its installed Mac app is closed.
 fn require_the_app_running(setup: &Setup) -> Result<(), CliError> {
     if !setup.guarded || !setup.app.is_file() {
         return Ok(());
@@ -85,8 +80,7 @@ struct Setup<'a> {
     processes: &'a dyn Fn() -> Result<String, CliError>,
 }
 
-/// The process list a test names in `MARFA_TEST_TAILSCALE_PROCESSES`, in place of `ps`;
-/// a release build reads no such variable.
+/// A test names the process list in `MARFA_TEST_TAILSCALE_PROCESSES`; a release build reads no such variable.
 fn listed_by_test() -> Option<Result<String, CliError>> {
     #[cfg(debug_assertions)]
     if let Some(file) = std::env::var_os("MARFA_TEST_TAILSCALE_PROCESSES") {
@@ -99,7 +93,7 @@ fn listed_by_test() -> Option<Result<String, CliError>> {
     None
 }
 
-/// The app path a test names in `MARFA_TEST_TAILSCALE_APP`; a release build reads no such variable.
+/// A test names the app path in `MARFA_TEST_TAILSCALE_APP`; a release build reads no such variable.
 fn app_by_test() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(app) = std::env::var_os("MARFA_TEST_TAILSCALE_APP") {
@@ -152,7 +146,6 @@ fn run_with(setup: &Setup, args: &[&str]) -> Result<String, CliError> {
     }
 }
 
-/// This machine's name on the tailnet, such as `host.example.ts.net`.
 pub fn dns_name() -> Result<String, CliError> {
     let status: Value = serde_json::from_str(&run(&["status", "--json"])?)
         .map_err(|_| CliError::Install("Tailscale's status was not JSON".into()))?;
@@ -167,7 +160,6 @@ pub fn dns_name() -> Result<String, CliError> {
         })
 }
 
-/// What is served at the root of `https_port`, from `tailscale serve status --json`.
 pub fn served(status: &str, https_port: u16) -> Option<String> {
     let status: Value = serde_json::from_str(status).ok()?;
     let suffix = format!(":{https_port}");
@@ -185,8 +177,6 @@ pub fn served(status: &str, https_port: u16) -> Option<String> {
         })
 }
 
-/// Refuses when the port serves anything but `target` or `previous`, before changing
-/// anything. `true` means `target` is served already.
 pub fn check_free(https_port: u16, target: &str, previous: Option<&str>) -> Result<bool, CliError> {
     let status = run(&["serve", "status", "--json"])?;
     match served(&status, https_port) {
@@ -199,7 +189,7 @@ pub fn check_free(https_port: u16, target: &str, previous: Option<&str>) -> Resu
     }
 }
 
-/// Serves `target` on the tailnet only; a port serving something else is never replaced.
+/// A port serving something else is never replaced.
 pub fn serve(
     https_port: u16,
     target: &str,
@@ -216,7 +206,6 @@ pub fn serve(
     run(&["serve", "--bg", &https, target]).map(|_| ())
 }
 
-/// Stops serving `target` on `https_port`, and only that.
 pub fn unserve(https_port: u16, target: &str, trace: bool) -> Result<bool, CliError> {
     let status = run(&["serve", "status", "--json"])?;
     if served(&status, https_port).as_deref() != Some(target) {

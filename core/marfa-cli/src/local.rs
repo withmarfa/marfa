@@ -130,8 +130,7 @@ fn deadline(timeout: Option<std::time::Duration>) -> Option<std::time::Instant> 
     timeout.map(|timeout| std::time::Instant::now() + timeout)
 }
 
-/// What is left of a deadline, so a read or write that a signal interrupted
-/// and is tried again never waits longer than the timeout it was given.
+/// A read or write that a signal interrupted and is retried never waits longer than its timeout.
 fn remaining(deadline: Option<std::time::Instant>) -> std::io::Result<Option<std::time::Duration>> {
     deadline
         .map(|deadline| {
@@ -218,10 +217,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// A private socket that answers one request. `answer` is handed the
-    /// request head, read to its blank line, and returns the status line,
-    /// content type and body to send. A connection that never comes fails
-    /// the serving thread after five seconds rather than hanging the test.
+    /// A connection that never comes fails the serving thread after five seconds rather than hanging the test.
     fn serve_once(
         label: &str,
         answer: impl FnOnce(&str) -> (&'static str, &'static str, &'static str) + Send + 'static,
@@ -462,9 +458,7 @@ mod tests {
 
     extern "C" fn ignore_signal(_: libc::c_int) {}
 
-    /// Sends SIGUSR1 to `reader` every 10 ms until `stop` is set. The handler
-    /// is installed without SA_RESTART, so a read blocked in the kernel fails
-    /// with EINTR, as one does when a child process exits.
+    /// The handler is installed without SA_RESTART, so a read blocked in the kernel fails with EINTR, as when a child process exits.
     fn interrupt(
         reader: libc::pthread_t,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,

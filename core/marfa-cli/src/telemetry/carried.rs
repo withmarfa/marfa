@@ -1,29 +1,13 @@
-//! The telemetry settings a folder watch started at login carries. A launchd
-//! agent or a systemd user unit does not inherit the shell that ran
-//! `folders autostart on`, so the command writes the settings it finds in its
-//! own environment to one file that only the person can read, beside the
-//! folder registry, and the agent names that file in `MARFA_TELEMETRY_FILE`.
-//! `folders watch`, and no other command, reads the file before it reads the
-//! telemetry settings, so the watch reports as a command run from that shell
-//! does.
-//!
-//! One file holds all of them, and not only the settings that obviously hold
-//! a secret: `OTEL_EXPORTER_OTLP_HEADERS` carries credentials, an endpoint
-//! can carry a user name and password. The agent's own file is readable by
-//! others and holds the path alone.
+//! One file holds all the settings, not only the obvious secrets: `OTEL_EXPORTER_OTLP_HEADERS` carries credentials and an endpoint can carry a user name and password. The agent's own file is readable by others and holds the path alone.
 
 use std::io::Read as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 
-/// Names the file in the agent's environment.
 pub const FILE_ENV: &str = "MARFA_TELEMETRY_FILE";
 
-/// The file's name, beside the folder registry.
 pub const FILE_NAME: &str = "folder-watch.env";
 
-/// Every setting the command line reads to report, in the order the file
-/// lists them. A test fails when a source names one that is missing here.
 pub const NAMES: [&str; 11] = [
     "OTEL_SDK_DISABLED",
     "OTEL_SERVICE_NAME",
@@ -40,17 +24,12 @@ pub const NAMES: [&str; 11] = [
 
 const HEADER: &str = "# Telemetry settings that `marfa folders autostart on` carried from the shell it ran in. Rewritten each time it runs.\n";
 
-/// What `autostart on` carries from its own environment.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Carried {
-    /// The settings that were set, by name and never by value.
     pub names: Vec<&'static str>,
-    /// The file's text, or none where nothing is carried and no file stays.
     pub content: Option<String>,
 }
 
-/// The settings `get` has, or the name of one whose value a line of a file
-/// cannot hold.
 pub fn carry(get: &impl Fn(&str) -> Option<String>) -> Result<Carried, &'static str> {
     let mut names = Vec::new();
     let mut lines = String::new();
@@ -70,8 +49,6 @@ pub fn carry(get: &impl Fn(&str) -> Option<String>) -> Result<Carried, &'static 
     })
 }
 
-/// The settings a file's text holds, ignoring a line that is no setting the
-/// command line reads.
 fn parse(text: &str) -> Vec<(&'static str, String)> {
     text.lines()
         .filter_map(|line| {
@@ -82,9 +59,7 @@ fn parse(text: &str) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// Puts the file's settings into the environment, except one set and not
-/// empty already, so that a command run by hand with its own settings keeps
-/// them.
+/// Not one already set and not empty, so a command run by hand keeps its own settings.
 fn apply(text: &str, get: &impl Fn(&str) -> Option<String>, set: &mut impl FnMut(&str, &str)) {
     for (name, value) in parse(text) {
         if marfa_telemetry::environment::text(get, name).is_none() {
@@ -93,10 +68,7 @@ fn apply(text: &str, get: &impl Fn(&str) -> Option<String>, set: &mut impl FnMut
     }
 }
 
-/// The text of a regular file that only `owner` can read, or what is wrong
-/// with it. Never a value. The file is opened without following a symbolic
-/// link and without waiting, so a link or a named pipe in its place is refused
-/// and never blocks the watch.
+/// Opened without following a symbolic link and without waiting, so a link or a named pipe in its place is refused and never blocks the watch.
 fn read_private(path: &Path, owner: u32) -> Result<String, String> {
     let said = |why: &str| {
         format!(
@@ -125,13 +97,8 @@ fn read_private(path: &Path, owner: u32) -> Result<String, String> {
     Ok(text)
 }
 
-/// The command whose run reads the file: the folder watch, which a login
-/// agent starts, and no other.
 const READER: &str = "marfa folders watch";
 
-/// Reads the file `file` names, if it is set and `command` is the folder
-/// watch, into the environment through `set`. A fault is returned for the
-/// caller to say, and leaves the run without the settings.
 fn load_with(
     command: &str,
     file: Option<std::ffi::OsString>,
@@ -149,10 +116,7 @@ fn load_with(
     Ok(())
 }
 
-/// Reads the file `MARFA_TELEMETRY_FILE` names into this process's
-/// environment, for the folder watch only. Called in `main` before any thread
-/// starts and before the telemetry settings are read. A fault is said on
-/// standard error and leaves the run without the settings.
+/// Called in `main` before any thread starts and before the telemetry settings are read.
 pub fn load(command: &str) {
     // SAFETY: `geteuid` cannot fail.
     let owner = unsafe { libc::geteuid() };
@@ -255,7 +219,6 @@ mod tests {
         assert!(parse("# note\nPATH=/bin\nOTEL_UNKNOWN=1\nnoequals\n").is_empty());
     }
 
-    /// Every setting the reporting code names is one the file carries.
     #[test]
     fn names_every_setting_the_command_line_reads() {
         for source in [
@@ -406,7 +369,6 @@ mod tests {
         ] {
             assert_eq!(reach(command), (Ok(()), vec![]), "{command}");
         }
-        // A file that fails the gate reaches nothing and says why.
         let loose = file_with(&scratch("reach-loose"), 0o644);
         let mut set = Vec::new();
         let result = load_with(

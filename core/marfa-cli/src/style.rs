@@ -1,10 +1,3 @@
-//! Bold and color for the lines people read, drawn only where a person is
-//! reading: the stream is a terminal, `NO_COLOR` is unset or empty, `TERM` is
-//! not `dumb`, and the command was not given `--json`. Each stream is judged
-//! on its own, so a command piped to a program on one side and read on a
-//! terminal on the other draws color on the terminal alone. Every styled
-//! word keeps its text, so a color never carries meaning by itself.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,8 +8,6 @@ pub enum Stream {
 
 static JSON: AtomicBool = AtomicBool::new(false);
 
-/// Called once the command line is read: a command given `--json` draws
-/// nothing.
 pub fn set_json(json: bool) {
     JSON.store(json, Ordering::Relaxed);
 }
@@ -67,9 +58,7 @@ const LABELS: [&str; 7] = [
     "Address", "Point at", "Folder", "Backup", "Settings", "Owner", "Login",
 ];
 
-/// The labels that start the indented lines of a summary, in bold. The
-/// padding after a label stays outside the bold, so the columns line up
-/// whether or not it is drawn.
+/// The padding after a label stays outside the bold, so the columns line up whether or not it is drawn.
 pub fn labelled(stream: Stream, text: &str) -> String {
     text.lines()
         .map(|line| {

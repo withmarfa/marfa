@@ -1,5 +1,4 @@
-//! The Docker engine, reached through its command line. `MARFA_DOCKER` names
-//! another program in its place, which the tests use.
+//! `MARFA_DOCKER` names another program in place of Docker, which the tests use.
 
 use std::ffi::OsString;
 use std::net::IpAddr;
@@ -15,19 +14,15 @@ use serde_json::Value;
 use crate::error::CliError;
 use crate::server::run::REFUSED;
 
-/// Where the image keeps its server and its database.
 const CONTAINER_SERVER: &str = "/usr/local/bin/marfa-server";
 const CONTAINER_DATABASE: &str = "/data/marfa.db";
 /// The first release whose server answers `--can-open`.
 pub const FIRST_ASKED: &str = "0.0.76";
 
-/// How long a server in a container may take to say whether it opens the database, starting the
-/// container included.
 const PROBE_LIMIT: Duration = Duration::from_secs(120);
 
 pub struct Docker {
     program: OsString,
-    /// Say each command that changes something, as it is run.
     trace: bool,
 }
 
@@ -35,7 +30,6 @@ pub struct Docker {
 pub struct ContainerState {
     pub status: String,
     pub health: Option<String>,
-    /// When the container's current run began, on the engine's clock.
     pub started_at: Option<String>,
 }
 
@@ -78,7 +72,6 @@ impl Docker {
         })
     }
 
-    /// The standard output of a command that must succeed.
     fn succeed(&self, args: &[&str]) -> Result<String, CliError> {
         let output = self.output(args)?;
         if output.status.success() {
@@ -88,7 +81,6 @@ impl Docker {
         }
     }
 
-    /// Docker and Compose are installed and the engine answers.
     pub fn check(&self) -> Result<(), CliError> {
         let compose = self.output(&["compose", "version"])?;
         if !compose.status.success() {
@@ -106,7 +98,6 @@ impl Docker {
         Ok(())
     }
 
-    /// Whether the engine answers.
     pub fn running(&self) -> bool {
         self.output(&["info", "--format", "{{.ServerVersion}}"])
             .is_ok_and(|output| output.status.success())
@@ -126,7 +117,6 @@ impl Docker {
         Ok(self.succeed(&args)?.lines().any(|line| line == name))
     }
 
-    /// Returns `None` when the network does not exist.
     pub fn network_gateways(&self, name: &str) -> Result<Option<String>, CliError> {
         if !self.exists(&["network", "ls"], name)? {
             return Ok(None);
@@ -145,8 +135,7 @@ impl Docker {
         })
     }
 
-    /// Whether the registry has this release's image. A registry that cannot
-    /// be reached says nothing, and the pull will say what is wrong.
+    /// A registry that cannot be reached says nothing, and the pull will say what is wrong.
     pub fn release_exists(&self, image: &str, release: &str) -> Result<(), CliError> {
         let reference = format!("{image}:{release}");
         let output = self.output(&["manifest", "inspect", &reference])?;
@@ -167,10 +156,7 @@ impl Docker {
         self.succeed(&["pull", "--quiet", image]).map(|_| ())
     }
 
-    /// What `image`'s server says when it will not run on `settings` and the database in the
-    /// volume `volume`, or `None` when it will, or when it could not be asked: a server asked to
-    /// start judges both again. An image before [`FIRST_ASKED`] knows no such question. The values
-    /// reach the container through this command's environment, never its arguments.
+    /// `None` when it could not be asked: a server asked to start judges both again. An image before [`FIRST_ASKED`] knows no such question. The values reach the container through this command's environment, never its arguments.
     pub fn will_not_open(
         &self,
         image: &str,
@@ -213,7 +199,6 @@ impl Docker {
         self.exists(&["volume", "ls"], name)
     }
 
-    /// Whether the image is already on this machine.
     pub fn image_present(&self, image: &str) -> Result<bool, CliError> {
         Ok(self
             .output(&["image", "inspect", "--format", "{{.Id}}", image])?
@@ -242,8 +227,6 @@ impl Docker {
         Ok(())
     }
 
-    /// Runs `docker compose` on the project in `dir`. With `show`, Docker's
-    /// own progress goes to the terminal's standard error.
     pub fn compose(&self, dir: &Path, args: &[&str], show: bool) -> Result<(), CliError> {
         self.show(&format!(
             "docker compose {}   (in {})",
@@ -298,8 +281,6 @@ impl Docker {
         }))
     }
 
-    /// Runs the `marfa` command inside the container, through its private
-    /// socket, and reads the JSON it prints.
     pub fn marfa_json(&self, name: &str, args: &[&str]) -> Result<Value, CliError> {
         let mut all = vec![
             "exec",
@@ -319,15 +300,12 @@ impl Docker {
         })
     }
 
-    /// What the container's current run has logged, on both streams: all of it, or its last
-    /// `lines`. An earlier run of the container is not this one, so a container whose start
-    /// cannot be read gives `None`, which is not the same as a run that logged nothing.
+    /// An earlier run of the container is not this one, so a container whose start cannot be read gives `None`, which is not the same as a run that logged nothing.
     pub fn run_log(&self, name: &str, lines: Option<usize>) -> Option<String> {
         let started_at = self.container(name).ok().flatten()?.started_at?;
         self.log_since(name, &started_at, lines)
     }
 
-    /// As `run_log`, for a run that began at `started_at`, which the caller has already read.
     pub fn log_since(&self, name: &str, started_at: &str, lines: Option<usize>) -> Option<String> {
         let tail = lines.map(|lines| lines.to_string());
         let mut args = vec!["logs", "--since", started_at];
@@ -354,7 +332,6 @@ impl Docker {
     }
 }
 
-/// Brings the Docker engine up if it is down, on a Mac, and waits for it.
 pub fn ensure_engine(docker: &Docker, seconds: u64, trace: bool) -> Result<(), CliError> {
     if docker.running() {
         return Ok(());

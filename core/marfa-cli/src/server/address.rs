@@ -1,5 +1,3 @@
-//! The sign-in address, as installing and claiming a server set it.
-
 use serde_json::{Value, json};
 
 use crate::commands::config;
@@ -9,7 +7,6 @@ use crate::remote::Remote;
 const KEY: &str = "sign_in_address";
 const CONFIRMATION: &str = "confirm_sign_in_address_change";
 
-/// The address written the way the server reads it.
 pub fn normalise(raw: &str) -> Result<String, CliError> {
     let bad =
         |why: &str| CliError::Usage(format!("{raw} is not an address the server can use: {why}"));
@@ -42,30 +39,22 @@ pub fn normalise(raw: &str) -> Result<String, CliError> {
     })
 }
 
-/// The body that sets the address. Asking for the address is the person's
-/// confirmation of what it moves.
+/// Asking for the address is the person's confirmation of what it moves.
 pub fn change_body(address: &str) -> Value {
     json!({ KEY: address, CONFIRMATION: true })
 }
 
-/// The body that removes the address, so that the server uses its own
-/// machine's.
 pub fn clear_body() -> Value {
     json!({ KEY: Value::Null, CONFIRMATION: true })
 }
 
-/// The stored address in what `config get` answers.
 pub fn stored(config: &Value) -> Option<&str> {
     config.get(KEY).and_then(Value::as_str)
 }
 
-/// What an install wants of the address the server holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want<'a> {
-    /// This address. `asked` says that the person asked for it with this run,
-    /// which is what lets it replace a different one.
     Set { address: &'a str, asked: bool },
-    /// None: the server is reached only from its own machine.
     Clear { asked: bool },
 }
 
@@ -74,10 +63,7 @@ pub enum Settled {
     Unchanged,
     Set,
     Cleared,
-    /// The server holds a different address and nothing asked to move it.
-    Left {
-        held: String,
-    },
+    Left { held: String },
 }
 
 /// An address the server holds is replaced only when the person asked.
@@ -115,7 +101,6 @@ pub fn settle_with(
     }
 }
 
-/// Sets the sign-in address unless held already; returns the address held before, if it changed.
 pub fn ensure(remote: &Remote, raw: &str) -> Result<Option<String>, CliError> {
     let address = normalise(raw)?;
     let settled = settle_with(

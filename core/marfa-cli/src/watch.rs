@@ -17,9 +17,7 @@ use crate::output;
 use crate::remote::Named;
 use crate::storage;
 
-/// How long a pass under way gets to finish once Ctrl-C or `SIGTERM` has
-/// arrived. A pass can wait on a server that never answers, and the stop has
-/// to end the command anyway.
+/// A pass can wait on a server that never answers, and the stop has to end the command anyway.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 
 const POLL: Duration = Duration::from_millis(100);
@@ -64,8 +62,6 @@ pub fn watch(
     result
 }
 
-/// Watches every folder the machine's registry lists, until Ctrl-C,
-/// `SIGTERM` or `stop_after` seconds.
 pub fn watch_every(named: &Named, stop_after: Option<u64>, json: bool) -> Result<(), CliError> {
     let registry = Registry::located().ok_or_else(|| {
         CliError::Watch(
@@ -103,18 +99,12 @@ pub fn watch_every(named: &Named, stop_after: Option<u64>, json: bool) -> Result
     result
 }
 
-/// What a watch over every folder keeps of each folder it opened.
 struct Opened {
     server: String,
-    /// The credential it was opened with, and the refusal it met, so a folder
-    /// whose credential was refused is opened again only with another.
+    /// A folder whose credential was refused is opened again only with another.
     bearer: String,
     refused: Option<Unwatched>,
-    /// The folder's settings file as it stood when another instance was found
-    /// at its server, which is tried again only once one of them changes.
     settings: Option<Vec<u8>>,
-    /// When the server of a folder held for another instance has its root
-    /// read again.
     look_at: Option<Instant>,
     conflicts: folders::Conflicts,
 }
@@ -133,8 +123,6 @@ impl Machine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The refusal a folder's credential met, where `bearer` is the credential
-    /// it met it with: opening it again would only be refused again.
     fn still_refused(&self, dir: &Path, server: &str, bearer: &str) -> Option<Unwatched> {
         self.folders()
             .get(dir)
@@ -148,8 +136,6 @@ impl Machine {
             .and_then(|opened| opened.refused.clone())
     }
 
-    /// Whether the root of a folder held for another instance is to be read
-    /// now, which moves the next read an hour on.
     fn look_due(&self, dir: &Path, now: Instant) -> bool {
         let mut folders = self.folders();
         let Some(opened) = folders.get_mut(dir) else {
@@ -196,13 +182,10 @@ impl Machine {
     }
 }
 
-/// The codes of a watch that ended with its credential.
 const CREDENTIAL_ENDED: [&str; 2] = ["unauthorized", "signed_out"];
 
 const INSTANCE_CHANGED: &str = "instance_changed";
 
-/// How often a folder held for another instance has its server's root read,
-/// to learn whether the folder's own instance answers there again.
 const INSTANCE_LOOK: Duration = Duration::from_secs(3600);
 
 /// [`INSTANCE_LOOK`], or in a debug build the milliseconds a fixture names.
@@ -346,9 +329,6 @@ impl EveryFolder for Machine {
     }
 }
 
-/// The server of the folder at `dir`, where the record has a watch stop the
-/// folder because another instance answers there, and no current watch holds
-/// it since.
 pub fn stopped_for_another_instance(dir: &Path) -> Option<String> {
     let record = WatchRecord::located()?;
     let file = crate::autostart::RecordFile::read(record.path())?;
@@ -360,8 +340,7 @@ pub fn stopped_for_another_instance(dir: &Path) -> Option<String> {
     })
 }
 
-/// Only an entry for the folder `dir` follows now counts, and a pass of that
-/// folder left in step after the entry was last written clears it.
+/// Only an entry for the folder `dir` follows now counts, and a pass of that folder left in step after the entry was last written clears it.
 fn stopped_in(
     file: &crate::autostart::RecordFile,
     dir: &Path,
@@ -399,7 +378,6 @@ fn stopped_in(
     stopped && !held
 }
 
-/// Said once: the watch goes on without the record other programs read.
 fn record_unwritten(json: bool, path: &Path, reason: &str) {
     if json {
         let _ = output::line_of(
@@ -457,8 +435,6 @@ fn taken_back() -> Value {
     serde_json::json!({ "watching": true, "taken_back": true })
 }
 
-/// How a watch says what happens: a watch of one folder as it always has, and
-/// a watch over every folder in one line each, naming its folder.
 #[derive(Clone, Copy)]
 struct Say<'a> {
     json: bool,
@@ -482,7 +458,6 @@ impl Say<'_> {
         }
     }
 
-    /// A line for a person on stderr, in either mode.
     fn note(&self, text: &str) {
         match self.dir {
             None => crate::errln!("{text}"),
@@ -512,10 +487,7 @@ fn prefixed(dir: &Path, text: &str) -> String {
         .join("\n")
 }
 
-/// The watch's result once it ends, or `Ok` once `interrupted` has been true
-/// for `grace` and the watch still has not ended. That watch is left to the
-/// process's end: what a pass had not finished stays queued or on disk for the
-/// next one.
+/// Once `interrupted` has been true for `grace` and the watch has not ended, it is left to the process's end: what a pass had not finished stays queued or on disk for the next one.
 fn await_end(
     ended: &mpsc::Receiver<Result<(), CliError>>,
     interrupted: impl Fn() -> bool,
@@ -541,8 +513,6 @@ fn await_end(
     }
 }
 
-/// Watches `folder` until the stop, letting it go to a command that asks
-/// for it and taking it back once that command ends.
 fn keep_in_step(
     mut folder: Folder,
     server: &Server,
@@ -556,9 +526,7 @@ fn keep_in_step(
     let url = server.url.as_str();
     let mut conflicts = folders::Conflicts::default();
     let mut timed = false;
-    // Whether the last thing said of the folder is that it was let go.
     let mut let_go = false;
-    // What to say once the folder is watched again.
     let mut back: Option<Back> = None;
     // A directory paused before the watch began is refused; one paused under it is waited for.
     let mut begun = false;
@@ -661,8 +629,6 @@ enum Back {
 
 const HELD_LINE: &str = "held by another process, not the command it was let go to; watched again once that process lets it go";
 
-/// A folder held with no command asking for it for longer than a command
-/// waits is another process's, and is said to be, once.
 fn held_elsewhere(say: Say<'_>, record: Option<&WatchRecord>, root: &Path) -> Result<(), CliError> {
     if let Some(record) = record {
         record.unwatched(root, Some(CoreError::ReadingHandle.code()));
@@ -695,8 +661,6 @@ fn ended(server: &str, error: WatchError<CliError>) -> CliError {
     }
 }
 
-/// The sign-in that ended, as the commands that send say it: to run
-/// `marfa login`.
 fn signed_out(error: CoreError) -> CliError {
     match error {
         CoreError::RenewalFailed(cause) => signed_out(*cause),
@@ -818,8 +782,6 @@ fn tell(
     }
 }
 
-/// The exit a one-off command gives a refused credential: nothing this watch
-/// sends can land until a person replaces it.
 fn refused_credential(server: &str, said: &CoreError) -> CliError {
     CliError::Core(CoreError::Unauthorized {
         server: said.answer().map(Box::new),
@@ -831,9 +793,6 @@ fn refused_credential(server: &str, said: &CoreError) -> CliError {
     })
 }
 
-/// What the pass sent to the server and what came of it, in the words a push
-/// uses for the same numbers, with the changes it left undelivered for the
-/// next pass.
 fn drain_clause(report: &marfa_core::DrainReport) -> String {
     let mut clause = crate::output::folder_counts(report);
     if let Some(undelivered) = crate::output::folder_undelivered(report, "the next pass") {
@@ -842,10 +801,7 @@ fn drain_clause(report: &marfa_core::DrainReport) -> String {
     clause
 }
 
-/// The lines for what stands in this pass. The other notices are all said
-/// when any of them changes; the refusal of the folder's title lookups only
-/// when it changes itself, so a held file or an excluded secret does not say
-/// an unchanged refusal again.
+/// The refusal of the folder's title lookups is said only when it changes itself, so a held file or an excluded secret does not say an unchanged refusal again.
 fn standing(
     scanned: &marfa_core::ScanReport,
     pulled: &marfa_core::PullReport,

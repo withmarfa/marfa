@@ -1,5 +1,3 @@
-//! The system account a server runs as when root installs it on Linux.
-
 use std::ffi::CString;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -46,8 +44,6 @@ pub fn lookup(name: &str) -> Option<Identity> {
     })
 }
 
-/// The group with this number: its name and every account in it, named in the
-/// group or having it as its primary group.
 fn group_of(gid: u32) -> Option<(String, Vec<String>)> {
     let mut buffer = vec![0u8; 65_536];
     let mut group = std::mem::MaybeUninit::<libc::group>::uninit();
@@ -88,7 +84,6 @@ fn group_of(gid: u32) -> Option<(String, Vec<String>)> {
     Some((name, members))
 }
 
-/// Every account whose primary group is `gid`.
 fn primary_members(gid: u32) -> Vec<String> {
     let mut names = Vec::new();
     // SAFETY: the command is single-threaded where it reads the account
@@ -140,7 +135,6 @@ fn judge_group(group: Option<(String, Vec<String>)>) -> Result<(), CliError> {
     )))
 }
 
-/// Refuses an existing account whose primary group is not its own.
 pub fn check_group() -> Result<(), CliError> {
     match lookup(NAME) {
         Some(identity) => judge_group(group_of(identity.gid)),
@@ -148,7 +142,6 @@ pub fn check_group() -> Result<(), CliError> {
     }
 }
 
-/// The name `loginctl` knows the account by, or its number.
 pub fn current_user() -> String {
     ["USER", "LOGNAME"]
         .iter()
@@ -157,7 +150,6 @@ pub fn current_user() -> String {
         .unwrap_or_else(|| unsafe { libc::getuid() }.to_string())
 }
 
-/// The account, made if it is missing, with the install's folder as its home.
 pub fn ensure(dir: &Path, trace: bool) -> Result<Identity, CliError> {
     if let Some(identity) = lookup(NAME) {
         return Ok(identity);
@@ -201,7 +193,7 @@ pub fn ensure(dir: &Path, trace: bool) -> Result<Identity, CliError> {
     })
 }
 
-/// Where `useradd` is, for a root whose `PATH` has no system folder.
+/// For a root whose `PATH` has no system folder.
 fn useradd() -> &'static str {
     ["/usr/sbin/useradd", "/sbin/useradd", "/usr/bin/useradd"]
         .into_iter()
@@ -209,8 +201,7 @@ fn useradd() -> &'static str {
         .unwrap_or("useradd")
 }
 
-/// A command that runs as the account. Changing the user from root drops
-/// root's other groups too.
+/// Changing the user from root drops root's other groups too.
 pub fn command_as(identity: Identity, program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
     command.uid(identity.uid).gid(identity.gid);

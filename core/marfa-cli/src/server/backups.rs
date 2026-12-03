@@ -1,11 +1,8 @@
-//! What a server's `/health` says of backups, in words for the person who installed it.
-
 use serde_json::{Value, json};
 
 const TURNED_OFF: &str = "Scheduled backups are turned off, because backup_interval_seconds is 0. \
                           A backup is taken only when you ask for one.";
 
-/// The `backups` object of a public `/health` answer.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Said {
     status: String,
@@ -24,15 +21,12 @@ impl Said {
         })
     }
 
-    /// What the server answers now, or `None` when it does not answer.
     pub fn ask(agent: &ureq::Agent, port: u16) -> Option<Said> {
         let mut response = agent.get(&super::health_url(port)).call().ok()?;
         Said::of(&response.body_mut().read_json::<Value>().ok()?)
     }
 
-    /// What a person should be told, or `None` when backups are running well. `docker` is
-    /// whether the server runs in a container, where a folder must be mounted into it first.
-    /// Commands name `address`, or they reach the server the machine used last.
+    /// `docker` says whether a folder must be mounted into the container first. Commands name `address`, or they reach the server the machine used last.
     pub fn words(&self, docker: bool, address: &str) -> Option<String> {
         let server = format!("--url {}", crate::hint::shell_word(address));
         match (self.status.as_str(), self.reason.as_deref()) {

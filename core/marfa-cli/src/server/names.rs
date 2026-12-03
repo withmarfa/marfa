@@ -1,5 +1,4 @@
-//! The names of the server's settings that this command writes or reads. A
-//! rename in the server is one edit here.
+//! A rename in the server is one edit here.
 
 pub const PORT: &str = "MARFA_PORT";
 pub const LISTEN_HOST: &str = "MARFA_LISTEN_HOST";
@@ -11,7 +10,6 @@ pub const AUTH_SECRET: &str = "MARFA_AUTH_SECRET";
 pub const PROXY_CIDRS: &str = "MARFA_TRUSTED_PROXY_CIDRS";
 pub const PROXY_HEADER: &str = "MARFA_TRUSTED_PROXY_HEADER";
 
-/// The two secrets, made once.
 pub const SECRETS: [&str; 2] = [KEY_SALT, AUTH_SECRET];
 
 /// `install` refuses a settings file that sets one, because the folder decides them.

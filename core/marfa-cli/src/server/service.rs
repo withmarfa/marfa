@@ -1,5 +1,3 @@
-//! The service manager of a native server, and the calls to its private socket.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -14,8 +12,7 @@ use crate::server::docker::Docker;
 use crate::server::systemd::{self, Linger, Scope};
 use crate::server::{launchd, native};
 
-/// The program that runs the `marfa` commands that talk to the server's
-/// socket, in place of this one. The tests use it.
+/// Names a program that runs the socket commands in place of this one; the tests use it.
 const CONTROL_ENV: &str = "MARFA_SERVER_CONTROL";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +41,6 @@ impl Manager {
         .find(|manager| manager.name() == name)
     }
 
-    /// The manager for a new install on this machine.
     pub fn here() -> Result<Manager, CliError> {
         let stand_in = std::env::var_os(crate::autostart::ROOT_ENV).is_some_and(|v| !v.is_empty());
         if cfg!(target_os = "macos") {
@@ -68,7 +64,6 @@ impl Manager {
         }
     }
 
-    /// Whether this account can manage a service of this kind.
     pub fn check_account(self) -> Result<(), CliError> {
         match (self, account::is_root()) {
             (Manager::SystemdSystem, false) => Err(CliError::Usage(
@@ -102,15 +97,11 @@ pub struct Service<'a> {
 
 const RESTART_WAIT: Duration = Duration::from_secs(4);
 
-/// What a start left to say.
 pub struct Started {
     pub linger: Option<Linger>,
-    /// A restart whose process ID the manager did not report, so that only
-    /// the server's answer on its port can confirm it.
     pub unconfirmed: Option<When>,
 }
 
-/// Whether the manager gave no process ID before the restart or after it.
 #[derive(Clone, Copy)]
 pub enum When {
     Before,
@@ -122,7 +113,6 @@ impl Started {
         self.unconfirmed.is_none()
     }
 
-    /// Says plainly what the restart left unconfirmed.
     pub fn say_unconfirmed(&self, port: u16) {
         if let Some(when) = self.unconfirmed {
             let when = match when {
@@ -137,7 +127,6 @@ impl Started {
 }
 
 impl Service<'_> {
-    /// What a person calls it.
     pub fn describe(&self) -> String {
         match self.manager {
             Manager::Launchd => format!("the launchd agent {}", launchd::label(self.name)),
@@ -157,7 +146,6 @@ impl Service<'_> {
         }
     }
 
-    /// The `marfa` the service's definition runs, as the definition names it.
     pub fn program(&self) -> Result<PathBuf, String> {
         let file = match self.manager {
             Manager::Launchd => launchd::installed(self.name, self.dir),
@@ -179,9 +167,7 @@ impl Service<'_> {
             .ok_or_else(|| format!("{} names no program to run", file.display()))
     }
 
-    /// The release the install runs: that of the `marfa-server` beside the `marfa` the service
-    /// runs, which `server run` starts. A self-update swaps that program in place, so it is the
-    /// one record of the release that cannot fall behind.
+    /// A self-update swaps the `marfa-server` beside the `marfa` the service runs, so its release cannot fall behind.
     pub fn release(&self) -> Result<String, String> {
         let program = self.program()?;
         let real = std::fs::canonicalize(&program).map_err(|error| {
@@ -201,8 +187,7 @@ impl Service<'_> {
         release_of(&server, ASK_LIMIT)
     }
 
-    /// With `restart` the server is replaced whatever the process ID query says,
-    /// since it reads its settings only at start.
+    /// With `restart` the server is replaced whatever the process ID query says, since it reads its settings only at start.
     pub fn on(
         &self,
         autostart: bool,
@@ -274,7 +259,6 @@ impl Service<'_> {
         }
     }
 
-    /// The process the manager runs the service as, while it runs one.
     pub fn process_id(&self) -> Option<u32> {
         match self.manager {
             Manager::Launchd => launchd::process_id(self.name),
@@ -282,8 +266,6 @@ impl Service<'_> {
         }
     }
 
-    // Confirms by a changed process ID when the manager reports both, and
-    // says which one it could not read when it does not.
     fn await_new_process(&self, before: u32) -> Result<Option<When>, CliError> {
         let deadline = Instant::now() + RESTART_WAIT;
         loop {
@@ -317,7 +299,6 @@ impl Service<'_> {
         }
     }
 
-    /// Whether it was running.
     pub fn stop(&self) -> Result<bool, CliError> {
         match self.manager {
             Manager::Launchd => launchd::stop(self.name, self.trace),
@@ -332,7 +313,6 @@ impl Service<'_> {
         }
     }
 
-    /// Whether it starts again by itself after the machine or login does.
     pub fn at_boot(&self) -> bool {
         match self.manager {
             Manager::Launchd => launchd::at_login(self.name),
@@ -340,7 +320,6 @@ impl Service<'_> {
         }
     }
 
-    /// Removes the service. Whether there was one.
     pub fn off(&self) -> Result<bool, CliError> {
         match self.manager {
             Manager::Launchd => launchd::off(self.name, self.dir, self.trace),
@@ -348,8 +327,7 @@ impl Service<'_> {
         }
     }
 
-    /// Where the log stands now, so that a later read can leave out what was
-    /// logged before: an earlier refusal is not this one.
+    /// Where the log stands now, so a later read can leave out an earlier refusal.
     pub fn mark(&self) -> Mark {
         match self.manager {
             Manager::Launchd => Mark::Bytes(
@@ -362,13 +340,10 @@ impl Service<'_> {
         }
     }
 
-    /// The last lines the server logged, where this manager keeps them.
     pub fn log_tail(&self, lines: usize) -> String {
         self.log_after(None, lines).unwrap_or_default()
     }
 
-    /// The last `lines` lines this service has logged that its log still holds, a file that
-    /// begins again being the only loss. Further back than `log_tail` reaches.
     pub fn log_held(&self, lines: usize) -> Option<String> {
         match (self.manager, launchd::server_log(self.name)) {
             (Manager::Launchd, Ok(path)) => Some(tail_of_file_from(&path, 0, lines)),
@@ -377,8 +352,7 @@ impl Service<'_> {
         }
     }
 
-    /// The last lines logged since `mark`, or ever. `None` when the log could not be read, which
-    /// is not the same as a log that holds nothing.
+    /// `None` when the log could not be read, which is not a log that holds nothing.
     pub fn log_after(&self, mark: Option<&Mark>, lines: usize) -> Option<String> {
         Some(match self.manager {
             Manager::Launchd => {
@@ -408,14 +382,12 @@ impl Service<'_> {
     }
 }
 
-/// Where a log stood.
 pub enum Mark {
     Bytes(u64),
     Journal(Vec<systemd::Position>),
 }
 
-/// The last `lines` lines of a file after its first `from` bytes, which a
-/// file that has since been moved aside and begun again does not have.
+/// After the first `from` bytes, which a file moved aside and begun again does not have.
 fn tail_of_file_from(path: &Path, from: u64, lines: usize) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = std::fs::File::open(path) else {
@@ -432,7 +404,6 @@ fn tail_of_file_from(path: &Path, from: u64, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// The last `lines` lines of a file, read from its end.
 pub fn tail_of_file(path: &Path, lines: usize) -> String {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = std::fs::File::open(path) else {
@@ -483,14 +454,12 @@ fn socket_command(
     command
 }
 
-/// How this command reaches the server's private socket.
 pub enum Control<'a> {
     Container {
         docker: &'a Docker,
         name: &'a str,
     },
     Process {
-        /// The install folder, where the call runs.
         dir: PathBuf,
         socket: PathBuf,
         as_account: Option<Identity>,
@@ -512,7 +481,6 @@ impl<'a> Control<'a> {
         })
     }
 
-    /// Runs a `marfa` command through the socket and reads the JSON it prints.
     pub fn json(&self, args: &[&str]) -> Result<Value, CliError> {
         match self {
             Control::Container { docker, name } => docker.marfa_json(name, args),

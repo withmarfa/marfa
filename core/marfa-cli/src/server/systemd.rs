@@ -1,6 +1,4 @@
-//! The server as a systemd service on Linux: a user unit, or a system unit run as the
-//! `marfa` account under root. `MARFA_AUTOSTART_ROOT` stands in for the file system's
-//! root, with the tools to run in its `bin`, as for `folders autostart`.
+//! `MARFA_AUTOSTART_ROOT` stands in for the file system's root, with the tools to run in its `bin`, as for `folders autostart`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,9 +11,7 @@ use crate::server::account;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
-    /// In the person's own account.
     User,
-    /// For the whole machine, running as the `marfa` account.
     System,
 }
 
@@ -28,11 +24,9 @@ pub struct Unit {
     pub binary: PathBuf,
     pub dir: PathBuf,
     pub scope: Scope,
-    /// Nothing the service runs or keeps is under `/home` or `/root`.
     pub protect_home: bool,
 }
 
-/// Whether none of the paths is somewhere `ProtectHome` would hide.
 pub fn clear_of_home(paths: &[&Path]) -> bool {
     paths
         .iter()
@@ -98,7 +92,6 @@ fn stand_in() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Where the unit file goes.
 pub fn file(scope: Scope, name: &str) -> Result<PathBuf, CliError> {
     let unit = service(name);
     Ok(match (scope, stand_in()) {
@@ -164,8 +157,6 @@ fn ran(scope: Scope, arguments: &[&str], trace: bool) -> Result<Output, CliError
     })
 }
 
-/// Runs systemctl and refuses on a failure, with what it said and the command
-/// to run by hand.
 fn must(scope: Scope, arguments: &[&str], trace: bool) -> Result<(), CliError> {
     let output = ran(scope, arguments, trace)?;
     if output.status.success() {
@@ -178,8 +169,6 @@ fn must(scope: Scope, arguments: &[&str], trace: bool) -> Result<(), CliError> {
     )))
 }
 
-/// Whether the person's own systemd answers, which a login session or
-/// lingering gives.
 pub fn user_session() -> Result<(), CliError> {
     let output = ran(Scope::User, &["show-environment"], false)?;
     if output.status.success() {
@@ -197,7 +186,6 @@ pub fn active(scope: Scope, name: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// The process systemd runs the service as, while it runs one.
 pub fn process_id(scope: Scope, name: &str) -> Option<u32> {
     let output = ran(
         scope,
@@ -222,7 +210,6 @@ pub fn installed(scope: Scope, name: &str) -> bool {
     file(scope, name).is_ok_and(|path| path.exists())
 }
 
-/// A service already running on the same unit is left running. Returns whether the unit changed.
 pub fn on(unit: &Unit, at_boot: bool, trace: bool) -> Result<bool, CliError> {
     let path = file(unit.scope, &unit.name)?;
     if let Some(folder) = path.parent() {
@@ -271,7 +258,6 @@ pub fn stop(scope: Scope, name: &str, trace: bool) -> Result<bool, CliError> {
     Ok(true)
 }
 
-/// Stops the service, takes it out of boot, and removes the unit.
 pub fn off(scope: Scope, name: &str, trace: bool) -> Result<bool, CliError> {
     let path = file(scope, name)?;
     let existed = path.exists();
@@ -287,13 +273,10 @@ pub fn off(scope: Scope, name: &str, trace: bool) -> Result<bool, CliError> {
     Ok(existed)
 }
 
-/// What the machine does about the account running at boot with nobody
-/// logged in.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Linger {
     Already,
     Enabled,
-    /// `loginctl` refused: what it said.
     Refused(String),
 }
 
@@ -319,14 +302,10 @@ pub fn linger(trace: bool) -> Result<Linger, CliError> {
     })
 }
 
-/// Where one journal selection stood before a start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Position {
-    /// The selection held no entry, so everything it holds later is the start's.
     Start,
-    /// The cursor of its last entry.
     After(String),
-    /// The journal could not be asked.
     Unknown,
 }
 
@@ -355,8 +334,7 @@ fn journalctl(program: &Path, selection: &[String], more: &[&str]) -> Option<Str
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// The cursor of each selection's last entry, to read what is logged after it. A time would
-/// leave a line logged in the same second as the start on the wrong side.
+/// A cursor, not a time, which would put a line logged in the same second as the start on the wrong side.
 pub fn journal_mark(scope: Scope, name: &str) -> Vec<Position> {
     marked_by(&tool("journalctl"), scope, name)
 }
@@ -379,8 +357,7 @@ fn marked_by(program: &Path, scope: Scope, name: &str) -> Vec<Position> {
         .collect()
 }
 
-/// The last `lines` lines the unit logged, or those after `mark`. `None` when the journal
-/// could not be read, which is not the same as a journal that holds nothing.
+/// `None` when the journal could not be read, which is not a journal that holds nothing.
 pub fn log_tail(
     scope: Scope,
     name: &str,
@@ -430,8 +407,6 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    /// A journal in a file, one line per entry, whose cursor is the number of its entries, and
-    /// which answers as `journalctl` does for the options the command line uses.
     fn journal_in(folder: &Path) -> PathBuf {
         let program = folder.join("journalctl");
         std::fs::write(
@@ -493,7 +468,6 @@ else cat "$J"; fi
                 .unwrap()
                 .contains("refused by an earlier start")
         );
-        // A journal with nothing before the start gives everything after it.
         let empty = tempfile::tempdir().unwrap();
         let program = journal_in(empty.path());
         let mark = marked_by(&program, Scope::System, "marfa");

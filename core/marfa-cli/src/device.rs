@@ -1261,8 +1261,6 @@ pub enum DeviceFoldersCommand {
     },
 }
 
-/// The states a listing names for the core: `any` is every state, and the
-/// core refuses it beside another.
 fn states_of(states: Vec<StateFilter>) -> (Option<Vec<marfa_core::ItemState>>, bool) {
     let all = states.contains(&StateFilter::Any);
     let named = states
@@ -1278,8 +1276,6 @@ fn states_of(states: Vec<StateFilter>) -> (Option<Vec<marfa_core::ItemState>>, b
     (given(named), all)
 }
 
-/// A store found damaged part way through a read is named, with what its
-/// queue holds where the store can be read to say so.
 pub fn run(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError> {
     let db = args.db.clone();
     run_on(args, named, json).map_err(|error| match (error, db) {
@@ -1479,8 +1475,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 }
                 .open(None)?,
             );
-            // Once the store is open, so that an interrupt before then ends
-            // the command as it always did.
+            // Once the store is open, so an interrupt before then ends the command as it always did.
             stop_on_interrupt();
             let stop = stop_after(r#for);
             // The line is printed once the watch is joined, which read the
@@ -1575,7 +1570,6 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             let text = match (text, file) {
                 (Some(text), _) => text,
                 (None, Some(file)) => crate::commands::read_text(&file)?,
-                // clap refuses this; reached only if the argument rules drift.
                 (None, None) => {
                     return Err(CliError::Invalid(
                         "a text is needed: TEXT, or --file PATH".into(),
@@ -1854,8 +1848,7 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
                 json,
             ),
             BlobsCommand::Get { hash } => {
-                // No server is required: held bytes need none, and without
-                // one a missing blob is absent rather than a usage error.
+                // No server is required: held bytes need none, and without one a missing blob is absent rather than a usage error.
                 let held = store.open(named.session_if_named()?)?.blob(&hash)?;
                 let path = held.path();
                 output::report(
@@ -2288,7 +2281,6 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
             } = match (&id, reason) {
                 (Some(id), reason) => core.release_one(id, reason)?,
                 (None, Some(reason)) => core.release_reason_report(reason)?,
-                // clap refuses this; reached only if the argument rules drift.
                 (None, None) => {
                     return Err(CliError::Invalid(
                         "name a queued write to release, or a reason to release every write blocked for it".into(),
@@ -2565,7 +2557,6 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
     .map(|()| Exit::Done)
 }
 
-/// Said only where a read of `read_only` moved items, which no event counted.
 fn read_only_said(held: u64) -> String {
     if held == 0 {
         String::new()
@@ -2690,7 +2681,6 @@ fn attachments_text(attachments: &marfa_core::Attachments) -> String {
     text
 }
 
-/// A repeatable flag given no value leaves the filter unset.
 fn given<T>(values: Vec<T>) -> Option<Vec<T>> {
     (!values.is_empty()).then_some(values)
 }
@@ -2846,8 +2836,6 @@ fn blocked_reason() -> impl clap::builder::TypedValueParser<Value = marfa_core::
     .try_map(|reason| reason.parse::<marfa_core::BlockedReason>())
 }
 
-/// One line for a change: its event, the item or edge it was about, the
-/// cursor it left, and why or what, where it has more to say.
 fn change_line(change: &marfa_core::Change) -> String {
     format!(
         "{} {} (cursor {}){}",
@@ -2889,11 +2877,8 @@ fn change_line(change: &marfa_core::Change) -> String {
     )
 }
 
-/// Prints each change a watch tells. A line that cannot be written, or a watch
-/// that fails, raises `stop` and leaves its error for the command to end with.
 struct Printing {
     json: bool,
-    /// Prints a save as `saved (data version N)`, as `changes` always has.
     saves: bool,
     stop: &'static AtomicBool,
     problem: Mutex<Option<CliError>>,
@@ -2938,8 +2923,6 @@ impl marfa_core::WatchListener for Printing {
     }
 }
 
-/// Watches the store until `stop` is raised, printing each change. `joined`
-/// runs once the watch is joined.
 fn watching(
     core: &Arc<Core>,
     stop: &'static AtomicBool,
@@ -3009,8 +2992,7 @@ impl Store {
         Ok(core)
     }
 
-    /// A reader resolves no server: the core refuses server commands on a
-    /// reading handle, so it needs no credential.
+    /// A reader resolves no server: the core refuses server commands on a reading handle.
     fn open_with_server(&self, named: &Named) -> Result<Core, CliError> {
         if self.reader {
             return self.open(None);

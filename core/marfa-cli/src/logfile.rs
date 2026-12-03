@@ -1,6 +1,3 @@
-//! A watch's output written to a file of bounded size, for a watch that a
-//! service manager runs with no terminal to print to.
-
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
@@ -11,20 +8,13 @@ use std::time::Duration;
 use crate::error::CliError;
 use crate::interrupt;
 
-/// The size at which the file is moved aside and started afresh.
 pub const LIMIT: u64 = 1024 * 1024;
 
-/// The name, beside the log, of the file the launchd agent names for the
-/// watch's own standard output and standard error.
 pub const LAUNCHD_NAME: &str = "folder-watch.launchd.log";
 
-/// How often a running watch looks at the file's size.
 const LOOK: Duration = Duration::from_secs(10);
 
-/// Points standard output and standard error at `path`, moving a file that
-/// has reached [`LIMIT`] aside first, and goes on doing so while the process
-/// runs. Call before the command makes any thread but those that
-/// `interrupt::spawn_apart`.
+/// Call before the command makes any thread but those that `interrupt::spawn_apart`.
 pub fn redirect(path: &Path) -> Result<(), CliError> {
     let path = std::path::absolute(path)?;
     // A watch that cannot open its log fails and is started again, and each
@@ -59,9 +49,6 @@ fn is_full(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|file| file.len() >= LIMIT)
 }
 
-/// Writes the last line of a watch that Ctrl-C or `SIGTERM` stopped, to the
-/// log standard error now is. A line that cannot be written changes nothing:
-/// the watch has stopped either way.
 pub fn note_stop() {
     if let Some(stop) = interrupt::stopped_by() {
         write_stop(&mut crate::output::stderr(), &now(), &stop);
@@ -76,14 +63,12 @@ fn stop_line(at: &str, stop: &interrupt::Stop) -> String {
     format!("{at} folders watch stopped by {}\n", stop.describe())
 }
 
-/// The name a full file is moved to, replacing the one before it.
 pub fn older(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".1");
     PathBuf::from(name)
 }
 
-/// A file someone removed is no failure: the next one is opened afresh.
 fn set_aside(path: &Path) -> io::Result<()> {
     match std::fs::rename(path, older(path)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -91,9 +76,7 @@ fn set_aside(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Moves the file aside and leaves an empty one for its owner alone at the
-/// name, since launchd opens the file it names as the job starts and would
-/// make a missing one readable by others.
+/// Leaves an empty file for its owner alone at the name, since launchd opens the file it names as the job starts and would make a missing one readable by others.
 fn set_aside_and_remake(path: &Path) -> io::Result<()> {
     set_aside(path)?;
     OpenOptions::new()
@@ -129,8 +112,7 @@ fn attach(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The size of the file standard output now writes to, which is the one
-/// attached even after someone removed or moved it.
+/// The file standard output writes to, which is the attached one even after someone removed or moved it.
 fn attached_len() -> Option<u64> {
     // SAFETY: `stat` is written by `fstat` before it is read.
     unsafe {
@@ -161,7 +143,6 @@ mod tests {
         set_aside(&path).unwrap();
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(older(&path)).unwrap(), "older");
-        // Nothing to move is no failure.
         set_aside(&path).unwrap();
         assert_eq!(std::fs::read_to_string(older(&path)).unwrap(), "older");
         std::fs::remove_dir_all(&dir).unwrap();

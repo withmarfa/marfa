@@ -1,7 +1,3 @@
-//! Before the CLI starts a folder's first sync or its watch, it warns once
-//! per folder per run when the folder's directory is in cloud-synced or
-//! network storage, and goes on. The core says which storage; this says it.
-
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,8 +9,6 @@ type Warned = Mutex<Option<HashSet<PathBuf>>>;
 
 static WARNED: Warned = Mutex::new(None);
 
-/// Warns on standard error, once per run for this folder, if its directory
-/// sits in cloud-synced or network storage. For a folder just added.
 pub fn warn(folder: &Folder) {
     warn_with(
         folder.root(),
@@ -24,9 +18,7 @@ pub fn warn(folder: &Folder) {
     );
 }
 
-/// Warns on standard error, and goes on, if git tracks the directory of a
-/// folder just added. Only the add says it: where a folder sits is chosen
-/// there, and a watch would repeat advice that no longer changes anything.
+/// Only the add says it: where a folder sits is chosen there, and a watch would repeat advice that no longer changes anything.
 pub fn warn_git(folder: &Folder) {
     if folder.git_tracked() {
         let _ = writeln!(crate::output::stderr(), "{}", git_notice(folder.root()));
@@ -40,8 +32,6 @@ fn git_notice(dir: &Path) -> String {
     )
 }
 
-/// The same for a folder whose watch has started, where the watch has said
-/// already what it found.
 pub fn warn_of(dir: &Path, cause: &StorageCause) {
     warn_with(
         dir,
@@ -51,10 +41,7 @@ pub fn warn_of(dir: &Path, cause: &StorageCause) {
     );
 }
 
-/// The lock is held only to look and to record, never across `cause`, which
-/// reads the file system and can wait on a mount that does not answer: one
-/// folder's wait must not hold up another's warning. Two callers racing on
-/// one folder both ask, and the one that records it prints.
+/// The lock is held only to look and to record, never across `cause`, which reads the file system and can wait on a mount that does not answer.
 fn warn_with(
     dir: &Path,
     cause: &dyn Fn() -> Option<StorageCause>,

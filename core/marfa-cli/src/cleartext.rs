@@ -1,6 +1,4 @@
-//! Before the CLI sends a credential over `http` to a host that is not
-//! this machine, it warns once per address and goes on: an owner's private
-//! network may already be encrypted below the address.
+//! Warns once per address before a credential goes over `http` to another host; a private network may already be encrypted below the address.
 
 use std::io::Write;
 use std::sync::Mutex;
@@ -17,19 +15,14 @@ thread_local! {
     static GUARDED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Silences the warning for the rest of the run.
 pub fn allow() {
     ALLOWED.store(true, Ordering::Relaxed);
 }
 
-/// `MARFA_ALLOW_HTTP` set to a true word; empty, unset or any other value
-/// leaves the warning on.
 pub fn allowed_by_environment() -> bool {
     crate::environment::flag("MARFA_ALLOW_HTTP")
 }
 
-/// The origin and the warning for a plain `http` address on another host;
-/// nothing for `https`, for this machine, or for what is no URL.
 fn notice(address: &str) -> Option<(String, String)> {
     let url = Url::parse(address).ok()?;
     if url.scheme() != "http" || is_loopback(&url) {
@@ -42,8 +35,6 @@ fn notice(address: &str) -> Option<(String, String)> {
     Some((origin, text))
 }
 
-/// Warns, once per origin, before a credential, a device code or a refresh
-/// token is sent to `address`.
 pub fn guard(address: &str) {
     #[cfg(test)]
     GUARDED.with(|guarded| guarded.borrow_mut().push(address.to_string()));
@@ -63,7 +54,6 @@ pub fn guard(address: &str) {
     let _ = writeln!(crate::output::stderr(), "{text}");
 }
 
-/// The addresses `guard` was called with on this thread, oldest first.
 #[cfg(test)]
 pub fn guarded() -> Vec<String> {
     GUARDED.with(|guarded| guarded.borrow().clone())

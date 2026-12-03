@@ -1,6 +1,3 @@
-//! What `marfa server install` writes: the Compose file, which is the same
-//! for every install, and the two settings files beside it.
-
 use marfa_acl::Exposure;
 use std::fs;
 use std::io::{Read, Write};
@@ -72,8 +69,7 @@ pub const SETTINGS_HEADER: &str = "\
 # copy of this file outside this folder: neither secret is stored in the data,
 # and a server started on the data without them refuses every key.";
 
-/// Who owns a file and who can read it. A file with no owner named belongs to
-/// whoever makes it.
+/// A file with no owner named belongs to whoever makes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Perms {
     pub mode: u32,
@@ -124,7 +120,6 @@ pub fn kept(account: Option<Identity>) -> Kept {
     }
 }
 
-/// What an install of this service manager keeps.
 pub fn kept_for(manager: Option<Manager>) -> Kept {
     kept(
         (manager == Some(Manager::SystemdSystem))
@@ -144,8 +139,7 @@ fn no_follow() -> i32 {
     libc::O_NOFOLLOW
 }
 
-/// A file of the install folder's, read without following a link. `None` when
-/// there is no such file.
+/// Read without following a link.
 pub fn read_regular(path: &Path) -> Result<Option<String>, CliError> {
     match fs::symlink_metadata(path) {
         Ok(found) if found.file_type().is_symlink() => return Err(refused_link(path)),
@@ -181,8 +175,6 @@ fn settle(file: &fs::File, perms: Perms) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Gives an existing file of the install folder's its owner and mode, unless
-/// it is a link.
 pub fn settle_path(path: &Path, perms: Perms) -> Result<(), CliError> {
     let file = match fs::OpenOptions::new()
         .read(true)
@@ -239,7 +231,6 @@ pub fn write_if_changed(path: &Path, content: &str, perms: Perms) -> Result<bool
     Ok(true)
 }
 
-/// Whether a first install may find `name`: an earlier run's file, or a restored one.
 fn is_ours(name: &str) -> bool {
     matches!(name, DOTENV | SETTINGS | UNCONFIRMED | "data")
         || (name.ends_with(".tmp")
@@ -248,7 +239,6 @@ fn is_ours(name: &str) -> bool {
                 .any(|file| name.starts_with(&format!(".{file}."))))
 }
 
-/// Refuses an install folder that is someone else's or that another account could change.
 pub fn admit_folder(
     dir: &Path,
     root_install: bool,
@@ -444,7 +434,6 @@ pub fn prepare_root_folder(dir: &Path, account: Identity) -> Result<(), CliError
     }
 }
 
-/// A folder opened without following a link.
 fn open_folder(path: &Path) -> Result<fs::File, CliError> {
     fs::OpenOptions::new()
         .read(true)

@@ -1,7 +1,3 @@
-//! Profiles: named servers, each with the place its key comes from, which a
-//! person writes by hand in `profiles.toml` and picks with `--profile` or
-//! `MARFA_PROFILE`. Not the owner's profile that `marfa profile` changes.
-
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -19,24 +15,17 @@ use crate::error::CliError;
 pub const FILE_NAME: &str = "profiles.toml";
 pub const ENVIRONMENT: &str = "MARFA_PROFILE";
 
-/// A file of profiles is a few lines for each server.
 const FILE_LIMIT: u64 = 64 * 1024;
 
-/// The most a key command may print. A key or a token is far shorter.
 pub const KEY_LIMIT: usize = 16 * 1024;
 
-/// How long a key command may run before it is stopped with everything it
-/// started.
 pub const KEY_COMMAND_LIMIT: Duration = Duration::from_secs(60);
 
-/// How long the output of a key command that has exited is still read. A
-/// process it started may hold the output open long after it.
+/// A process the key command started may hold the output open long after it exits.
 const OUTPUT_GRACE: Duration = Duration::from_millis(250);
 
-/// The most of a failed key command's last line of stderr a refusal shows.
 const STDERR_SHOWN: usize = 200;
 
-/// What a key command printed on stderr is kept only this far back.
 const STDERR_KEPT: usize = 4 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,9 +34,7 @@ pub enum ChosenBy {
     Environment,
 }
 
-/// The profile a command line or `MARFA_PROFILE` names. The file is read the
-/// first time a command asks for its server, so a command that asks for none
-/// runs even when the file is missing or wrong.
+/// The file is read the first time a command asks for its server, so a command that asks for none runs even when the file is missing or wrong.
 #[derive(Clone)]
 pub struct Chosen {
     pub name: String,
@@ -74,7 +61,6 @@ impl Chosen {
         }
     }
 
-    /// `MARFA_PROFILE`, where it is set and not empty.
     pub fn from_environment() -> Option<Chosen> {
         std::env::var(ENVIRONMENT)
             .ok()
@@ -127,9 +113,7 @@ impl std::fmt::Debug for Secret {
 }
 
 pub enum KeySource {
-    /// The credential the keychain keeps for the profile's server.
     Keychain,
-    /// The output of a program, run without a shell.
     Command(Vec<String>),
 }
 
@@ -157,7 +141,6 @@ impl Profile {
         matches!(self.key, KeySource::Command(_))
     }
 
-    /// The program a key command runs, which is all a message names of it.
     pub fn program(&self) -> Option<&str> {
         match &self.key {
             KeySource::Command(argv) => argv.first().map(String::as_str),
@@ -165,9 +148,7 @@ impl Profile {
         }
     }
 
-    /// The key command's key, run the first time it is asked for and never
-    /// again in this run, whatever it answered. `None` for a profile whose key
-    /// is in the keychain.
+    /// Run the first time it is asked for and never again in this run, whatever it answered.
     pub fn key_from_command(&self) -> Option<Result<Secret, CliError>> {
         let KeySource::Command(argv) = &self.key else {
             return None;
@@ -195,9 +176,6 @@ pub fn for_test(name: &str, url: &str, key_command: Option<&[&str]>) -> Arc<Prof
     })
 }
 
-/// `~/Library/Application Support/Marfa/profiles.toml` on macOS, and
-/// `$XDG_CONFIG_HOME/marfa/profiles.toml`, else `~/.config/marfa/profiles.toml`,
-/// elsewhere.
 pub fn path() -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
@@ -227,9 +205,7 @@ fn place(macos: bool, home: Option<PathBuf>, config: Option<PathBuf>) -> Option<
     Some(config.join("marfa").join(FILE_NAME))
 }
 
-/// The file's text. Refused, with the reason and never what it holds, for a
-/// file another user owns or can change, or in a folder others can change, as
-/// whoever can change it chooses the program that hands over a key.
+/// Refused, with the reason and never what it holds, for a file another user owns or can change, or in a folder others can change, as whoever can change it chooses the program that hands over a key.
 fn read(path: &Path) -> Result<String, String> {
     let shown = path.display();
     // A named pipe opened for reading would wait for a writer.
@@ -315,9 +291,7 @@ fn permitted(path: &Path, owner: u32, mode: u32, user: u32) -> Result<(), String
     Ok(())
 }
 
-/// On macOS an extended ACL can let others write a file its mode keeps to its
-/// owner. Elsewhere a POSIX ACL's mask shows in the group bits, which the mode
-/// check reads.
+/// On macOS an extended ACL can let others write a file its mode keeps to its owner; elsewhere a POSIX ACL's mask shows in the group bits.
 #[cfg(target_os = "macos")]
 fn acl_lets_others_write(file: &std::fs::File, owner: u32) -> std::io::Result<bool> {
     marfa_acl::others_may_write_file(file, owner)
@@ -382,9 +356,7 @@ fn parse(path: &Path, text: &str, name: &str) -> Result<Profile, String> {
     })
 }
 
-/// The parser's own words and the line, never the rendered error, which
-/// quotes the file. A value the words quote is left out too, since it can be
-/// a key written in the wrong place.
+/// The parser's own words and the line, never the rendered error, which quotes the file; a quoted value is left out too, since it can be a key written in the wrong place.
 fn malformed(path: &Path, text: &str, error: &toml::de::Error) -> String {
     let line = error
         .span()
@@ -411,15 +383,12 @@ fn malformed(path: &Path, text: &str, error: &toml::de::Error) -> String {
     }
 }
 
-/// What a reader thread has read so far, and whether it has reached the end.
 #[derive(Default)]
 struct Captured {
     bytes: Vec<u8>,
     over: bool,
 }
 
-/// Reads `source` to its end on a thread of its own, keeping its first or,
-/// `from_end`, its last `keep` bytes, and says when it has ended.
 fn capture(
     mut source: impl Read + Send + 'static,
     keep: usize,
@@ -460,9 +429,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The signal that would end marfa while a key command runs. The command is
-/// in a process group of its own, so the terminal's Ctrl-C never reaches it,
-/// and marfa stops the group before the signal ends marfa.
+/// The command is in a process group of its own, so the terminal's Ctrl-C never reaches it, and marfa stops the group before the signal ends marfa.
 static CAUGHT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 const CAUGHT_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
@@ -471,10 +438,7 @@ extern "C" fn note_signal(signal: libc::c_int) {
     CAUGHT.store(signal, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Catches `CAUGHT_SIGNALS` until it is dropped, when each signal's own
-/// disposition is put back and a signal that arrived is raised again, so it
-/// ends marfa as it would have with no key command running. A signal the
-/// process ignores stays ignored.
+/// Dropping puts each signal's own disposition back and raises a signal that arrived again, so it ends marfa as it would have with no key command running.
 struct Interrupts {
     before: Vec<(libc::c_int, libc::sigaction)>,
 }
@@ -524,16 +488,11 @@ impl Drop for Interrupts {
     }
 }
 
-/// How often the key command's process group is searched for a stopped
-/// member. Its own process is waited on more often.
 const STOPPED_SCAN: Duration = Duration::from_millis(50);
 
 const TERMINAL_STOP: &str = "tried to read from or write to the terminal, so it was stopped: a key command must print the key without asking for anything";
 
-/// Whether a process in group `group` other than `except` is stopped. A
-/// process the key command starts, such as one in a pipeline, stops on the
-/// terminal as the command itself does, and the command then waits on it
-/// for ever, unseen by `waitpid`.
+/// A process the key command starts, such as one in a pipeline, stops on the terminal as the command does, and the command then waits on it for ever, unseen by `waitpid`.
 #[cfg(target_os = "macos")]
 fn another_is_stopped(group: libc::pid_t, except: libc::pid_t) -> bool {
     let mut pids: Vec<libc::pid_t> = vec![0; 64];
@@ -597,9 +556,7 @@ fn another_is_stopped(_group: libc::pid_t, _except: libc::pid_t) -> bool {
     false
 }
 
-/// Whether a line of `/proc/<pid>/stat` is a process stopped by a signal in
-/// group `group`. The name in parentheses may hold spaces and parentheses
-/// itself, so the fields are read after the last `)`.
+/// The name in parentheses may hold spaces and parentheses, so the fields are read after the last `)`.
 #[cfg(any(target_os = "linux", test))]
 fn stopped_in(stat: &str, group: libc::pid_t) -> bool {
     let Some((_, after)) = stat.rsplit_once(')') else {
@@ -613,12 +570,7 @@ fn stopped_in(stat: &str, group: libc::pid_t) -> bool {
     state == Some("T") && pgrp == Some(group)
 }
 
-/// Runs a profile's key command and hands back the key it printed. The
-/// program is run without a shell, with nothing on stdin and in a process
-/// group of its own, which is stopped whole if it outlasts `limit`, if it or
-/// any process it started stops, as reading the terminal makes it, or if a
-/// signal comes to end marfa. A refusal names the profile and the program,
-/// and never shows what the command printed on stdout.
+/// A refusal names the profile and the program, and never shows what the command printed on stdout.
 pub fn run_key_command(profile: &str, argv: &[String], limit: Duration) -> Result<Secret, String> {
     let program = argv.first().map(String::as_str).unwrap_or_default();
     let failed = |why: String| format!("the key command of profile {profile} ({program}) {why}");
@@ -748,8 +700,6 @@ pub fn run_key_command(profile: &str, argv: &[String], limit: Duration) -> Resul
     Ok(Secret(key.to_string()))
 }
 
-/// The last line of stderr that says anything, with control characters made
-/// spaces and cut to `STDERR_SHOWN` characters.
 fn last_line(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
     let line = text
@@ -1097,7 +1047,6 @@ mod tests {
         assert!(!refused.contains('\u{1b}'), "{refused}");
     }
 
-    /// The processes of a group that are not zombies.
     fn live_members(group: libc::pid_t) -> usize {
         let listing = std::process::Command::new("ps")
             .args(["-A", "-o", "pgid=,stat="])
