@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
 use super::{checks, judge};
-use crate::app::access::Permission;
+use crate::app::access::{Permission, types_without_writer};
 use crate::app::archive::ROW_VERSIONS_SINCE;
 use crate::app::blobs::Scratch;
 use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
@@ -162,6 +162,7 @@ struct Done {
     agreements: Counted,
     rows_imported: usize,
     rows_skipped: usize,
+    unwritable: Vec<String>,
 }
 
 impl Commit {
@@ -217,6 +218,11 @@ impl Commit {
             let edges = self.restore_edges(unit, &catalog)?;
             let agreements = self.restore_agreements(unit)?;
             let (rows_imported, rows_skipped) = self.restore_rows(unit, &catalog, &items)?;
+            // Asked after every row this restore writes, so it holds for what commits.
+            let unwritable = match &configured.levers.allowlist {
+                Some((listed, from)) => types_without_writer(tx, listed, from, &unit.at)?,
+                None => Vec::new(),
+            };
             let done = Done {
                 registered,
                 icons,
@@ -229,6 +235,7 @@ impl Commit {
                 agreements,
                 rows_imported,
                 rows_skipped,
+                unwritable,
             };
             let answer = self.answer(&done);
             unit.audit_set("restore_archive", Some(answer.clone()))?;
@@ -507,9 +514,10 @@ impl Commit {
             agreements,
             rows_imported,
             rows_skipped,
+            unwritable,
         } = done;
         let (restored_settings, levers) = (&configured.restored_settings, &configured.levers);
-        json!({
+        let mut answer = json!({
             "imported": items.imported,
             "duplicates": items.duplicates,
             "edges_imported": edges.added,
@@ -549,6 +557,10 @@ impl Commit {
             "rows_skipped": rows_skipped,
             "entries_skipped": self.archive.skipped,
             "line_kinds_skipped": self.archive.unknown_kinds,
-        })
+        });
+        if !unwritable.is_empty() {
+            answer["types_without_writer"] = json!(unwritable);
+        }
+        answer
     }
 }

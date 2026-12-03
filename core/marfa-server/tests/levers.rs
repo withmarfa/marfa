@@ -423,6 +423,37 @@ async fn a_row_that_does_not_read_holds_every_type_until_config_replaces_it() {
 }
 
 #[tokio::test]
+async fn a_key_that_does_not_read_counts_as_no_writer_and_stops_no_allow_list_write() {
+    let instance = Instance::start().await;
+    instance.key("writer", json!({})).await;
+    let body = json!({ "enforcement": {
+        "source_allowlist": { "types": ["core.note"], "sources": ["writer"] },
+    } });
+    // Witness: while the row reads, the type has a writer.
+    let set = instance
+        .local(Method::PATCH, "/config", Some(body.clone()))
+        .await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.text);
+    assert_eq!(set.body.get("types_without_writer"), None);
+
+    instance
+        .app
+        .db
+        .write(Write::own(), |tx| {
+            tx.execute(
+                "UPDATE api_keys SET expires_at = 'soon' WHERE source = 'writer'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let again = instance.local(Method::PATCH, "/config", Some(body)).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.text);
+    assert_eq!(again.body["types_without_writer"], json!(["core.note"]));
+}
+
+#[tokio::test]
 async fn a_key_s_levers_that_do_not_read_hold_that_key_until_they_are_replaced() {
     let instance = Instance::start().await;
     let own = json!({ "enforcement_override": { "strict_mode": { "types": [] } } });

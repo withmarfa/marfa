@@ -1025,11 +1025,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             disclosed: true,
             import,
         });
-        if caller.holds_source(name)
-            || (import
-                && caller.names_imports()
-                && !sources::import_held(self.unit.tx(), name, &self.unit.at)?)
-        {
+        if caller.may_name_source(self.unit.tx(), name, &self.unit.at)? {
             return Ok(name.to_string());
         }
         Err(source_forbidden(name, true))
@@ -1049,12 +1045,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn refuse_unlisted_source(&self, type_id: &str, source: &str) -> Result<()> {
-        let Some(allowed) = self.caller().levers()?.allowed_sources(type_id) else {
-            return Ok(());
-        };
-        if allowed.iter().any(|name| name == source) {
+        let holding = self.caller().levers()?;
+        if holding.admits(type_id, source) {
             return Ok(());
         }
+        let allowed = holding.allowed_sources(type_id).unwrap_or_default();
         Err(Refusal::new(
             Code::Forbidden,
             format!("Source \"{source}\" is not in the allow-list for type {type_id}"),

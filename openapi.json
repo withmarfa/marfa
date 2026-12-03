@@ -9532,6 +9532,21 @@
             "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.",
             "default": false
           },
+          "enforcement_revision": {
+            "type": "string",
+            "description": "Identifies the stored `enforcement`, or that none is stored: equal enforcement has an equal value. Send it with a change to `enforcement` so a change made since you read isn't undone.",
+            "example": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
+          },
+          "types_without_writer": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Types the `source_allowlist` you sent names that no key or app may create items of under a listed source. Present only in the answer to a write that sets the list and leaves such a type.",
+            "example": [
+              "core.note"
+            ]
+          },
           "secrets_set": {
             "type": "array",
             "items": {
@@ -9778,7 +9793,8 @@
           }
         },
         "required": [
-          "instance_id"
+          "instance_id",
+          "enforcement_revision"
         ],
         "description": "The instance configuration: its display name, enforcement levers and live settings, with the instance's ID."
       },
@@ -12101,6 +12117,45 @@
                   "instance_changed",
                   "sign_in_address_change_unconfirmed",
                   "sign_in_address_check_failed"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "conflict",
+                  "instance_changed",
+                  "sign_in_address_change_unconfirmed",
+                  "sign_in_address_check_failed",
+                  "version_conflict"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -77275,7 +77330,8 @@
                   "$ref": "#/components/schemas/InstanceConfig"
                 },
                 "example": {
-                  "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f"
+                  "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
+                  "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                 }
               }
             },
@@ -77789,6 +77845,12 @@
                     "description": "Attributes Marfa adds to everything it exports, as comma-separated `key=value` pairs with percent-encoded values. One named here replaces Marfa's own of the same name, such as `service.version`. An archive doesn't carry it.",
                     "example": "deployment.environment=staging"
                   },
+                  "enforcement_revision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The `enforcement_revision` you read. A write that would change `enforcement` is refused if it has changed since. Leave it out to write over whatever it holds.",
+                    "example": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
+                  },
                   "secrets_set": {
                     "type": "array",
                     "items": {
@@ -78036,7 +78098,8 @@
                 },
                 "example": {
                   "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
-                  "name": "Example instance"
+                  "name": "Example instance",
+                  "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                 }
               }
             },
@@ -78137,11 +78200,11 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.\n- `sign_in_address_check_failed`: the new sign-in address did not answer as this instance. `details.reason` says why.",
+            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: send `confirm_sign_in_address_change: true`. See `details.consequences`.\n- `sign_in_address_check_failed`: see `details.reason`.\n- `version_conflict`: `enforcement` changed since your `enforcement_revision`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedRefusal"
+                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal"
                 }
               }
             },
@@ -78757,6 +78820,12 @@
                     "description": "Attributes Marfa adds to everything it exports, as comma-separated `key=value` pairs with percent-encoded values. One named here replaces Marfa's own of the same name, such as `service.version`. An archive doesn't carry it. `null` removes it, so the server's default applies.",
                     "example": "deployment.environment=staging"
                   },
+                  "enforcement_revision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The `enforcement_revision` you read. A write that would change `enforcement` is refused if it has changed since. Leave it out to write over whatever it holds.",
+                    "example": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
+                  },
                   "secrets_set": {
                     "type": "array",
                     "items": {
@@ -79103,7 +79172,8 @@
                 },
                 "example": {
                   "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
-                  "name": "Example instance"
+                  "name": "Example instance",
+                  "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                 }
               }
             },
@@ -79204,11 +79274,11 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.\n- `sign_in_address_check_failed`: the new sign-in address did not answer as this instance. `details.reason` says why.",
+            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: send `confirm_sign_in_address_change: true`. See `details.consequences`.\n- `sign_in_address_check_failed`: see `details.reason`.\n- `version_conflict`: `enforcement` changed since your `enforcement_revision`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedRefusal"
+                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal"
                 }
               }
             },
@@ -83777,6 +83847,13 @@
                       },
                       "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
                     },
+                    "types_without_writer": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type."
+                    },
                     "connector_states_added": {
                       "type": "number",
                       "description": "How many connector state documents Marfa stored, for sources the instance held none for."
@@ -85231,6 +85308,13 @@
                         ]
                       },
                       "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                    },
+                    "types_without_writer": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type."
                     },
                     "connector_states_added": {
                       "type": "number",
