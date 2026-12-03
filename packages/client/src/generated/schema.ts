@@ -15046,7 +15046,7 @@ export interface operations {
             };
             /**
              * @description - `type_not_permitted`: you don't have write on an entry's type, or on the type its natural key matches, or your credential reaches no type.
-             *     - `forbidden`: an entry names a source your key doesn't claim, or one the allow-list excludes, or updates an item under such a source, or moves a natural key under a source your key doesn't write under.
+             *     - `forbidden`: an entry names a source your key doesn't claim, writes an item under a source the source allow-list excludes, or moves a natural key under a source your key doesn't write under.
              *     - `bulk_atomic_rollback`: one of these under `atomic`.
              */
             403: {
