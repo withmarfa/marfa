@@ -29,7 +29,12 @@ import {
 } from "../../utils/signed-in.js";
 import { asDrawn, visibleText } from "../../utils/approval-form.js";
 import { checkDeviceCode } from "../../utils/device-check.js";
-import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
+import {
+  callTool,
+  connectMcp,
+  toolError,
+  toolResult,
+} from "../../utils/mcp.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
@@ -1864,6 +1869,23 @@ describe("an app signed in again, or on another computer", () => {
       code: "conflict",
       details: { vendor },
     });
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const preview = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          id: await grantOf(first.app),
+          remove_data: true,
+        }),
+      );
+      expect(preview.code).toBe("conflict");
+    } finally {
+      await mcp.close();
+    }
     expect(await reads(first.token, item)).toBe(true);
     expect(await reads(second.token, item)).toBe(true);
 

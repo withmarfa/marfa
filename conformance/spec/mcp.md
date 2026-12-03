@@ -1838,6 +1838,14 @@ If a confirmation from a `marfa_end_sign_in` preview that did not set `remove_da
 
 **Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`.
 
+### `mcp/end-sign-in-data-shared`
+
+If a `marfa_end_sign_in` call sets `remove_data` to `true` for an app whose vendor another client with a standing sign-in holds, then the server MUST refuse the preview with the tool error code `conflict`.
+
+**Reason:** that sign-in still uses the data, as `keys-and-oauth/app-data-remove-shared` says, so no confirmation could end this one with it.
+
+**Tests:** `compliance/app-vendors.test.ts › refuses to remove a vendor's data while ending one of two standing sign-ins that hold it, and removes it with the last`.
+
 ### `mcp/end-sign-in-data-purge`
 
 If a credential without `items.purge` calls `marfa_end_sign_in` with `remove_data` set to `true` for an app, then the server MUST answer the tool error code `forbidden`.
