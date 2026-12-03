@@ -532,7 +532,7 @@ pub async fn read_preview(app: &App, caller: &Caller, name: String, id: String) 
     .await
 }
 
-const RESULT_MEMBERS: [&str; 4] = ["type", "properties", "title", "source_item"];
+const RESULT_MEMBERS: [&str; 5] = ["type", "properties", "title", "tags", "source_item"];
 
 fn result_faults(result: &Map<String, Value>, target: Option<&str>) -> Vec<Problem> {
     let mut problems: Vec<Problem> = result
@@ -564,6 +564,13 @@ fn result_faults(result: &Map<String, Value>, target: Option<&str>) -> Vec<Probl
     }
     if result.get("title").is_some_and(|title| !title.is_string()) {
         problems.push(problem("result.title", "Must be text."));
+    }
+    if result.get("tags").is_some_and(|tags| {
+        !tags
+            .as_array()
+            .is_some_and(|tags| tags.iter().all(Value::is_string))
+    }) {
+        problems.push(problem("result.tags", "Must be a list of text."));
     }
     if result
         .get("source_item")

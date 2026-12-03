@@ -561,11 +561,18 @@ describe("the thumbnail of a shipped type", () => {
     { type: "core.file.image" },
     { type: "core.media" },
     { type: "core.media.film" },
+    { type: "core.bookmark" },
+    { type: "core.entity" },
+    { type: "core.entity.person" },
   ] as const;
-  const propertiesOf = (type: string): Record<string, unknown> =>
-    type === "core.file.image"
-      ? { blob_ref: blobRef, mime_type: "image/png" }
-      : { title: "A work" };
+  const propertiesOf = (type: string): Record<string, unknown> => {
+    if (type === "core.file.image") {
+      return { blob_ref: blobRef, mime_type: "image/png" };
+    }
+    if (type === "core.bookmark") return { url: "https://example.com/saved" };
+    if (type.startsWith("core.entity")) return { name: "A name" };
+    return { title: "A work" };
+  };
 
   async function createShipped(
     entry: (typeof shipped)[number],
@@ -677,7 +684,12 @@ describe("the thumbnail of a shipped type", () => {
   });
 
   it("leaves a subtype of either type to add no second thumbnail", async () => {
-    for (const parent of ["core.file.image", "core.media"]) {
+    for (const parent of [
+      "core.file.image",
+      "core.media",
+      "core.bookmark",
+      "core.entity",
+    ]) {
       const refused = await client.registerType({
         id: `user.second-thumbnail-${parent.replace(/\./g, "-")}-${ctx.runId}`,
         parent,
