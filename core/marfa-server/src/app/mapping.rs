@@ -283,6 +283,9 @@ pub fn reach(tx: &Transaction<'_>, source: &str) -> Result<Option<Mapped>> {
     };
     let kinds = connector::in_force(held.as_ref().map(|held| &held.kinds), &connector, None);
     let mut mapped = Mapped::of(&kinds, &connector);
+    if mapped.shares_any() {
+        mapped.holding(connector_sources(tx)?);
+    }
     let former = former_targets(tx, &plugin)?;
     for named in rewrite_kinds_of(tx, &plugin)? {
         let Some(named) = named else {
@@ -304,6 +307,13 @@ pub fn reach(tx: &Transaction<'_>, source: &str) -> Result<Option<Mapped>> {
         }
     }
     Ok(Some(mapped))
+}
+
+fn connector_sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+    let mut held = connector_hosts::sources(tx)?;
+    held.extend(super::connectors::sources(tx)?);
+    held.extend(super::inbound::sources(tx)?);
+    Ok(held)
 }
 
 fn is_system(type_id: &str) -> bool {

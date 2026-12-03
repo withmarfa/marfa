@@ -10703,6 +10703,8 @@ export interface components {
             };
             /** @description `true` (the default) if the service's favorite becomes Marfa's `favorite` tag. Only on a kind that declares `favorite`; refused on any other. */
             favorite?: boolean;
+            /** @description `true` lets the connector read, write and delete the owner's items of the target type, existing ones included, as it does its own there, so edits and deletions at the service reach them. `false` by default. Only on a `both` kind. */
+            owner_items?: boolean;
         };
         /** @description A plugin connector's mapping. */
         ConnectorMapping: {

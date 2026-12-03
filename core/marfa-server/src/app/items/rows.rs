@@ -174,9 +174,12 @@ pub(super) fn type_and_source_by_id(
         .optional()?)
 }
 
-pub(super) fn type_by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, bool)>> {
+pub(super) fn live_type_and_source_by_id(
+    tx: &Transaction<'_>,
+    id: &str,
+) -> Result<Option<(String, String)>> {
     let mut statement =
-        tx.prepare_cached("SELECT type, state = 'trashed' FROM items WHERE id = ?1")?;
+        tx.prepare_cached("SELECT type, source FROM items WHERE id = ?1 AND state <> 'trashed'")?;
     Ok(statement
         .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?)

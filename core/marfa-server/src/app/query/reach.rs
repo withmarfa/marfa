@@ -16,6 +16,10 @@ pub struct Reach {
     sources: Vec<String>,
     own: Vec<String>,
     own_source: String,
+    shared: Vec<String>,
+    filtered: Vec<String>,
+    shared_sources: Vec<String>,
+    connectors: Vec<String>,
     whole: bool,
 }
 
@@ -55,12 +59,19 @@ impl Reach {
             .key()
             .map(|key| key.source.clone())
             .unwrap_or_default();
+        let owners = own.then(|| caller.owners_shared()).flatten();
         let mut reach = Reach {
             open: Vec::new(),
             held: Vec::new(),
             sources: Vec::new(),
             own: Vec::new(),
             own_source,
+            shared: Vec::new(),
+            filtered: Vec::new(),
+            shared_sources: Vec::new(),
+            connectors: owners
+                .map(|(_, held)| held.iter().cloned().collect())
+                .unwrap_or_default(),
             whole: true,
         };
         for type_id in present {
@@ -72,7 +83,22 @@ impl Reach {
                         .levers()?
                         .lists(&catalog.rules, &type_id, &reach.own_source)
                 {
-                    reach.own.push(type_id);
+                    reach.own.push(type_id.clone());
+                }
+                if let Some((shared, held)) = owners
+                    && shared.contains(&type_id)
+                {
+                    match caller.levers()?.listed_sources(&catalog.rules, &type_id) {
+                        None => reach.shared.push(type_id),
+                        Some(listed) => {
+                            reach.shared_sources = listed
+                                .iter()
+                                .filter(|source| !held.contains(*source))
+                                .cloned()
+                                .collect();
+                            reach.filtered.push(type_id);
+                        }
+                    }
                 }
                 continue;
             }
@@ -93,11 +119,17 @@ impl Reach {
             .iter()
             .chain(&self.held)
             .chain(&self.own)
+            .chain(&self.shared)
+            .chain(&self.filtered)
             .map(String::as_str)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.open.is_empty() && self.held.is_empty() && self.own.is_empty()
+        self.open.is_empty() && self.held.is_empty() && self.own.is_empty() && !self.owners_any()
+    }
+
+    fn owners_any(&self) -> bool {
+        !self.shared.is_empty() || !self.filtered.is_empty()
     }
 
     pub fn is_whole(&self) -> bool {
@@ -118,6 +150,10 @@ impl Reach {
             sources: self.sources.clone(),
             own: kept(&self.own),
             own_source: self.own_source.clone(),
+            shared: kept(&self.shared),
+            filtered: kept(&self.filtered),
+            shared_sources: self.shared_sources.clone(),
+            connectors: self.connectors.clone(),
             whole: false,
         }
     }
@@ -125,7 +161,7 @@ impl Reach {
     pub fn only_type(&self) -> Option<&str> {
         match (
             self.open.as_slice(),
-            self.held.is_empty() && self.own.is_empty(),
+            self.held.is_empty() && self.own.is_empty() && !self.owners_any(),
         ) {
             ([only], true) => Some(only),
             _ => None,
@@ -135,11 +171,13 @@ impl Reach {
     /// Whether a type here is held to a source. `OR` across the lists
     /// takes the type index out of order, so such a reach walks the order.
     pub fn narrows_by_source(&self) -> bool {
-        !self.held.is_empty() || (!self.own.is_empty() && !self.open.is_empty())
+        !self.held.is_empty()
+            || (!self.own.is_empty() && !self.open.is_empty())
+            || self.owners_any()
     }
 
     fn own_alone(&self) -> bool {
-        self.open.is_empty() && self.held.is_empty() && !self.own.is_empty()
+        self.open.is_empty() && self.held.is_empty() && !self.own.is_empty() && !self.owners_any()
     }
 
     pub fn walked(&self, sql: &mut Sql, alias: &str) {
@@ -180,7 +218,29 @@ impl Reach {
             sql.bind(self.own_source.clone());
             sql.push(")");
         }
+        for (types, listed, sources) in self.owner_arms() {
+            sql.push(&format!(" OR ({mark}{alias}.type IN ("));
+            sql.list(types);
+            let held = if listed { "IN" } else { "NOT IN" };
+            sql.push(&format!(") AND +{alias}.source {held} ("));
+            sql.list(sources);
+            sql.push("))");
+        }
         sql.push(")");
+    }
+
+    // `true` takes the sources listed and `false` leaves them out.
+    fn owner_arms(&self) -> impl Iterator<Item = (&[String], bool, &[String])> {
+        [
+            (self.shared.as_slice(), false, self.connectors.as_slice()),
+            (
+                self.filtered.as_slice(),
+                true,
+                self.shared_sources.as_slice(),
+            ),
+        ]
+        .into_iter()
+        .filter(|(types, _, _)| !types.is_empty())
     }
 
     pub(crate) fn source_clause(&self, sql: &mut Sql, alias: &str) {
@@ -191,7 +251,7 @@ impl Reach {
         }
         let open = !self.open.is_empty();
         let held = !self.held.is_empty();
-        let own = !self.own.is_empty();
+        let own = !self.own.is_empty() || self.owners_any();
         if held && !open && !own {
             sql.push(&format!(
                 " AND +{alias}.source IN (SELECT value FROM json_each("
@@ -258,6 +318,20 @@ impl Reach {
             sql.push(")");
             any = true;
         }
+        for (types, listed, sources) in self.owner_arms() {
+            if any {
+                sql.push(" OR ");
+            }
+            sql.push("(");
+            type_in(sql, types);
+            let held = if listed { "IN" } else { "NOT IN" };
+            sql.push(&format!(
+                " AND +{alias}.source {held} (SELECT value FROM json_each("
+            ));
+            sql.bind(serde_json::json!(sources).to_string());
+            sql.push(")))");
+            any = true;
+        }
         if !any {
             sql.push("0");
         }
@@ -273,6 +347,10 @@ impl Reach {
             sources: owned(sources),
             own: Vec::new(),
             own_source: String::new(),
+            shared: Vec::new(),
+            filtered: Vec::new(),
+            shared_sources: Vec::new(),
+            connectors: Vec::new(),
             whole: false,
         }
     }
@@ -285,6 +363,10 @@ impl Reach {
             sources: Vec::new(),
             own: own.iter().map(ToString::to_string).collect(),
             own_source: source.to_string(),
+            shared: Vec::new(),
+            filtered: Vec::new(),
+            shared_sources: Vec::new(),
+            connectors: Vec::new(),
             whole: false,
         }
     }
@@ -297,14 +379,80 @@ fn present(tx: &Transaction<'_>) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-pub fn readable_types(tx: &Transaction<'_>, caller: &Caller) -> Result<Option<Vec<String>>> {
-    let present = present(tx)?;
-    let readable: Vec<String> = present
-        .iter()
-        .filter(|type_id| caller.may_read_type(type_id))
-        .cloned()
-        .collect();
-    Ok((readable.len() < present.len()).then_some(readable))
+pub struct Readable {
+    types: Vec<String>,
+    own: Vec<String>,
+    own_source: String,
+    shared: Vec<String>,
+    connectors: Vec<String>,
+}
+
+impl Readable {
+    pub fn of(tx: &Transaction<'_>, caller: &Caller) -> Result<Option<Readable>> {
+        let present = present(tx)?;
+        let (types, unread): (Vec<String>, Vec<String>) = present
+            .into_iter()
+            .partition(|type_id| caller.may_read_type(type_id));
+        if unread.is_empty() {
+            return Ok(None);
+        }
+        let owners = caller.owners_shared();
+        Ok(Some(Readable {
+            types,
+            own: unread
+                .iter()
+                .filter(|type_id| caller.reads_mapped(type_id))
+                .cloned()
+                .collect(),
+            own_source: caller.own_source().to_string(),
+            shared: unread
+                .into_iter()
+                .filter(|type_id| owners.is_some_and(|(shared, _)| shared.contains(type_id)))
+                .collect(),
+            connectors: owners
+                .map(|(_, held)| held.iter().cloned().collect())
+                .unwrap_or_default(),
+        }))
+    }
+
+    #[cfg(test)]
+    pub fn testing(types: Vec<String>) -> Readable {
+        Readable {
+            own: types.clone(),
+            own_source: "connector".into(),
+            shared: types.clone(),
+            connectors: types.clone(),
+            types,
+        }
+    }
+
+    pub fn types(&self) -> &[String] {
+        &self.types
+    }
+
+    pub fn clause(&self, sql: &mut Sql, alias: &str, types: &str) {
+        let among = |sql: &mut Sql, values: &[String]| {
+            sql.push("(SELECT value FROM json_each(");
+            sql.bind(serde_json::json!(values).to_string());
+            sql.push("))");
+        };
+        sql.push(&format!("({alias}.type IN (SELECT type FROM {types})"));
+        if !self.own.is_empty() {
+            sql.push(&format!(" OR ({alias}.type IN "));
+            among(sql, &self.own);
+            sql.push(&format!(" AND {alias}.source = "));
+            sql.bind(self.own_source.clone());
+            sql.push(")");
+        }
+        if !self.shared.is_empty() {
+            sql.push(&format!(" OR ({alias}.type IN "));
+            among(sql, &self.shared);
+            sql.push(&format!(" AND {alias}.source NOT IN "));
+            among(sql, &self.connectors);
+            sql.push(")");
+        }
+        sql.push(")");
+    }
 }
 
 pub fn keeps_type(rules: &Rules, named: &[String], hidden: bool, type_id: &str) -> bool {

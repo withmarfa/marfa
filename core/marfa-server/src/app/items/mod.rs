@@ -626,11 +626,11 @@ pub fn type_and_source_of(tx: &Transaction<'_>, id: &str) -> Result<Option<(Stri
 }
 
 pub fn type_of(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
-    Ok(rows::type_by_id(tx, id)?.map(|(type_id, _)| type_id))
+    Ok(rows::type_and_source_by_id(tx, id)?.map(|(type_id, _)| type_id))
 }
 
-pub fn live_type_of(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
-    Ok(rows::type_by_id(tx, id)?.and_then(|(type_id, trashed)| (!trashed).then_some(type_id)))
+pub fn live_type_and_source_of(tx: &Transaction<'_>, id: &str) -> Result<Option<(String, String)>> {
+    rows::live_type_and_source_by_id(tx, id)
 }
 
 pub fn mark_type(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {

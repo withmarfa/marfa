@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use marfa_rules::connector::{Connector, DEFAULT_TIER, Kinds};
 
 use super::{Caller, Level, Permission};
@@ -66,6 +68,9 @@ pub struct Mapped {
     /// decides those.
     reach: Vec<String>,
     returning: Vec<(String, String)>,
+    shared: Vec<String>,
+    // Every source a connector holds. Until it is read, no item counts as the owner's.
+    held: Option<BTreeSet<String>>,
 }
 
 impl Mapped {
@@ -85,9 +90,14 @@ impl Mapped {
                 Some(_) => {}
                 None => mapped.tiers.push((target.clone(), entry.tier.clone())),
             }
-            let own = connector.kinds.iter().any(|kind| kind.own_type == *target);
-            if !own && !mapped.reach.contains(target) {
+            if connector.owns(target) {
+                continue;
+            }
+            if !mapped.reach.contains(target) {
                 mapped.reach.push(target.clone());
+            }
+            if entry.owner_items == Some(true) && !mapped.shared.contains(target) {
+                mapped.shared.push(target.clone());
             }
         }
         mapped
@@ -98,6 +108,23 @@ impl Mapped {
         if !self.returning.contains(&held) {
             self.returning.push(held);
         }
+    }
+
+    pub fn shares_any(&self) -> bool {
+        !self.shared.is_empty()
+    }
+
+    pub fn holding(&mut self, held: BTreeSet<String>) {
+        self.held = Some(held);
+    }
+
+    // The owner's item is one whose source no connector holds.
+    fn opens(&self, type_id: &str, source: &str) -> bool {
+        self.shared.iter().any(|held| held == type_id)
+            && self
+                .held
+                .as_ref()
+                .is_some_and(|held| !held.contains(source))
     }
 
     pub fn writes(&self, type_id: &str) -> bool {
@@ -134,9 +161,25 @@ impl Caller {
         }
     }
 
+    fn opens_owners(&self, type_id: &str, source: &str) -> bool {
+        matches!(self, Caller::Key(key)
+            if key.mapped.as_ref().is_some_and(|mapped| mapped.opens(type_id, source)))
+    }
+
     fn mapped_onto(&self, type_id: &str, source: &str) -> bool {
         self.mapped(source)
             .is_some_and(|mapped| mapped.writes(type_id))
+            || self.opens_owners(type_id, source)
+    }
+
+    pub fn owners_shared(&self) -> Option<(&[String], &BTreeSet<String>)> {
+        match self {
+            Caller::Key(key) => {
+                let mapped = key.mapped.as_ref()?;
+                Some((mapped.shared.as_slice(), mapped.held.as_ref()?))
+            }
+            _ => None,
+        }
     }
 
     pub fn reads_mapped(&self, type_id: &str) -> bool {
@@ -149,6 +192,7 @@ impl Caller {
             || self
                 .mapped(source)
                 .is_some_and(|mapped| mapped.reads(type_id))
+            || self.opens_owners(type_id, source)
     }
 
     pub fn may_hold_agreement(&self, type_id: &str, source: &str) -> bool {
@@ -165,6 +209,30 @@ impl Caller {
             return Ok(());
         }
         self.require_type(type_id, level)
+    }
+
+    // The mapping lets a key create only under its own source, never as the owner.
+    pub fn require_item_creation(&self, type_id: &str, source: &str) -> Result<()> {
+        if source == self.own_source() {
+            return self.require_item_type(type_id, source, Level::Write);
+        }
+        self.require_type(type_id, Level::Write)
+    }
+
+    // An item moved to a type the key's type map writes would stay in reach once the choice is off.
+    pub fn require_move_onto(&self, from: &str, source: &str, to: &str) -> Result<()> {
+        if !self.may_write_type(from)
+            && self.opens_owners(from, source)
+            && !self.opens_owners(to, source)
+        {
+            return Err(Refusal::new(
+                Code::TypeNotPermitted,
+                format!(
+                    "This key reaches the item only as the owner's, so it cannot move it to type \"{to}\", where the mapping does not open the owner's items."
+                ),
+            ));
+        }
+        self.require_item_type(to, source, Level::Write)
     }
 
     pub fn require_cascade_onto(&self, type_id: &str, source: &str) -> Result<()> {

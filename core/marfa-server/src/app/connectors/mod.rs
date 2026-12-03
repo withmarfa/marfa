@@ -2,7 +2,7 @@ pub mod read_only;
 mod request;
 mod store;
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 
 use rusqlite::Transaction;
@@ -42,6 +42,10 @@ fn held(expires_at: Option<&str>) -> Refusal {
 
 pub(crate) fn source_held(tx: &Transaction<'_>, source: &str) -> Result<bool> {
     Ok(store::kept_for(tx, source)? || super::inbound::kept_for(tx, source)?)
+}
+
+pub(crate) fn sources(tx: &Transaction<'_>) -> Result<BTreeSet<String>> {
+    store::sources(tx)
 }
 
 pub(crate) fn registered_for(tx: &Transaction<'_>, source: &str) -> Result<bool> {

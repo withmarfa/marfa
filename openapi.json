@@ -16668,6 +16668,10 @@
           "favorite": {
             "type": "boolean",
             "description": "`true` (the default) if the service's favorite becomes Marfa's `favorite` tag. Only on a kind that declares `favorite`; refused on any other."
+          },
+          "owner_items": {
+            "type": "boolean",
+            "description": "`true` lets the connector read, write and delete the owner's items of the target type, existing ones included, as it does its own there, so edits and deletions at the service reach them. `false` by default. Only on a `both` kind."
           }
         },
         "additionalProperties": false,
