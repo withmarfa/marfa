@@ -91,6 +91,10 @@
       "description": "Logo or brand image",
       "format": "url"
     },
+    "thumbnail": {
+      "type": "thumbnail",
+      "description": "A small preview, supplied by whoever saved it."
+    },
     "legal_name": {
       "type": "string",
       "description": "Official registered name"

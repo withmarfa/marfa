@@ -5356,7 +5356,7 @@ export interface components {
         /** @description A type in the list of types: its own definition, with the roles it declares and the roles it plays. */
         ListedType: components["schemas"]["TypeDefinition"] & {
             provenance: components["schemas"]["TypeProvenance"] & unknown;
-            /** @description The fields this type declares in another shape than a type above it. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable. */
+            /** @description The fields this type declares in another shape than a type above it, and each second thumbnail under another name. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable. */
             conflicts?: components["schemas"]["TypeConflict"][];
             /** @description The structural roles the type declares itself, without those it only inherits. Empty if it declares none. */
             own_roles: components["schemas"]["TypeRole"][];
@@ -5456,7 +5456,7 @@ export interface components {
         TypeConflict: {
             /** @description The name of the field the type declares. */
             field: string;
-            /** @description The first part of the field's shape that differs, such as `type`. */
+            /** @description The first part of the field's shape that differs, such as `type`, or `thumbnail` for a second thumbnail. */
             attribute: string;
             /** @description The ID of the type above this one that declares the field. */
             inherited_from: string;
@@ -10040,10 +10040,14 @@ export interface components {
              * @enum {string}
              */
             direction: "in" | "out" | "both";
-            /** @description How the owner's mapping starts for this kind, until they change it. It may set only `tier`, `status_overrides` and `fields`, on the kind's own type, and holds what a save of the mapping would take. */
+            /** @description How the owner's mapping starts for this kind. It may set only `enabled`, `tier`, `status_overrides` and `fields`, on the kind's own type, and holds what a save would take. `enabled` `false` ships the kind turned off until the owner turns it on. */
             default_mapping?: {
                 [key: string]: unknown;
             };
+            /** @description `true` if the kind brings the tags a person sets on their own things, so the owner's mapping chooses where they land. Leave it out for `false`. */
+            tags?: boolean;
+            /** @description `true` if the kind brings the person's own favorite flag, so the owner's mapping chooses whether it becomes Marfa's `favorite` tag. Leave it out for `false`. */
+            favorite?: boolean;
         };
         /** @description A setting a connector reads as it runs. */
         PluginConnectorSetting: {
@@ -10673,9 +10677,9 @@ export interface components {
             /** @description Jinja text the connector renders. Fills only a field of type `string`. */
             template: string;
         };
-        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, and `status_overrides` left out are none. */
+        /** @description What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ "from": <field> }`, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item. */
         ConnectorMappingKind: {
-            /** @description Whether the kind comes in. */
+            /** @description Whether the kind comes in. Until a mapping is saved, it is the plugin's default for the kind, and `true` where the plugin gives none. */
             enabled?: boolean;
             /** @description The type the kind lands as. */
             target_type?: string;
@@ -10692,6 +10696,19 @@ export interface components {
             fields?: {
                 [key: string]: components["schemas"]["ConnectorMappingField"];
             };
+            /**
+             * @description Where the service's tags land: `marfa` as Marfa tags, `none` to keep none, or `{ "field": <field> }` for a list of text on the target type, which `fields` must not fill. Only on a kind that declares `tags`; a save to any other kind is refused.
+             * @default marfa
+             */
+            tags: ("marfa" | "none") | {
+                /** @description A field of the target type that holds a list of text. */
+                field: string;
+            };
+            /**
+             * @description `true` if the service's favorite becomes Marfa's `favorite` tag. Present only on a kind whose plugin declares `favorite`, and a save to any other kind is refused.
+             * @default true
+             */
+            favorite: boolean;
         };
         /** @description A plugin connector's mapping. */
         ConnectorMapping: {
@@ -10951,6 +10968,8 @@ export interface components {
             };
             /** @description The title the item would show. Present only if the connector sent one. */
             title?: string;
+            /** @description The tags the item would land with. Present only if the connector sent them. */
+            tags?: string[];
             /** @description The ID of the item the connector rendered, or `null` if it rendered from its service. Present only if the connector sent it. */
             source_item?: string | null;
         };

@@ -25,7 +25,7 @@ pub use check::{
     check_type_files, guidance_file_name, is_guidance_file, is_type_file, joined_guidance,
     read_guidance_file, shipped_registry,
 };
-pub use compat::{ShapeConflict, stored_shape_conflicts};
+pub use compat::{ShapeConflict, stored_shape_conflicts, stored_thumbnail_conflicts};
 pub use edge::{
     EdgeIssues, Judging, constraint_evolution_changes, edge_id, edge_type_from_request,
     request_shape,

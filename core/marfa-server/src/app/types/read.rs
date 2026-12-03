@@ -1,5 +1,6 @@
 use marfa_rules::schema::{
-    Obj, canonical, parent_chain_fault, resolve, roles_of, stored_shape_conflicts, validate_type,
+    Obj, canonical, parent_chain_fault, resolve, roles_of, stored_shape_conflicts,
+    stored_thumbnail_conflicts, validate_type,
 };
 use serde_json::{Value, json};
 
@@ -49,6 +50,7 @@ fn listed(catalog: &Catalog, read_only: &ReadOnly, id: &str) -> Option<Value> {
     }
     let conflicts: Vec<Value> = stored_shape_conflicts(&schema, &catalog.types)
         .into_iter()
+        .chain(stored_thumbnail_conflicts(&schema, &catalog.types))
         .map(|conflict| {
             json!({
                 "field": conflict.field,

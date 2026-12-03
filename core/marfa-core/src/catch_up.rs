@@ -4635,6 +4635,73 @@ mod tests {
     }
 
     #[test]
+    fn an_image_in_a_subtypes_text_field_named_like_the_parents_thumbnail_is_read_again_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = store::open(&dir.path().join("core.sqlite")).unwrap();
+        let mut photo = store::testing::wire_type("user.photo", None, Some("title"));
+        photo.rest.insert(
+            "fields".into(),
+            serde_json::json!({ "cover": { "type": "thumbnail" } }),
+        );
+        let mut link = store::testing::wire_type("user.photo.link", Some("user.photo"), None);
+        link.rest.insert(
+            "fields".into(),
+            serde_json::json!({ "cover": { "type": "string" } }),
+        );
+        store::replace_types(&conn, &[photo, link]).unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        let slice = Slice {
+            types: vec![store::EVERY_TYPE.into()],
+            tier: SliceTier::Library,
+            whole: Vec::new(),
+            query: None,
+        };
+        let event = |r#type: &str| {
+            serde_json::from_str::<EventPayload>(
+                &serde_json::json!({
+                    "event_type": "item.created",
+                    "item": {
+                        "id": "row", "type": r#type, "state": "active", "tier": "library",
+                        "version": 1, "schema_version": 1, "source": "test",
+                        "occurred_at": "2026-01-01T00:00:00Z",
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-01-01T00:00:00Z",
+                        "properties": { "cover": "data:image/png;base64,iVBORw0KGgo=" },
+                    },
+                    "metadata": { "tags": [] },
+                })
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let refreshed = HashSet::new();
+        assert_eq!(
+            unexplained(
+                &catalog,
+                &slice,
+                "item.created",
+                &event("user.photo"),
+                &refreshed,
+                false
+            ),
+            None,
+            "the parent's own thumbnail was named as one the catalog cannot explain"
+        );
+        assert_eq!(
+            unexplained(
+                &catalog,
+                &slice,
+                "item.created",
+                &event("user.photo.link"),
+                &refreshed,
+                false
+            ),
+            Some(("user.photo.link".to_string(), Some("cover".to_string()))),
+            "a subtype's text field was excluded as the parent's thumbnail"
+        );
+    }
+
+    #[test]
     fn a_move_between_the_tiers_of_a_slice_of_both_keeps_the_row() {
         let dir = tempfile::tempdir().unwrap();
         let conn = store::open(&dir.path().join("core.sqlite")).unwrap();

@@ -722,22 +722,14 @@ fn restore_rewrite_state(
     connector: &Connector,
     kinds: &Kinds,
 ) -> Result<()> {
-    let unknown = |kind: &str| {
-        refused_line(
-            line,
-            format!(
-                "Line {} of the archive holds a former target or a rewrite for kind {kind}, which plugin {}'s connector does not bring.",
-                line.line, line.plugin
-            ),
-        )
-    };
     for (kind, types) in &line.former {
-        let Some(entry) = kinds.get(kind) else {
-            return Err(unknown(kind));
-        };
         for type_id in types {
             let own = connector.kinds.iter().any(|held| held.own_type == *type_id);
-            if own || *type_id == entry.target_type {
+            if own
+                || kinds
+                    .get(kind)
+                    .is_some_and(|entry| *type_id == entry.target_type)
+            {
                 continue;
             }
             tx.prepare_cached(
@@ -748,9 +740,6 @@ fn restore_rewrite_state(
         }
     }
     for rewrite in &line.rewrites {
-        if let Some(kind) = rewrite.kinds.iter().find(|kind| kinds.get(*kind).is_none()) {
-            return Err(unknown(kind));
-        }
         tx.prepare_cached(
             "INSERT INTO connector_rewrites (plugin, version, kinds, requested_at) \
              VALUES (?1, ?2, ?3, ?4)",
@@ -803,7 +792,10 @@ pub fn restore(
             held += 1;
             continue;
         }
-        let body = json!({ "version": line.version, "kinds": line.kinds });
+        let body = json!({
+            "version": line.version,
+            "kinds": connector::declared_kinds(&line.kinds, &connector),
+        });
         let judged = connector::read_body(&body, &connector, rules).and_then(|(_, kinds)| {
             let problems = connector::judge(&kinds, &connector, rules, |target| {
                 caller.require_type(target, Level::Write).is_ok()

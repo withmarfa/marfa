@@ -4912,7 +4912,7 @@
                 "items": {
                   "$ref": "#/components/schemas/TypeConflict"
                 },
-                "description": "The fields this type declares in another shape than a type above it. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable."
+                "description": "The fields this type declares in another shape than a type above it, and each second thumbnail under another name. Present only while there are some, and it clears once the type declares the shape above. Items of the type stay readable."
               },
               "own_roles": {
                 "type": "array",
@@ -5157,7 +5157,7 @@
           },
           "attribute": {
             "type": "string",
-            "description": "The first part of the field's shape that differs, such as `type`."
+            "description": "The first part of the field's shape that differs, such as `type`, or `thumbnail` for a second thumbnail."
           },
           "inherited_from": {
             "type": "string",
@@ -15231,7 +15231,15 @@
           "default_mapping": {
             "type": "object",
             "additionalProperties": {},
-            "description": "How the owner's mapping starts for this kind, until they change it. It may set only `tier`, `status_overrides` and `fields`, on the kind's own type, and holds what a save of the mapping would take."
+            "description": "How the owner's mapping starts for this kind. It may set only `enabled`, `tier`, `status_overrides` and `fields`, on the kind's own type, and holds what a save would take. `enabled` `false` ships the kind turned off until the owner turns it on."
+          },
+          "tags": {
+            "type": "boolean",
+            "description": "`true` if the kind brings the tags a person sets on their own things, so the owner's mapping chooses where they land. Leave it out for `false`."
+          },
+          "favorite": {
+            "type": "boolean",
+            "description": "`true` if the kind brings the person's own favorite flag, so the owner's mapping chooses whether it becomes Marfa's `favorite` tag. Leave it out for `false`."
           }
         },
         "required": [
@@ -16604,7 +16612,7 @@
         "properties": {
           "enabled": {
             "type": "boolean",
-            "description": "Whether the kind comes in."
+            "description": "Whether the kind comes in. Until a mapping is saved, it is the plugin's default for the kind, and `true` where the plugin gives none."
           },
           "target_type": {
             "type": "string",
@@ -16631,10 +16639,41 @@
               "$ref": "#/components/schemas/ConnectorMappingField"
             },
             "description": "Each field of the target type, by name, and where its value comes from."
+          },
+          "tags": {
+            "description": "Where the service's tags land: `marfa` as Marfa tags, `none` to keep none, or `{ \"field\": <field> }` for a list of text on the target type, which `fields` must not fill. Only on a kind that declares `tags`; a save to any other kind is refused.",
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "marfa",
+                  "none"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "description": "A field of the target type that holds a list of text."
+                  }
+                },
+                "required": [
+                  "field"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "default": "marfa"
+          },
+          "favorite": {
+            "type": "boolean",
+            "description": "`true` if the service's favorite becomes Marfa's `favorite` tag. Present only on a kind whose plugin declares `favorite`, and a save to any other kind is refused.",
+            "default": true
           }
         },
         "additionalProperties": false,
-        "description": "What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ \"from\": <field> }`, and `status_overrides` left out are none."
+        "description": "What one kind of the connector brings. An answer holds every member; a member a save leaves out takes its default, except when `target_type` is not the kind's own type: `fields` left out are the fields both types declare, each `{ \"from\": <field> }`, and `status_overrides` left out are none. Choosing another place for tags or turning a choice off never removes a tag already on an item."
       },
       "ConnectorMapping": {
         "type": "object",
@@ -17244,6 +17283,13 @@
           "title": {
             "type": "string",
             "description": "The title the item would show. Present only if the connector sent one."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The tags the item would land with. Present only if the connector sent them."
           },
           "source_item": {
             "type": [

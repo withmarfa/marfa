@@ -29,7 +29,14 @@ const SECTION_KEYS: [&str; 9] = [
     "runs",
     "code",
 ];
-const KIND_KEYS: [&str; 4] = ["name", "type", "direction", "default_mapping"];
+const KIND_KEYS: [&str; 6] = [
+    "name",
+    "type",
+    "direction",
+    "default_mapping",
+    "tags",
+    "favorite",
+];
 const DIRECTIONS: [&str; 3] = ["in", "out", "both"];
 const SETTING_KEYS: [&str; 7] = [
     "name", "label", "kind", "secret", "default", "required", "choices",
@@ -240,6 +247,8 @@ impl Judge {
                 Some(_) => self.wrong(format!("{at}.type"), "type must be a type identifier"),
             }
             self.word(kind, &at, "direction", &DIRECTIONS);
+            self.flag(kind, &at, "tags", false);
+            self.flag(kind, &at, "favorite", false);
             match (kind.get("default_mapping"), kind.get("type")) {
                 (None, _) => {}
                 (Some(held), _) if !held.is_object() => self.wrong(
@@ -588,7 +597,9 @@ pub fn default_faults(
             if !fields {
                 entry.fields = connector::identity(own_type, own_type, catalog);
             }
-            connector::judge_entry(own_type, &entry, &at, catalog, &may_write, &mut problems);
+            if entry.enabled {
+                connector::judge_entry(own_type, &entry, &at, catalog, &may_write, &mut problems);
+            }
         }
     }
     problems
@@ -940,13 +951,14 @@ mod tests {
     }
 
     #[test]
-    fn a_default_mapping_sets_only_tier_overrides_and_fields() {
+    fn a_default_mapping_sets_enabled_tier_overrides_and_fields() {
         let mut odd = base();
         odd["kinds"] = json!([
             { "name": "entry", "type": "rss.entry", "direction": "in",
-              "default_mapping": { "target_type": "core.note", "enabled": false, "colour": 1 } },
+              "default_mapping": { "target_type": "core.note", "enabled": "no", "colour": 1,
+                                   "tags": "marfa", "favorite": true } },
             { "name": "item", "type": "rss.entry", "direction": "in",
-              "default_mapping": { "tier": "library" } },
+              "default_mapping": { "tier": "library", "enabled": false } },
         ]);
         let mut found = paths(odd);
         found.sort_unstable();
@@ -955,8 +967,27 @@ mod tests {
             [
                 "connector.kinds.0.default_mapping.colour",
                 "connector.kinds.0.default_mapping.enabled",
+                "connector.kinds.0.default_mapping.favorite",
+                "connector.kinds.0.default_mapping.tags",
                 "connector.kinds.0.default_mapping.target_type",
             ]
+        );
+    }
+
+    #[test]
+    fn a_kind_declares_tags_and_favorite_as_booleans() {
+        let mut declared = base();
+        declared["kinds"] = json!([
+            { "name": "entry", "type": "rss.entry", "direction": "in", "tags": true, "favorite": false },
+        ]);
+        assert!(paths(declared).is_empty());
+        let mut odd = base();
+        odd["kinds"] = json!([
+            { "name": "entry", "type": "rss.entry", "direction": "in", "tags": "yes", "favorite": 1 },
+        ]);
+        assert_eq!(
+            paths(odd),
+            ["connector.kinds.0.tags", "connector.kinds.0.favorite"]
         );
     }
 

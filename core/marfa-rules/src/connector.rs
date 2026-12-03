@@ -10,15 +10,17 @@ use crate::schema::Problem;
 pub const TIERS: [&str; 2] = ["feed", "library"];
 pub const DEFAULT_TIER: &str = "feed";
 const DIRECTIONS: [&str; 3] = ["in", "out", "both"];
-const ENTRY_MEMBERS: [&str; 5] = [
+const ENTRY_MEMBERS: [&str; 7] = [
     "enabled",
     "target_type",
     "tier",
     "status_overrides",
     "fields",
+    "tags",
+    "favorite",
 ];
-/// A plugin's `default_mapping` sets only these: the type map alone decides the kind's own type.
-const DEFAULT_MEMBERS: [&str; 3] = ["tier", "status_overrides", "fields"];
+/// A plugin's `default_mapping` leaves out `target_type`, which the type map alone decides, and the owner's `tags` and `favorite`.
+const DEFAULT_MEMBERS: [&str; 4] = ["enabled", "tier", "status_overrides", "fields"];
 const TEXT_FIELD: &str = "string";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +28,8 @@ pub struct Kind {
     pub name: String,
     pub own_type: String,
     pub direction: String,
+    pub tags: bool,
+    pub favorite: bool,
     default: Entry,
     default_fields: bool,
 }
@@ -49,6 +53,8 @@ fn own_entry(own_type: &str) -> Entry {
         tier: DEFAULT_TIER.to_string(),
         status_overrides: BTreeMap::new(),
         fields: BTreeMap::new(),
+        tags: None,
+        favorite: None,
     }
 }
 
@@ -62,8 +68,16 @@ pub(crate) fn read_default(
         None | Some(Value::Null) => Some((own_entry(own_type), false)),
         Some(value) => {
             let fields = value.get("fields").is_some();
-            read_entry(value, own_entry(own_type), at, &DEFAULT_MEMBERS, problems)
-                .map(|entry| (entry, fields))
+            let allowed = Declared::NONE;
+            read_entry(
+                value,
+                own_entry(own_type),
+                at,
+                &DEFAULT_MEMBERS,
+                allowed,
+                problems,
+            )
+            .map(|entry| (entry, fields))
         }
     }
 }
@@ -89,10 +103,16 @@ pub fn connector_of(bundle: &Map<String, Value>) -> Option<Connector> {
         }
         let (default, default_fields) =
             read_default(held.get("default_mapping"), own_type, "", &mut Vec::new())?;
+        let declares = |key: &str| match held.get(key) {
+            None => Some(false),
+            Some(value) => value.as_bool(),
+        };
         kinds.push(Kind {
             name: name.to_string(),
             own_type: own_type.to_string(),
             direction: direction.to_string(),
+            tags: declares("tags")?,
+            favorite: declares("favorite")?,
             default,
             default_fields,
         });
@@ -121,12 +141,61 @@ impl Field {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum Tags {
+    Marfa,
+    Dropped,
+    Field(String),
+}
+
+impl Tags {
+    fn to_json(&self) -> Value {
+        match self {
+            Tags::Marfa => json!("marfa"),
+            Tags::Dropped => json!("none"),
+            Tags::Field(name) => json!({ "field": name }),
+        }
+    }
+
+    fn of(value: &Value) -> Option<Tags> {
+        match value {
+            Value::String(word) if word == "marfa" => Some(Tags::Marfa),
+            Value::String(word) if word == "none" => Some(Tags::Dropped),
+            Value::Object(held) if held.len() == 1 => held
+                .get("field")?
+                .as_str()
+                .map(|name| Tags::Field(name.to_string())),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Declared {
+    tags: bool,
+    favorite: bool,
+}
+
+impl Declared {
+    const NONE: Declared = Declared {
+        tags: false,
+        favorite: false,
+    };
+    const ALL: Declared = Declared {
+        tags: true,
+        favorite: true,
+    };
+}
+
+/// `tags` and `favorite` are `Some` only for a kind that declares them.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub enabled: bool,
     pub target_type: String,
     pub tier: String,
     pub status_overrides: BTreeMap<String, String>,
     pub fields: BTreeMap<String, Field>,
+    pub tags: Option<Tags>,
+    pub favorite: Option<bool>,
 }
 
 impl Entry {
@@ -136,13 +205,20 @@ impl Entry {
             .iter()
             .map(|(name, field)| (name.clone(), field.to_json()))
             .collect();
-        json!({
+        let mut held = json!({
             "enabled": self.enabled,
             "target_type": self.target_type,
             "tier": self.tier,
             "status_overrides": self.status_overrides,
             "fields": fields,
-        })
+        });
+        if let Some(tags) = &self.tags {
+            held["tags"] = tags.to_json();
+        }
+        if let Some(favorite) = self.favorite {
+            held["favorite"] = json!(favorite);
+        }
+        held
     }
 }
 
@@ -184,6 +260,8 @@ pub(crate) fn identity(
 /// What a kind holds where no mapping names it. Fields it does not name are those both types declare, which only `catalog` knows; without one they are left empty.
 pub fn default_entry(kind: &Kind, catalog: Option<&Catalog>) -> Entry {
     let mut entry = kind.default.clone();
+    entry.tags = kind.tags.then_some(Tags::Marfa);
+    entry.favorite = kind.favorite.then_some(true);
     if !kind.default_fields {
         entry.fields = catalog
             .map(|catalog| identity(&kind.own_type, &entry.target_type, catalog))
@@ -197,6 +275,7 @@ fn read_entry(
     base: Entry,
     at: &str,
     members: &[&str],
+    declared: Declared,
     problems: &mut Vec<Problem>,
 ) -> Option<Entry> {
     let path = |member: &str| {
@@ -211,11 +290,23 @@ fn read_entry(
         return None;
     };
     let before = problems.len();
+    let takes = |member: &str| {
+        members.contains(&member)
+            && match member {
+                "tags" => declared.tags,
+                "favorite" => declared.favorite,
+                _ => true,
+            }
+    };
     for member in held.keys() {
-        if !members.contains(&member.as_str()) {
+        if !takes(member) {
+            let named_by_mapping = matches!(member.as_str(), "tags" | "favorite")
+                && members.contains(&member.as_str());
             problems.push(problem(
                 &path(member),
-                if ENTRY_MEMBERS.contains(&member.as_str()) {
+                if named_by_mapping {
+                    "Is not declared by this kind."
+                } else if ENTRY_MEMBERS.contains(&member.as_str()) {
                     "Is not set by a plugin's default mapping."
                 } else {
                     "Is not a member of a kind's mapping."
@@ -225,7 +316,7 @@ fn read_entry(
     }
     let held: Map<String, Value> = held
         .iter()
-        .filter(|(member, _)| members.contains(&member.as_str()))
+        .filter(|(member, _)| takes(member))
         .map(|(member, value)| (member.clone(), value.clone()))
         .collect();
     let mut entry = base;
@@ -265,6 +356,21 @@ fn read_entry(
             &path("status_overrides"),
             "Must be an object of status words.",
         )),
+    }
+    match held.get("tags") {
+        None => {}
+        Some(value) => match Tags::of(value) {
+            Some(tags) => entry.tags = Some(tags),
+            None => problems.push(problem(
+                &path("tags"),
+                "Must be marfa, none, or an object holding field as text.",
+            )),
+        },
+    }
+    match held.get("favorite") {
+        None => {}
+        Some(Value::Bool(favorite)) => entry.favorite = Some(*favorite),
+        Some(_) => problems.push(problem(&path("favorite"), "Must be true or false.")),
     }
     match held.get("fields") {
         None => {}
@@ -313,14 +419,24 @@ fn read_named(
     at: &str,
     problems: &mut Vec<Problem>,
 ) -> Option<Entry> {
-    let mut entry = read_entry(value, default, at, &ENTRY_MEMBERS, problems)?;
-    if entry.target_type != kind.own_type {
+    let declared = Declared {
+        tags: kind.tags,
+        favorite: kind.favorite,
+    };
+    let mut entry = read_entry(value, default, at, &ENTRY_MEMBERS, declared, problems)?;
+    let own_target = entry.target_type == kind.own_type;
+    if !own_target {
         if value.get("fields").is_none() {
             entry.fields = identity(&kind.own_type, &entry.target_type, catalog);
         }
         if value.get("status_overrides").is_none() {
             entry.status_overrides.clear();
         }
+    }
+    if let Some(Tags::Field(name)) = &entry.tags
+        && value.get("fields").is_none()
+    {
+        entry.fields.remove(name);
     }
     Some(entry)
 }
@@ -396,14 +512,14 @@ pub fn stored(value: &Value) -> Option<Kinds> {
     let mut kinds = Kinds::new();
     for (name, value) in held {
         let mut problems = Vec::new();
-        let base = Entry {
-            enabled: true,
-            target_type: String::new(),
-            tier: DEFAULT_TIER.to_string(),
-            status_overrides: BTreeMap::new(),
-            fields: BTreeMap::new(),
-        };
-        let entry = read_entry(value, base, name, &ENTRY_MEMBERS, &mut problems)?;
+        let entry = read_entry(
+            value,
+            own_entry(""),
+            name,
+            &ENTRY_MEMBERS,
+            Declared::ALL,
+            &mut problems,
+        )?;
         if entry.target_type.is_empty() {
             return None;
         }
@@ -412,16 +528,47 @@ pub fn stored(value: &Value) -> Option<Kinds> {
     Some(kinds)
 }
 
+/// An archived mapping's `kinds` as `connector` now declares them: an entry for a kind it no longer names is left out, and so are the `tags` and `favorite` of a kind that no longer declares them.
+pub fn declared_kinds(kinds: &Value, connector: &Connector) -> Value {
+    let Some(held) = kinds.as_object() else {
+        return kinds.clone();
+    };
+    Value::Object(
+        held.iter()
+            .filter_map(|(name, entry)| {
+                let kind = connector.kind(name)?;
+                let mut entry = entry.clone();
+                if let Some(members) = entry.as_object_mut() {
+                    if !kind.tags {
+                        members.remove("tags");
+                    }
+                    if !kind.favorite {
+                        members.remove("favorite");
+                    }
+                }
+                Some((name.clone(), entry))
+            })
+            .collect(),
+    )
+}
+
 /// The mapping in force: the stored entry of each kind the connector brings, else its default.
 pub fn in_force(stored: Option<&Kinds>, connector: &Connector, catalog: Option<&Catalog>) -> Kinds {
     connector
         .kinds
         .iter()
         .map(|kind| {
-            let entry = stored
-                .and_then(|stored| stored.get(&kind.name))
-                .cloned()
-                .unwrap_or_else(|| default_entry(kind, catalog));
+            let default = default_entry(kind, catalog);
+            let entry = match stored.and_then(|stored| stored.get(&kind.name)) {
+                None => default,
+                Some(held) => Entry {
+                    tags: default
+                        .tags
+                        .map(|_| held.tags.clone().unwrap_or(Tags::Marfa)),
+                    favorite: default.favorite.map(|_| held.favorite.unwrap_or(true)),
+                    ..held.clone()
+                },
+            };
             (kind.name.clone(), entry)
         })
         .collect()
@@ -534,13 +681,36 @@ pub(crate) fn judge_entry(
             _ => {}
         }
     }
+    let tags_field = match &entry.tags {
+        Some(Tags::Field(name)) => Some(name),
+        _ => None,
+    };
+    if let Some(name) = tags_field {
+        let holds_text_list = fields.get(name).is_some_and(|definition| {
+            field_type(definition) == Some("array")
+                && definition.get("items_type").and_then(Value::as_str) == Some(TEXT_FIELD)
+        });
+        if !holds_text_list {
+            problems.push(problem(
+                &format!("{at}.tags.field"),
+                format!("{target} declares no list of text named {name}."),
+            ));
+        }
+        if entry.fields.contains_key(name) {
+            problems.push(problem(
+                &format!("{at}.fields.{name}"),
+                "Is filled by tags; a field has one writer.",
+            ));
+        }
+    }
     for (name, definition) in &fields {
         let required = definition.get("required").and_then(Value::as_bool) == Some(true);
-        let filled = match entry.fields.get(name) {
-            Some(Field::From(_) | Field::Fixed(_)) => true,
-            Some(Field::Template(_)) => field_type(definition) == Some(TEXT_FIELD),
-            None => false,
-        };
+        let filled = tags_field == Some(name)
+            || match entry.fields.get(name) {
+                Some(Field::From(_) | Field::Fixed(_)) => true,
+                Some(Field::Template(_)) => field_type(definition) == Some(TEXT_FIELD),
+                None => false,
+            };
         if required
             && !filled
             && !problems
@@ -688,5 +858,171 @@ mod tests {
             issue(json!({ "target_type": "core.task", "status_overrides": { "open": "todo" } })),
             open
         );
+    }
+
+    fn tagging() -> Connector {
+        connector_of(
+            json!({ "connector": { "source": "trk", "kinds": [
+                { "name": "mark", "type": "trk.mark", "direction": "both", "tags": true, "favorite": true },
+                { "name": "page", "type": "trk.page", "direction": "in", "tags": true },
+                { "name": "plain", "type": "trk.plain", "direction": "in" },
+                { "name": "off", "type": "trk.off", "direction": "in", "tags": true,
+                  "default_mapping": { "enabled": false } },
+            ] } })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_kind_answers_tags_and_favorite_only_where_it_declares_them() {
+        let kinds = kinds_json(&in_force(None, &tagging(), None));
+        assert_eq!(kinds["mark"]["tags"], json!("marfa"));
+        assert_eq!(kinds["mark"]["favorite"], json!(true));
+        assert_eq!(kinds["page"]["tags"], json!("marfa"));
+        assert!(kinds["page"].get("favorite").is_none());
+        assert!(kinds["plain"].get("tags").is_none());
+        assert!(kinds["plain"].get("favorite").is_none());
+        assert_eq!(kinds["off"]["enabled"], json!(false));
+        assert_eq!(kinds["mark"]["enabled"], json!(true));
+    }
+
+    #[test]
+    fn a_save_names_where_tags_land_and_leaves_out_what_it_does_not_change() {
+        let catalog = Catalog::empty();
+        let read = |entry: Value| {
+            read_body(
+                &json!({ "version": 0, "kinds": { "mark": entry } }),
+                &tagging(),
+                &catalog,
+            )
+        };
+        let kind = |entry: Value| read(entry).unwrap().1.remove("mark").unwrap();
+        let held = kind(json!({ "tags": { "field": "keywords" }, "favorite": false }));
+        assert_eq!(held.tags, Some(Tags::Field("keywords".into())));
+        assert_eq!(held.favorite, Some(false));
+        assert_eq!(kind(json!({ "tags": "none" })).favorite, Some(true));
+        assert_eq!(kind(json!({})).tags, Some(Tags::Marfa));
+        let mut bad: Vec<String> = Vec::new();
+        for entry in [
+            json!({ "tags": true }),
+            json!({ "tags": "elsewhere" }),
+            json!({ "tags": { "field": 4 } }),
+            json!({ "tags": { "field": "a", "also": "b" } }),
+            json!({ "tags": {} }),
+            json!({ "favorite": "yes" }),
+        ] {
+            let faults = read(entry.clone()).unwrap_err();
+            assert_eq!(faults.len(), 1, "{entry}");
+            bad.push(faults[0].path.clone());
+        }
+        assert_eq!(
+            bad,
+            [
+                "kinds.mark.tags",
+                "kinds.mark.tags",
+                "kinds.mark.tags",
+                "kinds.mark.tags",
+                "kinds.mark.tags",
+                "kinds.mark.favorite",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_save_that_leaves_fields_out_drops_the_tags_field_from_a_plugins_default_fields() {
+        let connector = connector_of(
+            json!({ "connector": { "source": "trk", "kinds": [
+                { "name": "mark", "type": "trk.mark", "direction": "both", "tags": true,
+                  "default_mapping": { "fields": {
+                    "title": { "from": "title" },
+                    "keywords": { "from": "keywords" },
+                } } },
+            ] } })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        let catalog = Catalog::empty();
+        let fields = |entry: Value| {
+            let kinds = read_body(
+                &json!({ "version": 0, "kinds": { "mark": entry } }),
+                &connector,
+                &catalog,
+            )
+            .unwrap()
+            .1;
+            kinds["mark"].fields.keys().cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fields(json!({ "tags": { "field": "keywords" } })),
+            ["title"]
+        );
+        assert_eq!(
+            fields(json!({ "tags": { "field": "keywords" }, "fields": {
+                "keywords": { "from": "keywords" } } })),
+            ["keywords"],
+            "a field the save names is left for the judge to refuse"
+        );
+        assert_eq!(fields(json!({ "tags": "none" })), ["keywords", "title"]);
+    }
+
+    #[test]
+    fn an_archived_mapping_keeps_only_the_kinds_and_members_the_connector_declares() {
+        let kinds = json!({
+            "mark": { "tags": "none", "favorite": false, "tier": "library" },
+            "page": { "tags": "none", "favorite": false },
+            "gone": { "tier": "library" },
+            "plain": "not an entry",
+        });
+        assert_eq!(
+            declared_kinds(&kinds, &tagging()),
+            json!({
+                "mark": { "tags": "none", "favorite": false, "tier": "library" },
+                "page": { "tags": "none" },
+                "plain": "not an entry",
+            })
+        );
+        assert_eq!(declared_kinds(&json!([1]), &tagging()), json!([1]));
+    }
+
+    #[test]
+    fn a_save_refuses_tags_and_favorite_on_a_kind_that_does_not_declare_them() {
+        let catalog = Catalog::empty();
+        let faults = read_body(
+            &json!({ "version": 0, "kinds": {
+                "page": { "tags": "none", "favorite": true },
+                "plain": { "tags": "marfa" },
+            } }),
+            &tagging(),
+            &catalog,
+        )
+        .unwrap_err();
+        let mut paths: Vec<&str> = faults.iter().map(|fault| fault.path.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["kinds.page.favorite", "kinds.plain.tags"]);
+    }
+
+    #[test]
+    fn a_stored_choice_a_newer_plugin_no_longer_declares_is_not_answered() {
+        let catalog = Catalog::empty();
+        let (_, saved) = read_body(
+            &json!({ "version": 1, "kinds": { "mark": { "tags": "none", "favorite": false } } }),
+            &tagging(),
+            &catalog,
+        )
+        .unwrap();
+        let stored = stored(&kinds_json(&saved)).unwrap();
+        let newer = connector_of(
+            json!({ "connector": { "source": "trk", "kinds": [
+                { "name": "mark", "type": "trk.mark", "direction": "both", "favorite": true },
+            ] } })
+            .as_object()
+            .unwrap(),
+        )
+        .unwrap();
+        let held = &in_force(Some(&stored), &newer, None)["mark"];
+        assert_eq!((held.tags.clone(), held.favorite), (None, Some(false)));
     }
 }

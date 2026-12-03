@@ -768,19 +768,27 @@ While a registered type declares a field in a shape `types/child-shape` refuses 
 
 **Reason:** a build that ships a field on a type can leave a registered type below it in conflict, a state the registration doors refuse (`types/child-shape`) and so cannot produce. The owner sees which types need their source to change before that source registers them again and meets the refusal.
 
-**Tests:** `compliance/type-conflicts.test.ts › lists the field it declares in another shape, and nothing for a type that agrees`.
+**Tests:** `compliance/type-conflicts.test.ts › lists the field it declares in another shape, and nothing for a type that agrees`, `compliance/type-conflicts-thumbnail.test.ts › lists a text field named thumbnail as a conflict with the inherited thumbnail`.
+
+### `types/conflict-thumbnail`
+
+While a registered type declares a thumbnail field under a name other than the thumbnail a type in its chain declares, when a caller sends `GET /types`, the server MUST give that type's entry a `conflicts` entry for the field, naming it as its `field`, `thumbnail` as the `attribute`, the type `inherited_from`, and the two thumbnails as `inherited` and `declared`.
+
+**Reason:** a build that gives a shipped type a thumbnail can leave a registered type below it with a second one, a state `types/thumbnail-one` refuses at the registration doors and so cannot produce. The owner sees which types need their source to change.
+
+**Tests:** `compliance/type-conflicts-thumbnail.test.ts › lists a second thumbnail under another name as a conflict`.
 
 ### `types/conflict-absent`
 
 While no field of a registered type conflicts with a type in its chain, the server MUST omit `conflicts` from that type's entry in `GET /types`.
 
-**Tests:** `compliance/type-conflicts.test.ts › lists the field it declares in another shape, and nothing for a type that agrees`.
+**Tests:** `compliance/type-conflicts.test.ts › lists the field it declares in another shape, and nothing for a type that agrees`, `compliance/type-conflicts-thumbnail.test.ts › keeps the shipped parent and a subtype that agrees free of conflicts`.
 
 ### `types/conflict-items-served`
 
 While a registered type conflicts with a type in its chain, the server MUST keep answering reads and listings of its items as it does for a type that does not.
 
-**Tests:** `compliance/type-conflicts.test.ts › keeps its items readable and listable`.
+**Tests:** `compliance/type-conflicts.test.ts › keeps its items readable and listable`, `compliance/type-conflicts-thumbnail.test.ts › keeps serving the items of both`.
 
 ### `types/conflict-clears`
 
@@ -1228,9 +1236,9 @@ A `thumbnail` field holds a small image the writer supplies; what a value may be
 
 ### `types/shipped-thumbnail`
 
-The server MUST ship `core.file.image` and `core.media` each declaring an optional field named `thumbnail` of the `thumbnail` kind, which every subtype of either inherits.
+The server MUST ship `core.file.image`, `core.media`, `core.bookmark` and `core.entity` each declaring an optional field named `thumbnail` of the `thumbnail` kind, which every subtype of each inherits.
 
-**Reason:** an app lists images and works from what a device already holds, without fetching a file or a cover for each.
+**Reason:** an app lists images, bookmarks and entities and works from what a device already holds, without fetching a file, a page or a cover for each.
 
 **Tests:** `compliance/thumbnails.test.ts › shows the optional thumbnail field on a read of each type, and of a subtype`, `› takes an item without a thumbnail, and one with a valid thumbnail on a create and an update`, `› leaves a subtype of either type to add no second thumbnail`.
 
