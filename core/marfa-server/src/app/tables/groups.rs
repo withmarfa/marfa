@@ -133,7 +133,7 @@ fn answered_groups(
 ) -> Result<String> {
     let host = items::readable_host(read, item_id)?;
     let table = table_of(&read.catalog, &host, table)?;
-    let withholding = Withholding::of(read)?;
+    let withholding = Withholding::of(read, &table)?;
     let seq = store::table_seq(read.tx, host.seq, &table.name)?;
     printed(&grouped(read.tx, seq, &table.columns, &withholding, body)?)
 }

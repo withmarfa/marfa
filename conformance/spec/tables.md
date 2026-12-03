@@ -920,6 +920,30 @@ While a row holds a value that was written to a column of type `item` as the id 
 
 **Tests:** `compliance/table-rows-lifecycle.test.ts › shows the id of a purged item to a key that reads every type, and withholds it from any other`, `› shows a purged item's id to a key that reads every type after its column is removed or retyped, and withholds it from any other`, `compliance/table-rows-events.test.ts › sends a purged item's id to a stream that reads every type, and withholds it from any other`.
 
+### `tables/rows-item-unwritten`
+
+While a row holds in a column of type `item` a text value that was not written to a column of type `item`, the server MUST withhold it under `tables/rows-item-withheld`, `tables/rows-event-withheld` and `tables/rows-withheld-reads` from a key that may not read every type.
+
+**Reason:** a forced change from `string` to `item` leaves text the server holds no item for, and that text says nothing of whether it names an item or what type that item has. A number names no item, so the server shows it. A key that reads every type could have read whatever the value names.
+
+**Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`, `compliance/table-rows-events.test.ts › withholds a value left in a column forced from string to item from a stream that may not read every type`.
+
+### `tables/rows-item-recorded`
+
+When `table-row-cleanup` has run after a row holds in a column of type `item` a text value that was not written to a column of type `item`, the server MUST treat each such value that is the id of an item the server holds as written to a column of type `item`, as `tables/rows-item-origin` states.
+
+**Reason:** a forced change from `string` to `item` leaves such values, and so does a restore that puts back a value no reference was kept for. A key that may read the item such a value names then reads the value, a key that may not still does not, and a grouping keys the row by the id. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
+
+**Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`.
+
+### `tables/rows-item-undo-recorded`
+
+When an undo puts back in a column of type `item` a text value that is the id of an item the server holds and that the change log kept no reference for, the server MUST treat the value as written to a column of type `item` in the write of the undo, as `tables/rows-item-origin` states.
+
+**Reason:** an undo writes only the rows of one batch, so it records them itself, and a write that leaves such a value alone leaves `table-row-cleanup` nothing to walk the table for. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
+
+**Tests:** `compliance/table-rows-lifecycle.test.ts › records the id an undo puts back into a column forced to item, so a key that reads the item sees it`.
+
 ### `tables/rows-withheld-write`
 
 If a `put` or `patch` names in `values`, or a `patch` or `delete` names in `expect`, a column whose value the server would withhold from the writing key on a read of the row, then the server MUST answer `403 forbidden` with `details.operation` naming the operation and `details.column` naming the column.
@@ -1083,6 +1107,14 @@ When a change to a type moves the order the server keeps for the rows of its ite
 **Reason:** a type can have any number of items with any number of tables, and one write that rewrote them all would hold every other write.
 
 **Tests:** `compliance/table-rows-reads.test.ts › rewrites the kept order of many small tables mostly in table-row-cleanup, sorting every page right meanwhile`.
+
+### `tables/item-change-bounded`
+
+When a change to a type makes a column of type `item`, the server MUST treat the values of at most 1000 rows as written to it in the write of that change under `tables/rows-item-recorded` and leave the rest to `table-row-cleanup`.
+
+**Reason:** a type can have any number of items with any number of rows, and one write that visited them all would hold every other write. The rows left wait under `tables/rows-item-unwritten`.
+
+**Tests:** `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`.
 
 ### `tables/sort-kept`
 
@@ -1286,9 +1318,9 @@ The server MUST NOT answer as a group's `key` a value it would withhold from the
 
 When a row's value in a column of type `item` was not written to a column of type `item`, the server MUST count the row in the group whose `key` is `null` for that column.
 
-**Reason:** the server withholds only a value written as an item's ID (`tables/rows-item-origin`), so a key of any other value, such as an ID a forced change from `string` left in the column, could name an item the reader may not read.
+**Reason:** the server withholds only a value it treats as an item's ID (`tables/rows-item-origin`), so a key of any other value, such as an ID a forced change from `string` left in the column until `table-row-cleanup` records it (`tables/rows-item-recorded`), could name an item the reader may not read.
 
-**Tests:** `compliance/table-rows-groups.test.ts › counts a value not written as an item ID in the null group after its column is forced to item`.
+**Tests:** `compliance/table-rows-groups.test.ts › counts a value with no recorded item reference in the null group after its column is forced to item`.
 
 ### `tables/groups-bucket`
 
@@ -2138,7 +2170,7 @@ When the credential requesting `GET /export?format=archive` may not read a row's
 
 **Reason:** an archive holds only what its credential may read, as a read of the row does.
 
-**Tests:** `compliance/table-rows-archive.test.ts › leaves out of an archive a value the exporting key may not read, and its mark`.
+**Tests:** `compliance/table-rows-archive.test.ts › leaves out of an archive a value the exporting key may not read, and its mark`, `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`.
 
 ### `tables/archive-rows-shape-free`
 

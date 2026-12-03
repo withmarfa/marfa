@@ -1702,10 +1702,12 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             decided,
         } = prepared;
         if resulting != row.type_id || keeps_own_table(&self.catalog.types, &resulting) {
+            let was = parsed(&row.properties)?;
             crate::app::tables::rekey_item(
                 self.unit.tx(),
                 &self.catalog,
                 row.seq,
+                (&row.type_id, &was),
                 &resulting,
                 &settled.properties,
                 &self.unit.at,

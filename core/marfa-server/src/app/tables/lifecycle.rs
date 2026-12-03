@@ -40,6 +40,7 @@ struct Tally {
     changes: i64,
     reordered: i64,
     reindexed: i64,
+    recorded: i64,
     keyed: i64,
     keys_removed: i64,
     /// The most keys one write of the run kept or removed.
@@ -59,6 +60,7 @@ impl Tally {
             }
             Page::Reordered(rows) => self.reordered += rows,
             Page::Reindexed(rows) => self.reindexed += rows,
+            Page::Recorded(rows) => self.recorded += rows,
             Page::Filled(Filled::Keyed(rows)) => {
                 self.keyed += rows;
                 self.largest_key_page = self.largest_key_page.max(*rows);
@@ -79,6 +81,7 @@ impl Tally {
                 "changes_removed": self.changes,
                 "reordered": self.reordered,
                 "reindexed": self.reindexed,
+                "recorded": self.recorded,
                 "keyed": self.keyed,
                 "keys_removed": self.keys_removed,
                 "largest_key_page": self.largest_key_page,
@@ -94,6 +97,7 @@ enum Page {
     Removed(store::Removed),
     Reordered(i64),
     Reindexed(i64),
+    Recorded(i64),
     Filled(Filled),
 }
 
@@ -102,6 +106,7 @@ enum Stage {
     Purged,
     Reordered,
     Reindexed,
+    Recorded,
     Keyed,
     Orphaned,
     Expired,
@@ -113,6 +118,7 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
         Stage::Purged,
         Stage::Reordered,
         Stage::Reindexed,
+        Stage::Recorded,
         Stage::Keyed,
         Stage::Orphaned,
         Stage::Expired,
@@ -129,6 +135,9 @@ pub async fn cleanup(app: Arc<App>, run: Run) -> Result<Report> {
                         }
                         Stage::Reindexed => {
                             search::reindex_page(tx, CLEANUP_PAGE)?.map(Page::Reindexed)
+                        }
+                        Stage::Recorded => {
+                            store::record_page(tx, CLEANUP_PAGE)?.map(Page::Recorded)
                         }
                         Stage::Keyed => keys::fill_page(tx, CLEANUP_PAGE)?.map(Page::Filled),
                         Stage::Orphaned => store::orphan_page(tx, CLEANUP_PAGE)?.map(Page::Removed),
@@ -254,8 +263,30 @@ impl Held {
     }
 }
 
+fn settle_recording(
+    tx: &Transaction<'_>,
+    held: &Ordering,
+    was: &Kept,
+    now: &Kept,
+    at: &str,
+) -> Result<()> {
+    store::record_never(tx, held.table_seq, was.items.difference(&now.items))?;
+    // A column new to the table holds no value, so only one declared under another kind has any.
+    let forced: Vec<&String> = now
+        .items
+        .difference(&was.items)
+        .filter(|column| was.declared.contains(*column))
+        .collect();
+    if held.row_count == 0 || forced.is_empty() {
+        return Ok(());
+    }
+    store::record_later(tx, held.table_seq, forced)?;
+    housekeeping::bring_forward(tx, CLEANUP_JOB, at)
+}
+
 fn settle(
     tx: &Transaction<'_>,
+    was: &Declared,
     declared: &Declared,
     held: Held,
     at: &str,
@@ -264,6 +295,8 @@ fn settle(
     let none = Kept::default();
     for ordering in held.orderings {
         let kept = declared.get(&ordering.table).unwrap_or(&none);
+        let before = was.get(&ordering.table).unwrap_or(&none);
+        settle_recording(tx, &ordering, before, kept, at)?;
         settle_order(
             tx,
             &ordering,
@@ -299,18 +332,34 @@ pub fn rekey_types(
             for (seq, properties) in store::holders_of_type(tx, type_id)? {
                 let properties = parsed(&properties)?;
                 let wanted = declared(after, type_id, &properties)?;
-                if declared(before, type_id, &properties)? == wanted {
+                let was = declared(before, type_id, &properties)?;
+                if was == wanted {
                     continue;
                 }
-                settle(tx, &wanted, Held::of_item(tx, seq)?, at, &mut rewritten)?;
+                settle(
+                    tx,
+                    &was,
+                    &wanted,
+                    Held::of_item(tx, seq)?,
+                    at,
+                    &mut rewritten,
+                )?;
             }
             continue;
         }
         let wanted = declared(after, type_id, &none)?;
-        if declared(before, type_id, &none)? == wanted {
+        let was = declared(before, type_id, &none)?;
+        if was == wanted {
             continue;
         }
-        settle(tx, &wanted, Held::of_type(tx, type_id)?, at, &mut rewritten)?;
+        settle(
+            tx,
+            &was,
+            &wanted,
+            Held::of_type(tx, type_id)?,
+            at,
+            &mut rewritten,
+        )?;
     }
     Ok(())
 }
@@ -319,13 +368,16 @@ pub fn rekey_item(
     tx: &Transaction<'_>,
     catalog: &Catalog,
     seq: i64,
+    was: Shape<'_>,
     type_id: &str,
     properties: &Map<String, Value>,
     at: &str,
 ) -> Result<()> {
     let wanted = declared(catalog, type_id, properties)?;
+    let was = declared(catalog, was.0, was.1)?;
     settle(
         tx,
+        &was,
         &wanted,
         Held::of_item(tx, seq)?,
         at,
@@ -574,4 +626,48 @@ pub fn constraining_columns(
     }
     found.sort();
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(items: &[&str], others: &[&str]) -> Kept {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| name.to_string()).collect()
+        };
+        Kept {
+            items: set(items),
+            declared: set(&[items, others].concat()),
+            ..Kept::default()
+        }
+    }
+
+    fn queued(was: &Kept, now: &Kept, rows: i64) -> i64 {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate::make_all(&db).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        let held = Ordering {
+            table_seq: 1,
+            table: "lines".into(),
+            row_count: rows,
+            ordered_by: None,
+            rebuilding: None,
+        };
+        settle_recording(&tx, &held, was, now, "then").unwrap();
+        tx.query_row("SELECT count(*) FROM table_rows_recording", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_column_forced_to_item_is_queued_and_a_new_item_column_is_not() {
+        let was = kept(&[], &["about"]);
+        assert_eq!(queued(&was, &kept(&["about"], &[]), 5), 1);
+        // The witnesses: a column the table never declared, and a table with no rows.
+        assert_eq!(queued(&was, &kept(&["about", "extra"], &[]), 5), 1);
+        assert_eq!(queued(&was, &kept(&["extra"], &["about"]), 5), 0);
+        assert_eq!(queued(&was, &kept(&["about"], &[]), 0), 0);
+    }
 }

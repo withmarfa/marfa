@@ -54,22 +54,26 @@ struct Shown<'a> {
     tx: &'a Transaction<'a>,
     caller: &'a Caller,
     sight: Sight,
+    items: Vec<&'a str>,
     chosen: Option<Vec<String>>,
 }
 
 impl<'a> Shown<'a> {
-    fn of(read: &'a Reader<'_, '_>, chosen: Option<Vec<String>>) -> Shown<'a> {
+    fn of(read: &'a Reader<'_, '_>, table: &'a Table, chosen: Option<Vec<String>>) -> Shown<'a> {
         Shown {
             tx: read.tx,
             caller: &read.caller,
             sight: Sight::of(&read.caller),
+            items: table.item_names(),
             chosen,
         }
     }
 
     fn row(&mut self, held: Held) -> Result<Value> {
+        let mut withheld =
+            self.sight
+                .withheld(self.tx, self.caller, &self.items, &held.values, &held.refs)?;
         let mut values = held.values;
-        let mut withheld = self.sight.withheld(self.tx, self.caller, &held.refs)?;
         for column in &withheld {
             values.remove(column);
         }
@@ -89,17 +93,20 @@ const READABLE: &str = "readable_types";
 
 /// Filters and totals treat values withheld from this reader as absent.
 pub(super) struct Withholding {
-    /// Whether the reader may read every type, which shows it an id no item holds.
+    /// Whether the reader may read every type, which shows it unheld and unrecorded ids.
     every: bool,
     /// The types the reader may read, or `None` for every type an item holds.
     readable: Option<Vec<String>>,
+    /// The columns of type `item`.
+    items: Vec<String>,
 }
 
 impl Withholding {
-    pub(super) fn of(read: &Reader<'_, '_>) -> Result<Withholding> {
+    pub(super) fn of(read: &Reader<'_, '_>, table: &Table) -> Result<Withholding> {
         let every = read.caller.may_read_every_type();
         Ok(Withholding {
             every,
+            items: table.item_names().into_iter().map(str::to_string).collect(),
             readable: match every {
                 true => None,
                 false => readable_types(read.tx, &read.caller)?,
@@ -112,15 +119,23 @@ impl Withholding {
             return Sql::new("0");
         }
         let path = format!("$.{column}");
-        let mut sql = Sql::new("(r.refs IS NOT NULL AND json_extract(r.refs, ");
+        let mut sql = Sql::new("((r.refs IS NOT NULL AND json_extract(r.refs, ");
         sql.bind(path.clone());
         sql.push(") IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items x WHERE x.id = json_extract(r.refs, ");
-        sql.bind(path);
+        sql.bind(path.clone());
         sql.push(")");
         if self.readable.is_some() {
             sql.push(&format!(" AND x.type IN (SELECT type FROM {READABLE})"));
         }
         sql.push("))");
+        if self.items.iter().any(|item| item == column) {
+            sql.push(" OR (json_type(r.body, ");
+            sql.bind(path.clone());
+            sql.push(") = 'text' AND (r.refs IS NULL OR json_extract(r.refs, ");
+            sql.bind(path);
+            sql.push(") IS NULL))");
+        }
+        sql.push(")");
         sql
     }
 
@@ -726,7 +741,7 @@ fn answered_page(
         .as_deref()
         .map(|cursor| opened(&read.cursors, &scope, cursor))
         .transpose()?;
-    let withholding = Withholding::of(read)?;
+    let withholding = Withholding::of(read, &table)?;
     let seq = store::table_seq(read.tx, host.seq, &table.name)?;
     let position = position
         .map(|at| resumed(read, seq, &key, &scope, at))
@@ -773,7 +788,7 @@ fn answered_page(
         Some((row, key)) => Value::String(issued(&read.cursors, &scope, &row.id, key)?),
         None => Value::Null,
     };
-    let mut shown = Shown::of(read, chosen);
+    let mut shown = Shown::of(read, &table, chosen);
     let data = found
         .into_iter()
         .map(|(row, _)| shown.row(row))
@@ -839,7 +854,7 @@ pub async fn get(
         let chosen = chosen(columns.as_ref(), &table)?;
         let seq = store::table_seq(read.tx, host.seq, &table.name)?;
         let held = store::row(read.tx, seq, &row_id)?.ok_or_else(not_found_row)?;
-        printed(&Shown::of(read, chosen).row(held)?)
+        printed(&Shown::of(read, &table, chosen).row(held)?)
     })
     .await
 }
@@ -903,7 +918,7 @@ fn answered_totals(
     let host = items::readable_host(read, item_id)?;
     let table = table_of(&read.catalog, &host, table)?;
     let filter = filter.map(|text| expression(text, &table)).transpose()?;
-    let withholding = Withholding::of(read)?;
+    let withholding = Withholding::of(read, &table)?;
     let seq = store::table_seq(read.tx, host.seq, &table.name)?;
     let adding = sql::adding(&table.columns);
     let mut sql = totals_sql("SELECT ", &withholding, &adding);
@@ -1025,6 +1040,7 @@ mod parity {
         Withholding {
             every: true,
             readable: None,
+            items: Vec::new(),
         }
     }
 
@@ -1151,6 +1167,7 @@ mod tests {
         Withholding {
             every: true,
             readable: None,
+            items: Vec::new(),
         }
     }
 
@@ -1358,6 +1375,7 @@ mod tests {
         let withholding = Withholding {
             every: false,
             readable: Some((0..600).map(|n| format!("user.kind-{n}")).collect()),
+            items: Vec::new(),
         };
         let tx = db.unchecked_transaction().unwrap();
         let body = json!({ "group": [{ "by": "values.c0" }, { "by": "values.c63" }] });

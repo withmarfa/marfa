@@ -379,6 +379,72 @@ describe("announcing rows", () => {
     }
   });
 
+  it("withholds a value left in a column forced from string to item from a stream that may not read every type", async () => {
+    const type = await tableType({ about: { type: "string" } });
+    const item = await itemOf(type);
+    const written = await client.writeRows(item, "steps", {
+      operations: [{ op: "put", values: { count: 1, about: "left over" } }],
+    });
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
+    const forced = await client.replaceType(
+      type,
+      {
+        id: type,
+        fields: { title: { type: "string" } },
+        tables: {
+          steps: {
+            columns: {
+              count: { type: "integer" },
+              note: { type: "string" },
+              about: { type: "item" },
+            },
+          },
+        },
+      },
+      true,
+    );
+    expect(forced.status, JSON.stringify(forced.error)).toBe(200);
+    const narrow = await tapStream(apiUrl, await keyFor({ [type]: "read" }));
+    const full = await tapStream(apiUrl, apiKey);
+    try {
+      for (const tap of [narrow, full]) {
+        await tap.until(
+          (seen) => seen.some((e) => e.event === "stream_live"),
+          "the stream going live",
+        );
+      }
+      const patched = await client.writeRows(item, "steps", {
+        operations: [
+          {
+            op: "patch",
+            id: written.data.results[0]!.id,
+            values: { count: 2 },
+          },
+        ],
+      });
+      expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+      const shown = (
+        await narrow.until(
+          (seen) => seen.some(rowsFor(item)),
+          "the narrow frame",
+        )
+      ).find(rowsFor(item))!.data as RowsFrame;
+      expect(shown.rows[0]).toMatchObject({
+        values: { count: 2 },
+        withheld: ["about"],
+      });
+      expect(shown.rows[0]?.values).not.toHaveProperty("about");
+      const whole = (
+        await full.until((seen) => seen.some(rowsFor(item)), "the full frame")
+      ).find(rowsFor(item))!.data as RowsFrame;
+      expect(whole.rows[0]?.values).toEqual({ count: 2, about: "left over" });
+      expect(whole.rows[0]).not.toHaveProperty("withheld");
+    } finally {
+      await narrow.close();
+      await full.close();
+    }
+  });
+
   it("withholds an item id a row holds from a stream after its column is removed", async () => {
     counter += 1;
     const hiddenType = `user.rows-events-hidden-${counter}-${ctx.runId}`;

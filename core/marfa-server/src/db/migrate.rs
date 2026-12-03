@@ -174,6 +174,12 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'connector_sign_in_refusals')",
         ),
     },
+    // Every statement names IF NOT EXISTS, so running it twice changes nothing.
+    Migration {
+        version: 25,
+        sql: include_str!("migrations/0025_table_rows_recording.sql"),
+        done: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

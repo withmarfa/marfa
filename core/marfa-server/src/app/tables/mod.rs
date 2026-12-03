@@ -11,7 +11,7 @@ mod sort_key;
 mod store;
 mod undo;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use marfa_rules::number;
 use marfa_rules::rows;
@@ -135,12 +135,18 @@ pub(crate) struct Kept {
     pub searched: Searched,
     /// The columns whose keys it keeps once a large table is sorted by one.
     pub keyed: Keyed,
+    /// The columns of type `item`.
+    pub items: BTreeSet<String>,
+    /// Every declared column.
+    pub declared: BTreeSet<String>,
 }
 
 impl Kept {
     fn of(table: &Map<String, Value>, columns: &Map<String, Value>) -> Kept {
         let order = Sorted::of(table);
         Kept {
+            items: item_column_names(columns).map(str::to_string).collect(),
+            declared: columns.keys().cloned().collect(),
             searched: Searched::of(columns),
             keyed: Keyed::of(columns, order.as_ref()),
             order,
@@ -149,15 +155,22 @@ impl Kept {
 }
 
 impl Table {
-    fn item_columns(&self) -> impl Iterator<Item = &str> {
-        self.columns
-            .iter()
-            .filter(|(_, definition)| {
-                definition.get("type").and_then(Value::as_str)
-                    == Some(marfa_rules::schema::ITEM_KIND)
-            })
-            .map(|(name, _)| name.as_str())
+    pub(crate) fn item_names(&self) -> Vec<&str> {
+        self.item_columns().collect()
     }
+
+    fn item_columns(&self) -> impl Iterator<Item = &str> {
+        item_column_names(&self.columns)
+    }
+}
+
+fn item_column_names(columns: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    columns
+        .iter()
+        .filter(|(_, definition)| {
+            definition.get("type").and_then(Value::as_str) == Some(marfa_rules::schema::ITEM_KIND)
+        })
+        .map(|(name, _)| name.as_str())
 }
 
 fn unread_tables() -> Refusal {
@@ -210,6 +223,22 @@ pub(crate) fn tables_of_host(catalog: &Catalog, host: &Host) -> Result<Vec<Table
     item_tables(&catalog.types, &host.type_id, &properties)
 }
 
+pub(crate) fn item_columns_of(
+    catalog: &Catalog,
+    type_id: &str,
+    properties: &str,
+    table: &str,
+) -> Result<Vec<String>> {
+    let Ok(Value::Object(properties)) = serde_json::from_str(properties) else {
+        return Err(unread_tables());
+    };
+    Ok(item_tables(&catalog.types, type_id, &properties)?
+        .into_iter()
+        .find(|found| found.name == table)
+        .map(|found| found.item_names().into_iter().map(str::to_string).collect())
+        .unwrap_or_default())
+}
+
 pub(crate) fn table_of(catalog: &Catalog, host: &Host, name: &str) -> Result<Table> {
     tables_of_host(catalog, host)?
         .into_iter()
@@ -248,8 +277,7 @@ pub(crate) enum Changed {
     Deleted,
 }
 
-/// Which values written as an item's id a caller may see: an id no item holds only by a caller
-/// that may read every type.
+/// Which values of a row a caller may see.
 pub(crate) struct Sight {
     every: bool,
     seen: HashMap<String, bool>,
@@ -275,10 +303,13 @@ impl Sight {
         Ok(sees)
     }
 
+    /// The columns of a row the caller may not see, `items` being the table's columns of type `item`.
     pub(crate) fn withheld(
         &mut self,
         tx: &Transaction<'_>,
         caller: &Caller,
+        items: &[&str],
+        values: &Map<String, Value>,
         refs: &Map<String, Value>,
     ) -> Result<Vec<String>> {
         let mut withheld = Vec::new();
@@ -290,8 +321,22 @@ impl Sight {
                 withheld.push(column.clone());
             }
         }
+        if !self.every {
+            withheld.extend(unrecorded(items, values, refs).map(str::to_string));
+        }
         Ok(withheld)
     }
+}
+
+/// The columns of type `item` holding text with no recorded reference.
+pub(super) fn unrecorded<'a>(
+    items: &'a [&'a str],
+    values: &'a Map<String, Value>,
+    refs: &'a Map<String, Value>,
+) -> impl Iterator<Item = &'a str> {
+    items.iter().copied().filter(|column| {
+        !refs.contains_key(*column) && values.get(*column).is_some_and(Value::is_string)
+    })
 }
 
 pub(crate) fn refs_text(refs: &Map<String, Value>) -> Option<String> {
@@ -328,9 +373,13 @@ impl Batch<'_, '_> {
         held: &Held,
         named: &Map<String, Value>,
     ) -> Result<Vec<String>> {
-        let withheld = self
-            .sight
-            .withheld(self.unit.tx(), &self.unit.caller, &held.refs)?;
+        let withheld = self.sight.withheld(
+            self.unit.tx(),
+            &self.unit.caller,
+            &self.table.item_names(),
+            &held.values,
+            &held.refs,
+        )?;
         match withheld.iter().find(|column| named.contains_key(column.as_str())) {
             Some(column) => Err(Refusal::new(
                 Code::Forbidden,
@@ -700,6 +749,7 @@ impl Batch<'_, '_> {
                 at,
                 changed: &self.changed,
                 referenced: &self.referenced,
+                items: &self.table.item_names(),
                 ids_only: false,
             },
         )?;

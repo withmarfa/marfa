@@ -3,6 +3,7 @@ import { MarfaClient } from "../../client/api.js";
 import type { RowGroup, RowGroups, TestContext } from "../../client/types.js";
 import {
   createTestContext,
+  getManagementClient,
   trackItem,
   trackKey,
   cleanup,
@@ -624,7 +625,7 @@ describe("totals by group", () => {
     expect(res.status, JSON.stringify(res.error)).toBe(200);
   }
 
-  it("counts a value not written as an item ID in the null group after its column is forced to item", async () => {
+  it("counts a value with no recorded item reference in the null group after its column is forced to item", async () => {
     const hidden = (await plainType("private", "A private letter")).item;
     const type = await registered(
       { ...spending, about: { type: "string" } },
@@ -644,20 +645,34 @@ describe("totals by group", () => {
       });
     }
     await forced(type, { ...spending, about: { type: "item" } });
-    for (const key of [client, reader]) {
-      const answer = await grouped(item, by, key);
-      expect(answer.groups).toEqual([
-        expect.objectContaining({
-          key: null,
-          row_count: 2,
-          totals: expect.objectContaining({ amount: { sum: 3 } }),
-        }),
-      ]);
+    // table-row-cleanup records the id of the second row, and only when it has, the key groups by it.
+    const management = getManagementClient();
+    for (;;) {
+      const mine = counts((await grouped(item, by)).groups);
+      expect(counts((await grouped(item, by, reader)).groups)).toEqual({
+        null: 2,
+      });
+      if (mine[hidden] === 1) {
+        expect(mine).toEqual({ [hidden]: 1, null: 1 });
+        break;
+      }
+      expect(mine).toEqual({ null: 2 });
+      const job = (await management.listHousekeeping()).data.data.find(
+        (row) => row.name === "table-row-cleanup",
+      );
+      if (!job?.running_since) {
+        await management.runHousekeeping("table-row-cleanup");
+      }
+      await new Promise((r) => setTimeout(r, 50));
     }
+    const finished = (await management.listHousekeeping()).data.data.find(
+      (row) => row.name === "table-row-cleanup",
+    );
+    expect(finished?.last_outcome).toBe("succeeded");
     await put(item, [{ about: hidden, amount: 4 }]);
     expect(counts((await grouped(item, by)).groups)).toEqual({
-      [hidden]: 1,
-      null: 2,
+      [hidden]: 2,
+      null: 1,
     });
     const seen = await grouped(item, by, reader);
     expect(counts(seen.groups)).toEqual({ null: 3 });
