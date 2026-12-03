@@ -970,7 +970,7 @@ describe("source_allowlist lever", () => {
   });
 
   it("asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it", async () => {
-    const own = `${ctx.source}-upd-held-own`;
+    const own = `${ctx.source}-upd-held-${uuidv7().slice(-8)}`;
     await setConfig(originalConfig);
     const writer = await clientWithSource("allowlist-upd-held", own);
     const note = async (who: MarfaClient, body: string) => {
@@ -1082,8 +1082,8 @@ describe("source_allowlist lever", () => {
   });
 
   it("asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does", async () => {
-    const own = `${ctx.source}-upd-key-own`;
-    const claimed = `${ctx.source}-upd-key-claimed`;
+    const own = `${ctx.source}-upd-key-${uuidv7().slice(-8)}`;
+    const claimed = `${own}-claimed`;
     await setConfig(originalConfig);
     const minted = await getOwnerClient().createKey({
       label: "allowlist-upd-key",
@@ -1160,13 +1160,10 @@ describe("source_allowlist lever", () => {
   });
 
   it("asks it of the type a PATCH, a bulk entry and a type move leave the item with", async () => {
-    const own = `${ctx.source}-upd-move-own`;
+    const own = `${ctx.source}-upd-move-${uuidv7().slice(-8)}`;
     await setConfig(originalConfig);
     const writer = await clientWithSource("allowlist-upd-move", own);
-    const ns = `allowmove${ctx.runId
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "")
-      .slice(-8)}`;
+    const ns = `allowmove${uuidv7().replace(/-/g, "").slice(-8)}`;
     for (const id of [`${ns}.deal`, `${ns}.contract`]) {
       const registered = await client.registerType({
         id,
