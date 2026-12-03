@@ -1,7 +1,3 @@
-//! The item a typed name names: by its id, its title, or the path of its
-//! file, ignoring case and Unicode form, across what the copy holds and what
-//! the server answers.
-
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -16,16 +12,11 @@ use marfa_rules::body::{Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{self, folded, name_of, title_of};
 
-/// Where the files of items sit, which a name may name by path or file name:
-/// a folder's files on disk, or the placements a working copy holds.
 pub(crate) trait Paths {
-    /// Each path with the item whose file it is.
     fn every(&self, conn: &Connection) -> Result<Vec<(String, String)>>;
     fn of(&self, conn: &Connection, id: &str) -> Result<Vec<String>>;
 }
 
-/// Every name an item answers to in this copy, folded: its title, and its
-/// file's path and name with and without the extension.
 pub(crate) struct Names {
     ids: HashMap<String, BTreeSet<String>>,
 }
@@ -68,7 +59,6 @@ impl Names {
         self.ids.get(&folded(name.trim()))
     }
 
-    /// Every item answering to a name that `earlier` gave other items.
     pub fn differing(&self, earlier: &Names) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         for (name, ids) in &self.ids {
@@ -85,9 +75,6 @@ impl Names {
         found
     }
 
-    /// Brings the names of `ids` to what `load` would read now, given
-    /// `paths`, the path of each file bound to one of them, and answers what
-    /// `differing` would answer against the names as they were.
     pub fn refresh(
         &mut self,
         conn: &Connection,
@@ -159,7 +146,6 @@ impl Names {
     }
 }
 
-/// A path as the names it answers to, folded.
 fn file_names(path: &str) -> Vec<String> {
     let stem = |text: &str| match text.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() && !stem.ends_with('/') => stem.to_string(),
@@ -179,26 +165,17 @@ fn file_names(path: &str) -> Vec<String> {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Resolved {
-    Found {
-        id: String,
-        r#type: Option<String>,
-    },
+    Found { id: String, r#type: Option<String> },
     Unmatched,
     Ambiguous,
-    /// The lookup could not be completed, so the name is asked again later.
     Waiting,
-    /// The server answered the lookup with something other than items.
     Unanswered(String),
 }
 
-/// What the server answered for one name.
 #[derive(Debug, Clone)]
 enum Looked {
-    /// The items it found, and whether it held more than it listed.
     Titled { items: Vec<TitledItem>, more: bool },
-    /// The lookup could not be completed and can be retried.
     Waiting,
-    /// The server refused the lookup, for this reason.
     Unanswered(String),
 }
 
@@ -209,19 +186,11 @@ pub(crate) struct Resolver<'a> {
     online: bool,
     names: Option<Names>,
     cache: HashMap<String, Resolved>,
-    /// What the server said about each name asked, by folded name.
     looked: HashMap<String, Looked>,
-    /// Whether the server answers `POST /items/titles`. One that does not is
-    /// asked no more names this pass.
     offered: bool,
-    /// Why the server refused a title lookup as a whole this pass, where it
-    /// did: the refusal named no one name, so the names it carried wait.
     refused_call: Option<String>,
     stop: &'a AtomicBool,
-    /// Whether a title lookup call was answered with its results this pass.
     answered: bool,
-    /// What ended the title lookups this pass for the whole copy, such as
-    /// another instance at the origin, answered to every later lookup.
     ended: Option<crate::error::CoreError>,
 }
 
@@ -248,14 +217,10 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Why the names this pass asked of the server wait though it answered:
-    /// it refused a title lookup as a whole, or has none.
     pub fn refused_call(&self) -> Option<&str> {
         self.refused_call.as_deref()
     }
 
-    /// Whether the server answered a title lookup call this pass, which a
-    /// refusal told earlier no longer stands against.
     pub fn answered(&self) -> bool {
         self.answered
     }
@@ -310,8 +275,6 @@ impl<'a> Resolver<'a> {
             .of(name)
             .map(|ids| ids.iter().cloned().collect())
             .unwrap_or_default();
-        // The copy already holds two items under the name, and the server
-        // cannot make that one.
         if local.len() > 1 {
             return Ok(Resolved::Ambiguous);
         }
@@ -332,7 +295,6 @@ impl<'a> Resolver<'a> {
             }
         }
         Ok(match found.len() {
-            // The server lists 20 and holds more than that titled so.
             _ if more => Resolved::Ambiguous,
             0 => Resolved::Unmatched,
             1 => {
@@ -343,7 +305,6 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    /// A network failure defers the remaining remote lookups in this pass.
     fn failed(&mut self, error: crate::error::CoreError) -> Resolved {
         match self.failure(error) {
             Looked::Unanswered(why) => Resolved::Unanswered(why),
@@ -360,16 +321,10 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// How many items the copy holds that `name` names.
     pub fn held_named(&mut self, name: &str) -> Result<usize> {
         Ok(self.names()?.of(name).map_or(0, BTreeSet::len))
     }
 
-    /// Asks the server about every name at once, `TITLE_LOOKUP_NAMES` to a
-    /// call, so the names a pass then resolves are answered from what it
-    /// said. A name the copy holds under two items is left out, as it is
-    /// ambiguous whatever the server holds; so is an id, and a name already
-    /// asked. A name asked later that this left out is asked for alone.
     pub fn prefetch<'n>(&mut self, names: impl IntoIterator<Item = &'n str>) -> Result<()> {
         if !self.online {
             return Ok(());
@@ -394,14 +349,6 @@ impl<'a> Resolver<'a> {
         self.ask(asked)
     }
 
-    /// Sends the names, each with its folded key, in calls of
-    /// `TITLE_LOOKUP_NAMES`. A call that fails leaves its names with the
-    /// failure and the others as they were: after a failure of the network,
-    /// or an answer that the server has no title lookup, no more are sent.
-    /// A refusal names no name, so only a call that carried one name alone
-    /// leaves it refused; the names of any other refused call wait. The
-    /// calls are sent once the server's root names the copy's instance, and
-    /// one that cannot be (`copy_expired`) ends this and every later lookup.
     fn ask(&mut self, asked: Vec<(String, String)>) -> Result<()> {
         if let Some(ended) = &self.ended {
             return Err(ended.clone());
@@ -409,7 +356,6 @@ impl<'a> Resolver<'a> {
         let (past, asked): (Vec<_>, Vec<_>) = asked
             .into_iter()
             .partition(|(_, sent)| sent.chars().count() > names::MAX_NAME_LENGTH);
-        // A title past the cap has no key, so nothing is titled so.
         for (key, _) in past {
             self.looked.insert(
                 key,
@@ -475,7 +421,6 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
-    /// What a failed title lookup of `names` names leaves each of them.
     fn call_failure(&mut self, error: crate::error::CoreError, names: usize) -> Looked {
         let unoffered = matches!(
             error,
@@ -500,8 +445,6 @@ impl<'a> Resolver<'a> {
         Looked::Waiting
     }
 
-    /// What the server says of `name`: what it said already, or else its
-    /// answer to a call for the name alone.
     fn answer(&mut self, name: &str) -> Result<Looked> {
         let sent = name.trim();
         let key = folded(sent);
@@ -521,8 +464,6 @@ impl<'a> Resolver<'a> {
         Ok(self.looked.get(&key).cloned().unwrap_or(Looked::Waiting))
     }
 
-    /// The file item named `name` among those the copy holds, `held`, and
-    /// those the server holds under that title.
     pub fn file_named(&mut self, name: &str, held: &[String]) -> Result<Resolved> {
         if held.len() > 1 {
             return Ok(Resolved::Ambiguous);
@@ -555,11 +496,8 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// Why a name the server holds under more items than it lists is not read:
-/// the one wanted may be among the rest.
 const TOO_MANY: &str = "more items are titled it than the server lists";
 
-/// Whether `text` names the item `id` in this copy: by its id, its title, or
 /// the path of its file. An id names its item alone, whatever items are titled.
 pub(crate) fn answers_to(
     conn: &Connection,
@@ -592,8 +530,6 @@ pub(crate) fn answers_to(
         .any(|path| file_names(path).contains(&wanted)))
 }
 
-/// The items at the other end of edges already held, each with the names it
-/// answers to, so a name keeps naming what it already names whatever else
 /// takes the same name. An item in the bin answers to nothing, by id
 /// included; one outside the copy's slice still answers to its id.
 pub(crate) struct Others {
@@ -613,7 +549,6 @@ impl Others {
         Others::held(conn, catalog, paths, others)
     }
 
-    /// `load`, from whatever the copy holds, usable or not.
     pub fn held(
         conn: &Connection,
         catalog: &Catalog,
@@ -644,8 +579,6 @@ impl Others {
         Ok(Others { named })
     }
 
-    /// The one `text` names, or more than one. An id names its item alone,
-    /// whatever items are titled.
     pub fn named(&self, conn: &Connection, text: &str) -> Result<Option<Resolved>> {
         let text = text.trim();
         let wanted = folded(text);
@@ -670,7 +603,6 @@ impl Others {
     }
 }
 
-/// The one of `others` that `text` names.
 pub(crate) fn existing(
     conn: &Connection,
     catalog: &Catalog,
@@ -817,7 +749,6 @@ mod tests {
         assert!(answers(&format!(" {} ", titled), &titled));
     }
 
-    /// A copy on a scripted server, with the notes titled `titles` held.
     fn copy_holding(
         server: &crate::scripted::Scripted,
         dir: &std::path::Path,
@@ -839,7 +770,6 @@ mod tests {
         core
     }
 
-    /// What `/items/titles` answers when it finds nothing for `count` names.
     fn nothing_for(count: usize) -> crate::scripted::Answer {
         let result = r#"{"name":"","items":[],"more":false}"#;
         crate::scripted::json(
@@ -949,7 +879,6 @@ mod tests {
         assert!(matches!(ended, Err(crate::error::CoreError::Canceled)));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
 
-        // The witness: held no longer, the same read is answered.
         late.store(true, Ordering::Relaxed);
         let mut resolver = resolver(&core, &catalog);
         assert!(matches!(resolver.resolve(id).unwrap(), Resolved::Unmatched));
@@ -967,7 +896,6 @@ mod tests {
         );
         let names: Vec<String> = (0..450).map(|at| format!("Name {at}")).collect();
         let mut again = names.clone();
-        // The same name in another case and with white space is the same name.
         again.push(" NAME 7 ".into());
         let mut resolver = resolver(&core, &catalog);
         resolver.prefetch(again.iter().map(String::as_str)).unwrap();
@@ -977,7 +905,6 @@ mod tests {
             [200, 200, 50]
         );
         assert_eq!(sent.concat(), names);
-        // Resolving them asks the server nothing more.
         for name in &names {
             assert!(matches!(
                 resolver.resolve(name).unwrap(),
@@ -1141,7 +1068,6 @@ mod tests {
         let mut resolver = resolver(&core, &catalog);
         resolver.prefetch(names.iter().map(String::as_str)).unwrap();
         assert_eq!(server.seen("/items/titles").len(), 2);
-        // The refusal names none of the 200, so none is refused for good.
         assert!(matches!(
             resolver.resolve("Name 199").unwrap(),
             Resolved::Waiting
@@ -1202,8 +1128,6 @@ mod tests {
             let why = resolver.refused_call().expect("the missing lookup is told");
             assert!(why.contains("no title lookup"), "{why}");
         }
-        // A call of one name to such a server is a refusal of the call, not
-        // of that name, so the name waits whatever the number it carried.
         for (status, code) in [(404, "not_found"), (405, "method_not_allowed")] {
             let server = crate::scripted::Scripted::start();
             let dir = tempfile::tempdir().unwrap();
@@ -1239,8 +1163,6 @@ mod tests {
             resolver.answered()
         };
         assert!(answered_after(vec![nothing_for(2)], &["Ada", "Grace"]));
-        // A call the network failed, one refused, and one the server has no
-        // route for are no answer; neither is a pass that asked nothing.
         assert!(!answered_after(
             vec![crate::scripted::refusal(503, "unavailable")],
             &["Ada", "Grace"]

@@ -1,5 +1,3 @@
-//! Where a write goes: its door, whether it is ready to send, and the upload that carries a file's bytes.
-
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 
@@ -10,9 +8,6 @@ use crate::store;
 use crate::wire::WireErrorEnvelope;
 use crate::{Core, Result};
 
-/// Only some doors answer with an item: tags and extensions answer
-/// the sidecar they changed, a delete answers `{"ok": true}`, an edge the
-/// edge, an upload the hash, and a row write each operation's outcome.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Shape {
     Item,
@@ -27,7 +22,6 @@ pub(super) enum Door<'a> {
     Upload { hash: &'a str, mime_type: String },
 }
 
-/// An `Outgoing` that owns its text, for a request sent from another thread.
 pub(super) struct Owned {
     method: Method,
     segments: Vec<String>,
@@ -47,9 +41,6 @@ impl Owned {
         }
     }
 
-    /// Names `version`, so the server refuses the write `version_conflict`
-    /// where its subject has moved on: in the body of a create, and in the
-    /// query of a tag or lifecycle door.
     pub(super) fn at_version(mut self, kind: WriteKind, version: Option<i64>) -> Result<Owned> {
         let Some(version) = version else {
             return Ok(self);
@@ -66,8 +57,6 @@ impl Owned {
         Ok(self)
     }
 
-    /// Names the namespace's revision the caller read, so the server refuses
-    /// an extension write `version_conflict` over a namespace changed since.
     pub(super) fn reading(mut self, revision: Option<String>) -> Owned {
         if let Some(revision) = revision {
             self.params.push(("read_revision".into(), revision));
@@ -97,10 +86,6 @@ pub(super) enum Readiness {
     RefusedWith(String),
 }
 
-/// Whether the write waits on something the copy has yet to learn: an edge
-/// a create was shown with, whose id the copy made and no edge the server
-/// holds carries (`device/edge-write-waits-projected`), or table rows set
-/// aside to compare (`device/restored-rows-held`).
 pub(super) fn held_back(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     Ok(super::create_edges::waits(conn, row)? || crate::restored_rows::holds_back(conn, row)?)
 }
@@ -136,7 +121,6 @@ pub(super) fn readiness(
     }
     for dependency in &row.depends_on {
         let Some(verdict) = verdicts.get(dependency.as_str()) else {
-            // A dependency missing from the queue has no answer either.
             return Readiness::Held;
         };
         // Refused onto a row no read can find yet: whether what waits on it
@@ -370,11 +354,7 @@ pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door
     }
 }
 
-/// The server credits an upload to the credential that sent it, and refuses
-/// a file write whose bytes the writing credential neither sent nor may read
-/// (`blobs/proof-file-refused`). So each taken upload sent with another
-/// credential than the copy's current one is sent again, ahead of a write
-/// this pass sends that waits on it, where the copy still holds its bytes.
+/// The server credits an upload to the credential that sent it, and refuses a file write whose bytes the writing credential neither sent nor may read (`blobs/proof-file-refused`).
 pub(super) fn send_uploads_as(core: &Core, http: &Http) -> Result<()> {
     let mut conn = core.conn()?;
     core.write_down_renewals(&conn)?;
@@ -390,8 +370,6 @@ pub(super) fn send_uploads_as(core: &Core, http: &Http) -> Result<()> {
     Ok(())
 }
 
-/// Whether a failed request ends the drain, as an error, rather than leaving
-/// its write for the next pass.
 pub(crate) fn ends_the_drain(error: &CoreError) -> bool {
     match error {
         CoreError::RenewalFailed(_) => !error.is_environmental(),

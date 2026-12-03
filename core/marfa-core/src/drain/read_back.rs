@@ -1,5 +1,3 @@
-//! The read a write owes after its answer, and what the copy does with what it reads.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -19,7 +17,6 @@ use crate::wire::{WireEdge, WireItem, WireWriteAnswer};
 use crate::{Core, Result};
 use crate::{reach, store};
 
-/// A refused write produces no event to replace its optimistic overlay.
 pub(super) fn reconcile(
     core: &Core,
     stop: &AtomicBool,
@@ -76,9 +73,6 @@ pub(super) fn unreadable(error: &CoreError) -> Option<Unreadable> {
     })
 }
 
-/// Every read-back a refusal left owed, tried before anything is sent. One
-/// that fails again stays owed, and one that cannot get through ends the
-/// pass before anything is sent.
 pub(super) fn read_owed_backs(
     core: &Core,
     stop: &AtomicBool,
@@ -176,7 +170,6 @@ pub(super) fn read_owed_backs(
 
 pub(super) fn ends_the_pass(error: &CoreError) -> bool {
     if let CoreError::RenewalFailed(_) = error {
-        // Network or server failure can leave the sign-in standing.
         return !error.is_environmental();
     }
     matches!(
@@ -206,8 +199,6 @@ pub(super) fn apply_owed(core: &Core, owed: &store::Owed, read: &ReadBack) -> Re
 
 pub(crate) enum ReadBack {
     Nothing,
-    /// Not asked for: the pass had seen the copy's reach change, so the
-    /// server would refuse the read. The read stays owed.
     Unread,
     Item {
         context: reach::Context,
@@ -245,33 +236,22 @@ pub(crate) fn read_back(core: &Core, row: &QueuedWrite) -> Result<ReadBack> {
     }
 }
 
-/// Whether an item read-back takes a row the server holds in the bin as
-/// held, or as no row.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Bin {
     Held,
     NotFound,
 }
 
-/// What a pass has learned from the answers it read: of the copy's reach,
-/// and whether one left a write for another pass.
 #[derive(Default)]
 pub(super) struct ReachChange {
-    /// The copy as it stood when the server first said its reach had
-    /// changed under a source move or a retype, and the reason it gave.
     seen: Option<(
         reach::Context,
         String,
         Option<Box<crate::error::ServerAnswer>>,
     )>,
-    /// Set when an answer queued a write of its own, which the pass read
-    /// the queue too early to send.
     pub(super) follow_up: bool,
-    /// The edge creates held back for the pass after this one.
     pub(super) deferred: usize,
-    /// Set on the second pass of a drain, which holds nothing back.
     pub(super) later: bool,
-    /// The drain's confirmation of the instance, which its reads share.
     pub(super) confirmation: Option<Arc<Confirmation>>,
 }
 
@@ -280,14 +260,10 @@ impl ReachChange {
         self.seen.is_some()
     }
 
-    /// The copy as it is now, for a read that confirms the instance with the
-    /// drain's writes.
     pub(super) fn context(&self, conn: &rusqlite::Connection) -> Result<reach::Context> {
         Ok(reach::Context::capture(conn)?.sharing(self.confirmation.as_ref()))
     }
 
-    /// Expires the copy the server said had changed, once, however many
-    /// answers came after it. Answers the expiry to tell.
     pub(super) fn expire(self, core: &Core) -> Result<Option<CoreError>> {
         self.seen
             .map(|(context, reason, server)| {
@@ -299,12 +275,7 @@ impl ReachChange {
     }
 }
 
-/// Whether a write is one the server answers by changing the reach: a move
-/// of an edge's from end (`reach/moves-edge-from`) or a retype
-/// (`reach/moves-retype`). A write queued with an unchanged type carries no
-/// `retype`, so only a real type change counts (`reach/keeps-same-type`).
-/// Only one answered in the pass at hand is known to have changed it; a
-/// receipt a pass finds from an earlier one is not.
+/// A move of an edge's from end (`reach/moves-edge-from`) or a retype (`reach/moves-retype`); a write queued with an unchanged type carries no `retype` (`reach/keeps-same-type`). Only one answered in the pass at hand is known to have changed the reach.
 pub(super) fn changes_reach(row: &QueuedWrite) -> bool {
     match row.kind {
         WriteKind::UpdateEdge => row.body.get("from_id").is_some(),
@@ -313,12 +284,7 @@ pub(super) fn changes_reach(row: &QueuedWrite) -> bool {
     }
 }
 
-/// Reads the row an answer or a refusal owes the copy. Where the read meets a
-/// changed reach and `reach_write` says the write was a move of an edge's
-/// source or a retype, the pass notes it and goes on, and every read after it is left
-/// unmade, since the server would refuse each the same way
-/// (`queue-and-verdicts/edge-from-move-carries-on`); any other change ends
-/// the pass here, with the copy expired.
+/// Where the read meets a changed reach from a move of an edge's source or a retype, the pass notes it and goes on, leaving every read after it unmade (`queue-and-verdicts/edge-from-move-carries-on`); any other change ends the pass with the copy expired.
 pub(super) fn read_owed(
     core: &Core,
     stop: &AtomicBool,
@@ -408,8 +374,6 @@ fn read_held(
     })
 }
 
-/// The server refuses a read by an id it could never have given a row, which
-/// says the row is not there as plainly as a `404`.
 pub(super) fn names_no_row(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, .. } if code == "invalid_id")
 }
@@ -456,18 +420,13 @@ pub(crate) fn withdraw_read_backs(
         acknowledged: false,
     };
     land_item_answer(conn, row, Verdict::Accepted, &answer, Some(1), &reads[0])?;
-    // The writes that waited stay queued as they are, laid over the copy.
     store::withdraw_landed(conn, row)
 }
 
-/// Whether a withdrawn create's read finds the item it made, so the writes
-/// that wait for it stay queued and need no read.
 pub(crate) fn finds_made(row: &QueuedWrite, read: &ReadBack) -> bool {
     made_by(row, Some(read)).is_some()
 }
 
-/// The item a withdrawn create made, where its read finds it under the id
-/// the create was queued with.
 fn made_by<'a>(row: &QueuedWrite, read: Option<&'a ReadBack>) -> Option<&'a WireItem> {
     match read? {
         ReadBack::Item {
@@ -571,7 +530,6 @@ pub(super) fn apply_read_back_unchecked(
                 store::evict_item(conn, &item.id, &store::whole_edge_types(conn)?)?;
                 return Ok(());
             }
-            // The query is judged on the row as taken, tags and all.
             if store::take_server_item(conn, item, Some(&held.metadata.tags), &catalog)? {
                 store::let_go_unless_kept(conn, &catalog, &item.id)?;
             }

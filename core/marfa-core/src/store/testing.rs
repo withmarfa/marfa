@@ -6,14 +6,12 @@ use crate::wire::{WireEdge, WireItem};
 use marfa_rules::catalog::Indexing;
 use marfa_rules::wire::{WireDisplayHints, WireType};
 
-/// A store no trash or purge holds anything in.
 pub fn conn() -> Connection {
     let conn = open_in_memory().unwrap();
     Removals::serve(&std::sync::Arc::default(), &conn).unwrap();
     conn
 }
 
-/// The queue another build made, whose `CHECK` also admits `kind`.
 pub fn queue_admitting(conn: &Connection, kind: &str) {
     let made: String = conn
         .query_row(
@@ -37,8 +35,6 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
-/// Gives the store at `path`, which no connection holds open, the queue
-/// schema version 14 names, keeping its rows.
 pub fn as_schema_14(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
@@ -50,8 +46,6 @@ pub fn as_schema_14(path: &std::path::Path) {
         .unwrap();
 }
 
-/// Gives the store at `path`, which no connection holds open, the queue
-/// schema version 13 names, keeping its rows.
 pub fn as_schema_13(path: &std::path::Path) {
     as_schema_14(path);
     Connection::open(path)
@@ -81,8 +75,6 @@ pub fn as_schema_13(path: &std::path::Path) {
         .unwrap();
 }
 
-/// Gives the store at `path`, which no connection holds open, the shape
-/// schema version 11 names, keeping the rows of its record of missing files.
 pub fn as_schema_11(path: &std::path::Path) {
     as_schema_13(path);
     Connection::open(path)
@@ -146,7 +138,6 @@ pub fn wire_item(id: &str, type_: &str, state: &str, occurred_at: &str, props: V
     }
 }
 
-/// A copy holding the shared parity corpus's types and the items of `items`.
 pub fn corpus_copy(corpus: &Value, items: &Value) -> Connection {
     let conn = conn();
     let catalog = marfa_rules::wire::WireCatalog {

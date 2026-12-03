@@ -37,8 +37,6 @@ pub(super) fn write<'a>(
     }
 }
 
-/// A copy holding `rows` as the server answered them, each deleted
-/// locally, so each is one write to a door of its own.
 pub(super) fn deleting(
     server: &crate::scripted::Scripted,
     rows: &[&str],
@@ -70,9 +68,6 @@ pub(super) fn deleting(
     (dir, core)
 }
 
-/// The server's bin as `GET /items?state=trashed` answers it under the
-/// copy's reach: each row trashed, at `version`, stamped after the
-/// copy's own.
 pub(super) fn in_the_bin(rows: &[(&str, i64)]) -> crate::scripted::Answer {
     let data: Vec<serde_json::Value> =
         rows.iter()

@@ -1,5 +1,3 @@
-//! The walk over the queue, one row at a time, and the requests a row's send makes on its behalf.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
@@ -64,7 +62,6 @@ pub(super) fn send_queue(
             Err(error) => return Err(error),
         }
     }
-    // An address can name another instance after a restart.
     let mut confirmed = false;
     let mut confirm = |report: &mut DrainReport| -> Result<bool> {
         if confirmed {
@@ -100,8 +97,6 @@ pub(super) fn send_queue(
         store::unblock_self_clearing(&conn)?;
     }
     send_uploads_as(core, http)?;
-    // A server that cannot be read cannot be written to either, so nothing
-    // is sent.
     let unconfirmed = owed && !confirm(report)?;
     if !unconfirmed && let Some(why) = read_owed_backs(core, stop, pass)? {
         report.unavailable = Some(why.reason);
@@ -121,9 +116,6 @@ pub(super) fn send_queue(
     // this pass, after the writes it waits on.
     crate::body::rule::after_answers(&mut *core.conn()?)?;
     if report.unavailable.is_none() && !unconfirmed && crate::body::rule::waiting(&*core.conn()?)? {
-        // A server that cannot be asked about names is no failure of the
-        // pass: they wait for the next, and a write sent later confirms the
-        // instance again.
         let (unavailable, limited, retry_after) = (
             report.unavailable.clone(),
             report.limited,
@@ -154,9 +146,7 @@ pub(super) fn send_queue(
     // cannot be moved onto the answer ahead of it.
     let mut waiting: HashSet<String> = HashSet::new();
     let mut lookups = Lookups::new();
-    // The write being asked about, until the pass settles it.
     let mut suspect: Option<Suspect> = None;
-    // Sent out of queue order as a test, so the walk does not reach it again.
     let mut tested: HashSet<String> = HashSet::new();
     let mut cursor = 0;
 
@@ -186,7 +176,6 @@ pub(super) fn send_queue(
 
     'walk: loop {
         crate::catch_up::refuse_if_stopped(stop)?;
-        // A page refused for its credential parked the queue.
         if report.stopped.is_some() {
             break;
         }
@@ -200,8 +189,6 @@ pub(super) fn send_queue(
         let mut next: Option<&QueuedWrite> = None;
         match suspect.as_ref().map(|stuck| (stuck.phase, stuck.at)) {
             Some((Phase::Resending, at)) => {
-                // From here the write is sent as any other, so every path
-                // below settles it and counts it once.
                 resending = suspect.take();
                 role = Role::Resend;
                 next = Some(&all[at]);
@@ -252,8 +239,6 @@ pub(super) fn send_queue(
         }
         let replacing = resending.as_ref().map(|stuck| stuck.verdict_at);
         if let Some(stuck) = &resending {
-            // Released, withdrawn or answered while the test was out: not the
-            // same attempt any more, and nothing is sent for it.
             let same = store::queued_write(&*core.conn()?, &row.id)?
                 .is_some_and(|now| now.verdict.is_none() && now.idempotency_key == stuck.key);
             if !same {
@@ -267,19 +252,15 @@ pub(super) fn send_queue(
             store::queued_write(&conn, &row.id)?
         };
         let row = current.as_ref().unwrap_or(row);
-        // Sent in another write's batch, which that write answers for.
         if row.batched_with.is_some() {
             continue;
         }
-        // Answered since the pass read the queue, as a settled create refuses
-        // the writes to an edge it did not make.
         if let Some(answered) = current.as_ref().and_then(|now| now.verdict) {
             if answered == Verdict::Blocked {
                 waiting.insert(row.id.clone());
             }
             answers.insert(row.id.clone(), Some(answered));
             if answered != Verdict::Blocked {
-                // Refused unsent by the store: still a write the pass came to.
                 report.unsent += 1;
                 put_verdict(
                     report,
@@ -303,8 +284,6 @@ pub(super) fn send_queue(
             other => other,
         };
         match ready {
-            // It was ready when it was first sent this pass. What changed
-            // since is not for a send again to decide: it waits as it was.
             _ if role == Role::Resend && !matches!(ready, Readiness::Ready) => {
                 if let Some(stuck) = &resending {
                     leave_waiting(stuck, report);
@@ -349,9 +328,6 @@ pub(super) fn send_queue(
                 report.held += 1;
                 continue;
             }
-            // The server cannot take writes: what is held stays held, so the
-            // queue still says what waits on what, and nothing else is
-            // touched or counted.
             _ if report.unavailable.is_some() => {
                 waiting.insert(row.id.clone());
                 report.undelivered += 1;
@@ -482,7 +458,6 @@ pub(super) fn send_queue(
                         );
                         continue;
                     }
-                    // A local file error counts toward setting aside, never toward dead.
                     Err(error) => {
                         let reason = format!("the bytes of {hash} could not be opened: {error}");
                         let failure = LastFailure::of(None, reason.as_bytes());
@@ -541,14 +516,10 @@ pub(super) fn send_queue(
             core.write_down_renewals(&conn)?;
             resend::owed(&conn, row, &body, &credential)?
         };
-        // Named by a send under a credential other than the one that first
-        // sent it, from then on under its key.
         let mut resent_at = None;
         let applied = if !owes_judging {
             None
         } else if pass.changed() {
-            // The server would refuse the read; the write waits for the
-            // copy built again.
             waiting.insert(row.id.clone());
             report.undelivered += 1;
             continue;
@@ -603,8 +574,6 @@ pub(super) fn send_queue(
                         report.undelivered += 1;
                         continue;
                     }
-                    // A read refused for good says nothing of the write,
-                    // which the server answers for itself.
                     Failed::Refused(_) => None,
                 },
             }
@@ -615,7 +584,6 @@ pub(super) fn send_queue(
         });
         let taken_as_applied = applied.is_some();
         let (answer, shape, resent) = 'sent: {
-            // Taken as the answer the first send lost; nothing goes again.
             if let Some((answer, shape)) = applied {
                 if row.kind == WriteKind::CreateItem {
                     lookups.forget(&row.body);
@@ -715,8 +683,6 @@ pub(super) fn send_queue(
             if row.kind == WriteKind::CreateItem {
                 lookups.forget(&row.body);
             }
-            // Not read, so the write stays sent and unanswered; every later
-            // answer would come from the same server.
             let answer = match answer {
                 Err(CoreError::CopyExpired { reason, server }) if reason == INSTANCE_CHANGED => {
                     return Err(left_for_another_instance(core, row, generation, server)?);
@@ -822,8 +788,6 @@ pub(super) fn send_queue(
                 ) {
                     return Err(error);
                 }
-                // The server answered and the copy could not take the answer:
-                // a further attempt may clear it, nothing clears it on its own.
                 let reason = format!("the copy could not take the answer: {error}");
                 let envelope = answer.as_ref().ok().map(|answer| answer.body.clone());
                 if row.kind.rows() {
@@ -833,7 +797,6 @@ pub(super) fn send_queue(
                 } else {
                     let refusals = store::count_refusal(&*core.conn()?, &row.id)?;
                     let mut settled = finish_counted(core, row, refusals, envelope)?;
-                    // A dead write carries no reason, in the queue or here.
                     if settled.verdict.is_none() {
                         settled.reason = Some(reason);
                     }
@@ -843,7 +806,6 @@ pub(super) fn send_queue(
         };
         if settled.again {
             if role == Role::Test {
-                // A split leaves the test write unsent, for the walk to reach.
                 tested.remove(&row.id);
                 if let Some(stuck) = suspect.as_mut() {
                     stuck.phase = Phase::Resending;
@@ -860,7 +822,6 @@ pub(super) fn send_queue(
             }
             continue;
         }
-        // Held until its bytes go again, in the follow-up pass.
         if settled.bytes_again {
             answers.insert(row.id.clone(), settled.verdict);
             waiting.insert(row.id.clone());
@@ -872,20 +833,13 @@ pub(super) fn send_queue(
             }
             continue;
         }
-        // What the write met is kept for every answer it had from the server,
-        // a rate limit included. A failure that came before the write was
-        // answered says nothing of it.
         let mut counted = false;
         let mut met_again = None;
         if environmental && !not_the_writes(&answer) {
             let failure = failure_of(&answer);
             if rate_limited(&answer) {
-                // Says nothing of the write: the streak, and so the start of
-                // it, stand as they were.
                 store::note_last_failure(&*core.conn()?, &row.id, &failure)?;
             } else if role == Role::Resend {
-                // The same drain's failure: the streak was counted when the
-                // write first met it.
                 met_again = Some(failure);
             } else {
                 let streak = store::count_environmental(&*core.conn()?, &row.id, &failure)?;
@@ -1003,10 +957,6 @@ pub(super) fn send_queue(
             report.unavailable = settled.unavailable;
             report.limited = settled.limited;
         }
-        // A test that failed before the server could answer it, such as a
-        // request that cannot be built, says nothing of the server. The pass
-        // ends with the suspect waiting, so one test at most reaches the
-        // server for it.
         if role == Role::Test
             && !environmental
             && let Err(error) = &answer
@@ -1024,8 +974,7 @@ pub(super) fn send_queue(
     Ok(())
 }
 
-/// Refuses `row` with the device's own `reason`, nothing sent. Told before
-/// the read it owes, which can end the pass.
+/// Told before the read it owes, which can end the pass.
 #[allow(clippy::too_many_arguments)]
 fn refuse_unsent(
     core: &Core,
@@ -1074,8 +1023,6 @@ fn refuse_unsent(
     Ok(())
 }
 
-/// Parks every unanswered write until the credential is replaced, and says
-/// so: the rest of the pass would meet the same refusal.
 pub(super) fn park_for_credential(
     core: &Core,
     report: &mut DrainReport,
@@ -1089,17 +1036,13 @@ pub(super) fn park_for_credential(
     Ok(())
 }
 
-/// What a lookup this pass said of a natural key.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Known {
     Held,
     Unheld,
-    /// The lookup was refused for good, or the key is one no lookup takes.
     Unknown,
 }
 
-/// What lookups this pass answered, by type, source and `source_id`, and the
-/// source a create naming none falls under, once learned.
 struct Lookups {
     keys: HashMap<(String, String, String), Known>,
     own: Option<Option<String>>,
@@ -1120,7 +1063,6 @@ impl Lookups {
         }
     }
 
-    /// A create sent under the key can have made the row since it was asked.
     fn forget(&mut self, body: &serde_json::Value) {
         let source_id = body.get("source_id").and_then(serde_json::Value::as_str);
         if let (Some(source), Some(source_id)) = (self.source(body), source_id) {
@@ -1131,11 +1073,8 @@ impl Lookups {
     }
 }
 
-/// How a request the drain makes on a write's behalf failed.
 enum Failed {
-    /// Ends the drain, as it would on the write itself.
     Fatal(CoreError),
-    /// Says nothing yet: the write waits, or the queue parks on a `401`.
     Unanswered(CoreError),
     /// For good. `true` where a smaller request might be answered.
     Refused(bool),
@@ -1168,14 +1107,7 @@ fn failed(error: CoreError) -> Failed {
     }
 }
 
-/// The body a write goes with. A create whose tier the copy's slice chose
-/// (`store::choose_tier`) is decided before its first send: with the chosen
-/// tier where a lookup answers that no row holds its natural key, and with
-/// no `tier` otherwise, so a row a person placed keeps its tier as it stands
-/// (`items/tier-upsert`) whether the lookup found it or could not say. The
-/// body decided is saved before the send, so every retry under the write's
-/// key sends it again. The inner error is a lookup that has not answered
-/// yet, which holds the write.
+/// The body decided is saved before the send, so every retry under the write's key sends it again. A create whose tier the slice chose gets it only where a lookup answers that no row holds its natural key (`items/tier-upsert`).
 fn payload_to_send(
     core: &Core,
     http: &Http,
@@ -1197,8 +1129,6 @@ fn payload_to_send(
     let (Some(r#type), Some(source_id)) = (text("type"), text("source_id")) else {
         return Ok(Ok(payload));
     };
-    // Learned for every send: under another credential, the source it was
-    // stamped with is where a read finds what it made.
     if text("source").is_none()
         && let Err(error) = own_source(core, http, stop, lookups)?
     {
@@ -1212,7 +1142,6 @@ fn payload_to_send(
         }
     };
     let known = match lookups.source(&body) {
-        // The lookup's schema refuses an empty value.
         Some(source) if !source.is_empty() && !source_id.is_empty() => {
             let key = (r#type, source, source_id);
             if !lookups.keys.contains_key(&key) {
@@ -1240,10 +1169,7 @@ fn payload_to_send(
     Ok(Ok(decided))
 }
 
-/// Another instance answers at the origin. Ahead of the classification,
-/// which would refuse the write for good, the copy is expired: it is built
-/// again from that instance, which holds the write until a person releases
-/// it and has seen no attempt of it, so the write is judged there afresh.
+/// Ahead of the classification, which would refuse the write for good, the copy is expired and built again from that instance, so the write is judged there afresh.
 fn left_for_another_instance(
     core: &Core,
     row: &QueuedWrite,
@@ -1258,9 +1184,7 @@ fn left_for_another_instance(
     Ok(error)
 }
 
-/// The credential's own source, which the server stamps a write naming none
-/// with (`items/source-own`), as `GET /keys/current` answers it, kept for the
-/// credential it was learned for. `None` where that door will not say.
+/// The source the server stamps a write naming none with (`items/source-own`), as `GET /keys/current` answers it.
 fn own_source(
     core: &Core,
     http: &Http,
@@ -1295,8 +1219,6 @@ fn own_source(
     Ok(Ok(()))
 }
 
-/// Asks in requests no larger than one lookup takes, by its keys and by its
-/// bytes.
 fn ask(
     http: &Http,
     stop: &AtomicBool,
@@ -1330,8 +1252,6 @@ fn ask(
     Ok(Ok(()))
 }
 
-/// A batch refused for one key in it, or for its size, is asked again in
-/// halves, so a key refused for good is told apart from the keys beside it.
 fn ask_batch(
     http: &Http,
     stop: &AtomicBool,
@@ -1369,8 +1289,6 @@ fn ask_batch(
     Ok(Ok(()))
 }
 
-/// `key`'s `source_id`, and those of the other unsent creates of its type
-/// and source whose tier the slice chose.
 fn keys_to_ask(
     core: &Core,
     all: &[QueuedWrite],
@@ -1409,7 +1327,6 @@ fn keys_to_ask(
     Ok(asked)
 }
 
-/// A store that fails, or is full, as the answer to the write named is taken.
 pub(super) fn store_fault(row: &QueuedWrite) -> Option<CoreError> {
     if crate::fault::named("store-fails-at-answer").as_deref() == Some(row.id.as_str()) {
         return Some(CoreError::Store("disk I/O error".into()));
@@ -1420,8 +1337,6 @@ pub(super) fn store_fault(row: &QueuedWrite) -> Option<CoreError> {
     None
 }
 
-/// The longest wait of the pass, not the last: a caller waits once for the
-/// whole pass.
 pub(super) fn waited(report: &mut DrainReport, wait: Option<u64>) {
     if let Some(wait) = held_to_most(wait) {
         report.retry_after_seconds = Some(
@@ -1432,8 +1347,6 @@ pub(super) fn waited(report: &mut DrainReport, wait: Option<u64>) {
     }
 }
 
-/// Why a request could not get through, in words, where the failure is the
-/// environment's; `None` where the server answered about the write.
 pub(super) fn unavailable(answer: &std::result::Result<Answer, CoreError>) -> Option<String> {
     match answer {
         Err(error) => unavailable_by(error),

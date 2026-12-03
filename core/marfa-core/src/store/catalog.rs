@@ -1,5 +1,3 @@
-//! The types and edge types the copy holds.
-
 use super::Cached;
 use super::attachments::reconcile_attachments;
 use super::index::reindex;
@@ -19,33 +17,19 @@ type TypeRow = (
     String,
 );
 
-/// What a replacement did to the catalog held, decided once, where the rows
-/// are compared, for every reader of the verdict: the reindex and a hydration
-/// that may resume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CatalogChange {
-    /// The same catalog; nothing was written.
     Unchanged,
-    /// A server's catalog was held and the new one differs from it in nothing
-    /// but what no index reads: types' icons and whether they are creatable.
-    /// The version moved.
     UnindexedOnly,
-    /// Anything else, a first catalog and a copy's own replaced included. The
-    /// version moved.
     Changed,
 }
 
 impl CatalogChange {
-    /// Whether the catalog version moved.
     pub fn is_changed(self) -> bool {
         self != Self::Unchanged
     }
 }
 
-/// The one way a catalog the server answered is written: both catalogs and
-/// a new catalog version where either changed or none was held, all or
-/// nothing. A savepoint rather than a transaction, so it holds alone and
-/// inside a hydration's.
 pub fn replace_catalog(
     conn: &Connection,
     catalog: &WireCatalog,
@@ -55,8 +39,6 @@ pub fn replace_catalog(
         #[cfg(debug_assertions)]
         crate::fault::hold(|| "catalog-replacing");
         let edge_types = replace_edge_types(conn, &catalog.edge_types)?;
-        // A server's catalog replaces the copy's own, which is a change
-        // whether or not the rows differ.
         let local = meta_get(conn, META_LOCAL_CATALOG)?.is_some();
         meta_delete(conn, META_LOCAL_CATALOG)?;
         let held = catalog_version(conn)?;
@@ -65,7 +47,6 @@ pub fn replace_catalog(
         }
         let next = held.map_or(1, |version| version + 1);
         meta_set(conn, META_CATALOG_VERSION, &next.to_string())?;
-        // Which types are files is the catalog's to say.
         reconcile_attachments(conn)?;
         crate::tables::reconcile_all(conn)?;
         Ok(
@@ -78,16 +59,10 @@ pub fn replace_catalog(
     })
 }
 
-/// Whether the copy holds a catalog to read: a server's, or its own.
 pub fn catalog_held(conn: &Connection) -> Result<bool, CoreError> {
     Ok(catalog_version(conn)?.is_some() || meta_get(conn, META_LOCAL_CATALOG)?.is_some())
 }
 
-/// The catalog of a copy that has never held a server's: the types and edge
-/// types Marfa ships, and the types the app declared. The same tables a
-/// server's catalog goes in, so every read of a type reads this the same way
-/// until a hydration replaces it. Left alone where a server's is held, and
-/// written only where it changes.
 pub fn hold_local_catalog(conn: &Connection) -> Result<(), CoreError> {
     if catalog_version(conn)?.is_some() {
         return Ok(());
@@ -103,11 +78,7 @@ pub fn hold_local_catalog(conn: &Connection) -> Result<(), CoreError> {
     })
 }
 
-/// `hold_local_catalog` for a connection in no transaction, as an open is.
-/// It reads first, so an open with nothing to change takes no write lock.
-/// Where it changes something it takes the write lock before the reads it
-/// acts on: in WAL mode a read transaction that turns into a write while
-/// another connection writes is refused at once, without the busy timeout.
+/// Takes the write lock before the reads it acts on: in WAL mode a read transaction that upgrades to a write while another connection writes fails at once, ignoring the busy timeout.
 pub fn hold_local_catalog_alone(conn: &Connection) -> Result<(), CoreError> {
     if catalog_version(conn)?.is_some() || local_catalog_held(conn)? {
         return Ok(());
@@ -125,13 +96,10 @@ fn local_catalog(conn: &Connection) -> Result<(Vec<WireType>, Vec<Value>), CoreE
         let unreadable = |error: serde_json::Error| {
             CoreError::Store(format!("the declared type {id} cannot be read: {error}"))
         };
-        // Held as the registry holds it, as a server's catalog already is.
         let mut declared = marfa_rules::catalog::normalized_type(
             &serde_json::from_str(&json).map_err(unreadable)?,
         )?;
-        // The server records an app's declaration as a registered type.
         if let Value::Object(row) = &mut declared {
-            // A copy's store may hold a declaration that names it.
             row.remove("creatable");
             row.insert(
                 "provenance".into(),
@@ -143,8 +111,6 @@ fn local_catalog(conn: &Connection) -> Result<(Vec<WireType>, Vec<Value>), CoreE
     Ok((types, shipped.edge_types))
 }
 
-/// Whether the store holds the local catalog as `hold_local_catalog` writes
-/// it. False where a server's catalog is held.
 fn local_catalog_held(conn: &Connection) -> Result<bool, CoreError> {
     let (types, edge_types) = local_catalog(conn)?;
     Ok(meta_get(conn, META_LOCAL_CATALOG)?.as_deref() == Some("1")
@@ -152,8 +118,6 @@ fn local_catalog_held(conn: &Connection) -> Result<bool, CoreError> {
         && edge_type_rows(conn)? == edge_rows_of(&edge_types)?)
 }
 
-/// The types the app declared, by id, each as the JSON the server lists a
-/// type as.
 pub fn declared_type_rows(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
     rows_of(conn, "SELECT id, json FROM declared_types ORDER BY id")
 }
@@ -233,8 +197,6 @@ impl CatalogScope<'_> {
 impl Drop for CatalogScope<'_> {
     fn drop(&mut self) {
         if !self.finished {
-            // Also protects unwinding and retries a transient cleanup error.
-            // An ordinary return reports any failure before this fallback.
             let _ = self.rollback();
         }
     }
@@ -252,12 +214,6 @@ pub fn catalog_version(conn: &Connection) -> Result<Option<u64>, CoreError> {
         .transpose()
 }
 
-/// Writes nothing where the catalog is unchanged: a follow fetches it on
-/// every stream it opens, and a reader would be told of a save each time.
-/// A change reindexes every held row, except one that touches only types'
-/// icons and `creatable`, which nothing indexed reads. `UnindexedOnly` is what
-/// the types alone did; `replace_catalog` says whether the rest of the catalog moved with
-/// them. Outside tests, only `replace_catalog` calls it.
 pub fn replace_types(conn: &Connection, types: &[WireType]) -> Result<CatalogChange, CoreError> {
     let rows = type_rows_of(types);
     let held = held_type_rows(conn)?;
@@ -282,9 +238,6 @@ pub fn replace_types(conn: &Connection, types: &[WireType]) -> Result<CatalogCha
     Ok(CatalogChange::Changed)
 }
 
-/// Each row with what no index reads taken out of its definition: the icon, an
-/// emptied `display_hints` with it, `creatable` and `revision`. Two sets compare equal
-/// where they differ in those alone.
 fn indexed(rows: &[TypeRow]) -> Vec<TypeRow> {
     rows.iter()
         .map(|row| {
@@ -305,8 +258,6 @@ fn indexed(rows: &[TypeRow]) -> Vec<TypeRow> {
         .collect()
 }
 
-/// The rows held, as `type_rows_of` writes them: a copy that held a type's
-/// creator before the catalog left it out compares equal to the same catalog.
 fn held_type_rows(conn: &Connection) -> Result<Vec<TypeRow>, CoreError> {
     let mut rows = stored_type_rows(conn)?;
     for row in &mut rows {
@@ -359,8 +310,6 @@ fn type_rows_of(types: &[WireType]) -> Vec<TypeRow> {
                 json.insert("label".into(), Value::String(label.clone()));
             }
             without_creator(&mut json);
-            // The hints as the type declares them, not as it inherits them:
-            // each hint is resolved from the nearest type that sets it.
             if let Some(declared) = &entry.display_hints {
                 let mut block = Map::new();
                 if let Some(title) = &declared.title_field {
@@ -391,8 +340,6 @@ fn type_rows_of(types: &[WireType]) -> Vec<TypeRow> {
     rows
 }
 
-/// Writes nothing where the catalog is unchanged, as `replace_types` does.
-/// Answers whether it changed.
 fn replace_edge_types(conn: &Connection, rows: &[Value]) -> Result<bool, CoreError> {
     let wanted = edge_rows_of(rows)?;
     if edge_type_rows(conn)? == wanted {
@@ -420,12 +367,10 @@ fn edge_rows_of(rows: &[Value]) -> Result<Vec<(String, String)>, CoreError> {
     Ok(wanted)
 }
 
-/// Each type as `(id, json)`, by id.
 pub fn type_rows(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
     rows_of(conn, "SELECT id, json FROM types ORDER BY id")
 }
 
-/// The type's own `link_field`; a subtype never inherits one.
 pub fn link_field(conn: &Connection, type_id: &str) -> Result<Option<String>, CoreError> {
     Ok(conn
         .query_row_cached(
@@ -439,16 +384,11 @@ pub fn link_field(conn: &Connection, type_id: &str) -> Result<Option<String>, Co
 
 /// The item a part or an excerpt is named after (`types/item-name-part`).
 pub(crate) struct NamingHost {
-    /// The label of the edge's type.
     pub label: String,
     pub r#type: String,
     pub properties: Map<String, Value>,
 }
 
-/// The to item of the oldest edge of a `with-hosts` type or of `excerpt-of`
-/// that `id` draws, by `created_at` and then id, among the to items the copy
-/// holds out of the bin. The mode is read from the held catalog, so a
-/// registered type counts.
 pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHost>, CoreError> {
     let found: Option<(String, String, String)> = conn
         .prepare_cached(
@@ -472,8 +412,6 @@ pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHo
     let label = serde_json::from_str::<marfa_rules::wire::WireEdgeType>(&edge_type)
         .map_err(|error| CoreError::Store(format!("a held edge type: {error}")))?
         .label();
-    // A host whose stored properties cannot be read is named as one with
-    // none, as the server names it.
     let properties = serde_json::from_str(&properties).unwrap_or_default();
     Ok(Some(NamingHost {
         label,
@@ -482,7 +420,6 @@ pub(crate) fn naming_host(conn: &Connection, id: &str) -> Result<Option<NamingHo
     }))
 }
 
-/// Each edge type as `(id, json)`, by id.
 pub fn edge_type_rows(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> {
     rows_of(conn, "SELECT id, json FROM edge_types ORDER BY id")
 }

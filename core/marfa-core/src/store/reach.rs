@@ -1,5 +1,3 @@
-//! The slice's reach: clearing it, settling what lies beneath it and filling it again.
-
 use super::completeness::{
     hydration_complete, is_hidden, let_go_unless_kept, refilling, slice, slice_keeps_held,
     slice_query,
@@ -28,16 +26,10 @@ pub fn clear_slice(conn: &Connection) -> Result<(), CoreError> {
     forget_marks_of_the_walk(conn)
 }
 
-/// Counts the changes to the `parent-of` edges since the last settle of the
-/// slice's `beneath`; the triggers on `edges` add to it.
 pub(crate) const META_BENEATH_SETTLE: &str = "beneath_settle";
 
-/// Set where the next settle of `beneath` judges every row the copy holds,
-/// not only those whose place under the root changed: a hydration holds what
-/// its listings brought, which the reach it ends with may not match.
 pub(crate) const META_BENEATH_WHOLE: &str = "beneath_settle_whole";
 
-/// Owes the slice's `beneath` a whole settle, or forgets one owed where the
 /// slice has no `beneath`. The reach the copy held stays until that settle
 /// replaces it, so a row is judged by it while a refill lists.
 pub(crate) fn owe_whole_settle(conn: &Connection) -> Result<(), CoreError> {
@@ -51,7 +43,6 @@ pub(crate) fn owe_whole_settle(conn: &Connection) -> Result<(), CoreError> {
     }
 }
 
-/// The ids the last settle of `beneath` reached (`beneath_reach`).
 pub(crate) fn beneath_reach(conn: &Connection) -> Result<HashSet<String>, CoreError> {
     let mut statement = conn.prepare("SELECT id FROM beneath_reach")?;
     let ids = statement.query_map([], |row| row.get(0))?;
@@ -75,7 +66,6 @@ pub(crate) fn leave_beneath_reach(conn: &Connection, ids: &[String]) -> Result<(
     Ok(())
 }
 
-/// Every id the copy holds a row under.
 pub(crate) fn item_ids(conn: &Connection) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare("SELECT id FROM items")?;
     let ids = statement.query_map([], |row| row.get(0))?;
@@ -112,7 +102,6 @@ pub(super) fn edge_brought(id: &str) -> String {
 
 const EDGE_BROUGHT: &str = "edge_brought/";
 
-/// Whether the refill under way has brought the edge `id` again.
 pub fn refill_brought_edge(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &edge_brought(id))?.is_some())
 }
@@ -127,9 +116,6 @@ fn refused_older_key(subject: Subject, id: &str) -> String {
     format!("{REFUSED_OLDER}{subject}/{id}")
 }
 
-/// Keeps, while a hydration runs, that the server gave `id` at a point
-/// earlier than the row the copy holds, which the copy kept: that row is then
-/// not the server's to compare with (`crate::restored::compare`).
 pub(crate) fn note_refused_older(
     conn: &Connection,
     subject: Subject,
@@ -141,14 +127,10 @@ pub(crate) fn note_refused_older(
     meta_set(conn, &refused_older_key(subject, id), "true")
 }
 
-/// Whether the hydration under way kept the copy's row of `id` over an
-/// earlier one the server gave.
 pub fn refused_older(conn: &Connection, subject: Subject, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &refused_older_key(subject, id))?.is_some())
 }
 
-/// Every row the hydration under way kept over an earlier one the server
-/// gave.
 pub(crate) fn refused_older_rows(conn: &Connection) -> Result<Vec<(Subject, String)>, CoreError> {
     Ok(super::meta::meta_under(conn, REFUSED_OLDER)?
         .into_iter()
@@ -178,9 +160,6 @@ fn forget_marks_of_the_walk(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The start of a hydration that fills the copy again in place: nothing has
-/// been brought yet, so every row and edge the copy holds is one the sweep at
-/// its end takes out unless the walk or the replay brings it again.
 pub fn start_refill(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("DELETE FROM rows_reread;")?;
     conn.execute(
@@ -199,10 +178,6 @@ pub fn start_refill(conn: &Connection) -> Result<(), CoreError> {
     forget_refused_older(conn)
 }
 
-/// The ids a waiting write names: as its item or its to item, or as an end
-/// of the edge it writes, whether the ends it was queued with, those a move
-/// in its payload names or those of the edge the copy shows. The one rule a
-/// copy keeps rows by for its waiting writes, whatever lets rows go.
 fn named_by_waiting() -> String {
     format!(
         "SELECT id FROM (
@@ -226,7 +201,6 @@ fn named_by_waiting_writes(conn: &Connection) -> Result<HashSet<String>, CoreErr
     Ok(rows.collect::<Result<HashSet<String>, _>>()?)
 }
 
-/// Whether a waiting write names the row `id` (`named_by_waiting`).
 pub fn waiting_write_names(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn.query_row(
         &format!(
@@ -238,8 +212,6 @@ pub fn waiting_write_names(conn: &Connection, id: &str) -> Result<bool, CoreErro
     )?)
 }
 
-/// The ids the edge write `id` names as an end, as `named_by_waiting` reads
-/// them for one row. Empty for an item write.
 pub(super) fn edge_write_ends(conn: &Connection, id: &str) -> Result<Vec<String>, CoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT queue.item_id, queue.to_id,
@@ -263,9 +235,6 @@ pub(super) fn edge_write_ends(conn: &Connection, id: &str) -> Result<Vec<String>
     Ok(ends)
 }
 
-/// Judges again by the slice's query each held row in `ends` once the edge
-/// write naming it no longer waits, so a row kept only as its end leaves
-/// (`keeps_held`).
 pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), CoreError> {
     if ends.is_empty() || slice_query(conn)?.is_none() {
         return Ok(());
@@ -279,9 +248,6 @@ pub(super) fn let_go_of_ends(conn: &Connection, ends: &[String]) -> Result<(), C
     Ok(())
 }
 
-/// The hidden rows the copy holds that its slice keeps held
-/// (`slice_keeps_held`) and a pin does not already name: the ones no listing
-/// brings, which a refill reads by id.
 pub(crate) fn held_hidden(
     conn: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -315,11 +281,6 @@ pub(crate) fn held_hidden(
     Ok(held)
 }
 
-/// The end of a hydration that filled the copy again in place, after its walk
-/// and its replay: takes out each row neither brought, but for a pinned row
-/// and one a waiting write names as its item or as an end of an edge, then
-/// each such edge but one a waiting write names. Answers the rows and the
-/// edges it took out.
 pub fn sweep_refill(conn: &Connection) -> Result<(u64, u64), CoreError> {
     let unbrought = |sql: &str| -> Result<Vec<String>, CoreError> {
         let mut statement = conn.prepare(sql)?;

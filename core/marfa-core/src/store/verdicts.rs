@@ -1,5 +1,3 @@
-//! A write's sending and verdict: marking it sent, the streaks that set it aside and releasing it.
-
 use super::Cached;
 use super::attachments::forget_bytes_sent_again;
 use super::catalog::catalog_scope;
@@ -44,10 +42,7 @@ pub struct Answered<'a> {
     pub conflicted_copy_id: Option<&'a str>,
 }
 
-/// Marks the write sent, numbers the send and notes its time, in the one
-/// statement. The order of sends is a number rather than a time so a clock set
-/// back cannot reorder it. A send still unanswered at this one is a send whose
-/// answer was lost, and the claim it may have taken is measured from it.
+/// The order of sends is a number rather than a time, so a clock set back cannot reorder it.
 pub fn mark_sent(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "UPDATE queue
@@ -61,7 +56,6 @@ pub fn mark_sent(conn: &Connection, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Marks a member of a batch sent under the key of its `lead`, which was just
 /// marked sent: the member takes the lead's sends, not those it made under a
 /// key of its own.
 pub fn mark_sent_under(conn: &Connection, id: &str, lead: &str) -> Result<(), CoreError> {
@@ -77,8 +71,6 @@ pub fn mark_sent_under(conn: &Connection, id: &str, lead: &str) -> Result<(), Co
     Ok(())
 }
 
-/// The number of the write's last send, or nothing for one never sent. The
-/// lower number is the earlier send.
 pub fn last_sent_seq(conn: &Connection, id: &str) -> Result<Option<i64>, CoreError> {
     Ok(conn
         .query_row_cached(
@@ -179,7 +171,6 @@ fn record_verdict_inner(
     {
         super::restored::keep_receipt(conn, &row, answered.answer)?;
     }
-    // A blocked or dead write still waits, to be released or sent again.
     if !matches!(answered.verdict, Verdict::Blocked | Verdict::Dead) {
         let_go_of_ends(conn, &ends)?;
     }
@@ -188,15 +179,11 @@ fn record_verdict_inner(
 
 pub(super) const RECEIPT_PENDING: &str = "receipt_pending/";
 
-/// The id of the row the refused create `id` waits to land on, where it waits
-/// for a read that finds that row.
 pub fn pending_landing(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
     Ok(meta_get(conn, &format!("{RECEIPT_PENDING}{id}"))?
         .and_then(|shape| shape.strip_prefix("land:").map(str::to_owned)))
 }
 
-/// The refused creates whose move onto the row their natural key names waits
-/// for a read that finds the row, each with the id of that row.
 pub fn pending_landings(conn: &Connection) -> Result<HashMap<String, String>, CoreError> {
     Ok(meta_under(conn, RECEIPT_PENDING)?
         .into_iter()
@@ -204,25 +191,13 @@ pub fn pending_landings(conn: &Connection) -> Result<HashMap<String, String>, Co
         .collect())
 }
 
-/// A write's run of environmental failures as a failure leaves it.
 pub struct Streak {
-    /// The drains in a row in which the write met one.
     pub count: i64,
-    /// When the run began, in milliseconds on the store's clock: the first
-    /// failure of the run.
     pub began_ms: i64,
 }
 
-/// The longest gap between two failures of one run, in milliseconds. A write
-/// that failed, then went unsent for longer, starts a run again: a failure
-/// long ago says nothing of the one now.
 const RUN_GAP_MILLIS: i64 = 15 * 60 * 1000;
 
-/// Counts an environmental failure the write met in this drain: one more on
-/// its streak, or the first of a new run where there is no run, the previous
-/// failure is more than `RUN_GAP_MILLIS` back, or the previous failure is
-/// ahead of the clock (a clock that was set forward and corrected). The start
-/// of a run stands until the run ends. None of it touches the refusals.
 pub fn count_environmental(
     conn: &Connection,
     id: &str,
@@ -269,10 +244,6 @@ pub fn count_environmental(
     .ok_or_else(|| CoreError::Store(format!("no queued write {id} to count a failure against")))
 }
 
-/// Records what the write met when it was answered and the answer says
-/// nothing of it that counts: the streak, and so the start of it, stand as
-/// they were. The anchor of in-flight answers ends all the same, for the send
-/// may have taken the claim the anchor was waiting out.
 pub fn note_last_failure(
     conn: &Connection,
     id: &str,
@@ -286,8 +257,6 @@ pub fn note_last_failure(
     Ok(())
 }
 
-/// Sets a write's run of environmental failures back to nothing: it was
-/// answered, or released.
 pub fn clear_environmental(conn: &Connection, id: &str) -> Result<(), CoreError> {
     conn.execute_cached(
         "UPDATE queue
@@ -301,13 +270,7 @@ pub fn clear_environmental(conn: &Connection, id: &str) -> Result<(), CoreError>
     Ok(())
 }
 
-/// Notes a `409 idempotency_key_in_flight` to the send it answered and answers
-/// whether the claim can no longer stand: a claim's length and the longest a
-/// send stays on the wire (the server claims only once it has the whole body)
-/// have passed since `claim_anchor`. An in-flight answer never moves the
-/// anchor, so once it counts every later one does. An anchor ahead of the
-/// clock (a clock set back) is left where it is: the write is not counted
-/// early, and the clock passes it.
+/// An in-flight answer never moves the anchor, so once it counts every later one does. An anchor ahead of the clock (a clock set back) is left where it is: the write is not counted early.
 pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let now = now_millis();
     conn.execute_cached(
@@ -332,16 +295,11 @@ pub fn note_in_flight(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(now.saturating_sub(anchor) >= claim_lapse_millis())
 }
 
-/// How long after a send the claim it took can stand: the longest the send
-/// stays on the wire before the server claims, then the claim's length.
 pub fn claim_lapse_millis() -> i64 {
     marfa_rules::idempotency::CLAIM_MILLIS
         + i64::try_from(crate::http::KEYED_WRITE_DEADLINE.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// Counts a refusal the server's answer earned. The anchor of in-flight
-/// answers ends: the server answered something else, so the claim it was
-/// waiting out is not the one the next answer meets.
 pub fn count_refusal(conn: &Connection, id: &str) -> Result<i64, CoreError> {
     conn.execute_cached(
         "UPDATE queue SET unanswered_sent_at = NULL, claim_anchor = NULL WHERE id = ?1",
@@ -350,9 +308,7 @@ pub fn count_refusal(conn: &Connection, id: &str) -> Result<i64, CoreError> {
     count_lapsed_in_flight(conn, id)
 }
 
-/// Counts a refusal for an in-flight answer that came after the claim lapsed.
-/// The anchor stands, so the next answer counts at once while the key stays
-/// held.
+/// The anchor stands, so the next answer counts at once while the key stays held.
 pub fn count_lapsed_in_flight(conn: &Connection, id: &str) -> Result<i64, CoreError> {
     clear_environmental(conn, id)?;
     conn.execute_cached(
@@ -377,19 +333,8 @@ pub fn block_unanswered(conn: &Connection, reason: BlockedReason) -> Result<usiz
     )?)
 }
 
-/// The instance the copy names, as SQL: null while it names none.
 const NAMED_INSTANCE: &str = "(SELECT value FROM meta WHERE key = 'instance_id' AND value <> '')";
 
-/// For a copy about to be built from `instance`: every write a drain or a
-/// release could still send that was made for another instance, or for one
-/// that cannot be told, is held until a caller releases it, so none reaches
-/// rows the copy never held. A write made while the copy named none goes to
-/// `instance`, unless it was made to reach another origin than `origin`, the
-/// one the copy is built from: that one is made for an instance that cannot
-/// be told. A refused write stays refused, and one held `record_unread`
-/// keeps that reason, so its release still says what it goes without; that
-/// release compares the instances (`hold_for_instance`). Answers how many it
-/// held.
 pub fn block_for_another_instance(
     conn: &Connection,
     instance: &str,
@@ -429,10 +374,6 @@ pub fn block_for_another_instance(
     Ok(held)
 }
 
-/// Holds `instance_changed` every write of `batch` held `record_unread`
-/// where one of them was made for another instance than the one the copy
-/// names, or for one that cannot be told. While the copy names none, the
-/// hydration that names one compares them (`block_for_another_instance`).
 fn hold_for_instance(
     conn: &Connection,
     batch: &[String],
@@ -464,9 +405,7 @@ fn hold_for_instance(
     Ok(changed)
 }
 
-/// Holds each of `ids` the server has not taken `blocked` `record_unread`,
-/// whatever it was. A release keeps its key, so a drain judges it again.
-/// One refused unsent is held too: releasing what it waits for would send it.
+/// A release keeps its key, so a drain judges the write again. One refused unsent is held too: releasing what it waits for would send it.
 pub(crate) fn hold_record_unread(conn: &Connection, ids: &[String]) -> Result<usize, CoreError> {
     Ok(conn.execute(
         &format!(
@@ -485,8 +424,6 @@ pub(crate) fn hold_record_unread(conn: &Connection, ids: &[String]) -> Result<us
     )?)
 }
 
-/// A drain returns these rows to unanswered before it starts, so the block
-/// is the last drain's finding rather than a state that sticks.
 pub fn unblock_self_clearing(conn: &Connection) -> Result<usize, CoreError> {
     let [credential_refused, awaiting] = SELF_CLEARING;
     Ok(conn.execute_cached(
@@ -497,8 +434,6 @@ pub fn unblock_self_clearing(conn: &Connection) -> Result<usize, CoreError> {
     )?)
 }
 
-/// Whether a drain has a row to return to unanswered
-/// (`unblock_self_clearing`).
 pub fn any_self_clearing(conn: &Connection) -> Result<bool, CoreError> {
     let [credential_refused, awaiting] = SELF_CLEARING;
     Ok(conn.query_row_cached(
@@ -508,8 +443,6 @@ pub fn any_self_clearing(conn: &Connection) -> Result<bool, CoreError> {
     )?)
 }
 
-/// The reasons a block clears itself for: a drain returns these rows to
-/// unanswered before it starts (`unblock_self_clearing`).
 pub(super) const SELF_CLEARING: [&str; 2] = [
     BlockedReason::CredentialRefused.as_str(),
     crate::model::AWAITING_DEPENDENCY,
@@ -599,8 +532,6 @@ pub fn release_tracking_instance_changes(
     for write in &batch {
         instance_changed.remove(write);
         forget_bytes_sent_again(conn, write)?;
-        // Released from `instance_changed`, a write is made for the instance
-        // the copy names now.
         conn.execute_cached(
             &format!(
                 "UPDATE queue
@@ -678,8 +609,6 @@ pub fn release_tracking_instance_changes(
             ..CoveredEffect::default()
         })?,
     )?;
-    // The writes refused because this one was go with it: no caller would
-    // know to release them.
     for dependant in dependants_refused_with(conn, id)? {
         release_tracking_instance_changes(conn, &dependant, instance_changed)?;
     }
@@ -726,9 +655,7 @@ fn dependants_refused_with(conn: &Connection, id: &str) -> Result<Vec<String>, C
         .collect())
 }
 
-/// Whether a row waits, itself or through rows refused unsent before it, for
-/// one the queue no longer holds. Clearing keeps every row such a row waits
-/// for, so a missing one was withdrawn.
+/// Clearing keeps every row such a row waits for, so a missing one was withdrawn.
 pub(super) fn waits_for_withdrawn(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn.query_row_cached(
         "WITH RECURSIVE chain(id) AS (
@@ -768,7 +695,6 @@ pub fn held_for(conn: &Connection, id: &str) -> Result<Vec<QueuedWrite>, CoreErr
     )
 }
 
-/// Every write that waits on `id` stops waiting on it.
 pub fn stop_waiting_on(conn: &Connection, id: &str) -> Result<(), CoreError> {
     for row in read_writes(
         conn,
@@ -813,7 +739,6 @@ pub(super) fn take_out(
     remove(conn, row, true)
 }
 
-/// Withdraws a create the server made, leaving its item in the copy. The
 /// caller must first settle the create as landed.
 pub fn withdraw_landed(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
     remove(conn, row, false)

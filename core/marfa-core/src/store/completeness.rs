@@ -1,5 +1,3 @@
-//! What the copy holds of its slice, and whether a read or a write may rely on it.
-
 use super::marks::{item_held, pinned};
 use super::meta::{
     META_EVENT_CURSOR, META_HYDRATE_STATE, META_INSTANCE_ID, META_REFILL, META_SLICE_QUERY,
@@ -14,14 +12,10 @@ use rusqlite::Connection;
 
 pub const HYDRATE_IN_PROGRESS: &str = "in_progress";
 
-/// Says nothing about whether a hydration has ever run: a fresh store has no
-/// in-progress marker either.
 pub fn hydration_complete(conn: &Connection) -> Result<bool, CoreError> {
     Ok(meta_get(conn, META_HYDRATE_STATE)?.as_deref() != Some(HYDRATE_IN_PROGRESS))
 }
 
-/// False where the event cursor has gone: catch-up deletes it when the log
-/// has aged past it, and such a store cannot be kept current.
 pub fn hydrated(conn: &Connection) -> Result<bool, CoreError> {
     if !hydration_complete(conn)? {
         return Ok(false);
@@ -35,7 +29,6 @@ pub fn hydrated(conn: &Connection) -> Result<bool, CoreError> {
     holds_slice(conn)
 }
 
-/// Whether the copy holds a slice it can no longer keep current.
 pub fn lapsed(conn: &Connection) -> Result<bool, CoreError> {
     let Some(cursor) = meta_get(conn, META_EVENT_CURSOR)? else {
         return Ok(false);
@@ -43,7 +36,6 @@ pub fn lapsed(conn: &Connection) -> Result<bool, CoreError> {
     Ok(!keeps_current(conn, &cursor)? && hydration_complete(conn)? && holds_slice(conn)?)
 }
 
-/// Whether the event cursor `cursor`, the fence and the instance the copy holds are ones it can keep current from.
 fn keeps_current(conn: &Connection, cursor: &str) -> Result<bool, CoreError> {
     Ok(crate::reach::cursor(cursor).is_some()
         && meta_get(conn, crate::reach::FENCE)?.is_some_and(|f| crate::reach::valid_fence(&f))
@@ -54,7 +46,6 @@ pub fn holds_slice(conn: &Connection) -> Result<bool, CoreError> {
     Ok(slice(conn)?.is_some_and(|(types, _)| !types.is_empty()))
 }
 
-/// Pinned rows count, even in a copy that has never hydrated.
 pub fn slice_holds(
     conn: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -77,10 +68,6 @@ pub use marfa_rules::folder::declares_type;
 
 pub use marfa_rules::query::EVERY_TYPE;
 
-/// `EVERY_TYPE` takes what a bare server listing answers, which leaves out
-/// hidden types. A `system.*` row named by type is taken at either tier: the
-/// server stamps one a tier that says nothing about it, and a copy of the
-/// feed still needs the folders it shows.
 pub fn slice_takes(
     catalog: &marfa_rules::catalog::Catalog,
     types: &[String],
@@ -99,8 +86,6 @@ pub fn slice_takes(
     })
 }
 
-/// A row the copy holds stays where the slice would take it with every hidden
-/// type named, so a copy made before `app.*` was hidden keeps what it holds.
 pub fn slice_keeps_held(
     catalog: &marfa_rules::catalog::Catalog,
     types: &[String],
@@ -131,11 +116,6 @@ pub fn slice_query(conn: &Connection) -> Result<Option<crate::slice::SliceQuery>
     }
 }
 
-/// Whether the copy keeps the row it holds under `id`, judged on the row as
-/// held: pinned, named by a write still waiting (`waiting_write_names`), or
-/// listed and taken by the slice's types, tier and query. One rule for every
-/// path that takes a server row, so the copy holds the same rows whichever
-/// brought them.
 pub fn keeps_held(
     conn: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -169,8 +149,6 @@ pub fn keeps_held(
     }
 }
 
-/// Evicts the row held under `id` where the copy does not keep it
-/// (`keeps_held`). Whether it did.
 pub fn let_go_unless_kept(
     conn: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -193,7 +171,6 @@ pub fn slice(conn: &Connection) -> Result<Option<(Vec<String>, SliceTier)>, Core
     Ok(Some((serde_json::from_str(&types)?, slice_tier(&tier)?)))
 }
 
-/// A value this build does not read is the store's fault, not the caller's.
 pub fn slice_tier(stored: &str) -> Result<SliceTier, CoreError> {
     stored.parse().map_err(|_| {
         CoreError::Store(format!(
@@ -210,17 +187,10 @@ pub fn refuse_unless_hydrated(conn: &Connection) -> Result<(), CoreError> {
     }
 }
 
-/// A copy that has never reached a server: no hydration has declared a slice.
-/// It keeps what its app saves, which a hydration later sends.
 pub fn never_synced(conn: &Connection) -> Result<bool, CoreError> {
     Ok(hydration_complete(conn)? && !holds_slice(conn)?)
 }
 
-/// For what a copy can do on its own but answer a list, a search or a read by
-/// id (`read_completeness`): queue writes, follow edges, run a folder's pass. A
-/// copy part way through a hydration, or one whose cursor has gone, is refused,
-/// since what it holds is a piece of a copy or a copy that cannot be kept
-/// current.
 pub fn refuse_unless_usable(conn: &Connection) -> Result<(), CoreError> {
     if hydrated(conn)? || never_synced(conn)? {
         Ok(())
@@ -229,11 +199,6 @@ pub fn refuse_unless_usable(conn: &Connection) -> Result<(), CoreError> {
     }
 }
 
-/// For a local list, search or read by id: a whole copy answers complete; one
-/// whose cursor aged out answers the rows it held, as stale, until a hydration
-/// fills it again in place; one a hydration has started and not completed
-/// answers from the rows that have arrived, as partial. Any other expired copy
-/// is refused.
 pub fn read_completeness(conn: &Connection) -> Result<Completeness, CoreError> {
     if hydrated(conn)? || never_synced(conn)? {
         Ok(Completeness::Complete)
@@ -246,15 +211,10 @@ pub fn read_completeness(conn: &Connection) -> Result<Completeness, CoreError> {
     }
 }
 
-/// The instance and reach a copy whose cursor aged out was built under, which
-/// a hydration under the same ones fills again in place, and the cursor it
-/// held then.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Refill {
     pub instance: String,
     pub reach: String,
-    /// A head behind it is a server restored to an earlier point, which may
-    /// never have held the versions the copy holds.
     pub cursor: String,
 }
 
@@ -266,25 +226,14 @@ pub fn refilling(conn: &Connection) -> Result<bool, CoreError> {
     Ok(meta_get(conn, META_REFILL)?.is_some())
 }
 
-/// For a write queued against the copy: a whole copy, one waiting to be filled
-/// again in place or being filled so, and one a hydration has started and not
-/// completed all take one, sent once the copy is whole again. What the
-/// write is to be queued against is told by `refuse_unless_held`.
 pub fn refuse_unless_writable(conn: &Connection) -> Result<Completeness, CoreError> {
     read_completeness(conn)
 }
 
-/// For an edge write: a copy that is not whole takes none. A page still to
-/// arrive can bring the server's edge, at another version or between other
-/// ends, beneath a write queued against the edge the copy shows, and leave
-/// that write to run against an edge nobody saw.
 pub fn refuse_unless_whole(conn: &Connection) -> Result<(), CoreError> {
     refuse_unless_held(refuse_unless_writable(conn)?)
 }
 
-/// A row or an edge a copy that is not whole does not hold may be one the
-/// server holds and has not yet brought, so a write to it is refused rather
-/// than answered not found.
 pub fn refuse_unless_held(completeness: Completeness) -> Result<(), CoreError> {
     match completeness {
         Completeness::Complete => Ok(()),
@@ -292,9 +241,7 @@ pub fn refuse_unless_held(completeness: Completeness) -> Result<(), CoreError> {
     }
 }
 
-/// Runs a local read under one snapshot, refused as `refuse_unless_usable`
-/// refuses on that snapshot, so a hydration another handle commits between
-/// the check and the read cannot slip in.
+/// Checks and reads under one snapshot, so a hydration another handle commits between them cannot slip in.
 pub fn read_usable<T>(
     conn: &mut Connection,
     read: impl FnOnce(&Connection) -> Result<T, CoreError>,
@@ -306,9 +253,7 @@ pub fn read_usable<T>(
     Ok(answer)
 }
 
-/// Runs a local read under one snapshot with the completeness it is marked
-/// with, so a hydration another handle commits between the two cannot pair a
-/// mark with rows from another state.
+/// Reads rows and their completeness under one snapshot, so a hydration committed between the two cannot pair a mark with rows from another state.
 pub fn read_marked<T>(
     conn: &mut Connection,
     read: impl FnOnce(&Connection, Completeness) -> Result<T, CoreError>,
@@ -320,8 +265,6 @@ pub fn read_marked<T>(
     Ok(answer)
 }
 
-/// A row a partial copy does not hold may still be arriving, so its absence
-/// is refused rather than answered. A stale copy answers what it holds.
 pub fn held_or_refused<T>(
     found: Option<T>,
     completeness: Completeness,

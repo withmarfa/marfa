@@ -1,8 +1,3 @@
-//! A write sent before under another credential, judged from what the
-//! server holds before it goes again: the server keeps an idempotency key to
-//! the credential that sent it (`items/idempotency-credential`), so under
-//! this one the same key would run the write afresh.
-
 use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 
@@ -21,35 +16,18 @@ use crate::{Core, Result, store};
 
 #[derive(Debug)]
 pub(super) enum Judged {
-    /// The server holds what the write asks for: the subject as read, for a
-    /// door whose answer is the subject, and `None` for one whose is not.
     Applied(Option<Value>),
-    /// The server holds none of it, or not all of it. Sent again, the
-    /// write meets the server's own checks: a version, a merge, a natural
-    /// key. With `read`, the subject was found, so the version it was first
-    /// sent at can guard it.
     Send { read: bool },
-    /// Nothing this credential reads tells whether the write landed, and
-    /// sent again it could write twice: the reason, and the status the read
-    /// met where it named one.
     Undecided { reason: String, status: Option<u16> },
 }
 
-/// Whether what a read shows holds the write.
 enum Holds {
     Yes,
     No,
-    /// Part of it is hidden from this credential.
     Unknown,
 }
 
-/// Whether `row` goes again only once its subject is read: a write sent
-/// before under a credential other than `credential`, or under one the copy
-/// kept no record of. A create naming its id and no natural key, or an edge
-/// create, is answered for what it made whoever repeats it
-/// (`items/create-repeat`, `edges/id-repeat`), and a row write by its own key
-/// and values. A natural key decides before the id, so a create naming both
-/// would be upserted over whatever was written since it landed.
+/// A create naming its id and no natural key, or an edge create, is answered for what it made whoever repeats it (`items/create-repeat`, `edges/id-repeat`). A natural key decides before the id, so a create naming both would be upserted over whatever was written since it landed.
 pub(super) fn owed(
     conn: &Connection,
     row: &QueuedWrite,
@@ -79,9 +57,6 @@ pub(super) fn owed(
         && store::sent_as(conn, &row.id)?.as_deref() != Some(credential))
 }
 
-/// The version of its subject the copy holds as `row` is first sent, for a
-/// write whose door takes one and that names none itself: a tag or
-/// lifecycle write, or a create by natural key on a row the copy holds.
 /// A version moves with a property, never with a tag or a state.
 pub(super) fn version_at_send(
     conn: &Connection,
@@ -114,14 +89,9 @@ pub(super) fn version_at_send(
 enum Read {
     Row(Value),
     Absent,
-    /// The credential may not read it, so it cannot say.
     Refused,
 }
 
-/// Every request can be stopped and confirms the instance with the drain's
-/// writes; an error is the read's own, for the caller to settle as it would
-/// the write's.
-/// `own` is the current credential's own source, where known.
 pub(super) fn judge(
     core: &Core,
     http: &Http,
@@ -179,7 +149,6 @@ fn judged(
     };
     let state_of = |found: &Value| item_of(found).map(|item| item.state);
     Ok(match row.kind {
-        // Only a create naming the id makes an item under it.
         WriteKind::CreateItem if let Some(id) = text(payload, "id") => {
             let include = if payload.get("edges").is_some() {
                 "edges,metadata"
@@ -374,8 +343,6 @@ fn judged(
     })
 }
 
-/// Whether `item` holds every field the create or update `sent` names, and,
-/// for an update, none it clears and only the properties a replace sends.
 fn item_holds(sent: &Value, item: &WireItem, update: bool) -> bool {
     let properties = properties(sent);
     if !changed(properties, &item.properties).is_empty() {
@@ -407,7 +374,6 @@ fn item_holds(sent: &Value, item: &WireItem, update: bool) -> bool {
             .is_none_or(|time| projected(time) == projected(&item.occurred_at))
 }
 
-/// The fields a create sets only on a row it makes.
 fn created_as_sent(sent: &Value, item: &WireItem) -> bool {
     let place = |key: &str, held: Option<f64>| {
         sent.get(key)
@@ -419,10 +385,7 @@ fn created_as_sent(sent: &Value, item: &WireItem) -> bool {
         && place("capture_longitude", item.capture_longitude)
 }
 
-/// Each edge type the create names holds exactly its targets, as the server
-/// replaces them, read to the end of the listing a block continues. The
-/// server leaves out an edge this credential may not read, and a block
-/// with none it may, so a target missing from what it shows may be hidden.
+/// The server leaves out an edge this credential may not read, and a block with none it may, so a target missing from what it shows may be hidden.
 fn edges_held(http: &Http, stop: &AtomicBool, sent: &Value, item: &WireItem) -> Result<Holds> {
     let Some(named) = sent.get("edges").and_then(Value::as_object) else {
         return Ok(Holds::Yes);

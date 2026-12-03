@@ -1,5 +1,3 @@
-//! Marks that a row was purged or removed, and the pins that keep a row.
-
 use super::Cached;
 use super::meta::{meta_delete, meta_get, meta_set, prefix_end};
 use super::rows::WAITING;
@@ -7,7 +5,6 @@ use crate::error::CoreError;
 use crate::model::{Subject, WriteKind};
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// The start of the meta key that remembers a pinned row's purge.
 pub(crate) const PURGED_PIN: &str = "purged_pin/";
 
 pub(super) fn purged_key(id: &str) -> String {
@@ -22,11 +19,6 @@ pub fn forget_purged(conn: &Connection, id: &str) -> Result<(), CoreError> {
     meta_delete(conn, &purged_key(id))
 }
 
-/// The start of the meta key, `removal/item/<id>` or `removal/edge/<id>`,
-/// of a removal this device sent: `sent` while it is out or waits, then
-/// `accepted` once the server takes it, until the copy reads the event of the
-/// removal or is filled again. Every event before that one is older than the
-/// removal (`device/deleted-stays-gone`).
 const REMOVAL: &str = "removal/";
 
 const REMOVAL_SENT: &str = "sent";
@@ -41,10 +33,7 @@ fn removal_key(subject: Subject, id: &str) -> String {
     format!("{REMOVAL}{subject}/{id}")
 }
 
-/// Before the removal can reach the server: the event of a removal read
-/// meanwhile takes the mark away, which tells `removal_accepted` the copy is
-/// already past it. An `accepted` mark stays as it is, since the event of
-/// that removal is still ahead whatever becomes of this one.
+/// Called before the removal can reach the server: the event of it read meanwhile takes the mark away. An `accepted` mark stays, since that removal's event is still ahead.
 pub fn removal_sent(conn: &Connection, subject: Subject, id: &str) -> Result<(), CoreError> {
     let key = removal_key(subject, id);
     if meta_get(conn, &key)?.as_deref() != Some(REMOVAL_ACCEPTED) {
@@ -61,8 +50,6 @@ pub fn removal_accepted(conn: &Connection, subject: Subject, id: &str) -> Result
     Ok(())
 }
 
-/// A removal refused, withdrawn or never answered, which leaves the row the
-/// server's to tell of. An `accepted` mark belongs to an earlier removal.
 pub fn removal_unsent(conn: &Connection, subject: Subject, id: &str) -> Result<(), CoreError> {
     let key = removal_key(subject, id);
     if meta_get(conn, &key)?.as_deref() == Some(REMOVAL_SENT) {
@@ -71,12 +58,10 @@ pub fn removal_unsent(conn: &Connection, subject: Subject, id: &str) -> Result<(
     Ok(())
 }
 
-/// The event of the removal was read: every event after it is newer.
 pub fn removal_read(conn: &Connection, subject: Subject, id: &str) -> Result<(), CoreError> {
     meta_delete(conn, &removal_key(subject, id))
 }
 
-/// Whether the row has no held item, pin, answer mark or removal record.
 pub fn holds_nothing_of(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(conn
         .prepare_cached(
@@ -87,20 +72,14 @@ pub fn holds_nothing_of(conn: &Connection, id: &str) -> Result<bool, CoreError> 
         .query_row([id, &removal_key(Subject::Item, id)], |row| row.get(0))?)
 }
 
-/// Whether a removal this device sent of the row is out, waits, or was
-/// accepted and its event not yet read.
 pub fn removal_marked(conn: &Connection, subject: Subject, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &removal_key(subject, id))?.is_some())
 }
 
-/// Whether an event naming the row or edge is from before a removal the
-/// server accepted.
 pub fn removed(conn: &Connection, subject: Subject, id: &str) -> Result<bool, CoreError> {
     Ok(meta_get(conn, &removal_key(subject, id))?.as_deref() == Some(REMOVAL_ACCEPTED))
 }
 
-/// A copy filled from the first page holds what the server holds after every
-/// removal it accepted. An edge delete still waiting keeps its mark.
 pub fn forget_removals(conn: &Connection) -> Result<(), CoreError> {
     conn.execute(
         &format!(
@@ -121,7 +100,6 @@ pub fn forget_removals(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Whether it was not pinned already.
 pub fn pin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     // A pin asked for again is somebody's own, which the body rule's release
     // must not take.
@@ -134,7 +112,6 @@ pub fn pin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     Ok(changed)
 }
 
-/// Whether it was pinned.
 pub fn unpin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     let changed = conn.execute_cached("DELETE FROM pins WHERE item_id = ?1", [id])? > 0;
     if changed {
