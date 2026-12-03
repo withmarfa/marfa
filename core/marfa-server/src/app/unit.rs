@@ -27,15 +27,11 @@ pub struct Unit<'t, 'c> {
     pub caller: Caller,
     pub at: String,
     fanout: bool,
-    /// The same instant as `at`.
     pub instant: Stamp,
     origin: Origin,
     read_only: Arc<ArcSwap<Registry>>,
-    /// What a listing this write answers signs its cursor with.
     pub cursors: Secret,
-    /// The addresses this write stamps on every item it answers.
     pub links: Links,
-    /// A job's chunk records one entry for its rows, as an atomic page does.
     summarised: bool,
     faults: Arc<Faults>,
 }
@@ -45,7 +41,6 @@ impl<'c> Unit<'_, 'c> {
         self.tx
     }
 
-    /// Which items connectors hold read only, as this write leaves them.
     pub fn read_only(&self) -> Result<ReadOnly> {
         read_only::current(&self.read_only, self.tx, &self.at, Snapshot::Pending)
     }

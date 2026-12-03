@@ -17,29 +17,20 @@ use crate::app::refusal::{self, Refusal};
 pub const MAX_OFFSET_MS: u64 = 3_153_600_000_000;
 
 const DAY_MS: i64 = 86_400_000;
-/// How far the wall clock may run ahead of the trusted time before clean-up holds.
 pub const AHEAD_MS: i64 = 7 * DAY_MS;
-/// How long the server runs with no further jump before a hold ends by itself.
 pub const STEADY_MS: i64 = DAY_MS;
-/// How far behind the trusted time the wall clock is before the owner is told.
 pub const BEHIND_MS: i64 = 3_600_000;
-/// The most the wall clock and the steady clock may part between two looks without it being a jump.
 const JUMP_MS: i64 = 60_000;
 
-/// The trusted time, and how long the clock has held clean-up.
 #[derive(Clone, Copy, Debug, Default)]
 struct Guard {
     trusted: Option<i64>,
-    /// The wall and steady readings at the last look.
     last: Option<(i64, i64)>,
-    /// The running time counted toward a hold's end, while clean-up holds.
     held_ms: Option<i64>,
-    /// The wall reading at the hold's start, its last jump or the server's last start.
     held_from: Option<i64>,
 }
 
 impl Guard {
-    /// Brings the guard up to these readings, and answers whether clean-up holds.
     fn look(&mut self, wall: i64, steady: i64) -> bool {
         let (jumped, passed) = self.last.map_or((false, 0), |(last_wall, last_steady)| {
             let passed = steady - last_steady;
@@ -92,11 +83,9 @@ impl Guard {
     }
 }
 
-/// How the wall clock stands against the trusted time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
     Agrees,
-    /// Clean-up holds until `ends`, unless the clock jumps again or the owner confirms the time.
     Ahead {
         trusted: Stamp,
         wall: Stamp,
@@ -108,15 +97,12 @@ pub enum Standing {
     },
 }
 
-/// What the database keeps of the clock, written with every write that commits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Kept {
     pub trusted_at: Stamp,
-    /// The running time counted toward a hold's end, while clean-up holds.
     pub held_ms: Option<i64>,
 }
 
-/// The wall clock read for a confirmation, which changes nothing until [`Clock::confirmed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Confirmation(i64);
 
@@ -130,9 +116,7 @@ impl Confirmation {
 #[derive(Debug)]
 struct State {
     offset_ms: u64,
-    /// Moves the wall clock alone, as a host's clock being set does.
     jump_ms: i64,
-    /// The wall and steady readings it was paused at.
     paused_at: Option<(i64, i64)>,
 }
 
@@ -140,7 +124,6 @@ struct State {
 #[cfg_attr(not(feature = "test-hooks"), derive(Default))]
 pub struct Clock {
     guard: Mutex<Guard>,
-    /// A confirmation the current write keeps in place of the guard.
     staged: Mutex<Option<Confirmation>>,
     #[cfg(feature = "test-hooks")]
     state: Mutex<State>,
@@ -199,8 +182,6 @@ impl Clock {
         }
     }
 
-    /// Starts from what the database keeps, before anything asks the time; the time stopped
-    /// counts toward no hold.
     pub fn resume_from(&self, kept: Option<Kept>) {
         let mut guard = self.guard();
         guard.trusted = kept.map(|kept| kept.trusted_at.ms());
@@ -234,12 +215,10 @@ impl Clock {
         (system_ms(), steady_ms())
     }
 
-    /// Elapsed milliseconds, independent of adjustments to the host's wall clock.
     pub fn elapsed_ms(&self) -> i64 {
         self.readings().1
     }
 
-    /// The wall clock, after the guard has looked at it.
     pub fn now_ms(&self) -> i64 {
         let mut guard = self.guard();
         let (wall, steady) = self.readings();
@@ -247,7 +226,6 @@ impl Clock {
         wall
     }
 
-    /// The time a clean-up judges age by, or `None` while it holds and must keep everything.
     pub fn judging(&self) -> Option<Stamp> {
         let mut guard = self.guard();
         let (wall, steady) = self.readings();
@@ -259,8 +237,6 @@ impl Clock {
         guard.standing(wall, steady)
     }
 
-    /// The hold on clean-up as it stands, with the wall reading at its start, its last jump or
-    /// the server's last start; `None` while nothing is held.
     pub fn hold(&self) -> Option<(Standing, Stamp)> {
         let (mut guard, (wall, steady)) = (self.guard(), self.readings());
         let standing = guard.standing(wall, steady);
@@ -270,7 +246,6 @@ impl Clock {
         }
     }
 
-    /// Reads the wall clock to take as right.
     pub fn confirmation(&self) -> Confirmation {
         Confirmation(self.readings().0)
     }
@@ -286,7 +261,6 @@ impl Clock {
         *lock(&self.staged) = None;
     }
 
-    /// Drops a staged confirmation whose write failed.
     pub fn unstage(&self) {
         *lock(&self.staged) = None;
     }
@@ -316,7 +290,6 @@ impl Clock {
         Ok(())
     }
 
-    /// The time to the millisecond, which never leaves the years a [`Stamp`] holds.
     pub fn instant(&self) -> Stamp {
         Stamp::clamped(self.now_ms())
     }
@@ -345,7 +318,6 @@ impl Clock {
         false
     }
 
-    /// Changes each time the clock is moved or paused, so a wait on it can be measured again.
     pub fn moves(&self) -> watch::Receiver<u64> {
         self.moved.subscribe()
     }
@@ -355,7 +327,6 @@ impl Clock {
         self.moved.send_modify(|count| *count += 1);
     }
 
-    /// Time passing while the server runs: both clocks move, and the guard counts it.
     #[cfg(feature = "test-hooks")]
     pub fn advance(&self, ms: u64) -> Result<u64, Refused> {
         let mut guard = self.guard();
@@ -383,7 +354,6 @@ impl Clock {
         Ok(offset)
     }
 
-    /// The host's clock set by `ms`, either way, while no time passes.
     #[cfg(feature = "test-hooks")]
     pub fn jump(&self, ms: i64) -> Result<i64, Refused> {
         let guard = self.guard();
@@ -403,7 +373,6 @@ impl Clock {
         Ok(jump)
     }
 
-    /// Resuming reads the system clock again, so the time paused is caught up.
     #[cfg(feature = "test-hooks")]
     pub fn pause(&self, paused: bool) {
         let guard = self.guard();
@@ -422,7 +391,6 @@ impl Clock {
     }
 }
 
-/// What the database keeps of the clock; `None` before the first write.
 pub fn kept(tx: &rusqlite::Transaction<'_>) -> refusal::Result<Option<Kept>> {
     let stored: Option<(String, Option<i64>)> = tx
         .query_row(
@@ -444,7 +412,6 @@ pub fn kept(tx: &rusqlite::Transaction<'_>) -> refusal::Result<Option<Kept>> {
         .transpose()
 }
 
-/// A time as every table holds it: RFC 3339 UTC text with milliseconds, which sorts as it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Stamp(i64);
 
@@ -453,7 +420,6 @@ impl Stamp {
         Stamp(ms.clamp(FIRST_MS, LAST_MS))
     }
 
-    /// Refuses an instant outside the years 0000 to 9999, which no text of this form can hold.
     pub fn from_ms(ms: i64) -> refusal::Result<Stamp> {
         (FIRST_MS..=LAST_MS)
             .contains(&ms)
@@ -461,12 +427,10 @@ impl Stamp {
             .ok_or_else(|| Refusal::internal("a time outside the years 0000 to 9999"))
     }
 
-    /// Refuses any text but the one form a time is stored in.
     pub fn read(stored: &str) -> refusal::Result<Stamp> {
         Stamp::parsed(stored).ok_or_else(|| Refusal::unread("a stored time did not read"))
     }
 
-    /// For a caller that reports an unreadable time itself.
     pub fn parsed(stored: &str) -> Option<Stamp> {
         time::read(stored)
             .ok()
@@ -486,7 +450,6 @@ impl Stamp {
         Stamp::from_ms(self.ms().saturating_add(ms))
     }
 
-    /// `None` once no stored time can be that early, so a cutoff there keeps everything.
     pub fn earlier_by(self, ms: i64) -> Option<Stamp> {
         let at = self.ms().saturating_sub(ms);
         (at >= FIRST_MS).then_some(Stamp(at))
@@ -500,17 +463,13 @@ pub fn readable(column: &str) -> String {
     )
 }
 
-/// Rows a clean-up keeps because the time it judges them by does not read.
 pub struct Unread<'a> {
     pub table: &'a str,
-    /// A column, or an expression of columns.
     pub time: &'a str,
-    /// What else makes a row the clean-up's.
     pub scope: &'a str,
 }
 
 impl Unread<'_> {
-    /// Counts them whatever a cutoff would say, and warns when there are any.
     pub fn report(
         &self,
         db: &rusqlite::Connection,

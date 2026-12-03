@@ -165,7 +165,6 @@ fn to_end(tx: &Transaction<'_>, id: &str, ending: Ending, at: &str) -> Result<Na
     }
 }
 
-/// What an ID names that a caller may end, read for a preview.
 pub(crate) enum Held {
     /// The token's digest never changes while the session lasts.
     Browser {
@@ -179,8 +178,6 @@ pub(crate) enum Held {
     Key,
 }
 
-/// A browser sign-in needs `sign_ins.manage`, and an app it or `grants.manage`, as
-/// `DELETE /owner/sign-ins/{id}` and `DELETE /grants/{id}` each allow.
 pub(crate) fn held(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -215,7 +212,6 @@ pub(crate) fn held(
     }
 }
 
-/// `DELETE /owner/sign-ins/{id}` in the caller's transaction; answers how many keys it ended.
 pub(crate) fn end_in(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,

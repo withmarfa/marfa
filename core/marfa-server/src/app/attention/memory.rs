@@ -4,14 +4,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-/// An entry's kind and reference.
 pub type Key = (String, String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// Queued for the sender, which has not yet loaded the subscriptions.
     Pending(u64),
-    /// Handed to at least one subscription's send.
     Sent(u64),
 }
 

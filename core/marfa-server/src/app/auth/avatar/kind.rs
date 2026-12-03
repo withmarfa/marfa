@@ -108,7 +108,6 @@ fn png(bytes: &[u8]) -> Found {
     }
 }
 
-/// A frame header names the size; the marker says how the frame is coded.
 fn jpeg_frame(marker: u8, segment: &[u8]) -> Found {
     if !matches!(marker, 0xc0..=0xc2) {
         return Err(Fault::Frame);
@@ -118,7 +117,6 @@ fn jpeg_frame(marker: u8, segment: &[u8]) -> Found {
     Ok((u32::from(width), u32::from(height)))
 }
 
-/// Steps over entropy-coded data to the marker that ends it.
 fn after_scan(bytes: &[u8], mut next: usize) -> Option<usize> {
     loop {
         if *bytes.get(next)? != 0xff {
@@ -133,7 +131,6 @@ fn after_scan(bytes: &[u8], mut next: usize) -> Option<usize> {
     }
 }
 
-/// A frame, a first scan and the end-of-image marker as the file's last two bytes.
 fn jpeg(bytes: &[u8]) -> Found {
     let (mut next, mut sides, mut scanned) = (2, None, false);
     loop {
@@ -192,7 +189,6 @@ fn limited(sides: (u32, u32)) -> Found {
     }
 }
 
-/// Walks sibling chunks to the end of `bytes`; each chunk and its padding byte must fit.
 fn chunks<'a>(
     bytes: &'a [u8],
     mut visit: impl FnMut(&[u8; 4], &'a [u8]) -> Result<(), Fault>,
@@ -214,7 +210,6 @@ fn chunks<'a>(
     Ok(())
 }
 
-/// Checks the RIFF boundary and every image against its canvas and the size limit.
 fn webp(bytes: &[u8]) -> Found {
     let declared = le32(bytes, 4).ok_or(Fault::Damaged)?;
     if usize::try_from(declared).ok() != bytes.len().checked_sub(8) {
@@ -272,7 +267,6 @@ fn webp_bitstream(name: &[u8; 4], data: &[u8]) -> Found {
     Ok((u32::from(width), u32::from(height)))
 }
 
-/// An animation frame holds one image, as large as the frame says, placed inside the canvas.
 fn webp_frame(data: &[u8], canvas: (u32, u32)) -> Result<(), Fault> {
     let at24 = |from| le24(data, from).ok_or(Fault::Damaged);
     let (x, y) = (at24(0)? * 2, at24(3)? * 2);
@@ -305,7 +299,6 @@ fn kind_of(bytes: &[u8]) -> Option<Kind> {
     }
 }
 
-/// Checks container markers and dimensions without decoding pixels.
 pub fn of(bytes: &[u8]) -> Result<Kind, Refusal> {
     let kind = kind_of(bytes).ok_or(Fault::Unknown)?;
     let sides = match kind {

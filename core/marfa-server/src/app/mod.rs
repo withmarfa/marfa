@@ -90,7 +90,6 @@ use query::Secret;
 
 const READERS: usize = 4;
 
-/// The contract version this build speaks, which `openapi.json` states.
 const BUILT_CONTRACT: u32 = {
     assert!(marfa_rules::contract::CONTRACT_VERSION.leading_zeros() >= 32);
     marfa_rules::contract::CONTRACT_VERSION as u32
@@ -141,7 +140,6 @@ pub struct App {
     pub(crate) documents: oauth::clients::Documents,
 }
 
-/// The locks a server holds on its database and blob folder while it runs.
 pub struct Held {
     database: Lock,
     /// None where the blob folder is not there yet; the store makes and locks it when it opens.
@@ -314,7 +312,6 @@ impl App {
         Ok(app)
     }
 
-    /// Raised once, when the stop begins; a stream reads it to end with `server_stopping`.
     pub fn stopping(&self) -> watch::Receiver<bool> {
         self.stop.subscribe()
     }
@@ -323,7 +320,6 @@ impl App {
         self.stop.send_replace(true);
     }
 
-    /// Closes the database and lets go of the folders, so another server may open them.
     pub async fn close(&self) {
         self.db.close().await;
         self.blobs.let_go();
@@ -341,7 +337,6 @@ impl App {
         Addresses::read(&self.settings, self.bound_port())
     }
 
-    /// The addresses an answered item carries, read once for the response.
     pub fn item_links(&self) -> item_links::Links {
         item_links::Links::of(self.addresses().sign_in().origin(), &self.instance_id)
     }
@@ -350,12 +345,10 @@ impl App {
         Addresses::in_snapshot(&self.settings, snapshot, self.bound_port())
     }
 
-    /// `MARFA_PORT=0` leaves the port to the operating system.
     pub fn record_bound(&self, address: SocketAddr) {
         let _ = self.bound.set(address);
     }
 
-    /// Where the public listener is bound, which a control-only server has none of.
     pub fn bound(&self) -> Option<SocketAddr> {
         self.bound.get().copied()
     }
@@ -377,7 +370,6 @@ impl App {
         BUILT_CONTRACT
     }
 
-    /// The release the server names and judges a plugin's `marfa` by.
     pub fn release(&self) -> &str {
         release_of(&self.settings.start)
     }

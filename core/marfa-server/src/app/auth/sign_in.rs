@@ -32,7 +32,6 @@ fn wrong_credentials() -> Refusal {
     Refusal::new(Code::Unauthorized, "Invalid username or password.")
 }
 
-/// The outcome of a password check, and whether the password proved right on the way.
 struct Tried<T> {
     proven: bool,
     outcome: Result<T>,
@@ -47,18 +46,13 @@ impl<T> Tried<T> {
     }
 }
 
-/// Where an attempt stands once it is counted.
 #[derive(Clone, Copy, Debug)]
 struct Gate {
-    /// The wait while every stranger's hour is spent; a judged attempt is still answered `429`.
     spent: Option<i64>,
-    /// Whether the password is checked: only an attempt a right password could sign in is.
     judged: bool,
 }
 
 impl Gate {
-    /// An attempt not checked waits where a checked one at its username would: in the open queue
-    /// while every stranger's hour has room, and after that, in its username's own queue.
     fn turn(self, username: &str, queue: Queue) -> Turn<'_> {
         match (self.judged, self.spent) {
             (true, _) => Turn::Check(queue),
@@ -96,13 +90,11 @@ where
     tried.outcome.map(Ok)
 }
 
-/// A sign-in that opened a session, and the device mark it leaves.
 pub struct SignedIn {
     pub opened: Opened,
     pub device: String,
 }
 
-/// The owner as a device mark is signed for them now.
 struct Current {
     owner: Owner,
     credentials: i64,
@@ -129,13 +121,11 @@ async fn current(app: &App) -> Result<Option<Current>> {
         .await
 }
 
-/// The device `mark` names, if it was signed for the owner's credentials as they stand.
 fn known(app: &App, current: Option<&Current>, mark: Option<&str>) -> Option<Known> {
     app.devices
         .read(current?.holder(), mark?, app.clock.now_ms())
 }
 
-/// Whose session opened, and the credentials as the transaction that opened it found them.
 struct Opening {
     opened: Opened,
     owner_id: String,
@@ -162,7 +152,6 @@ struct Proven {
     replacement: Option<String>,
 }
 
-/// `rehash` replaces a hash made under older settings once the password proves right.
 async fn prove(
     app: &App,
     username: &str,
@@ -228,7 +217,6 @@ impl Proven {
     }
 }
 
-/// The record of a refused password sign-in.
 struct Refused {
     actor: Option<Caller>,
     username: String,
@@ -266,7 +254,6 @@ impl Refused {
     }
 }
 
-/// Signs in with a password. `mark` is the device cookie the browser sent, if any.
 pub async fn with_password(
     app: &Arc<App>,
     username: String,
@@ -403,7 +390,6 @@ async fn answered_wrong<T>(app: &Arc<App>, username: &str, visit: &Visit, gate: 
     }
 }
 
-/// The lanes of a door only a caller holding the owner's credential reaches.
 fn owner_lanes(current: &Current, known: Option<&Known>, visit: &Visit) -> PasswordLanes {
     let sender = match known {
         Some(known) => Sender::Known(known),
@@ -459,7 +445,6 @@ async fn open(app: &App, username: &str, proven: Proven, visit: &Visit) -> Resul
     }
 }
 
-/// Confirms the signed-in owner by their password. `mark` is the device cookie, if any.
 pub async fn confirm(
     app: &Arc<App>,
     caller: &Caller,
@@ -581,7 +566,6 @@ async fn confirmed(
     .await
 }
 
-/// What a password change leaves: the owner, and the credentials as the change committed them.
 pub struct Changed {
     owner_id: String,
     credentials: i64,
@@ -589,7 +573,6 @@ pub struct Changed {
 }
 
 impl Changed {
-    /// This browser's new device mark.
     pub fn device(&self, app: &App) -> Result<String> {
         let holder = Holder {
             owner_id: &self.owner_id,
@@ -600,7 +583,6 @@ impl Changed {
     }
 }
 
-/// Ends every browser session but the caller's own, and every device cookie.
 pub async fn change_password(
     app: &Arc<App>,
     caller: &Caller,
@@ -887,8 +869,6 @@ mod tests {
             .collect()
     }
 
-    /// What one attempt at the owner's username does: its answer, the audit rows it writes, the
-    /// counts it adds and the password checks it makes.
     async fn what_it_does(
         app: &Arc<App>,
         password: &str,
@@ -1011,7 +991,6 @@ mod tests {
         assert_eq!(refused.err().unwrap().code, Code::Unauthorized);
     }
 
-    /// Sends `n` attempts together with turns held, and gives the length of each turn taken.
     async fn together(app: &Arc<App>, username: &str, n: u8, first: u8) -> Duration {
         let places = app.passwords.open_places_left();
         let turn = app.passwords.turn_budget();

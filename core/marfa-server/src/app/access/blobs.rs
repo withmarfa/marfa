@@ -11,7 +11,6 @@ impl Caller {
         self.require_reach()
     }
 
-    /// Whoever manages blobs, or holds write on a registered type outside `system.*`, may upload.
     pub fn require_upload<'a>(&self, registered: impl IntoIterator<Item = &'a str>) -> Result<()> {
         if self.holds(Permission::BlobsManage) {
             return Ok(());

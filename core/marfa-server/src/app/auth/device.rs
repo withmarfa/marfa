@@ -13,7 +13,6 @@ const ID_BYTES: usize = 16;
 const KEY_LABEL: &[u8] = b"marfa-known-device-key";
 const MESSAGE_LABEL: &[u8] = b"marfa-known-device\n";
 
-/// A device the right password signed in from, by the id its mark carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Known(String);
 
@@ -23,7 +22,6 @@ impl Known {
     }
 }
 
-/// Who a mark is for: the owner, and their credentials as they stand.
 #[derive(Clone, Copy, Debug)]
 pub struct Holder<'a> {
     pub owner_id: &'a str,
@@ -56,7 +54,6 @@ impl Signer {
         Ok(mac.finalize().into_bytes().to_vec())
     }
 
-    /// A fresh mark for `known`, or for a new device.
     pub fn mark(&self, holder: Holder<'_>, known: Option<&Known>, now_ms: i64) -> Result<String> {
         let id = match known {
             Some(known) => known.0.clone(),
@@ -71,7 +68,6 @@ impl Signer {
         Ok(format!("{id}.{now_ms}.{signed}"))
     }
 
-    /// The device a mark names, if it was signed for `holder` and has not run out.
     pub fn read(&self, holder: Holder<'_>, mark: &str, now_ms: i64) -> Option<Known> {
         let mut parts = mark.split('.');
         let (id, issued, signed) = (parts.next()?, parts.next()?, parts.next()?);

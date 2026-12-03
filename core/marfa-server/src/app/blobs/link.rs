@@ -1,5 +1,3 @@
-//! The links the instance serves: a blob's hash and an expiry under a signature.
-
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -7,7 +5,6 @@ use subtle::ConstantTimeEq;
 use super::hash::Hash;
 use crate::app::refusal::{Refusal, Result};
 
-/// The most seconds a link lives.
 pub const MAX_TTL_SECONDS: u64 = 604_800;
 pub const DEFAULT_TTL_SECONDS: u64 = 3600;
 
@@ -41,14 +38,12 @@ impl Signer {
         ))
     }
 
-    /// Whether `signature` is the one for these two values.
     pub fn verifies(&self, hash: &Hash, expires_ms: i64, signature: &str) -> bool {
         self.sign(hash, expires_ms)
             .is_ok_and(|expected| bool::from(expected.as_bytes().ct_eq(signature.as_bytes())))
     }
 }
 
-/// A `ttl_seconds` value: a whole number of at least 1, held to the cap.
 pub fn ttl_seconds(text: Option<&str>) -> Result<u64> {
     let Some(text) = text else {
         return Ok(DEFAULT_TTL_SECONDS);

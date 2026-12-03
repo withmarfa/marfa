@@ -6,8 +6,6 @@ use crate::app::oauth;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::vendors::{self, Holder};
 
-/// An app's sign-in reaches its own vendors and the `app` names its grant names; its grant's
-/// own map stays the one it stores.
 pub fn bind_sign_in(tx: &Connection, key: &mut Key) -> Result<()> {
     if let Some(client) = &key.oauth_client_id {
         let own = vendors::of_client(tx, client)?;
@@ -39,15 +37,12 @@ pub fn reach_of(tx: &Connection, maker: &Maker, stored: &Grants) -> Result<Grant
     }
 }
 
-/// What a key `client` made reaches with `stored` as its map, as of the committed state.
 pub fn app_key_reach(tx: &Connection, client: &str, stored: &Grants) -> Result<Grants> {
     let own = vendors::of_client(tx, client)?;
     let grant = oauth::standing_reach(tx, client)?;
     Ok(key_reach(stored, grant.as_ref(), &own))
 }
 
-/// A key no record names a maker for reaches under `app` only what its map names there, and no
-/// vendor an app holds.
 pub fn unknown_maker_reach(stored: &Grants, app_held: &[String]) -> Grants {
     let mut reach = stored.clone();
     reach.maps[Axis::Type as usize] = stored
@@ -63,8 +58,6 @@ pub fn sign_in_reach(granted: &Grants, own: &[String]) -> Grants {
     reach
 }
 
-/// A key an app made reaches under `app` only what its map names there, within what the app's
-/// sign-in reaches now, or only its own vendors while no grant stands.
 pub fn key_reach(stored: &Grants, grant: Option<&Grants>, own: &[String]) -> Grants {
     let ceiling = match grant {
         Some(grant) => sign_in_reach(grant, own).map(Axis::Type).clone(),
@@ -75,8 +68,6 @@ pub fn key_reach(stored: &Grants, grant: Option<&Grants>, own: &[String]) -> Gra
     reach
 }
 
-/// The maps a key stores, read as its maker's rule reads them, for judging one stored map
-/// against another.
 pub fn as_stored(key: &Key) -> Grants {
     let mut stored = key.grants.clone();
     let types = key
@@ -87,7 +78,6 @@ pub fn as_stored(key: &Key) -> Grants {
     stored
 }
 
-/// `stored` as a key `maker` made reads it.
 pub fn named_by(maker: &Maker, stored: &Map) -> Map {
     match maker {
         Maker::Owner => stored.clone(),
@@ -95,7 +85,6 @@ pub fn named_by(maker: &Maker, stored: &Map) -> Map {
     }
 }
 
-/// `key` as it reaches now, for comparing one credential's reach with another's.
 pub fn reaching(tx: &Connection, key: &Key) -> Result<Key> {
     let mut reach = key.clone();
     bind_app_key(tx, &mut reach)?;
@@ -122,7 +111,6 @@ fn held_for_owner(vendor: &str) -> Refusal {
     .with_detail("namespace", vendor)
 }
 
-/// Refuses a key of unknown maker a type under a vendor an app holds.
 fn outside_apps(tx: &Connection, vendor: &str) -> Result<()> {
     match vendors::holder_of(tx, vendor)? {
         Some(Holder::App(_)) => Err(claimed_elsewhere(vendor)),
@@ -139,8 +127,6 @@ pub(super) fn unknown_maker(action: &str) -> Refusal {
     )
 }
 
-/// Refuses `client` a type under `vendor` another app or the owner holds; answers whether
-/// `client` holds it.
 fn registrable(tx: &Connection, vendor: &str, client: &str) -> Result<bool> {
     match vendors::holder_of(tx, vendor)? {
         Some(Holder::App(holder)) if holder == client => Ok(true),
@@ -159,7 +145,6 @@ impl Caller {
         }
     }
 
-    /// Who a key this caller mints is made by: a key's maker passes to the keys it mints.
     pub fn maker(&self) -> Maker {
         match self {
             Caller::App { grant, .. } => Maker::App(grant.client_id.clone()),
@@ -168,7 +153,6 @@ impl Caller {
         }
     }
 
-    /// Whether the caller is a key no record shows the owner or an app made, a host's included.
     pub fn maker_unknown(&self) -> bool {
         matches!(self, Caller::Key(key) if matches!(key.made_by, Maker::Unknown | Maker::Host(_)))
     }
@@ -194,7 +178,6 @@ impl Caller {
         self.current(tx, at).map(Some)
     }
 
-    /// A restore registers a type under a held vendor only where direct registration would.
     pub fn require_restored_vendors<'a>(
         &self,
         tx: &Connection,
@@ -209,7 +192,6 @@ impl Caller {
         Ok(())
     }
 
-    /// Whether the caller reads the vendor's wildcard or a type registered under it, of `ids`.
     pub fn reads_vendor<'a>(&self, vendor: &str, mut ids: impl Iterator<Item = &'a str>) -> bool {
         let wildcard = match self {
             Caller::Key(key) | Caller::App { key, .. } => key
@@ -226,7 +208,6 @@ impl Caller {
             })
     }
 
-    /// The owner's browser manages vendors as the owner, holding no permission of its own.
     pub fn require_vendor_door(&self) -> Result<()> {
         match self {
             Caller::Owner(_) => Ok(()),
@@ -256,7 +237,6 @@ impl Caller {
         Ok(holder)
     }
 
-    /// An app reaches only its own vendors' data, and a key of unknown maker none an app holds.
     pub fn require_vendor_reach(&self, vendor: &str, holder: &Holder) -> Result<()> {
         if let Some(client) = self.app_client() {
             if *holder != Holder::App(client.to_string()) {
@@ -274,7 +254,6 @@ impl Caller {
         Ok(())
     }
 
-    /// A credential reaches a vendor's data only as its type map reaches every type in it.
     pub fn require_vendor_types(
         &self,
         vendor: &str,
@@ -306,7 +285,6 @@ impl Caller {
         Ok(())
     }
 
-    /// Moving a vendor hands one app what another keeps for itself, which only the owner approves.
     pub fn require_vendor_move(&self) -> Result<()> {
         self.require_vendor_door()?;
         if self.app_client().is_some() {

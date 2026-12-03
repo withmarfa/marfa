@@ -27,14 +27,12 @@ const TICKET: &str = "ticket";
 const SESSION: &str = "session";
 const TOKEN_BYTES: usize = 32;
 const CODE_GROUP: usize = 5;
-/// Five groups of five letters, five bits each: 125 bits.
 const CODE_LETTERS: usize = 25;
 const BASE32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const TICKET_MINUTES: i64 = 5;
 const TICKET_MS: i64 = TICKET_MINUTES * 60_000;
 const SESSION_MS: i64 = 15 * 60_000;
 const CLAIMED: &str = "owner.claimed";
-/// The generation of a recovery code and its session, which no claim accepts.
 const RECOVERY: &str = "recovery";
 const RECOVERY_MINUTES: i64 = 60;
 const RECOVERY_MS: i64 = RECOVERY_MINUTES * 60_000;
@@ -117,7 +115,6 @@ fn require_unclaimed(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// What a proof is for. Recovery proof alone carries the generation `recovery`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Claim,
@@ -186,7 +183,6 @@ fn add(
     Ok(())
 }
 
-/// The server's own start and the private local command may issue setup proof.
 fn require_issuer(caller: &Caller) -> Result<()> {
     if matches!(caller, Caller::Server) {
         return Ok(());
@@ -211,7 +207,6 @@ pub async fn issue_code(app: &App, caller: &Caller) -> Result<(String, String)> 
     Ok((code, generation))
 }
 
-/// Where the setup page is, in full once a sign-in address is stored.
 fn setup_page(app: &App) -> String {
     match app.settings.live().stored(SIGN_IN_ADDRESS.entry) {
         Some(Value::Address(Some(address))) => format!("{}/setup", address.origin()),
@@ -219,7 +214,6 @@ fn setup_page(app: &App) -> String {
     }
 }
 
-/// The link that opens the setup page already holding a ticket, which works once.
 pub fn handoff_link(app: &App, ticket: &str) -> String {
     format!(
         "{}/setup#handoff={ticket}",
@@ -282,7 +276,6 @@ fn drop_recovery(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Ends the last start's recovery code, and offers a new one only with the setting on and an owner.
 async fn offer_recovery(app: &App) -> Result<Option<String>> {
     let offered = app.settings.start.owner_recovery;
     let code = new_code()?;
@@ -328,7 +321,6 @@ fn recovery_outstanding(tx: &Transaction<'_>, now: Stamp) -> Result<bool> {
         .any(|expires_at| expires_at.is_none_or(|at| at > now)))
 }
 
-/// Whether a claimed instance holds a recovery code that has not ended.
 pub async fn recovery_offered(app: &App) -> Result<bool> {
     let clock = app.clock.clone();
     app.db
@@ -347,7 +339,6 @@ pub async fn recovery_session_stands(app: &App, token: &str) -> Result<bool> {
         .await
 }
 
-/// Spends the recovery code for a session in which the owner chooses a password.
 async fn exchange_recovery(app: &App, digest: String, visit: Visit) -> Result<SetupSession> {
     let token = hex::encode(random::<TOKEN_BYTES>()?);
     let session_digest = digest_of(&app.settings.start.key_salt, &token)?;
@@ -382,7 +373,6 @@ async fn exchange_recovery(app: &App, digest: String, visit: Visit) -> Result<Se
     Ok(SetupSession { token, expires_at })
 }
 
-/// What `owner recover` does, proved by a recovery code or its session.
 pub async fn recover(
     app: &App,
     proof: Presented,
@@ -552,7 +542,6 @@ async fn exchange_unclaimed(app: &App, code: &str, visit: Visit) -> Result<Setup
     exchange(app, "instance.setup_code.exchanged", CODE, digest, visit).await
 }
 
-/// A code or the setup session's token, as a caller presents it.
 #[derive(Clone, Debug)]
 pub enum Presented {
     Code(String),

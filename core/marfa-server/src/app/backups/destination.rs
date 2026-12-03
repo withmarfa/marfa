@@ -1,5 +1,3 @@
-//! Where backups go, and the reads and writes the destination answers.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,11 +18,9 @@ use crate::app::refusal::{Code, Refusal, Result};
 
 const LIST_DEADLINE: Duration = Duration::from_secs(30);
 
-/// A part as the destination lists it.
 #[derive(Clone, Debug)]
 pub(super) struct Stored {
     pub(super) size: u64,
-    /// The ETag an object store lists it with, or the stamp a backup folder gives it.
     pub(super) tag: Option<String>,
     pub(super) class: Class,
 }
@@ -38,7 +34,6 @@ pub(super) fn folder_not_there(folder: &Folder) -> String {
     )
 }
 
-/// Why a backup folder whose files area holds only an adopt's claim cannot make it the marker.
 pub(super) fn claim_waits(untaken: &std::io::Error) -> String {
     format!(
         "it holds the claim of the adopt that recorded its store, which waits to become its \
@@ -46,15 +41,12 @@ pub(super) fn claim_waits(untaken: &std::io::Error) -> String {
     )
 }
 
-/// A file the destination holds, as one read of it answers.
 pub(super) struct Got {
     pub(super) size: u64,
-    /// The ETag or stamp of the bytes this read answers.
     pub(super) tag: Option<String>,
     pub(super) bytes: ByteStream,
 }
 
-/// Where backups go: the object store or the backup folder.
 #[derive(Clone)]
 pub(crate) enum Destination {
     Bucket(Arc<S3>),
@@ -81,7 +73,6 @@ impl Destination {
             .map_err(|error| self.unreachable("taking the backup folder", &error))
     }
 
-    /// For an attachment of a named store, which is never a missing destination.
     pub(super) fn required(attached: &Attached) -> Result<Destination> {
         Destination::of(attached).ok_or_else(|| match attached.trouble() {
             Some(trouble) => Refusal::new(Code::BlobStoreUnavailable, trouble.to_string()),
@@ -89,7 +80,6 @@ impl Destination {
         })
     }
 
-    /// The id of the store the backups' files are held in.
     pub(super) fn id(&self) -> String {
         match self {
             Destination::Bucket(bucket) => bucket.id().to_string(),
@@ -114,7 +104,6 @@ impl Destination {
         self.failed_while(what, &why)
     }
 
-    /// The same refusal for a reason already worded for the owner.
     pub(super) fn failed_while(&self, what: &str, why: &str) -> Refusal {
         let message = match self {
             Destination::Bucket(_) => format!("The object store failed while {what}: {why}."),
@@ -145,8 +134,6 @@ impl Destination {
         )
     }
 
-    /// The files directly in `instance`'s folder of `area`, by name, with each one's size, the
-    /// ETag an object store or the stamp a backup folder lists it with, and its class.
     async fn listed(
         &self,
         area: Area,
@@ -168,7 +155,6 @@ impl Destination {
         }
     }
 
-    /// The files directly in `instance`'s folder of `area`, by name and size.
     pub(super) async fn list_in(
         &self,
         area: Area,
@@ -182,7 +168,6 @@ impl Destination {
             .collect())
     }
 
-    /// The parts in `instance`'s folder of parts, by hash.
     pub(super) async fn parts_in(
         &self,
         instance: &str,
@@ -216,7 +201,6 @@ impl Destination {
         }
     }
 
-    /// Every backup in an instance's folder, as its folder and name, and its size.
     pub(super) async fn list_all(&self) -> std::io::Result<Vec<(Vec<String>, u64)>> {
         match self {
             Destination::Bucket(bucket) => {
@@ -229,8 +213,6 @@ impl Destination {
         }
     }
 
-    /// The file `name` in `instance`'s folder of `area`, with its size and the tag of the bytes
-    /// it answers.
     pub(super) async fn get(
         &self,
         area: Area,
@@ -261,7 +243,6 @@ impl Destination {
         }))
     }
 
-    /// The manifest of backup `name` of `instance`, with its size, or why it does not read.
     pub(super) async fn manifest(
         &self,
         instance: &str,

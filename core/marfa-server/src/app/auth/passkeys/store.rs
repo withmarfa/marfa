@@ -135,7 +135,6 @@ pub fn rename(tx: &Transaction<'_>, id: &str, name: &str) -> Result<Option<Liste
         .optional()?)
 }
 
-/// The passkey with its credential ID, which never changes.
 pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<(Listed, String)>> {
     Ok(tx
         .query_row(

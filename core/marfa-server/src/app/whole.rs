@@ -1,11 +1,8 @@
-//! Reading a whole number from a JSON body.
-
 use serde_json::Value;
 
 /// The largest whole number a JSON number carries exactly.
 pub const LARGEST: i64 = 9_007_199_254_740_991;
 
-/// A whole number within `-LARGEST..=LARGEST`, written `3` or `3.0`.
 pub fn whole_of(value: &Value) -> Option<i64> {
     let whole = value.as_i64().or_else(|| {
         value
@@ -16,7 +13,6 @@ pub fn whole_of(value: &Value) -> Option<i64> {
     (-LARGEST..=LARGEST).contains(&whole).then_some(whole)
 }
 
-/// The refusal text for a `field` that is not a whole number from `least` to `LARGEST`.
 pub fn whole_range(field: &str, least: i64) -> String {
     format!("{field} must be a whole number from {least} to {LARGEST}.")
 }

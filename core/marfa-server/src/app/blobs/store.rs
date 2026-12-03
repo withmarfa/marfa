@@ -1,6 +1,3 @@
-//! What every store does with a blob's bytes, within the time a store is given to answer, and
-//! the lock that keeps two changes to one blob's bytes apart.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
@@ -19,17 +16,13 @@ use super::s3::S3;
 
 pub type ByteStream = BoxStream<'static, io::Result<Bytes>>;
 
-/// How long a store is given to answer whether it holds a blob, or to begin a read.
 pub const CHECK_DEADLINE: Duration = Duration::from_secs(15);
-/// A write or a read through is given a second more for each of these.
 const BYTES_PER_SECOND: u64 = 256 * 1024;
 const CHUNK: usize = 256 * 1024;
 
-/// Where a blob's bytes live.
 #[derive(Clone, Debug)]
 pub enum Store {
     Disk(Arc<Disk>),
-    /// The files area of the backup folder, which no blob fault touches.
     Folder(Arc<Disk>),
     S3(Arc<S3>),
 }
@@ -51,20 +44,16 @@ impl Store {
     }
 }
 
-/// What a store answered for one copy's bytes.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     Missing,
-    /// Bytes of this size that the store wrote itself.
     Holds(u64),
-    /// An object of this size that does not name the store, so no evidence of the copy.
     Foreign(u64),
     /// An object of this size that the store keeps archived: no read answers until it is
     /// restored, so its bytes are neither proved nor lost.
     Archived(u64),
 }
 
-/// A store that did not answer in time, or answered with a failure.
 #[derive(Debug)]
 pub enum Failed {
     Late,
@@ -81,12 +70,10 @@ pub fn write_deadline(check: Duration, size: u64) -> Duration {
     check + Duration::from_secs(size / BYTES_PER_SECOND)
 }
 
-/// Bounds background work after its caller stops waiting.
 pub fn stall_limit(deadline: Duration) -> Duration {
     deadline * 4
 }
 
-/// Runs work against an object store, which ends as a failure once it outlasts `limit`.
 pub async fn within<T>(
     limit: Duration,
     work: impl Future<Output = io::Result<T>>,
@@ -99,7 +86,6 @@ pub async fn within<T>(
     })
 }
 
-/// `bytes`, failing once the next chunk takes longer than `idle` to arrive.
 pub fn idle_limited(bytes: ByteStream, idle: Duration) -> ByteStream {
     stream::unfold(Some(bytes), move |bytes| async move {
         let mut bytes = bytes?;
@@ -130,7 +116,6 @@ pub struct Gate {
     unfinished: Mutex<HashMap<Hash, u32>>,
 }
 
-/// A blob's lock, given up when this goes.
 pub struct Held {
     gate: Arc<Gate>,
     hash: Hash,
@@ -227,7 +212,6 @@ enum Phase {
     Done,
 }
 
-/// Held by the work, which ends with it even by a panic, and frees a blob left unfinished.
 struct Ending {
     gate: Arc<Gate>,
     hash: Hash,
@@ -244,7 +228,6 @@ impl Drop for Ending {
     }
 }
 
-/// Keeps unfinished work marked when its caller stops waiting.
 struct Waiting {
     gate: Arc<Gate>,
     hash: Hash,
@@ -252,7 +235,6 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Whether the work is still running.
     fn leave(&self) -> bool {
         let mut phase = held(&self.phase);
         if *phase == Phase::Running {
@@ -269,7 +251,6 @@ impl Drop for Waiting {
     }
 }
 
-/// Hashes bytes as they pass, to check them against the name they are sent under.
 #[derive(Default)]
 pub struct Hasher {
     digest: Sha256,
@@ -293,12 +274,10 @@ impl Hasher {
     }
 }
 
-/// The error a disk gives for a read it cannot make.
 pub fn unreadable() -> io::Error {
     io::Error::other("EIO: the disk could not read the blob")
 }
 
-/// `bytes` with their first byte changed.
 pub fn first_byte_changed(bytes: ByteStream) -> ByteStream {
     let mut first = true;
     bytes
@@ -314,7 +293,6 @@ pub fn first_byte_changed(bytes: ByteStream) -> ByteStream {
         .boxed()
 }
 
-/// `bytes` ended cleanly at half of `length`.
 pub fn ended_short(bytes: ByteStream, length: u64) -> ByteStream {
     let mut left = length / 2;
     bytes
@@ -328,7 +306,6 @@ pub fn ended_short(bytes: ByteStream, length: u64) -> ByteStream {
         .boxed()
 }
 
-/// A window of a file, read a chunk at a time off the runtime.
 pub fn file_stream(file: std::fs::File, first: u64, length: u64) -> ByteStream {
     use std::os::unix::fs::FileExt;
     let file = Arc::new(file);

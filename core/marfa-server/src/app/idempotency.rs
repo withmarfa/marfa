@@ -42,7 +42,6 @@ pub enum Need {
     Type {
         name: String,
         write: bool,
-        /// The source the write's item is under, where the write named one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         under: Option<String>,
     },
@@ -63,7 +62,6 @@ pub enum Need {
     },
     CascadeTo {
         name: String,
-        /// The source of the to item, where the write named one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         under: Option<String>,
     },
@@ -236,7 +234,6 @@ pub async fn enter(app: &App, caller: &Caller, key: &str, fingerprint: String) -
     }
 }
 
-/// The status a kept answer was stored with, which the table keeps between 100 and 599.
 fn kept_status(stored: Option<i64>) -> Result<StatusCode> {
     let stored = stored.ok_or_else(|| Refusal::internal("a kept answer has no status"))?;
     u16::try_from(stored)
@@ -431,7 +428,6 @@ fn with_current_read_only(
     Ok(stamp_links(read_only_set(body, now), links))
 }
 
-/// Puts the current addresses on every answered item, leaving a property of the same name.
 fn stamp_links(body: Vec<u8>, links: &Links) -> Vec<u8> {
     let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
         return body;
@@ -640,8 +636,6 @@ pub fn complete(unit: &Unit<'_, '_>, claim: &Claim, status: u16, body: &[u8]) ->
     Ok(())
 }
 
-/// Keeps the refusal unless the same request may be taken later: one that concerns the
-/// credential or the server, or a file whose bytes its writer has yet to upload.
 pub async fn settle(app: &App, claim: Claim, code: Code, body: Vec<u8>) {
     let clock = app.clock.clone();
     let status = code.status();

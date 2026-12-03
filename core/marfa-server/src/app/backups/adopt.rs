@@ -1,6 +1,3 @@
-//! Adopting the backup folder: an unmarked files area becomes a new store, and the old store's
-//! backups and copies are forgotten.
-
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, Transaction};
@@ -27,25 +24,20 @@ use crate::db::io_refusal;
 
 pub const ADOPTED: &str = "backup_folder.adopt";
 
-/// What adopting forgets, as read now.
 #[derive(Debug)]
 pub struct Forgets {
     pub replaced_store_id: String,
     pub backups: Vec<String>,
     pub found_backups: Vec<String>,
     pub copies: i64,
-    /// Deletions of bytes queued in the replaced store, whose bytes then stay on its disk.
     pub pending_deletions: i64,
     pub copy_failures: i64,
-    /// Files only the forgotten backups keep, which a purge then takes.
     pub files_to_purge: i64,
     pub last_backup: Option<String>,
     pub last_backup_at: Option<String>,
-    /// What a confirmation binds: these and the folder's fingerprint.
     pub digest: String,
 }
 
-/// What adopting the backup folder would do, as read now.
 #[derive(Debug)]
 pub struct Adoption {
     pub folder: String,
@@ -53,7 +45,6 @@ pub struct Adoption {
     pub forgets: Forgets,
 }
 
-/// Whether the new store's marker reached the folder.
 #[derive(Debug)]
 pub enum Marker {
     Written,
@@ -71,8 +62,6 @@ pub struct Adopted {
     pub folder: String,
     pub files_folder: String,
     pub marker: Marker,
-    /// The folder read otherwise once the marker was written than when it was locked, or could
-    /// not be read again; `None` where the folder did not answer.
     pub folder_changed: Option<bool>,
 }
 
@@ -84,11 +73,9 @@ pub enum Adopting {
     ClaimKept(Refusal),
 }
 
-/// The backup folder now, and whether its files area holds the marker of the store recorded there.
 #[derive(Debug)]
 pub struct FolderNow {
     pub store_id: String,
-    /// `None` where the folder did not answer in time or could not be read.
     pub marked: Option<bool>,
 }
 
@@ -173,7 +160,6 @@ fn looked_at_failed(root: &str, error: &std::io::Error) -> Refusal {
     )
 }
 
-/// The refusal of a folder that does not hold an unmarked files area.
 fn not_adoptable(folder: &Folder, found: Adoptable) -> Result<()> {
     let root = folder.root().display();
     match found {
@@ -262,7 +248,6 @@ impl App {
         }
     }
 
-    /// What adopting the backup folder would forget, refused as the adopt would be.
     pub async fn backup_folder_adoption(self: &Arc<App>, caller: &Caller) -> Result<Adoption> {
         caller.require(Permission::BackupsManage)?;
         let followed = self.followed().await?;
@@ -293,7 +278,6 @@ impl App {
         })
     }
 
-    /// The folder store the record names now, and whether the files area holds its marker.
     pub async fn backup_folder_now(&self) -> Result<Option<FolderNow>> {
         let Some(Destination::Folder(folder)) = Destination::of(&self.blobs.attachment()) else {
             return Ok(None);
@@ -329,7 +313,6 @@ impl App {
         self.db.read(move |tx| guard.peek(tx, now)).await
     }
 
-    /// Takes an unmarked backup folder as a new store, forgetting the old one's copies and backups.
     pub async fn adopt_backup_folder(self: &Arc<App>, caller: &Caller) -> Result<Value> {
         let adopted = match self.adopt_folder(caller, None).await? {
             Adopting::Done(adopted) => adopted,
@@ -591,8 +574,6 @@ impl App {
         }))
     }
 
-    /// Gives up `claim`, the claim of an adopt that recorded nothing, and answers what the folder
-    /// keeps of it where it could not be undone.
     async fn give_up_claim(&self, folder: &Arc<Folder>, claim: Claim) -> Option<String> {
         let root = folder.root().display().to_string();
         let undone = folder
@@ -630,8 +611,6 @@ impl App {
     }
 }
 
-/// The refusal for a folder that took no claim: earlier work of this server holds its lock, or
-/// the folder could not be written.
 pub(crate) fn not_claimed(root: &str, error: &std::io::Error) -> Refusal {
     let advice = if waits(error) {
         "Try again once that work ends."
@@ -647,7 +626,6 @@ pub(crate) fn not_claimed(root: &str, error: &std::io::Error) -> Refusal {
     )
 }
 
-/// `refusal`, or where the folder keeps the adopt's claim, the refusal saying so.
 fn with_claim(refusal: Refusal, kept: Option<String>) -> Result<Adopting> {
     match kept {
         None => Err(refusal),
@@ -658,7 +636,6 @@ fn with_claim(refusal: Refusal, kept: Option<String>) -> Result<Adopting> {
     }
 }
 
-/// What an adopt forgot, as a sentence.
 pub fn forgot(backups: usize, copies: usize) -> String {
     format!(
         "The old store's {} and {} were forgotten.",

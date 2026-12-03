@@ -1,5 +1,3 @@
-//! `GET /occurrences`: nothing is stored, every series is unfolded from its rule on the read.
-
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -19,7 +17,6 @@ pub const MAX_WINDOW_DAYS: i64 = 400;
 pub const MAX_OCCURRENCES: usize = 5000;
 const MAX_SERIES_ERRORS: usize = 500;
 const MAX_ERROR_CHARACTERS: usize = 200;
-/// Candidates the series of one request may spend unfolding to nothing before the rest go unreached.
 const UNPRODUCTIVE_BUDGET: u64 = 2_000_000;
 const TIME_BOUND: Duration = Duration::from_millis(1000);
 
@@ -29,7 +26,6 @@ pub struct Window {
     pub type_filter: Option<String>,
 }
 
-/// One with no length overlaps where it starts.
 fn overlaps(start: i64, end: i64, window: &Window) -> bool {
     if start >= window.to {
         return false;
@@ -128,7 +124,6 @@ fn is_series(event: &Event) -> bool {
     }
 }
 
-/// A row whose start cannot be read is shown at `slot`.
 fn shown_times(event: &Event, slot: i64) -> (i64, Option<i64>) {
     let Some(base) = input(event) else {
         return (slot, None);

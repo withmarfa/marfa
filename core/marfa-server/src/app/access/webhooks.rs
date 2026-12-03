@@ -14,7 +14,6 @@ pub enum Maker {
 }
 
 impl Caller {
-    /// A subscription belongs to a key or grant, so local authority cannot make or change one.
     pub fn webhook_maker(&self) -> Result<Maker> {
         self.require(Permission::WebhooksManage)?;
         match self {
@@ -24,7 +23,6 @@ impl Caller {
         }
     }
 
-    /// `None` reaches every maker for reads and deletion.
     pub fn webhook_reach(&self) -> Result<Option<Maker>> {
         if self.reaches_every_webhook() {
             return Ok(None);
@@ -32,7 +30,6 @@ impl Caller {
         self.webhook_redelivery_reach()
     }
 
-    /// Redelivery reaches only the caller's own subscriptions, or every one for local authority.
     pub fn webhook_redelivery_reach(&self) -> Result<Option<Maker>> {
         self.require(Permission::WebhooksManage)?;
         match self {
@@ -53,26 +50,20 @@ impl Caller {
     }
 }
 
-/// Requires a live maker that still holds `webhooks.manage`.
 pub fn standing_maker(tx: &Transaction<'_>, maker: &Maker, at: &str) -> Result<Option<Caller>> {
     let caller = standing_holder(tx, maker, at)?;
     Ok(caller.filter(|caller| caller.holds(Permission::WebhooksManage)))
 }
 
-/// A subscription that may be told of a new attention entry while the database fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listener {
     pub webhook_id: String,
     pub maker: Maker,
     pub url: String,
     pub secret: String,
-    /// When the maker's key stops standing, which a send judges against the clock.
     pub expires_at: Option<Stamp>,
 }
 
-/// Each active subscription to `attention.raised` whose maker stands, at `at`, with
-/// `webhooks.manage` and `instance.read`, as a delivery from the log requires. A subscription
-/// whose maker does not read is left out.
 pub fn attention_listeners(
     tx: &Transaction<'_>,
     subscriptions: Vec<Subscription>,
@@ -102,7 +93,6 @@ pub fn attention_listeners(
         .collect()
 }
 
-/// When a maker that may hear attention entries stops standing, if it ever does.
 fn listening(tx: &Transaction<'_>, maker: &Maker, at: &str) -> Result<Option<Option<Stamp>>> {
     let Some(caller) = standing_maker(tx, maker, at)?.filter(Caller::reads_attention) else {
         return Ok(None);

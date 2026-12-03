@@ -11,7 +11,6 @@ fn octal(field: &mut [u8], value: u64) {
     field[digits] = 0;
 }
 
-/// The header of a regular file `name` of `size` bytes, or `None` for a name that does not fit.
 pub fn header(name: &str, size: u64, mtime: u64) -> Option<[u8; BLOCK]> {
     if name.len() > NAME || name.as_bytes().contains(&0) {
         return None;
@@ -40,13 +39,11 @@ pub fn header(name: &str, size: u64, mtime: u64) -> Option<[u8; BLOCK]> {
     Some(block)
 }
 
-/// The zero bytes that fill an entry of `size` bytes out to a whole block.
 pub fn padding(size: u64) -> usize {
     let over = (size % BLOCK as u64) as usize;
     if over == 0 { 0 } else { BLOCK - over }
 }
 
-/// The two zero blocks that end an archive.
 pub const END: [u8; 2 * BLOCK] = [0; 2 * BLOCK];
 
 #[cfg(test)]

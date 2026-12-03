@@ -10,7 +10,6 @@ use sha2::{Digest, Sha256};
 use crate::app::blobs::{Room, Scratch, out_of_room};
 use crate::app::refusal::{Refusal, Result};
 
-/// How much line text a segment holds before it is cut.
 const SEGMENT_BYTES: usize = 1024 * 1024;
 const CHUNK: usize = 256 * 1024;
 
@@ -39,7 +38,6 @@ fn written(error: io::Error) -> Refusal {
     })
 }
 
-/// A line file being written, with what each segment's lines need of the reader.
 pub struct Lines<N> {
     scratch: Scratch,
     room: Room,
@@ -69,7 +67,6 @@ impl<N: Default> Lines<N> {
         })
     }
 
-    /// Writes one line, adding what it needs of the reader to its segment's needs.
     pub fn push(&mut self, line: &str, need: impl FnOnce(&mut N)) -> Result<()> {
         self.encoder
             .write_all(line.as_bytes())
@@ -113,11 +110,9 @@ impl<N: Default> Lines<N> {
     }
 }
 
-/// A finished line file: its size, and the end of each segment with what its lines need.
 pub struct Spooled<N> {
     scratch: Scratch,
     pub size: u64,
-    /// The SHA-256 of its bytes, in hex.
     pub sha256: String,
     pub segments: Vec<(u64, N)>,
     pub lines: u64,
@@ -141,7 +136,6 @@ impl<N> Spooled<N> {
     }
 }
 
-/// A finished line file that no credential reads a segment of, as a backup's part is.
 pub struct Sealed {
     scratch: Scratch,
     pub size: u64,

@@ -22,7 +22,6 @@ const OPEN_WAIT_MS: i64 = 1_000;
 pub const MIN_LENGTH: usize = 8;
 pub const MAX_LENGTH: usize = 128;
 
-/// `field` names where the password came in, in the refusal.
 pub fn check_new(password: &str, field: &str) -> Result<()> {
     let length = password.chars().count();
     let message = if length < MIN_LENGTH {
@@ -59,13 +58,9 @@ pub enum Queue {
     Open,
 }
 
-/// Where a password waits for its turn.
 #[derive(Clone, Copy, Debug)]
 pub enum Turn<'a> {
-    /// Checked, in this queue.
     Check(Queue),
-    /// Not checked: holds a place and a turn as a check does, in the open queue, or with an
-    /// username, in that username's own queue shaped like it.
     StandIn(Option<&'a str>),
 }
 
@@ -76,14 +71,11 @@ pub enum Checked {
     RightButDated,
 }
 
-/// How long a turn may take before it is due to end, from the checks seen lately: the longest
-/// of the last `RECENT` plus a quarter, at least `FLOOR`, rounded up to a whole millisecond.
 const RECENT: usize = 32;
 const FLOOR: Duration = Duration::from_millis(10);
 
 type TurnEnds = Arc<Mutex<Option<Instant>>>;
 
-/// A turn that was taken: when it was due to end, and when it ends, later if its work ran over.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub struct Taken {
@@ -91,11 +83,9 @@ pub struct Taken {
     pub ends: Instant,
 }
 
-/// A queue of password turns.
 struct Line {
     lane: Arc<Semaphore>,
     places: Option<Arc<Semaphore>>,
-    /// When the last turn ended, in a line that takes one at a time.
     turn_ends: Option<TurnEnds>,
     #[cfg(test)]
     taken: Arc<Mutex<Vec<Taken>>>,
@@ -184,10 +174,8 @@ impl Line {
     }
 }
 
-/// Each username's stand-in line, with how many attempts hold it.
 type StandIns = Arc<Mutex<HashMap<String, (Arc<Line>, usize)>>>;
 
-/// A hold on one username's stand-in line; the last one out removes it.
 struct StandIn {
     stand_ins: StandIns,
     key: String,
@@ -224,7 +212,6 @@ impl Drop for StandIn {
     }
 }
 
-/// The turns `username` can wait for outside the owner's queue, held until `release`.
 #[cfg(test)]
 pub struct HeldTurns {
     open: Arc<Line>,
@@ -238,7 +225,6 @@ impl HeldTurns {
         self.held.clear();
     }
 
-    /// The turns taken since they were held, in the order they were due.
     pub fn taken(&self) -> Vec<Taken> {
         let mut taken = self.open.taken.lock().unwrap().clone();
         taken.extend(self.own.line.taken.lock().unwrap().iter());
@@ -272,7 +258,6 @@ impl Default for Passwords {
 }
 
 impl Passwords {
-    /// Runs `job` with a turn in `lane`, and gives how long it held the turn.
     async fn off_thread<T, F>(&self, lane: &Arc<Semaphore>, job: F) -> Result<(T, Duration)>
     where
         T: Send + 'static,
@@ -333,7 +318,6 @@ impl Passwords {
         Duration::from_millis(ms)
     }
 
-    /// Holds a place and a turn in the line `at` names, and answers when a check would.
     pub async fn wait_as_a_check(&self, at: Option<&str>) -> Result<()> {
         self.decoy().await?;
         let stand_in = at.map(|key| StandIn::take(&self.stand_ins, key));
@@ -374,7 +358,6 @@ impl Passwords {
         self.budget()
     }
 
-    /// How long each check seen lately held its turn, oldest first.
     #[cfg(test)]
     pub fn recent_checks(&self) -> Vec<Duration> {
         self.recent.lock().unwrap().iter().copied().collect()

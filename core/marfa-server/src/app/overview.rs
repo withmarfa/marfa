@@ -1,5 +1,3 @@
-//! What an instance holds that one credential can reach.
-
 use std::collections::BTreeMap;
 
 use marfa_rules::schema::Obj;
@@ -27,7 +25,6 @@ const VIEW_TYPE: &str = "system.view";
 const FOLDER_TYPE: &str = "system.folder";
 const LEVELS: [&str; 3] = ["write", "read", "none"];
 
-/// Text over the cap ends in an ellipsis that counts toward it.
 fn clipped(cap: usize, text: &str) -> String {
     if text.chars().count() <= cap {
         return text.to_string();
@@ -37,7 +34,6 @@ fn clipped(cap: usize, text: &str) -> String {
     cut
 }
 
-/// The first `cap` of `entries`, with the length before the cut noted when it was cut.
 fn capped<T>(
     mut entries: Vec<T>,
     cap: usize,

@@ -277,7 +277,6 @@ pub struct Assertion {
     pub response: Value,
 }
 
-/// `passkey` is set only where the owner's credential was named, the case worth an audit entry.
 struct Unproven {
     refusal: Refusal,
     passkey: Option<(String, &'static str)>,
@@ -512,7 +511,6 @@ pub async fn confirm(
     .settled()
 }
 
-/// Whether the owner holds a passkey that signs in at the sign-in address.
 pub async fn signs_in_here(app: &App) -> Result<bool> {
     let party = match Party::now(app) {
         Ok(party) => party,
@@ -542,13 +540,11 @@ pub async fn rename(app: &App, caller: &Caller, id: String, name: &str) -> Resul
     .await
 }
 
-/// The passkey with its credential ID, as the caller may remove it.
 pub(crate) fn held(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<(Listed, String)> {
     caller.require_passkeys()?;
     store::by_id(tx, id)?.ok_or_else(not_found)
 }
 
-/// `DELETE /owner/passkeys/{id}` in the caller's transaction.
 pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
     unit.caller.require_passkeys()?;
     unit.caller.require_recent(&unit.at)?;
@@ -564,7 +560,6 @@ pub async fn remove(app: &App, caller: &Caller, id: String) -> Result<()> {
         .await
 }
 
-/// The owner's passkey page, which a browser signs in to first.
 pub const PAGE: &str = "/auth/owner/passkeys";
 
 /// Where the owner signs in at `origin` and then adds a passkey. It carries no credential.

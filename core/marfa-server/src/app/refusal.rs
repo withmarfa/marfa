@@ -16,7 +16,6 @@ macro_rules! codes {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Code {
             $($variant,)*
-            /// Answered with the status that entry's own refusal has.
             BulkAtomicRollback { status: u16 },
         }
 
@@ -170,15 +169,11 @@ pub struct Refusal {
     pub code: Code,
     pub message: Cow<'static, str>,
     pub details: Option<Box<Map<String, Value>>>,
-    /// The item states a conflict names, for the writer to merge from.
     pub members: Option<Box<Map<String, Value>>>,
-    /// Set on `internal_error` refusals only.
     pub fault: Option<Arc<Fault>>,
     /// The commit itself failed, so the write may have landed.
     pub commit_failed: bool,
-    /// The row refused, once its own gates let the caller be told of it.
     pub row: Option<String>,
-    /// A stored value did not read: the row is damaged, not the database.
     pub unread: bool,
 }
 
@@ -200,7 +195,6 @@ impl Refusal {
         Refusal::new(Code::ValidationError, message)
     }
 
-    /// A validation refusal that names the request field it is about.
     pub fn invalid_at(path: &str, message: &str) -> Refusal {
         Refusal::validation(message.to_string()).with_detail(
             "errors",
@@ -223,7 +217,6 @@ impl Refusal {
         refusal
     }
 
-    /// The fault of a panic caught on this thread. The panic hook has logged it.
     pub fn panicked(context: &str) -> Refusal {
         let mut refusal = Refusal::new(Code::InternalError, INTERNAL_MESSAGE);
         refusal.fault = Some(Arc::new(Fault::panicked(context)));
@@ -242,12 +235,10 @@ impl Refusal {
         self
     }
 
-    /// `403` for an operation only the private local command may make.
     pub fn needs_local(message: &'static str) -> Refusal {
         Refusal::new(Code::Forbidden, message).with_detail("needs", "local")
     }
 
-    /// `403` for a change a browser session may make only within minutes of signing in.
     pub fn needs_recent_sign_in() -> Refusal {
         Refusal::new(Code::Forbidden, "Sign in again to perform this operation")
             .with_detail("needs", "recent_sign_in")
@@ -269,7 +260,6 @@ impl Refusal {
         .with_detail("max_age", max_age)
     }
 
-    /// `403` for an act only a person makes: a key has no sign-in to renew.
     pub fn app_sign_in_required() -> Refusal {
         Refusal::new(
             Code::AppSignInRequired,
@@ -277,7 +267,6 @@ impl Refusal {
         )
     }
 
-    /// `403` for a key that registers a connector when no connector host minted it for a plugin.
     pub fn plugin_install_required() -> Refusal {
         Refusal::new(
             Code::PluginInstallRequired,
@@ -293,13 +282,11 @@ impl Refusal {
         self
     }
 
-    /// The SQLite result code behind a failed statement, for those allowed to
-    /// read it. It never reaches the envelope.
+    /// Never reaches the envelope.
     pub fn database_code(&self) -> Option<&'static str> {
         self.fault.as_deref().and_then(Fault::database_code)
     }
 
-    /// What a log line or a job's error may say of the refusal.
     pub fn cause(&self) -> String {
         match self.database_code() {
             Some(code) => format!("Database operation failed ({code})"),
@@ -307,7 +294,6 @@ impl Refusal {
         }
     }
 
-    /// The file answered with pages SQLite cannot read.
     pub fn is_damage(&self) -> bool {
         matches!(
             self.database_code(),

@@ -1,6 +1,3 @@
-//! Removing one store's copy of a blob: what a preview shows, the removal, and the copy's state
-//! after it.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -20,25 +17,20 @@ use crate::settings::registry::BLOB_MIN_COPIES;
 
 pub const DROPPED: &str = "blob.copy_dropped";
 
-/// What became of the bytes of a copy that was removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bytes {
-    /// The server wrote them and has deleted them.
     Deleted,
-    /// The server wrote them, and their deletion waits for a later run.
     Queued,
     /// The server did not write them, so they stay in the store.
     Kept,
 }
 
-/// What a removal did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Dropped {
     Removed(Bytes),
     Halted(Halt),
 }
 
-/// A copy as a preview of a removal shows it.
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub store_id: String,
@@ -48,7 +40,6 @@ pub struct Shown {
     pub verified_at: Option<String>,
 }
 
-/// What removing a copy would do, as read now.
 #[derive(Debug)]
 pub struct Removal {
     pub size_bytes: u64,
@@ -58,17 +49,13 @@ pub struct Removal {
     pub digest: String,
 }
 
-/// A copy's state after a removal, as read now.
 #[derive(Debug)]
 pub struct Now {
-    /// The store records a copy of the blob again.
     pub recorded: bool,
-    /// A deletion of the removed copy's bytes waits.
     pub waiting: bool,
     pub attached: bool,
 }
 
-/// The copy a removal names, as what it removes: the object and whether the server wrote it.
 pub fn digest(hash: &Hash, copy: &Held) -> String {
     let mut fingerprint = Fingerprint::new("file copy");
     fingerprint
@@ -79,7 +66,6 @@ pub fn digest(hash: &Hash, copy: &Held) -> String {
     fingerprint.finish()
 }
 
-/// The target a removal's confirmation is signed for: the blob and the store.
 pub fn target(hash: &Hash, store_id: &str) -> String {
     crate::app::mcp::confirm::ids_digest(&[format!("copy {} {store_id}", hash.as_str())])
 }
@@ -96,7 +82,6 @@ fn shown(held: &Held, copies: &[rows::CopyRecord]) -> Option<Shown> {
 }
 
 impl App {
-    /// What removing `store_id`'s copy of `hash` would do, refused as the removal would be.
     pub async fn copy_removal(
         &self,
         caller: &Caller,
@@ -161,7 +146,6 @@ impl App {
             .await
     }
 
-    /// Whether the store records a copy of `hash` now, and whether a deletion of one waits.
     pub async fn copy_now(&self, hash: &Hash, store_id: &str) -> Result<Now> {
         let (hash, store_id) = (hash.clone(), store_id.to_string());
         self.db

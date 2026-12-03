@@ -1,5 +1,3 @@
-//! Backups split `rows.ndjson.gz` at table boundaries and reuse parts by SHA-256.
-
 use std::io::{self, Write};
 use std::ops::Range;
 
@@ -13,18 +11,13 @@ use crate::app::archive::{EDGES, FILES, INSTANCE, ITEMS, LINE_CAP, ROWS, VERSION
 use crate::app::blobs::{ByteStream, Hash};
 
 pub const FORMAT: &str = "marfa-backup";
-/// The version of this layout of manifest and parts, apart from the archive version it holds.
 const LAYOUT: u64 = 1;
 const SUFFIX: &str = ".ndjson.gz";
-/// A table whose values print to at least this many bytes is a part of its own; smaller ones
-/// share a part up to it.
 pub const TABLE_PART: i64 = 4 * 1024 * 1024;
 /// About one table in this many ends the part of small tables it is in, by its name alone, so a
 /// table added or changed moves no boundary but its own part's.
 const SPREAD: u32 = 64;
 
-/// The entries every backup has one part of, in the order the archive holds them; `rows.ndjson.gz`
-/// follows in one or more.
 const SINGLE: [&str; 5] = [FILES, INSTANCE, ITEMS, VERSIONS, EDGES];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +27,6 @@ pub struct Part {
     pub sha256: String,
     pub size_bytes: u64,
     pub lines: u64,
-    /// For a part of rows, what marks the state of the tables it holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
 }
@@ -44,7 +36,6 @@ pub struct Part {
 pub struct Manifest {
     pub format: String,
     pub version: u64,
-    /// The archive's own manifest, which a restore checks the lines against.
     pub archive: Map<String, Value>,
     pub parts: Vec<Part>,
 }
@@ -65,7 +56,6 @@ impl Manifest {
         })
     }
 
-    /// Reads a manifest, answering why it is not one this build restores.
     pub fn read(bytes: &[u8]) -> Result<Manifest, String> {
         if bytes.len() > LINE_CAP {
             return Err(format!("it is larger than {LINE_CAP} bytes"));
@@ -101,7 +91,6 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// The bytes a restore of the backup reads: its manifest and every part it names.
     pub fn size(&self, manifest: u64) -> u64 {
         self.parts.iter().fold(manifest, |total, part| {
             total.saturating_add(part.size_bytes)
@@ -120,24 +109,20 @@ fn is_hex(text: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// The name a part is stored under.
 pub fn name_of(sha256: &str) -> String {
     format!("{sha256}{SUFFIX}")
 }
 
-/// The hash a stored part's name gives, for a name exactly as `name_of` writes one.
 pub fn parse(name: &str) -> Option<&str> {
     name.strip_suffix(SUFFIX).filter(|hex| is_hex(hex))
 }
 
-/// What the parts of rows are cut from: each carried table's item, name and printed size.
 pub struct Cut<'a> {
     pub item_id: &'a str,
     pub table: &'a str,
     pub bytes: i64,
 }
 
-/// Cuts tables in archive order into the runs each part of rows holds.
 pub fn groups(tables: &[Cut<'_>]) -> Vec<Range<usize>> {
     let mut groups = Vec::new();
     let (mut start, mut held) = (0, 0i64);
@@ -171,8 +156,7 @@ fn ends_a_part(table: &Cut<'_>) -> bool {
     u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % SPREAD == 0
 }
 
-/// What marks a run of tables' rows: the build that writes them and the batch that last changed
-/// each table. A row write always names a new batch, so an equal mark means equal rows.
+/// A row write always names a new batch, so an equal mark means equal rows.
 pub fn mark<'a>(
     writer: &str,
     tables: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
@@ -190,7 +174,6 @@ pub fn mark<'a>(
     hex::encode(digest.finalize())
 }
 
-/// A part's bytes as they arrive, checked against what the manifest says of them.
 #[derive(Default)]
 pub struct Checked {
     digest: Sha256,
@@ -211,13 +194,11 @@ impl Checked {
         self.holds(&part.sha256, part.size_bytes)
     }
 
-    /// Whether the bytes are `size` long and their SHA-256 is `sha256`.
     pub fn holds(&self, sha256: &str, size: u64) -> bool {
         self.size == size && hex::encode(self.digest.clone().finalize()) == sha256
     }
 }
 
-/// The error of a part whose bytes changed between being written and being stored.
 #[derive(Debug)]
 pub struct Changed;
 
@@ -259,7 +240,6 @@ pub fn checked(bytes: ByteStream, part: &Part) -> ByteStream {
     .boxed()
 }
 
-/// The hashes of a `files.ndjson.gz` as its bytes arrive, one line at a time.
 #[derive(Default)]
 struct Hashes {
     pending: Vec<u8>,
@@ -303,8 +283,6 @@ impl Write for Hashes {
     }
 }
 
-/// The files a backup's `files.ndjson.gz` part names, sorted, or `None` where its bytes are not
-/// the part's or do not read.
 pub async fn files_named(part: &Part, mut bytes: ByteStream) -> io::Result<Option<Vec<Hash>>> {
     let mut checked = Checked::default();
     let mut decoder = Some(GzDecoder::new(Hashes::default()));

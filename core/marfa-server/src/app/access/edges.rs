@@ -6,7 +6,6 @@ impl Caller {
         self.may_read_edge_type(edge_type) && self.may_read_type(from_type)
     }
 
-    /// As `may_read_edge`, for an edge whose from item is under `from_source`.
     pub fn may_read_edge_from(&self, edge_type: &str, from_type: &str, from_source: &str) -> bool {
         self.may_read_edge_type(edge_type) && self.may_read_item(from_type, from_source)
     }

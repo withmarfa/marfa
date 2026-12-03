@@ -7,10 +7,8 @@ use crate::app::clock::Stamp;
 use crate::app::housekeeping::DAY_MS;
 
 const SUFFIX: &str = ".json";
-/// The newest backup of each of this many days, the most recent that hold one, is kept.
 const DAYS_KEPT: usize = 31;
 
-/// The name of a backup taken at `created_at`.
 pub fn name_of(created_at: Stamp) -> String {
     let basic: String = created_at
         .text()
@@ -20,12 +18,10 @@ pub fn name_of(created_at: Stamp) -> String {
     format!("{basic}{SUFFIX}")
 }
 
-/// Whether `folder` names an instance's backups: an instance id in its canonical form.
 pub fn instance_of(folder: &str) -> bool {
     uuid::Uuid::try_parse(folder).is_ok_and(|id| id.hyphenated().to_string() == folder)
 }
 
-/// When the backup `name` was taken, for a name exactly as `name_of` writes one.
 pub fn parse(name: &str) -> Option<Stamp> {
     let basic = name.strip_suffix(SUFFIX)?.as_bytes();
     let shaped = basic.len() == 20
@@ -51,7 +47,6 @@ pub fn parse(name: &str) -> Option<Stamp> {
     Stamp::parsed(&extended).filter(|at| name_of(*at) == name)
 }
 
-/// The backups among `listed` whose names read, newest first.
 fn by_age(listed: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<(Stamp, String)> {
     let mut backups: Vec<(Stamp, String)> = listed
         .into_iter()
@@ -89,7 +84,6 @@ fn day_of(at: Stamp) -> i64 {
     at.ms().div_euclid(DAY_MS)
 }
 
-/// The backups a listing holds, newest first.
 pub struct Listing(Vec<(Stamp, String)>);
 
 impl Listing {
@@ -97,7 +91,6 @@ impl Listing {
         Listing(by_age(listed))
     }
 
-    /// Whether thinning at `taken` over the listing and `missing`, which it omits, deletes `missing`.
     pub fn would_thin(&self, missing: &str, taken: Stamp) -> bool {
         let Some(at) = parse(missing) else {
             return false;
@@ -128,7 +121,6 @@ mod tests {
         names
     }
 
-    /// Thins as the listing does after each backup, putting every name of `taken` in turn.
     fn thinned(taken: &[String]) -> Vec<String> {
         let mut listed: Vec<String> = Vec::new();
         for name in taken {

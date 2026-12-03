@@ -89,7 +89,6 @@ fn because(refusal: &Refusal) -> String {
     }
 }
 
-/// What `GET /health` found.
 pub struct Report {
     /// Unknown, never false, when the database cannot be read.
     claimed: Option<bool>,
@@ -133,7 +132,6 @@ impl Report {
         .unwrap_or(Status::Ok)
     }
 
-    /// Each component that is not ok, with its status word and the reason it gave.
     pub fn failing(&self) -> Vec<(&'static str, &'static str, String)> {
         [
             ("database", &self.database),
@@ -150,7 +148,6 @@ impl Report {
         .collect()
     }
 
-    /// What backups look like to the owner, reasons included.
     pub fn backups(&self) -> &BackupHealth {
         &self.backup
     }
@@ -194,7 +191,6 @@ impl Health {
     }
 }
 
-/// The read probe, and whether the instance has an owner, which only a read that answered knows.
 async fn database(app: &App) -> (Component, Option<bool>) {
     if app.db.damaged() {
         return (
@@ -329,7 +325,6 @@ async fn disk(app: &Arc<App>) -> Component {
     judge_disk(volumes, reserve)
 }
 
-/// A volume's name, the bytes free on it and its size, each where it could be read.
 type Measured = (&'static str, Option<u64>, Option<u64>);
 
 fn judge_disk(volumes: [Measured; 2], reserve: u64) -> Component {

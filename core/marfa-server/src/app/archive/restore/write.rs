@@ -41,7 +41,6 @@ impl Counted {
     }
 }
 
-/// Lines of a spooled line file, in order.
 fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
     let file = scratch
         .reopen()
@@ -73,7 +72,6 @@ fn lines(scratch: &Scratch) -> Result<impl Iterator<Item = Result<Value>>> {
     }))
 }
 
-/// What the write reads of the archive, once its files are placed.
 pub(super) struct Archive {
     pub(super) registrations: Arc<Registrations>,
     spools: [Scratch; LINE_FILES.len()],
@@ -84,7 +82,6 @@ pub(super) struct Archive {
 }
 
 impl Archive {
-    /// Splits what was received into what the write reads and the files to place.
     pub(super) fn split(received: Received) -> (Archive, Vec<(Sealed, String)>) {
         let Received {
             registrations,
@@ -122,7 +119,6 @@ pub(super) struct Commit {
     cap: usize,
 }
 
-/// The types and edge types the archive registers, and those it skips.
 struct Registered {
     types_registered: usize,
     types_skipped: usize,
@@ -130,7 +126,6 @@ struct Registered {
     edge_types_skipped: usize,
 }
 
-/// The sources, connectors and connector mappings the archive restores.
 struct Connected {
     named: sources::Restored,
     plugins_added: usize,
@@ -140,20 +135,17 @@ struct Connected {
     mappings_skipped: usize,
 }
 
-/// The settings and enforcement levers the archive restores.
 struct Configured {
     restored_settings: stored::Restored,
     levers: stored::RestoredLevers,
 }
 
-/// The items the write imported, and the sequence each was written at.
 struct Items {
     imported: usize,
     duplicates: usize,
     written: HashMap<u128, i64>,
 }
 
-/// What each step of the write counted.
 struct Done {
     registered: Registered,
     icons: Counted,
@@ -190,8 +182,6 @@ impl Commit {
         }
     }
 
-    /// Restores the archive inside one transaction; answers what it did and the settings it
-    /// staged.
     pub(super) fn write(&self, unit: &Unit<'_, '_>) -> Result<(Value, Option<stored::Staged>)> {
         let began = std::time::Instant::now();
         unit.caller
@@ -499,7 +489,6 @@ impl Commit {
         restoring.finish()
     }
 
-    /// What the restore answers, in the order a reader of the answer finds it.
     fn answer(&self, done: &Done) -> Value {
         let Done {
             registered,

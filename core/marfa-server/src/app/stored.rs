@@ -1,5 +1,3 @@
-//! The `settings` table: registry values and the server's own notes.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -119,8 +117,6 @@ pub fn stage(tx: &Transaction<'_>, app: &App) -> Result<Staged> {
 }
 
 impl Staged {
-    /// A job's interval or switch may be a setting, so the scheduler looks again, and the store
-    /// beside the disk and telemetry follow their settings.
     pub fn publish(self, app: &Arc<App>) {
         app.settings.publish(self.generation, &self.rows);
         app.telemetry.follow(&app.settings);
@@ -203,10 +199,8 @@ pub async fn change(app: &Arc<App>, write: Write, changes: Vec<Change>) -> Resul
     .await
 }
 
-/// Rows of the `settings` table that are no setting: the server's own notes.
 const NOTES: [&str; 1] = [super::config::ENFORCEMENT_ROW];
 
-/// Logs the stored settings this server does not have; their rows are left alone.
 pub fn report_unknown(rows: &[(String, String)]) {
     let unknown: Vec<&str> = rows
         .iter()
@@ -221,18 +215,13 @@ pub fn report_unknown(rows: &[(String, String)]) {
     }
 }
 
-/// What an archive line says of one setting.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Archived {
-    /// A setting this server lacks, which the restore leaves out.
     Unknown,
     Value(String),
-    /// A secret that was set, which an archive names without its value.
     Secret,
 }
 
-/// A line naming a setting kept by the machine is a damaged archive, as is one that carries a
-/// secret's value.
 pub fn archived(line: &serde_json::Value) -> Result<(String, Archived)> {
     let key = line
         .get("key")
@@ -263,33 +252,25 @@ pub fn archived(line: &serde_json::Value) -> Result<(String, Archived)> {
     Ok((key.to_string(), Archived::Value(text)))
 }
 
-/// The text a secret's row holds when an archive said it was set and this instance had none: it
-/// never opens, so the secret is listed as one to set again.
 const SET_AGAIN: &str = "set-again";
 
-/// What a restore did with the archive's settings.
 #[derive(Debug, Default)]
 pub struct Restored {
     pub added: usize,
     pub skipped: usize,
-    /// Reporting switches stored on that send nothing, because this server names no receiver.
     pub without_receiver: Vec<&'static str>,
-    /// Secrets the archive's instance had set that this instance cannot read.
     pub secrets_to_set: Vec<String>,
 }
 
 impl Restored {
-    /// Whether the restore changed the settings table.
     pub fn changed(&self) -> bool {
         self.added > 0 || !self.secrets_to_set.is_empty()
     }
 }
 
-/// What a restore of an archive's settings would write, judged before anything is written.
 struct Plan {
     before: Vec<(String, String)>,
     added: Vec<(String, String)>,
-    /// Secrets with no row here, which are stored as ones to set again.
     set_again: Vec<String>,
     secrets_to_set: Vec<String>,
 }
@@ -330,7 +311,6 @@ fn plan(
     })
 }
 
-/// Reports new enforcement levers under their shared settings key.
 pub fn restoring(
     tx: &Transaction<'_>,
     app: &App,
@@ -353,9 +333,6 @@ pub fn restoring(
     Ok(names)
 }
 
-/// Stores each archived setting the instance has none stored for, judged together with the
-/// instance's own as `/config` judges them, and counts how many it stored and how many it left.
-/// Each archived secret this instance holds no readable value for is listed to be set again.
 pub fn restore(
     tx: &Transaction<'_>,
     app: &App,
@@ -399,7 +376,6 @@ pub fn restore(
     })
 }
 
-/// What a restore did with the archive's enforcement settings, each by name.
 #[derive(Debug, Default)]
 pub struct RestoredLevers {
     pub added: Vec<String>,
@@ -446,7 +422,6 @@ fn plan_levers(
     Ok((Some(levers), restored))
 }
 
-/// Stores each archived enforcement setting the instance does not store and keeps each it does.
 pub fn restore_enforcement(
     tx: &Transaction<'_>,
     archived: &serde_json::Map<String, serde_json::Value>,

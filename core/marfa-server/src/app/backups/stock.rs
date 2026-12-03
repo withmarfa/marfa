@@ -1,10 +1,6 @@
-//! What the destination holds of this instance's parts, and whether each holds the bytes its name
-//! gives. A part the server stored or hashed is taken as whole while the destination lists it
-//! with the tag it had then: an object store's ETag, or a backup folder's stamp. Any other part is
-//! hashed. A folder part is also hashed once its last hash is a week old, a bounded number of
-//! bytes a run, since a change on a disk can keep its stamp. A part found damaged is read again
-//! only once its tag changes. A part an object store keeps archived is damaged without a read,
-//! and looked at afresh at each run, since restoring it keeps its tag.
+//! A part the server stored or hashed is whole while the destination lists it with the tag it had then (an object store's ETag, a folder's stamp); any other part is hashed.
+//! A folder part is also rehashed once its last hash is a week old, since a change on a disk can keep its stamp.
+//! A part found damaged is read again only once its tag changes. An archived part is damaged without a read, and looked at afresh each run, since restoring it keeps its tag.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,30 +17,18 @@ use crate::app::clock::Stamp;
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
 
-/// How long a folder part goes without being hashed before a run hashes it again.
 const REHASH_AFTER_MS: i64 = 7 * 24 * 3_600_000;
-/// About how many bytes of folder parts, by their listed sizes, a run reads because their last
-/// hash is old.
 const REHASH_BYTES: u64 = 512 * 1024 * 1024;
 
-/// The parts the destination lists, what the database records of them, and what this run found.
 pub(super) struct Stock {
     store: String,
     listed: HashMap<String, Stored>,
-    /// The tag each part had when the server stored or last hashed it.
     tags: HashMap<String, String>,
-    /// The tag each damaged part had when it was found damaged; none where its read failed.
     damaged: HashMap<String, Option<String>>,
-    /// The folder parts this run hashes because their last hash is old, oldest first.
     due: Vec<String>,
-    /// Those of `due` this run has not hashed yet and a backup may still name.
     owed: HashSet<String>,
-    /// Whether each part looked at in this run holds the bytes its name gives, by the tag and
-    /// class it was listed with then.
     seen: HashMap<String, (Option<String>, Class, bool)>,
-    /// The bytes this run read to hash parts.
     hashed: u64,
-    /// The bytes this run read of parts only because their hash was due.
     rehashed: u64,
 }
 
@@ -102,7 +86,6 @@ fn record_damaged(
     Ok(())
 }
 
-/// How many parts in `store` a check found damaged and the server has not stored again.
 pub(super) fn damaged(tx: &Transaction<'_>, store: &str) -> Result<u64> {
     let count: i64 = tx
         .prepare_cached("SELECT count(*) FROM backup_parts WHERE store_id = ?1 AND damaged = 1")?
@@ -110,16 +93,12 @@ pub(super) fn damaged(tx: &Transaction<'_>, store: &str) -> Result<u64> {
     Ok(count.max(0) as u64)
 }
 
-/// Forgets what the server recorded of the parts in `store`.
 pub(super) fn forget_store(tx: &Transaction<'_>, store: &str) -> Result<()> {
     tx.prepare_cached("DELETE FROM backup_parts WHERE store_id = ?1")?
         .execute([store])?;
     Ok(())
 }
 
-/// Records that the part `sha256` in the destination, listed or read with `tag`, does not hold
-/// the bytes its name gives or cannot be read. A failure to record it is logged: the restore or
-/// backup that found it says so either way.
 pub(super) async fn found_damaged(
     app: &App,
     destination: &Destination,
@@ -138,11 +117,9 @@ pub(super) async fn found_damaged(
     }
 }
 
-/// What looking at a part found.
 enum Found {
     Whole(Option<String>),
     Damaged(Option<String>),
-    /// The destination answers, and could not give the part's bytes for a reason of the part's.
     Unreadable(std::io::Error),
     Absent,
 }
@@ -187,8 +164,6 @@ async fn hashed(
     Ok((found, checked.size()))
 }
 
-/// A failed read of one part, unless the read stalled, the backup folder no longer answers, or
-/// the object store's answer does not name that one object.
 async fn unreadable(destination: &Destination, error: std::io::Error) -> Result<Found> {
     match destination {
         Destination::Folder(folder) if error.kind() != std::io::ErrorKind::TimedOut => {
@@ -208,9 +183,6 @@ async fn unreadable(destination: &Destination, error: std::io::Error) -> Result<
     Err(destination.unreachable("checking a part of the backup", &error))
 }
 
-/// Of the parts whose last hash is older than `after_ms` before `now`, never recorded, or
-/// recorded in the future, the oldest first until their sizes reach `budget`, and always the
-/// oldest one.
 fn due(
     parts: Vec<(String, Option<Stamp>, u64)>,
     now: Stamp,
@@ -238,7 +210,6 @@ fn due(
 }
 
 impl Stock {
-    /// Lists this instance's parts and reads what the database records of them.
     pub(super) async fn load(app: &App, destination: &Destination) -> Result<Stock> {
         Stock::loaded(app, destination, REHASH_BYTES).await
     }
@@ -294,7 +265,6 @@ impl Stock {
         Ok(stock)
     }
 
-    /// Lists the parts again, as they are after this run stored some.
     pub(super) async fn relist(
         &mut self,
         app: &App,
@@ -320,17 +290,14 @@ impl Stock {
         self.owed.remove(sha256);
     }
 
-    /// Takes the part `sha256` as no longer listed, once this run deleted it.
     pub(super) fn deleted(&mut self, sha256: &str) {
         self.listed.remove(sha256);
     }
 
-    /// The bytes this run read to hash parts.
     pub(super) fn hashed(&self) -> u64 {
         self.hashed
     }
 
-    /// Whether the destination holds `part` whole, as `Stock::check` finds.
     pub(super) async fn whole(
         &mut self,
         app: &App,
@@ -341,7 +308,6 @@ impl Stock {
             .await
     }
 
-    /// Whether the object store keeps the part archived; `None` where it holds none.
     async fn archived(
         app: &App,
         destination: &Destination,
@@ -355,12 +321,7 @@ impl Stock {
             .map_err(|error| destination.unreachable("checking a part of the backup", &error))
     }
 
-    /// Whether the destination holds the part `sha256` whole at `size` bytes. A part listed with
-    /// the tag recorded for it is taken as whole unless this run owes it a hash, and one listed
-    /// with the tag it was found damaged with as damaged; any other is hashed. A part there at
-    /// another size, that a hash shows altered, that an object store keeps archived, or that a
-    /// backup folder or an object store, by an error naming that one object, cannot give is
-    /// recorded as damaged; one not there is not.
+    /// A part listed with the tag recorded for it is whole unless this run owes it a hash, and one listed with the tag it was found damaged with is damaged; any other is hashed.
     async fn check(
         &mut self,
         app: &App,
@@ -444,9 +405,6 @@ impl Stock {
         self.tags.remove(sha256);
     }
 
-    /// Hashes the folder parts this run owes a hash and has not read, oldest first, whichever
-    /// backup names them. A part that cannot be read counts as damaged and the next is read; the
-    /// pass stops where the folder does not answer.
     pub(super) async fn rehash_due(&mut self, app: &App, destination: &Destination) {
         for sha256 in std::mem::take(&mut self.due) {
             if !self.owed.contains(&sha256) {
@@ -471,8 +429,7 @@ impl Stock {
         }
     }
 
-    /// Records the part the server just stored, which is whole while it keeps the tag the
-    /// destination answered.
+    /// The part is whole while it keeps the tag the destination answered.
     pub(super) async fn stored(
         &mut self,
         app: &App,
@@ -508,7 +465,6 @@ impl Stock {
             .await
     }
 
-    /// Forgets what the server recorded of each part but those in `kept`.
     pub(super) async fn forget_others(&self, app: &App, kept: HashSet<String>) -> Result<()> {
         let store = self.store.clone();
         app.db
@@ -599,12 +555,9 @@ mod tests {
             root: tempfile::TempDir,
             app: Arc<App>,
             destination: Destination,
-            /// Oldest hash first.
             parts: Vec<Part>,
         }
 
-        /// A server backing up to a folder that holds `PARTS` parts of `SIZE` bytes, each
-        /// hashed a millisecond after the one before and all of them due.
         async fn folder() -> Folder {
             let (dir, root) = (
                 tempfile::TempDir::new().unwrap(),

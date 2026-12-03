@@ -65,7 +65,6 @@ impl Judge {
         self.secret.certify(SCOPE, &form.to_string())
     }
 
-    /// Refuses a reach other than the credential's current one.
     pub fn require(&self, tx: &Transaction<'_>, caller: &Caller, asked: &str) -> Result<()> {
         if self.reach(tx, caller)? == asked {
             Ok(())
@@ -91,12 +90,10 @@ impl Demand {
         Demand { judge, asked }
     }
 
-    /// Runs `work` with this demand pending for every read it makes.
     pub async fn within<F: std::future::Future>(self, work: F) -> F::Output {
         DEMAND.scope(self, work).await
     }
 
-    /// The demand of the request this task answers, if it presented a reach.
     pub fn pending() -> Option<Demand> {
         DEMAND.try_with(Clone::clone).ok()
     }

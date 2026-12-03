@@ -14,16 +14,13 @@ const MAX_NAME_CHARS: usize = 200;
 pub struct Owner {
     pub id: String,
     pub username: String,
-    /// Plays no part in signing in.
     pub email: Option<String>,
     pub name: String,
     pub created_at: Stamp,
-    /// Whether the owner holds an avatar, which `GET /profile/avatar` serves.
     pub avatar: bool,
 }
 
 impl Owner {
-    /// The owner as answered, with the instance's own `origin` to address the avatar by.
     pub fn to_json(&self, origin: &str) -> Value {
         json!({
             "id": self.id,
@@ -93,7 +90,6 @@ pub(super) fn set_password(
     renew_credentials(tx, owner_id)
 }
 
-/// The same password under a newer hash.
 pub(super) fn rehash(tx: &Transaction<'_>, owner_id: &str, hash: &str, now: Stamp) -> Result<()> {
     tx.execute(
         "UPDATE owner SET password = ?2, updated_at = ?3 WHERE id = ?1",
@@ -102,7 +98,6 @@ pub(super) fn rehash(tx: &Transaction<'_>, owner_id: &str, hash: &str, now: Stam
     Ok(())
 }
 
-/// Leaves every device cookie set before now no cookie.
 pub(super) fn renew_credentials(tx: &Transaction<'_>, owner_id: &str) -> Result<()> {
     tx.execute(
         "UPDATE owner SET credentials = credentials + 1 WHERE id = ?1",
@@ -111,7 +106,6 @@ pub(super) fn renew_credentials(tx: &Transaction<'_>, owner_id: &str) -> Result<
     Ok(())
 }
 
-/// What a device cookie is signed for: the owner's credentials as they stand.
 pub(super) fn credentials(tx: &Transaction<'_>, owner_id: &str) -> Result<Option<i64>> {
     Ok(tx
         .query_row(
@@ -134,7 +128,6 @@ pub fn incomplete_claim() -> Refusal {
     Refusal::validation("Provide a username and password, and optionally a name and an email")
 }
 
-/// A claim's optional text field: absent where the body leaves it out, refused where it is not a string.
 pub fn optional_text<'a>(fields: &'a Map<String, Value>, name: &str) -> Result<Option<&'a str>> {
     match fields.get(name) {
         None => Ok(None),
@@ -196,7 +189,6 @@ pub(super) fn checked_name(text: &str) -> Result<Option<String>> {
     name_problem(text).map_err(|message| invalid("name", message))
 }
 
-/// A name for a thing that has one field, refused with the field's own message.
 pub(super) fn said_name(text: &str, empty: &'static str) -> Result<String> {
     name_problem(text)
         .map_err(Refusal::validation)?
@@ -249,7 +241,6 @@ pub async fn find(app: &App) -> Result<Option<Owner>> {
     app.db.read(read).await
 }
 
-/// The owner's profile as far as `caller` may read it: a field it may not read is left out.
 pub async fn read_profile(app: &App, caller: &Caller) -> Result<Value> {
     let owner = find(app).await?.ok_or_else(not_found)?;
     Ok(profile_of(
@@ -259,7 +250,6 @@ pub async fn read_profile(app: &App, caller: &Caller) -> Result<Value> {
     ))
 }
 
-/// The owner's profile fields that `caller` may read.
 pub fn profile_of(owner: &Owner, origin: &str, caller: &Caller) -> Value {
     let whole = owner.to_json(origin);
     let mut shown = Map::new();

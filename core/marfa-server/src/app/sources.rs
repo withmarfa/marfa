@@ -31,7 +31,6 @@ pub const FIELDS: [&str; 2] = ["name", "mark"];
 /// `import:<type>/<name>`: no credential holds it; a key or app writing `<type>` may name it.
 const IMPORT: &str = "import:";
 const IMPORT_NAME_MAX: usize = 64;
-/// What a connector host's key holds as its own source, before the host's id.
 pub const CONNECTOR_HOST: &str = "connector-host:";
 
 pub fn reserved(source: &str) -> bool {
@@ -48,7 +47,6 @@ pub fn names_import(source: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(IMPORT))
 }
 
-/// The type an import source is bound to, where the grammar admits the source.
 pub fn import_type(source: &str) -> Option<&str> {
     let (type_id, name) = source.strip_prefix(IMPORT)?.split_once('/')?;
     let named = (1..=IMPORT_NAME_MAX).contains(&name.len())
@@ -58,7 +56,6 @@ pub fn import_type(source: &str) -> Option<&str> {
     (named && marfa_rules::grammar::type_id(type_id).unwrap_or(false)).then_some(type_id)
 }
 
-/// Refuses an `import:` source outside the grammar or bound to a type other than `type_id`.
 pub fn check_import(source: &str, type_id: &str) -> Result<()> {
     if !names_import(source) {
         return Ok(());
@@ -81,7 +78,6 @@ fn source_invalid(message: String) -> Refusal {
         .with_detail("errors", errors)
 }
 
-/// Whether a live key, a plugin's connector or a connector holds `source`.
 pub fn import_held(tx: &Transaction<'_>, source: &str, at: &str) -> Result<bool> {
     Ok(keys::oldest_holding(tx, source, at)?.is_some()
         || super::connector_hosts::plugin_holding(tx, source)?.is_some()
@@ -283,14 +279,12 @@ pub async fn update(app: &App, caller: &Caller, code: String, change: Change) ->
     .await
 }
 
-/// A source's name and mark, where either is set.
 pub(crate) struct Named {
     pub source: String,
     pub name: Option<String>,
     pub mark: Option<String>,
 }
 
-/// Every source with a name or a mark set, by code.
 pub(crate) fn named(tx: &Transaction<'_>) -> Result<Vec<Named>> {
     let mut statement =
         tx.prepare_cached("SELECT source, name, mark FROM source_names ORDER BY source")?;
@@ -304,7 +298,6 @@ pub(crate) fn named(tx: &Transaction<'_>) -> Result<Vec<Named>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// A `source` line of an archive, under the code its rows are restored with.
 #[derive(Clone, Debug)]
 pub struct Archived {
     line: String,
@@ -318,8 +311,6 @@ fn damaged(what: String) -> Refusal {
     Refusal::new(Code::InvalidSchema, format!("The archive carries {what}."))
 }
 
-/// Reads a `source` line, refusing one that is damaged; a mark outside the pinned sets is
-/// kept to be skipped and counted.
 pub fn archived(value: &Value, restored: impl Fn(&str) -> String) -> Result<Archived> {
     let line = value
         .as_object()
@@ -362,7 +353,6 @@ pub fn archived(value: &Value, restored: impl Fn(&str) -> String) -> Result<Arch
     })
 }
 
-/// What a restore did with the archive's source lines.
 #[derive(Debug, Default)]
 pub struct Restored {
     pub added: usize,
@@ -377,8 +367,6 @@ impl Restored {
     }
 }
 
-/// Names each source the instance names nothing for. Where two lines land on one code, the
-/// line that carries it wins; a repeated line refuses the archive.
 pub fn restore(tx: &Transaction<'_>, at: &str, lines: &[Archived]) -> Result<Restored> {
     let mut restored = Restored::default();
     let mut read = HashSet::new();

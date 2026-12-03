@@ -15,8 +15,6 @@ use crate::app::refusal::Result;
 use crate::db::Write;
 use crate::settings::registry::DISK_RESERVE_BYTES;
 
-/// The disk store's `tmp`, as a restore writes into it while the body arrives. Every method
-/// blocks.
 #[derive(Clone)]
 pub struct Spool {
     disk: Arc<Disk>,
@@ -25,7 +23,6 @@ pub struct Spool {
 }
 
 impl Spool {
-    /// Refuses where the volume has less free than the reserve.
     pub fn room(&self, incoming: u64) -> Result<()> {
         room(&self.faults, self.disk.root(), self.reserve, incoming)
     }
@@ -39,7 +36,6 @@ impl Spool {
     }
 }
 
-/// A blob entry's bytes as they arrive, hashed as they go.
 pub struct Arriving(Staged);
 
 impl Arriving {
@@ -58,14 +54,12 @@ impl Arriving {
     }
 }
 
-/// A blob entry whose bytes have all arrived, named by what they hash to.
 pub struct Sealed {
     staged: Staged,
     pub hash: Hash,
     pub size: u64,
 }
 
-/// A blob the archive names, with the type and size its manifest gives.
 #[derive(Clone, Debug)]
 pub struct Named {
     pub hash: Hash,
@@ -73,31 +67,23 @@ pub struct Named {
     pub size_bytes: Option<u64>,
 }
 
-/// A copy a restore records when it commits.
 #[derive(Clone, Debug)]
 pub struct Copy {
     blob: Blob,
     store_id: String,
     object: String,
-    /// The store's recorded object, which did not answer whole.
     replaces: Option<String>,
 }
 
-/// What the attached stores answer for a blob the copy record names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Readable {
     Whole,
-    /// No store records a copy, or every one that does answered that it does not hold it whole.
     Nowhere,
-    /// No store answered that it holds it whole, and one did not answer.
     Silent,
 }
 
-/// Where a blob the archive names and does not carry was found.
 enum Absent {
-    /// An attached store holds the instance's recorded copy whole.
     Held,
-    /// The object store holds it under its name, checked against the name.
     Found(Copy),
     /// The object store keeps every copy it has of it archived, which no read answers until it
     /// is restored there.
@@ -105,13 +91,10 @@ enum Absent {
     Missing,
 }
 
-/// What a restore's blobs came to before its write: the copies to record, the blobs it found
-/// nowhere, and the locks it holds on every blob it names until the write ends.
 pub struct Placed {
     pub copies: Vec<Copy>,
     pub imported: usize,
     pub missing: Vec<String>,
-    /// The blobs of `missing` the object store holds, but archived.
     pub archived: Vec<String>,
     pub replicates: bool,
     _held: Vec<Held>,
@@ -161,12 +144,10 @@ pub fn record(
     Ok(())
 }
 
-/// The refusal for a spool the restore could not write.
 pub fn unwritten(error: io::Error) -> crate::app::refusal::Refusal {
     unwritable(error)
 }
 
-/// The stored length of a blob the instance records.
 pub fn stored_size(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<Option<u64>> {
     Ok(rows::find(tx, hash)?.map(|blob| blob.size_bytes))
 }
@@ -180,7 +161,6 @@ impl App {
         }
     }
 
-    /// Refuses a declared body that would leave less free than the reserve.
     pub async fn restore_room(&self, declared: u64) -> Result<()> {
         let spool = self.restore_spool();
         joined(tokio::task::spawn_blocking(move || spool.room(declared)).await)?
@@ -317,7 +297,6 @@ impl App {
             })
     }
 
-    /// Whether the disk's file for `hash` reads through to that hash.
     async fn disk_holds_whole(&self, hash: &Hash) -> bool {
         let damaged = match self.faults.lie(hash.as_str()) {
             Some(Lie::Lost | Lie::Unreadable) => return false,
@@ -329,8 +308,6 @@ impl App {
         matches!(read, Ok(Ok(Some((_, found)))) if &found == hash)
     }
 
-    /// Reads into the restore's spool each file of `absent` that `instance`'s files area in the
-    /// backup folder holds whole; a copy that does not hash to its name is left out.
     pub async fn copies_in_folder(
         &self,
         folder: &Arc<Folder>,
@@ -387,7 +364,6 @@ impl App {
         Ok(copies)
     }
 
-    /// Whether an attached store answers that it holds the blob's recorded copy whole.
     pub async fn readable(&self, hash: &Hash) -> Result<Readable> {
         self.looked_for(hash, false).await
     }
@@ -439,7 +415,6 @@ impl App {
         })
     }
 
-    /// Whether the bytes `store` gives of the blob hash to it.
     async fn copy_hashes(&self, store: &Store, blob: &Blob, object: &str) -> bool {
         let opened = self
             .blobs
@@ -468,7 +443,6 @@ impl App {
         }
     }
 
-    /// A store that fails or stays silent, where none answers whole, refuses the restore.
     async fn find_absent(&self, named: &Named) -> Result<Absent> {
         match self.readable(&named.hash).await? {
             Readable::Whole => return Ok(Absent::Held),

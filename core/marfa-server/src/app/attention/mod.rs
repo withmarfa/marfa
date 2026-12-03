@@ -40,7 +40,6 @@ pub const FOLDERS: &str = "folders";
 pub const KEYS: &str = "keys";
 pub const WEBHOOKS: &str = "webhooks";
 
-/// The checks a fault can name, each with how an unavailable entry names it.
 pub const CHECKS: [(&str, &str); 6] = [
     (HEALTH, "Health"),
     (HOUSEKEEPING, "Housekeeping"),
@@ -50,13 +49,11 @@ pub const CHECKS: [(&str, &str); 6] = [
     (WEBHOOKS, "Webhooks"),
 ];
 
-/// The event a new entry is announced by.
 pub const RAISED: &str = "attention.raised";
 
 const FAULT: &str = "fault";
 const WRITE_ACTION: &str = "attention.check";
 
-/// The kinds of entry each check finds, kept as announced while the check cannot answer.
 const FOUND_BY: [(&str, &[&str]); 6] = [
     (HEALTH, &["health", "backup"]),
     (HOUSEKEEPING, &["job"]),
@@ -72,7 +69,6 @@ struct Concern {
     reference: String,
     title: String,
     description: String,
-    /// A connector whose last run failed, not one that reports problems or has gone quiet.
     failed_run: bool,
 }
 
@@ -117,7 +113,6 @@ fn plural(count: i64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// What the backups part of the health report asks of the owner.
 fn backing(health: &BackupHealth) -> Vec<Concern> {
     let backups = &health.report;
     let text = |field: &str| backups[field].as_str().filter(|text| !text.is_empty());
@@ -367,7 +362,6 @@ async fn connector_sign_ins_to_redo(app: &Arc<App>) -> Vec<Concern> {
         .collect()
 }
 
-/// Each secret setting stored that this server's key cannot open.
 fn secrets_to_set(settings: &crate::settings::Snapshot) -> Vec<Concern> {
     settings
         .secrets_to_set()
@@ -464,7 +458,6 @@ fn claim_kept(folder: &Folder) -> Option<Concern> {
     })
 }
 
-/// A backup folder whose files area another server could use too, since it took no lock.
 fn unlocked(files: &Disk) -> Option<Concern> {
     files.unlocked().map(|why| Concern {
         kind: "backup",
@@ -489,7 +482,6 @@ fn capitalized(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A length of time in the largest whole unit that keeps it above one.
 fn span(ms: i64) -> String {
     const HOUR_MS: i64 = housekeeping::HOUR_MS;
     match ms {
@@ -666,8 +658,6 @@ async fn delivering(app: &Arc<App>) -> Result<Vec<Concern>> {
         .collect())
 }
 
-/// One check, bounded in time; a check that fails, runs out of time or is made to fail by a
-/// fault becomes one entry naming it.
 async fn checked<F>(app: &App, name: &'static str, check: F) -> (Vec<Concern>, bool)
 where
     F: Future<Output = Result<Vec<Concern>>>,
@@ -740,7 +730,6 @@ fn fault_concern(entry: &Entry) -> Concern {
     }
 }
 
-/// Every entry, and the kinds of entry a check that could not answer would have found.
 #[derive(Clone)]
 struct Gathered {
     concerns: Vec<Concern>,
@@ -760,7 +749,6 @@ impl Gathered {
     }
 }
 
-/// The jobs whose failure a backup entry of the health check tells.
 const COVERED_JOBS: [&str; 2] = ["backup", "blob-replicate"];
 
 async fn gather(app: &Arc<App>) -> Gathered {
@@ -825,7 +813,6 @@ fn announced(tx: &Transaction<'_>) -> Result<Vec<(String, String)>> {
     Ok(rows)
 }
 
-/// The entries no earlier check announced.
 fn unannounced<'a>(tx: &Transaction<'_>, gathered: &'a Gathered) -> Result<Vec<&'a Concern>> {
     let announced = announced(tx)?;
     Ok(gathered
@@ -879,7 +866,6 @@ fn raised_event(concern: &Concern) -> Event<'static> {
     }
 }
 
-/// What an announcing write did: the entries it announced and the marks it settled.
 #[derive(Debug, Default)]
 struct Written {
     raised: usize,
@@ -931,7 +917,6 @@ fn record_new(
     remember(unit.tx(), concern.kind, &concern.reference, &unit.at)
 }
 
-/// Unmarks entries the newest check no longer finds, and faults that no longer stand.
 fn forget_gone(app: &App, gathered: &Gathered) {
     let looked = &app.attention.looked;
     let standing = || app.attention.reported.references(app.clock.now_ms());
@@ -1049,7 +1034,6 @@ async fn write_new(app: &Arc<App>, gathered: &Gathered, chosen: Chosen) -> Resul
     .await
 }
 
-/// Whether an announcing write failed in the database, refused or at its commit.
 fn database_failed(refused: &Refusal) -> bool {
     refused.commit_failed
         || refused.code == Code::InsufficientStorage
@@ -1072,7 +1056,6 @@ fn send_from_memory(app: &Arc<App>, concerns: &[Concern], current: impl Fn() -> 
     }
 }
 
-/// Announces a fault entry at once, or sends it from memory where the database fails.
 fn raise_fault(app: &Arc<App>, entry: Entry) {
     let app = app.clone();
     app.attention.told.forget(FAULT, &entry.reference);
@@ -1122,8 +1105,6 @@ async fn write_fault(
 }
 
 impl App {
-    /// Lists a fault in what needs attention, announcing it when it is new there, and offers
-    /// its report to error tracking.
     pub fn report_fault(
         self: &Arc<App>,
         place: faults::Place<'_>,
@@ -1164,7 +1145,6 @@ pub async fn read(app: &Arc<App>) -> Value {
     json!({ "data": data })
 }
 
-/// The housekeeping job that announces new entries when nobody reads the list.
 pub async fn check(app: Arc<App>, _run: Run) -> Result<Report> {
     let raised = announce(&app, &gather(&app).await).await?;
     Ok(Report::done(json!({ "raised": raised })))

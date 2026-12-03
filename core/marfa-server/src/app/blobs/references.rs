@@ -1,5 +1,3 @@
-//! Which rows name a blob, and whether each reference lends its read.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Transaction;
@@ -17,22 +15,16 @@ pub enum Row<'a> {
     Edge(i64),
     Extension(i64, &'a str),
     Version(i64, i64),
-    /// The owner's avatar, the one row that belongs to no item.
     Owner,
 }
 
-/// Where the digests a write names came from, beyond the writer.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Naming<'a> {
-    /// What the version a stale write was made against named: sent back, it proves nothing.
     pub base: Option<&'a BTreeSet<String>>,
-    /// The standing each digest had on the row this one copies.
     pub inherited: Option<&'a BTreeMap<String, bool>>,
-    /// A file's `blob_ref` written as a whole hash.
     pub bytes: Option<&'a Hash>,
 }
 
-/// What a write's properties do to a row's references, decided before the row is written.
 #[derive(Debug)]
 pub struct Decided {
     held: BTreeMap<String, bool>,
@@ -80,13 +72,11 @@ pub fn decide(
     Ok(Decided { held, named })
 }
 
-/// The standing each digest the row names has now.
 pub fn held(tx: &Transaction<'_>, row: Row<'_>) -> Result<BTreeMap<String, bool>> {
     rows::references(tx, row)
 }
 
 impl Decided {
-    /// The stored length of the bytes `hash` names, where the row's reference to it lends.
     pub fn lent_size(&self, tx: &Transaction<'_>, hash: &Hash) -> Result<Option<u64>> {
         if self.named.get(hash.as_str()) != Some(&true) {
             return Ok(None);
@@ -109,7 +99,6 @@ impl Decided {
     }
 }
 
-/// An open job's properties keep every blob they name, and lend no read.
 pub fn hold_for_job(tx: &Transaction<'_>, job_id: &str, patch: &Map<String, Value>) -> Result<()> {
     for digest in digests(patch) {
         rows::hold_for_job(tx, job_id, &digest)?;
@@ -117,17 +106,14 @@ pub fn hold_for_job(tx: &Transaction<'_>, job_id: &str, patch: &Map<String, Valu
     Ok(())
 }
 
-/// A job that ends keeps nothing.
 pub fn release_job(tx: &Transaction<'_>, job_id: &str) -> Result<()> {
     rows::release_job(tx, job_id)
 }
 
-/// A row gone takes its references with it.
 pub fn forget(tx: &Transaction<'_>, row: Row<'_>) -> Result<()> {
     rows::forget(tx, row)
 }
 
-/// An item purged takes its own references, its namespaces' and its versions'.
 pub fn forget_item(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     rows::forget_item(tx, seq)
 }
@@ -137,8 +123,6 @@ pub fn keep_version(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     rows::keep_version(tx, seq)
 }
 
-/// What a restored row's references are: each digest its properties name lends exactly where
-/// its archive line lists it as lending.
 pub fn archived(properties: &Map<String, Value>, lending: &BTreeSet<String>) -> Decided {
     let named = digests(properties)
         .into_iter()

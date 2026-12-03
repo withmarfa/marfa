@@ -83,7 +83,6 @@ impl Caller {
         }
     }
 
-    /// Whether the type map grants `read` or `write` on at least one type.
     pub fn reaches_a_type(&self) -> bool {
         match self {
             Caller::Key(key) | Caller::App { key, .. } => key.grants.map(Axis::Type).grants_any(),
@@ -91,7 +90,6 @@ impl Caller {
         }
     }
 
-    /// Whether the type map grants `write` on at least one type.
     pub fn writes_a_type(&self) -> bool {
         match self {
             Caller::Key(key) | Caller::App { key, .. } => key.grants.map(Axis::Type).grants_write(),

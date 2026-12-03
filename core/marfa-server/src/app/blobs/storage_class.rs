@@ -12,7 +12,6 @@ use object_store::client::{
 };
 use serde::Deserialize;
 
-/// How readily a store gives an object, as far as its listing says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Class {
     /// Its bytes are read at once. A store that names no class, or one not known here, is taken
@@ -36,7 +35,6 @@ impl Class {
     }
 }
 
-/// The classes one page of a listing names, by the last segment of each key.
 #[derive(Clone, Debug, Default)]
 pub struct Classes(HashMap<String, Class>);
 
@@ -82,13 +80,9 @@ impl Classes {
     }
 }
 
-/// Marks the answer to a `HEAD` of an object that gives no bytes until it is restored: one in an
-/// archive tier, or in an archived storage class.
 #[derive(Clone, Copy, Debug)]
 pub struct InArchiveTier;
 
-/// Marks the answer to a `HEAD` of an archived object whose restore has completed: it reads until
-/// the restore lapses.
 #[derive(Clone, Copy, Debug)]
 pub struct Restored;
 
@@ -96,7 +90,6 @@ const ARCHIVE_STATUS: &str = "x-amz-archive-status";
 const STORAGE_CLASS: &str = "x-amz-storage-class";
 const RESTORE: &str = "x-amz-restore";
 
-/// The connections of `C`, whose answers carry what the store says of an object's class.
 #[derive(Debug)]
 pub struct Classed<C>(pub C);
 

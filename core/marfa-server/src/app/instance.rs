@@ -41,7 +41,6 @@ pub async fn identity(db: &Db) -> Result<String> {
     .await
 }
 
-/// Made the first time a database starts, and never answered.
 pub async fn cursor_secret(db: &Db) -> Result<Secret> {
     let held = db.read(|tx| get(tx, SECRET_KEY)).await?;
     let text = match held {
@@ -68,7 +67,6 @@ pub fn secret(tx: &Transaction<'_>) -> Result<Secret> {
         .ok_or_else(|| Refusal::internal("the cursor secret was not kept"))
 }
 
-/// How many writes have changed what a credential's reads can include without an event it reads.
 pub fn reach_counter(tx: &Transaction<'_>) -> Result<i64> {
     match get(tx, REACH_COUNTER)? {
         None => Ok(0),

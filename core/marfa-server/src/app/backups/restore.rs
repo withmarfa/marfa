@@ -1,6 +1,3 @@
-//! Restoring from a backup: the server reads the manifest and each part it names from where it
-//! keeps backups, and hands the archive they make to the restore.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -25,9 +22,6 @@ use crate::app::faults::HOLD_RESTORE_REFUSED;
 use crate::app::refusal::{Code, Refusal, Result};
 
 impl App {
-    /// Restores the named backup of `instance`, read by the server itself from where it keeps
-    /// backups. From the backup folder, every file the backup names is read from the folder too.
-    /// Without `whole`, a file it needs that is held nowhere is left out instead of refusing.
     pub async fn restore_backup(
         self: &Arc<App>,
         caller: &Caller,
@@ -204,8 +198,6 @@ impl App {
         }
     }
 
-    /// The files a folder restore reads; with `whole`, refuses before any read where the folder
-    /// lacks one it needs.
     async fn files_to_read(
         &self,
         folder: &Arc<Folder>,
@@ -259,8 +251,6 @@ impl App {
     }
 }
 
-/// Refuses a restore of backup `name` for the parts in `missing`, missing or altered where
-/// backups go.
 fn parts_missing(name: &str, missing: Vec<String>) -> Refusal {
     let shown = first_ten(&missing);
     let count = counted(missing.len(), "part", "parts");
@@ -281,8 +271,7 @@ fn runs(parts: &[Part]) -> Vec<&[Part]> {
     parts.chunk_by(|a, b| a.entry == b.entry).collect()
 }
 
-/// The archive a backup's parts make, handed to a restore's reader as it is read. Once the reader
-/// refuses, the rest of a part is read only to check it.
+/// Once the reader refuses, the rest of a part is read only to check it.
 struct Assembly {
     receiving: Option<archive::restore::Receiving>,
     refused: Option<Refusal>,
@@ -332,7 +321,6 @@ impl Assembly {
     }
 }
 
-/// The parts `named` names that `present` does not hold at the size named.
 fn absent_parts(named: &[Part], present: &HashMap<String, Stored>) -> Vec<String> {
     let mut absent: Vec<String> = named
         .iter()

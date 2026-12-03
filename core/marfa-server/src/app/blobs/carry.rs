@@ -1,6 +1,3 @@
-//! The blobs an archive carries: the copies it can take them from, the bytes it sends, and the
-//! copy it strikes when those bytes are not the blob's.
-
 use std::collections::BTreeSet;
 use std::io;
 
@@ -19,29 +16,24 @@ use crate::app::refusal::{Refusal, Result};
 
 const CHECKS_AT_ONCE: usize = 8;
 
-/// A blob an archive lists, and the copies the copy record named when the selection was read.
 #[derive(Clone, Debug)]
 pub struct Carried {
     pub blob: Blob,
     held: Vec<Held>,
 }
 
-/// What the stores answered for a listed blob.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Copy {
-    /// The store that holds a recorded copy whole.
     Whole(String),
     Missing,
 }
 
-/// The bytes of a blob as they leave a store, and the copy they come from.
 pub struct Bytes {
     pub stream: ByteStream,
     store: Store,
     object: String,
 }
 
-/// `None` for a hash with no blob or one the caller may not read.
 pub fn carried(tx: &Transaction<'_>, caller: &Caller, hash: &Hash) -> Result<Option<Carried>> {
     let Some(blob) = rows::find(tx, hash)? else {
         return Ok(None);
@@ -55,7 +47,6 @@ pub fn carried(tx: &Transaction<'_>, caller: &Caller, hash: &Hash) -> Result<Opt
     }))
 }
 
-/// Whether the caller may read the blob now.
 pub fn readable(tx: &Transaction<'_>, caller: &Caller, hash: &Hash) -> Result<bool> {
     caller.may_read_blob(rows::lenders(tx, hash))
 }
@@ -256,7 +247,6 @@ impl App {
         }
     }
 
-    /// A file of the server's own in the disk store's `tmp`.
     pub async fn scratch(&self) -> Result<Scratch> {
         let disk = self.blobs.disk.clone();
         tokio::task::spawn_blocking(move || disk.scratch())
@@ -265,7 +255,6 @@ impl App {
             .map_err(super::no_working_file)
     }
 
-    /// Makes scratch files as `scratch` does, from blocking work.
     pub fn scratches(&self) -> impl Fn() -> Result<Scratch> + Send + 'static {
         let disk = self.blobs.disk.clone();
         move || disk.scratch().map_err(super::no_working_file)
