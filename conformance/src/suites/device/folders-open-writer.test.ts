@@ -211,6 +211,7 @@ describe("a file a program holds open for writing", () => {
       "what a program wrote to a file set aside was not put back",
     ).toContain("first half\nsecond half\n");
     expect(lastSentBody(harness)).toContain("second half");
+    // The pull moved only the version line past the device's own edit, so what the program wrote goes on that edit's version.
     expect(sentUpdates(harness).at(-1)?.body.version).toBe(2);
     expect(keptNames(harness)).toEqual([]);
   });

@@ -450,6 +450,7 @@ describe("what a folder is", () => {
           added.refusal.raw.includes("system.folder:read"),
           `the refusal to a key holding ${JSON.stringify(types)}: ${added.refusal.raw}`,
         ).toBe(named);
+        // Written by every add that succeeds, so its absence is the refusal's doing.
         expect(existsSync(join(dir, ".marfa", "folder.yaml"))).toBe(false);
       } finally {
         await server.stop();

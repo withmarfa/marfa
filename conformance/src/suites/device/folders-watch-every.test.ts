@@ -757,6 +757,7 @@ describe("a watch of every folder", () => {
         ).toHaveLength(1);
       }, WAIT);
       const sent = b.server.requests.length;
+      // Ending the sign-in dropped it from the keychain; keeping it again leaves each retry to find the one that ended, held.
       if (keptAgain) keepSignIn(keychain.path, b.server.url);
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       expect(watch.running(), watch.stderr).toBe(true);

@@ -384,6 +384,7 @@ it("leaves a folder's store another build made while it holds a delete the serve
   expect(value(await folder.scan()).missing).toBe(1);
   await pastRenameGrace();
   value(await folder.scan());
+  // A delete the server gave up on, as the build that made the store leaves one: its file is gone, so no file records it. The end of the note's placement, queued with it, was taken.
   const db = new DatabaseSync(folder.store);
   try {
     const ended = db

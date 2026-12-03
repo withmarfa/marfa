@@ -408,6 +408,7 @@ describe("identity", () => {
     const id = idIn(harness, "b.md");
     const bytes = read(harness, "b.md");
 
+    // A copy that sorts first, then the original saved again with the same bytes: the copy is now the older file and first in path order, so only the binding says which of the two is the original.
     writeFileSync(join(harness.dir, "a.md"), bytes);
     await new Promise((resolve) => setTimeout(resolve, 20));
     saveAtomically(harness, "b.md", bytes);
@@ -434,6 +435,7 @@ describe("identity", () => {
       },
     });
     scriptFolderWrites(harness);
+    // The item is held and no file is bound to it yet: neither file is the binding's.
     const bytes = `---\nmarfa_id: ${held}\ntitle: Held\n---\nheld\n`;
     put(harness, "z-older.md", bytes);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1176,6 +1178,7 @@ describe("identity", () => {
     } finally {
       await watching.stop();
     }
+    // The passes between the first report and the later file said nothing, and the watcher was passing through them: it saw the later file.
     expect(
       quiet.split(lost).length - 1,
       `a watcher said the same lost file on every pass: ${quiet}`,

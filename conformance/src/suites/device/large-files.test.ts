@@ -226,6 +226,7 @@ describe("a file larger than the file budget", () => {
     const hash = hashOf(bytes);
     harness = await hydratedWith("large-overlong", [{ hash, stated: 3000 }]);
     const { device } = harness;
+    // Once with a length the link states, once with none: the body is longer than the bound either way.
     const links = scriptLinks(harness, hash, (attempt) =>
       whole(bytes, { unsized: attempt === 2 }),
     );
@@ -255,6 +256,7 @@ describe("a file larger than the file budget", () => {
     scriptLinks(harness, bigHash, () => whole(big));
     expect((await device.fileBudget("keep-all")).ok).toBe(true);
     expect((await device.blob(smallHash)).ok).toBe(true);
+    // A moment apart, so the small file is the one read longest ago.
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect((await device.blob(bigHash)).ok).toBe(true);
     expect(inCache(device)).toHaveLength(2);

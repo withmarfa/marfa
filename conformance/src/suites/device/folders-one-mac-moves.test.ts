@@ -1184,6 +1184,7 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
   ])(
     "adopts the item's own bytes at its path, and holds a previous file's delete for the person, while another folder keeps its file ($mode, previous file $previous)",
     async ({ mode, previous }) => {
+      // The bytes the fault `create-before-rename` writes.
       const bytes = Buffer.from("appeared meanwhile\n");
       const photo = {
         id: "01a00000-0000-7000-8000-0000000023e1",

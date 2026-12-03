@@ -170,6 +170,7 @@ describe("a watch and a new build at the path it was started by", () => {
     ]);
     expect(entryOf(harness, watch.pid())?.ended_at).not.toBeNull();
 
+    // The service manager starts what the link leads to: here, the build under test again, standing in for the new one.
     retarget(link, requireBinary());
     const after = hold(
       folder.hold(

@@ -1101,6 +1101,7 @@ describe("where a file sits", () => {
   it("finishes giving way at a later drain when the read it gives way from fails", async () => {
     const id = "01a00000-0000-7000-8000-0000000016r1";
     const placed = await movedApart("placement-give-way-later", id);
+    // Every read of the item's edges fails while the second Mac's move is answered as stale.
     placed.edges.failListings = 1000;
     const failed = await second!.folder.push();
     expect(
@@ -1319,6 +1320,7 @@ describe("where a file sits", () => {
       idIn(second, "Kept/Idea.md"),
       "a Mac followed its own waiting placement over the older one another Mac made",
     ).toBe(id);
+    // The drain's own read of the edge fails, so it reads nothing to give way; the next drain gives way.
     placed.edges.failListings = 1;
     const listings = () =>
       harness!.server.requests.filter(
@@ -2913,6 +2915,7 @@ describe("where a file sits", () => {
           `placement-move-cut-second-${fault}`,
         );
         expect((await second.folder.pull()).ok).toBe(true);
+        // A path that sorts after the one it left.
         mkdirSync(join(second.dir, "Projects"));
         renameSync(
           join(second.dir, "Plan.md"),
@@ -4083,6 +4086,7 @@ describe("writing", () => {
       "Retitled",
     );
     expect(existsSync(join(harness!.dir, "Note.md"))).toBe(false);
+    // The editor never followed the rename, and saves twice where it read the file.
     for (const body of ["my edit", "my edit, twice"]) {
       put(harness!, "Note.md", held.replace("as read", body));
       const scanned = await harness!.folder.scan();
@@ -4187,6 +4191,7 @@ describe("writing", () => {
   it("bases a stale file's edit on the version written in it", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b1";
     const { rows, held } = await heldWhileRetitled("folder-version-base", id);
+    // Saved twice before anything is sent: the second is made against the first, not the version the line names.
     for (const body of ["my edit", "my edit, twice"]) {
       put(harness!, "Note.md", held.replace("as read", body));
       const scanned = await harness!.folder.scan();
@@ -4272,6 +4277,7 @@ describe("writing", () => {
       id,
     );
     door.thin(id, 1);
+    // Saved twice from the old buffer before anything is sent, so the second goes after the first rather than beside it.
     for (const body of ["my edit", "my edit, twice"]) {
       put(harness!, "Note.md", held.replace("as read", body));
       expect((await harness!.folder.scan()).ok).toBe(true);

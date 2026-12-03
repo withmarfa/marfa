@@ -180,6 +180,7 @@ describe("links held until their target exists", () => {
     // The witness: the first push asked the server for the name.
     const asked = lookups();
     expect(asked).toBeGreaterThan(0);
+    // The push after the first takes in what the first sent; from then on the folder is quiet.
     await push();
     const settled = lookups();
     for (let pass = 0; pass < 3; pass++) await push();
