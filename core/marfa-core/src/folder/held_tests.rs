@@ -212,6 +212,7 @@ fn a_missing_note_is_held_while_another_folder_is_only_remembered() {
         "{reason}"
     );
 
+    // The witness: with nothing remembered, the computer has no other folder.
     crate::store::meta_set(&a.core.conn().unwrap(), elsewhere::META_OTHERS, "[]").unwrap();
     std::fs::remove_file(a_dir.path().join("alone.md")).unwrap();
     a.scan().unwrap();
@@ -333,6 +334,7 @@ fn confirming_a_removal_within_the_rename_grace_deletes_nothing() {
         ["note.md"]
     );
 
+    // The witness: past the grace, the same confirmation deletes it.
     assert_eq!(a.scan().unwrap().paused, 1);
     past_the_grace(&a, "note.md");
     assert_eq!(a.scan().unwrap().paused, 1);
@@ -481,6 +483,7 @@ fn a_missing_file_item_is_held_while_another_folder_exists() {
     assert_eq!(a.scan().unwrap().created, 1);
     landed(&a, "photo.bin");
 
+    // The witness: with no other folder, its delete is sent.
     std::fs::remove_file(a_dir.path().join("photo.bin")).unwrap();
     a.scan().unwrap();
     past_the_grace(&a, "photo.bin");

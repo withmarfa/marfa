@@ -130,6 +130,7 @@ describe("the verdict", () => {
     const known = { rss_at_rest: 2609 };
     expect(verdictOf(file, known).passed).toBe(true);
     expect(renderSummary(file, null, known)).toContain("over, #2609 open");
+    // The witness: without the entry the same figure fails.
     expect(verdictOf(file, {}).passed).toBe(false);
   });
 
@@ -188,6 +189,7 @@ describe("the verdict", () => {
     const accepted = verdictOf(mergeFragments(fragments, run));
     expect(KNOWN_OVER).toEqual({});
     expect(accepted.failedFigures).toEqual([]);
+    // The witness: a figure a little past each ceiling fails the night.
     fragments[1] = fragmentOf("restart", [
       scalar("folder_first_sync", "s", over(400)),
       scalar("folder_edit_to_server", "ms", over(2_000)),

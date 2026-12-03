@@ -1157,6 +1157,8 @@ mod tests {
             server: None,
         }));
         assert!(says_nothing(&server(409)));
+        // The witness: the server, the network or the credential failing
+        // still ends the catch-up.
         assert!(!says_nothing(&server(503)));
         assert!(!says_nothing(&CoreError::Network("x".into())));
         assert!(!says_nothing(&CoreError::Unauthorized {

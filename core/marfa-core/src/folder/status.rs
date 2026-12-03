@@ -882,6 +882,7 @@ mod tests {
         .unwrap();
         assert_eq!(folder.refused_create(&item).unwrap(), None);
 
+        // The witness: the same row, once it went out, is the server's answer.
         store::mark_sent(&folder.core.conn().unwrap(), &create.id).unwrap();
         assert_eq!(
             folder.refused_create(&item).unwrap().as_deref(),

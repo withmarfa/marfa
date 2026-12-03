@@ -218,6 +218,7 @@ fn a_hydration_whose_replay_ends_for_its_credential_renews_and_reads_on() {
 
 #[test]
 fn a_hydration_whose_replay_ends_for_its_credential_is_a_key_refusal_when_it_cannot_renew() {
+    // The witness: the same script, renewed, hydrates.
     let server = Scripted::start();
     let core = interrupted(&server);
     the_rest_ended_for_its_credential(&server);
@@ -745,6 +746,8 @@ fn a_reach_that_changes_as_the_resume_begins_starts_again_under_the_new_reach() 
 fn a_resume_under_a_sign_in_reads_no_first_page_again() {
     let server = Scripted::start();
     let core = interrupted_as(&server, true);
+    // The witness: the hydration from the first page asked the first page
+    // before it walked the listing.
     let first = server.seen("/items");
     assert!(!first[0].query.contains("cursor="), "{}", first[0].query);
     assert!(!first[1].query.contains("cursor="), "{}", first[1].query);

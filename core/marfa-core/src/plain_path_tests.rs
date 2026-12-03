@@ -125,6 +125,7 @@ fn a_reader_through_one_name_keeps_bytes_from_a_trim_through_another() {
         .unwrap()
         .trim(&HashSet::new(), &HashSet::new(), |_| Some(10));
     assert!(read_file.exists(), "bytes a reader holds were trimmed");
+    // The witness: the same trim takes bytes nobody reads.
     assert!(!spare_file.exists(), "the trim took nothing");
 }
 
@@ -145,5 +146,6 @@ fn a_plain_path_on_a_file_system_that_does_not_lock_is_refused_before_a_lock_is_
         assert!(present.is_empty(), "a refused open left {present:?}");
         assert_eq!(Core::open_in_memory(None).unwrap().handle(), Handle::Writer);
     }
+    // The witness: the same path opens as the writer where files lock.
     assert_eq!(Core::open(&path, None).unwrap().handle(), Handle::Writer);
 }

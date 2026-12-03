@@ -1805,6 +1805,7 @@ mod tests {
     fn a_directory_whose_barrier_fails_is_synced_in_full() {
         let dir = tempfile::tempdir().unwrap();
         let handle = Directory::open(&dir.path().canonicalize().unwrap()).unwrap();
+        // The witness: where the barrier works, no full sync is made.
         assert_eq!(counted(|| order_dir(&handle).unwrap()), (1, 0));
         FORCE_BARRIER_ERROR.with(|force| force.set(Some(libc::EIO)));
         let after_failure = counted(|| order_dir(&handle).unwrap());
@@ -1903,6 +1904,7 @@ mod tests {
             "a write that failed after it began left the file cut short, and the next scan sends what is left as an edit"
         );
         assert!(leftovers(dir.path()).is_empty());
+        // The witness: the same write that does not fail lands.
         write(&target, b"new text", |_| true).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new text");
         assert!(leftovers(dir.path()).is_empty());
@@ -1951,6 +1953,7 @@ mod tests {
         ended.wait().unwrap();
         let left = dir.path().join(format!(".marfa-{gone}-0.tmp"));
         assert!(left_behind(&left));
+        // The witness: this process's own is not, nor a name it never writes.
         let own = dir
             .path()
             .join(format!(".marfa-{}-0.tmp", std::process::id()));
@@ -2010,6 +2013,7 @@ mod tests {
         assert!(matches!(landed, Err(Unlanded::Changed)), "{landed:?}");
         assert_eq!(std::fs::read(&target).unwrap(), b"the person's save");
         assert!(leftovers(&root).is_empty(), "{:?}", leftovers(&root));
+        // The witness: with no save, the same write lands.
         std::fs::write(&target, b"as last written").unwrap();
         land(
             &target,
@@ -2036,6 +2040,7 @@ mod tests {
         assert!(!removed);
         assert_eq!(std::fs::read(&target).unwrap(), b"the person's save");
         assert!(leftovers(&root).is_empty(), "{:?}", leftovers(&root));
+        // The witness: with no save, the same removal removes it.
         std::fs::write(&target, b"as last written").unwrap();
         assert!(remove(&target, |found| found == b"as last written").unwrap());
         assert!(!target.exists());
@@ -2264,6 +2269,7 @@ mod tests {
         assert_eq!(place.read("note.md"), b"as last written");
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
+        // The witness: with either one, the write lands.
         {
             let _exchange = crate::fault::fail_on_this_thread("rename-exchange-unsupported");
             place.write(b"as last written").unwrap();
@@ -2288,6 +2294,7 @@ mod tests {
         assert!(reserved_left(&place.root).is_empty());
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
+        // The witness: where the volume can, the same removal removes it.
         assert!(place.remove(b"as last written").unwrap());
         assert!(!place.root.join("note.md").exists());
         place.clean();
@@ -2418,6 +2425,7 @@ mod tests {
         }
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
+        // The witness: unlocked, both land.
         place.write(b"as last written").unwrap();
         assert!(place.remove(b"from the server").unwrap());
         place.clean();
@@ -2433,6 +2441,7 @@ mod tests {
         assert_eq!(place.read("note.md"), b"as last written");
         assert!(place.ledger.rows.borrow().is_empty());
         place.clean();
+        // The witness: with room for the record, both land.
         place.ledger.full.set(false);
         place.write(b"as last written").unwrap();
         assert!(place.remove(b"from the server").unwrap());
@@ -2544,6 +2553,7 @@ mod tests {
             b"first half\nsecond half\n"
         );
         drop(writer);
+        // Witness: once the program closes it, the write lands.
         write(&target, b"from the server", |_| true).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"from the server");
         assert!(leftovers(dir.path()).is_empty());

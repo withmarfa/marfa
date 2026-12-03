@@ -1775,6 +1775,7 @@ mod tests {
                 "a credential that ended is the credential's"
             );
         }
+        // The witness: the follow's other endings stay as they were.
         assert!(matches!(
             follow_ended::<()>(CoreError::NoServer),
             WatchError::FollowEnded(_)
@@ -1901,6 +1902,7 @@ mod tests {
         assert_eq!(gate(ms(0), SECOND).listen_for(now), SETTLE);
         assert_eq!(gate(ms(100), SECOND).listen_for(now), ms(150));
         assert_eq!(gate(ms(10), HELD_MOST - ms(40)).listen_for(now), ms(40));
+        // Witness: with nothing to settle it waits out a tick, as it did.
         assert!(gate(SETTLE, SECOND).due(now));
         assert_eq!(gate(SETTLE, SECOND).listen_for(now), TICK);
         assert_eq!(gate(5 * SECOND, SECOND).listen_for(now), TICK);
@@ -1918,6 +1920,7 @@ mod tests {
             gate.due(ended),
             "a file written two seconds before the pass ended is read at once"
         );
+        // Witness: a change that arrives as the pass ends still settles first.
         gate.changed(ended);
         assert!(!gate.due(ended));
         assert!(gate.due(ended + SETTLE));
@@ -1943,6 +1946,7 @@ mod tests {
         };
         assert!(gate(SECOND).reads_first(now));
         assert!(gate(HELD_MOST - Duration::from_millis(1)).reads_first(now));
+        // Witness: past the ceiling the gate is asked whatever waits.
         assert!(!gate(HELD_MOST).reads_first(now));
     }
 
@@ -1956,6 +1960,7 @@ mod tests {
         assert!(at_rest(None).rests(false, false));
         let now = crate::clock::now();
         assert!(at_rest(Some(now + Duration::from_secs(60))).rests(false, false));
+        // The witness: a look that is due ends the rest.
         assert!(!at_rest(Some(now)).rests(false, false));
         assert_eq!(
             unwatched_every(Duration::from_secs(600)),
@@ -1976,6 +1981,7 @@ mod tests {
             pull_began: Some(began),
             ..Telling::default()
         };
+        // The witness: one applied as the pull began, or later, is not in it.
         assert!(telling.unseen_by_pull(began));
         assert!(telling.unseen_by_pull(began + SECOND));
         assert!(!telling.unseen_by_pull(began - Duration::from_millis(1)));
@@ -2029,6 +2035,7 @@ mod tests {
         };
         assert!(!stirred(&settings, &scan, &drain, &pull));
         assert!(happened(&settings, &scan, &drain, &pull));
+        // The witness: a file the pass has yet to see made, or moved, is work.
         scan.created = 1;
         assert!(stirred(&settings, &scan, &drain, &pull));
         scan.created = 0;
@@ -2112,6 +2119,7 @@ mod tests {
         for step in 0..30 {
             assert_eq!(rate.started(at(600.0 + step as f64 * 0.1)), None);
         }
+        // The witness: thirty-one more within the same minute are told.
         for step in 30..60 {
             rate.started(at(600.0 + step as f64 * 0.1));
         }
@@ -2392,6 +2400,7 @@ mod tests {
                 passed_with(&mut telling, full, heard_nothing()).is_none(),
                 "a pass that asked the server nothing lifted the refusal (full: {full})"
             );
+            // The witness: the same pass lifts it where the server answered.
             let lifted = passed_with(&mut telling, full, answered()).unwrap();
             assert!(lifted.lookup_changed, "full: {full}");
             assert_eq!(lifted.scan.lookup_refused, None, "full: {full}");
@@ -2758,6 +2767,7 @@ mod tests {
                 .join()
                 .unwrap()
         });
+        // The witness: the thread that calls is not at utility until it watches.
         assert_ne!(before, UTILITY);
         assert_eq!(during, Some(UTILITY));
         assert_eq!(after, before);
@@ -2778,6 +2788,7 @@ mod wrote_tests {
             AccessMode::Read
         ))));
         assert!(!super::wrote(&EventKind::Access(AccessKind::Any)));
+        // The witness: a program's write still counts.
         assert!(super::wrote(&EventKind::Access(AccessKind::Close(
             AccessMode::Write
         ))));
@@ -2939,6 +2950,7 @@ mod backoff_tests {
         let (_dir, folder, server) = online_folder(nothing_found());
         server.on("/", vec![root(OTHER_INSTANCE)]);
         assert!(!folder.answers_as_its_instance().unwrap());
+        // The witness: the instance the copy names answers again.
         server.on("/", vec![root(crate::scripted::INSTANCE)]);
         assert!(folder.answers_as_its_instance().unwrap());
         assert_eq!(server.seen("/").len(), 2, "one read of the root each");
@@ -2981,6 +2993,7 @@ mod backoff_tests {
             (used.full_passes + used.quick_passes) as usize,
             probe.passes()
         );
+        // The witness: the passes ran and failed.
         assert!(before >= 2, "{before} passes");
         assert!(
             before <= 12,

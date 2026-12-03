@@ -1821,6 +1821,8 @@ mod tests {
             [],
         )
         .unwrap();
+        // The witness: SQLite raises `malformed JSON` on that text, whatever
+        // the other rows hold.
         assert!(
             conn.query_row(
                 "SELECT json_type(properties, '$.path') FROM edges WHERE id = 'torn'",
@@ -2668,6 +2670,7 @@ mod tests {
             [],
         )
         .unwrap();
+        // The witness: a refusing read of the row fails.
         assert!(store::item_by_id(&conn, "torn").is_err());
     }
 
@@ -3212,6 +3215,7 @@ mod tests {
             &host,
             serde_json::json!({ "body": "![[photo.png]]" }),
         );
+        // The witness: the embed made its reference.
         assert_eq!(held_out(&core, &host, LINK_EDGE), [file.as_str()]);
         edit(&core, &host, serde_json::json!({ "body": "text alone" }));
         assert_eq!(
@@ -3421,6 +3425,7 @@ mod tests {
         held.sort();
         files.sort();
         assert_eq!(held, files, "an embed made no references edge");
+        // Witness: the same names outside a table or an escape bind nothing.
         edit(
             &core,
             &host,
@@ -3445,6 +3450,7 @@ mod tests {
             held_out(&core, &host, LINK_EDGE)
         };
 
+        // Witness: outside a table the backslash is part of the name.
         assert_eq!(held(&format!("See {cell}.")), Vec::<String>::new());
         assert_eq!(
             targets(&core.body_links(&host).unwrap().links),
@@ -3602,6 +3608,7 @@ mod tests {
         placement.properties = props(serde_json::json!({ "path": "notes/Filed.md" }));
         crate::store::put_server_edge(&conn, &placement).unwrap();
         drop(conn);
+        // The witness: both answer while they are out of the bin.
         assert_eq!(
             candidates_of(&core, None, "Gone").candidates,
             std::slice::from_ref(&gone)
@@ -3633,6 +3640,7 @@ mod tests {
             ["Plan"],
             "the rename recorded no row, so this does not test a recorded row"
         );
+        // The witness: the recorded row binds the link while Plan is out of the bin.
         let answer = candidates_of(&core, Some(&host), "Plan");
         assert_eq!(
             (answer.state, answer.item.as_deref()),

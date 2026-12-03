@@ -27,6 +27,7 @@ describe("keepStatusLog", () => {
       join(kept, `${state.split("/").at(-1)!}.log`),
       "utf8",
     );
+    // The witness: the log held the proof, and only the proof is gone.
     expect(LOG).toContain(CODE);
     expect(LOG).toContain("0f9a");
     expect(copy).not.toContain(CODE);

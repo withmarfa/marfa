@@ -201,6 +201,7 @@ fn a_property_with_no_name_is_refused_before_the_copy_or_queue_changes() {
         properties: named(name),
         ..Default::default()
     };
+    // The witness: the same writes with a name are taken.
     assert!(core.create_item(&draft("named")).is_ok());
     assert!(core.update_item("row", &edit("named", false)).is_ok());
     assert!(
@@ -277,6 +278,7 @@ fn an_update_that_sets_a_bad_entry_is_refused_naming_the_field_the_position_and_
         queued,
         "a refused update was queued"
     );
+    // The witness: a good entry is queued.
     assert!(
         core.update_item(
             &created,
@@ -711,6 +713,7 @@ fn an_item_write_to_a_system_row_is_refused_before_anything_is_saved_or_queued()
     assert_eq!(core.get("row").unwrap().unwrap().r#type, "core.note");
     assert_eq!(store::count(&core.conn().unwrap(), "items").unwrap(), held);
 
+    // The witness: the same doors queue a write of a row that is not.
     core.update_item(
         "row",
         &Edit {
@@ -751,6 +754,7 @@ fn a_move_to_the_revoked_state_is_refused_as_the_server_refuses_it() {
         }) => assert_eq!(code, "validation_error"),
         other => panic!("a move to revoked was answered {other:?}"),
     }
+    // The witness: a state a device may name is queued.
     core.transition_item_from(&id, ItemState::Archived, None)
         .unwrap();
     assert_eq!(core.queue().unwrap().len(), queued + 1);

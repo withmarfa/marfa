@@ -972,6 +972,7 @@ fn the_status_of_a_stale_copy_says_stale_until_its_refill_completes() {
     hydrate(&core).unwrap();
     assert_eq!(core.status().unwrap().hydration, crate::Hydration::Complete);
 
+    // The witness: a copy expired for another reason reports expired.
     crate::reach::expire(&core.conn().unwrap()).unwrap();
     assert_eq!(core.status().unwrap().hydration, crate::Hydration::Expired);
 }
@@ -1081,6 +1082,7 @@ fn a_follow_waits_out_a_refill_begun_and_refuses_a_stale_copy_none_has_begun() {
     let server = Scripted::start();
     let core = aged_out(&server);
     let stop = AtomicBool::new(false);
+    // The witness: a stale copy no refill has begun is refused at once.
     assert_eq!(
         core.follow(&stop, false, |_| {}),
         Err(CoreError::CopyExpired {
@@ -1128,6 +1130,8 @@ fn a_follow_waits_out_a_refill_begun_and_refuses_a_stale_copy_none_has_begun() {
 
 #[test]
 fn a_refusal_of_the_credential_or_reach_before_a_refill_reads_a_page_ends_the_stale_copy() {
+    // The witness: a refusal that says nothing of the credential or the
+    // reach leaves the copy stale.
     let server = Scripted::start();
     let core = aged_out(&server);
     server.on("/events", vec![scripted::refusal(503, "unavailable")]);
@@ -1769,6 +1773,7 @@ fn an_edge_write_waits_for_a_whole_copy_and_an_item_write_does_not() {
     server.on("/events", vec![head("60"), replay(vec![], "60")]);
     hydrate(&core).unwrap();
 
+    // The witness: the whole copy takes each of them.
     core.update_edge("stays", &edited).unwrap().unwrap();
     core.create_edge(&crate::EdgeDraft {
         to_id: "added".into(),

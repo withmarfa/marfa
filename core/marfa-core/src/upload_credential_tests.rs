@@ -24,6 +24,8 @@ fn taken_upload_then_held_item(server: &Scripted, dir: &std::path::Path) -> (Str
     server.on("/items", vec![scripted::refusal(429, "rate_limited")]);
     let report = core.drain().unwrap();
     assert_eq!(report.undelivered, 1, "the item was not held back");
+    // The witness for what follows: the same key draining again does not
+    // send the bytes again.
     let again = core.drain().unwrap();
     assert_eq!(again.undelivered, 1);
     assert_eq!(authorizations(server, "/blobs"), ["Bearer first"]);
@@ -92,6 +94,8 @@ fn keeps_the_bytes_a_waiting_file_names_after_their_upload_is_taken() {
         "a trim let go of bytes a waiting file still names"
     );
 
+    // The witness: once the file is taken, nothing waits on the bytes and
+    // the same trim lets them go.
     let file_id = added.item.item_id.clone().unwrap();
     let r#type = core.get(&file_id).unwrap().unwrap().r#type;
     let (receipt, read) = created(&file_id, &r#type);
@@ -139,6 +143,7 @@ fn a_renewed_token_does_not_send_a_taken_upload_again() {
     server.on("/items", vec![scripted::json(201, &receipt)]);
     server.on(&format!("/items/{file_id}"), vec![read]);
     assert_eq!(core.drain().unwrap().undelivered, 0);
+    // The witness: the renewal happened, and the file went out under it.
     assert_eq!(
         authorizations(&server, "/items").last().map(String::as_str),
         Some("Bearer fresh")
@@ -505,6 +510,7 @@ fn bytes_sent_again_after_a_renewal_reach_no_other_instance() {
         );
         let drained = core.drain();
         if !replaced {
+            // The witness: the bytes go out again under the new credential.
             assert_eq!(drained.unwrap().undelivered, 1);
             assert_eq!(
                 authorizations(&server, "/blobs"),

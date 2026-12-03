@@ -510,6 +510,7 @@ mod tests {
             bytes.extend(b"\n---\n");
             id_line_of(&bytes)
         };
+        // The witness: a value at the limit is read, quoted or not.
         let longest = "a".repeat(ID_LIMIT);
         assert_eq!(line(longest.as_bytes()), Some(longest.clone()));
         assert_eq!(

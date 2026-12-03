@@ -171,6 +171,8 @@ fn a_hydration_that_expires_part_way_keeps_the_bytes_of_attachments_and_trims_th
         core.blob_held(&photo).unwrap(),
         "a trim after a hydration expired part way took the bytes of an attachment"
     );
+    // The witness: once a hydration completes without the file, the same
+    // trim takes its bytes.
     store::attachments_whole(&core.conn().unwrap()).unwrap();
     assert_eq!(core.trim_files().unwrap(), 11);
     assert!(!core.blob_held(&photo).unwrap());
@@ -427,6 +429,8 @@ fn removing_fetched_files_keeps_what_the_device_needs_and_leaves_the_budget() {
     assert_eq!(core.file_budget().unwrap(), budget);
     assert_eq!(core.file_cache().unwrap().budget, Some(1_000_000));
 
+    // The witness: once the read and the fetch end, the same call takes
+    // their bytes, and still not those of the attachment or the upload.
     drop(reading);
     drop(fetching);
     // A child process spawned by a test running in parallel holds a copy of the lock until it execs.
@@ -468,6 +472,7 @@ fn removing_fetched_files_takes_nothing_from_a_cache_it_cannot_read_and_says_so(
         "a removal took bytes from a cache it could not read"
     );
     assert_eq!(core.file_budget().unwrap(), FileBudget::Default);
+    // The witness: once the folder can be read, the same call takes them.
     assert_eq!(core.remove_fetched_files().unwrap(), 12);
     assert!(!core.blob_held(&fetched).unwrap());
 }
@@ -491,6 +496,7 @@ fn removing_fetched_files_takes_nothing_where_the_kept_attachments_cannot_be_rea
         "a removal that could not read what attachments keep answered {taken:?}"
     );
     assert!(core.blob_held(&fetched).unwrap());
+    // The witness: once the table can be read, the same call takes them.
     assert_eq!(core.remove_fetched_files().unwrap(), 12);
 }
 
@@ -612,6 +618,7 @@ fn an_attachment_made_while_files_are_removed_is_fetched_again() {
     let fetched = core.fetch_kept_until(&AtomicBool::new(false)).unwrap();
     assert_eq!(fetched.fetched, 1);
     assert!(core.blob_held(&photo).unwrap());
+    // The witness: an attachment made before the removal keeps its bytes.
     assert_eq!(core.remove_fetched_files().unwrap(), 0);
     assert!(core.blob_held(&photo).unwrap());
 }
@@ -689,6 +696,7 @@ fn a_file_fetched_by_its_hash_is_asked_of_no_other_instance_at_the_copys_origin(
                 core.blob(&photo).map(drop)
             };
             if !replaced {
+                // The witness: the instance the copy was built from is asked.
                 fetched.unwrap();
                 assert_eq!(server.seen(&asked).len(), 1, "kept {kept}");
                 continue;
@@ -755,6 +763,7 @@ fn a_long_fetch_by_hash_reads_the_root_again_every_twenty_five_files() {
             server.paths()
         );
         if !replaced {
+            // The witness: the same fetch, its instance confirmed again.
             assert_eq!(fetched.unwrap().fetched, 30);
             assert_eq!(sent, 30);
             continue;

@@ -2880,6 +2880,8 @@ mod tests {
             run.ended().unwrap();
             heard.try_iter().collect::<Vec<_>>()
         };
+        // The witness: a follow told nothing says nothing of a server it has
+        // at once.
         assert_eq!(events(false), Vec::<ChangeEvent>::new());
         assert_eq!(
             events(true),
@@ -3042,6 +3044,7 @@ mod tests {
             );
             assert_eq!(server.seen("/items/n11").len(), 1);
             if !replaced {
+                // The witness: the second event's read is sent.
                 assert_eq!(ended.unwrap().applied, 2);
                 assert_eq!(server.seen("/items/n12").len(), 1);
                 continue;
@@ -3483,6 +3486,7 @@ mod tests {
         thread::sleep(MS(150));
         run.stop();
         run.ended().unwrap();
+        // The witness that a drain would send it is the test above.
         assert_eq!(
             creates(&server).len(),
             0,
@@ -3506,6 +3510,7 @@ mod tests {
         thread::sleep(MS(150));
         run.stop();
         run.ended().unwrap();
+        // The witness, a drain told with writes queued, is the first test.
         assert!(
             run.changes.try_iter().next().is_none(),
             "a queue with nothing to send was told of"
@@ -3591,6 +3596,8 @@ mod tests {
         thread::sleep(MS(200));
         run.stop();
         run.ended().unwrap();
+        // The witness, a follow that drains what is left once the drain
+        // under way ends, is the test above.
         assert_eq!(creates(&server).len(), 1, "a write was sent twice");
         assert!(
             run.changes.try_iter().next().is_none(),
@@ -3743,6 +3750,8 @@ mod tests {
                 run.changes.try_iter().next().is_none(),
                 "a drain of nothing sendable was told for {verdict:?} {reason:?}"
             );
+            // The witness: released, the same write is drained at the next
+            // return.
             assert!(core.release(&row).unwrap());
             back_again.store(true, Ordering::SeqCst);
             let (_, report) = drained(&run);
@@ -3959,6 +3968,7 @@ mod tests {
                 .any(|event| matches!(event, ChangeEvent::QueueNotDrained(_))),
             "a stop was told as a drain that failed: {told:?}"
         );
+        // The witness: unstopped, the second write goes.
         assert_eq!(core.drain().unwrap().answered, 1);
     }
 
@@ -4772,6 +4782,7 @@ mod tests {
             Ok(FollowReport::default())
         );
         assert!(server.seen("/types").is_empty());
+        // Witness: the same store, its hydration finished, reads the catalog.
         {
             let conn = core.conn().unwrap();
             store::meta_delete(&conn, store::META_HYDRATE_STATE).unwrap();
@@ -4880,6 +4891,7 @@ mod tests {
             matches!(ended, Some(Ok(Err(CoreError::CopyExpired { .. })))),
             "a follow waiting when its hydration expired the copy did not end copy_expired: {ended:?}"
         );
+        // The witness: the hydration's own expiry moves the generation.
         assert!(alone > 0);
         assert_eq!(
             followed, alone,
@@ -4942,6 +4954,7 @@ mod tests {
         assert!(asked.elapsed() < Duration::from_secs(1));
         assert_eq!(ended, Ok(FollowReport::default()));
         assert!(server.seen("/events").is_empty());
+        // The witness: the same store refuses a catch-up, which does not wait.
         assert_eq!(core.catch_up(), Err(CoreError::NoCursor));
     }
 
@@ -4967,6 +4980,7 @@ mod tests {
             first.recv_timeout(Duration::from_secs(5)).unwrap(),
             Ok(FollowReport::default())
         );
+        // The witness: with the first follow gone, a follow waits again.
         let (stop, again) = follow_for_real(&core);
         assert!(again.recv_timeout(MS(400)).is_err());
         stop.store(true, Ordering::Relaxed);
@@ -4999,6 +5013,7 @@ mod tests {
             );
             assert!(server.seen("/events").is_empty(), "{holder:?}");
             drop(claim);
+            // The witness: let go, the stream is the follow's.
             server.wait_for("/events", 1, Duration::from_secs(5));
             stop.store(true, Ordering::Relaxed);
             done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
@@ -5022,6 +5037,7 @@ mod tests {
             );
         };
         followed();
+        // The witness: a copy that still held its reach is expired.
         let expired = generation();
         assert_ne!(expired, held);
         followed();
@@ -5456,6 +5472,7 @@ mod tests {
                 "{path}: a catch-up that changed the catalog and then failed ({}) did not say the catalog changed",
                 failed.error
             );
+            // The witness: the same failure against the catalog the copy holds.
             let witness = failed_catch_up(vec![unchanged()], events, stopped);
             assert_eq!(
                 (witness.error.code(), witness.catalog_changed),
@@ -5644,6 +5661,7 @@ mod tests {
         let unreachable = |core: &Core| {
             core.renew_credential_with(Box::new(|_| Err(CoreError::Network("offline".into()))));
         };
+        // The witness: the same script, renewed, reads on.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on("/events", ended_after_two_events());
@@ -5849,6 +5867,7 @@ mod tests {
 
     #[test]
     fn a_catch_up_ends_on_silence_before_a_marker_later_than_its_idle() {
+        // Witness for the test above: no comment while it reads.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on(
@@ -5916,6 +5935,7 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("10"));
         assert!(!reach::expired(&core.conn().unwrap()).unwrap());
 
+        // The witness: the whole event is applied.
         server.on(
             "/events",
             vec![stream(
@@ -5944,6 +5964,7 @@ mod tests {
         assert_eq!(stored_cursor(&core).as_deref(), Some("10"));
         assert!(!reach::expired(&core.conn().unwrap()).unwrap());
 
+        // The witness: the whole event is applied.
         server.on(
             "/events",
             vec![stream(
@@ -6013,6 +6034,8 @@ mod tests {
             let (_dir, core) = hydrated(&server);
             expired(core.catch_up(), &core, "9");
         }
+        // The witness: a log whose head is the cursor is one the copy is in
+        // step with.
         let server = Scripted::start();
         server.on("/types", vec![types(&[(NOTE, None)])]);
         server.on(
@@ -6055,6 +6078,7 @@ mod tests {
             )],
         );
         let (_dir, core) = hydrated(&server);
+        // The witness: the instance it was hydrated from catches up.
         core.catch_up().unwrap();
 
         let other = "00000000-0000-7000-8000-0000000000ff";
@@ -6090,6 +6114,7 @@ mod tests {
                 )],
             );
             let (_dir, core) = hydrated(&server);
+            // The witness: the instance the copy was built from is sent its cursor.
             core.catch_up().unwrap();
             assert_eq!(server.seen("/events").len(), 1);
 
@@ -6127,6 +6152,7 @@ mod tests {
             let run = follow_on(&core, QUICK, None);
             server.wait_for("/events", 1, Duration::from_secs(5));
             if !replaced {
+                // The witness: a lost stream is opened again with the cursor.
                 server.wait_for("/events", 2, Duration::from_secs(5));
                 run.stop();
                 run.ended().unwrap();
@@ -6285,6 +6311,7 @@ mod tests {
             first, after,
             "heartbeats inside synced_every each wrote a record"
         );
+        // Witness: the same heartbeats, with no wait between records, move it.
         let (first, after) = heard(Duration::ZERO);
         assert!(
             after > first,

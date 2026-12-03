@@ -154,6 +154,7 @@ mod tests {
         let (dir, path) = refused_folder(true, RECORD);
         let record = recorded(&path);
         assert_eq!(record.len(), 6, "{record:?}");
+        // The witness: this build refuses the store as it is.
         assert!(matches!(
             Core::open(&path, None),
             Err(CoreError::WrongSchema {
@@ -392,6 +393,8 @@ mod tests {
         assert!(refused.to_string().contains("marfa folders push"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
+        // The witness: the same store whose queue no longer holds the write
+        // is replaced, the file's state carried as it was.
         let (dir, path) = refused_folder(true, &answered_waited_on("waited", false));
         let folder = Folder::open(dir.path(), None).unwrap();
         assert!(folder.replaced_store().is_some());
@@ -490,6 +493,7 @@ mod tests {
             );
             assert_eq!(std::fs::read(&path).unwrap(), before, "{kind} {verdict}");
 
+            // The witness: the same write taken by the server is replaced.
             let row = answered("taken", kind, "accepted", &extra);
             let (dir, _) = refused_folder(true, &format!("{RECORD} {row}"));
             assert!(
@@ -557,6 +561,8 @@ mod tests {
                 );
             }
 
+            // The witness: no file is bound to either end, so the refusal is
+            // the queue's alone.
             let (dir, _) = refused_folder(true, &row);
             assert_eq!(
                 unsent_of(&refused_with(dir.path())),
@@ -578,6 +584,8 @@ mod tests {
         drop(folder);
         assert_eq!(recorded(&path), record);
 
+        // The witness: the same refusal of an item no file is bound to is the
+        // queue's alone.
         let refused = answered(
             "refused",
             "update_item",
@@ -626,6 +634,7 @@ mod tests {
             );
         }
 
+        // The witness: a placement of an item no file is bound to.
         let (dir, _) = refused_folder(true, &format!("{RECORD} {}", placement("unbound")));
         assert_eq!(unsent_of(&refused_with(dir.path())), Some(1));
     }
@@ -698,6 +707,7 @@ mod tests {
         drop(folder);
         assert_eq!(read(&path, "SELECT writes FROM folder_files"), record);
 
+        // The witness: a write still to be sent keeps it refused.
         let (dir, _) = refused_folder(true, &recorded_refusal("blocked"));
         let refused = Folder::open(dir.path(), None).err().unwrap();
         assert!(
@@ -818,6 +828,7 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
 
+        // The witness: the same records in this build's words are carried.
         let (dir, path) = refused_folder(true, &recording(&line("to"), &refused_line("from")));
         let folder = Folder::open(dir.path(), None)
             .unwrap_or_else(|error| panic!("the store was left: {error:?}"));

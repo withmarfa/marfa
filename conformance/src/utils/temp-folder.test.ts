@@ -51,6 +51,8 @@ function locked(root: string): void {
 
 describe("removing what a run made", () => {
   it("cannot be done by a plain removal when a fixture locked what it made", () => {
+    // The witness: the same tree resists `rmSync`, so the next test proves
+    // the unlocking and not an easy case.
     const root = bare();
     try {
       locked(root);

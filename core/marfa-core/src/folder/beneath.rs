@@ -387,6 +387,8 @@ mod tests {
                 .and_then(|named| named.bound)
                 .map(|bound| bound.item_id)
         };
+        // The witness: the binding holds the file the scan read, edited in
+        // place since.
         let item = bound(&folder).expect("the scanned file is bound");
         let edited = std::fs::read_to_string(root.join("Projects/Plan.md")).unwrap() + "more\n";
         std::fs::write(root.join("Projects/Plan.md"), &edited).unwrap();

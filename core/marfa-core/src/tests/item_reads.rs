@@ -44,6 +44,7 @@ fn a_row_with_unreadable_properties_stays_in_a_kept_read_and_fails_a_refusing_on
     let filters = ListFilters::default();
     let search = SearchFilters::default();
 
+    // The witness: each refusing read fails whole on the same store.
     assert!(matches!(
         core.list_shown(&filters, Sort::default()),
         Err(CoreError::Store(message)) if message.contains("torn") || message.contains("bare")

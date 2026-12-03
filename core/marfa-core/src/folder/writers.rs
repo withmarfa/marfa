@@ -346,6 +346,7 @@ mod tests {
         std::fs::write(&path, "first\n").unwrap();
         let census = Census::default();
         let read = File::open(&path).unwrap();
+        // Witness: the same file with no writer is seen as such.
         assert_eq!(census.of(&read), Writers::None);
 
         let mut writer = std::fs::OpenOptions::new()
@@ -411,6 +412,7 @@ mod tests {
         let census = Census::default();
         assert_eq!(census.of(&read), Writers::None);
 
+        // Witness: the same file, held open for writing, answers open.
         let writer = std::fs::OpenOptions::new()
             .append(true)
             .open(&path)

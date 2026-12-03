@@ -122,6 +122,7 @@ fn a_second_directory_writes_each_file_as_the_first_wrote_it() {
         ("A decision.md", DECISION),
         ("A session.md", SESSION),
     ];
+    // The witness: without a form the second directory writes its own way.
     let without = two(&files);
     without.pulled(no_form);
     assert_ne!(
@@ -249,6 +250,8 @@ fn a_form_changed_alone_rewrites_no_file() {
     assert_eq!((pulled.written, pulled.rewritten), (0, 0), "{pulled:?}");
     assert_eq!(pair.second_file("A decision.md"), before);
 
+    // The witness: a change to the item does rewrite the file, as a rewrite
+    // of a file it had writes it.
     let mut changed = pair.b.core.get(&item).unwrap().unwrap();
     changed
         .properties
@@ -317,6 +320,7 @@ fn a_placement_the_server_takes_no_form_on_carries_none() {
             .find(|edge| edge["id"] == placement::PLACEMENT_EDGE)
             .unwrap();
         let schema = placement["property_schema"].as_object_mut().unwrap();
+        // The witness: the shipped placement takes a form.
         assert!(schema.remove(form::FORM_PROPERTY).is_some());
         store::replace_catalog(&folder.core.conn().unwrap(), &catalog).unwrap();
     }
@@ -413,6 +417,7 @@ fn a_file_written_with_no_form_fills_none_and_a_persons_file_fills_its_own() {
         pair.second_file("A decision.md")
     );
 
+    // The witness: the person's file, its placement holding no form, fills it.
     let mut edge = pair.placement("A decision.md").as_wire();
     edge.version += 1;
     no_form(&mut edge.properties);
@@ -435,6 +440,7 @@ fn a_file_written_with_no_form_fills_none_and_a_persons_file_fills_its_own() {
 #[test]
 fn a_form_read_from_a_placement_is_held_to_the_limits_one_is_sent_within() {
     let block = |indent: u64| json!({"keys": [{"key": "tags", "style": "block", "items": "plain", "indent": indent}]});
+    // The witness: a form a device sends reads back.
     assert!(form::Form::read(&block(2)).is_some());
     assert!(
         form::Form::read(&block(4_000_000_000_000_000_000)).is_none(),

@@ -152,6 +152,7 @@ mod tests {
             }],
             "a frame the stream ended in was taken as sent"
         );
+        // The witness: the same frame with its blank line is taken.
         assert_eq!(frames(&format!("{text}\n\n")).len(), 2);
     }
 

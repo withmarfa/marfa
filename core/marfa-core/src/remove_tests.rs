@@ -277,6 +277,7 @@ fn a_store_holding_nothing_unsent_is_removed_with_the_confirmation_of_nothing() 
     assert!(listed.writes.is_empty());
     assert_eq!(listed.confirmation, nothing());
 
+    // The witness: the confirmation of a store holding a write is refused.
     let (_other_dir, other) = store_with_one_unsent();
     assert_eq!(differs(Core::remove_store(&path, &shown(&other))), Some(0));
     assert!(path.exists());
@@ -297,6 +298,7 @@ fn a_store_another_process_writes_is_refused_and_left_as_it_was() {
     ));
     assert_eq!(held(&path), before);
 
+    // The witness: once the writer lets go, the same call removes it.
     drop(writer);
     Core::remove_store(&path, &q1()).unwrap();
     gone(&path);
@@ -471,6 +473,8 @@ fn a_store_a_folder_made_before_it_was_bound_is_refused() {
     queue_one(&path);
     let before = held(&path);
 
+    // The witness: this store names no folder, and the same store anywhere
+    // else is removed.
     let elsewhere = dir.path().join("copy.sqlite");
     std::fs::copy(&path, &elsewhere).unwrap();
     Core::remove_store(&elsewhere, &q1()).unwrap();

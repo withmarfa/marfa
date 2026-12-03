@@ -96,6 +96,7 @@ fn a_write_over_the_limit_the_root_names_is_refused_unsent_and_one_at_it_goes() 
         refusal,
         "the queue forgot why the write was refused"
     );
+    // The witness: a refusal the server sent names no request limit.
     assert_eq!(
         crate::model::Refusal::read(
             "item_not_found",
@@ -105,6 +106,7 @@ fn a_write_over_the_limit_the_root_names_is_refused_unsent_and_one_at_it_goes() 
         None
     );
 
+    // The witness: a body of exactly the limit is sent.
     let server = Scripted::start();
     let core = copy(&server);
     holding_a_catalog(&core);
@@ -231,6 +233,7 @@ fn a_write_refused_as_it_was_queued_has_the_next_drain_read_the_root_once() {
     let core = copy(&server);
     holding_a_catalog(&core);
     store::note_request_limit(&core.conn().unwrap(), Some(100)).unwrap();
+    // The witness: with nothing refused, an empty drain asks nothing.
     core.drain().unwrap();
     assert!(server.seen("/").is_empty());
 

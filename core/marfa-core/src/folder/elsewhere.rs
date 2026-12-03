@@ -1258,6 +1258,7 @@ mod tests {
             assert_eq!(id_of_reader(wide.as_slice()).unwrap(), narrow, "{text:.40}");
             narrow
         };
+        // The witness: the id line after a long line is still read.
         assert_eq!(
             id(format!("---\nnote: {long}\nmarfa_id: n1\n---\n")).as_deref(),
             Some("n1")

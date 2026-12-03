@@ -878,6 +878,7 @@ mod tests {
         assert!(matches!(ended, Err(crate::error::CoreError::Canceled)));
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
 
+        // The witness: held no longer, the same read is answered.
         late.store(true, Ordering::Relaxed);
         let mut resolver = resolver(&core, &catalog);
         assert!(matches!(resolver.resolve(id).unwrap(), Resolved::Unmatched));

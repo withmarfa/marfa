@@ -3385,6 +3385,7 @@ mod tests {
             writes: Default::default(),
         };
         let conn = core.conn().unwrap();
+        // The witness: the readable edge names its type.
         let line = moved_line(&conn, &moved, &bound).unwrap().unwrap();
         assert_eq!(line.to.edge_type, "parent-of");
 
@@ -3833,6 +3834,7 @@ mod tests {
             }
             settings
         };
+        // The witness: settings the copy was built under have not moved it.
         settled_under(&folder, base.clone());
         assert!(!folder.slice_moved().unwrap());
         for (asked, moves) in [
@@ -3880,6 +3882,7 @@ mod tests {
         assert_eq!(report.created, 3, "{report:?}");
         let conn = folder.core.conn().unwrap();
         let bound = |path: &str| state::bound_at(&conn, path).unwrap().unwrap();
+        // The witness: a document's binding holds its presentation.
         assert!(bound("note.md").presentation.is_some());
         for path in ["archive.bin", "table.csv"] {
             let bound = bound(path);
@@ -3905,6 +3908,7 @@ mod tests {
         for name in ["archive.md", "archive.markdown", "archive.txt"] {
             let (dir, folder) = scanned_folder();
             std::fs::write(dir.path().join("archive.bin"), &binary).unwrap();
+            // The witness: a note's rename does build its document.
             std::fs::write(dir.path().join("note.md"), "a note\n").unwrap();
             assert_eq!(folder.scan().unwrap().created, 2);
             let item = |path: &str| {
@@ -3959,6 +3963,7 @@ mod tests {
         ] {
             let (dir, folder) = scanned_folder();
             std::fs::write(dir.path().join("archive.bin"), [0x80; 4096]).unwrap();
+            // The witness: a note with the same bytes is held.
             std::fs::write(dir.path().join("note.md"), "a note\n").unwrap();
             assert_eq!(folder.scan().unwrap().created, 2);
             std::fs::write(dir.path().join("note.md"), edited).unwrap();
@@ -4080,6 +4085,7 @@ mod tests {
                 ])),
             );
             std::fs::write(dir.path().join("big.bin"), bytes).unwrap();
+            // The witness: a note this size is warned of.
             std::fs::write(dir.path().join("note.md"), &valid).unwrap();
             let report = folder.scan().unwrap();
             assert_eq!(report.created, 2, "{report:?}");
@@ -4383,6 +4389,7 @@ mod tests {
             let report = folder.scan().unwrap();
             assert_eq!(report.created, 1, "{name}: {report:?}");
             std::fs::rename(path("archive.mp3"), path(name)).unwrap();
+            // The witness: a note's embed in the same scan is followed.
             std::fs::write(path("note.md"), "a note\n![[y.png]]\n").unwrap();
             std::fs::write(path("y.png"), [7, 7, 8]).unwrap();
             let report = folder.scan().unwrap();
@@ -4406,6 +4413,8 @@ mod tests {
 
     #[test]
     fn a_file_item_moved_from_a_document_name_is_followed_whatever_the_query_says() {
+        // The witness first: from a name that is no document, the move is
+        // followed though the query holds no type for `archive.bin`.
         for via in [None, Some("notes.md"), Some("notes.markdown")] {
             let (dir, folder) = scanned_folder_with(
                 serde_json::json!({ "query": { "types": ["core.note", "core.file.audio"] } }),
@@ -4503,6 +4512,7 @@ mod tests {
             Err(WatchError::Core(CoreError::FirstSyncWaiting))
         ));
 
+        // The witness: confirmed, the same calls are not refused for waiting.
         assert!(folder.confirm_first_sync().unwrap());
         assert!(!folder.confirm_first_sync().unwrap());
         assert!(!matches!(folder.pull(), Err(CoreError::FirstSyncWaiting)));
@@ -4523,6 +4533,7 @@ mod tests {
             |error: std::result::Result<(), CoreError>| matches!(error, Err(CoreError::SyncPaused));
         let stop = AtomicBool::new(false);
 
+        // The witness: before the pause none of these is refused for it.
         assert!(!folder.is_paused().unwrap());
         assert!(!paused(folder.pull().map(drop)));
 
@@ -4593,6 +4604,7 @@ mod tests {
             })
         };
 
+        // The witness: a folder that watches everything reports none.
         folder.health_observe(false, true, None, None, false);
         assert_eq!(unwatched(&folder), None);
 
@@ -4671,6 +4683,8 @@ mod tests {
         assert_eq!(report.updated + report.created + report.renamed, 0);
         assert!(body_of(&folder, "a.md").starts_with("body"));
 
+        // The witness: a full pass over the same state reads the file and
+        // takes the edit.
         let report = folder.scan_watching(true, QUICK).unwrap();
         assert_eq!(report.updated, 1, "{report:?}");
         assert!(body_of(&folder, "a.md").starts_with("bad1"));
@@ -4883,6 +4897,7 @@ mod tests {
         drop(conn);
         assert!(body_of(&folder, "moved.md").starts_with("body"));
 
+        // The witness: the scan that writes files takes the same save.
         let report = folder.scan().unwrap();
         assert!(report.flagged.is_empty(), "{report:?}");
         assert_eq!(read(dir.path(), "a.md"), None);
@@ -5150,6 +5165,8 @@ mod tests {
             assert_eq!(rendered(), 0, "a quiet pass, full: {full}");
             assert_eq!(files_of(dir.path()), files);
 
+            // The witness: the same pass over a copy the server changed
+            // renders the files and writes the change.
             changed_on_the_server(&folder, "a.md", body);
             passes.run(&folder, full).unwrap();
             assert!(rendered() > 0, "full: {full}");
@@ -5196,6 +5213,7 @@ mod tests {
         let linking = id_at(&folder, "n00.md");
         let mut selection = selective::Selection::default();
         settle_selecting(&folder, &mut selection);
+        // The witness: a pull of every item reads the whole copy.
         read_items();
         folder.pull().unwrap();
         assert!(read_items() >= paths.len());
@@ -5953,6 +5971,7 @@ mod tests {
         assert!(text.contains("[[b.md]]"), "{text}");
         settle(&folder, &mut passes);
 
+        // The witness: the first pull of a watch renders every file.
         let mut fresh = watch::Passes::default();
         fresh.run(&folder, false).unwrap();
         assert_eq!(
@@ -6156,6 +6175,7 @@ mod tests {
         );
         assert!(server.seen(&door).is_empty());
 
+        // The witness: once the trash is answered, the same edit is sent.
         drop(held);
         folder.send_settings_edit().unwrap();
         assert_eq!(server.seen(&door).len(), 1);
@@ -6195,6 +6215,8 @@ mod tests {
             assert_eq!(server.seen(end).len(), asked + 1, "full: {full}");
         }
 
+        // The witness: once no line names the end, the passes settle and stop
+        // asking for it.
         folder
             .core
             .conn()
@@ -6246,6 +6268,7 @@ mod tests {
         past_the_grace(&a, "photo.bin");
         peers_walked();
 
+        // The witness: deciding walks the other folder, even in a quick pass.
         let decided = a.scan_watching(false, QUICK).unwrap();
         assert_eq!(peers_walked(), 1);
         assert_eq!(decided.moved_away, 0, "{decided:?}");
@@ -6331,6 +6354,8 @@ mod tests {
         assert_eq!(folder.scan().unwrap().created, 3);
         let [restored, held_id, graced] = names.map(|name| landed(&folder, name));
 
+        // The witness: a missing file no other folder holds is written back
+        // with its item's change.
         std::fs::remove_file(dir.path().join("restored.txt")).unwrap();
         assert_eq!(folder.scan().unwrap().missing, 1);
         changed_elsewhere(&folder, &restored, "changed elsewhere");
@@ -6530,6 +6555,7 @@ mod tests {
         landed(&folder, "a.md");
         ahead(&folder);
         let pulled = folder.pull().unwrap();
+        // The witness that the file is the render: the pull leaves it as it is.
         assert_eq!(pulled.written + pulled.rewritten, 0, "{pulled:?}");
         assert_eq!(std::fs::read(dir.path().join("a.md")).unwrap(), rendered);
         (dir, folder, id)
@@ -6658,6 +6684,7 @@ mod tests {
         assert_eq!(paused().len(), 2);
         assert!(dir.path().join("a.md").exists() && dir.path().join("b.md").exists());
 
+        // The witness: where the volume takes them, the same confirm does.
         let confirmed = folder.confirm().unwrap();
         assert_eq!(confirmed.removed, 2, "{confirmed:?}");
         assert!(confirmed.refused.is_empty(), "{confirmed:?}");
@@ -6862,6 +6889,7 @@ mod tests {
     #[test]
     fn a_pull_keeps_a_found_file_the_person_commented_or_left_an_empty_property_in_once_binned() {
         let edits: [(&str, Edit, (usize, usize)); 4] = [
+            // The witness: the same file unchanged is removed.
             ("unchanged", |text| text, (1, 0)),
             (
                 "a comment",
@@ -7638,6 +7666,7 @@ mod tests {
                 .filter(|write| write.kind == crate::model::WriteKind::DeleteItem)
                 .filter_map(|write| write.item_id)
                 .collect();
+            // The witness is the file still missing, whose item goes.
             assert_eq!(
                 &deleted,
                 std::slice::from_ref(gone_id),
@@ -8359,6 +8388,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        // The witness: a file now is judged on its own and sent.
         drop_notes(dir.path(), &["g.md"]);
         assert_eq!(folder.scan().unwrap().created, 1);
     }
@@ -8452,6 +8482,7 @@ mod tests {
         drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
         let first = folder.scan().unwrap();
         assert_eq!((first.created, first.paused_additions), (3, 0), "{first:?}");
+        // The witness: the next drop of the same size is held.
         drop_notes(dir.path(), &["d.md", "e.md", "f.md"]);
         assert_eq!(folder.scan().unwrap().paused_additions, 3);
     }
@@ -8554,6 +8585,7 @@ mod tests {
     #[test]
     fn a_sweep_queues_the_delete_of_an_item_nothing_changed_while_it_decides() {
         let (_, _registry) = registry::tests::own_registry();
+        // The witness: the same hold with nothing changed in it sends the delete.
         let (_, folder, id, swept) =
             sweep_while_changed("01a00000-0000-7000-8000-0000000000c5", |_, _| {});
         assert_eq!(deletes_queued(&folder), [Some(1)], "{swept:?}");
@@ -8593,6 +8625,7 @@ mod tests {
             std::fs::remove_file(dir.path().join(name)).unwrap();
         }
         assert_eq!(folder.scan().unwrap().missing, 2);
+        // The witness: bytes changed elsewhere bring the file back.
         folder
             .core
             .conn()
@@ -8829,6 +8862,7 @@ mod tests {
                 "{counted:?}: two ordering flushes a file"
             );
         }
+        // The witness: a pull that lands nothing flushes nothing.
         landing::COUNTS.with(|counts| counts.set((0, 0)));
         folder.pull().unwrap();
         assert_eq!(landing::COUNTS.with(std::cell::Cell::get), (0, 0));
@@ -8853,6 +8887,7 @@ mod tests {
             );
             landing::COUNTS.with(std::cell::Cell::get)
         };
+        // The witness: with nothing ordered, the failed pull flushes nothing.
         assert_eq!(fails(&folder), (0, 0));
         folder
             .land_ordered(
@@ -9023,12 +9058,15 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        // The witness: readable again, the same pull writes the change.
         folder.pull().unwrap();
         assert!(read(dir.path(), "a.md").unwrap().contains("from b"));
     }
 
     #[test]
     fn a_pull_writes_into_a_present_file_changed_elsewhere() {
+        // The witness for the tests above: the same pull with the file in
+        // place writes the change.
         let (dir, folder) = settled_notes(&["a.md"]);
         let item_id = landed(&folder, "a.md");
         changed_elsewhere(&folder, &item_id, "from b");
@@ -9112,6 +9150,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{path} is not bound"));
             assert!(folder.core.get(&bound.item_id).unwrap().is_some());
         }
+        // The witness: the default the copy takes is queued for each file.
         assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 2);
         let shelved = folder
             .core
@@ -9231,6 +9270,7 @@ mod tests {
                 );
                 assert_eq!(status.reason.as_deref(), Some(refused[0].reason.as_str()));
             }
+            // The witness: the file that wrote its own line holds nothing.
             assert!(default_refusals(&folder, "own.md").is_empty());
             assert_eq!(status_of_file(&folder, "own.md").flag, None);
             folder.scan().unwrap();
@@ -9351,6 +9391,7 @@ mod tests {
         folder.scan().unwrap();
         assert!(default_refusals(&folder, "settings.md").is_empty());
         assert_eq!(status_of_file(&folder, "settings.md").flag, None);
+        // The witness for both: nothing was made for the binned shelf.
         assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
     }
 
@@ -9373,6 +9414,8 @@ mod tests {
         for path in ["a.md", "archive.bin"] {
             assert_eq!(default_refusals(&folder, path).len(), 1, "{path}");
             let item = item_of(&folder, path);
+            // The witness: an edge of that type to another item is not the
+            // edge the default asks for.
             crate::store::put_server_edge(
                 &folder.core.conn().unwrap(),
                 &crate::store::testing::wire_edge(
@@ -9398,6 +9441,8 @@ mod tests {
             )
             .unwrap();
         }
+        // The witness is the restore test above: without the edge, this
+        // restore queues one edge for each file.
         put_shelf(&folder, "active");
         folder.scan().unwrap();
         assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
@@ -9441,6 +9486,7 @@ mod tests {
             .unwrap();
         assert!(default_refusals(&folder, "binned.md").is_empty());
         assert!(default_refusals(&folder, "gone.md").is_empty());
+        // The witness: the item that is still there keeps its refusal.
         assert_eq!(default_refusals(&folder, "kept.md").len(), 1);
     }
 
@@ -9521,6 +9567,7 @@ mod tests {
         state::bind(&folder.core.conn().unwrap(), &bound).unwrap();
         state::set_unmatched(&folder.core.conn().unwrap(), &[bound.item_id.clone()]).unwrap();
 
+        // The witness: a refused edit of the person's own keeps it.
         let mut own = bound.clone();
         own.writes.refused.push(state::Refused {
             change: state::Change::Edit,
@@ -9585,6 +9632,7 @@ mod tests {
         let again = folder.scan().unwrap();
         assert_eq!(refused_at(&again, "n.md").len(), 1, "{again:?}");
 
+        // The witness: a retype no standing edge refuses is queued.
         std::fs::write(dir.path().join("n.md"), file("core.task")).unwrap();
         let taken = folder.scan().unwrap();
         assert!(refused_at(&taken, "n.md").is_empty(), "{taken:?}");
@@ -10102,6 +10150,8 @@ mod tests {
             "01a00000-0000-7000-8000-0000000026a1",
             "01a00000-0000-7000-8000-0000000026a2",
         ];
+        // The witness: an image attached to no note the folder holds is not
+        // the folder's, so its file is sent as new.
         let (_dir, folder) = added_again_over_embeds(
             0,
             &[(one, "Pictures/photo.png", photo, Some(photo))],
@@ -10331,6 +10381,8 @@ mod tests {
     fn a_scan_holds_a_file_an_unreadable_attachment_may_be_and_sends_the_rest() {
         use crate::scripted::refusal;
 
+        // The witness: an image the server says is gone is not the file's
+        // item, so the file is sent as new beside the new note.
         let (scanned, folder, _dir, _server) =
             scanned_over_an_unread_attachment(6, Some(vec![refusal(404, "item_not_found")]), None);
         let report = scanned.unwrap();
@@ -10460,6 +10512,8 @@ mod tests {
     fn a_pull_holds_the_attachment_whose_read_is_refused_and_writes_the_rest() {
         use crate::scripted::refusal;
 
+        // The witness: an attachment the server says is gone is neither
+        // written nor reported, and the rest is written.
         let (pulled, dir_folder, dir, _server, _) =
             pulled_over_an_unread_attachment(10, vec![refusal(404, "item_not_found")], None);
         let report = pulled.unwrap();

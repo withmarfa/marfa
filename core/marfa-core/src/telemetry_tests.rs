@@ -749,6 +749,8 @@ fn no_content_key_or_credential_reaches_a_span_or_an_event() {
     });
     let (found, refused_search, drained, refused_drain, caught_up) = outcomes;
 
+    // The witness: each operation ran, took the secrets in, and was
+    // recorded, so a log without them is not a log of nothing.
     assert!(drained.answered >= 1, "{drained:?}");
     assert!(caught_up.is_ok(), "{caught_up:?}");
     assert_eq!(refused_drain, CoreError::NoCursor);

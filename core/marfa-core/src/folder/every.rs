@@ -1217,6 +1217,8 @@ mod tests {
         .unwrap();
         let classes = lock(&machine.classes).clone();
         assert_eq!(classes.len(), 2);
+        // The witness: this thread is not at utility until the supervisor
+        // lowers it, so each folder's thread took its class from the supervisor.
         assert_ne!(
             crate::priority::current_class(),
             libc::qos_class_t::QOS_CLASS_UTILITY as u32
@@ -1277,6 +1279,8 @@ mod tests {
         assert!(entry.contains("\"dir\": \"/gone0\""), "{entry}");
         assert!(entry.contains("\"reason\": \"missing\""), "{entry}");
 
+        // The witness: one that is back is watched, and the rest are told
+        // together still.
         lock(&machine.missing).retain(|missing| missing != Path::new("/gone0"));
         machine.opens("/gone0", vec![Ok(Goes::Lasts)]);
         let machine_back = machine;
@@ -1338,6 +1342,7 @@ mod tests {
             "a reason was told at every try, or a changed one not at all"
         );
         assert_eq!(count(&machine, "watching /a"), 1);
+        // The witness that it was tried at every turn, though told once.
         assert_eq!(machine.opened("/held"), 5);
     }
 
@@ -1370,6 +1375,7 @@ mod tests {
             "{:?}",
             machine.told()
         );
+        // The witness: the folder elsewhere started, and said nothing of storage.
         assert!(
             !machine
                 .told()
@@ -1618,6 +1624,7 @@ mod tests {
             done
         });
         result.unwrap();
+        // The witness that it was hung throughout: it had not started.
         let told = lock(&at_release).clone();
         assert!(!told.is_empty());
         assert!(told.iter().all(|told| !told.contains("/hung")), "{told:?}");
@@ -1663,6 +1670,7 @@ mod tests {
         let process = &kept["processes"][0];
         assert_eq!(process["pid"], 7);
         assert!(process["ended_at"].is_string(), "{kept}");
+        // The witness that the folders were watched before the stop.
         assert_eq!(count(&machine, "watching /a"), 1);
         for dir in ["/a", "/c"] {
             assert_eq!(folder_of(&kept, dir).unwrap()["watching"], false, "{kept}");
@@ -1731,6 +1739,7 @@ mod tests {
             Vec::<Option<(bool, Option<String>)>>::new(),
             "its watch was started again, but it had not recovered"
         );
+        // The witness: a folder that lasts is shown as watched.
         assert!(lasting.load(Ordering::SeqCst));
     }
 
@@ -1750,6 +1759,8 @@ mod tests {
             if matches!(state, Some((_, Some(_)))) {
                 failed.store(true, Ordering::SeqCst);
             }
+            // The witness for the test above: with the hold allowed to pass,
+            // the same folder is shown as watched, and its reason is gone.
             failed.load(Ordering::SeqCst)
                 && state == Some((true, None))
                 && count(machine, "watching /a") == 2
@@ -1817,6 +1828,7 @@ mod tests {
             vec!["watching /asked", "handed /asked", "taken back /asked"],
             "a folder held by the command it was let go to was said not to be watched, or let go twice"
         );
+        // The witness that it was tried at every turn, though told once.
         assert_eq!(machine.opened("/asked"), 7);
         assert_eq!(count(&machine, "watching /a"), 1);
         assert_eq!(count(&machine, "/a reach"), 1);
@@ -1975,6 +1987,7 @@ mod tests {
         assert!(!follows(&registry, "https://one.test"));
         stored(&registry, temp.path(), "one", Some("https://one.test"));
         assert!(follows(&registry, "https://one.test"));
+        // The witness: a credential for another server reaches none of them.
         assert!(!follows(&registry, "https://two.test"));
         stored(&registry, temp.path(), "fresh", None);
         assert!(follows(&registry, "https://two.test"));

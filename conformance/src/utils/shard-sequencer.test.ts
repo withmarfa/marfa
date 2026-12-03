@@ -113,6 +113,7 @@ describe("the sequencer vitest runs for --shard", () => {
   });
 
   it("leaves a file run apart out of every shard, where a run without --shard keeps it", async () => {
+    // The witness: the file exists and a whole run takes it.
     expect(apart.length).toBeGreaterThan(0);
     for (const id of apart) {
       expect(specs.map((spec) => spec.moduleId)).toContain(id);

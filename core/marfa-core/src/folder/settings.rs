@@ -643,6 +643,7 @@ mod tests {
             assert!(message.contains(setting), "{message}");
             assert!(message.contains("marfa folders update"), "{message}");
         }
+        // The witness: defaults at the bound are taken.
         assert!(
             read(json!({
                 "defaults": { "tags": ["a".repeat(128)], "properties": { "named": 1 } }
@@ -679,6 +680,7 @@ mod tests {
             assert!(message.contains("first_placement"), "{message}");
             assert!(message.contains("core.note"), "{message}");
         }
+        // The witness: the same directories without the refused part are taken.
         for dir in ["Notes/Tickets", "Notes/./Tickets/Open", "Notes", "ab:c/d"] {
             assert!(
                 read(json!({ "first_placement": { "core.note": dir } })).is_ok(),
@@ -878,6 +880,7 @@ mod tests {
         }
         let starred = read(json!({ "query": { "types": ["*"] } })).unwrap();
         assert_eq!(starred.new_type(&catalog), "core.note");
+        // The witness: a named type still holds only itself.
         let named = read(json!({ "query": { "types": ["core.bookmark"] } })).unwrap();
         assert!(!named.holds_type(&catalog, "core.note"));
     }

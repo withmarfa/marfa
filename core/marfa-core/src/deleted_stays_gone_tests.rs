@@ -214,6 +214,7 @@ fn delayed_after(removal: Removal, marked: bool) -> (bool, bool) {
 #[test]
 fn a_row_removed_here_stays_gone_through_older_events_and_a_reopen() {
     for removal in [Removal::View, Removal::Purge] {
+        // The witness: with no mark, the delayed events put both back.
         assert_eq!(
             delayed_after(removal, false),
             (true, true),
@@ -511,6 +512,7 @@ fn an_edge_deleted_here_stays_gone_through_older_events_and_a_reopen() {
             )])],
         );
         core.catch_up().unwrap();
+        // The witness is the run with no mark, which takes the edge back.
         assert_eq!(
             edge_held(&core, "link"),
             !marked,
@@ -692,6 +694,7 @@ fn a_row_deleted_to_the_bin_needs_no_mark_since_its_answer_is_later() {
         Some(("trashed".into(), 1)),
         "an event from before the delete brought the row out of the bin"
     );
+    // The witness: an event later than the delete's answer is applied.
     server.on(
         "/events",
         vec![replay(&[(
@@ -787,6 +790,7 @@ fn a_removal_whose_read_says_nothing_is_let_go_and_never_read_again() {
         dir.path(),
         certified(scripted::refusal(403, "forbidden")),
     );
+    // The witness: the removal is kept for a check to read.
     assert_eq!(removals(&core).len(), 1);
     let reads = server.seen("/items/binned").len();
     server.on("/events", vec![another_event("12")]);
@@ -930,6 +934,7 @@ fn an_edge_made_again_and_its_delete_withdrawn_keeps_the_first_deletes_mark() {
     store::upsert_edge(&core.conn().unwrap(), &again).unwrap();
     core.delete_edge("link").unwrap();
     store::withdraw_edge_writes(&core.conn().unwrap(), "link", None).unwrap();
+    // The witness: the withdrawal put the edge back, so it undid the delete.
     assert!(edge_held(&core, "link"));
     assert!(
         removed(&core),

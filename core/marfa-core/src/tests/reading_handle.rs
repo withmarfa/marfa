@@ -886,6 +886,7 @@ fn a_clean_store_stays_unchanged_and_a_new_log_stays_empty_after_a_read() {
         assert_eq!(left.len(), 0, "a reader wrote into the log");
     }
 
+    // The witness: the same read through a writable open changes the file.
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute("DELETE FROM meta WHERE key = ?1", [store::META_STORE_ID])
         .unwrap();

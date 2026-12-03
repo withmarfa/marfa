@@ -277,6 +277,7 @@ fn a_copy_that_looked_within_the_interval_asks_nothing() {
     core.catch_up().unwrap();
     assert_eq!(asks(&server), 0);
 
+    // The witness: the same copy past its interval does ask.
     owed(&core);
     server.on(
         "/items/bulk-get",

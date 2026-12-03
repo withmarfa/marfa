@@ -306,6 +306,8 @@ mod tests {
         let homes = [home];
         assert_eq!(found(&icloud, &homes), Some(StorageCause::ICloudDrive));
         assert_eq!(found(&provider, &homes), Some(StorageCause::CloudService));
+        // The witness: the same home and the same checks find nothing for a
+        // directory elsewhere in it.
         assert_eq!(found(&elsewhere, &homes), None);
     }
 
@@ -349,6 +351,7 @@ mod tests {
         ];
         assert_eq!(found(&one, &homes), Some(StorageCause::CloudService));
         assert_eq!(found(&other, &homes), Some(StorageCause::ICloudDrive));
+        // The witness: with only the first home, the second's is not found.
         assert_eq!(found(&other, &homes[..1]), None);
     }
 
@@ -364,6 +367,7 @@ mod tests {
             cause_of(&documents, &homes, &reported, &local),
             Some(StorageCause::CloudSynced)
         );
+        // The witness: the same answer, asked of a directory it is false for.
         assert_eq!(cause_of(&downloads, &homes, &reported, &local), None);
         let all = |_: &Path| true;
         let icloud = made(&homes[0], "Library/Mobile Documents/notes");
@@ -426,6 +430,7 @@ mod tests {
     #[test]
     fn the_file_system_of_an_ordinary_directory_is_read_and_is_not_a_network_one() {
         let temp = tempdir();
+        // The witness: the call reads a file system at all.
         assert!(rustix::fs::statfs(temp.path()).is_ok());
         assert_eq!(network_file_system(temp.path()), None);
         assert_eq!(storage_cause(temp.path()), None);
@@ -488,6 +493,8 @@ mod tests {
         git(&repo, &["add", ".gitignore", "tracked"]);
         assert!(git_tracked(&repo.join("tracked")));
         assert!(git_tracked(&repo));
+        // The witness above: the same repository, so each of these is a
+        // directory git is asked about and does not track.
         assert!(!git_tracked(&repo.join("untracked")));
         assert!(!git_tracked(&repo.join("marfa")));
         assert!(!git_tracked(&repo.join("empty")));

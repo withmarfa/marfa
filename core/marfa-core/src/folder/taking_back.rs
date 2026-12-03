@@ -251,6 +251,8 @@ mod tests {
         let (_temp, dir) = bound_folder();
         let taken = take(&dir, |_| Some(false), &AtomicBool::new(false), || {}).unwrap();
         assert!(matches!(taken, TakeBack::Unlisted));
+        // The witness: the same folder, unlisted before it was let go too,
+        // was never the registry's to lose.
         let taken = taking_back(
             &dir,
             Some(false),
@@ -293,6 +295,7 @@ mod tests {
             refused,
             Err(WatchError::Core(CoreError::Store(_)))
         ));
+        // The witness: one that can clear is tried again.
         let tries = AtomicUsize::new(0);
         let taken = taking_back(
             &dir,

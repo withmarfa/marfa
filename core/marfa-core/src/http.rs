@@ -2998,6 +2998,7 @@ mod tests {
             }));
             let http = if renews { http } else { http.without_renewal() };
             assert!(http.item("x").is_err());
+            // The witness is the transport that renews: it renews and sends again.
             let (sent, renewed) = if renews { (2, 1) } else { (1, 0) };
             assert_eq!(server.seen("/items/x").len(), sent, "renews: {renews}");
             assert_eq!(renewals.load(Ordering::SeqCst), renewed, "renews: {renews}");
@@ -3106,6 +3107,7 @@ mod tests {
             Err(CoreError::Unauthorized { code, .. }) if code == "insufficient_user_authentication"
         ));
         assert_eq!(renewals.load(std::sync::atomic::Ordering::SeqCst), 0);
+        // The witness: a plain 401 is renewed.
         server.on(
             "/items/x",
             vec![crate::scripted::refusal(401, "unauthorized")],
@@ -3143,6 +3145,7 @@ mod tests {
                 assert!(refused.is_environmental());
             }
         }
+        // The witness: the same refusals naming the contract are the server's.
         server.on(
             "/items/x",
             vec![crate::scripted::refusal(401, "unauthorized")],
@@ -3746,6 +3749,7 @@ mod tests {
             (413, "request_too_large", true)
         );
 
+        // The witness: the same cut in any other answer stays a failure.
         let (url, serving) = serve(
             format!(
                 "HTTP/1.1 200 OK\r\n{CONTRACT_HEADER}: {CONTRACT_VERSION}\r\nContent-Length: 100\r\n\r\n{{"
@@ -3981,6 +3985,7 @@ mod tests {
         let mut text = String::new();
         reader.read_to_string(&mut text).unwrap();
         assert_eq!(text, "0123456789");
+        // The witness: the same trickle, read whole, runs out of its budget.
         assert!(matches!(
             budgets(&trickling(false)).call(get(&["items"], false)),
             Err(CoreError::Network(_))
@@ -4120,6 +4125,7 @@ mod tests {
             .fetch(post(&["restore"]), true);
         assert_eq!(waited.unwrap().status, 200);
         serving.join().unwrap();
+        // The witness: the same slow answer, on a call that is not marked, runs out of its budget.
         let (url, serving) = works_for(Duration::from_millis(1_200), true);
         assert!(matches!(
             budgets(&url).fetch(post(&["restore"]), true),
@@ -4150,6 +4156,7 @@ mod tests {
         serving.join().unwrap();
         assert!(said.contains("may still be working"), "{said}");
         assert!(said.ends_with("Check with the check."), "{said}");
+        // The witness: a call never marked says only that the request failed.
         let (url, serving) = works_for(Duration::from_millis(100), false);
         let Err(CoreError::Network(plain)) = Http::new(&url, "k")
             .unwrap()
@@ -4265,6 +4272,7 @@ mod tests {
                 .status,
             201
         );
+        // The witness: the same late answer to a call that sends no file runs out.
         let late = serving(Duration::from_millis(1_500));
         assert!(matches!(
             late.call(Call {
@@ -4782,6 +4790,7 @@ mod tests {
             }
         });
         let agents = Agents::new(Agent::config_builder);
+        // The witness: a redirect with no user info is followed.
         let plain = agents.get(&format!("http://127.0.0.1:{target}/plain"), &[], 2);
         assert_eq!(plain.unwrap().status().as_u16(), 200);
         let refused = agents.get(&format!("http://127.0.0.1:{target}/carrying"), &[], 2);

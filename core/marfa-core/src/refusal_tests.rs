@@ -485,6 +485,7 @@ fn a_move_into_a_type_that_does_not_declare_the_status_word_is_refused() {
         core.get(&waiting).unwrap().unwrap().r#type,
         "app.acme.chore"
     );
+    // The witness: a row holding a word the type declares moves.
     let open = held("completed");
     core.update_item(&open, &to_task).unwrap();
     assert_eq!(core.get(&open).unwrap().unwrap().r#type, "core.task");
@@ -624,6 +625,7 @@ fn a_declaration_is_held_to_the_text_rules_a_registration_applies() {
         };
         assert!(message.contains(refused), "{definition}: {message}");
     }
+    // The witness: the same text at its limit, and empty guidance on an app type, are declared.
     core.declare_types(&[
         serde_json::json!({ "id": "app.acme.entry", "description": over(200), "fields": fields }),
         serde_json::json!({ "id": "app.acme.note", "guidance": "", "fields": fields }),
@@ -751,6 +753,9 @@ fn a_float_a_binding_hands_over_is_held_in_the_digits_the_server_serves() {
             })
             .unwrap();
         assert_eq!(row, format!(r#"{{"n":{served},"list":[{served}]}}"#));
+        // The witness that the text differs and the number does not: the write
+        // carries the float as it was given, which the server reads as the
+        // same number.
         let payload = payload_of(&core, &queued);
         assert_eq!(payload["properties"]["n"].as_f64(), Some(number));
     }

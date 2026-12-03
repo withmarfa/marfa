@@ -61,6 +61,8 @@ fn forgetting_named_writes_leaves_a_body_answer_nobody_named() {
         core.queue().unwrap().iter().any(|row| row.id == edge),
         "the body rule discarded a refused edge create nobody named"
     );
+    // The witness, and the later call that does take it: the body rule
+    // still reads the answer, so clearing everything discards it.
     core.forget_answered().unwrap();
     assert!(
         core.queue().unwrap().iter().all(|row| row.id != edge),

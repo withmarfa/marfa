@@ -322,6 +322,7 @@ fn a_refused_write_of_another_kind_stays_though_the_edge_is_held() {
     let fixture = fixture();
     let folder = &fixture.folder;
     held(&fixture, "edge", ONE_TO_ONE, json!({}));
+    // The witness: a refused create beside them goes.
     let create = seeded(&fixture, "create", ONE_TO_ONE, json!({}));
     let conn = folder.core.conn().unwrap();
     conn.execute(
@@ -572,6 +573,7 @@ fn only_an_edge_the_server_gave_the_copy_proves_a_refused_create_satisfied() {
     folder.clear_answered().unwrap();
     assert!(in_queue(folder, &refused), "an edge with a read owed");
 
+    // The witness: with all of that gone, the server's edge proves it.
     execute(folder, "DELETE FROM read_backs", []);
     folder.clear_answered().unwrap();
     assert!(!in_queue(folder, &refused));
@@ -634,6 +636,7 @@ fn a_refused_create_with_a_read_or_a_receipt_owed_stays() {
     )
     .unwrap();
     let unsent = seeded_at(&fixture, "unsent", "0", "refused", ONE_TO_ONE, json!({}));
+    // The witness: one with none of those goes.
     let plain = seeded(&fixture, "plain", ONE_TO_ONE, json!({}));
 
     folder.clear_answered().unwrap();
@@ -805,6 +808,7 @@ fn a_later_create_that_may_never_be_sent_does_not_take_an_older_refused_one_with
         execute(folder, "DELETE FROM queue WHERE id = ?1", [id]);
     }
 
+    // The witness: a create still to be sent, or refused by the server, does.
     seeded_at(&fixture, "blocked", "0", "blocked", ONE_TO_ONE, json!({}));
     folder.clear_answered().unwrap();
     assert!(!in_queue(folder, &older));

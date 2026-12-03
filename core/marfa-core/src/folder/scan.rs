@@ -3103,6 +3103,7 @@ mod tests {
             assert_eq!((text.as_str(), reason), ("", Some(NOT_UTF8)), "{name}");
             let (text, reason) = kept_text(Path::new(name), &wide);
             assert_eq!((text.as_str(), reason), ("", Some(HOLDS_NUL)), "{name}");
+            // The witness: the same name with text in it keeps the text.
             let (text, reason) = kept_text(Path::new(name), b"a note\n");
             assert_eq!((text.as_str(), reason), ("a note\n", None), "{name}");
         }

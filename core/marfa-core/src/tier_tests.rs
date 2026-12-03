@@ -183,6 +183,7 @@ fn a_lookup_the_server_cannot_answer_now_holds_the_create() {
             bodies(&server, "/items").is_empty(),
             "a create went before its key was looked up"
         );
+        // The witness: the next pass, answered, sends it.
         server.on("/items/lookup", vec![found(&["article-1"])]);
         core.drain().unwrap();
         let sent = bodies(&server, "/items");
@@ -462,6 +463,7 @@ fn only_a_keyed_create_whose_tier_the_slice_chose_is_looked_up() {
             None
         );
     }
+    // The witness: a key the copy holds no row under is chosen a tier.
     let chosen = core.create_item(&keyed("article-1", None)).unwrap();
     assert_eq!(
         store::chosen_tier(&core.conn().unwrap(), &chosen.id).unwrap(),
@@ -625,6 +627,7 @@ fn a_source_learned_for_another_credential_is_not_taken_for_the_one_in_use() {
         Some(Tier::Library),
         "a create under a new credential was matched to a row under the old credential's source, so the drain will not decide its tier"
     );
+    // The witness: under the credential it was learned for, the row is matched.
     drop(core);
     let core = open(&server, dir.path());
     let matched = core.create_item(&unsourced("held-1")).unwrap();

@@ -233,6 +233,7 @@ mod tests {
         let (temp, state) = state();
         let held = holder(&state);
         let mut requests = Requests::of(&state);
+        // The witness: no request before one is made.
         assert!(!requests.asked());
         std::thread::scope(|scope| {
             let asking =
@@ -285,6 +286,7 @@ mod tests {
             "{message}"
         );
         assert!(message.contains(REQUEST_LOCK), "{message}");
+        // The witness: with the request made, the same holder is asked.
         let _held = holder(&state);
         assert_eq!(
             claim_asking(&state, temp.path(), Duration::from_millis(300), false).err(),

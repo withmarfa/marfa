@@ -124,6 +124,7 @@ fn set_aside(path: &Path) -> SetAside {
 #[test]
 fn a_store_damaged_outside_its_queue_is_refused_by_name_with_its_writes_counted() {
     let (_dir, path, queued) = store_with(2);
+    // The witness: the store opens and reads before it is damaged.
     Core::check_store(&path).unwrap();
     damage_table(&path, "items");
     let before = bytes(&path);
@@ -532,6 +533,7 @@ fn mark_carrying(path: &Path) {
 fn every_operation_gives_the_same_set_aside_flag_for_a_damaged_store_with_a_set_aside_marked() {
     let (_dir, path, _) = store_with(1);
     damage_table(&path, "items");
+    // The witness: with no set-aside the flag is false wherever it is given.
     for (name, flag) in stopped_flags(&path) {
         assert_ne!(flag, Some(true), "{name}");
     }
@@ -579,6 +581,7 @@ fn removing_losing_all_goes_for_a_queue_with_one_readable_write_and_one_that_doe
         )
         .unwrap();
     }
+    // The witness: the queue does not list, though one write in it reads.
     assert!(matches!(Core::read_unsent(&path), Err(CoreError::Store(_))));
     assert!(matches!(
         Core::remove_store(&path, &store::confirmation(&[])),
@@ -703,6 +706,7 @@ fn a_store_another_core_writes_is_neither_checked_nor_set_aside() {
 
 #[test]
 fn a_writer_that_meets_damage_leaves_the_log_and_the_file_as_they_were() {
+    // The witness: a store that reads loses its log into the file at close.
     let (_held, healthy, _) = store_with(1);
     in_log(
         &healthy,
@@ -737,6 +741,7 @@ fn a_folders_store_whose_header_is_damaged_is_not_removed_or_replaced() {
     overwrite(&path, 0, 100);
     let before = bytes(&path);
 
+    // The witness: the same file anywhere else is removed.
     let elsewhere = dir.path().join("copy.sqlite");
     std::fs::copy(&path, &elsewhere).unwrap();
     Core::remove_store_losing_all(&elsewhere).unwrap();
@@ -775,6 +780,8 @@ fn a_listed_folders_store_reached_by_another_name_is_not_removed() {
     std::os::unix::fs::symlink(&state, &link).unwrap();
     let path = link.join(store::FOLDER_STORE);
 
+    // The witness: unlisted, the folder's state reached by another name is
+    // taken for a store of its own.
     overwrite(&path, 0, 100);
     let copy = bytes(&path);
     Core::remove_store_losing_all(&path).unwrap();
@@ -877,6 +884,8 @@ fn a_file_a_set_aside_did_not_make_is_left_where_it_makes_the_new_store() {
     let damaged_bytes = bytes(&path);
     let made = beside(&path, ".carrying");
 
+    // The witness: what a set-aside made before it carried anything is its
+    // own, and is made again.
     {
         let conn = store::open(&made).unwrap();
         store::meta_set(&conn, "set_aside_making", "true").unwrap();
@@ -1046,6 +1055,7 @@ fn a_set_aside_that_cannot_read_which_instance_a_write_held_record_unread_was_ma
     set_aside(&path);
     let core = Core::open(&path, None).unwrap();
     let conn = core.conn().unwrap();
+    // The witness: the instance itself still reads.
     assert_eq!(
         store::meta_get(&conn, store::META_INSTANCE_ID)
             .unwrap()
@@ -1113,6 +1123,8 @@ fn verdict_of(path: &Path, id: &str) -> (Option<crate::Verdict>, Option<String>)
 
 #[test]
 fn a_carried_write_whose_guarding_record_does_not_read_is_held() {
+    // The witness: with its record read, the edge is carried waiting, and
+    // the record goes with it.
     let (_held, path, edge) = store_with_a_lost_bodys_edge();
     damage_table(&path, "items");
     let done = set_aside(&path);
@@ -1194,6 +1206,7 @@ fn a_log_with_no_store_of_a_set_asides_beside_it_is_left_and_named() {
         assert!(!beside(&path, ".damaged-1").exists(), "{name}{log}");
         assert!(!beside(&path, name).exists(), "{name}{log}");
 
+        // The witness: with the log moved, the set-aside goes ahead.
         std::fs::remove_file(&stray).unwrap();
         assert_eq!(set_aside(&path).carried, 1, "{name}{log}");
     }
@@ -1359,6 +1372,7 @@ fn a_write_held_record_unread_keeps_its_reason_when_the_copy_moves_to_another_in
     built_from_another_instance(&core);
     let conn = core.conn().unwrap();
     let reason = |id: &str| store::queued_write(&conn, id).unwrap().unwrap().reason;
+    // The witness: a write that was waiting is held for the instance.
     assert_eq!(reason(&waiting.id).as_deref(), Some("instance_changed"));
     assert_eq!(reason(&edge).as_deref(), Some("record_unread"));
 }
@@ -1438,6 +1452,7 @@ fn a_write_held_record_unread_whose_instance_changed_needs_a_second_release() {
     let (_dir, path, queued) = carried_record_unread(2);
     let core = Core::open(&path, None).unwrap();
     let (first, second) = (&queued[0].id, &queued[1].id);
+    // The witness: with the instance unchanged, one release sends it.
     assert!(core.release(second).unwrap());
     assert_eq!(reason_of(&core, second), None);
 
@@ -1451,6 +1466,8 @@ fn a_write_held_record_unread_whose_instance_changed_needs_a_second_release() {
 
 #[test]
 fn a_later_set_aside_keeps_record_unread_writes_held_for_the_instance() {
+    // The witness: with the instance unchanged, a later set-aside's store
+    // sends the write on one release.
     for (damaged, moved, held) in [("items", false, false), ("items", true, true)] {
         let (_dir, path, queued) = carried_record_unread(1);
         if moved {
@@ -1537,6 +1554,8 @@ fn a_conditional_release_of_a_batch_member_checks_its_reason_before_releasing_th
 
 #[test]
 fn a_row_batch_released_from_record_unread_is_held_for_the_instance_as_one() {
+    // The witness: with the instance unchanged, a release by reason sends
+    // the batch.
     let (_dir, path, queued) = carried_record_unread(2);
     let core = Core::open(&path, None).unwrap();
     one_batch(&core, &queued);
@@ -1611,6 +1630,8 @@ fn emptied_with_log(count: usize) -> (tempfile::TempDir, PathBuf, Vec<QueuedWrit
 
 #[test]
 fn every_open_refuses_an_empty_file_whose_log_holds_writes_and_a_set_aside_carries_them() {
+    // The witness: a log with nothing committed beside an empty file is an
+    // empty store, which opens.
     let (_dir, path, _) = store_with(0);
     store::remove(&path).unwrap();
     empty_with_log(&path, false);
@@ -1805,6 +1826,8 @@ fn present_beside(path: &Path) -> Vec<std::ffi::OsString> {
 
 #[test]
 fn a_write_refused_unsent_whose_record_does_not_read_is_held_past_its_dependencys_release() {
+    // The witness: with its record read, the edge is carried refused, and
+    // releasing the dead write it depends on releases it.
     for (damaged, kept) in [("items", None), ("body_edges", Some("record_unread"))] {
         let (_dir, path, edge) = store_with_a_lost_bodys_edge();
         let body: String = {
@@ -1896,6 +1919,7 @@ fn a_device_store_in_a_folder_named_like_a_folders_state_is_set_aside() {
     let dir = folder_in_temp();
     let state = dir.path().join(crate::folder::STATE_DIR);
     std::fs::create_dir(&state).unwrap();
+    // The witness: the folder's store's name, in any case, is refused.
     for name in [
         store::FOLDER_STORE.to_string(),
         store::FOLDER_STORE.to_uppercase(),
@@ -1938,6 +1962,7 @@ fn a_device_store_in_a_listed_folders_state_by_another_name_is_set_aside() {
         .unwrap();
     let link = dir.path().join("elsewhere");
     std::os::unix::fs::symlink(&state, &link).unwrap();
+    // The witness: the folder's store's name there is refused.
     let folders = link.join(store::FOLDER_STORE);
     drop(Core::open(&folders, None).unwrap());
     damage_table(&folders, "items");
@@ -2019,6 +2044,8 @@ fn cached(path: &Path, name: &str) -> bool {
 
 #[test]
 fn bytes_a_set_aside_could_not_read_every_write_for_stay_until_the_store_set_aside_goes() {
+    // The witness: after a set-aside that read every write, a trim takes
+    // the bytes no carried write names.
     let (_dir, path, hash) = store_with_bytes();
     damage_table(&path, "items");
     assert!(set_aside(&path).whole);
@@ -2102,6 +2129,7 @@ fn an_earlier_set_asides_kept_bytes_survive_a_later_set_aside_that_cannot_read_m
     trim_at_nothing(&path);
     assert!(cached(&path, &hex));
     assert!(cached(&path, FETCHED));
+    // The witness: once the earlier store set aside is gone, a trim takes them.
     store::remove(Path::new(&first.set_aside)).unwrap();
     trim_at_nothing(&path);
     assert!(!cached(&path, FETCHED));

@@ -757,6 +757,8 @@ fn a_read_started_for_work_at_utility_runs_at_utility_and_one_for_other_work_doe
                 .unwrap()
         })
     };
+    // The witness: asked for from work at the default class, the read is not
+    // lowered.
     assert_ne!(read(false), UTILITY);
     assert_eq!(read(true), UTILITY);
 }
@@ -827,6 +829,7 @@ fn a_stop_ends_a_drain_waiting_on_a_lookup_or_the_credentials_own_source() {
             "{path}: sent after the stop"
         );
 
+        // The witness: the same drain, no longer held, sends the create.
         late.store(true, Ordering::Relaxed);
         let report = core.drain().unwrap();
         assert_eq!(report.answered, 1, "{path}: {report:?}");
@@ -876,6 +879,7 @@ fn a_stop_ends_a_drain_waiting_on_a_read_back_and_leaves_the_read_owed() {
         "the read the stop cut short was not kept owed"
     );
 
+    // The witness: the next drain makes the read and sends nothing again.
     late.store(true, Ordering::Relaxed);
     core.drain().unwrap();
     assert!(

@@ -64,6 +64,7 @@ fn an_open_that_writes_waits_for_another_connections_write() {
         .unwrap();
         shipped
     };
+    // The witness for the other test's unchanged data_version: an open that writes moves it.
     let watching = rusqlite::Connection::open(&path).unwrap();
     let before = store::data_version(&watching).unwrap();
     let other = holding_a_write(&path);
