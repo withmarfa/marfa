@@ -21,14 +21,12 @@ let ctx: TestContext;
 let apiUrl: string;
 let apiKey: string;
 
-/** What a caller can observe of one answer. */
 interface Seen {
   status: number;
   headers: Record<string, string>;
   body: unknown;
 }
 
-/** Headers that differ between any two requests, whatever they asked. */
 const PER_REQUEST_HEADERS = new Set(["date", "x-request-id"]);
 
 async function ask(
@@ -57,7 +55,6 @@ async function ask(
   };
 }
 
-/** The answer with the id it named written out of it, so two ids compare. */
 function without(seen: Seen, id: string): Seen {
   return {
     ...seen,
@@ -77,7 +74,6 @@ afterAll(async () => {
 });
 
 describe("an item the key cannot read answers as a missing one", () => {
-  /** Reads and writes notes, reads tasks, and holds nothing on bookmarks. */
   let key: string;
   let hidden: string;
   let hiddenTrashed: string;
@@ -155,12 +151,9 @@ describe("an item the key cannot read answers as a missing one", () => {
     method: string;
     path: (id: string) => string;
     body?: (id: string) => unknown;
-    /** Which unreadable item the door is asked of. */
     unreadable?: () => string;
-    /** An item the key may reach there, and what the door answers for it. */
     witness: () => Promise<string>;
     served: number;
-    /** What an id no item holds answers there, if not `404 item_not_found`. */
     absent?: (seen: Seen) => void;
   }
 
@@ -591,8 +584,6 @@ describe("an item the key cannot read answers as a missing one", () => {
     const entry = (source: string) => ({
       edges: [{ from_id: source, to_id: task, edge_type: "about" }],
     });
-    // Each door, asked of an item that exists and of an id nothing holds, and
-    // what a key reaching one type is answered there.
     type Reached = [
       string,
       string,
@@ -804,8 +795,6 @@ describe("an item the key cannot read answers as a missing one", () => {
   });
 
   it("an outbound term naming an item it cannot read matches the readable edges to it", async () => {
-    // A readable edge names its target whoever reads it (`edges/to-named`), so
-    // the term answers from that edge, as a device holding it does.
     const pointer = await note();
     const into = await client.createEdge({
       from_id: pointer,

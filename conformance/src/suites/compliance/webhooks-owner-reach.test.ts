@@ -11,19 +11,11 @@ import {
 import { controlRequest } from "../../utils/control-request.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 
-/**
- * A credential holding both `keys.manage` and `webhooks.manage` reaches every
- * maker's subscriptions to read and remove them, and changes only its own.
- */
-
 let server: FreshServer;
-/** An owner's key holding every permission and every map. */
 let owner: string;
-/** A key holding `webhooks.manage` alone. */
 let maker: string;
 let makerId: string;
 let app: { token: string; clientId: string };
-/** Each maker's subscription: the owner's, the plain key's and the app's. */
 let own: string;
 let keys: string;
 let apps: string;

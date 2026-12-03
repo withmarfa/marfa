@@ -1,8 +1,3 @@
-/**
- * The view's groups door: `GET /views/{id}/groups` answers each group of the
- * items a saved view lists to the key, with its count.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -36,7 +31,6 @@ type Group = { key: unknown; count: number };
 let batches = 0;
 const writers = new Map<string, MarfaClient>();
 
-/** A source of this test's own, with a key that writes under it. */
 async function freshSource(): Promise<string> {
   batches += 1;
   const source = `${ctx.source}-g${String(batches)}`;

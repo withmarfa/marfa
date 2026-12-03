@@ -19,9 +19,7 @@ import {
 
 /** A server of its own, as these set faults that would hold other deliveries. */
 let server: FreshServer;
-/** Writes the items and reads the audit log. */
 let ownerKey: string;
-/** Holds `webhooks.manage` and reads every type. */
 let makerKey: string;
 
 const SECRET = /^[0-9a-f]{64}$/;
@@ -163,7 +161,6 @@ describe("replacing a webhook's signing secret", () => {
         expect(refused.error?.error.code).toBe("validation_error");
       }
       expect((await held(hook.id)).version).toBe(2);
-      // Naming the secret it already has changes nothing.
       expect((await replace(hook.id, { secret: named })).version).toBe(2);
 
       const id = await note("signed with the secret the caller named");
@@ -296,7 +293,6 @@ describe("replacing a webhook's signing secret", () => {
         });
         expect(bare.status).toBe(401);
       }
-      // Nothing above touched either, and each maker may.
       expect((await held(hook.id)).version).toBe(1);
       expect((await replace(hook.id)).version).toBe(2);
       const own = await as(app.token).replaceWebhookSecret(apps.id);

@@ -67,7 +67,6 @@ async function fired(name: string): Promise<number | undefined> {
   return (await server.faults()).find((fault) => fault.name === name)?.fired;
 }
 
-/** The position and reach a copy stream announces once it is live. */
 async function copyProof(): Promise<{ cursor: string; reach: string }> {
   const tap = await open({ query: COPY_QUERY });
   const events = await tap.until(named("stream_live"), "the copy stream live");
@@ -120,7 +119,6 @@ describe("a stream whose read of the log fails", () => {
     expect(incomplete(tap.events).reason).toBe("read_failed");
     expect(await fired("fail:stream-head")).toBe(1);
 
-    // The same request, with the head readable, opens and goes live.
     const proof = await copyProof();
     expect(proof.reach).toMatch(/^[0-9a-f]{64}$/);
   });

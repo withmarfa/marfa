@@ -1,9 +1,3 @@
-/**
- * The view's items door: `GET /views/{id}/items` lists what a saved view
- * lists, in its sort order, to the keys that can read both the view and the
- * items.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -39,10 +33,6 @@ afterAll(async () => {
 let batches = 0;
 const writers = new Map<string, MarfaClient>();
 
-/**
- * A source of this test's own, so a view of it lists only what the test made.
- * A write names its own key's source, so each source has a key of its own.
- */
 async function freshSource(): Promise<string> {
   batches += 1;
   const source = `${ctx.source}-v${String(batches)}`;
@@ -112,7 +102,6 @@ async function viewOf(
   return r.data.item.id;
 }
 
-/** Every item the view lists, page by page. */
 async function listed(
   id: string,
   limit = 2,

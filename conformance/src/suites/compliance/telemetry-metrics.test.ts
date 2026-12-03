@@ -12,12 +12,7 @@ import {
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
 
-/**
- * Metrics are set by the same stored settings as traces and log records. A
- * server collects them once a minute, which no fixture waits for: a stop
- * sends one last collection, so each case reads what arrived once the server
- * has stopped.
- */
+// A server collects metrics once a minute, which no fixture waits for: a stop sends one last collection, so each case reads what arrived once the server has stopped.
 const started: { stop(): Promise<void> }[] = [];
 
 afterEach(async () => {
@@ -81,7 +76,6 @@ type Batch = {
   }[];
 };
 
-/** What the receiver was sent as metrics. */
 function metricsOf(sinks: FaultSinks): {
   resource: Record<string, string>;
   metric: Metric;
@@ -107,7 +101,6 @@ function plain(attributes: Attributes | undefined): Record<string, string> {
   );
 }
 
-/** The header `name` of each metrics post. */
 function carried(sinks: FaultSinks, name: string): (string | undefined)[] {
   return sinks.exports
     .filter((post) => post.signal === "metrics")
@@ -117,7 +110,6 @@ function carried(sinks: FaultSinks, name: string): (string | undefined)[] {
     });
 }
 
-/** An id of the shape the server takes, which names no item. */
 function missingId(): string {
   const time = Date.now().toString(16).padStart(12, "0");
   const random = randomBytes(10).toString("hex");
@@ -133,7 +125,6 @@ async function describedBy(
   return (await response.json()) as { instance_id: string; version: string };
 }
 
-/** A request with a method `fetch` does not take, answered whatever it is. */
 function ask(server: FreshServer, method: string, path: string): Promise<void> {
   const url = new URL(path, server.apiUrl);
   return new Promise((resolve, reject) => {
@@ -153,7 +144,6 @@ describe("the metrics", () => {
       const sinks = await receiver();
       const server = await boot("telemetry-metrics-export", {
         ...sinks.serverEnv(),
-        // No trace is kept, and every request is still counted.
         MARFA_OTEL_SAMPLE_RATIO: "0",
         MARFA_OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=test,team=a",
       });
@@ -173,8 +163,6 @@ describe("the metrics", () => {
       );
       expect(unrouted.status).toBe(404);
       await ask(server, "PURGE", "/health");
-      // A request that fails before it streams is recorded, and the stream
-      // that follows is not.
       const refused = await fetch(`${server.apiUrl}/events`);
       expect(refused.status).toBe(401);
       const stream = await fetch(`${server.apiUrl}/events`, { headers: auth });
@@ -296,7 +284,6 @@ describe("the metrics", () => {
       await off.stop();
       expect(sinks.metrics).toEqual([]);
 
-      // A stored value removed falls back to a seed, so the endpoint is stored.
       const unset = await boot("telemetry-metrics-unset");
       await configured(unset, {
         otel_exporter_otlp_endpoint:

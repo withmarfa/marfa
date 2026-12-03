@@ -9,16 +9,6 @@ import {
 } from "../../utils/setup.js";
 import { createNote } from "../../generators/items.js";
 
-/**
- * When an item went to the bin, on the item itself (`items/trashed-at`,
- * `items/trashed-at-null`, `items/trashed-at-fresh`), and the bin's own
- * order (`search-and-filters/bin-order`).
- *
- * The items are created in one order and binned in another, so a listing
- * that still ordered the bin by creation answers a different sequence from
- * one ordered by when each item went there.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 
@@ -42,7 +32,6 @@ async function bin(id: string): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
-/** This file's items in the bin, in the order the listing returned them. */
 async function binned(
   reader: MarfaClient,
   filters: Parameters<MarfaClient["listItems"]>[0] = {},
@@ -128,8 +117,6 @@ describe("the order of the bin", () => {
     const first = await seed("order-a");
     const second = await seed("order-b");
     const third = await seed("order-c");
-    // Binned b, c, a: newest binned first is a, c, b, while creation order
-    // newest first is c, b, a.
     await bin(second.id);
     await bin(third.id);
     await bin(first.id);

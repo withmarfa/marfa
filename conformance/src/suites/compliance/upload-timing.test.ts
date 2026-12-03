@@ -11,22 +11,7 @@ import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { inParts, pause, slowPost } from "../../utils/slow-body.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What a restore and a blob upload do about time, on a server of the
- * fixture's own: the body takes as long as it takes while bytes keep
- * arriving, and the server ends one that stops arriving. The private control
- * socket is the door, because it is the one a fixture can hold a request on
- * for longer than its fixed request deadline, 30 seconds, without waiting for
- * the public listener's 180.
- *
- * A server that keeps a 30-second request deadline checked every 30 seconds,
- * as Node's own is, cuts the body at the second check, a minute in. The long
- * case therefore runs for 66 seconds, a part every 2 seconds, so a server
- * that still cuts it fails here.
- *
- * The server is booted with an idle limit of 3 seconds, so each part comes
- * well inside it and a stall is ended quickly.
- */
+// A server of its own with an idle limit of 3 seconds, so each part comes well inside it and a stall is ended quickly. The private control socket is the door, because a fixture can hold a request on it longer than its 30-second request deadline without waiting for the public listener's 180. A server that checks a 30-second deadline every 30 seconds cuts the body at the second check, a minute in, so the long case runs 66 seconds, a part every 2 seconds.
 const IDLE_MS = 3000;
 const PARTS = 33;
 const GAP_MS = 2000;
@@ -35,12 +20,7 @@ const HEADERS = { "content-type": "application/octet-stream" };
 let server: FreshServer;
 let management: MarfaClient;
 let working: MarfaClient;
-/**
- * The two long uploads run together, so the file waits 66 seconds once. The
- * blob starts a part later and ends only after the restore has answered: a
- * write that lands while a restore writes is refused
- * (`archive/restore-writers-refused`).
- */
+// The two long uploads run together, so the file waits 66 seconds once; the blob starts a part later and ends only after the restore has answered, as a write that lands while a restore writes is refused.
 let longRestore: Promise<Long>;
 let longBlob: Promise<Long>;
 const longRestoreId = uuidv7();
@@ -69,7 +49,6 @@ afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** What the upload spools into while a body arrives. */
 function spooled(): Promise<string[]> {
   return server.scratch();
 }
@@ -97,10 +76,6 @@ interface Long {
   body: string;
 }
 
-/**
- * Sends `body` to `path` in parts, a part every `GAP_MS`, ends it once `after`
- * settles, and says how long it took and what the server answered.
- */
 async function sendSlowly(
   path: string,
   headers: Record<string, string>,

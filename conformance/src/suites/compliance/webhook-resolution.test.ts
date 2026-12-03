@@ -11,18 +11,8 @@ import { PUBLIC_ONLY } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * Which address a delivery connects to when the receiver is named, not
- * numbered.
- *
- * The target answers a name lookup as the case scripts it, with the fault
- * `resolve:<hostname>=<answers>`: one answer for each lookup of that name,
- * the last repeating, and `<checked>><connected>` for an address that the
- * check judges and the socket reaches elsewhere. The first answer is a public
- * address reached on loopback and the second is one nothing listens on, so a
- * target that resolves again after its check connects to the second and
- * misses the receiver, and its fault shows more than one lookup.
- */
+// A fault `resolve:<hostname>=<answers>` scripts a name lookup, the last answer repeating; `<checked>><connected>` is an address the check judges and the socket reaches elsewhere.
+// The first answer is a public address reached on loopback and the second is one nothing listens on, so a target that resolves again after its check connects to the second and misses the receiver.
 const PUBLIC_ADDRESS = "93.184.216.34";
 
 let server: FreshServer;
@@ -45,7 +35,6 @@ function owner(): MarfaClient {
   });
 }
 
-/** A subscription whose URL names `host` and the receiver's port. */
 async function subscribe(host: string, label: string): Promise<string> {
   const port = new URL(receiver.url).port;
   const created = await owner().createWebhook({
@@ -95,7 +84,6 @@ describe("webhook address resolution", () => {
   });
 
   it("connects to the address it checked and does not resolve the name again", async () => {
-    // Registration allows private addresses, so it does not resolve this test name.
     const id = await subscribe("rebind.test", "rebind");
     // The target boots again with private addresses refused, as a production
     // instance runs, and stays so until the file ends.

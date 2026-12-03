@@ -35,7 +35,6 @@ async function revisionOf(id: string): Promise<string> {
   return read.data.revision!;
 }
 
-/** A replacement of `id` that changes only its description. */
 function withDescription(id: string, description: string, revision?: string) {
   return client.replaceType(id, {
     id,

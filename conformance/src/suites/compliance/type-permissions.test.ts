@@ -105,7 +105,6 @@ describe("type-scoped permissions", () => {
       apiKey: keyResp.data.key,
     });
 
-    // `none` overrides the `*` wildcard for this specific type.
     const bookmark = createBookmark();
     const r = await scopedClient.createItem(bookmark);
     expect(r.ok).toBe(false);
@@ -114,9 +113,6 @@ describe("type-scoped permissions", () => {
   });
 
   it("none permission hides the type from a listing, not only from a write", async () => {
-    // A `none` entry has to reach the list filter, not only the write gate:
-    // a caller told an item is not there by id and handed that same item in a
-    // listing is the divergence a permission map exists to prevent.
     const seededNote = await client.createItem(
       createNote({ source: ctx.source }),
     );
@@ -155,8 +151,6 @@ describe("type-scoped permissions", () => {
 
     expect(ids).not.toContain(seededBookmark.data.item.id);
 
-    // And the by-id read agrees with the listing, which is the property
-    // under test rather than either half on its own.
     const byId = await scopedClient.getItem(seededBookmark.data.item.id);
     expect(byId.ok).toBe(false);
     expect(byId.status).toBe(404);
@@ -195,9 +189,6 @@ describe("type-scoped permissions", () => {
     expect(keyResp.data.type_permissions["core.bookmark"]).toBe("read");
   });
 
-  // DELETE /items/:id runs the type-permission gate before the cascade
-  // delete, so a scoped read-only key cannot destroy items of the permitted
-  // type.
   it("read-only scoped key cannot DELETE items of that type", async () => {
     const note = await client.createItem(createNote({ source: ctx.source }));
     expect(note.ok).toBe(true);
@@ -219,8 +210,6 @@ describe("type-scoped permissions", () => {
     const readBack = await scopedClient.getItem(note.data.item.id);
     expect(readBack.ok).toBe(true);
 
-    // The gate fires before the cascade delete, not after: a read-only key
-    // must not be able to destroy the items it may read.
     const del = await scopedClient.deleteItem(note.data.item.id);
     expect(del.ok).toBe(false);
     expect(del.status).toBe(403);
@@ -229,8 +218,6 @@ describe("type-scoped permissions", () => {
     const trashed = await client.deleteItem(note.data.item.id);
     expect(trashed.ok).toBe(true);
 
-    // Once trashed, the item is invisible to the scoped key before the type
-    // gate is reached.
     const delTrashed = await scopedClient.deleteItem(note.data.item.id);
     expect(delTrashed.status).toBe(404);
     expect(delTrashed.error?.error.code).toBe("item_not_found");
@@ -263,14 +250,11 @@ describe("type-scoped permissions", () => {
     expect(backrefs.status).toBe(404);
     expect(backrefs.error?.error.code).toBe("item_not_found");
 
-    // The key reads its own map, which is where it learns why.
     const own = await scopedClient.getCurrentKey();
     expect(own.ok).toBe(true);
     expect(own.data.type_permissions).toEqual({ "core.bookmark": "read" });
   });
 
-  // `items.purge` opens the door; the type map says which items it destroys,
-  // trashed ones included, as restore asks.
   it("a key that may only read a type cannot purge a trashed item of it", async () => {
     const note = await client.createItem(createNote({ source: ctx.source }));
     expect(note.ok).toBe(true);
@@ -296,7 +280,6 @@ describe("type-scoped permissions", () => {
       apiKey: keyResp.data.key,
     });
 
-    // Restore refuses this key the same item; purge must agree.
     const restore = await scopedClient.restoreItem(bookmark.data.item.id);
     expect(restore.status).toBe(403);
     expect(restore.error?.error.code).toBe("type_not_permitted");
@@ -305,7 +288,6 @@ describe("type-scoped permissions", () => {
     expect(purged.status).toBe(403);
     expect(purged.error?.error.code).toBe("type_not_permitted");
 
-    // Still there: a key that may write the type brings it back.
     const restoredByOwner = await client.restoreItem(bookmark.data.item.id);
     expect(restoredByOwner.status).toBe(200);
 

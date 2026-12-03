@@ -6,13 +6,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { openEventStream } from "../../utils/sse.js";
 
-/**
- * An instance that caps its live viewers refuses the one past the cap.
- *
- * A server of its own, because the cap is a setting the run's server leaves
- * off: with it on there, every file that opens a stream would meet it.
- * The cap is one, so the file holds one stream open and asks for the second.
- */
+// A server of its own: the run's server leaves the cap off, and with it on every file that opens a stream would meet it.
 let server: FreshServer | undefined;
 
 const COPY_QUERY: Array<[string, string]> = [

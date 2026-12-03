@@ -126,8 +126,6 @@ describe("a table a person keeps", () => {
     expect(refusedNew.status).toBe(400);
     expect(errorFields(refusedNew)).toEqual(["columns.a.enum_values"]);
 
-    // An item holds one only from before the rule: a type below core.table
-    // that took an item already holding columns.
     const type = `user.own-columns-held-${ctx.runId}`;
     const registered = await client.registerType({
       id: type,

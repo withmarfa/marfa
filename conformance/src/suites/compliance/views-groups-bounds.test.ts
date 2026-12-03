@@ -7,11 +7,7 @@ import {
   stopFreshServers,
 } from "../../utils/fresh-server.js";
 
-/**
- * The bounds on a view's groups. A view past the item bound holds more than
- * 100,000 items, which a file on the run's shared server cannot add and
- * remove in reasonable time, so the server is the file's own.
- */
+// A view past the item bound holds more than 100,000 items, which a file on the run's shared server cannot add and remove in reasonable time, so the server is the file's own.
 
 const ITEMS = 100_000;
 const GROUPS = 1_000;

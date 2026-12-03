@@ -21,17 +21,7 @@ import {
   token,
 } from "../../utils/signed-in.js";
 
-/**
- * A web page connects as an app does, and the owner's approval is what lets
- * its address call the instance from a browser. The address is the origin of
- * the redirect URI the page registered, never the `Origin` a browser reports.
- *
- * Approving needs the owner signed in, the restart needs a server of its own,
- * and the configured origin and the instance's addresses are settings, so this
- * file boots a server of its own. Every case approves pages
- * on origins no other case names, so the cases share it without reading each
- * other's grants.
- */
+// A server of its own: approving needs the owner signed in, the restart needs a server the fixture may stop, and the configured origin and the instance's addresses are settings. Every case approves pages on origins no other case names, so the cases share it without reading each other's grants.
 let server: FreshServer;
 let issuer: string;
 let cookie: string;
@@ -40,10 +30,8 @@ const CONFIGURED = "https://configured.web-page-origin.test";
 const LOOPBACK = "http://localhost:5173";
 const SCOPE = "core.note:read core.note:write";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
-/** What an approval page says beside the addresses it names. */
 const REACH_LINE = "from your browser";
 
-/** An origin as the approval pages write it: without a secure scheme, which is understood. */
 const shown = (origin: string): string => origin.replace(/^https:\/\//, "");
 
 beforeAll(async () => {
@@ -63,8 +51,6 @@ interface Page {
   redirectUri: string;
 }
 
-/** Registers a web page the way any program can: no credential and no
- *  `application_type`, which registers a web client. */
 async function registerPage(
   redirectUris: string[],
   extra: Record<string, unknown> = {},
@@ -87,7 +73,6 @@ async function registerPage(
   return { clientId: body.client_id, redirectUri: redirectUris[0]! };
 }
 
-/** The consent screen the owner reads for `page`, as its address. */
 async function consentFor(page: Page, scope = SCOPE): Promise<URL> {
   const proof = pkce();
   const consent = await sentTo(
@@ -104,10 +89,6 @@ async function consentFor(page: Page, scope = SCOPE): Promise<URL> {
   return consent!;
 }
 
-/**
- * The owner approves `page` on the consent screen, leaving `ticked` ticked.
- * Answers the code the decision sends to the redirect URI and its verifier.
- */
 async function approvedCode(
   page: Page,
   ticked: readonly string[] = SCOPE.split(" "),
@@ -141,10 +122,6 @@ async function approvedCode(
   return { code: code!, verifier: proof.verifier };
 }
 
-/**
- * The owner approves `page` and the page exchanges its code. Answers the
- * access token and the scope the token answer names.
- */
 async function approve(
   page: Page,
   ticked: readonly string[] = SCOPE.split(" "),
@@ -177,7 +154,6 @@ async function grantOf(page: Page): Promise<Grant | undefined> {
   return data.find((grant) => grant.client_id === page.clientId);
 }
 
-/** Disconnects `page` as the owner's settings page does. */
 async function disconnect(page: Page): Promise<void> {
   const grant = await grantOf(page);
   expect(grant, "the page is not listed").toBeDefined();
@@ -188,7 +164,6 @@ async function disconnect(page: Page): Promise<void> {
   expect(revoked.status).toBe(200);
 }
 
-/** A browser's preflight for a read from `origin` carrying a bearer. */
 async function preflight(origin: string): Promise<Response> {
   const response = await fetch(`${server.apiUrl}/items`, {
     method: "OPTIONS",
@@ -202,7 +177,6 @@ async function preflight(origin: string): Promise<Response> {
   return response;
 }
 
-/** The read itself, from `origin`, under `credential`. */
 async function read(origin: string, credential: string): Promise<Response> {
   const response = await fetch(`${server.apiUrl}/items?limit=1`, {
     headers: { origin, authorization: `Bearer ${credential}` },
@@ -211,7 +185,6 @@ async function read(origin: string, credential: string): Promise<Response> {
   return response;
 }
 
-/** Asserts a browser on `origin` may make the read under `credential`. */
 async function expectAllowed(origin: string, credential: string) {
   const asked = await preflight(origin);
   expect(asked.status, `preflight from ${origin}`).toBe(204);
@@ -221,7 +194,6 @@ async function expectAllowed(origin: string, credential: string) {
   expect(answered.headers.get("access-control-allow-origin")).toBe(origin);
 }
 
-/** Asserts a browser on `origin` is told nothing it may read. */
 async function expectRefused(origin: string, credential: string) {
   const asked = await preflight(origin);
   expect(
@@ -326,8 +298,6 @@ describe("a web page's address", () => {
     const first = await approve(page);
     await expectAllowed(origin, first.access);
 
-    // A reloaded page asks again without showing anything, and the standing
-    // consent answers it at once.
     const proof = pkce();
     const landed = await sentTo(
       server,
@@ -423,7 +393,6 @@ describe("a web page's address", () => {
     await approve(ported);
     await expectAllowed("https://pathed.web-page-origin.test", access);
     await expectAllowed("https://ported.web-page-origin.test:8443", access);
-    // The same host on its default port is another origin.
     await expectRefused("https://ported.web-page-origin.test", access);
     expect((await grantOf(pathed))?.origins).toEqual([
       "https://pathed.web-page-origin.test",
@@ -671,8 +640,6 @@ describe("a web page's address", () => {
       await asked.body?.cancel();
       expect(crossOrigin(asked), path).toContain("access-control-allow-origin");
     }
-    // A preflight that names no origin is no browser's preflight, whether the
-    // path takes the method or answers every origin's.
     for (const path of ["/items", "/oauth/register"]) {
       const preflightFrom = (headers: Record<string, string>) =>
         fetch(`${server.apiUrl}${path}`, {
@@ -796,7 +763,6 @@ describe("where the owner reads a page's address", () => {
     const text = visibleText(await screen.text());
     expect(text).toContain(shown(origin));
     expect(text).toContain(REACH_LINE);
-    // A native app's screen names no address.
     const app = await registerPage(
       ["https://named-native.web-page-origin.test/cb"],
       { application_type: "native" },

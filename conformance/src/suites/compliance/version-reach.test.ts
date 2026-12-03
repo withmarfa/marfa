@@ -21,7 +21,6 @@ let taskReader: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
 
-/** A value only the snapshots written while the item was a task hold. */
 let taskMark: string;
 
 beforeAll(async () => {
@@ -87,7 +86,6 @@ async function movedRow(): Promise<{ id: string; sourceId: string }> {
   return { id, sourceId };
 }
 
-/** A stale write naming the first task snapshot, colliding on the title. */
 const STALE = { properties: { title: "mine" }, version: 1 };
 
 describe("version history answers only the snapshots a key may read", () => {
@@ -260,7 +258,6 @@ describe("version history answers only the snapshots a key may read", () => {
   });
 
   it("does not merge a stale update against a snapshot the key may not read", async () => {
-    // Collides with nothing, so a key reading the snapshot merges it.
     const merging = { properties: { notes: "added" }, version: 1 };
     const { id } = await movedRow();
     const both = await client.updateItem(id, merging);
@@ -321,7 +318,6 @@ interface Refusal {
   error: { code: string; details?: Record<string, unknown> };
 }
 
-/** A note holding `snapshots` snapshots, each of a title naming its version. */
 async function longHistory(snapshots: number): Promise<string> {
   const created = await client.createItem({
     type: "core.note",
@@ -434,7 +430,6 @@ describe("the page of a version history", () => {
     expect(unknown.status).toBe(404);
     expect(unknown.error?.error.code).toBe("item_not_found");
 
-    // The cursor holds a place in a history and not the item it came from.
     const across = await client.getVersions(other, { limit: 1, cursor });
     expect(across.status).toBe(200);
     expect(across.data.data.map((v) => v.version)).toEqual([2]);
@@ -500,7 +495,6 @@ describe("the history of an item a key may not read now", () => {
 });
 
 describe("a write held to the reach of the snapshot it names", () => {
-  /** A write that collides with nothing, so a key reading the snapshot merges it. */
   const MERGING = { properties: { notes: "added" }, version: 1 };
 
   const create = (sourceId: string) => ({

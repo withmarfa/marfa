@@ -18,7 +18,6 @@ const PEER = "127.0.0.1";
 
 type Headers = Record<string, string | string[]>;
 
-/** A write with the headers given, as the audit log recorded its caller. */
 async function seenAs(
   server: FreshServer,
   headers: Headers,
@@ -85,7 +84,6 @@ describe("the forwarded chain", () => {
     const server = await forwarding();
     // The witness: no chain at all is the peer's own address.
     expect(await seenAs(server, {}, "no-chain")).toBe(PEER);
-    // The caller forged the left entry; the right one is a proxy of ours.
     expect(
       await seenAs(
         server,
@@ -93,7 +91,6 @@ describe("the forwarded chain", () => {
         "forged",
       ),
     ).toBe("203.0.113.5");
-    // Separate header lines form one chain.
     expect(
       await seenAs(
         server,
@@ -101,7 +98,6 @@ describe("the forwarded chain", () => {
         "two-lines",
       ),
     ).toBe("203.0.113.5");
-    // Every entry is a proxy of ours: the leftmost is the caller.
     expect(
       await seenAs(
         server,
@@ -153,7 +149,6 @@ describe("the forwarded chain", () => {
 
   it("treats an IPv4-mapped IPv6 address as the IPv4 address it maps, in the ranges and in the chain", async () => {
     const server = await forwarding();
-    // A mapped proxy address is inside 127.0.0.0/8, so it is skipped.
     expect(
       await seenAs(
         server,
@@ -161,7 +156,6 @@ describe("the forwarded chain", () => {
         "mapped-proxy",
       ),
     ).toBe("203.0.113.5");
-    // A mapped caller address is recorded as the IPv4 address.
     expect(
       await seenAs(
         server,
@@ -198,7 +192,6 @@ describe("the edge's header", () => {
     expect(
       await seenAs(server, { [HEADER]: "::ffff:203.0.113.6" }, "mapped"),
     ).toBe("203.0.113.6");
-    // Anything but one address did not come from the edge.
     for (const [name, sent] of [
       ["list", "203.0.113.5, 203.0.113.6"],
       ["twice", ["203.0.113.5", "203.0.113.6"]],

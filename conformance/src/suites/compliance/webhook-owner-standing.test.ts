@@ -13,20 +13,10 @@ import { HOUR_MS, MINUTE_MS, movedClock } from "../../utils/moved-clock.js";
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * A subscription belongs to the credential that registered it, so it ends
- * with that credential: a key that reaches its `expires_at`, an app whose
- * grant is revoked.
- *
- * A server of its own, because a key's expiry is reached by moving the
- * server's clock, and the case that needs an app's token, which also needs the
- * instance's one owner, comes first, so its token is made before the move ages
- * it.
- */
+// A server of its own, because a key's expiry is reached by moving the server's clock, and the case that needs an app's token, which also needs the instance's one owner, comes first so its token is made before the move ages it.
 let server: FreshServer | undefined;
 let clock: ReturnType<typeof movedClock>;
 let receiver: Receiver;
-/** Paths of the receiver that answer a delivery with a failure to retry. */
 const failing = new Set<string>();
 
 it.each(["create", "update", "delete", "delivery.redeliver"])(
@@ -122,7 +112,6 @@ function client(key: string): MarfaClient {
   return new MarfaClient({ baseUrl: server!.apiUrl, apiKey: key });
 }
 
-/** The private local socket, which reads every maker's subscriptions. */
 async function local(path: string): Promise<number> {
   return (await controlRequest(server!.controlSocket, path)).status;
 }
@@ -153,8 +142,6 @@ async function note(body: string): Promise<string> {
   return created.data.item.id;
 }
 
-/** A subscription of `owner` to `item.created`, posting to a path of the
- *  receiver. */
 async function subscribe(owner: MarfaClient, label: string): Promise<string> {
   const created = await owner.createWebhook({
     url: receiver.hookUrl(label),
@@ -270,8 +257,6 @@ describe("a subscription whose credential stops standing", () => {
     await receiver.waitFor(
       (r) => r.path === "/hook/expiry-sentinel" && r.body.includes(after),
     );
-    // The move made the waiting retry due: it is settled, or its subscription
-    // is gone, rather than left waiting.
     await waitFor("the waiting retry to settle", async () => {
       const stored = await localDeliveries(retrying);
       return stored.status === 404 ||
@@ -288,8 +273,6 @@ describe("a subscription whose credential stops standing", () => {
       sentTo("expiry-retrying").length,
       "a pending delivery of the expired key was attempted",
     ).toBe(sentBefore);
-    // The local socket reads the subscription if it still stands; it is
-    // gone, or its delivery was not made.
     const stored = await localDeliveries(retrying);
     if (stored.status !== 404) {
       expect(stored.status).toBe(200);

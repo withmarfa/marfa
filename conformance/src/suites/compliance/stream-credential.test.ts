@@ -24,23 +24,13 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * An open stream answers to its credential as it stands.
- *
- * Each case shows a frame of the reach under test arriving first, then
- * changes the key and writes the same kind of frame again. A sentinel
- * written after it, or the stream ending, is what makes that frame's
- * absence the key's doing rather than a stream gone quiet.
- */
+// Each case shows a frame of the reach under test arriving first; a sentinel written after the change, or the stream ending, makes a frame's absence the key's doing rather than a stream gone quiet.
 
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
-/** For the credentials the shared server cannot make: an app's grant, which
- *  needs the instance's owner, and a key with a lifetime. */
+// Servers of their own: an app's grant needs the instance's owner, who approves an app through the sign-in flow once, which `own` spends, so `tokenServer` serves the second; a key with a lifetime needs one too.
 let own: FreshServer | undefined;
-/** A second server, because an instance has one owner and so approves an app
- *  through the sign-in flow once: `own` spends that on the grant. */
 let tokenServer: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -276,7 +266,6 @@ describe("a quiet stream", () => {
           reader.releaseLock();
         }
 
-        // The stream is live: it announced itself before it went quiet.
         expect(seen).toContain("event: stream_cursor");
         expect(pingAt).toBeGreaterThanOrEqual(PING_INTERVAL_MS - PING_EARLY_MS);
         expect(pingAt).toBeLessThanOrEqual(PING_INTERVAL_MS + PING_LATE_MS);

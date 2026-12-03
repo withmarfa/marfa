@@ -16,33 +16,10 @@ import {
 } from "../../utils/stream.js";
 import { controlRequest } from "../../utils/control-request.js";
 
-/**
- * What a write answers when it meets the write lock and never gets it.
- *
- * **The lock is a fault.** Firing concurrent writes at the server does not
- * reach contention: the client serializes its own calls, so two of this
- * process's transactions do not overlap. `refuse:write-lock` makes a write
- * wait as it would for a lock held elsewhere, until the write wait is spent,
- * and then refuse it; clearing the fault lets the waiting write through.
- *
- * Two servers, because the claim is about a setting. One booted with the
- * write wait at zero, where the first `SQLITE_BUSY` is the answer; one
- * on the default, where the retry outwaits a lock held briefly and the
- * same write lands. A fixture doing this against the run's shared server
- * would change the budget for every other file on the instance.
- *
- * **The housekeeping scheduler is off on the impatient server.** It polls
- * for due jobs on a clock of its own, and `trash-purge` falls due a few
- * seconds after boot, which is about when this file's later tests run. A
- * scheduled run that claims the job as the lock is taken fails to record
- * its end, and the job reads as running until the next poll, so the
- * housekeeping test's released run would be refused with
- * `409 housekeeping_job_running` through no fault of the server. A poll
- * interval at the setting's ceiling means the scheduler never claims
- * anything; a run asked for over HTTP does not wait on a poll. It also
- * keeps a scheduled write from taking the lock a request is about to ask
- * for, with a write wait of zero.
- */
+// The lock is a fault: the client serializes its own calls, so concurrent writes never reach contention, and `refuse:write-lock` makes a write wait as for a lock held elsewhere until the write wait is spent, then refuse it.
+// Two servers, because the claim is about a setting: one with the write wait at zero, one on the default; against the run's shared server this would change the budget for every other file.
+// The housekeeping scheduler is off on the impatient server: `trash-purge` falls due seconds after boot, and a scheduled run that claims the job as the lock is taken fails to record its end, so the housekeeping test's released run would be refused with `409 housekeeping_job_running`.
+// A poll interval at the setting's ceiling means the scheduler never claims anything, and a run asked for over HTTP does not wait on a poll.
 const SCHEDULER_NEVER_POLLS_MS = "3600000";
 
 let impatient: FreshServer | undefined;
@@ -57,7 +34,6 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Makes every write wait on the lock, as for a holder elsewhere, until released. */
 async function takeLock(server: FreshServer): Promise<{
   release: () => Promise<void>;
 }> {
@@ -268,8 +244,6 @@ describe("contention on the write lock", () => {
   );
 
   it("refuses a client registration, which writes with no credential", async () => {
-    // Registration answers its own refusals in the shape of RFC 7591, so
-    // the contention refusal has to reach the caller as the declared `503`.
     const register = () =>
       fetch(`${impatient!.apiUrl}/oauth/register`, {
         method: "POST",
@@ -405,7 +379,6 @@ describe("contention on the write lock", () => {
     );
     expect(titles(written.live)).not.toContain("contention-refused");
 
-    // The replay carries the log, and the log holds no event for it.
     const replayed = await withStream(
       impatient!.apiUrl,
       impatient!.workingKey,
@@ -423,7 +396,6 @@ describe("contention on the write lock", () => {
     expect(titles(replayed)).toContain("contention-sentinel");
     expect(titles(replayed)).not.toContain("contention-refused");
 
-    // And no item: the page of notes holds the two that landed and not it.
     const listed = await client.listItems({ type: "core.note", limit: 100 });
     expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
     const held = listed.data.data.map((item) => item.properties.title);
@@ -472,7 +444,6 @@ it("serves a session read without waiting for renewal and keeps its durable idle
   const server = await bootFreshServer("session-use-contention", {
     MARFA_TEST_TUNING: `housekeeping_poll_ms=${SCHEDULER_NEVER_POLLS_MS}`,
   });
-  // A use of the session: the passkey page's list, the one door it counts on.
   const read = () =>
     fetch(`${server.apiUrl}/owner/passkeys`, {
       headers: { cookie: server.ownerCookie },

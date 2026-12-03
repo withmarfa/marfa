@@ -8,17 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { CAPTURE_V1 } from "../../utils/fault-sinks.js";
 
-/**
- * What the server's telemetry says about where it came from: the instance's
- * own id and the server's version on every log record, span and exception,
- * the attributes and service name the operator set in place of the server's
- * own, and no environment the operator did not name. Which requests leave a
- * log record is here too.
- *
- * **A server of its own, with a receiver the fixture runs.** The receiver is
- * the OTLP collector for the log records and spans and the PostHog host for
- * the exception, as `fault-reports.test.ts` arranges it.
- */
+// A server of its own, with a receiver the fixture runs as the OTLP collector and the PostHog host at once.
 let server: FreshServer | undefined;
 let receiver: Server | undefined;
 let base = "";
@@ -70,7 +60,6 @@ beforeAll(async () => {
   });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Every report pointed at the receiver, and every trace kept. */
 function reporting(): Record<string, string> {
   return {
     MARFA_OTEL_EXPORTER_OTLP_ENDPOINT: base,
@@ -121,7 +110,6 @@ function plainAttributes(
   );
 }
 
-/** The resource attributes of each batch the collector was sent. */
 function resourcesOf(
   sent: Record<string, unknown>[],
   field: "resourceLogs" | "resourceSpans",
@@ -133,7 +121,6 @@ function resourcesOf(
   );
 }
 
-/** The `request_id` of each log record the collector was sent. */
 function loggedRequestIds(): (string | undefined)[] {
   type Logs = {
     scopeLogs: { logRecords: { attributes?: OtlpAttribute[] }[] }[];
@@ -154,7 +141,6 @@ type Event = {
   properties: Record<string, string | undefined>;
 };
 
-/** The exception sent for the request `requestId`, once it has arrived. */
 function exceptionOf(requestId: string): Promise<Event> {
   return until("the exception sent to error tracking", () =>
     (trackedErrors as unknown as { batch: Event[] }[])
@@ -167,7 +153,6 @@ function exceptionOf(requestId: string): Promise<Event> {
   );
 }
 
-/** What `target` was exported, told apart by its instance id. */
 function resourcesFrom(
   id: string,
 ): { field: string; resource: Record<string, string | undefined> }[] {
@@ -178,10 +163,6 @@ function resourcesFrom(
   );
 }
 
-/**
- * One unhandled fault under `requestId`: the audit entry of one write fails,
- * as `fault-reports.test.ts` makes it.
- */
 async function faulted(target: FreshServer, requestId: string): Promise<void> {
   const post = (request: string) =>
     fetch(`${target.apiUrl}/items`, {
@@ -220,7 +201,6 @@ describe("what a server's telemetry says of where it came from", () => {
     "names the instance's id on every log record and span it exports",
     async () => {
       const id = await instanceId();
-      // A request makes a span, and a refused one's log line is a record.
       expect((await fetch(`${server!.apiUrl}/items`)).status).toBe(401);
       await until("an exported span", () =>
         traces.length > 0 ? true : undefined,
@@ -416,7 +396,6 @@ describe("what a server's telemetry says of where it came from", () => {
       const logged = loggedRequestIds();
       for (const id of quiet) expect(logged, id).not.toContain(id);
 
-      // Each still has its line in the request log on standard output.
       const output = await server!.output();
       for (const id of [...quiet, "loud-missing", "loud-write"]) {
         expect(output, id).toContain(`"request_id":"${id}"`);

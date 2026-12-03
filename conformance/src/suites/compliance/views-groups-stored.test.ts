@@ -7,11 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-/**
- * A view's groups over stored values no door writes: a view's sort the view
- * doors refuse, and an item's properties that are not an object. Arranged in
- * the stored file, on a server of its own, while the server is stopped.
- */
+// Arranged in the stored file, on a server of its own, while the server is stopped: no door writes these values.
 
 const INTERNAL = {
   error: { code: "internal_error", message: "Internal server error" },

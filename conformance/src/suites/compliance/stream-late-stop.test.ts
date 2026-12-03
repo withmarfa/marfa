@@ -6,16 +6,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { tapStream } from "../../utils/stream-tap.js";
 
-/**
- * An event stream that opens once the stop has begun is answered with the
- * same closing frame as one that was open when it began
- * (`instance/stop-ends-late-stream`).
- *
- * Each case holds a request at the door of the stream, stops the server with
- * `SIGTERM` while the request waits, and so lets the request through only
- * after the stop has begun: the server releases its faults as the stop
- * starts. A server of its own for each, because the stop ends it.
- */
+// A server of its own for each case, because the stop ends it: the server releases its faults as the stop starts, so a request held at the door is let through only after it has begun.
 let plain: FreshServer;
 let copy: FreshServer;
 
@@ -28,14 +19,12 @@ afterAll(async () => {
   await Promise.all([plain.stop(), copy.stop()]);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Holds a request at the door of the stream, stops the server, and reads the answer. */
 async function answerAfterStop(
   server: FreshServer,
   query: Array<[string, string]>,
 ): Promise<void> {
   await server.setFault("hold:stream-open");
   const opening = tapStream(server.apiUrl, server.workingKey, { query });
-  // The request is at the door of the stream and has not been answered.
   await server.waitForHold("hold:stream-open");
 
   server.signal("SIGTERM");

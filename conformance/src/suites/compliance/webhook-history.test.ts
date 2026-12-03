@@ -17,17 +17,7 @@ import {
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * What an outbound delivery's history keeps, for how long, and what a
- * redelivery does with it.
- *
- * A server of its own, because a delivery's age is the one thing no request
- * can set: each case writes its deliveries as the server's clock moves
- * forward through the target interface, then asks over HTTP what the server
- * does with them. The instance's audit retention is pinned so the edges are
- * written against a number the file chose, and no cleanup job is due however
- * far the clock goes, so a sweep runs only when the file runs it.
- */
+// A server of its own, because a delivery's age is the one thing no request can set: each case moves the server's clock forward through the target interface. The audit retention is pinned so the edges are written against a number the file chose, and no cleanup job is due however far the clock goes, so a sweep runs only when the file runs it.
 const RETENTION_DAYS = 30;
 const MINUTE_MS = 60_000;
 /** The longest wait between two attempts of one delivery. */
@@ -36,7 +26,6 @@ const LONGEST_BACKOFF_MS = 15_625_000;
 let server: FreshServer | undefined;
 let clock: ReturnType<typeof movedClock>;
 let receiver: Receiver;
-/** What the receiver answers each delivery with. */
 let answer = 400;
 
 beforeAll(async () => {
@@ -83,7 +72,6 @@ async function run(name: string): Promise<unknown> {
   );
 }
 
-/** A subscription of the working key that posts to a path of the receiver. */
 async function subscribe(label: string): Promise<string> {
   answer = 400;
   const created = await owner().createWebhook({
@@ -127,7 +115,6 @@ async function settled(
   });
 }
 
-/** What the receiver has been sent of one delivery on one of its paths. */
 function sentTo(label: string, deliveryId: string) {
   return receiver.received.filter(
     (r) =>
@@ -144,8 +131,6 @@ function redeliver(webhookId: string, deliveryId: string) {
   );
 }
 
-/** The deliveries of a subscription that have settled as `status`, once
- *  there are `count` of them. */
 async function settledAs(
   webhookId: string,
   status: WebhookDelivery["status"],
@@ -159,7 +144,6 @@ async function settledAs(
   });
 }
 
-/** The delivery among `rows` that is not any of `known`. */
 function newest(
   rows: readonly WebhookDelivery[],
   known: readonly WebhookDelivery[],
@@ -227,7 +211,6 @@ describe("an outbound delivery's history", () => {
       const accepted = await redeliver(id, kept!.id);
       expect(accepted.status, JSON.stringify(accepted.error)).toBe(202);
       expect(accepted.data.id).toBe(kept!.id);
-      // What was kept is what is sent: the same event, a second time.
       await waitFor("the redelivery to be sent", async () => {
         return sentTo("history-dead-letter", kept!.id).length >= 2
           ? true
@@ -302,7 +285,6 @@ describe("an outbound delivery's history", () => {
         const row = (await deliveries(id)).find((r) => r.id === failed!.id);
         return row?.status === "failed" && row.attempt === 2 ? row : undefined;
       });
-      // The delivery still says when it began: a redelivery did not start it over.
       expect(again.created_at).toBe(failed!.created_at);
 
       // The original instant is now past the retention, and the redelivery

@@ -1,12 +1,3 @@
-/**
- * Conformance for what a credential may do with the internal `system.*` type
- * set, which under one permission model is: nothing.
- *
- * Every real `system.*` item is written by the server through the storage
- * layer, so the half that is assertable black-box is the refusal, asserted
- * from a credential holding write on every type.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -45,7 +36,6 @@ async function narrowClient(label: string): Promise<MarfaClient> {
   return new MarfaClient({ baseUrl: apiUrl, apiKey: resp.data.key });
 }
 
-// The tag, extension, trash and restore doors, each aimed at a `system.*` item.
 async function refuseSideDoors(
   c: MarfaClient,
   id: string,
@@ -212,10 +202,6 @@ describe("system.* set", () => {
   });
 
   it("ships none of the system.connection fields no door accepts", async () => {
-    // No door accepts these fields and no server path stamps them, so the
-    // type declares none of them and its description has nothing to
-    // explain about them.
-    //
     // **The absence is witnessed.** A type serving no fields at all
     // would pass an absence assertion while meaning something entirely
     // different, so the fields the type keeps are asserted present in
@@ -253,8 +239,6 @@ describe("system.* set", () => {
     expect(unwritten.filter((name) => declared.includes(name))).toEqual([]);
     expect(kept.filter((name) => !declared.includes(name))).toEqual([]);
 
-    // And the description says nothing about them: a sentence explaining
-    // why absent fields are absent is a declaration by other means.
     const description = r.data.description ?? "";
     expect(unwritten.filter((name) => description.includes(name))).toEqual([]);
     expect(description).not.toContain("written by nothing in this build");

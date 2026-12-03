@@ -13,13 +13,7 @@ import {
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 
-/**
- * The release check and the update operations. The check asks a stand-in for
- * GitHub that the fixture serves, which a `release-feed` fault names: a server
- * with test hooks asks nobody else, and takes the stand-in's origin for
- * GitHub's. The swap of a server installed as a service is
- * asserted in `updates-swap.test.ts`.
- */
+// The check asks a stand-in for GitHub that the fixture serves, which a `release-feed` fault names: a server with test hooks asks nobody else.
 
 let server: FreshServer;
 let operator: MarfaClient;
@@ -31,7 +25,6 @@ let asked = 0;
 let paths: string[] = [];
 type Reply = { status: number; body: string; location?: string };
 let reply: Reply = { status: 200, body: "" };
-/** What the stand-in answers at `/moved`, where a fixture redirects the check. */
 let moved: Reply = { status: 404, body: "" };
 
 function origin(): string {
@@ -39,12 +32,10 @@ function origin(): string {
   return `http://127.0.0.1:${port}`;
 }
 
-/** Where a release's file is, on the stand-in that takes GitHub's place. */
 function marfas(version: string, name: string): string {
   return `${origin()}/withmarfa/marfa/releases/download/v${version}/${name}`;
 }
 
-/** The latest-release answer GitHub gives, for a release this server runs or one past it. */
 function release(
   version: string,
   extra: Record<string, unknown> = {},
@@ -70,7 +61,6 @@ function release(
   });
 }
 
-/** The version after this server's own, which any check finds newer. */
 async function newer(): Promise<string> {
   const [major, minor, patch] = (await operator.getUpdate()).data.release
     .split(".")
@@ -175,7 +165,6 @@ it(
       const { port } = feed.address() as AddressInfo;
       await fresh.setFault(`release-feed=http://127.0.0.1:${port}/latest`);
 
-      // A first check that fails has no last release to keep, and still says why.
       reply = { status: 500, body: "unavailable" };
       const first = await own.runHousekeeping("release-check");
       expect(first.data.outcome, JSON.stringify(first.data)).toBe("succeeded");

@@ -19,11 +19,7 @@ import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
 import { HOUR_MS } from "../../utils/moved-clock.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * Whether the catalog says a person can create items of a type
- * (`types/creatable-listed`). Its own server, since any live registration
- * whose key writes a type changes the answer for every credential.
- */
+// Its own server, since any live registration whose key writes a type changes the answer for every credential.
 let server: FreshServer;
 let owner: MarfaClient;
 
@@ -54,7 +50,6 @@ async function registered(): Promise<string> {
   return id;
 }
 
-/** A connector's key writing `types` and its plugin's own type, unregistered. */
 async function connector(
   types: string[],
   extra: Partial<ApiKeyRequest> = {},
@@ -79,7 +74,6 @@ async function declare(by: MarfaClient, readOnlyTypes: string[]) {
   expect([200, 201], JSON.stringify(answer.error)).toContain(answer.status);
 }
 
-/** What both reads of the registry answer for the type, which must agree. */
 async function creatable(id: string, by: MarfaClient = owner) {
   const one = await by.getType(id);
   expect(one.status, JSON.stringify(one.error)).toBe(200);
@@ -110,7 +104,6 @@ describe("creatable", () => {
     expect((await owner.getType(type)).data.revision).toBe(
       before.data.revision,
     );
-    // A shipped type stays creatable, and a system type never is.
     expect(await creatable("core.note")).toBe(true);
     expect(await creatable("system.view")).toBe(false);
     expect(await creatable("system.folder")).toBe(false);
@@ -129,7 +122,6 @@ describe("creatable", () => {
     const oneWay = await connector([type]);
     const twoWay = await connector([type, "core.note"]);
     await declare(twoWay.client, []);
-    // A two-way connector's type: its only writer does not list it.
     expect(await creatable(type)).toBe(true);
     await declare(oneWay.client, [type]);
     expect(await creatable(type)).toBe(true);
@@ -175,7 +167,6 @@ describe("creatable", () => {
     expect(widened.status, JSON.stringify(widened.error)).toBe(200);
     const revoked = await local(server).revokeKey(oneWay.id);
     expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
-    // Nobody names the type now, and `*` alone lists nothing.
     expect(await creatable(type)).toBe(true);
     await declare(every.client, [type]);
     expect(await creatable(type)).toBe(false);

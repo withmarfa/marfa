@@ -33,12 +33,6 @@ describe("type identifier validation on item creation", () => {
   });
 
   it("accepts a three-part app-namespaced type identifier (app.example.bookmark)", async () => {
-    // Five-tier namespace grammar: three-segment IDs are reserved for
-    // `app.<app-name>.<type>`. The identifier clears the grammar gate; being
-    // unregistered, the create stops at the registration gate with
-    // `unknown_type` (not `validation_error`), confirming the grammar
-    // accepted the three-segment app form. Register via POST /types to
-    // create items of it.
     const r = await client.createItem({
       type: "app.example.bookmark",
       properties: {
@@ -53,10 +47,6 @@ describe("type identifier validation on item creation", () => {
   });
 
   it("rejects a non-tiered three-part type identifier (com.example.bookmark)", async () => {
-    // `com.example.bookmark` is a `<publisher>.<type>.<subtype>` form the
-    // grammar accepts (com is a non-reserved publisher root). It is
-    // unregistered, so the create is rejected at the registration gate with
-    // `unknown_type` rather than persisting an ad-hoc type.
     const r = await client.createItem({
       type: "com.example.bookmark",
       properties: { url: "https://example.com" },
@@ -97,9 +87,6 @@ describe("type identifier validation on item creation", () => {
   });
 
   it("accepts underscores in type identifier segments (eval.custom_type)", async () => {
-    // Underscores are valid within a segment — the grammar accepts
-    // `eval.custom_type`. Unregistered, so the create stops at the
-    // registration gate with `unknown_type`, confirming grammar acceptance.
     const r = await client.createItem({
       type: "eval.custom_type",
       properties: { title: "Underscore test" },
@@ -110,9 +97,6 @@ describe("type identifier validation on item creation", () => {
   });
 
   it("accepts hyphens in type identifier segments (local.my-custom-type)", async () => {
-    // Hyphens are valid within a segment — the grammar accepts
-    // `local.my-custom-type`. Unregistered, so the create stops at the
-    // registration gate with `unknown_type`, confirming grammar acceptance.
     const r = await client.createItem({
       type: "local.my-custom-type",
       source: ctx.source,
@@ -122,9 +106,6 @@ describe("type identifier validation on item creation", () => {
   });
 
   it("accepts community type format (acme.deal)", async () => {
-    // `acme.deal` is a well-formed `<publisher>.<type>` identifier. The
-    // grammar accepts it; unregistered, the create stops at the registration
-    // gate with `unknown_type`, confirming grammar acceptance.
     const r = await client.createItem({
       type: "acme.deal",
       properties: { title: "Community type test" },

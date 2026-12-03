@@ -4,23 +4,7 @@ import type { TestContext, MarfaItem } from "../../client/types.js";
 import { createTestContext, trackItem, cleanup } from "../../utils/setup.js";
 import { createNote } from "../../generators/items.js";
 
-/**
- * What a door answers when the caller names no state.
- *
- * A listing's default is the active state (`items/bin-hidden`,
- * `items/archived-hidden`), a search takes the same default
- * (`search-and-filters/state-search-default`), and an export departs from
- * it (`search-and-filters/export-state-default`). Three doors, two answers, and the
- * divergence is deliberate: a listing and a search answer what the reader
- * is working with, while the archive an export writes is what a restore
- * reads back, so dropping archived items from it would lose them on the
- * round trip.
- *
- * Every case asserts on which ids come back rather than on a count. A door
- * that lost its state predicate and a door that matched nothing both
- * produce a plausible number, and the active item is what says the query
- * reached anything at all.
- */
+// Every case asserts on which ids come back, not a count: a door that lost its state predicate and one that matched nothing both give a plausible number.
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -29,8 +13,6 @@ let active: MarfaItem;
 let archived: MarfaItem;
 let trashed: MarfaItem;
 
-/** The three items this file seeded, so a shared instance's other items
- *  cannot answer for them. */
 let mine: Set<string>;
 
 beforeAll(async () => {
@@ -78,7 +60,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Ids of this file's items in a listing, in the order the door returned. */
 async function listed(
   filters: Parameters<MarfaClient["listItems"]>[0] = {},
 ): Promise<string[]> {
@@ -144,9 +125,7 @@ describe("the state a door answers when none is named", () => {
       await listed({ state: "trashed" }),
       "naming the bin no longer reaches it, so a deleted item cannot be found in order to be restored",
     ).toEqual([trashed.id]);
-    // By identity rather than by length: a sentinel read as a plain state
-    // value compares against the column, matches nothing, and leaves a
-    // length assertion failing for a reason nobody can see.
+    // By identity, not length: a sentinel read as a plain state value matches nothing and fails a length assertion for a reason nobody can see.
     expect(
       (await listed({ state: "any" })).slice().sort(),
       "the sentinel stopped widening, so nothing reads across states in one pass",
@@ -174,10 +153,6 @@ describe("the state a door answers when none is named", () => {
   });
 
   it("a read by id answers an archived item and refuses one in the bin", async () => {
-    // The other half of what the default means. A listing narrows because
-    // the question has no subject; a read naming one item has one, and the
-    // archived item a listing hides is the item a caller is holding the id
-    // of. The bin is where the two doors agree.
     const filed = await client.getItem(archived.id);
     expect(
       filed.ok,
@@ -208,7 +183,6 @@ describe("the state a door answers when none is named", () => {
     expect(filed.status).toBe(200);
     expect(filed.data.item.state).toBe("archived");
 
-    // As in a listing, a named state reaches only what it names.
     for (const [id, state] of [
       [archived.id, "active"],
       [active.id, "archived"],
@@ -231,9 +205,7 @@ describe("the state a door answers when none is named", () => {
       ids,
       "the sentinel narrowed rather than widened, so it answers less than naming no state at all",
     ).toContain(active.id);
-    // The one thing the sentinel cannot reach here, and it is the index
-    // rather than the query: a trashed item is removed from the index on
-    // the write that trashes it, so no state value matches it.
+    // The index, not the query, is what the sentinel cannot reach here: a trashed item is removed from the index on the write that trashes it.
     expect(
       ids,
       "an item in the bin is matched by a search, so a deleted item is findable by text and the index holds items the listing grammar cannot explain",
@@ -245,11 +217,7 @@ describe("the state a door answers when none is named", () => {
   });
 
   it("a search does not reach an item born in the bin either", async () => {
-    // The case above puts its item in the bin with a delete, which is the one
-    // door that took an item back out of the index. An item created with its
-    // state named never passes through that door, so it stayed indexed and
-    // the sentinel answered it — the index holding what the grammar says no
-    // search can reach.
+    // An item created with its state named never passes through the delete door that takes an item out of the index, so the sentinel could answer it.
     const born = await client.createItem(
       createNote({
         source: ctx.source,
@@ -267,9 +235,7 @@ describe("the state a door answers when none is named", () => {
     ).toBe(true);
     if (!born.ok) return;
     trackItem(ctx, born.data.item.id);
-    // Every read here narrows to `mine`, so an item absent from it cannot
-    // appear in a result whatever the server does — and the assertion below
-    // would hold against a server that indexed the bin and answered it.
+    // Every read narrows to `mine`, so an item absent from it cannot appear whatever the server does: the assertion below alone would hold against a server that indexed the bin.
     mine.add(born.data.item.id);
 
     const widened = await searched({ state: "any" });
@@ -286,11 +252,7 @@ describe("the state a door answers when none is named", () => {
   });
 
   it("refuses a state that is not a state, on every door that reads items", async () => {
-    // The three doors resolve `state` through one rule, so the refusal has
-    // to be the same on all three. Driven per door rather than once,
-    // because a door that validated the value itself before the rule ran
-    // would answer the same code for a different reason and stop agreeing
-    // the moment the rule changed.
+    // Driven per door: a door that validated the value itself before the shared rule would answer the same code for a different reason.
     for (const [door, res] of [
       ["listing", await client.listItems({ state: "nonsense" })],
       ["search", await client.search("zqstatedefault", { state: "nonsense" })],

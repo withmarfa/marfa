@@ -9,21 +9,7 @@ import {
 import { startFaultSinks, type FaultSinks } from "../../utils/fault-sinks.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 
-/**
- * Traces and log records are set by stored settings, which a write to
- * `/config` changes with no restart: the endpoints, the headers and the
- * switch `telemetry_enabled`. The server reads no `OTEL_*` variable, so a
- * platform's variable never overrides them. A restore carries no secret
- * value, so it leaves telemetry off and says so.
- *
- * **A server of its own for each case, with a receiver the fixture runs.** A
- * stop sends what the server holds under settings that did not change, so
- * each case reads what arrived once the server has stopped. A change drops
- * what was queued before it, so a case notes the moment its change was
- * answered and counts only what reached the receiver after. A post already
- * past the exporter's check may still arrive after that moment, and the
- * statement allows it.
- */
+// A server of its own for each case, with a receiver the fixture runs. A stop sends what the server holds, so each case reads what arrived once the server has stopped; a change drops what was queued before it, so each counts only what arrived after its change was answered.
 const started: { stop(): Promise<void> }[] = [];
 
 afterEach(async () => {
@@ -42,8 +28,8 @@ async function boot(
   name: string,
   env: Record<string, string> = {},
 ): Promise<FreshServer> {
-  // Every trace, so a request that succeeds is exported too.
   const server = await bootFreshServer(name, {
+    // Every trace, so a request that succeeds is exported too.
     MARFA_OTEL_SAMPLE_RATIO: "1",
     ...env,
   });
@@ -51,7 +37,6 @@ async function boot(
   return server;
 }
 
-/** A write to `/config` through a key holding `config.manage`. */
 async function configure(
   server: FreshServer,
   changes: Record<string, unknown>,
@@ -75,7 +60,6 @@ async function configured(
   expect(answer.status, answer.text).toBe(200);
 }
 
-/** A write under `requestId` that lands. */
 async function write(server: FreshServer, requestId: string): Promise<void> {
   const answer = await fetch(`${server.apiUrl}/items`, {
     method: "POST",
@@ -89,7 +73,6 @@ async function write(server: FreshServer, requestId: string): Promise<void> {
   expect(answer.status).toBe(201);
 }
 
-/** A write under `requestId` that ends in an unhandled fault. */
 async function fault(server: FreshServer, requestId: string): Promise<void> {
   await server.setFault("fail:audit=item.create");
   const answer = await fetch(`${server.apiUrl}/items`, {
@@ -105,10 +88,6 @@ async function fault(server: FreshServer, requestId: string): Promise<void> {
   expect(answer.status).toBe(500);
 }
 
-/**
- * The value of header `name` on each OTLP post of `signal` that names
- * `requestId`, that reached the receiver after `after`.
- */
 function carried(
   sinks: FaultSinks,
   signal: "traces" | "logs",
@@ -129,7 +108,6 @@ function carried(
     });
 }
 
-/** Whether a batch that reached the receiver after `after` reported `requestId`. */
 function exceptionOf(
   sinks: FaultSinks,
   requestId: string,
@@ -178,8 +156,6 @@ describe("the telemetry settings", () => {
       expect(carried(sinks, "logs", second, "x-team")).toEqual(["logs"]);
       for (const signal of ["traces", "logs"] as const) {
         expect(carried(sinks, signal, unset, "authorization")).toEqual([]);
-        // Queued under the headers the change replaced, the first write is
-        // dropped: whatever of it arrived went before the change.
         expect(carried(sinks, signal, first, "authorization", changed)).toEqual(
           [],
         );
@@ -214,8 +190,6 @@ describe("the telemetry settings", () => {
       expect(carried(sinks, "traces", off, "content-type")).toEqual([]);
       expect(carried(sinks, "logs", off, "content-type")).toEqual([]);
       expect(exceptionOf(sinks, off)).toBe(false);
-      // Queued before the switch went off, the first fault is dropped:
-      // whatever of it arrived went before the switch.
       for (const signal of ["traces", "logs"] as const) {
         expect(
           carried(sinks, signal, queued, "content-type", switched),

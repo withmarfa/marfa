@@ -11,11 +11,6 @@ import {
 import { createNote } from "../../generators/items.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What a receiver can rely on about the attempts it is sent: the order they
- * come in, how many of one subscription are in flight and how long the
- * server waits for an answer.
- */
 let client: MarfaClient;
 let ctx: TestContext;
 
@@ -48,20 +43,12 @@ interface Arrival {
 interface Hook {
   port: number;
   arrivals: Arrival[];
-  /** The most requests the receiver held open at once on one path. */
   mostOpenOn: (path: string) => number;
-  /** The most requests it held open at once on all paths. */
   mostOpen: () => number;
-  /** When each connection reached the receiver, by path. */
   connectedAt: (path: string) => number[];
   close: () => Promise<void>;
 }
 
-/**
- * A receiver that answers each request as `answer` says: a status after a
- * delay, or `undefined` to hold the request open without ever answering. A
- * plan with `after` answers once that promise settles, before its delay.
- */
 async function startHook(
   answer: (
     path: string,

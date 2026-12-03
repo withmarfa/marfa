@@ -29,13 +29,6 @@ import {
 import type { SseEvent } from "../../utils/sse.js";
 import { tapStream, type StreamTap } from "../../utils/stream-tap.js";
 
-/**
- * Rows through `GET /export?format=archive` and `POST /restore`: one export
- * from a fresh source, restored into a fresh destination, which each test
- * reads for its own part; and archives built here for what a restore refuses,
- * restored into the run's server.
- */
-
 interface RowLine {
   item_id: string;
   table: string;
@@ -141,7 +134,6 @@ async function allRows(
   }
 }
 
-/** The ids `count` rows get, in no order. */
 function shuffledIds(count: number): string[] {
   const ids = Array.from({ length: count }, () => uuidv7());
   return ids.map((_, at) => ids[(at * 7) % count]!);
@@ -419,8 +411,6 @@ describe("rows in an archive", () => {
         list.map(({ name, row_count, bytes }) => ({ name, row_count, bytes }));
       expect(counted(read)).toEqual(counted(tables));
     }
-    // A key that may not read the secret's type sees its id withheld, as the
-    // mark says, on the restored instance.
     const narrow = await ok(
       destinationOwner.createKey({
         label: "rows-archive-restored-narrow",
@@ -517,8 +507,6 @@ describe("rows in an archive", () => {
         (row) => row.values,
       ),
     ).toEqual([{ amount: 1, memo: "kept as text" }]);
-    // The table the type no longer declares holds its row again once the
-    // type declares it.
     await ok(
       restoredInto.replaceType(SHAPED, {
         id: SHAPED,
@@ -640,7 +628,6 @@ describe("rows in an archive", () => {
       (await restoredInto.getRow(made.busy, "lines", createdId)).status,
     ).toBe(404);
     expect(await byAmount()).toHaveLength(MANY);
-    // Redoing and undoing again finds each restored row standing.
     await ok(restoredInto.undoBatch(made.busy, "lines", undo.batch!));
     expect(
       (await ok(restoredInto.getRow(made.busy, "lines", patched.id))).values,
@@ -662,7 +649,6 @@ describe("a row line a restore refuses", () => {
   const typeFor = (label: string) =>
     `user.rows_refused_${label}_${ctx.runId.replace(/[^a-z0-9]/g, "")}`;
 
-  /** An archive of one item of a type with a table, holding `rows`. */
   function withRows(
     label: string,
     rows: (itemId: string) => unknown[],

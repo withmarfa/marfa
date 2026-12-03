@@ -31,7 +31,6 @@ function unique(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-/** A publisher namespace no other run holds. */
 function namespace(label: string): string {
   return `evolve-${label}-${unique()}`;
 }
@@ -56,13 +55,10 @@ async function keyFor(
   return new MarfaClient({ baseUrl: apiUrl, apiKey: made.data.key });
 }
 
-/** A key shaped like a connector's: `metadata.types:write`, a type map
- *  reaching its own namespace, and no permission. */
 function connector(ns: string): Promise<MarfaClient> {
   return keyFor(`connector-${ns}`, { types: { [`${ns}.*`]: "write" } });
 }
 
-/** The same reach with `schema.write` beside it. */
 function curator(ns: string): Promise<MarfaClient> {
   return keyFor(`curator-${ns}`, {
     permissions: ["schema.write"],
@@ -238,8 +234,6 @@ describe("a key whose type map reaches a type evolves it", () => {
     },
   );
 
-  /** A type whose kept fields each carry something a replacement can
-   *  change: a requirement, a bound, a set of values, an element type. */
   function shaped(id: string): Definition {
     return {
       id,
@@ -258,7 +252,6 @@ describe("a key whose type map reaches a type evolves it", () => {
     };
   }
 
-  /** The replacement of `shaped` with one kept field's definition swapped. */
   function reshaped(
     id: string,
     change: { field: [string, Definition] },
@@ -651,18 +644,13 @@ describe("a key whose type map reaches a type evolves it", () => {
     expect(tightened.status, JSON.stringify(tightened.error)).toBe(200);
     expect((await client.getItem(item)).data.item.properties).toEqual(held);
 
-    // A write is judged on the properties it changes: a title edit lands
-    // beside every held value that breaks its field.
     const retitled = await write(item, { title: "c" });
     expect(retitled.status, JSON.stringify(retitled.error)).toBe(200);
     expect(retitled.data.item.properties).toEqual({ ...held, title: "c" });
 
-    // A value the write names unchanged is not a change.
     const unchanged = await write(item, { title: "d", note: "long note" });
     expect(unchanged.status, JSON.stringify(unchanged.error)).toBe(200);
 
-    // A write that sends every property back sends the held ones unchanged,
-    // and a number written another way is the same number.
     const whole = await write(item, {});
     const current = whole.data.item;
     const sentBack = await client.updateItem(item, {
@@ -705,7 +693,6 @@ describe("a key whose type map reaches a type evolves it", () => {
       note: "long note",
     });
 
-    // A move to another type judges every property the item holds.
     const refusedMove = await client.updateItem(item, {
       version: (await client.getItem(item)).data.item.version,
       type: `${id}.strict`,
@@ -725,7 +712,6 @@ describe("a key whose type map reaches a type evolves it", () => {
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     expect(moved.data.item.type).toBe(`${id}.loose`);
 
-    // An item lacking a field that is now required is held to it.
     const missing = await write(lacking, { title: "c" });
     expect(missing.status).toBe(400);
     expect(missing.error?.error.details).toMatchObject({
@@ -928,7 +914,6 @@ describe("a parent is named only within the key's reach", () => {
     await expectMatchesSchema("POST", "/types", 403, refused.error);
     expect((await client.getType(child)).status).toBe(404);
 
-    // Read on the parent is not enough.
     const readOnly = await keyFor(`read-${other}`, {
       types: { [`${other}.*`]: "write", [parent]: "read" },
     });
@@ -940,9 +925,6 @@ describe("a parent is named only within the key's reach", () => {
     });
     await register(both, body);
 
-    // What the refusal protects: the owner's parent is not pinned by a type
-    // the owner's reach does not include, so it stays deletable once its
-    // subtypes go.
     const blocked = await (await curator(owner)).deleteType(parent);
     expect(refusal(blocked)?.code).toBe("type_has_subtypes");
   });
@@ -1028,7 +1010,6 @@ describe("a parent is named only within the key's reach", () => {
       id: foreign,
       fields: { name: { type: "string" } },
     });
-    // A key reaching both types can establish the relationship.
     const wide = await keyFor(`wide-${mine}`, {
       permissions: ["schema.write"],
       types: { [`${mine}.*`]: "write", [foreign]: "write" },
@@ -1040,7 +1021,6 @@ describe("a parent is named only within the key's reach", () => {
       fields: { size: { type: "integer" } },
     });
 
-    // Retaining the relationship needs no new authority over its target.
     const own = await connector(mine);
     const kept = await own.replaceType(id, {
       parent: foreign,
@@ -1048,8 +1028,6 @@ describe("a parent is named only within the key's reach", () => {
     });
     expect(kept.status).toBe(200);
 
-    // A key holding schema.write whose map stops short of a new parent is
-    // refused, naming it.
     const target = `${mine}.base`;
     const curated = await keyFor(`curator-${mine}`, {
       permissions: ["schema.write"],
@@ -1074,7 +1052,6 @@ describe("a parent is named only within the key's reach", () => {
     await expectMatchesSchema("PUT", "/types/{id}", 403, refused.error);
     expect((await client.getType(id)).data.parent).toBe(foreign);
 
-    // Moving it to a parent the map reaches lands.
     const moved = await curated.replaceType(id, {
       parent: target,
       fields: { size: { type: "integer" } },
@@ -1122,7 +1099,6 @@ describe("a parent is named only within the key's reach", () => {
     expect(landed.status, JSON.stringify(landed.error)).toBe(200);
     expect((await client.getType(id)).data.parent).toBe(foreign);
 
-    // Back under a shipped parent, so teardown can delete the owner's type.
     const restored = await reaching.replaceType(id, {
       parent: "core.task",
       fields: { size: { type: "integer" } },

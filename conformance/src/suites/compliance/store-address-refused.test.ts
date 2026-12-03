@@ -18,15 +18,9 @@ import {
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * An object store the server attached while `allow_private_addresses` was on,
- * then refused by the address rules once it is off. The run's object store
- * listens on loopback, reached here by the name `localhost`, which only a
- * lookup can judge; the resolver fault scripts that lookup as public.
- */
+// The run's object store listens on loopback, reached by the name `localhost`, which only a lookup can judge; the resolver fault scripts that lookup as public.
 const SWITCH = "allow_private_addresses";
 
-/** An address the server judges public, where the resolver fault scripts one. */
 const PUBLIC_ADDRESS = "93.184.216.34";
 
 const PUBLIC_AGAIN = `resolve:localhost=${PUBLIC_ADDRESS}>127.0.0.1`;
@@ -89,10 +83,6 @@ async function refusedHealth(
   });
 }
 
-/**
- * Attaches the run's object store by name while the switch is on, copies one
- * file there, and answers the store's id.
- */
 async function attachedByName(server: FreshServer): Promise<string> {
   const endpoint = process.env.MARFA_OBJECT_STORE_ENDPOINT;
   const bucket = process.env.MARFA_OBJECT_STORE_BUCKET;
@@ -141,7 +131,6 @@ async function named(working: MarfaClient, hash: string): Promise<void> {
   expect(note.status, JSON.stringify(note.error)).toBe(201);
 }
 
-/** The store `id` is the one object store attached, as it was. */
 async function stillAttached(
   operator: MarfaClient,
   id: string,
@@ -180,7 +169,6 @@ describe("an object store the address rules refuse", () => {
         expect(String(refused.store_error)).not.toMatch(/credentials/);
         const store = await stillAttached(operator, id);
         expect(store.error).toBe(refused.store_error);
-        // Both concerns show: a refused store does not hide that backups are off.
         const concerns = (await attentionOf(server)).filter(
           (concern) =>
             concern.kind === "backup" &&
@@ -191,7 +179,6 @@ describe("an object store the address rules refuse", () => {
           "The backup destination cannot be used",
         ]);
 
-        // Work for the store waits for it; nothing reads its absence as no copy.
         const waiting = await working.uploadBlob(
           bytesOf("uploaded while the store is refused", 128),
           "text/plain",

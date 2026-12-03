@@ -62,8 +62,6 @@ describe("tier axis", () => {
   });
 
   it("default-when-omitted is library", async () => {
-    // The file credential's default_tier is "library"; omitting tier should
-    // produce library, not feed.
     const r = await client.createItem({
       type: "core.note",
       properties: { body: "no-tier" },
@@ -319,8 +317,6 @@ describe("tier axis", () => {
   );
 
   it("keeps an item's tier through a natural-key re-sync on both doors", async () => {
-    // A person moves a synced item to the feed; the connector's next sync
-    // names no tier and must leave it there, whichever door it uses.
     for (const door of ["single", "bulk"] as const) {
       const sourceId = `tier-resync-${door}-${String(Date.now())}`;
       const first = await client.createItem({

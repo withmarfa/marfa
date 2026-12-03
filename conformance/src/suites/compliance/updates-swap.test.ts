@@ -41,17 +41,7 @@ import {
 } from "../../utils/release-proof.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * The swap of a server installed as a service. Each case boots a copy of the
- * run's server from a folder of its own, beside a stand-in `marfa`, with the
- * environment `marfa server run` gives a service. A stand-in for GitHub, which a
- * `release-feed` fault names, serves the release answer, an archive of
- * stand-in programs, the checksum file and their proof of origin, so nothing
- * is fetched from the network. The proof is a stand-in's, which the
- * `release-proof` fault has the server read; one case leaves that fault out and
- * serves the proof GitHub holds for a published release. The settle and the put-back belong to `marfa server run`, which no
- * case here starts, so they are not asserted here.
- */
+// Each case boots a copy of the run's server from a folder of its own, beside a stand-in `marfa`; a stand-in for GitHub, named by a `release-feed` fault, serves the release, so nothing is fetched from the network.
 
 const RELEASE = "9.9.9";
 const OLD_VERSION = "0.0.0";
@@ -60,16 +50,11 @@ const LOCK = ".marfa-update.lock";
 
 type Program = (typeof PROGRAMS)[number];
 
-/** What a stand-in release does when the server asks it a question. */
 interface Behavior {
-  /** What `marfa-server --version` and `marfa --version` print after the name. */
   serverReports: string;
   marfaReports: string;
-  /** Whether the new `marfa` accepts `server run --dir <dir> --check`. */
   marfaChecks: boolean;
-  /** What `marfa-server --can-open` does. */
   canOpen: "accepts" | "refuses";
-  /** The program whose `--version` exits 1, as one that will not run here does. */
   versionFails?: Program;
 }
 
@@ -95,7 +80,6 @@ function platformName(): string {
   return name;
 }
 
-/** A stand-in program, a shell script that records how it was run in `log`. */
 function script(name: Program, behavior: Behavior, log: string): string {
   const reports =
     name === "marfa" ? behavior.marfaReports : behavior.serverReports;
@@ -127,11 +111,9 @@ function script(name: Program, behavior: Behavior, log: string): string {
 interface Made {
   archive: Buffer;
   checksums: string;
-  /** What the new stand-in programs hold, by name. */
   programs: Record<Program, Buffer>;
 }
 
-/** The archive and checksum file of a release, as GitHub would serve them. */
 function makeRelease(behavior: Behavior, log: string): Made {
   const source = tempFolder("marfa-release-");
   const programs = {} as Record<Program, Buffer>;
@@ -156,7 +138,6 @@ function makeRelease(behavior: Behavior, log: string): Made {
   };
 }
 
-/** A stand-in's proof of `made`'s archive beside the checksum file `checksums`. */
 function proofOf(
   made: Made,
   checksums: string = made.checksums,
@@ -172,36 +153,23 @@ function proofOf(
   );
 }
 
-/** What the stand-in for GitHub serves, and how. */
 interface Plan {
   made: Made;
-  /** The checksum file's text, which a case may spoil. */
   checksums: string;
-  /** The size the release answer gives the archive. */
   declared: number;
   archiveStatus: number;
-  /** Answers the archive's request with a redirect to this path or address. */
   archiveRedirect?: string;
-  /** Holds the archive's answer until this settles. */
   hold?: Promise<void>;
-  /** The release the answer names as the newest, when it is not the one the archive holds. */
   announce?: string;
-  /**
-   * Answers every request for a proof with this, in place of a proof that names
-   * the served checksum file and the archive as made.
-   */
   proof?: { status: number; body: string; location?: string };
-  /** Other paths served, such as a published release's files. */
   files?: Record<string, string | Buffer>;
 }
 
 let feed: Server;
 let plan: Plan;
-/** Every request the stand-in has had, in order, with the path asked. */
 let paths: string[] = [];
 let archiveSeen: (() => void) | undefined;
 
-/** The host the stand-in is named by in the addresses its release gives. */
 let host = "127.0.0.1";
 
 function origin(): string {
@@ -293,7 +261,6 @@ afterAll(async () => {
   await new Promise((resolve) => feed?.close(resolve));
 });
 
-/** The server program of this run, which each case copies. */
 function runsServer(): string {
   const program = process.env.MARFA_SERVER_BIN;
   if (program === undefined || program === "") {
@@ -307,14 +274,10 @@ function runsServer(): string {
 interface Installed {
   server: FreshServer;
   operator: MarfaClient;
-  /** The folder holding the programs. */
   programs: string;
   installDir: string;
-  /** The sha256 of what the programs held before any update. */
   before: Record<Program, string>;
-  /** Where each stand-in program records how it was run. */
   log: string;
-  /** How each stand-in program was run, one line per run. */
   runs(): string[];
 }
 
@@ -339,7 +302,6 @@ function digest(path: string): string {
   return hash.digest("hex");
 }
 
-/** A server run from a copy of this run's own, as a service `marfa server run` supervises. */
 async function installed(
   label: string,
   proof: "stand-in" | "sigstore" = "stand-in",
@@ -394,7 +356,6 @@ async function installed(
   };
 }
 
-/** Serves `behavior`'s release and has the server find it. */
 async function offer(
   install: Installed,
   behavior: Behavior = GOOD,
@@ -418,12 +379,10 @@ async function offer(
   expect(read.data.method).toBe("server");
 }
 
-/** The checksum file naming a hash that is not the archive's. */
 function spoiled(): string {
   return `${"0".repeat(64)}  ${archiveName()}\n`;
 }
 
-/** The programs folder holds the two programs as they were and nothing the update left. */
 function expectUnchanged(install: Installed, what: string): void {
   const names = readdirSync(install.programs)
     .filter((name) => name !== LOCK)
@@ -436,7 +395,6 @@ function expectUnchanged(install: Installed, what: string): void {
   }
 }
 
-/** The last update, once one that ended after `previous` has settled. */
 async function endedAfter(
   install: Installed,
   previous: string | null,
@@ -463,7 +421,6 @@ async function finishedAt(install: Installed): Promise<string | null> {
   return (await install.operator.getUpdate()).data.last?.finished_at ?? null;
 }
 
-/** Starts the update and waits for it to end, which only a failed one does while the server runs. */
 async function endsFailed(install: Installed): Promise<{
   outcome: string;
   release: string;
@@ -479,7 +436,6 @@ async function endsFailed(install: Installed): Promise<{
   return last;
 }
 
-/** Holds the archive's answer until `release` is called, and says when it was asked for. */
 function holdArchive(): { release: () => void; asked: Promise<void> } {
   let release!: () => void;
   const hold = new Promise<void>((resolve) => {
@@ -506,11 +462,7 @@ async function started(operator: MarfaClient): Promise<number> {
 }
 
 let shared: Promise<Installed> | undefined;
-/**
- * The server the cases that leave the programs as they were share. A case that
- * swapped by mistake, or a failed one a retry follows, leaves it ended, so a
- * server that no longer answers is replaced.
- */
+// A case that swapped by mistake, or a failed one a retry follows, leaves the shared server ended, so one that no longer answers is replaced.
 async function failing(): Promise<Installed> {
   if (shared !== undefined) {
     const install = await shared.catch(() => undefined);
@@ -585,7 +537,6 @@ it(
       ),
     ).toEqual([]);
 
-    // Each check ran on the new programs.
     const runs = install.runs();
     expect(runs).toContain(`marfa-server --version`);
     expect(runs).toContain(`marfa --version`);
@@ -718,7 +669,6 @@ it(
   FRESH_SERVER_TIMEOUT_MS,
 );
 
-/** The update ends failed, with nothing of the release unpacked, run or left. */
 async function refusedUnrun(
   install: Installed,
   reason: RegExp,
@@ -843,14 +793,12 @@ it(
     const published = makeRelease(GOOD, install.log);
     const replaced: Behavior = { ...GOOD, canOpen: "refuses" };
 
-    // GitHub holds a proof of the published files and none of the replacements.
     await offer(install, replaced);
     expect(plan.made.checksums).not.toBe(published.checksums);
     plan.proof = { status: 404, body: "" };
     await refusedUnrun(install, /has no proof/, "no proof of the replacement");
     expect(archiveRequests()).toBe(0);
 
-    // The published release's proof does not name the replacement checksum file.
     plan.proof = { status: 200, body: proofOf(published) };
     await refusedUnrun(
       install,
@@ -859,7 +807,6 @@ it(
     );
     expect(archiveRequests()).toBe(0);
 
-    // A proof of the checksum file that names the published archive.
     plan.proof = { status: 200, body: proofOf(published, plan.checksums) };
     await refusedUnrun(
       install,
@@ -889,7 +836,6 @@ it(
       expect(archiveRequests()).toBe(0);
     }
 
-    // A redirect to another address is not followed.
     const { port } = feed.address() as AddressInfo;
     await offer(install, GOOD, {
       proof: {
@@ -1291,7 +1237,6 @@ it(
       expect(confirmed.started).toBe(true);
       const last = await endedAfter(install, previous);
       expect(last.release).toBe("9.9.10");
-      // The stand-in answers 404 for 9.9.10's files, so this update fails and the shared server stays up.
       expect(last.outcome).toBe("failed");
       expect(await started(install.operator)).toBe(before + 1);
     } finally {

@@ -1,9 +1,3 @@
-/**
- * What a refused write tells a client holding it, so the client can keep the
- * write rather than drop it: a refusal caused by a grant the key lacks names
- * the grant, a write to an item in the bin says the item is there, and a
- * delete can name the version it read.
- */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -249,7 +243,6 @@ describe("a refusal caused by a missing grant names it", () => {
         grant: { kind: "edge_type", name: "references", level: "write" },
       });
     }
-    // The refusals left the edge where it was.
     expect((await client.getEdge(edgeId)).status).toBe(200);
   });
 
@@ -298,8 +291,6 @@ describe("a refusal caused by a missing grant names it", () => {
   });
 
   it("names no grant where no grant would open the door", async () => {
-    // The reserved namespace is fenced off from every key, whatever its map
-    // grants, so the refusal names no grant to restore.
     const wide = await keyWith("wide", { type_permissions: { "*": "write" } });
     const fenced = await wide.createItem({
       type: "system.connection",
@@ -309,8 +300,6 @@ describe("a refusal caused by a missing grant names it", () => {
     expect(fenced.error?.error.code).toBe("type_not_permitted");
     expect(fenced.error?.error.details?.grant).toBeUndefined();
 
-    // A map that reaches no type is refused every door of the data plane, and
-    // no grant it could be given on one type would change that for the next.
     const reachesNone = await keyWith("reaches-none", {
       type_permissions: {},
     });
@@ -332,8 +321,6 @@ describe("a refusal caused by a missing grant names it", () => {
     expect(writeless.status).toBe(403);
     expect(writeless.error?.error.details?.grant).toBeUndefined();
 
-    // A reserved extension namespace is fenced off whatever the key holds on
-    // it, where a namespace the key lacks is named.
     const extender = await keyWith("extender", {
       type_permissions: { "core.note": "write" },
       extension_permissions: { "*": "write" },
@@ -351,8 +338,6 @@ describe("a refusal caused by a missing grant names it", () => {
       expect(reserved.error?.error.details?.grant, namespace).toBeUndefined();
     }
 
-    // A blob upload takes write on some type, and a key holding write on none
-    // is refused whichever type it might be given.
     const bytes = new TextEncoder().encode(`upload ${ctx.runId}`);
     expect((await extender.uploadBlob(bytes, "text/plain")).status).toBe(201);
     const upload = await reader.uploadBlob(bytes, "text/plain");
@@ -360,7 +345,6 @@ describe("a refusal caused by a missing grant names it", () => {
     expect(upload.error?.error.code).toBe("type_not_permitted");
     expect(upload.error?.error.details?.grant).toBeUndefined();
 
-    // An item the key may not read is not a refusal at all: it is missing.
     const blind = await keyWith("blind", {
       type_permissions: { "core.task": "write" },
     });

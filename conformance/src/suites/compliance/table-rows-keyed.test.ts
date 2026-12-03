@@ -11,11 +11,6 @@ import {
 } from "../../utils/setup.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * A row batch and an undo sent again under one `Idempotency-Key`
- * (`tables/rows-keyed`): answered from the record, never run twice.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;

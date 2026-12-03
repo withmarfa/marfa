@@ -78,7 +78,6 @@ it("delivers promptly while eight other subscriptions never answer", async () =>
   }
 });
 
-/** A receiver that takes every request and never answers; `received` counts them and `open` counts the connections still held. */
 async function stallingReceiver(): Promise<{
   server: Server;
   port: number;
@@ -340,7 +339,6 @@ afterAll(async () => {
   await receiver.close();
 });
 
-/** A key the run's key mints with `webhooks.manage` and the reach given. */
 async function keyWith(
   label: string,
   reach: Record<string, unknown>,
@@ -416,10 +414,6 @@ interface Answer {
   headers?: Record<string, string>;
 }
 
-/**
- * A receiver whose answer depends on the path and on how many attempts that
- * path has had, which the fixed-status receiver cannot do.
- */
 interface ScriptedReceiver {
   url: string;
   hookUrl: (label: string) => string;
@@ -476,7 +470,6 @@ async function startScriptedReceiver(
   };
 }
 
-/** A subscription on a hook of the receiver's, to `item.created` unless told. */
 async function subscribe(
   hook: ScriptedReceiver,
   label: string,
@@ -493,7 +486,6 @@ async function subscribe(
   return { id: created.data.id, secret: created.data.secret };
 }
 
-/** The newest delivery of a subscription, once `settled` says it is. */
 async function deliveryOf(
   webhookId: string,
   settled: (row: WebhookDelivery) => boolean,
@@ -507,10 +499,6 @@ async function deliveryOf(
   });
 }
 
-/**
- * Waits until `done`: the server attempts a retry once its wait ends, with
- * nothing to run.
- */
 async function waitForRetries(done: () => boolean, what: string) {
   await waitFor(what, async () => (done() ? true : undefined), 60_000);
 }
@@ -1268,7 +1256,6 @@ describe("outbound webhook delivery", () => {
       );
     }
 
-    // An owner that reads every type is told which item each mark names.
     for (const eventType of ["item.trashed", "item.purged"]) {
       const frames = framesAt("marks-full", eventType, child);
       expect(frames.length, eventType).toBeGreaterThan(0);
@@ -1280,8 +1267,6 @@ describe("outbound webhook delivery", () => {
     expect(restoredWith("marks-full", child)).toEqual([root]);
     expect(restoredWith("marks-full", root)).toEqual([undefined]);
 
-    // An owner that may not read tasks is told a cascade took the item, and
-    // not which item.
     for (const eventType of ["item.trashed", "item.purged"]) {
       const frames = framesAt("marks-notes", eventType, child);
       expect(frames.length, eventType).toBeGreaterThan(0);
@@ -1695,7 +1680,6 @@ describe("outbound webhook delivery", () => {
       );
       expect(hook.attempts("manage-removed")).toHaveLength(1);
 
-      // The owner can read its log again only with the permission back.
       const restored = await client.updateKey(owner.id, {
         permissions: ["webhooks.manage"],
       });
@@ -1776,8 +1760,6 @@ describe("outbound webhook delivery", () => {
       ),
       "an owner that may not read the kind was sent an edge of it",
     ).toHaveLength(0);
-    // The subscription's own record agrees with the receiver: one delivery,
-    // for the edge of the readable kind, and none for the other.
     const rows = await owner.client.listWebhookDeliveries(narrow.data.id);
     expect(rows.ok, JSON.stringify(rows.error)).toBe(true);
     expect(rows.data.data).toHaveLength(1);
@@ -1942,7 +1924,6 @@ describe("outbound webhook delivery", () => {
       trackEdge(ctx, r.data.edge.id);
       return r.data.edge.id;
     };
-    /** The item or edge id of each delivery a hook of the receiver took. */
     const deliveredIds = (label: string): string[] =>
       receiver.received
         .filter((r) => r.path === `/hook/${label}`)

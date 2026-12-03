@@ -11,20 +11,13 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * An app signing in through the authorization flow, from registration to a
- * refreshed token, driven the way a browser and an app drive it. A person
- * has to be signed in, and an instance has one owner, so this file boots a
- * server of its own and claims its owner through the production local command.
- */
+// A server of its own: a person has to be signed in, and an instance has one owner.
 let server: FreshServer | undefined;
 let origin: string;
 let cookie: string;
 
 const CALLBACK = "http://127.0.0.1:9/callback";
 const REGISTERED = "core.note:read offline_access";
-/** A scope the instance publishes to every client and the client did not
- *  register for. */
 const PUBLISHED = "core.task:read";
 
 let clientId: string;
@@ -73,10 +66,6 @@ function location(response: Response): URL {
   return new URL(response.headers.get("location") ?? "", origin);
 }
 
-/**
- * Where the provider sends the caller. It answers a browser navigating with
- * a `302` and a script's fetch, which this is, with `{ redirect, url }`.
- */
 async function sentTo(response: Response): Promise<URL> {
   if (response.status === 302) return location(response);
   expect(response.status).toBe(200);
@@ -118,8 +107,6 @@ describe("an app signing in", () => {
     expect(registered.scope).toBe(REGISTERED);
     clientId = registered.client_id;
 
-    // Nobody signed in asks for more than the registration holds: they are
-    // sent to sign in, carrying the request as it was.
     const asked = `${REGISTERED} ${PUBLISHED}`;
     const toSignIn = await sentTo(await get(authorizePath(asked), false));
     expect(toSignIn.pathname).toBe("/auth/sign-in");
@@ -127,8 +114,6 @@ describe("an app signing in", () => {
     expect(back.pathname).toBe("/oauth/authorize");
     expect(back.searchParams.get("scope")).toBe(asked);
 
-    // And the registration is as it was: a request naming no scope is the
-    // registration's own scope, which the sign-in redirect carries.
     const omitted = await sentTo(await get(authorizePath(undefined), false));
     expect(omitted.pathname).toBe("/auth/sign-in");
     expect(omitted.searchParams.get("scope")).toBe(REGISTERED);
@@ -198,7 +183,6 @@ describe("an app signing in", () => {
     );
     expect(answered.href.startsWith(CALLBACK), String(answered)).toBe(true);
     expect(answered.searchParams.get("error")).toBe("login_required");
-    // The registration is as it was: a request naming no scope carries it.
     const omitted = await sentTo(
       await get(authorizePath(undefined, silent), false),
     );
@@ -231,8 +215,6 @@ describe("a device signing in", () => {
     };
   }
 
-  /** The scope an authorize request that names none is judged against, which
-   *  is the registration's own and is carried to the sign-in redirect. */
   async function registeredScope(): Promise<string[]> {
     const toSignIn = await sentTo(
       await get(authorizePath(undefined, deviceClient), false),
@@ -286,12 +268,10 @@ describe("a device signing in", () => {
       .client_id;
     expect(await registeredScope()).toEqual([HELD]);
 
-    // Nobody is signed in, and the client's public id is all this request has.
     const code = await startCode(`${HELD} ${PUBLISHED}`);
 
     expect(await registeredScope()).toEqual([HELD]);
 
-    // And until a person decides, the code is pending, as for any client.
     const pending = await fetch(`${server!.apiUrl}/oauth/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", origin },
@@ -336,8 +316,6 @@ describe("a device signing in", () => {
 
 describe("an app signing in again for a type the owner made", () => {
   const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
-  /** Types the owner made, so the instance grants them and never publishes
-   *  them to every client. */
   const BROWSER_TYPE = "user.resign_browser";
   const DEVICE_TYPE = "user.resign_device";
   const HELD = "core.note:read";
@@ -379,8 +357,6 @@ describe("an app signing in again for a type the owner made", () => {
     return ((await registration.json()) as { client_id: string }).client_id;
   }
 
-  /** The registration's own scope, which an authorize naming none from
-   *  nobody signed in carries to the sign-in redirect. */
   async function registeredScope(forClient: string): Promise<string[]> {
     const toSignIn = await sentTo(
       await get(authorizePath(undefined, forClient), false),
@@ -441,7 +417,6 @@ describe("an app signing in again for a type the owner made", () => {
     expect(offeredValues(drawn, "scopes")).toContain(scope);
     expect(await registeredScope(app)).toEqual([HELD]);
 
-    // The earlier approval gave the app access, which the page now drawn holds.
     const form = new URLSearchParams({
       decision: "approve",
       authorization_request: consent.search.slice(1),

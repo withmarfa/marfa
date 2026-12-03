@@ -5,16 +5,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A type whose stored definition does not read answers `409
- * type_chain_unresolvable`, and can be corrected through `PUT /types/{id}`.
- *
- * **Arranged by a fault.** Every door that writes a type judges what it
- * writes, so no request stores a definition the server cannot read. The
- * `unreadable:type-definition` fault makes the server read the stored
- * definition of one type as damaged, as a registry that already held it would
- * be read. What is asserted is what the instance then answers.
- */
+// Arranged by a fault, since every door that writes a type judges what it writes: `unreadable:type-definition` makes the server read one stored definition as damaged.
 let server: FreshServer | undefined;
 
 const TYPE = "chain.damaged";
@@ -66,8 +57,6 @@ describe("a type whose stored definition does not read", () => {
     expect(body.error.code).toBe("type_chain_unresolvable");
     expect(body.error.details.type_id).toBe(TYPE);
 
-    // The way back: the write door accepts a corrected definition although
-    // the stored one does not read.
     const corrected = await send("PUT", `/types/${TYPE}`, {
       version: 1,
       description: "Corrected.",

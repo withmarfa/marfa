@@ -13,13 +13,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * The caution the pages a person approves an app on show beside its name.
- * Registration takes no credential, so every app names itself.
- *
- * Approving needs the owner signed in, and an instance has one owner, so this
- * file boots a server of its own and claims its owner through the production local command.
- */
+// A server of its own: approving needs the owner signed in, and an instance has one owner.
 let server: FreshServer | undefined;
 let origin: string;
 let cookie: string;
@@ -52,7 +46,6 @@ interface Registered {
   clientId: string;
 }
 
-/** Registers an app the way any program can: no credential. */
 async function register(
   name: string,
   grantTypes: string[],
@@ -86,7 +79,6 @@ function authorizeUrl(clientId: string, scope = "core.note:read"): string {
   }).toString()}`;
 }
 
-/** Where the provider sends the caller: a `302`, or `{ url }` to a program. */
 async function sentTo(response: Response): Promise<URL> {
   const where =
     response.status === 302
@@ -96,7 +88,6 @@ async function sentTo(response: Response): Promise<URL> {
   return new URL(where ?? "", server!.apiUrl);
 }
 
-/** The page a person signed in reads before approving the app. */
 async function consentPage(clientId: string, scope?: string): Promise<string> {
   const authorize = await fetch(authorizeUrl(clientId, scope), {
     redirect: "manual",
@@ -109,7 +100,6 @@ async function consentPage(clientId: string, scope?: string): Promise<string> {
   return page.text();
 }
 
-/** The sign-in page a person nobody has signed in is sent to by the app. */
 async function signInPage(clientId: string): Promise<string> {
   const authorize = await fetch(authorizeUrl(clientId), { redirect: "manual" });
   const signIn = await sentTo(authorize);
@@ -119,7 +109,6 @@ async function signInPage(clientId: string): Promise<string> {
   return page.text();
 }
 
-/** The approval page for a code the app asked for on a device. */
 async function deviceApprovalPage(
   app: Registered,
   scope = "core.note:read",
@@ -161,14 +150,9 @@ describe("an app a person approves", () => {
   });
 });
 
-/**
- * What each choice on a page says, by the literal it submits: for a level
- * control, the text after its name, for each level it offers.
- */
 function rowLines(html: string): Map<string, string> {
   const rows = new Map<string, string>();
   for (const { control, text } of readRows(html)) {
-    // The admin level is how a person answers, not a grant.
     if (control.name === "admin") continue;
     const name = control.label ?? "";
     const after = text.slice(text.lastIndexOf(name) + name.length).trim();
@@ -182,7 +166,6 @@ function rowLines(html: string): Map<string, string> {
 
 describe("a grant a person reads", () => {
   it("is named in the same words on the consent page and the device approval page, reach included", async () => {
-    // A type of the person's own, so the wildcard below names one today.
     const registered = await fetch(`${server!.apiUrl}/types`, {
       method: "POST",
       headers: {
@@ -204,8 +187,6 @@ describe("a grant a person reads", () => {
     const approval = rowLines(await deviceApprovalPage(device, scope));
     expect([...consent.keys()].sort()).toEqual(scope.split(" ").sort());
     expect(Object.fromEntries(approval)).toEqual(Object.fromEntries(consent));
-    // The read and the write of one type are one control, with the levels
-    // told apart.
     const notes = readControls(consentPageHtml).find(
       (c) => c.tag === "select" && c.label === "Note",
     );
@@ -214,8 +195,6 @@ describe("a grant a person reads", () => {
       ["core.note:read", "Read Only"],
       ["", "No Access"],
     ]);
-    // A wildcard names the types it covers today and says it grows; a
-    // grant of one type says no reach beyond it.
     expect(consent.get("user.*:read")).toContain("Conformance recipe");
     expect(consent.get("user.*:read")).toMatch(/later|add/i);
     expect(consent.get("core.note:read")).not.toMatch(/later|today/i);

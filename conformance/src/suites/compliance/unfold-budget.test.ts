@@ -5,16 +5,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
 } from "../../utils/fresh-server.js";
 
-/**
- * The work one `GET /occurrences` request may spend on series that unfold to
- * nothing. A rule that repeats every second from 1990 walks to the iteration
- * cap of one series before it reaches any window decades later, so each one
- * costs a whole series' walk and puts nothing in the window.
- *
- * The server is the file's own: the series pass reads every rule on the
- * instance, so the count of series a read reached is only exact where this
- * file's rules are the whole calendar.
- */
+// The server is the file's own: the series pass reads every rule on the instance, so the count of series a read reached is only exact where this file's rules are the whole calendar.
 
 /** Twenty exhausted series spend the request's 2,000,000-candidate budget. */
 const SERIES_BEFORE_THE_BUDGET = 20;
@@ -36,6 +27,7 @@ interface Answer {
   scan: Record<string, number>;
 }
 
+// A rule that starts in 1990 and repeats every second reaches the iteration cap of one series long before the 2041 window.
 async function costly(): Promise<string> {
   const r = await client.createItem({
     type: "core.event",
@@ -74,7 +66,6 @@ describe("the request budget for unfolding series", () => {
       [...ids].sort(),
     );
 
-    // One series past it is never walked: counted, not named.
     ids.push(await costly());
     const past = await read();
     expect(past.expansion_incomplete).toBe(true);

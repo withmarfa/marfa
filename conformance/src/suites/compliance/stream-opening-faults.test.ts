@@ -129,7 +129,6 @@ describe("a stream whose read of the log fails", () => {
     });
     expect(await fired("fail:stream-replay")).toBe(1);
 
-    // The cursor is good: the stream resumed from it replays the item.
     const again = await open({ lastEventId: before });
     const events = await again.until(named("stream_live"), "the replay done");
     expect(events.some((event) => event.event === "item.created")).toBe(true);
@@ -169,7 +168,6 @@ describe("a live stream that cannot go on delivering", () => {
     expect(tap.events.some(announces(sent))).toBe(false);
     expect(await fired("fail:stream-credential")).toBe(1);
 
-    // The frame the stream did not deliver is in the log behind its cursor.
     const head = await streamHead(server.apiUrl, server.workingKey);
     const again = await open({ lastEventId: String(BigInt(head) - 1n) });
     const events = await again.until(named("stream_live"), "the replay done");

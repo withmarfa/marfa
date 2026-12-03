@@ -37,7 +37,6 @@ async function makeNote(tags: string[] = []): Promise<string> {
   return r.data.item.id;
 }
 
-/** One operation, set up with a body it takes and a way to read what it writes. */
 interface Setup {
   method: string;
   path: string;

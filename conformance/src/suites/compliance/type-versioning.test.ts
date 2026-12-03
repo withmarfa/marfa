@@ -1,10 +1,3 @@
-/**
- * Conformance for a type's version at PUT /types.
- *
- * A replacement keeps whatever version it is given, 0 where it names none,
- * and no change to the schema demands that the version move.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext, TypeSchema } from "../../client/types.js";

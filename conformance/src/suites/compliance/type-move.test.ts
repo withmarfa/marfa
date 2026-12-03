@@ -42,7 +42,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** A publisher namespace no other run holds, with a deal and a contract type in it. */
 async function pair(
   label: string,
   contract: Record<string, unknown> = { name: { type: "string" } },

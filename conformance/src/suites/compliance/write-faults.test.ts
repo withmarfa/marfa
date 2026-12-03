@@ -15,21 +15,8 @@ import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver } from "../../utils/webhook-receiver.js";
 
-/**
- * What the server does when one store write, or the answer to its commit,
- * fails: the write fails before it commits, its commit is refused or turned
- * away by the volume, or its commit lands and the database reports an error.
- * The fixtures set the failure through the target interface's `fail` faults
- * (`conformance/TARGET-INTERFACE.md`, "Faults"), on a server of their own that nothing
- * else writes to, so the count a fault is aimed at is the fixture's own.
- *
- * **What a lost answer proves.** A commit the database refuses leaves the
- * server unable to say whether it landed, and a commit that landed and was
- * answered with an error is the same to it. The server settles the second by
- * reading back the audit entry its write recorded, and reports the first as
- * unknown. A fixture that holds the server to one of them sets the fault that
- * produces it and then reads the stored state to say which it was.
- */
+// The failure is set through the target interface's `fail` faults on a server of its own that nothing else writes to, so the count a fault is aimed at is the fixture's own.
+// A commit the database refuses leaves the server unable to say whether it landed, as does one that landed and was answered with an error; the server settles the second by reading back the audit entry its write recorded and reports the first as unknown, so a fixture sets the fault that produces one and reads the stored state to say which it was.
 let server: FreshServer;
 let working: MarfaClient;
 
@@ -50,7 +37,6 @@ afterAll(async () => {
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 let serial = 0;
-/** A tag no other write of the file carries, so a case reads back only its own items. */
 function tagged(label: string): string {
   serial += 1;
   return `${label}-${String(serial)}`;
@@ -80,7 +66,6 @@ async function auditCount(action: string): Promise<number> {
   return listed.data.data.length;
 }
 
-/** A fixture's edges: a source item and three targets. */
 async function edgeEnds(tag: string): Promise<[string, string[]]> {
   const made = await working.bulkItems({
     atomic: true,
@@ -123,7 +108,6 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
       expect(unknown.error?.details).toEqual({ write_outcome: "unknown" });
       expect(unknown.error?.message).toMatch(COMMIT_UNKNOWN_MESSAGE);
     }
-    // The entry refused on its own merits keeps its own refusal.
     expect(body.results[1]!.outcome).toBe("errored");
     expect(body.results[1]!.error?.details).not.toEqual({
       write_outcome: "unknown",

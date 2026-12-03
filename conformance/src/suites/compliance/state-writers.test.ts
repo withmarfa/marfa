@@ -109,7 +109,6 @@ function as(minted: Minted): Writer {
   return { kind: "key", id: minted.id, name: minted.label };
 }
 
-/** `GET /items/{id}` with the writers, whatever state the item is in. */
 async function read(bearer: string, id: string): Promise<Answered> {
   const answer = await call(
     bearer,
@@ -154,7 +153,6 @@ describe("who made an item's last state move", () => {
     const archived = await read(reader.key, id);
     expect(archived.state).toBe("archived");
     expect(archived.state_writer).toEqual(as(archiver));
-    // The move wrote no version, so the version's writer is still the author's.
     expect(archived.writer).toEqual(as(author));
     expect((await bulkGet(reader.key, [id]))[0]!.state_writer).toEqual(
       as(archiver),
@@ -388,7 +386,6 @@ describe("who made an item's last state move", () => {
     expect(afterPatch.writer).toEqual(as(editor));
     expect(afterPatch.state_writer).toEqual(as(archiver));
 
-    // The creator's source and natural key, so the write lands on the item.
     const upserted = await call(creator.key, "POST", "/items", {
       type: "core.note",
       source_id: "state-kept-1",

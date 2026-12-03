@@ -8,18 +8,7 @@ import {
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
-/**
- * A registered type can sit in conflict with the types above it: an upgrade
- * gave a shipped type a field the registered type below it already declares in
- * another shape. The registration doors refuse that, so none produces it.
- *
- * **Arranged in the stored file, on a server of its own.** The fixture
- * registers a subtype of the shipped `core.task` with a field of a name the
- * shipped type does not declare, stops the server, renames that field in the
- * stored item to `assignees`, which `core.task` declares as a list of
- * objects, and boots the server on that file. What is asserted is what the
- * instance then answers.
- */
+// Arranged in the stored file, on a server of its own: the registration doors refuse a conflict, so the fixture renames a field in the stored item while the server is stopped.
 let server: FreshServer | undefined;
 let client: MarfaClient;
 

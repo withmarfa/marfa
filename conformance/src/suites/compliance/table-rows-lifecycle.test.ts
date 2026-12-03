@@ -682,7 +682,6 @@ describe("rows and the life of an item", () => {
       return { type, item: (await itemOf(type, label)).id };
     }
 
-    /** Runs table-row-cleanup until `settled` holds, checking that each run since `since` succeeded. */
     async function cleanedUntil(
       since: string,
       settled: () => Promise<boolean>,
@@ -712,7 +711,6 @@ describe("rows and the life of an item", () => {
         (found) => found.name === "table-row-cleanup",
       )!;
 
-    /** Runs table-row-cleanup until it waits a whole interval for its next run, and answers its listing then. */
     async function cleanupWaiting() {
       for (;;) {
         const found = await cleanupJob();
@@ -730,7 +728,6 @@ describe("rows and the life of an item", () => {
       }
     }
 
-    /** The listing fields a write that brings table-row-cleanup forward, or a run of it, changes. */
     const schedule = (job: Awaited<ReturnType<typeof cleanupJob>>) => [
       job.next_run_at,
       job.last_started_at,
@@ -817,7 +814,6 @@ describe("rows and the life of an item", () => {
         expect(await filtered(client, hidden)).toEqual([a]);
         expect(await filtered(client, "plain text")).toEqual([c]);
       };
-      // Whether table-row-cleanup has recorded the values yet or not, the key never sees them.
       await never();
       await cleanedUntil(changedAt, async () => {
         await never();
@@ -884,7 +880,6 @@ describe("rows and the life of an item", () => {
       const undone = await client.undoBatch(item, "lines", patched.data.batch!);
       expect(undone.status, JSON.stringify(undone.error)).toBe(200);
       expect(await aboutFor(client)).toBe(first.item);
-      // The undo recorded the reference as it put the text back, and left table-row-cleanup nothing to do.
       expect(await aboutFor(reader)).toBe(first.item);
       expect(schedule(await cleanupJob())).toEqual(schedule(waiting));
       const groups = await reader.rowGroups(item, "lines", {
@@ -914,7 +909,6 @@ describe("rows and the life of an item", () => {
       await toItem(type);
       expect(schedule(await cleanupJob())).not.toEqual(schedule(before));
 
-      // Once the job has walked the column and found nothing to record, it waits for its interval.
       const waiting = await cleanupWaiting();
       const patched = await client.writeRows(item, "lines", {
         operations: [{ op: "patch", id: row!, values: { amount: 10 } }],
@@ -983,7 +977,6 @@ describe("rows and the life of an item", () => {
             expect(written.status, JSON.stringify(written.error)).toBe(200);
             ids.push(...written.data.results.map((result) => result.id));
           }
-          // The reader may not read the hidden item; the seer may, so it sees exactly the recorded rows.
           const reader = await keyOn({ [type]: "read" });
           const seer = await keyOn({ [type]: "read", [hidden.type]: "read" });
           expect(
@@ -1021,7 +1014,6 @@ describe("rows and the life of an item", () => {
               res.data.groups.find((g) => g.key === hidden.item)?.row_count ?? 0
             );
           };
-          // The change brought the job forward, and it waits at the hold.
           await server.waitForHold(HELD);
           await never();
           expect(await seen()).toBeLessThanOrEqual(1_000);
@@ -1138,8 +1130,6 @@ describe("rows and the life of an item", () => {
       held,
     );
 
-    // A patch is judged on the columns it names: one that sends a column
-    // within its rule lands beside held values that break theirs.
     const patched = await client.writeRows(item.id, "lines", {
       operations: [{ op: "patch", id: full!, values: { memo: "ok" } }],
     });
@@ -1164,8 +1154,6 @@ describe("rows and the life of an item", () => {
       errors: [{ path: "operations.0.values.memo" }],
     });
 
-    // A format added to a column is a tightening like the others: the held
-    // value stays, and a patch that names the column is judged by it.
     const priced = await client.writeRows(item.id, "lines", {
       operations: [{ op: "patch", id: full!, values: { price: "plenty" } }],
     });
@@ -1183,7 +1171,6 @@ describe("rows and the life of an item", () => {
       price: "GBP",
     });
 
-    // A put is the whole row: the values it sends again are judged too.
     const again = await client.writeRows(item.id, "lines", {
       operations: [
         { op: "put", id: full!, values: { memo: "ok", amount: 150 } },

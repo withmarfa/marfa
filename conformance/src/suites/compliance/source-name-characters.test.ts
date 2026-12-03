@@ -1,7 +1,3 @@
-/**
- * A source's code and name are counted in characters, and a code takes no
- * Unicode White_Space at either end.
- */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";

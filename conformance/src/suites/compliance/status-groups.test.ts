@@ -532,7 +532,6 @@ describe("writing a status field", () => {
     });
     trackItem(ctx, String(bulk.data.results[0]?.id));
 
-    // A create naming the natural key of a live item is an update.
     const upsert = await client.createItem({
       type,
       source: ctx.source,
@@ -579,8 +578,6 @@ describe("writing a status field", () => {
     expect(retitled.status, JSON.stringify(retitled.error)).toBe(200);
     expect(retitled.data.item.properties.stage).toBe("waiting");
 
-    // A whole-properties write, as a synced file sends, names the stored
-    // word unchanged.
     const restated = await client.updateItem(id, {
       properties: { title: "Held, again", stage: "waiting" },
       properties_mode: "replace",
@@ -589,7 +586,6 @@ describe("writing a status field", () => {
     expect(restated.status, JSON.stringify(restated.error)).toBe(200);
     expect(restated.data.item.properties.stage).toBe("waiting");
 
-    // A stale write, merged against the version it read, echoes it too.
     const stale = await client.updateItem(id, {
       properties: { stage: "waiting" },
       version: retitled.data.item.version,
@@ -774,7 +770,6 @@ describe("filtering by status_group", () => {
       expect(created.status, JSON.stringify(created.error)).toBe(201);
       made[name] = created.data.item.id;
     }
-    // The type stops declaring `waiting`; the item keeps the word.
     const narrowed = await client.replaceType(parent, {
       id: parent,
       fields: {

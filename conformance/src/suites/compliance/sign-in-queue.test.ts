@@ -12,13 +12,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-/**
- * The queue a password check from no known device waits in
- * (`keys-and-oauth/sign-in-decoy-queue`). It has a server of its own that
- * believes a header for the caller's address, so each sign-in comes from an
- * address of its own and no limit on one address or one username can be what
- * refuses it.
- */
+// A server of its own that believes a header for the caller's address, so each sign-in comes from an address of its own and no per-address or per-username limit can be what refuses it.
 let server: FreshServer;
 let origin: string;
 let addresses = 0;
@@ -53,7 +47,6 @@ function signIn(username: string): Promise<Response> {
   );
 }
 
-/** A wrong password at `username` on the server whose shared hour is spent, from an address of its own. */
 function signInPastTheHour(username: string): Promise<Response> {
   spentAddresses += 1;
   return postSignInForm(
@@ -100,7 +93,6 @@ describe("password sign-ins that carry no known device cookie", () => {
     const kept = answers.filter(
       (answer) => signInOutcome(answer) !== "too_many_attempts",
     );
-    // The queue holds some and turns the rest away.
     expect(refused.length).toBeGreaterThan(0);
     expect(kept.length).toBeGreaterThan(0);
     expect(
@@ -109,8 +101,6 @@ describe("password sign-ins that carry no known device cookie", () => {
     for (const answer of refused) {
       expect(signInAnswerOf(answer).wait).toBeGreaterThan(0);
     }
-    // The refusal does not depend on the username: the owner's and strangers'
-    // are both turned away.
     const turnedAwayAt = (own: boolean) =>
       answers.filter(
         (answer, n) =>
@@ -121,7 +111,6 @@ describe("password sign-ins that carry no known device cookie", () => {
     expect(turnedAwayAt(false)).toBeGreaterThan(0);
     for (const answer of answers) await answer.body?.cancel();
 
-    // Once the waiting ends, a sign-in is answered as it was before.
     const after = await signIn("stranger-after");
     expect(signInOutcome(after)).toBe("invalid_credentials");
     await after.body?.cancel();

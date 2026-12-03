@@ -40,7 +40,6 @@ const BODY = "x".repeat(90_000);
 /** What a container runtime allows a stop, less the room it needs to kill. */
 const STOP_BUDGET_MS = 8_000;
 
-/** Open `GET /events` on a socket of its own and stop reading at once. */
 async function stalledSubscriber(
   apiUrl: string,
   apiKey: string,
@@ -60,7 +59,6 @@ async function stalledSubscriber(
   });
   const chunks: Buffer[] = [];
   let ended: (() => void) | undefined;
-  /** The response ended with its last chunk, as one the server finished does. */
   const terminated = (): boolean =>
     Buffer.concat(chunks).subarray(-5).toString("latin1") === "0\r\n\r\n";
   socket.on("data", (chunk: Buffer) => {
@@ -91,7 +89,6 @@ async function stalledSubscriber(
   return { socket, readAll };
 }
 
-/** The body of an HTTP/1.1 response, chunked or not. */
 function dechunk(raw: Buffer): string {
   const split = raw.indexOf("\r\n\r\n");
   const head = raw.subarray(0, split).toString("latin1");
@@ -148,8 +145,6 @@ describe("a reader that stops reading", () => {
       // A client takes an event only when it is whole: the frame the
       // connection was cut inside is not one the reader received.
       const text = read.text.slice(0, read.text.lastIndexOf("\n\n") + 2);
-      // The server dropped the connection: a response it finished would end
-      // with its last chunk, behind whatever the reader never took.
       expect(terminated, "the response ended as a finished one does").toBe(
         false,
       );
@@ -157,13 +152,8 @@ describe("a reader that stops reading", () => {
       // The witness: the stream delivered before the reader stopped.
       expect(ids.length).toBeGreaterThan(0);
       const lastId = ids.at(-1)!;
-      // What the server held for the reader stayed bounded: everything
-      // written did not reach it.
       expect(text).not.toContain(last);
 
-      // Every write the reader did not receive is in the log behind that
-      // cursor, and a resume from it sends each one, in order, and nothing at
-      // or below the cursor.
       const itemOf = (e: { data: unknown }): string | undefined =>
         (e.data as { item?: { id?: string } }).item?.id;
       const received = new Set(

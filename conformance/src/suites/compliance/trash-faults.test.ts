@@ -6,15 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A trash that fails after it has begun to move items. `fail:audit=items.trash`
- * fails the statement that records the trash's audit entry, after the write
- * has begun on the items, so a trash that is not whole is one the fault
- * shows.
- *
- * **Why a server of its own.** A fault acts on any caller's next write of its
- * action, so on the run's shared server it could fail another file's trash.
- */
+// A server of its own: a fault acts on any caller's next write of its action, so on the run's shared server it could fail another file's trash.
 let server: FreshServer;
 let working: MarfaClient;
 
@@ -43,7 +35,6 @@ async function note(body: string): Promise<string> {
   return made.data.item.id;
 }
 
-/** Two items, each with a child its trash takes with it. */
 async function parents(label: string) {
   const named: string[] = [];
   const all: string[] = [];

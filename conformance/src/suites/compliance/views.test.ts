@@ -1,8 +1,3 @@
-/**
- * The view door: `system.view` is written through `/views` alone, gated on
- * write to `system.view` in the key's type map.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -205,8 +200,6 @@ describe("the view door", () => {
     });
     expect(Object.hasOwn(read.data.item.properties, "group")).toBe(false);
 
-    // A stale clear of a group nobody changed since applies, and a change to
-    // another setting made since stays.
     const again = await view({ group: { by: "state" } });
     const renamed = await client.updateView(again.id, {
       version: 1,
@@ -220,7 +213,6 @@ describe("the view door", () => {
     expect(merged.status, JSON.stringify(merged.error)).toBe(200);
     expect(merged.data.item.properties).toEqual({ title: "Renamed" });
 
-    // A stale clear of a group changed since collides on the group alone.
     const moved = await view({ group: { by: "state" } });
     expect(
       (
@@ -245,8 +237,6 @@ describe("the view door", () => {
       group: { by: "tier" },
     });
 
-    // A stale clear of a group the caller's version never held changes
-    // nothing, and the answer shows the group that stands.
     const ungrouped = await view();
     expect(
       (
@@ -263,8 +253,6 @@ describe("the view door", () => {
     expect(nothing.status, JSON.stringify(nothing.error)).toBe(200);
     expect(nothing.data.item.properties.group).toEqual({ by: "tier" });
 
-    // A change to the group made since does not collide with a stale change
-    // to another setting.
     const other = await client.updateView(moved.id, {
       version: 1,
       title: "Other",
@@ -586,7 +574,6 @@ describe("the view door", () => {
     [{ query: { tier: "trash" } }, "validation_error", "query.tier"],
     [{ query: { state: ["trashed"] } }, "validation_error", "query.state.0"],
     [{ query: { beneath: "not-an-id" } }, "validation_error", "query.beneath"],
-    // A path names a file of a folder, which a view has none of.
     [
       { query: { beneath: "Projects/Alpha.md" } },
       "validation_error",
@@ -804,7 +791,6 @@ describe("the view door", () => {
         `${method} ${template} served one request's answer to another`,
       ).toEqual([422, "idempotency_key_reused"]);
     }
-    // The second delete was refused, so its view is still there.
     expect((await client.getItem(d.id)).status).toBe(200);
   });
 
@@ -832,7 +818,6 @@ describe("the view door", () => {
         (updated?.data as { item?: { properties?: { title?: string } } }).item
           ?.properties?.title,
       ).toBe("b");
-      // The delete passes through no state a working copy keeps.
       for (const name of ["item.trashed", "item.state_changed"]) {
         expect(
           events.some((e) => ours(e, name)),

@@ -7,19 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { startFaultSinks, type FaultSinks } from "../../utils/fault-sinks.js";
 
-/**
- * What turns the server's exception reports on and off, and what they are
- * sent as. They are a pipeline of their own: the stored PostHog host and
- * project token alone send them, from the next fault once both are written.
- * A host the token may not travel to, or one setting without the other, is
- * refused. What `telemetry_enabled` does is in `telemetry-settings.test.ts`.
- *
- * **A server of its own for each case, with a receiver the fixture runs.** The
- * receiver is the OTLP collector and the PostHog host at once. A fault is made
- * as `fault-reports.test.ts` makes one, by failing the audit entry of a
- * write, and a stop flushes what the server holds, so each case reads what
- * arrived once the server has stopped.
- */
+// A server of its own for each case, with a receiver the fixture runs: a stop flushes what the server holds, so each case reads what arrived once the server has stopped.
 let sinks: FaultSinks | undefined;
 let server: FreshServer | undefined;
 
@@ -30,10 +18,6 @@ afterEach(async () => {
   sinks = undefined;
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/**
- * Boots a server with the receiver's PostHog host and token, and whatever the
- * case adds or changes, given the receiver's own settings to draw on.
- */
 async function boot(
   settings: (
     receiver: Record<string, string>,
@@ -50,7 +34,6 @@ async function boot(
   return server;
 }
 
-/** One request under `requestId` that ends in an unhandled fault. */
 async function fault(booted: FreshServer, requestId: string): Promise<void> {
   await booted.setFault("fail:audit=item.create");
   const refused = await fetch(`${booted.apiUrl}/items`, {
@@ -66,10 +49,7 @@ async function fault(booted: FreshServer, requestId: string): Promise<void> {
   expect(refused.status).toBe(500);
 }
 
-/**
- * One request that ends in an unhandled fault, then a stop, which flushes.
- * Resolves with the server's log, read before the stop takes its directory.
- */
+// Resolves with the server's log, read before the stop takes its directory.
 async function faultAndStop(booted: FreshServer): Promise<string> {
   await fault(booted, `exception-alone-${randomUUID()}`);
   const log = await booted.output();
@@ -77,7 +57,6 @@ async function faultAndStop(booted: FreshServer): Promise<string> {
   return log;
 }
 
-/** A write to `/config` through a key holding `config.manage`. */
 async function configure(
   booted: FreshServer,
   changes: Record<string, unknown>,
@@ -96,7 +75,6 @@ async function configure(
   };
 }
 
-/** The secrets `/config` says are set, which it leaves out while none is. */
 async function secretsSet(booted: FreshServer): Promise<string[]> {
   const answer = await fetch(`${booted.apiUrl}/config`, {
     headers: { Authorization: `Bearer ${booted.managementKey}` },

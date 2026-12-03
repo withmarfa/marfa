@@ -14,11 +14,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/**
- * The OAuth doors precede authentication, a health check is read by
- * whatever watches the instance, claim carries its own machine proof, and a
- * connector host's one-time link is its own credential.
- */
+// These operations take no credential, so they never answer 401.
 const OPEN_DOORS = new Set([
   "POST /oauth/register",
   "GET /oauth/authorize",
@@ -31,12 +27,7 @@ const OPEN_DOORS = new Set([
   "POST /connector-hosts/redeem",
 ]);
 
-/**
- * Nothing about these requests is well formed, which is the point. The
- * credential check runs ahead of the body check and the item lookup, so a
- * bare request gets one answer whatever else is wrong with it: an id nothing
- * carries, a query key no door knows, and a body no parser accepts.
- */
+// Nothing here is well formed, on purpose: the credential check runs ahead of the body check and the item lookup, so a bare request gets one answer whatever else is wrong with it.
 const UNKNOWN_ID = "019537a0-7b80-7000-8000-000000000000";
 const UNKNOWN_QUERY = "?definitely-not-a-filter=1";
 const UNPARSEABLE_BODY = "{ not json";
@@ -68,12 +59,11 @@ describe("every published door but the open ones refuses a request with no crede
         },
       );
       const text = await response.text();
-      // A HEAD answer has no body, so its refusal is the code in the header.
       let code: unknown = response.headers.get("x-error-code") ?? undefined;
       try {
         code = (JSON.parse(text) as { error?: { code?: unknown } }).error?.code;
       } catch {
-        // The header stands.
+        // A HEAD answer has no body, so the header's code stands.
       }
       if (response.status !== 401 || code !== "unauthorized") {
         wrong.push(
@@ -101,9 +91,6 @@ describe("the open doors", () => {
       });
       await response.body?.cancel();
       expect(response.status, door).not.toBe(401);
-      // The root and the health check answer outright; the OAuth doors refuse
-      // the malformed request on its merits, which is still not a credential
-      // refusal.
       if (door === "GET /" || door === "GET /health")
         expect(response.status, door).toBe(200);
     }
