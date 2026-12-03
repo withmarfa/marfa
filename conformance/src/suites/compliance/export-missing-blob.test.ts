@@ -30,7 +30,7 @@ import {
   unreadBlobs,
 } from "../../utils/store-faults.js";
 
-// A server of its own, so nothing another file uploads reaches the archive. The tests run in order on the disk-only server: each leaves the blobs the next archive names.
+// A server of its own, so no other file's upload reaches the archive. The tests run in order: each leaves the blobs the next archive names.
 
 interface Manifest {
   blob_count: number;

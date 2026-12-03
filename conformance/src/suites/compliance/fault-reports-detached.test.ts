@@ -10,7 +10,7 @@ import {
 import { expectFixedFailure, until } from "../../utils/fault-sinks.js";
 import { movedClock, DAY_MS } from "../../utils/moved-clock.js";
 
-// These faults have no arrangement in the stored file that does not depend on timing, so the target fails them (`fail:export-read`, `fail:housekeeping:<job>`). The witness: the same request with no fault is logged without the sentinel value.
+// The target fails these (`fail:export-read`, `fail:housekeeping:<job>`): no stored file makes them fail without depending on timing.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -57,6 +57,7 @@ describe("a fault that ends a response body after the response began", () => {
       baseUrl: server!.apiUrl,
       apiKey: minted.body.key as string,
     });
+    // Enough items for the export to read several pages, so a later page is read once the response has begun.
     for (const first of [0, 500]) {
       const written = await writing.bulkItems({
         atomic: false,

@@ -18,7 +18,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 
-// The clock moves a year past every retention and each job runs; the item in the bin, which `trash-purge` purges with its agreement, is the witness that the jobs delete what they are set to.
+// The clock moves a year past every retention and each job runs; the binned item that `trash-purge` purges is the witness that the jobs delete.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 

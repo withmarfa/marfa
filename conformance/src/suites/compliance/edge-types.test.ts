@@ -79,7 +79,7 @@ describe("custom edge-type registration", () => {
     for (const shipped of SHIPPED) {
       expect(ids).toContain(shipped);
     }
-    // A registered edge type is dotted (`mock.listed.<run>`) and a shipped one a bare kebab name, so this holds the shipped set without knowing what else the run registered.
+    // A registered edge type is dotted (`mock.listed.<run>`) and a shipped one is a bare kebab name, so no other run's types matter here.
     expect(
       ids.filter((id) => !SHIPPED.includes(id) && !id.includes(".")),
     ).toEqual([]);
@@ -917,9 +917,7 @@ describe("custom edge-type registration", () => {
     trackEdge(ctx, placed.data.edge.id);
     const { id, version } = placed.data.edge;
 
-    // A move is judged on the properties as they would stand: the stored
-    // path survives a merge that names another property, and is replaced by
-    // one that names the path.
+    // A move is judged on the merged properties: another property keeps the stored path, the path replaces it.
     for (const [properties, path] of [
       [{ weight: 1 }, "properties.weight"],
       [{ path: "../a.md" }, "properties.path"],

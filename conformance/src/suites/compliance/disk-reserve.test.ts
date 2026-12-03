@@ -9,7 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
 
-// One server booted twice on the same state: a reserve of 2^40 bytes makes the volume short without filling one, and the boot with none lands each refused request.
+// One server booted twice on one state: a 2^40-byte reserve makes the volume short, and the boot with none lands each refused request.
 const HUGE_RESERVE = 2 ** 40;
 
 let server: FreshServer;

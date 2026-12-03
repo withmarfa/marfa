@@ -9,7 +9,7 @@ import {
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-// A server of its own, since no operation makes a component `down` on the shared one; a `refuse:` fault does. The write probe commits at most once every ten seconds, so a fault that touches only the write is polled for until the window ends.
+// A server of its own: only a `refuse:` fault makes a component `down`. The write probe commits once per ten seconds, so a write fault is polled for.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {

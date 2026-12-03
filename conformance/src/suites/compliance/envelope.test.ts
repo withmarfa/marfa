@@ -464,7 +464,7 @@ describe("an item's neighbors stand outside the envelope", () => {
   });
 
   it("flags neighbors_truncated one past the cap, hydrating exactly the cap", async () => {
-    // 101 far ends across four edge types: only the combined count passes the cap, and one past it pins the cap from both sides with the case at the cap.
+    // 101 far ends across four edge types: only the combined count passes the cap, which with the case at the cap pins it from both sides.
     const { detail, farEnds } = await hubWith({
       about: 26,
       references: 25,

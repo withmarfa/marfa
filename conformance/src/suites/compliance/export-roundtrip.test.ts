@@ -112,8 +112,7 @@ describe("export → purge → restore round trip", () => {
     const archive = await client.exportArchive({ source: ctx.source });
     expect(archive.ok).toBe(true);
 
-    // Purging both endpoints drops the edge with them; the restore has
-    // to bring back all three or the archive did not carry the graph.
+    // Purging both endpoints drops the edge too; the restore must bring back all three.
     for (const id of [a.data.item.id, b.data.item.id]) {
       const trashed = await client.deleteItem(id);
       expect(trashed.ok).toBe(true);

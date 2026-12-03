@@ -176,7 +176,7 @@ describe("edge events", () => {
   });
 
   it("accepts writes while an event stream is open", async () => {
-    // Bounds the wait so a client that multiplexes the open subscription and the write onto one connection reports as a slow write, not an opaque whole-file timeout.
+    // Bounds the wait so a client that sends the write and the open subscription on one connection fails as a slow write, not a file timeout.
     const stream = await openEventStream(apiUrl, apiKey);
     expect(stream.response.status).toBe(200);
     try {
@@ -211,7 +211,7 @@ describe("edge events", () => {
   });
 
   it("delivers edge.created and edge.deleted to a webhook with a valid signature", async () => {
-    // The shared server takes other files' edges and a subscription carries no source filter, so the subscriber reads only an edge type of this run's own.
+    // A subscription carries no source filter and the shared server takes other files' edges, so the subscriber reads only this run's edge type.
     const edgeType = `mock.edge-events.${ctx.runId}`;
     const registered = await client.registerEdgeType({
       label: "Test edge type",
@@ -394,7 +394,7 @@ describe("edge events", () => {
   });
 });
 
-// The third edge is the sentinel and the witness: edge frames reach a subscriber through one pipeline, so its arrival shows the two before it had their chance.
+// The third edge is the sentinel and the witness: edge frames share one pipeline, so its arrival shows the two before it had their chance.
 describe("the stream answers only the edges a subscriber may read", () => {
   async function writeTheThree(label: string): Promise<{
     seenKind: string;

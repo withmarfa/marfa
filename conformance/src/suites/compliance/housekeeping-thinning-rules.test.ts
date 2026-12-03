@@ -24,7 +24,7 @@ import {
   update,
 } from "../../utils/version-history.js";
 
-// The instants are given as how far they stand from the run, on a day of the week the case picks, so a snapshot falls on the side of a UTC midnight or an ISO week's start the case means.
+// Instants are given as how far they stand from the run, on a weekday the case picks, so a snapshot falls on the intended side of a UTC midnight or week start.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -113,6 +113,7 @@ describe("version thinning by the policy a type declares", () => {
   it(
     "keeps every snapshot no older than recent_days, and removes those older than weekly_snapshot_days",
     async () => {
+      // Run on a Wednesday noon, so that two days back is a Monday noon.
       const moments: Moment[] = [
         { before: 2 * DAY_MS + 4 * HOUR_MS, kept: false },
         { before: 2 * DAY_MS + 3 * HOUR_MS, kept: false },
@@ -196,6 +197,7 @@ describe("version thinning by the policy a type declares", () => {
   it(
     "removes no snapshot by age where weekly_snapshot_days is 0, and keeps nothing by recent_days or daily_snapshot_days where they are 0",
     async () => {
+      // Run on a Wednesday noon: the last two snapshots share its day.
       const befores = [
         100 * DAY_MS,
         100 * DAY_MS - HOUR_MS,
@@ -210,8 +212,7 @@ describe("version thinning by the policy a type declares", () => {
         { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 7 },
       ]);
       expect(keeping).toEqual([1, 2, 3, 4, 5, 6]);
-      // Windows of 0 days keep nothing for being recent or daily: the one
-      // week within the weekly window keeps its latest snapshot.
+      // A 0 window keeps nothing as recent or daily: the one week inside the weekly window keeps its latest snapshot.
       expect(weekly).toEqual([6]);
       // The witness: a recent window of a day keeps both of the last two.
       expect(recent).toEqual([5, 6]);
@@ -235,6 +236,7 @@ describe("version thinning by the policy a type declares", () => {
   it(
     "drops the oldest of the snapshots the windows keep past max_versions, and never the newest",
     async () => {
+      // Run on a Saturday noon: Monday to Wednesday are in the daily window and Friday's is recent, so all four are kept.
       const befores = [
         5 * DAY_MS + 3 * HOUR_MS,
         4 * DAY_MS + 3 * HOUR_MS,

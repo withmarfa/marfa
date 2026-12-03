@@ -247,6 +247,7 @@ describe("a run that outlives its deadline", () => {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         expect(await binned(doomed), "the run never finished").toBe(false);
+        // Nothing it finished with is the job's record; the pause lets a wrongly written one appear.
         await new Promise((resolve) => setTimeout(resolve, 500));
 
         expect((await jobs(server))["trash-purge"]).toEqual(recorded);

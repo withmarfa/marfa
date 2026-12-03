@@ -9,7 +9,7 @@ import { operatorOf } from "../../utils/moved-clock.js";
 import { DISK_ONLY, ownObjectStore } from "../../utils/own-blob-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-// Each case boots a server of its own, because the receiver and the stores are the server's. A server that lists every job is the witness that a job left out was listed before.
+// Each case boots a server of its own, because the receiver and the stores are the server's; the one listing every job is the witness.
 
 const EVERY_INSTANCE = [
   "attention-check",
@@ -54,6 +54,7 @@ describe("the jobs the listing holds", () => {
   it(
     "lists the jobs every instance runs, and no job that something switches on, on an instance with none of them",
     async () => {
+      // The orphan sweep and the release check are on by default, so the instance has them too.
       const { names } = await listed("housekeeping-listing-bare", DISK_ONLY);
       expect(names).toEqual(
         [...EVERY_INSTANCE, "blob-orphans", "release-check"].sort(),

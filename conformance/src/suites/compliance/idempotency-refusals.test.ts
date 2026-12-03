@@ -7,7 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { movedClock } from "../../utils/moved-clock.js";
 
-// Each case needs its own server: an in-flight claim needs a held write and the clock moved; an oversized answer needs a request cap above the shared server's; a changed contract needs a restart onto another version.
+// Own server: an in-flight claim needs a held write and a moved clock, an oversized answer a request cap above the shared one's, a changed contract a restart.
 let server: FreshServer | undefined;
 let clock: ReturnType<typeof movedClock>;
 

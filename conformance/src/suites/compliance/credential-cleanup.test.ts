@@ -51,6 +51,7 @@ describe("the credential clean-up", () => {
       );
       const kept = await startDeviceFlow(server, ["core.note:read"]);
       const removed = await startDeviceFlow(server, ["core.note:read"]);
+      // Past the ten minutes a code lives, by less than ten more.
       await server.advanceClock(19 * MINUTE_MS);
       expect((await runJob(server, "credential-cleanup")).outcome).toBe(
         "succeeded",

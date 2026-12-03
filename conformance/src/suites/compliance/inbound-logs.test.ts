@@ -157,6 +157,7 @@ describe("the server's log", () => {
       expect(log).toContain(`"path":"/inbound/****${address.slice(-4)}"`);
     }
     expect(log).toContain(`"path":"/connectors/${roomy.id}/endpoints"`);
+    // Every receipt above has its line: the spelling the router does not serve has none that names the route.
     expect(log.match(/"route":"\/inbound\/\{token\}"/g)).toHaveLength(8);
 
     for (const address of [

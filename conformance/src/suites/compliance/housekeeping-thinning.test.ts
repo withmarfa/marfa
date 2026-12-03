@@ -23,10 +23,11 @@ import {
   update,
 } from "../../utils/version-history.js";
 
-// The instance defaults are set to values unlike the built-in ones, so a job that read any other value thins an item differently; the type that declares a field is the witness that the history would have been kept.
+// The instance defaults differ from the built-in ones, so a job reading any other value thins differently; the type declaring a field is the witness.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
+// The daily window is no smaller than the recent one, and the weekly no smaller than the daily.
 const DEFAULTS = {
   ...QUIET_SCHEDULE,
   MARFA_VERSION_RECENT_DAYS: "1",
@@ -79,6 +80,7 @@ describe("version thinning by the instance defaults", () => {
       await update(writer, other, 4);
       await update(writer, kept, 4);
 
+      // A day and a half on: past the default's day, inside the declared thirty.
       await clock.advance(1.5 * DAY_MS);
       await thin(server);
 
@@ -224,11 +226,9 @@ describe("version thinning by the instance defaults", () => {
       }
       await thin(server);
 
-      // The default weekly window of twenty days removes the oldest, and the
-      // daily window removes the earlier of the two on one day.
+      // The default weekly window of twenty days removes the oldest; the daily window keeps the later of two on one day.
       expect(await history(writer, ids[0])).toEqual([2, 4, 5]);
-      // A weekly window of 0 keeps the oldest, past every window, and the
-      // daily window of two days still keeps only the latest of a day.
+      // A weekly window of 0 keeps the oldest, past every window; the daily window of two days keeps the latest of a day.
       expect(await history(writer, ids[1])).toEqual([1, 2, 4, 5]);
       expect(await history(writer, ids[2])).toEqual([2, 3, 4, 5]);
     },
@@ -249,9 +249,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(1_000);
       await thin(server);
 
-      // The first three are twenty-five days old, past the default weekly
-      // window and inside the declared recent window: the type keeps all
-      // four, and the defaults keep only the newest.
+      // Twenty-five days old: past the default weekly window, inside the declared recent one, so the type keeps all four.
       expect(await history(writer, ids[0])).toEqual([4]);
       expect(await history(writer, ids[1])).toEqual([1, 2, 3, 4]);
     },

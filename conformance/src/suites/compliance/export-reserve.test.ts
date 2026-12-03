@@ -8,7 +8,7 @@ import {
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-// A server of its own: the export writes what it has read into the disk store's `tmp` folder before its first byte, so those files count against the reserve.
+// A server of its own: the export spools what it has read into the disk store's `tmp` folder before its first byte, and that counts against the reserve.
 const MiB = 1024 * 1024;
 const RESERVE = MiB;
 

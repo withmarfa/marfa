@@ -18,7 +18,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-// The age of a delivery is a clock a fixture cannot wait out, so each case receives and handles deliveries as the server's clock moves, and runs the pass through the operator.
+// The age of a delivery is a clock a fixture cannot wait out, so each case moves the server's clock and runs the pass through the operator.
 
 /** Past every year of clock the cases below move, which `QUIET_SCHEDULE`'s year is not. */
 const BEYOND_THE_CLOCK_MS = "3153600000000";

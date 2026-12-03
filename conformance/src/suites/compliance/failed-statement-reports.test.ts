@@ -5,7 +5,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-// A fault the fixture makes, on a server of its own: no request reaches a failed statement, so the target fails one. The value the failing write was given, read back from rows stored before the fault, is the witness that the report could have carried it.
+// A server of its own, because no request reaches a failed statement: the target fails one. A value read back from rows stored before the fault is the witness.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {

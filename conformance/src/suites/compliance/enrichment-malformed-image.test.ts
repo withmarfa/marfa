@@ -86,8 +86,7 @@ describe("a malformed image", () => {
     const real = await imageItem(realBytes, "a real image");
     const broken = await imageItem(malformedPng(), "not an image");
 
-    // The fourth sweep must leave this item's exhausted attempts alone,
-    // regardless of what other items the sweep processes.
+    // The fourth sweep must leave this item's exhausted attempts alone, whatever else the sweep processes.
     for (const [i, failed] of [1, 1, 1, 0].entries()) {
       // A fresh control makes the final sweep observable even though the
       // malformed item's attempts have run out.

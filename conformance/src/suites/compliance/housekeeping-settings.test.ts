@@ -51,7 +51,7 @@ const RANGE: Record<string, string> = {
 const LARGEST = (name: string): number =>
   (HOURS as readonly string[]).includes(name) ? MAX_HOURS : MAX_DAYS;
 
-// Four boots, each with every setting outside its range, the way outside rotating so that each is refused for each way; one boot answers for all eight.
+// Four boots, each with all eight settings outside their range, the way rotating so each setting is refused each way.
 const refusals = new Map<string, string[]>();
 
 beforeAll(async () => {

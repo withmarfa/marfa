@@ -27,6 +27,7 @@ afterAll(async () => {
   await server?.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
+// A poller leaves the interval between polls; a sooner one is told to slow down, not answered on the code's state.
 function waitOut(seconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, seconds * 1000 + 250));
 }
@@ -286,6 +287,7 @@ describe("a device code", () => {
     const flow = await startDeviceFlow(server!, ["core.note:read"]);
     // The witness: the code is answered on its state before it ages.
     expect((await flow.poll()).body.error).toBe("authorization_pending");
+    // Past the ten minutes the code lives.
     await server!.advanceClock(11 * 60_000);
     await waitOut(flow.interval);
     const expired = await flow.poll();
@@ -540,6 +542,7 @@ describe("the device check step", () => {
     const shown = await open(flow, "/auth/device/check", cookie);
     await shown.body?.cancel();
     expect(shown.status).toBe(200);
+    // Past the ten minutes the code lives.
     await server!.advanceClock(11 * 60_000);
     await expectEntryError(
       await open(flow, "/auth/device/check", cookie),

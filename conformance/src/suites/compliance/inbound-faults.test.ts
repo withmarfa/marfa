@@ -20,7 +20,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { DAY_MS, QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 
-// The target fails the statement through `fail:inbound-receipt` and `fail:inbound-cleanup`, so the failure is a statement's own, with the receipt's content among the values it was bound to.
+// The target fails the statement through `fail:inbound-receipt` and `fail:inbound-cleanup`, so the receipt's content is among the bound values.
 let server: FreshServer;
 let sinks: FaultSinks;
 let serial = 0;
@@ -76,6 +76,7 @@ describe("a run of inbound-delivery-cleanup that fails while it removes deliveri
       outcome: "processed",
     });
     expect(handled.status).toBe(200);
+    // Past the seven days a handled delivery is kept.
     await server.advanceClock(8 * DAY_MS);
 
     const kept = async () => {

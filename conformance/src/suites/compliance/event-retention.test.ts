@@ -19,7 +19,9 @@ import { collectUntil, withStream } from "../../utils/stream.js";
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
+// Past the default window of both jobs: the event log's thirty days and the trash's sixty.
 const PAST_BOTH_WINDOWS_MS = 61 * DAY_MS;
+// Past the event log's window and inside the trash's.
 const PAST_EVENT_WINDOW_MS = 31 * DAY_MS;
 
 interface Instance {
@@ -141,9 +143,7 @@ describe("the event log's retention job", () => {
       expect(run.data.outcome).toBe("succeeded");
       expect(run.data.result).toMatchObject({ deleted: 2 });
 
-      // The oldest event the log keeps is the third, so the largest cursor
-      // refused is the first event's and the smallest accepted is the
-      // second's.
+      // The log keeps from the third event: the first event's cursor is refused and the second's accepted.
       const refused = await read(String(ids[0]), tooOld, signal);
       expect(
         refused.find((e) => e.event === "catchup_too_old")?.data,

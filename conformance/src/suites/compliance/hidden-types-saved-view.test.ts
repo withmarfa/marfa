@@ -7,7 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-// Arranged in the stored file, on a server of its own: the server stops, the stored query is rewritten to name the app type as well, and the server boots on that file.
+// Arranged in the stored file, on a server of its own: the stored query is rewritten to name the app type as well, then the server boots on it.
 
 const HIDDEN = "app.acme.setting";
 const SHOWN = "user.saved_view_witness";

@@ -552,9 +552,6 @@ describe("event stream contract", () => {
           return ["original updated"];
         return [];
       });
-      // Every edge the copy was given is announced, the inbound parent edge
-      // among them and not only the link to its original, and none after the
-      // update of the item that gave its value up.
       expect(order[0]).toBe("copy created");
       expect(order.at(-1)).toBe("original updated");
       expect(order.slice(1, -1).sort()).toEqual([

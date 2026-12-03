@@ -24,7 +24,7 @@ import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import { waitFor } from "../../utils/wait.js";
 
-// The age of a record is a clock a fixture cannot wait out, so each case writes its records, moves the server's clock and runs the jobs with the operator's key.
+// The age of a record is a clock a fixture cannot wait out, so each case writes, moves the server's clock and runs the jobs.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -435,7 +435,7 @@ describe("trash-purge and the parts a host's trash took", () => {
       // enough to purge.
       expect(await binned()).toEqual([host, taken, reply, alone].sort());
 
-      // A late part goes to the bin with its host, so the retention has not passed for it, nor for the part trashed on its own, put back and trashed again.
+      // A late part goes to the bin with its host, so its retention has not passed; nor has that of the part trashed, restored and trashed again.
       await movedClock(server).advance(2 * DAY_MS);
       const late = await note("late");
       await link(late, host);

@@ -403,7 +403,7 @@ describe("export", () => {
   });
 
   it("refuses a bound that is not an instant, on both output formats", async () => {
-    // The streaming format flushes its 200 and headers before the first page is fetched, so a bound the store refuses must be refused before the response begins; a readable bound is the control.
+    // The stream sends its 200 before the first page is fetched, so a bad bound must be refused first; a readable bound is the control.
     const stream = await client.exportItems({ occurred_after: "banana" });
     expect(stream.status).toBe(400);
     expect(stream.error?.error.code).toBe("validation_error");
@@ -756,9 +756,7 @@ describe("the archive's contents", () => {
       );
       expect(carriedTypes).toContain(typeId);
       expect(carriedEdgeTypes).toContain(edgeTypeId);
-      // The build ships its own `core.` and `system.` types on every boot, so
-      // what the archive carries is what was registered beside them, and the shipped
-      // edge types likewise.
+      // The build ships `core.` and `system.` types on every boot, so only what was registered beside them is compared.
       for (const registered of types.data.data.filter(
         (t) => !/^(core|system)\./.test(t.id),
       )) {

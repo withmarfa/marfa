@@ -12,7 +12,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-// A server of its own, because the receiver is a setting: it takes the heartbeat request and does not answer, so the run the scheduler starts at boot stays in the middle of its work.
+// A server of its own, because the receiver is a setting: it takes the heartbeat request and never answers, so the boot's run stays open.
 let server: FreshServer | undefined;
 let receiver: Server | undefined;
 
@@ -38,7 +38,7 @@ beforeAll(async () => {
   }
   server = await bootFreshServer("housekeeping-job-running", {
     MARFA_HEARTBEAT_URL: `http://127.0.0.1:${String(address.port)}/beat`,
-    // The heartbeat is past the file, so the one run in it is the one the boot starts; feed expiry falls due every second, so a due job exists while the heartbeat is held.
+    // The boot starts the one heartbeat run; feed expiry falls due every second, so a due job exists while it is held.
     MARFA_TEST_TUNING: "interval.heartbeat=3600000,interval.feed-expiry=1000",
   });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);

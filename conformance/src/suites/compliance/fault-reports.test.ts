@@ -13,7 +13,7 @@ import {
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
 
-// A fault the fixture makes, on a server of its own, with the telemetry settings naming a receiver the fixture runs: its OTLP endpoint takes log records and spans, and its PostHog host takes the exception.
+// A server of its own, with telemetry settings naming a receiver the fixture runs: its OTLP endpoint takes logs and spans, its PostHog host the exception.
 let server: FreshServer | undefined;
 let sinks: FaultSinks | undefined;
 

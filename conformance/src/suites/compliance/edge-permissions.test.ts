@@ -507,7 +507,7 @@ describe("the edge listing answers only what the credential may read", () => {
   });
 
   it("drops it still when the from item is trashed, which is when a null from item would read as none at all", async () => {
-    // The door resolves the source including trashed items on purpose: a plain read answers null for a trashed item, and a null source has no type to refuse, so trashing it would turn the refusal into a disclosure.
+    // The door resolves a trashed source on purpose: a plain read gives null, a null source has no type to refuse, and the refusal would become a disclosure.
     const edgeType = `mock.disclosure.trashed.${ctx.runId}`;
     const registered = await client.registerEdgeType({
       label: "Test edge type",
@@ -965,7 +965,7 @@ describe("the doors under an item answer only what the credential may read", () 
     expect(allowed.ok, JSON.stringify(allowed.error)).toBe(true);
     expect(allowed.data.data.map((i) => i.id)).toContain(source);
 
-    // `edge[X]=<target>` answers with the items that point at the target, so honouring it would disclose an edge that `GET /edges/{id}` refuses this credential.
+    // `edge[X]=<target>` lists the items that point at the target, so honouring it would disclose an edge that `GET /edges/{id}` refuses.
     const refusedKind = await narrowClient.listItems({
       edge: { [unseen]: target },
       limit: 100,

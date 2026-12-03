@@ -207,8 +207,7 @@ describe("moving an edge's end", () => {
     });
     expect(await stored(upper.id)).toEqual(upper);
 
-    // A move onto its own source closes a loop on every type, not only the
-    // ones a walk is run for.
+    // A move onto its own source closes a loop on every type, not only the ones a walk is run for.
     for (const edgeType of ["in-thread", "supersedes"]) {
       const source = await makeItem(`cycle-${edgeType}-source`);
       const held = await makeEdge(

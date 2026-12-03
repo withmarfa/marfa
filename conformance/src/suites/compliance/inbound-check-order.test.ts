@@ -141,6 +141,7 @@ describe("a receipt that meets two refusals", () => {
     const declare = (path: string) =>
       answerToUnfinished(capacityServer.apiUrl, path, MAX_BYTES + 1);
 
+    // The backlog's bytes: four bytes unhandled are the whole of them.
     const bytes = await registration(on);
     const filled = await bytes.client.createInboundEndpoint(bytes.id);
     expect(filled.status).toBe(201);
@@ -160,6 +161,7 @@ describe("a receipt that meets two refusals", () => {
     expect(overBytes.status).toBe(413);
     expect(codeOf(overBytes)).toBe("request_too_large");
 
+    // Two deliveries, both handled, so nothing is unhandled and only the retained count is full.
     const kept = await registration(on);
     const full = await kept.client.createInboundEndpoint(kept.id);
     expect(full.status).toBe(201);

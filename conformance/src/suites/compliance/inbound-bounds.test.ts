@@ -224,6 +224,7 @@ describe("the bytes in flight, across bodies", () => {
     const head4 = await headFor(prober, probe.path, 1000);
     const head3 = await headFor(prober, probe.path, 100);
 
+    // Two sources hold bodies of 1800 and 1500 bytes, with 3300 and the headers counted of the 4096.
     const first = await hold("in-flight-first", 1800);
     const second = await hold("in-flight-second", 1500);
 
@@ -247,6 +248,7 @@ describe("the bytes in flight, across bodies", () => {
     expectRetryAfter(over, "bytes in flight");
     idOf(await send(server.apiUrl, probe.path, "p".repeat(300)));
 
+    // The second body ends and gives back what it held: 1700 more pass now, and did not while it was held.
     idOf(await second.end());
     idOf(await send(server.apiUrl, probe.path, "p".repeat(1700)));
     idOf(await first.end());

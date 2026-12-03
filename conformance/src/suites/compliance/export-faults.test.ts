@@ -10,7 +10,7 @@ import {
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-// Attaches only the disk store: a blob whose read fails before its bytes begin would be read from another store that holds it (`archive/archive-blob-any-store`).
+// Attaches only the disk store: another store holding the blob would serve it when the first read fails (`archive/archive-blob-any-store`).
 const BLOB_BYTES = 1024 * 1024;
 const ITEMS = 60;
 
@@ -80,6 +80,7 @@ describe("an archive export that reads everything", () => {
 
 describe("an archive export whose read of a page of items fails", () => {
   it("is answered with an error, not an archive, and leaves nothing of the export on disk", async () => {
+    // The first page is read and kept in the spool when the next read fails.
     await server.setFault("fail:export-read=2");
     const response = await exportArchive();
     expect(response.status).toBe(500);
@@ -93,6 +94,7 @@ describe("an archive export whose read of a page of items fails", () => {
 
 describe("an archive export whose read of a blob fails after the body has begun", () => {
   it("ends the response with an error, so the archive is cut short and cannot be taken for a whole one, and leaves nothing on disk", async () => {
+    // The first blob is read and written into the archive; the second fails.
     await server.setFault("fail:blob-read=2");
     const response = await exportArchive();
     expect(response.status).toBe(200);

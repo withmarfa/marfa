@@ -6,7 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-// A restore does not hold an item to its type's shape (`archive/restore-items-shape-free`), so the item is made by replacing a type with one that makes it an event.
+// A restore does not hold an item to its type's shape (`archive/restore-items-shape-free`), so the item is made by replacing a type with an event type.
 let server: FreshServer | undefined;
 let working: MarfaClient;
 let owner: MarfaClient;

@@ -18,7 +18,7 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-// Nothing a request does ages an item, so each case writes, moves the clock and runs the job. The clock only moves forward, so the cases share one server, each registering types of its own.
+// Nothing a request does ages an item, so each case moves the clock and runs the job. The clock only moves forward, so the cases share one server.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 

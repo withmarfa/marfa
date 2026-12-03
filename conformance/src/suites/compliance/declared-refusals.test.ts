@@ -34,7 +34,7 @@ const OAUTH_PROTOCOL = new Set([
   "POST /oauth/device-authorization",
 ]);
 
-// Refusals a door declares that no chapter's fixture otherwise draws; the ones a request cannot draw are listed with why in `utils/status-declarations.ts`.
+// Refusals a door declares that no other fixture draws; those a request cannot draw are in `utils/status-declarations.ts`.
 
 let client: MarfaClient;
 let ctx: TestContext;

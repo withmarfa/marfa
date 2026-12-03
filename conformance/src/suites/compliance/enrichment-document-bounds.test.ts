@@ -80,6 +80,7 @@ describe("a document that asks for more than extraction may use", () => {
     const bomb = docx(longParagraph(62 * MIB));
     expect(bomb.length).toBeLessThan(200 * 1024);
     inflating = await documentItem(bomb, "inflates");
+    // Far inside any inflated limit, and more than the memory limit can hold once the parser has built it.
     heavy = await documentItem(docx(manyParagraphs(50_000)), "needs memory");
 
     expect(await sweep()).toEqual({ extracted: 1, skipped: 2, failed: 0 });

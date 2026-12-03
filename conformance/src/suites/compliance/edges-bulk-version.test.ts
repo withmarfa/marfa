@@ -84,7 +84,6 @@ describe("edges.bulk with a version on an entry that matches a held edge", () =>
       id: edge.id,
       error: { code: "version_conflict" },
     });
-    // Its neighbor in the page still lands.
     expect(res.data.results[1]?.outcome).toBe("created");
     trackEdge(ctx, res.data.results[1]!.id!);
 

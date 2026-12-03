@@ -25,7 +25,7 @@ import { createNote } from "../../generators/items.js";
 import { pageDoors, servedDocument } from "../../utils/openapi.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-// Every door is seeded with exactly `LIMIT` items and read at `LIMIT`: a door that decides "more follows" from a full page would hand back a cursor to an empty page. Each is first read one short, the witness that the seed is what the door reads.
+// Every door holds exactly `LIMIT` items and is read at `LIMIT`; read one short first, it is the witness that the seed is what the door reads.
 
 const LIMIT = 3;
 
