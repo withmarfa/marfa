@@ -51,6 +51,7 @@ export function benchmarkEvent(
     not_judged: verdict.notJudged.join(", "),
   };
   for (const figure of file.figures) {
+    // A figure that took no measurement has no value to send: its zero would read as the fastest night.
     if (figure.samples === 0 || !Number.isFinite(figure.value)) continue;
     if (figure.p95 !== null && figure.p50 !== null) {
       properties[propertyName(figure.name, figure.unit, "p50")] = figure.p50;

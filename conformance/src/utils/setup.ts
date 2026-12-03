@@ -245,7 +245,9 @@ function constraintTargets(
   return named.size > 0 ? [...named] : undefined;
 }
 
+// Deletes within a phase are independent; the cap keeps a large teardown inside the hook timeout without flooding the server.
 const CLEANUP_CONCURRENCY = 8;
+// A delete that waits past the server's write wait answers 503 `write_contention`, which other files' writes on the shared CI server can cause: try again before it counts as a leak.
 const CONTENTION_TRIES = 4;
 const CONTENTION_PAUSE_MS = 250;
 
@@ -284,6 +286,7 @@ async function deleteAll(
             answer = await del(id);
           }
           const res = answer as { ok?: boolean; status?: number } | undefined;
+          // A 404 is the goal state of a deletion: tests remove their own fixtures mid-run.
           if (res && res.ok === false && res.status !== 404) {
             failed += 1;
             firstStatus ??= res.status;
@@ -310,6 +313,7 @@ async function deleteAll(
   return { kind, failed, total: ids.length, firstStatus };
 }
 
+// Through the credential that created each: both doors answer 404 to another, which `deleteAll` reads as already gone, so a delete through the wrong one reports clean and the resource stays.
 async function deleteAllByOwner(
   tracked: readonly TrackedResource[],
   fallback: MarfaClient,

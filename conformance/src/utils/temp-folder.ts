@@ -32,6 +32,7 @@ const state = ((globalThis as Record<symbol, unknown>)[KEY] ??= {
   runList: undefined,
 } satisfies TempFolders) as TempFolders;
 
+// A socket path is limited to about a hundred characters on a Mac, and the folders that hold one sit inside this one.
 const RUN_FOLDER_PREFIX = "marfa-r-";
 
 export function tempFolder(
@@ -150,12 +151,14 @@ function mounted(mount: string): boolean {
   return listed.stdout.split("\n").some((line) => line.endsWith(`\t${mount}`));
 }
 
+// Call it straight after the attach.
 export function detachImageAtCleanup(mount: string): void {
   onCleanup(() => {
     detachImage(mount);
   });
 }
 
+// Goes by the child the fixture holds, whose process ID is not reused while the fixture has not seen it end.
 export function stopChildAtCleanup(child: {
   pid?: number;
   exitCode: number | null;
@@ -187,6 +190,7 @@ export function isRunning(pid: number): boolean {
   } catch {
     return false;
   }
+  // An ended process not yet waited for is still listed, and is not running.
   const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
     encoding: "utf8",
   }).stdout.trim();

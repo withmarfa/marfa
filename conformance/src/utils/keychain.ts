@@ -109,6 +109,7 @@ function keychainFiles(): {
       `${PASSWORD} is unset: the project running this has no global setup making the run's keychain`,
     );
   }
+  // Unlocked again after a minute, so it never locks itself under a run: a locked keychain the binary may not ask about would fail the run.
   if (Date.now() - unlockedAt > 60_000) {
     execFileSync("security", ["unlock-keychain", "-p", password, path]);
     unlockedAt = Date.now();

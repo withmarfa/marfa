@@ -114,6 +114,7 @@ function digest(path: string): string {
 }
 
 function program(path: string, text: string): void {
+  // Removed first: the file may be a hard link to a program still wanted.
   rmSync(path, { force: true });
   writeFileSync(path, text, { mode: 0o755 });
   chmodSync(path, 0o755);
@@ -270,6 +271,7 @@ export async function supervised(
 ): Promise<Supervised> {
   const marfa = build("MARFA_DEVICE_BIN");
   const server = build("MARFA_SERVER_BIN");
+  // Under `/tmp`: the server binds its control socket inside the install folder, at a path of at most 100 bytes.
   const root = tempFolder("m-sr-", { parent: "/tmp" });
   const programs = join(root, "bin");
   const home = join(root, "home");

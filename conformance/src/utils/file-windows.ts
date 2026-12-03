@@ -3,6 +3,7 @@ import type { Reporter, TestModule } from "vitest/node";
 
 export type FileWindows = Record<string, { start: number; end: number }>;
 
+// Not Vitest's JSON report (5.1.2): its `startTime` and `endTime` bound the tests alone, so `beforeAll` and `afterAll` fall outside them, and a file whose `beforeAll` failed has the run's start for both.
 export default class FileWindowsReporter implements Reporter {
   private readonly windows: FileWindows = {};
 

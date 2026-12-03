@@ -123,6 +123,7 @@ export function runScript(
       cwd: conformanceRoot,
       env,
       stdio: ["ignore", "pipe", "pipe"],
+      // Bounded, so a script that hangs is killed rather than left behind.
       timeout: BOOT_BUDGET_MS,
     });
     let output = "";
@@ -167,7 +168,9 @@ async function mintWorkingKey(
 function serverEnv(program?: string): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    // The script pins the port to `MARFA_PORT` when one is set, and the run's own server may already hold it.
     MARFA_PORT: "",
+    // Pinned off so a fixture that does not ask for the limiter inherits none from whoever started the run.
     MARFA_RATE_LIMIT_ENABLED: "false",
     MARFA_ENRICHMENT_ENABLED: "false",
     MARFA_ENRICHMENT_OCR_ENABLED: "false",
@@ -250,6 +253,7 @@ export async function bootFreshServer(
   let stopping: Promise<void> | undefined;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
+      // `down` finds the server through the pid file `up` writes, so one still booting is waited for rather than left to come up after.
       await booting;
       // A held run would keep the server from stopping.
       if (armed) await adapter("fault", "clear").catch(() => undefined);
@@ -265,6 +269,7 @@ export async function bootFreshServer(
     return stopping;
   };
   unstopped.add(stop);
+  // A failed fixture or an interrupted run did not reach `stop`; `down` ends the server and removes its control folder, which lies outside the run folder.
   onCleanup(() => {
     if (!unstopped.has(stop)) return;
     spawnSync(

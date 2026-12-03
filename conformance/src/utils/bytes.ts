@@ -1,3 +1,4 @@
+// Not `toEqual`: Vitest 5.1.2 compares typed arrays per byte, and an 8 MiB Buffer against a Uint8Array exhausts a 2 GiB heap and aborts the worker.
 export function byteDifference(
   actual: Uint8Array,
   expected: Uint8Array,

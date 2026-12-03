@@ -58,6 +58,7 @@ export async function openEventStream(
     clearTimeout(connectGuard);
   }
 
+  // Resolves at the response headers, before the server reads the log head: wait for the `stream_cursor` frame before writing.
   return {
     response,
     async close() {
