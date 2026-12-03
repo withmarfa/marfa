@@ -932,9 +932,17 @@ While a row holds in a column of type `item` a text value that was not written t
 
 When `table-row-cleanup` has run after a row holds in a column of type `item` a text value that was not written to a column of type `item`, the server MUST treat each such value that is the id of an item the server holds as written to a column of type `item`, as `tables/rows-item-origin` states.
 
-**Reason:** a forced change from `string` to `item` leaves such values, and so does a restore that puts back a value no reference was kept for. An undo records the reference of each such value that names an item as it puts the value back. A key that may read the item such a value names then reads the value, a key that may not still does not, and a grouping keys the row by the id. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
+**Reason:** a forced change from `string` to `item` leaves such values, and so does a restore that puts back a value no reference was kept for. A key that may read the item such a value names then reads the value, a key that may not still does not, and a grouping keys the row by the id. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
 
-**Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`, `compliance/table-rows-lifecycle.test.ts › records the id an undo puts back into a column forced to item, so a key that reads the item sees it`.
+**Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`.
+
+### `tables/rows-item-undo-recorded`
+
+When an undo puts back in a column of type `item` a text value that is the id of an item the server holds and that the change log kept no reference for, the server MUST treat the value as written to a column of type `item` in the write of the undo, as `tables/rows-item-origin` states.
+
+**Reason:** an undo writes only the rows of one batch, so it records them itself, and a write that leaves such a value alone leaves `table-row-cleanup` nothing to walk the table for. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
+
+**Tests:** `compliance/table-rows-lifecycle.test.ts › records the id an undo puts back into a column forced to item, so a key that reads the item sees it`.
 
 ### `tables/rows-withheld-write`
 

@@ -707,6 +707,35 @@ describe("rows and the life of an item", () => {
       }
     }
 
+    const cleanupJob = async () =>
+      (await getManagementClient().listHousekeeping()).data.data.find(
+        (found) => found.name === "table-row-cleanup",
+      )!;
+
+    /** Runs table-row-cleanup until it waits a whole interval for its next run, and answers its listing then. */
+    async function cleanupWaiting() {
+      for (;;) {
+        const found = await cleanupJob();
+        if (
+          !found.running_since &&
+          found.last_finished_at &&
+          Date.parse(found.next_run_at) > Date.now() + 60_000
+        ) {
+          return found;
+        }
+        if (!found.running_since) {
+          await getManagementClient().runHousekeeping("table-row-cleanup");
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+
+    /** The listing fields a write that brings table-row-cleanup forward, or a run of it, changes. */
+    const schedule = (job: Awaited<ReturnType<typeof cleanupJob>>) => [
+      job.next_run_at,
+      job.last_started_at,
+    ];
+
     it("withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type", async () => {
       const hidden = (await plain("unrecorded-hidden")).item;
       const shared = await plain("unrecorded-shared");
@@ -851,14 +880,13 @@ describe("rows and the life of an item", () => {
         return (await aboutFor(reader)) === second.item;
       });
 
-      const undoneAt = new Date().toISOString();
+      const waiting = await cleanupWaiting();
       const undone = await client.undoBatch(item, "lines", patched.data.batch!);
       expect(undone.status, JSON.stringify(undone.error)).toBe(200);
       expect(await aboutFor(client)).toBe(first.item);
-      // The undo wrote text the server holds no reference for, and table-row-cleanup records it.
-      await cleanedUntil(undoneAt, async () => {
-        return (await aboutFor(reader)) === first.item;
-      });
+      // The undo recorded the reference as it put the text back, and left table-row-cleanup nothing to do.
+      expect(await aboutFor(reader)).toBe(first.item);
+      expect(schedule(await cleanupJob())).toEqual(schedule(waiting));
       const groups = await reader.rowGroups(item, "lines", {
         group: [{ by: "values.about" }],
       });
@@ -880,36 +908,19 @@ describe("rows and the life of an item", () => {
           { amount: 2, about: "more plain text" },
         ])
       ).results.map((result) => result.id);
-      await toItem(type);
-      const management = getManagementClient();
-      const job = async () =>
-        (await management.listHousekeeping()).data.data.find(
-          (found) => found.name === "table-row-cleanup",
-        )!;
-      // Once the job has walked the column and found nothing to record, it waits for its interval.
-      for (;;) {
-        const found = await job();
-        if (
-          !found.running_since &&
-          found.last_finished_at &&
-          Date.parse(found.next_run_at) > Date.now() + 60_000
-        ) {
-          break;
-        }
-        if (!found.running_since) {
-          await management.runHousekeeping("table-row-cleanup");
-        }
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      const waiting = await job();
 
+      // The witness: the change that leaves the text brings the job forward, and the listing shows it.
+      const before = await cleanupWaiting();
+      await toItem(type);
+      expect(schedule(await cleanupJob())).not.toEqual(schedule(before));
+
+      // Once the job has walked the column and found nothing to record, it waits for its interval.
+      const waiting = await cleanupWaiting();
       const patched = await client.writeRows(item, "lines", {
         operations: [{ op: "patch", id: row!, values: { amount: 10 } }],
       });
       expect(patched.status, JSON.stringify(patched.error)).toBe(200);
-      const after = await job();
-      expect(after.next_run_at).toBe(waiting.next_run_at);
-      expect(after.last_started_at).toBe(waiting.last_started_at);
+      expect(schedule(await cleanupJob())).toEqual(schedule(waiting));
     });
 
     it(
