@@ -76,6 +76,7 @@ fn selects(subscription: &Subscription, rules: &Rules, event_type: &str, type_id
                 .is_none_or(|filter| rules.matches(filter, type_id)))
 }
 
+/// Log expiry cannot pass this position; `None` prevents expiry.
 pub fn scheduled_through(tx: &Transaction<'_>) -> Result<Option<i64>> {
     store::position(tx)
 }
@@ -165,6 +166,7 @@ pub fn failing(tx: &Transaction<'_>, now_ms: i64) -> Result<Vec<(String, Stamp)>
     Ok(found)
 }
 
+/// Settled deliveries created before `before`; a pending one is kept whatever its age.
 pub fn expire_deliveries(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i64> {
     store::expire(tx, before, limit)
 }
@@ -195,6 +197,7 @@ fn registered_by(
     Err(not_found())
 }
 
+/// An inconclusive registration lookup leaves the decision to the send attempt.
 pub async fn check_address(app: &App, maker: &Maker, address: &request::Address) -> Result<()> {
     if app
         .settings
@@ -441,6 +444,7 @@ pub fn apply_update(
     Ok(next)
 }
 
+/// The answer carries the new secret whole, and no later one does.
 pub async fn replace_secret(
     app: &App,
     caller: &Caller,

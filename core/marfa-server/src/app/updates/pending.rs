@@ -13,6 +13,7 @@ use crate::settings::DatabasePath;
 
 pub const PROGRAMS: [&str; 2] = [SERVER, MARFA];
 
+/// Cloudflare's tunnel connector, in the archive of a release that carries one; it has its own release.
 pub const CONNECTOR: &str = "cloudflared";
 
 pub fn record_of(database: &DatabasePath) -> Option<Folder> {
@@ -91,6 +92,7 @@ pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     })
 }
 
+/// A record that cannot be written is logged, since the update has already ended either way.
 pub fn end(
     record: &Folder,
     at: &str,
@@ -112,6 +114,7 @@ pub enum Settled {
     Failed,
 }
 
+/// Puts the new `marfa` in place first, then ends as `succeeded` only when both programs report the release.
 pub fn settle(
     record: &Folder,
     database: Option<&Path>,

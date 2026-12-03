@@ -37,6 +37,7 @@ fn as_before(held: Option<&Held>, before: Option<&Before>) -> bool {
 }
 
 impl Batch<'_, '_> {
+    /// Gives each item column's text that names an item the reference the log did not keep, so the put-back leaves no value for the cleanup job to find.
     fn record_named(
         &self,
         values: &Map<String, Value>,

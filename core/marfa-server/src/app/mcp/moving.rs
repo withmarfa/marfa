@@ -127,6 +127,7 @@ pub fn token_for(app: &App, caller: &Caller, preview: &Preview) -> Result<confir
     )
 }
 
+/// Judged, with what the move would take, in the write that starts the job.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

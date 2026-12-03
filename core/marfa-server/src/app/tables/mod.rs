@@ -1,3 +1,4 @@
+//! Row writes share one transaction per batch.
 pub mod archive;
 mod events;
 mod groups;
@@ -91,6 +92,7 @@ pub(crate) fn not_found_table(table: &str) -> Refusal {
     .with_detail("table", table)
 }
 
+/// A column the row holds no value for compares as `null`, as `expect` names it.
 fn refuse_changed(index: usize, id: &str, held: &Held, expect: &Map<String, Value>) -> Result<()> {
     let now = |column: &str| held.values.get(column).cloned().unwrap_or(Value::Null);
     if expect
@@ -409,6 +411,7 @@ impl Batch<'_, '_> {
         })
     }
 
+    /// An item column names an item the key reads, of an admitted type, outside the bin unless the row already holds it.
     fn refuse_references(
         &mut self,
         index: usize,

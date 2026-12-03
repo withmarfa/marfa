@@ -152,6 +152,7 @@ impl Reach {
         sql.push(")");
     }
 
+    /// `unindexed` keeps the planner off the type index, for a query an order index serves better.
     pub fn clause(&self, sql: &mut Sql, alias: &str, unindexed: bool) {
         let mark = if unindexed { "+" } else { "" };
         if self.own_alone() {

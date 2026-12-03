@@ -384,6 +384,7 @@ pub(super) struct Moved<'a> {
     pub at: &'a str,
 }
 
+/// Moves a row to another state. Neither its version nor its history moves.
 pub(super) fn move_state(tx: &Transaction<'_>, item: &Item, to: &Moved<'_>) -> Result<Item> {
     tx.prepare_cached(
         "UPDATE items SET state = ?2, trashed_at = ?3, trashed_by_kind = ?4, trashed_by_id = ?5, \
@@ -872,6 +873,7 @@ pub(super) fn active_tags(tx: &Transaction<'_>) -> Result<Vec<(String, String, S
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Parameter 1 changes per lookup. The reach and limit stay bound for the request.
 struct Lookup<'tx> {
     statement: Statement<'tx>,
 }

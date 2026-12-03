@@ -57,6 +57,7 @@ pub fn own_bytes(
     Ok(Some(OwnBytes { seq, hash, lends }))
 }
 
+/// The item's own `mime_type`, which stands over the blob's.
 pub fn own_mime(properties: &Map<String, Value>) -> Option<&str> {
     properties
         .get(MIME_TYPE)
@@ -132,6 +133,7 @@ pub enum Written {
     Changed,
 }
 
+/// No door that takes a caller's item may lead here.
 pub(crate) fn apply_enrichment(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,

@@ -63,6 +63,7 @@ pub fn token_for(
     )
 }
 
+/// The token's expiry, signature and spend are judged on the clock and state the write commits.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

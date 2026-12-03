@@ -75,6 +75,7 @@ fn serialize<'a>(params: impl IntoIterator<Item = &'a (String, String)>) -> Stri
     out.finish()
 }
 
+/// Sorted, so that a proxy reordering a query breaks nothing.
 fn signature(params: &[(String, String)], secret: &str) -> Result<String> {
     let mut sorted: Vec<&(String, String)> = params.iter().collect();
     sorted.sort();

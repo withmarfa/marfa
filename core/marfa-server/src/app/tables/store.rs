@@ -477,6 +477,7 @@ pub(super) fn rows_after(
     found.map(|row| held(row?)).collect()
 }
 
+/// The mark of a row no logged batch left: `row_batches` numbers its batches from 1.
 pub(super) const UNLOGGED: i64 = 0;
 
 pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
@@ -712,6 +713,7 @@ pub(super) fn orphan_page(tx: &Transaction<'_>, limit: i64) -> Result<Option<Rem
     }))
 }
 
+/// A batch whose time does not read stops the page, so it and every later batch stay.
 pub(super) fn expire_page(
     tx: &Transaction<'_>,
     cutoff: &str,

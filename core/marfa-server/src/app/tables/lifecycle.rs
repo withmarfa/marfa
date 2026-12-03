@@ -183,6 +183,7 @@ pub(super) fn keyable(catalog: &Catalog, tx: &Transaction<'_>, table_seq: i64) -
         .unwrap_or_default())
 }
 
+// The inline budget spans every table affected by the change.
 fn settle_order(
     tx: &Transaction<'_>,
     held: &Ordering,
@@ -267,6 +268,7 @@ fn settle_recording(
     at: &str,
 ) -> Result<()> {
     store::record_never(tx, held.table_seq, was.items.difference(&now.items))?;
+    // A column new to the table holds no value, so only one declared under another kind has any.
     let forced: Vec<&String> = now
         .items
         .difference(&was.items)
@@ -565,6 +567,7 @@ pub struct Constraining {
     pub owner: String,
 }
 
+/// Hidden holders are named by type, never by item ID.
 pub fn constraining_columns(
     tx: &Transaction<'_>,
     catalog: &Catalog,

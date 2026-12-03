@@ -67,6 +67,7 @@ fn no_sign_in() -> Refusal {
     )
 }
 
+/// A repeated or older sequence preserves the receipt time too.
 pub async fn report(
     app: &App,
     caller: &Caller,

@@ -174,6 +174,7 @@ pub fn put_client(
 
 pub const MOST_UNOFFERED_CLIENTS: i64 = 1_000;
 
+/// Removes the oldest unoffered clients past the bound; `kept`, just stored, is never one.
 fn keep_unoffered_within_bound(tx: &Connection, kept: &str) -> Result<()> {
     tx.execute(
         "DELETE FROM oauth_clients WHERE rowid IN ( \
@@ -391,6 +392,7 @@ pub fn renew_consent(
     Ok(())
 }
 
+/// The approval date stays, so the inactivity boundary does too.
 pub fn narrow_consent(
     tx: &Connection,
     client_id: &str,
@@ -929,6 +931,7 @@ pub fn end_chain(tx: &Connection, chain_id: &str, now: Stamp) -> Result<()> {
     Ok(())
 }
 
+/// A chain can appear once for each of its tokens.
 pub fn usable_tokens(
     tx: &Connection,
     client_id: &str,

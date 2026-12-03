@@ -27,6 +27,7 @@ use crate::db::io_refusal;
 pub const PING: Duration = Duration::from_secs(30);
 const PAGE_ROWS: usize = 200;
 const PAGE_BYTES: usize = 1 << 20;
+/// Measure stalls per piece, not per page or frame.
 const PIECE_BYTES: usize = 64 * 1024;
 const CLOSING_SEND: Duration = Duration::from_secs(3);
 const CLOSE_ACK: Duration = Duration::from_secs(1);
@@ -340,6 +341,7 @@ impl Run {
         self.send(frame(marker(name, fields))?).await
     }
 
+    /// Reads the head, in the snapshot that settles the reach of a copy stream.
     async fn head(&mut self) -> std::result::Result<page::Bounds, Ending> {
         let read = match &self.copy {
             None => {
@@ -422,6 +424,7 @@ impl Run {
         }
     }
 
+    /// The credential is read again in the same snapshot as the log.
     async fn page(&mut self, replay: Option<Arc<Faults>>) -> std::result::Result<Page, Ending> {
         if self.app.faults.fail(FAIL_STREAM_CREDENTIAL, None) {
             return Err(self.failure(&io_refusal()));
@@ -528,6 +531,7 @@ impl Run {
         Ok(())
     }
 
+    /// A stop, a commit, a heartbeat and the credential's expiry come before the send.
     async fn hand(&mut self, piece: Vec<u8>, tail: Tail) -> std::result::Result<(), Ending> {
         let mut stopping = self.stopping.clone();
         // A clone, so the live loop still sees a commit made while this waits.
@@ -611,6 +615,7 @@ impl Run {
     }
 }
 
+/// Keep frame boundaries unless a frame exceeds `PIECE_BYTES`.
 fn pieces(frames: Vec<(i64, String)>) -> Vec<(Vec<u8>, Tail)> {
     let mut out = Vec::new();
     let mut piece: Vec<u8> = Vec::new();
@@ -763,6 +768,7 @@ mod tests {
             }
             true
         });
+        // Each piece takes most of the patience, so the page as a whole takes several times it.
         let mut taken = 0;
         while taken < 6 {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -910,6 +916,7 @@ mod tests {
         let (_dir, mut run, mut feed) = copy_run().await;
         run.commits.borrow_and_update();
         move_reach(&run).await;
+        // Nothing has polled the hand-over yet, so the commit and the room are ready together.
         assert_eq!(feed.recv().await.as_deref(), Some(&b"held"[..]));
         let closing = closed_by(run.hand(b"piece".to_vec(), Tail::Whole(Some(7))).await);
         assert!(closing.contains("reach_changed"), "{closing}");

@@ -54,6 +54,7 @@ pub struct Agreement {
     pub updated_at: String,
 }
 
+/// A JSON column that does not read is a fault, never an empty value.
 fn stored<T: serde::de::DeserializeOwned>(row: &Row<'_>, column: &str) -> rusqlite::Result<T> {
     let index = row.as_ref().column_index(column)?;
     let text: String = row.get(index)?;

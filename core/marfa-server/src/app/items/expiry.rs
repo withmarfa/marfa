@@ -131,6 +131,7 @@ fn move_one(
     Ok(Some(moved.into_iter().map(|item| item.id).collect()))
 }
 
+/// One chunk, judged inside the write that moves it, so the window and rows are as they stand then.
 fn move_chunk(unit: &Unit<'_, '_>, app: &App, type_id: &str, after: &Position) -> Result<Chunk> {
     let tx = unit.tx();
     let catalog = catalog::current(&app.catalog_handle(), tx, Snapshot::Pending)?;

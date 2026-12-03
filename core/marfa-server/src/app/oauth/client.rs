@@ -183,6 +183,7 @@ impl RegistrationError {
         }
     }
 
+    /// Registration reads a bearer as an initial access token; this server issues none.
     pub(super) fn bearer() -> RegistrationError {
         RegistrationError {
             error: ErrorCode::InvalidToken,
@@ -298,6 +299,7 @@ fn grant_types(object: &Map<String, Value>, source: Source) -> Reading<Vec<Grant
     Ok(grants)
 }
 
+/// `response_types: []` is a real answer: a device-grant client sends it.
 fn response_types(
     object: &Map<String, Value>,
     source: Source,

@@ -35,6 +35,7 @@ const MAX_DEFAULT_EDGE_TARGETS: usize = 100;
 /// them waits here and not on the writer.
 static COMPILING: Semaphore = Semaphore::const_new(2);
 
+/// Only `compile_patterns` makes one.
 #[derive(Debug)]
 pub struct Patterns(());
 
@@ -315,6 +316,7 @@ pub fn judge(settings: &Map<String, Value>, catalog: &Catalog) -> Result<()> {
     judged(settings, catalog, true)
 }
 
+/// A partial patch cannot establish whether the query holds a default.
 fn judged(settings: &Map<String, Value>, catalog: &Catalog, complete: bool) -> Result<()> {
     let query = settings.get("query");
     let defaults = settings.get("defaults");

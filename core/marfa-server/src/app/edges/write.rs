@@ -40,9 +40,7 @@ pub struct Writing<'a, 't, 'c> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
     Caller,
-    /// Whether the from item goes to the bin with a binned host is judged once every listed edge
-    /// stands, so listing order decides nothing. What reads only the edge and its ends was judged
-    /// by [`inline_gates`], before the item's version.
+    /// Judged once every listed edge stands, so listing order decides nothing.
     Inline,
     Copy(i64),
     Link,
@@ -249,6 +247,7 @@ impl<'a, 't, 'c> Writing<'a, 't, 'c> {
 }
 
 impl<'c> Writing<'_, '_, 'c> {
+    /// An edge type's ID wins over a reverse name.
     fn reverse_of(&self, name: &str) -> Option<&EdgeType> {
         if self.catalog.edge_kind(name).is_some() {
             return None;
@@ -263,6 +262,7 @@ impl<'c> Writing<'_, '_, 'c> {
             .filter(|row| self.caller().may_read_item(&row.type_id, &row.source)))
     }
 
+    /// An item keeps its version as it goes to the bin, so its state is asked too.
     fn require_unchanged(&self, named: &Named, missing: fn(&str) -> Refusal) -> Result<()> {
         let item = self
             .readable_item(&named.item_id)?
@@ -382,6 +382,7 @@ impl<'c> Writing<'_, '_, 'c> {
             .ok_or_else(|| from_missing(id))
     }
 
+    /// A row in the bin takes only a part arriving late.
     fn row_as_to(&self, kind: &EdgeType, id: &str) -> Result<Item> {
         let row = self.readable_item(id)?.ok_or_else(|| to_missing(id))?;
         let parts = OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::WithHosts;
@@ -460,6 +461,7 @@ impl<'c> Writing<'_, '_, 'c> {
         })
     }
 
+    /// The refusals that read only the edge and its ends, in the order of `POST /edges`.
     fn judge_stated(
         &self,
         kind: &EdgeType,
@@ -1041,6 +1043,7 @@ fn judge_folder(properties: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
+/// With a `claim`, the answer is recorded under it in the same transaction.
 pub async fn run(app: &App, caller: &Caller, claim: Option<Claim>, op: Op) -> Result<Done> {
     let cache = app.catalog_handle();
     let action = match op {
@@ -1479,6 +1482,7 @@ pub(crate) fn copy_edges(
     Ok(())
 }
 
+/// Only a refusal of one edge leaves the copy going; a failed store ends it.
 fn left_out(writing: &Writing<'_, '_, '_>, made: Result<Wrote>) -> Result<()> {
     match made {
         Err(refusal) if refusal.code.status() >= 500 || writing.tx().is_autocommit() => {

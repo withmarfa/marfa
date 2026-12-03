@@ -41,6 +41,7 @@ impl Prompt {
         self.has(CONSENT)
     }
 
+    /// OpenID Connect Core section 3.1.2.1 forbids combining `none` with other values.
     pub(super) fn none_with_another(&self) -> bool {
         self.asks_none() && self.0.len() > 1
     }
@@ -68,6 +69,7 @@ impl Prompt {
     }
 }
 
+/// OpenID Connect Core section 3.1.2.1: seconds, as digits alone.
 pub(super) fn max_age(text: &str) -> Option<i64> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -118,6 +120,7 @@ pub(super) fn began_since(session: &Session, after: Option<Stamp>, now: Stamp) -
     after.is_none_or(|after| (after.ms()..=now.ms()).contains(&session.created_at.ms()))
 }
 
+/// The ID covers a sign-in within the same millisecond; the time covers a link opened in a browser that signed in earlier.
 pub(super) fn signed_in_since(app: &App, query: &str, session: Option<&Session>) -> bool {
     let now = app.clock.now_ms() / MS_PER_SECOND;
     let Ok(link) = signed_link::verify(query, now, &app.settings.start.auth_secret) else {

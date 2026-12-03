@@ -57,6 +57,7 @@ impl From<String> for Stopped {
 }
 
 impl Stopped {
+    /// Keeps this as how the update to `release` ended, unless that would replace an earlier update's.
     pub fn keep(&self, record: &Folder, at: &str, release: &str, attempt: &str) {
         if !self.record_kept {
             pending::end(
@@ -77,6 +78,7 @@ pub const SWAPPING: &str = "swapping";
 
 const STAGING: &str = ".marfa-update-";
 
+/// The file's one address on Marfa's releases, which the release must have named.
 fn address(feed: &Feed, version: &str, name: &str, asset: &Asset) -> Result<Url, String> {
     let wanted = release::download_url(&feed.downloads(), version, name);
     if asset.url != wanted {
@@ -88,6 +90,7 @@ fn address(feed: &Feed, version: &str, name: &str, asset: &Asset) -> Result<Url,
         .map_err(|_| "The release names a download address that does not read.".to_string())
 }
 
+/// The checksum the release's file gives `name`, exactly once.
 fn expected(sums: &str, name: &str) -> Result<String, String> {
     let mut found = sums.lines().filter_map(|line| {
         let mut words = line.split_whitespace();
@@ -330,6 +333,7 @@ pub(super) fn claim(job: &Job) -> Result<File, Stopped> {
     Ok(lock)
 }
 
+/// A link or a file under such a name is left alone.
 pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
     let unreadable = |error: std::io::Error| {
         format!("The folder holding the programs could not be read: {error}.")
@@ -354,6 +358,7 @@ pub(super) fn clear_staging(programs: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Blocks on file and network I/O.
 pub fn run(feed: &Feed, job: &Job, stage: &dyn Fn(&'static str)) -> Result<(), Stopped> {
     let _claim = claim(job)?;
     clear_staging(&job.programs)?;

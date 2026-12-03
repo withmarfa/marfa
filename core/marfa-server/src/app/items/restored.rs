@@ -21,6 +21,7 @@ pub enum Restored {
     Duplicate,
 }
 
+/// The code a restored row of `source` is kept under: an app's source keeps no authority.
 pub fn restored_source(source: &str) -> String {
     let named = source.trim_start().to_ascii_lowercase();
     if named.starts_with(APP_SOURCE) {
@@ -57,6 +58,7 @@ fn writer_of(value: Option<&Value>) -> Option<Writer> {
     })
 }
 
+/// The digests a line says lent; a list of anything else lends nothing.
 fn lending(value: Option<&Value>) -> BTreeSet<String> {
     value
         .and_then(Value::as_array)
@@ -245,6 +247,7 @@ pub fn restore(
     Ok(Restored::Written(row.seq))
 }
 
+/// Applies even to an item the instance already holds.
 fn refuse_extensions(line: &Value, id: &str) -> Result<()> {
     let held = line
         .pointer("/metadata/extensions")
@@ -268,6 +271,7 @@ fn refuse_extensions(line: &Value, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Requires a checked snapshot; an existing snapshot ID refuses the restore.
 pub fn restore_version(
     tx: &Transaction<'_>,
     seq: i64,

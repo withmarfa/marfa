@@ -282,6 +282,7 @@ fn blocked(error: tokio::task::JoinError) -> Refusal {
     Refusal::internal(&format!("a file reading did not finish: {error}"))
 }
 
+/// The files to read next, once the settings have brought back the skips they reverse.
 async fn pick(app: &Arc<App>, plan: &Plan) -> Result<(Vec<(i64, String)>, bool)> {
     let (signatures, attempts) = (plan.signatures.clone(), plan.attempts());
     let due = {
@@ -357,6 +358,7 @@ fn record(
     }
 }
 
+/// Settles a reading in the transaction that checks its inputs still stand.
 async fn store(
     app: &Arc<App>,
     plan: &Plan,
@@ -497,6 +499,7 @@ enum Step {
     Refunded,
 }
 
+/// The reading itself, on a thread of its own: the file is read in a process of its own too.
 async fn read_blocking(
     file: Opened,
     mime: String,

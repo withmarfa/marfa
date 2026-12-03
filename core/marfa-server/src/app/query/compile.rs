@@ -149,6 +149,7 @@ fn judge_within(read: &Reader<'_, '_>, ask: &Ask, own: impl Fn(&str) -> bool) ->
     judge_terms(read, ask)
 }
 
+/// A type the caller reads neither itself nor below it is not permitted, registered or not; a readable one the catalog lacks is unknown.
 pub(crate) fn judge_type(read: &Reader<'_, '_>, entry: &str) -> Result<()> {
     judge_type_within(read, entry, &|_| false)
 }

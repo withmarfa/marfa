@@ -350,6 +350,7 @@ pub enum Unregistered<'p> {
     Edges(&'p str),
 }
 
+/// Read at call time, so a type registered while the server runs is grantable with no restart.
 #[derive(Clone, Debug, Default)]
 pub struct Registries {
     types: BTreeSet<String>,
@@ -483,6 +484,7 @@ impl Registries {
         own.or_else(|| self.allowed().contains(&wide).then_some(wide))
     }
 
+    /// Discovery takes no credential, so a type or root the owner made stays out of it, and is still in `allowed`.
     pub fn published(&self) -> ScopeSet {
         let shipped_edges: HashSet<&str> = builtin::shipped_edge_types()
             .unwrap_or_default()
@@ -528,6 +530,7 @@ pub struct Narrowed {
     pub dropped: Vec<String>,
 }
 
+/// A vendor's wildcard can be granted before anything sits under the vendor. It is never listed.
 fn names_vendor(literal: &str) -> bool {
     matches!(
         Scope::parse(literal),

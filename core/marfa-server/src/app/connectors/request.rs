@@ -45,6 +45,7 @@ pub(crate) fn invalid(field: &str, message: impl Into<String>) -> Refusal {
     Refusal::validation(message.into()).with_detail("field", field)
 }
 
+/// Size limits use the wire format's number printing.
 fn serialized(document: &Fields) -> Result<usize> {
     number::to_vec(document)
         .map(|bytes| bytes.len())
@@ -188,6 +189,7 @@ enum Stamp {
     OutOfRange(String),
 }
 
+/// UTC range checks follow authorization; syntax checks precede it.
 fn stamp(held: &str, name: &str) -> Result<Stamp> {
     match time::read(held) {
         Ok(ms) => Ok(Stamp::Stored(time::written(ms))),

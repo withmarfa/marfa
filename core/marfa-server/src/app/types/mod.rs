@@ -21,6 +21,7 @@ use super::catalog::{Catalog, Provenance, provenance_json};
 use super::connectors::ReadOnly;
 use super::refusal::{Code, Refusal, Result};
 
+/// Answered by every read of a type and never stored, so a body that names it drops it.
 const CREATABLE: &str = "creatable";
 
 pub(super) fn issues_json(issues: &[Issue]) -> Vec<Value> {

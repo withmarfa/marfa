@@ -4,6 +4,7 @@ use rusqlite::types::Value;
 use super::compile::{Ask, Sql, States};
 use super::cursor::Position;
 
+/// One sort key. A nullable key sorts its nulls last in either direction.
 #[derive(Clone, Debug)]
 pub struct Key {
     pub expression: Sql,

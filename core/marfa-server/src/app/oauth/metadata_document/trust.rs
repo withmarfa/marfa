@@ -43,6 +43,7 @@ fn handshake(certificate: CertificateDer<'static>) -> Result<Handshake, ureq::Er
     Ok(Handshake(Arc::new(config)))
 }
 
+/// The certificate pin replaces the chain to a trusted root.
 #[derive(Debug)]
 struct Exactly {
     certificate: CertificateDer<'static>,

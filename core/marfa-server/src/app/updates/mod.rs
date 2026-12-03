@@ -32,6 +32,7 @@ use install::Install;
 use pending::{Folder, Settled};
 use release::{Latest, Version};
 
+/// The exit status that asks a service manager to start the server again.
 pub const RESTART_STATUS: u8 = 75;
 
 const SETTLE_AFTER: Duration = Duration::from_secs(20);
@@ -160,6 +161,7 @@ fn reports(program: &Path) -> Option<String> {
         .map(|ran| ran.stdout.trim().to_string())
 }
 
+/// Only a server `marfa server run` started settles: one started another way could move the programs while that command supervises them.
 pub fn settle_when_up(app: &Arc<App>) {
     let Some(record) = app.updates.record.clone() else {
         return;
@@ -332,9 +334,7 @@ pub async fn start(app: &Arc<App>, caller: &Caller) -> Result<Value> {
     }
 }
 
-/// Decided as the writer admits it, so no change to the caller's access commits between the
-/// decision and the start. `gate` judges the newest release found in the same write, and
-/// anything it writes commits with the start.
+/// Decided as the writer admits it, so no change to the caller's access commits between the decision and the start.
 pub async fn start_if<T, G>(app: &Arc<App>, caller: &Caller, gate: G) -> Result<Started<T>>
 where
     T: Send + 'static,
@@ -415,6 +415,7 @@ impl Begun {
     }
 }
 
+/// Runs on the writer from a task of its own, and starts what it begins once the write has committed.
 async fn begin_on_writer<O, W, T>(
     owner: Arc<O>,
     db: fn(&O) -> &db::Db,
@@ -483,6 +484,7 @@ pub async fn offer(app: &App) -> Result<String> {
     Ok(job.version)
 }
 
+/// A start over a kept record would replace how its update ended, which says how to recover.
 fn refuse_over(kept: Option<pending::Kept>) -> Result<()> {
     let Some(kept) = kept else {
         return Ok(());

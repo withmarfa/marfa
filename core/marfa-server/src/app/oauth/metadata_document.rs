@@ -22,6 +22,7 @@ use super::redirect;
 #[cfg(feature = "test-hooks")]
 mod trust;
 
+/// The draft's recommended limit.
 const MAX_DOCUMENT_BYTES: u64 = 5 * 1024;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 
@@ -34,6 +35,7 @@ const SYMMETRIC_METHODS: [&str; 3] = [
     "client_secret_jwt",
 ];
 
+/// A client already stored keeps working through `Unavailable`, and neither is ever cached.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Failure {
     #[error("{0}")]
@@ -42,6 +44,7 @@ pub enum Failure {
     Unavailable(&'static str),
 }
 
+/// Only routes a request: [`check_url`] is what accepts one.
 pub fn is_url(client_id: &str) -> bool {
     client_id
         .get(..6)
@@ -78,6 +81,7 @@ pub fn check_url(client_id: &str) -> Result<Url, Failure> {
     Ok(url)
 }
 
+/// An early look at the name; the address check on what it resolves to is the guard.
 fn host_may_be_public(url: &Url) -> bool {
     match url.host() {
         Some(Host::Ipv4(v4)) => is_public(IpAddr::V4(v4)),

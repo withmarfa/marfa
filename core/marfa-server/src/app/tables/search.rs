@@ -315,6 +315,7 @@ pub(crate) fn excerpt(
     Ok(best.map(|(_, column, text)| (column, text)))
 }
 
+/// One mark spans a whole phrase, so its words are counted, not the marks.
 fn marked_words(excerpt: &str) -> usize {
     let (mut words, mut marked, mut in_word) = (0, false, false);
     for character in excerpt.chars() {

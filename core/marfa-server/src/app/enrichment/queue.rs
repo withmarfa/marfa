@@ -2,6 +2,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::app::refusal::Result;
 
+/// Only raising the limit that stopped a file brings it back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cap {
     Blob(u64),
@@ -194,6 +195,7 @@ pub fn drop_row(tx: &Transaction<'_>, seq: i64, hash: &str) -> Result<()> {
     Ok(())
 }
 
+/// Keeps at least one attempt, since a read file with none is one `filled` marked.
 pub fn read(tx: &Transaction<'_>, seq: i64, hash: &str, at: &str) -> Result<()> {
     done(tx, seq, hash, "max(attempts, 1)", at)
 }

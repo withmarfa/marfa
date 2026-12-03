@@ -123,6 +123,7 @@ fn ends_caller(caller: &Caller, consent: &Consent, revoke_keys: bool) -> bool {
     }
 }
 
+/// Token chains are left out: an app refreshes them as it works.
 fn app_ending(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -276,6 +277,7 @@ pub fn token(
     connector::issue(app, caller, TOOL, &kind.target(id, asked), digest).map(Some)
 }
 
+/// A sign-in or passkey that is no longer there reads as gone; a refusal of the caller stands.
 pub fn read_now<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(found) => Ok(Some(found)),
@@ -287,6 +289,7 @@ pub fn read_now<T>(read: Result<T>) -> Result<Option<T>> {
     }
 }
 
+/// The token's target says which kind the preview found, so the kind is known before anything the call names is read.
 pub async fn end_confirmed(
     app: &Arc<App>,
     caller: &Caller,

@@ -44,6 +44,7 @@ pub fn at_token(origin: &str, values: &[String]) -> Result<Option<String>, Refus
     }
 }
 
+/// A refusal goes back to the browser only when the redirect URI is the client's; otherwise `400`.
 pub fn at_authorize(origin: &str, values: &[String]) -> Result<Vec<String>, Refused> {
     values
         .iter()

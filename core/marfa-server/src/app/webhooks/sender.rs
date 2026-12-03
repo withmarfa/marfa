@@ -26,6 +26,7 @@ const HEADROOM: usize = MAKER_SHARE;
 const METHOD: &str = "WEBHOOKS";
 const PATH: &str = "schedule";
 const CUT_BEFORE_END: Duration = Duration::from_secs(1);
+/// Prevents a persistent internal fault from causing a busy loop.
 const HELD_BACK: Duration = Duration::from_secs(30);
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 
@@ -53,6 +54,7 @@ impl Webhooks {
         self.stopping.send_replace(true);
     }
 
+    /// Cut attempts stay pending for the next start.
     pub async fn settle(&self, budget: Duration) {
         let mut running = self.running.subscribe();
         let patience = budget.saturating_sub(CUT_BEFORE_END);
@@ -261,6 +263,7 @@ impl Sender {
         scheduled
     }
 
+    /// A retry still pending stands, since a failure before it is due comes from a round something else started early.
     fn pace(&mut self, failed: bool) {
         if !failed {
             self.failures = 0;
@@ -369,6 +372,7 @@ impl Sender {
         }
     }
 
+    /// A paused test clock wakes the sender directly instead of using a timer.
     fn rest(&self, next: Option<i64>) -> Option<Duration> {
         let held = self
             .held_back
@@ -464,12 +468,14 @@ mod tests {
     use crate::app::refusal::Refusal;
 
     const PROMPT: Duration = Duration::from_secs(2);
+    /// Long enough for a first retry and several after it, and for a spin to show.
     const WINDOW: Duration = Duration::from_millis(1_500);
 
     const LOG_AN_EVENT: &str = "INSERT INTO event_log (event_type, item_id, type, source, at, \
          payload, fanout) VALUES ('item.created', 'i', 'core.note', 'test', \
          '2026-01-01T00:00:00.000Z', '{}', 0)";
 
+    /// SQLite takes the statements and then rejects the commit, which no fault of ours does.
     const FAIL_THE_COMMIT: &str = "CREATE TABLE commit_parent (id INTEGER PRIMARY KEY);
          CREATE TABLE commit_child (
              parent INTEGER REFERENCES commit_parent (id) DEFERRABLE INITIALLY DEFERRED);
@@ -564,6 +570,7 @@ mod tests {
         sender.pace(true);
         let first = sender.retry.unwrap();
         assert_eq!(sender.failures, 1);
+        // Rounds a commit or a finished attempt started early fail before the retry is due.
         for _ in 0..10 {
             sender.pace(true);
         }
@@ -627,6 +634,7 @@ mod tests {
         let (_dir, app) = started().await;
         run_sql(&app, FAIL_THE_FIRST_MOVE).await;
         let mut sender = Sender::new(app.clone());
+        // Its retry is now the longest there is, so only the other commit can wake it in time.
         sender.failures = 20;
         log_behind_the_senders_pass(&app, sender).await;
         reaches(&app, 2).await;
@@ -658,6 +666,7 @@ mod tests {
         )
         .await;
         tokio::time::timeout(PROMPT, async {
+            // The receiver's address is not public, so an attempt settles it without connecting.
             while stored(&app, "d1").await.status != store::Status::Failed {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }

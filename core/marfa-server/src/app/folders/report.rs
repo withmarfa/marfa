@@ -4,6 +4,7 @@ use crate::app::clock::Stamp;
 use crate::app::refusal::{Refusal, Result};
 use crate::app::types::missing_field;
 
+/// Largest count or sequence: the largest whole number a JSON number holds exactly.
 pub const MOST: i64 = 9_007_199_254_740_991;
 
 pub const PROBLEM_CODES: [&str; 10] = [

@@ -104,6 +104,7 @@ pub struct Fetched {
     pub file_name: Option<String>,
 }
 
+/// Paths and queries can contain secrets; log only lengths and a path hash.
 fn audited(raw: &str, parsed: Option<&Url>) -> serde_json::Value {
     let Some(url) = parsed else {
         return serde_json::json!({ "address_length": raw.chars().count() });

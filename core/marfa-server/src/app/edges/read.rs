@@ -262,6 +262,7 @@ pub async fn of_item(
     .await
 }
 
+/// A block left empty says only that something hidden exists, so it goes.
 pub struct Blocks {
     pub text: String,
     pub far_ends: Vec<String>,

@@ -252,6 +252,7 @@ pub fn judge(registration: &Registration, asked: &ScopeSet, registries: &Registr
     judged
 }
 
+/// So a type registered a moment ago counts.
 pub(super) fn registries_in(
     unit: &Unit<'_, '_>,
     cache: &arc_swap::ArcSwap<catalog::Catalog>,

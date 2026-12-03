@@ -101,6 +101,7 @@ fn asset_named(assets: &[Value], name: &str, wanted: &str) -> Result<Option<Asse
     }))
 }
 
+/// Refuses a draft, a prerelease, anything untidy and a file anywhere but `origin`'s address for it.
 pub fn read_latest(
     body: &[u8],
     platform: Option<&str>,

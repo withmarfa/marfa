@@ -269,6 +269,7 @@ fn error_entry(id: &str, refusal: &Refusal) -> Value {
     entry
 }
 
+/// A refusal that is a verdict on the row, not a fault of the transaction.
 fn refuses_row(refusal: &Refusal) -> bool {
     !refusal.commit_failed && refusal.code.status() < 500 && refusal.code != Code::Unauthorized
 }
@@ -319,6 +320,7 @@ fn record_chunk(unit: &Unit<'_, '_>, job: &Job, to: i64, tally: &Tally) -> Resul
     })
 }
 
+/// Only the worker moves a checkpoint, so this is where the next chunk starts.
 async fn checkpoint(app: &App, id: &str) -> Result<Option<i64>> {
     let id = id.to_string();
     app.db

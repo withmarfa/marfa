@@ -45,6 +45,7 @@ pub fn rows(tx: &Transaction<'_>) -> Result<Vec<Row>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// A running job's `next_run_at` and wake are left out, since a write inside the run moves them and its finish settles them.
 pub fn signature(conn: &rusqlite::Connection) -> rusqlite::Result<String> {
     conn.prepare_cached(
         "SELECT coalesce(group_concat(name || ' ' || \
@@ -108,6 +109,7 @@ pub enum Step {
     },
 }
 
+/// `next_run_at` only moves earlier; each due job is one claim however many intervals passed.
 pub fn plan(rows: &[Row], wanted: &[Wanted], now_ms: i64) -> Vec<Step> {
     let mut steps = Vec::new();
     for job in wanted {
@@ -159,6 +161,7 @@ pub fn plan(rows: &[Row], wanted: &[Wanted], now_ms: i64) -> Vec<Step> {
     steps
 }
 
+/// `seen` makes the claim hold only while the row is due as the scheduler read it.
 pub fn claim(tx: &Transaction<'_>, name: &str, seen: Option<&str>, at: &str) -> Result<bool> {
     let changed = tx.execute(
         "UPDATE housekeeping_jobs SET running_since = ?2, last_started_at = ?2, wake_requested = 0 \

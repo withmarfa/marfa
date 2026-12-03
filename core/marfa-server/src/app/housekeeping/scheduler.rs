@@ -109,10 +109,7 @@ async fn watch_schedule(app: &App) {
         .await;
 }
 
-/// Starts the scheduler. It counts as work in progress, so a stop waits for a pass that is
-/// under way, and a claim is never left with nothing to run it. It reads the table when it
-/// starts and again only when a job is due, the table or a setting it reads has changed, the
-/// clock has moved, or the longest wait, `housekeeping_poll`, has passed.
+/// Counts as work in progress, so a stop waits for a pass under way and a claim is never left with nothing to run it.
 pub fn start(app: Arc<App>) {
     let active = app.housekeeping.active();
     tokio::spawn(async move {
@@ -307,6 +304,7 @@ fn failing_statement() -> Refusal {
         .into()
 }
 
+/// On a task of its own, which a run past its deadline leaves running.
 async fn perform(
     app: Arc<App>,
     job: &'static Job,
@@ -427,6 +425,7 @@ enum Ending {
     Cut,
 }
 
+/// A stop that outruns the run leaves its claim for the next start to clear.
 pub async fn supervise(
     app: Arc<App>,
     job: &'static Job,
@@ -574,6 +573,7 @@ mod tests {
         (dir, App::start(settings).await.unwrap())
     }
 
+    /// Moves the clock until the check, which first runs a minute after start, is due.
     fn make_check_due(app: &Arc<App>) {
         app.clock.jump(10 * 60_000).unwrap();
     }

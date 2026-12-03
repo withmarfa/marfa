@@ -207,6 +207,7 @@ impl Destination {
         only_native_receives(&self.0)
     }
 
+    /// Adds `pairs` and the `issuer` (RFC 9207). A query on the registered URI stays.
     pub fn with(&self, pairs: &[(&str, &str)], issuer: &str) -> String {
         let mut query = form_urlencoded::Serializer::new(String::new());
         query.extend_pairs(pairs);

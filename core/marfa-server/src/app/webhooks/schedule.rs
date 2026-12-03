@@ -61,6 +61,7 @@ struct Entitled {
     caller: Caller,
 }
 
+/// Subscription filters apply separately from the credential's access checks.
 pub(super) const UNFILTERED: Filter = Filter {
     types: Vec::new(),
     edges: true,
@@ -166,6 +167,7 @@ pub fn pass(tx: &Transaction<'_>, context: &Context<'_>) -> Result<Pass> {
     })
 }
 
+/// One whose maker's stored row does not read is passed over, so the rest are still sent.
 fn entitled(tx: &Transaction<'_>, at: &str) -> Result<Vec<Entitled>> {
     let mut entitled = Vec::new();
     for subscription in store::active(tx)? {
@@ -270,6 +272,7 @@ pub struct Backlog {
 }
 
 impl Backlog {
+    /// Read in the transaction that reads the counts, so a change to either limit is seen.
     pub fn read(tx: &Transaction<'_>, seeds: &Seeds) -> Result<Self> {
         Ok(Self {
             deliveries: stored::setting(tx, seeds, WEBHOOK_BACKLOG_DELIVERIES)?,
@@ -277,6 +280,7 @@ impl Backlog {
         })
     }
 
+    /// Redelivery has already updated the counts and passes zero for both additions.
     pub fn passed(
         &self,
         tx: &Transaction<'_>,

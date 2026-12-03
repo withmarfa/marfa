@@ -155,6 +155,7 @@ impl Jobs {
         self.closed.load(Ordering::Acquire)
     }
 
+    /// A job still running a moment before `budget` is left at its checkpoint for the next start.
     pub async fn settle(&self, budget: Duration) {
         let mut running = self.running.subscribe();
         let patience = budget.saturating_sub(CUT_BEFORE_END);

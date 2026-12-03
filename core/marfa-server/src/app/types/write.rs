@@ -282,6 +282,7 @@ fn require_revision(catalog: &Catalog, id: &str, named: Option<&str>) -> Result<
     })
 }
 
+/// Merges into the definition the write commits, so a change made meanwhile is kept.
 pub async fn change(app: &App, caller: &Caller, id: String, merge: Merge) -> Result<Value> {
     replacing(app, caller, id, Replacement::Merge(merge), false, None).await
 }
@@ -411,6 +412,7 @@ fn refuse_unkept_columns(
     Err(schema_refusal(issues))
 }
 
+/// A stored definition that does not read can be replaced only by a schema writer.
 fn require_evolution(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -442,6 +444,7 @@ fn require_evolution(
     .with_detail("changes", changes))
 }
 
+/// `force` keeps a type's items, unregistered; the local command removes only unused types.
 pub async fn delete(
     app: &App,
     caller: &Caller,
@@ -759,6 +762,7 @@ fn reserved(id: &str, why: String) -> Refusal {
     )
 }
 
+/// Judges registrations together so a type can refer to one that appears later in the archive.
 pub fn plan_restored(catalog: &Catalog, archived: &[Archived]) -> Result<Restoring> {
     let mut raw = Vec::new();
     for line in archived {

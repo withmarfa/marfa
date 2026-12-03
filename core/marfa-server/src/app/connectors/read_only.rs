@@ -201,6 +201,7 @@ impl ReadOnly {
     }
 }
 
+/// A shared registry read from a newer snapshot is never replaced by an older one.
 pub fn current(
     cache: &ArcSwap<Registry>,
     tx: &Transaction<'_>,

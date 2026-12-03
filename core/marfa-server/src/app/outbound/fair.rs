@@ -14,6 +14,7 @@ pub(super) struct Pool {
     released: watch::Sender<u64>,
 }
 
+/// Every count and queue of the pool, changed only together under one lock.
 struct Line {
     free: usize,
     held: HashMap<String, usize>,
@@ -25,6 +26,7 @@ struct Line {
 
 enum Place {
     Waiting(Option<Waker>),
+    /// A slot was moved here; it is counted as held and belongs to the place until taken or given back.
     Served,
 }
 
@@ -49,6 +51,7 @@ pub(super) enum Joined {
     Queued(Queued),
 }
 
+/// Dropped before it takes its slot, it leaves the line, or gives back the slot moved to it.
 pub(super) struct Queued {
     pool: Arc<Pool>,
     maker: String,

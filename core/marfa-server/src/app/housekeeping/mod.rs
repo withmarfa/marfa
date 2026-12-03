@@ -323,6 +323,7 @@ pub fn bring_forward(tx: &rusqlite::Transaction<'_>, name: &str, at: &str) -> Re
     schedule::bring_forward(tx, name, at)
 }
 
+/// Looks again now for a change no write to the job table shows: a published setting.
 pub fn wake(app: &App) {
     app.housekeeping.wake.notify_one();
 }
@@ -357,6 +358,7 @@ pub fn ago(app: &App, amount: i64, unit_ms: i64) -> Option<String> {
         .map(Stamp::text)
 }
 
+/// It moves no `next_run_at` later.
 pub async fn prepare(app: &Arc<App>) -> Result<()> {
     let wanted = scheduler::wanted(app);
     let clock = app.clock.clone();
@@ -686,6 +688,7 @@ mod tests {
     use crate::db::migrate::Migration;
     use crate::settings::DatabasePath;
 
+    /// No `clock_trust` table, so every write fails as it commits.
     const NO_CLOCK_TABLE: &[Migration] = &[Migration {
         version: 1,
         sql: "CREATE TABLE housekeeping_jobs (name TEXT PRIMARY KEY, next_run_at TEXT, last_outcome TEXT) STRICT;",

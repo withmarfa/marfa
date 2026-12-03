@@ -137,6 +137,7 @@ pub(super) fn signature(secret: &str, t: i64, body: &[u8]) -> Result<String> {
     ))
 }
 
+/// A hint is whole seconds or an HTTP date, read against the server's clock.
 fn hint_ms(value: &str, now_ms: i64) -> Option<i64> {
     let value = value.trim();
     if let Ok(seconds) = value.parse::<u64>() {
@@ -251,6 +252,7 @@ async fn prepared(app: &App, id: &str) -> Result<Prepared> {
         .await
 }
 
+/// The initial read can be stale by the time the writer takes its turn.
 async fn settle_unsent(app: &App, id: String) -> Result<Ended> {
     let at = app.clock.stamp();
     let cache = app.catalog_handle();

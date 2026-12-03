@@ -11,6 +11,7 @@ use super::feed::{CHECK_HOSTS, Failed, Feed};
 use super::release;
 use crate::app::faults::ReleaseProof;
 
+/// The version of GitHub's API that carries the proof in its answer.
 pub const API_VERSION: &str = "2022-11-28";
 
 const MAX_ANSWER_BYTES: u64 = 4 << 20;
@@ -18,6 +19,7 @@ const MOST_PROOFS: usize = 100;
 const PROOF_TIME: Duration = Duration::from_secs(60);
 const MOST_REASON: usize = 400;
 
+/// The one workflow, of one repository, whose run may have made a release's files.
 pub struct Signer {
     pub issuer: &'static str,
     pub repository: &'static str,
@@ -304,6 +306,7 @@ fn stand_in(bundle: Value) -> Result<(Claims, Statement), String> {
     Ok((stated.claims, stated.statement))
 }
 
+/// The release's policy: every claim must be present and exact.
 fn judge(
     claims: &Claims,
     statement: &Statement,

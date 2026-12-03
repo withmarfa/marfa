@@ -481,6 +481,7 @@ pub fn cancel(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<(
     Ok(())
 }
 
+/// Redelivery needs the payload. An unsent failure starts no Attention timer.
 pub fn fail_unsent(tx: &Transaction<'_>, id: &str, error: &str, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE webhook_deliveries SET status = 'failed', error = ?2, updated_at = ?3 \
@@ -837,6 +838,7 @@ mod tests {
         assert_eq!(rows("b"), (0, 0), "the deliveries went with their key");
     }
 
+    /// A database at schema version 14, holding the key `k1`.
     fn before_backlog() -> rusqlite::Connection {
         use crate::db::migrate::MIGRATIONS;
         let db = rusqlite::Connection::open_in_memory().unwrap();
@@ -1043,6 +1045,7 @@ mod tests {
         assert_eq!(changed.updated_at, "2026-01-02T00:00:00.000Z");
     }
 
+    /// An empty database made from the baseline, with no foreign keys so a test need not make each maker.
     fn baseline() -> rusqlite::Connection {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.pragma_update(None, "foreign_keys", false).unwrap();

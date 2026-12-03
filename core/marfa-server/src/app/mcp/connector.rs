@@ -116,6 +116,7 @@ pub fn retiring_token(
     issue(app, caller, RETIRE_TOOL, &target, retiring.digest())
 }
 
+/// A target that is no longer there reads as changed; a refusal of the caller stands.
 pub fn read_now<T>(read: Result<T>) -> Result<Option<T>> {
     match read {
         Ok(found) => Ok(Some(found)),

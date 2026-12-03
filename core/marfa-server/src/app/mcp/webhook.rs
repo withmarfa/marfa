@@ -181,6 +181,7 @@ pub enum Confirmed {
     Stale,
 }
 
+/// The token's expiry, signature and spend are judged, and the webhooks read again, in the write that commits.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

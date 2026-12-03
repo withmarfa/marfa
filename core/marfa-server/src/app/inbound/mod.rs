@@ -455,6 +455,7 @@ pub fn is_address(path: &str) -> bool {
     address_in(path).is_some()
 }
 
+/// Redacts address credentials regardless of case or URL escaping.
 pub fn loggable(path: &str) -> String {
     let Some((decoded, start)) = address_in(path) else {
         return path.to_string();

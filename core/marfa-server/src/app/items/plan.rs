@@ -124,6 +124,7 @@ impl<'c> Gate<'_, 'c> {
         })
     }
 
+    /// Read on the state this write commits.
     fn connector_key(&self) -> Result<bool> {
         Ok(match self.caller {
             Caller::Key(key) => {
@@ -134,6 +135,7 @@ impl<'c> Gate<'_, 'c> {
         })
     }
 
+    /// For a connector key, only an item it could write itself, decided on the state this write commits.
     fn carries(&self, id: &str) -> Result<bool> {
         Ok(rows::by_id(self.tx, id)?.is_none_or(|row| {
             !is_system(&row.type_id)
@@ -151,6 +153,7 @@ impl<'c> Gate<'_, 'c> {
         }
     }
 
+    /// No caller may write a `system.*` type through an item door: only the server's own writes reach those.
     pub fn type_gate_under(&self, type_id: &str, source: Option<&str>) -> Result<()> {
         self.type_map_gate(type_id, source)?;
         if is_system(type_id) && !self.server_own {
@@ -286,6 +289,7 @@ pub(super) struct Moving {
     pub mark: Option<Mark>,
 }
 
+/// Each edge with its from item as it stood, since the from item can go in the same purge.
 pub(super) struct Purging {
     pub item: Item,
     pub edges: Vec<(Edge, Item)>,
@@ -503,6 +507,7 @@ fn goes_with_hosts(gate: &Gate<'_, '_>, part: &Item, going: &HashSet<String>) ->
         .all(|link| going.contains(&link.to)))
 }
 
+/// The most items one purge of chosen rows takes, since it takes them all in one write.
 const CHOSEN_CAP: usize = 1_000;
 
 fn over_cap(message: &'static str) -> Refusal {
@@ -590,6 +595,7 @@ fn purged(gate: &Gate<'_, '_>, asked: &[Asked], cap: usize) -> Result<Plan> {
     })
 }
 
+/// One walk from every chosen row at once, so a part two chosen hosts share goes with them.
 pub(super) fn chosen(gate: &Gate<'_, '_>, ids: &[String]) -> Result<Plan> {
     gate.caller.require(Permission::ItemsPurge)?;
     let mut seen = HashSet::new();
@@ -606,9 +612,7 @@ pub(super) fn chosen(gate: &Gate<'_, '_>, ids: &[String]) -> Result<Plan> {
     purged(gate, &asked, CHOSEN_CAP)
 }
 
-/// How many of the first `ids`, which together are over [`CHOSEN_CAP`], one chosen purge can
-/// take, refused when the first alone is over it. The search holds because the walk only grows
-/// as ids are added.
+/// The search holds because the walk only grows as ids are added.
 pub(super) fn fitting(gate: &Gate<'_, '_>, ids: &[String]) -> Result<usize> {
     let (mut fits, mut over) = (0, ids.len());
     while over - fits > 1 {
@@ -647,6 +651,7 @@ fn counted(digest: &mut Sha256, count: usize) {
     digest.update((count as u64).to_le_bytes());
 }
 
+/// Content only: a time a running system rewrites would make a token stale for nothing.
 fn held(tx: &Transaction<'_>, item: &Item) -> Result<Held> {
     let holding = rows::holding(tx, item.seq)?;
     let tables = crate::app::tables::hosted(tx, item.seq)?;

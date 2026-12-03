@@ -12,6 +12,7 @@ use crate::app::refusal::{Refusal, Result};
 
 pub const LIFE_MS: i64 = 5 * 60 * 1000;
 
+/// Keeps a confirmation's key from being any other use of the instance's secret.
 const KEY_LABEL: &[u8] = b"marfa-mcp-confirmation-key";
 const MESSAGE_LABEL: &str = "marfa-mcp-confirmation\n";
 const TARGET_LABEL: &str = "marfa-mcp-confirmation-target\n";
@@ -95,6 +96,7 @@ pub fn is_expired(token: &str, now_ms: i64) -> bool {
     parse(token).is_some_and(|parsed| parsed.expires_at_ms <= now_ms)
 }
 
+/// What a preview covered, as text: the same items in any order give the same text.
 pub fn subject_digest(ids: &[String], digest: &str) -> String {
     let mut sorted: Vec<&str> = ids.iter().map(String::as_str).collect();
     sorted.sort_unstable();
@@ -225,6 +227,7 @@ impl Signer {
         ))
     }
 
+    /// Judges a bound confirmation in the write that would spend it, without reading its target.
     pub fn open(
         &self,
         tx: &Transaction<'_>,
@@ -253,6 +256,7 @@ impl Signer {
         Ok(Opening::Open)
     }
 
+    /// Judges a bound confirmation in a read as `open` would in the write, before anything costly.
     pub fn peek(
         &self,
         tx: &Transaction<'_>,
@@ -279,6 +283,7 @@ impl Signer {
     }
 }
 
+/// Records a bound confirmation as spent, in the transaction of the change it allowed.
 pub fn spend_bound(
     tx: &Transaction<'_>,
     bound: &Bound,

@@ -14,6 +14,7 @@ use crate::app::unit::Unit;
 pub const ROWS_CHANGED: &str = "rows.changed";
 
 pub(super) const VALUES_CAP: usize = 65_536;
+/// Kept in the log beside a row's values; a frame never carries it.
 const ITEM_TYPES: &str = "item_types";
 
 pub(super) struct Announced<'a> {

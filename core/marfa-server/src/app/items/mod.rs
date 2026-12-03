@@ -1,6 +1,4 @@
-//! Only `rows` holds the SQL that writes the `items` table. A request's write goes through
-//! [`write::apply`]; a restore, a bulk page, the server's own changes and enrichment enter
-//! by their own functions.
+//! Only `rows` holds the SQL that writes the `items` table.
 
 mod archived;
 mod body_links;
@@ -390,6 +388,7 @@ impl Item {
     }
 }
 
+/// Row writes use the item's write gate.
 pub(crate) fn writable_host(
     unit: &crate::app::unit::Unit<'_, '_>,
     catalog: &Catalog,

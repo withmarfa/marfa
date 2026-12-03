@@ -73,6 +73,7 @@ fn unread(row: &Row<'_>, column: &str, what: &str) -> rusqlite::Error {
     )
 }
 
+/// A stored time that does not read is a fault, never a default.
 fn moment(row: &Row<'_>, column: &str) -> rusqlite::Result<String> {
     row.get::<_, Stamp>(column).map(Stamp::text)
 }
@@ -135,6 +136,7 @@ pub fn holds(tx: &Transaction<'_>, source: &str, connector_id: &str) -> Result<b
         .exists(params![source, connector_id])?)
 }
 
+/// Excludes retired endpoints and revoked keys; the caller checks expiry.
 pub fn target(tx: &Transaction<'_>, token_hash: &str) -> Result<Option<(Target, Option<String>)>> {
     Ok(tx
         .prepare_cached(

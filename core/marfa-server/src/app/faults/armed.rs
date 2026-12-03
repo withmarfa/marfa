@@ -600,6 +600,7 @@ impl Faults {
         self.armed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Re-arming starts a fault again; a hold's waiters stay held. A refused fault is never armed.
     pub fn set(&self, name: &str, arg: Option<&str>) -> Result<(), String> {
         let (aim, number, hashes) = if LIES.iter().any(|(lie, _)| *lie == name) {
             (None, None, blob_hashes(arg)?)

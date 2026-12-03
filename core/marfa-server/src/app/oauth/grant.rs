@@ -127,6 +127,7 @@ fn update_item(
     )
 }
 
+/// Never reaches less than it does now.
 pub(super) fn stand(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -220,6 +221,7 @@ pub(super) fn end(
     Ok(true)
 }
 
+/// The caller has judged `scopes` to be no more than it reaches now.
 pub(super) fn narrow(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,

@@ -57,6 +57,7 @@ fn iso_week(ms: i64) -> String {
     })
 }
 
+/// The newest version and any snapshot whose age cannot be read always stay, the cap included.
 fn thin(history: &[Kept], policy: &Policy, now_ms: i64) -> Vec<Kept> {
     if history.len() <= MINIMUM {
         return Vec::new();
@@ -138,6 +139,7 @@ fn instance_policy(tx: &Transaction<'_>, app: &App) -> Result<Policy> {
     })
 }
 
+/// A type no longer registered has only the instance's policy; one that cannot be read has none.
 fn policy_of(defaults: Policy, catalog: &Catalog, type_id: &str) -> Option<Policy> {
     if catalog.is_unreadable(type_id) {
         return None;

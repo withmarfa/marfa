@@ -574,6 +574,7 @@ fn distinct(values: &[String]) -> Vec<&str> {
     seen
 }
 
+/// A page without scripts posts every row, so rows count only under Custom.
 fn admin_chosen(post: &Post, named: &ScopeSet) -> Option<Vec<Permission>> {
     let Some(word) = post.admin.as_deref() else {
         return Some(Vec::new());

@@ -33,6 +33,7 @@ pub const REQUEST_PATH: &str = "/oauth/authorize";
 const NO_DESTINATION: &str = "/auth/error?error=invalid_redirect";
 const NO_CLIENT: &str = "/auth/error?error=invalid_client";
 
+/// A signed link carries `return_to` outside its signature.
 pub fn sign_in_then(app: &App, path: &str) -> String {
     let origin = app.addresses().sign_in().origin().to_string();
     through_sign_in(&kept(path, &origin))
@@ -43,6 +44,7 @@ fn sign_in_for(app: &App, link: &str, path: &str) -> String {
     format!("{}&{link}", sign_in_then(app, path))
 }
 
+/// `link` is a verified one.
 pub fn sign_in_to_consent(app: &App, link: &str) -> String {
     sign_in_for(app, link, &format!("{CONSENT_PATH}?{link}"))
 }
@@ -75,6 +77,7 @@ impl Asked {
         )
     }
 
+    /// Only what was read and checked, never the query as it came.
     fn link_params(&self, scope: &ScopeSet) -> Vec<(String, String)> {
         let mut params: Vec<(String, String)> = [
             ("client_id", self.client_id.as_str()),

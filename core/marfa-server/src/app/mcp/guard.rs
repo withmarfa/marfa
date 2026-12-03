@@ -81,6 +81,7 @@ impl Guard {
         Ok((!held).then_some(Halt::Changed))
     }
 
+    /// The token alone, in a read: nothing of the target is read.
     pub fn peek(&self, tx: &Transaction<'_>, now: Stamp) -> Result<Option<Halt>> {
         let opening = self.signer.peek(
             tx,
@@ -113,6 +114,7 @@ impl Guard {
         self.judged(opening, digest)
     }
 
+    /// The token, then the target as `digest` reads it, in the write that would spend it.
     pub fn check(&self, unit: &Unit<'_, '_>, digest: Option<&str>) -> Result<Option<Halt>> {
         let opening = self.signer.open(
             unit.tx(),

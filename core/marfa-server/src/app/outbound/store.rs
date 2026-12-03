@@ -180,6 +180,7 @@ impl HttpService for RequestsJudged {
     }
 }
 
+/// The client's resolver, which fills in the port itself.
 #[derive(Debug)]
 struct PublicNames(Arc<Faults>);
 
@@ -213,6 +214,7 @@ mod tests {
     use super::super::{Asker, Reach, notice_agent, reach};
     use super::*;
 
+    /// Says every name is the loopback address, as a public name an attacker controls could.
     struct Everywhere(SocketAddr);
 
     impl Resolve for Everywhere {
@@ -443,6 +445,7 @@ mod tests {
         });
         assert_eq!(Refused::in_chain(&wrapped), Some(Refused::Credentials));
 
+        // The same kinds of request, now let through, clear what they set.
         let passing = RequestsJudged {
             client: client(
                 Duration::from_secs(2),
@@ -471,6 +474,7 @@ mod tests {
         })
         .await
         .unwrap();
+        // The client resolves names only; it judges a literal address before it asks.
         let stored = if host.starts_with('[') {
             fit(&url.parse().unwrap())
         } else {

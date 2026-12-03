@@ -196,6 +196,7 @@ pub(super) fn kinds_at(
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Untidy paths need component-wise counting to match the device.
 const UNTIDY: &str = "instr('/' || p || '/', '//') > 0 OR instr('/' || p || '/', '/./') > 0";
 
 pub(super) struct Tally {
@@ -392,6 +393,7 @@ fn window_of(page: &Page<'_>, from: Option<&Reach>) -> Option<i64> {
         .then(|| (page.limit * 10).max(WINDOW))
 }
 
+/// A page of one item's edges reads them through that item's index, whatever the caller reads.
 fn held_to_an_item(page: &Page<'_>) -> bool {
     page.from.is_some() || page.to.is_some()
 }
@@ -431,6 +433,7 @@ fn bounds(sql: &mut Sql, page: &Page<'_>) {
     }
 }
 
+/// What the caller reads of the page; each `unindexed` keeps the planner off that index.
 fn readable(
     sql: &mut Sql,
     page: &Page<'_>,
@@ -497,8 +500,10 @@ fn tally_sql(tx: &Transaction<'_>, edge_types: &[String], from: Option<&Reach>) 
     Ok(sql)
 }
 
+/// An edge walked costs a read of the edge and one of its item, several times an item walked.
 const ITEMS_PER_EDGE: i64 = 4;
 
+/// Bounds what deciding adds to a count that walks the items.
 const MOST_EDGES_WALKED: i64 = 10_000;
 
 fn fewer_edges(tx: &Transaction<'_>, edge_types: &[String], reach: &Reach) -> Result<bool> {

@@ -132,6 +132,7 @@ impl Counts {
     }
 }
 
+/// A fault is no verdict on an entry, and answers as it is.
 pub fn rollback(index: usize, refused: &Refusal) -> Refusal {
     let status = refused.code.status();
     if status >= 500 {
@@ -250,6 +251,7 @@ impl Answer {
         json!({ "counts": self.counts, "results": self.results }).to_string()
     }
 
+    /// Each entry that landed may or may not have survived the commit.
     fn unconfirmed(mut self) -> Answer {
         let unknown = json!({
             "code": Code::InternalError.wire(),
@@ -299,6 +301,7 @@ where
     }
 }
 
+/// Writes each entry under a savepoint of its own, so a refused entry leaves the others.
 pub(crate) fn each<E>(
     tx: &Transaction<'_>,
     action: &'static str,

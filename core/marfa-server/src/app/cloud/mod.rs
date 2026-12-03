@@ -39,12 +39,14 @@ const MIN_INTERVAL_MS: i64 = 1_000;
 const MAX_INTERVAL_MS: i64 = 300_000;
 
 pub struct Cloud {
+    /// Starts and unlinks one at a time, so each judges the link the last one left.
     door: Mutex<()>,
     wake: Notify,
     stopping: AtomicBool,
     running: watch::Sender<bool>,
     connector: connector::Connector,
     tunnel: tunnel::Tunnel,
+    /// Orders the reads that tell the connector and the listeners what the link is.
     sync: Mutex<()>,
     /// The link as the stream was last told it. Connector reports queue their writes, and each
     /// reads the connector as it is by then, so two can read the same state.
@@ -591,6 +593,7 @@ fn end_link(
     })
 }
 
+/// The tunnel can close before its request finishes.
 pub async fn unlink(app: &Arc<App>, caller: &Caller, confirmed: bool) -> Result<Value> {
     let (app, caller) = (app.clone(), caller.clone());
     tokio::spawn(async move { unlink_owned(&app, &caller, confirmed).await })

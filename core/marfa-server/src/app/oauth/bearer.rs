@@ -23,6 +23,7 @@ pub struct Granted {
     pub authenticated_at: Option<Stamp>,
 }
 
+/// A token's own scopes are what it reaches, which may be fewer than its grant holds.
 fn caller_of(tx: &Connection, token: AccessToken, now: Stamp) -> Result<Option<(Caller, Consent)>> {
     if token.expires_at <= now {
         return Ok(None);

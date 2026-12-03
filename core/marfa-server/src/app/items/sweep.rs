@@ -41,6 +41,7 @@ fn binned_after(
         .collect::<rusqlite::Result<_>>()?)
 }
 
+/// One row's failure takes back that row alone; a row that cannot be read or moved stays.
 pub(super) fn alone(
     tx: &Transaction<'_>,
     work: impl FnOnce() -> Result<()>,

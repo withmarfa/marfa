@@ -18,6 +18,7 @@ use crate::app::attention::RAISED;
 use crate::app::outbound::{self, Asker, Outcome, Outgoing, Reach};
 use crate::settings::registry::ALLOW_PRIVATE_ADDRESSES;
 
+/// Entries waiting to be sent; one past this is dropped.
 const QUEUE: usize = 16;
 const WAITS: [Duration; 3] = [
     Duration::from_secs(5),
@@ -25,8 +26,10 @@ const WAITS: [Duration; 3] = [
     Duration::from_secs(40),
 ];
 
+/// How many times in a row one attempt signs again for a replaced secret before it counts as tried.
 const CHANGES: usize = 4;
 
+/// A list that cannot be read in that time is used as it last stood.
 const CATCH_UP: Duration = Duration::from_secs(2);
 
 pub type Handed = Box<dyn FnOnce() + Send>;
@@ -183,6 +186,7 @@ async fn deliver_after(
     false
 }
 
+/// The same maker and address and its key not past its expiry as when the attempt began; its secret may have been replaced.
 fn standing(app: &App, listener: &Listener) -> Option<Listener> {
     let now_ms = app.clock.now_ms();
     if listener.expires_at.is_some_and(|end| end.ms() <= now_ms) {
@@ -562,6 +566,7 @@ mod tests {
                 .unwrap();
             String::from_utf8(seen).unwrap()
         });
+        // An attempt that began before the replacement, as a retry does.
         let tried = once(&app, &held, &entry(), "delivery").await;
         assert!(matches!(tried, Tried::Delivered));
         let request = served.await.unwrap();

@@ -17,6 +17,7 @@ pub enum Confirmed {
     Stale,
 }
 
+/// The key as it reaches, which is all a revoke confirms: using the key does not change it.
 pub fn digest_of(key: &Key) -> String {
     let mut shown = key.to_json();
     shown.remove("last_used_at");

@@ -31,6 +31,7 @@ pub fn token_for(app: &App, caller: &Caller, preview: &PurgePreview) -> Result<c
     )
 }
 
+/// Judges the token, purges the walk and spends the token in one write.
 pub async fn confirmed(
     app: &Arc<App>,
     caller: &Caller,

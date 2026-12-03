@@ -371,6 +371,7 @@ pub(crate) fn purge_of_types(
     })
 }
 
+/// With a `claim`, the answer is recorded under it in the same transaction.
 pub async fn run(app: &App, caller: &Caller, claim: Option<Claim>, change: Change) -> Result<Done> {
     let cache = app.catalog_handle();
     let action = change.action();
@@ -407,6 +408,7 @@ pub(crate) use enrichment::{
     standing,
 };
 
+/// No door that takes a caller's item may lead here.
 pub(crate) fn apply_server_own(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -446,6 +448,7 @@ pub struct RowDone {
     pub bytes: i64,
 }
 
+/// A source filter hides the same items from a job as from a listing.
 pub fn apply_row(
     unit: &Unit<'_, '_>,
     catalog: &Arc<Catalog>,
@@ -968,6 +971,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done)
     }
 
+    /// The server's own write answers to the door that decided it, not to what the person asking may touch.
     fn caller(&self) -> &Caller {
         if self.server_own {
             &Caller::Server
@@ -1983,6 +1987,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         refusal
     }
 
+    /// A write with no property and no move need not satisfy a type that gained a field.
     fn judged(
         &self,
         row: &Item,
@@ -2785,6 +2790,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(RowDone::default())
     }
 
+    /// Summary alone, so nothing of the item's content leaves through this door.
     fn owner(&self, act: OwnerAct, id: String, version: i64) -> Result<(Done, Vec<String>)> {
         match act {
             OwnerAct::Purge => self.caller().require(Permission::ItemsPurge)?,

@@ -43,6 +43,7 @@ fn issue(
     )
 }
 
+/// The wall reading at the hold's start, which any jump or restart since moves.
 pub fn hold_digest(standing: Standing, from: Stamp) -> Option<String> {
     match standing {
         Standing::Ahead { trusted, .. } => Some(format!("{} {}", trusted.ms(), from.ms())),

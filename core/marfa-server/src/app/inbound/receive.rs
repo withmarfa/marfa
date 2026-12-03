@@ -62,6 +62,7 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    /// Takes `more` bytes unless that would pass `limit` across all requests, or half of it for this source.
     pub fn take(&mut self, more: u64, limit: u64) -> std::result::Result<(), Full> {
         self.take_up_to(more, more, limit).map(drop)
     }

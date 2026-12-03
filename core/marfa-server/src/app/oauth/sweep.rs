@@ -238,6 +238,7 @@ async fn retire_one(app: &Arc<App>) -> Result<i64> {
     .await
 }
 
+/// Each is a write of its own, since one ends every credential of the grant and rewrites its item.
 pub async fn retire_idle_grants(app: &Arc<App>, run: &Run) -> Result<(i64, bool)> {
     let (taken, done) = drain(run, 1, || retire_one(app)).await?;
     if done {

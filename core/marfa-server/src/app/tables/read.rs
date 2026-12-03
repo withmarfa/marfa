@@ -1,3 +1,4 @@
+//! Row reads share their item's access check and snapshot.
 use std::sync::Arc;
 
 use marfa_rules::filter::Expression;
@@ -86,6 +87,7 @@ impl<'a> Shown<'a> {
 
 const READABLE: &str = "readable_types";
 
+/// Filters and totals treat values withheld from this reader as absent.
 pub(super) struct Withholding {
     every: bool,
     readable: Option<Vec<String>>,
@@ -303,6 +305,7 @@ pub(super) fn selection(
     Ok(sql)
 }
 
+/// A value written as an item's id has no key, whoever reads it.
 enum Key {
     Id,
     Updated,
@@ -491,6 +494,7 @@ fn issued(cursors: &Secret, scope: &str, id: &str, key: &Bound) -> Result<String
     cursors.issue(scope, &position.payload())
 }
 
+/// A position that holds a tag takes its sort key from its row as it is now, if the row still has that key.
 fn resumed(
     read: &Reader<'_, '_>,
     table: Option<i64>,
@@ -786,6 +790,7 @@ pub async fn page(
     Ok(page)
 }
 
+/// Registration is optional because a later page can still scan, so no read waits for it.
 async fn keep_sort_keys(app: &App, seq: i64, sorted: Sorted) {
     let cache = app.catalog_handle();
     let at = app.clock.stamp();

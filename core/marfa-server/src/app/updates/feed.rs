@@ -103,10 +103,12 @@ pub struct Feed {
     faults: Arc<Faults>,
     handle: Handle,
     stand_in: Option<url::Origin>,
+    /// Whether the stand-in may be local; one under a host of GitHub's is judged as GitHub is.
     local: bool,
 }
 
 impl Feed {
+    /// Built in the runtime; its methods block.
     pub fn new(faults: Arc<Faults>) -> Feed {
         let (stand_in, local) = match faults.release_feed() {
             ReleaseFeed::At(address) => match Url::parse(&address) {
@@ -298,6 +300,7 @@ impl Feed {
         Ok(body)
     }
 
+    /// Removes the file if the download fails.
     pub fn file(&self, url: &Url, to: &Path, limit: u64, time: Duration) -> Result<String, Failed> {
         let mut response =
             self.open(url, "application/octet-stream", None, time, &RELEASE_HOSTS)?;

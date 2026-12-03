@@ -14,8 +14,10 @@ const UNIX_EPOCH_DAY: f64 = 2_440_587.5;
 const DAY_MS: f64 = 86_400_000.0;
 /// An event no longer than this, by its start and end alone, can overlap a window only if it starts within this many days before it.
 const SHORT_DAYS: f64 = 31.0;
+/// A whole-day event is placed by its zone's midnights, up to this many days from the instants its text names.
 const ZONE_DAYS: f64 = 5.0;
 
+/// Each expression is the one its partial index holds, or the planner cannot use the index.
 const STARTS: &str = "json_extract(properties, '$.starts_at')";
 const ENDS: &str = "json_extract(properties, '$.ends_at')";
 const HAS_START: &str = "json_type(properties, '$.starts_at') = 'text'";

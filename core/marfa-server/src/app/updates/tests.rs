@@ -89,6 +89,7 @@ fn program_checking(name: &str, version: &str, can_open: &str, check: &str) -> S
     )
 }
 
+/// Passes only when asked exactly as the swap asks, about a folder that exists.
 const CHECKS: &str = "[ \"$2 $3 $5\" = 'run --dir --check' ] && [ -d \"$4\" ] || { echo \"asked: $*\" >&2; exit 9; }";
 
 const OPENS: &str = "echo '{\"schema\":1,\"standing\":\"current\"}'";
@@ -1050,6 +1051,7 @@ async fn start_on(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_whose_audit_entry_fails_puts_the_update_back_to_idle() {
     use crate::db::migrate::Migration;
+    /// No `audit_log` table, so the start's audit entry fails.
     const NO_AUDIT_LOG: &[Migration] = &[Migration {
         version: 1,
         sql: "CREATE TABLE unrelated (id INTEGER PRIMARY KEY) STRICT;",

@@ -617,6 +617,7 @@ pub struct Caption {
     pub preview: Option<String>,
 }
 
+/// Captions and host-derived names include only types the caller may read.
 pub async fn captions(
     app: &App,
     caller: &Caller,
@@ -767,6 +768,7 @@ fn batch_size(limit: i64, passes_over: bool) -> i64 {
 }
 
 impl<'a, 'c> Reader<'a, 'c> {
+    /// A name exists only once worked out from the row, so a search walks the rows.
     fn named_page(&self, listing: Listing, trashed: bool) -> Result<(Vec<Item>, Option<String>)> {
         let q = listing.q.trim().to_lowercase();
         let scope = json!(["summaries", listing.type_id, q, trashed]).to_string();

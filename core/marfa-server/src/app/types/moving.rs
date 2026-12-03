@@ -362,6 +362,7 @@ pub(crate) struct Taking<'a> {
     pub subtypes: bool,
 }
 
+/// Decides, on the state the write commits, whether the move may start.
 pub(crate) type Guard<'a> = Box<dyn FnOnce(&Unit<'_, '_>, &Taking<'_>) -> Result<bool> + Send + 'a>;
 
 pub(crate) async fn start_guarded(

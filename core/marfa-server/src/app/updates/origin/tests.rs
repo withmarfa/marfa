@@ -1,3 +1,4 @@
+//! The production verifier over the proof GitHub recorded for release 0.0.121.
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
@@ -284,6 +285,7 @@ fn a_proof_without_its_transparency_log_is_refused() {
             .unwrap()
             .remove("inclusionProof");
     });
+    // One entry that proves nothing beside one that does.
     let beside = changed(|bundle| {
         let mut entries = log(bundle);
         let mut bare = entries[0].clone();
@@ -467,6 +469,7 @@ async fn a_proof_that_cannot_be_reached_or_never_comes_is_refused() {
     let why = asked_of(faults).await.unwrap_err();
     assert!(why.contains("could not be reached"), "{why}");
 
+    // A host that takes the connection and says nothing.
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/proof", silent.local_addr().unwrap());
     let faults = Arc::new(Faults::default());

@@ -1,3 +1,4 @@
+//! Resolved as a device resolves links: by id, else by a title that names one item the writer may list.
 use marfa_rules::body::{self, Typed, is_id};
 use marfa_rules::names;
 use serde_json::Value;
@@ -9,6 +10,7 @@ use crate::app::query::Reach;
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
+/// The copy may hold the title too, so three rows show that two others do.
 const ROWS_TO_SEE_AMBIGUITY: i64 = 3;
 
 enum Named {

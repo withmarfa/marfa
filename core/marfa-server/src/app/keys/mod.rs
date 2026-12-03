@@ -86,6 +86,7 @@ pub struct Key {
     pub levers: OwnLevers,
     pub standing: Standing,
     pub mapped: Option<super::access::Mapped>,
+    /// Set by a door that reads by the type map alone, so the key read again keeps no mapping.
     pub by_type_map: bool,
     pub created_at: String,
     pub expires_at: Option<String>,
@@ -97,6 +98,7 @@ impl Key {
         super::auth::names::usable(Some(&self.label)).unwrap_or(&self.id)
     }
 
+    /// A stored expiry was read with the row, so its text compares as its instant.
     fn lives_at(&self, at: &str) -> bool {
         self.expires_at.as_deref().is_none_or(|end| end > at)
     }
@@ -141,6 +143,7 @@ impl Key {
     }
 }
 
+/// A stored value that does not read grants nothing.
 fn stored_object(row: &Row<'_>, column: &str) -> rusqlite::Result<Map<String, Value>> {
     let text: Option<String> = row.get(column)?;
     Ok(text
@@ -705,6 +708,7 @@ pub(crate) fn end_for_owner(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
     end(unit, id)
 }
 
+/// Whoever ended the app decides this, and a key whose expiry does not read ends too, since it might still be live.
 pub(crate) fn end_all_of_app(unit: &Unit<'_, '_>, client_id: &str) -> Result<usize> {
     let now = Stamp::read(&unit.at)?;
     let held = unit

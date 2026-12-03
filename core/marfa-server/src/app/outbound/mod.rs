@@ -66,6 +66,7 @@ enum Looked<T> {
     NoSlot,
 }
 
+/// Checked and connected addresses differ only under a test fault.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub checked: IpAddr,
@@ -125,6 +126,7 @@ impl Lookup {
         }
     }
 
+    /// Unless `private_allowed`, one address that is not public refuses them all. It may block.
     fn addresses(self, private_allowed: bool) -> Result<Vec<Target>, Unanswered> {
         let targets = match self.known {
             Some(known) => known,
@@ -162,6 +164,7 @@ fn scripted(answer: Resolved) -> Vec<Target> {
         .collect()
 }
 
+/// Where `url` leads, judged once.
 pub async fn reach(faults: &Faults, url: &Url, private_allowed: bool, asker: Asker<'_>) -> Reach {
     let (Some(port), Some(host)) = (url.port_or_known_default(), url.host()) else {
         return Reach::Unresolved;
@@ -192,6 +195,7 @@ fn literal(ip: IpAddr) -> Target {
     }
 }
 
+/// `ureq` 3.5 holds at most 16 resolved addresses and its `push` panics past them.
 const MOST_PINNED: usize = 16;
 
 /// So nothing between the check and the connection can look the name up again.
@@ -371,6 +375,7 @@ async fn connect(
 }
 
 impl Connected {
+    /// The request is handed to the connection before this returns, and is in flight from then.
     fn send(self, request: Request<Full<Bytes>>) -> impl Future<Output = Outcome> {
         let Self {
             mut sender,
@@ -895,6 +900,7 @@ mod tests {
         faults
             .set("resolve:scripted.test", Some("93.184.216.34"))
             .unwrap();
+        // The one slot the link to Marfa Cloud has.
         let holding = {
             let faults = faults.clone();
             tokio::spawn(async move {

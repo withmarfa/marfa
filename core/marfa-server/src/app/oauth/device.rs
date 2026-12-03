@@ -228,6 +228,7 @@ fn pending_for(
     Ok(Ok(code))
 }
 
+/// The code, only for the session that confirmed it; a missing code reads the same.
 fn checked_here(found: Option<DeviceCode>, session: &Session) -> Option<DeviceCode> {
     found.filter(|code| code.checked_by.as_deref() == Some(session.id.as_str()))
 }
