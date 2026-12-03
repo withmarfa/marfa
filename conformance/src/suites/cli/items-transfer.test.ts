@@ -422,6 +422,207 @@ describe("items import under a key and a name", () => {
   });
 });
 
+describe("items import of an item's own time", () => {
+  const options = (name: string, extra: string[] = []) => [
+    "--type",
+    bookType,
+    "--as",
+    name,
+    "--match-key",
+    "ID",
+    "--yes",
+    ...extra,
+  ];
+
+  const itemOf = async (id: string) =>
+    (await c.cli.json<ItemEnvelope>(["items", "get", id])).item;
+
+  /** Imports one book and answers the id it made. */
+  async function made(name: string, csv: string, extra: string[] = []) {
+    const out = await importing(c.cli, [
+      ...options(name, extra),
+      write("when.csv", csv),
+    ]);
+    expect(out.code, out.stderr).toBe(0);
+    return out.run.report!.undo.created_items[0]!;
+  }
+
+  const reasons = (run: Awaited<ReturnType<typeof importing>>["run"]) =>
+    run.preview.records.flatMap((record) => record.reasons ?? []).join(" ");
+
+  it("reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property", async () => {
+    const name = unique("time-column");
+    const first = await importing(c.cli, [
+      ...options(name),
+      write(
+        "when.csv",
+        "ID,Title,occurred_at\n1,Dune,2026-03-14T09:30:00+01:00\n",
+      ),
+    ]);
+    expect(first.code).toBe(0);
+    expect(first.run.preview.columns).toContainEqual({
+      header: "occurred_at",
+      to: "occurred_at",
+    });
+    const dune = await itemOf(first.run.report!.undo.created_items[0]!);
+    expect(dune.occurred_at).toBe("2026-03-14T08:30:00.000Z");
+    expect(dune.properties).not.toHaveProperty("occurred_at");
+
+    const mapped = await made(
+      unique("time-mapped"),
+      "ID,Title,When\n1,Emma,2026-03-15T09:30:00Z\n",
+      ["--map", "When=occurred_at"],
+    );
+    expect((await itemOf(mapped)).occurred_at).toBe("2026-03-15T09:30:00.000Z");
+  });
+
+  it("reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named", async () => {
+    const dated = await made(
+      unique("time-date"),
+      "ID,Title,occurred_at\n1,Dune,2026-06-14\n",
+      ["--time-zone", "Europe/London"],
+    );
+    expect((await itemOf(dated)).occurred_at).toBe("2026-06-13T23:00:00.000Z");
+    const local = await made(
+      unique("time-local"),
+      "ID,Title,occurred_at\n1,Emma,2026-06-14 09:30:00\n",
+      ["--time-zone", "America/New_York"],
+    );
+    expect((await itemOf(local)).occurred_at).toBe("2026-06-14T13:30:00.000Z");
+
+    for (const cell of ["2026-06-14", "2026-06-14 09:30:00"]) {
+      const name = unique("time-no-zone");
+      const out = await importing(c.cli, [
+        ...options(name),
+        write("when.csv", `ID,Title,occurred_at\n1,Dune,${cell}\n`),
+      ]);
+      expect(out.code, cell).toBe(1);
+      expect(out.run.preview.counts, cell).toMatchObject({ refused: 1 });
+      expect(reasons(out.run), cell).toContain("time zone");
+      expect(await held(sourceOf(name)), cell).toEqual([]);
+    }
+  });
+
+  it("reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way", async () => {
+    const name = unique("time-format");
+    const out = await importing(c.cli, [
+      ...options(name, [
+        "--date-format",
+        "occurred_at=DD/MM/YYYY",
+        "--time-zone",
+        "Europe/London",
+      ]),
+      write(
+        "when.csv",
+        "ID,Title,occurred_at\n1,Dune,14/06/2026\n2,Emma,last Tuesday\n",
+      ),
+    ]);
+    expect(out.code).toBe(1);
+    expect(out.run.preview.counts).toMatchObject({ new: 1, refused: 1 });
+    expect(reasons(out.run)).toContain("occurred_at");
+    const saved = await held(sourceOf(name));
+    expect(saved).toHaveLength(1);
+    expect(
+      (await itemOf(out.run.report!.undo.created_items[0]!)).occurred_at,
+    ).toBe("2026-06-13T23:00:00.000Z");
+  });
+
+  it("reads an Excel date as the item's own time in the zone --time-zone names", async () => {
+    const file = k.workbook({
+      Shelf: [
+        ["ID", "Title", "occurred_at"],
+        ["1", "Dune", { date: 46188.5 }],
+      ],
+    });
+    const name = unique("time-workbook");
+    const zoned = await importing(c.cli, [
+      ...options(name, ["--time-zone", "Europe/London"]),
+      file,
+    ]);
+    expect(zoned.code).toBe(0);
+    expect(
+      (await itemOf(zoned.run.report!.undo.created_items[0]!)).occurred_at,
+    ).toBe("2026-06-15T11:00:00.000Z");
+
+    const bare = await importing(c.cli, [
+      ...options(unique("time-bare")),
+      file,
+    ]);
+    expect(bare.code).toBe(1);
+    expect(reasons(bare.run)).toContain("time zone");
+  });
+
+  it("leaves an item's own time as it is when its cell is blank, under --blanks skip and --blanks clear", async () => {
+    const name = unique("time-blank");
+    const id = await made(
+      name,
+      "ID,Title,Year,occurred_at\n1,Dune,1965,2026-03-14T09:30:00Z\n",
+    );
+    const blank = write("blank.csv", "ID,Title,Year,occurred_at\n1,Dune,,\n");
+
+    const skipped = await importing(c.cli, [...options(name), blank]);
+    expect(skipped.code).toBe(0);
+    expect(skipped.run.preview.counts).toMatchObject({ unchanged: 1 });
+    const kept = await itemOf(id);
+    expect(kept.occurred_at).toBe("2026-03-14T09:30:00.000Z");
+    expect(kept.properties).toMatchObject({ year: 1965 });
+
+    const cleared = await importing(c.cli, [
+      ...options(name, ["--blanks", "clear"]),
+      blank,
+    ]);
+    expect(cleared.code).toBe(0);
+    expect(cleared.run.preview.counts).toMatchObject({ changed: 1 });
+    const after = await itemOf(id);
+    expect(after.occurred_at).toBe("2026-03-14T09:30:00.000Z");
+    expect(after.properties).not.toHaveProperty("year");
+  });
+
+  it("compares an item's own time as an instant, so one written another way is unchanged and a different one is changed", async () => {
+    const name = unique("time-compare");
+    const id = await made(
+      name,
+      "ID,Title,occurred_at\n1,Dune,2026-03-14T09:30:00Z\n",
+    );
+    for (const same of [
+      "2026-03-14T09:30:00.000+00:00",
+      "2026-03-14T10:30:00+01:00",
+      "2026-03-14T09:30:00Z",
+    ]) {
+      const out = await importing(c.cli, [
+        ...options(name),
+        write("same.csv", `ID,Title,occurred_at\n1,Dune,${same}\n`),
+      ]);
+      expect(out.code, same).toBe(0);
+      expect(out.run.preview.counts, same).toEqual({
+        new: 0,
+        changed: 0,
+        unchanged: 1,
+        refused: 0,
+      });
+    }
+    expect((await itemOf(id)).occurred_at).toBe("2026-03-14T09:30:00.000Z");
+
+    const other = await importing(c.cli, [
+      ...options(name),
+      write("other.csv", "ID,Title,occurred_at\n1,Dune,2026-03-15T09:30:00Z\n"),
+    ]);
+    expect(other.code).toBe(0);
+    expect(other.run.preview.counts).toMatchObject({
+      changed: 1,
+      unchanged: 0,
+    });
+    expect(other.run.preview.records[0]!.changes).toEqual([
+      {
+        field: "occurred_at",
+        in_marfa: "2026-03-14T09:30:00.000Z",
+        from_file: "2026-03-15T09:30:00.000Z",
+      },
+    ]);
+    expect((await itemOf(id)).occurred_at).toBe("2026-03-15T09:30:00.000Z");
+  });
+});
+
 describe("items export", () => {
   const formats = ["csv", "tsv", "json", "jsonl"] as const;
 
@@ -437,7 +638,7 @@ describe("items export", () => {
       "--yes",
       write(
         "books.csv",
-        'ID,Title,Author,Year,Tags\n1,Dune,Frank Herbert,1965,"classic,scifi"\n2,Emma,Jane Austen,1815,\n',
+        'ID,Title,Author,Year,Tags,occurred_at\n1,Dune,Frank Herbert,1965,"classic,scifi",2026-03-14T09:30:00+01:00\n2,Emma,Jane Austen,1815,,2024-02-29T23:59:59.999Z\n',
       ),
     ]);
     const listed = async () =>
@@ -454,6 +655,8 @@ describe("items export", () => {
     const before = await listed();
     expect(before.trim().split("\n")).toHaveLength(2);
     expect(before).toContain("classic");
+    expect(before).toContain('"occurred_at":"2026-03-14T08:30:00.000Z"');
+    expect(before).toContain('"occurred_at":"2024-02-29T23:59:59.999Z"');
     for (const format of formats) {
       const path = join(dir, `${randomUUID()}.${format}`);
       const written = await c.cli.json<Exported>([
@@ -471,6 +674,9 @@ describe("items export", () => {
         format,
         output: path,
       });
+      const text = readFileSync(path, "utf8");
+      expect(text, format).toContain("2026-03-14T08:30:00.000Z");
+      expect(text, format).toContain("2024-02-29T23:59:59.999Z");
       const back = await importing(c.cli, [
         "--type",
         roundType,
@@ -514,9 +720,14 @@ describe("items export", () => {
     const lines = out.stdout.trim().split("\n");
     expect(lines.length).toBeGreaterThanOrEqual(2);
     expect(JSON.parse(lines[0]!)).toHaveProperty("title");
+    expect(JSON.parse(lines[0]!).occurred_at).toMatch(
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+    );
     expect(out.stderr).toContain("Exported");
     const csv = await c.cli.run(["items", "export", "--type", bookType]);
-    expect(csv.stdout.split("\r\n")[0]).toBe("id,title,author,year,tags");
+    expect(csv.stdout.split("\r\n")[0]).toBe(
+      "id,title,author,year,tags,occurred_at",
+    );
     const path = join(dir, `${randomUUID()}.jsonl`);
     await c.cli.json([
       "items",

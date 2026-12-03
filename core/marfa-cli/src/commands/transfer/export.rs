@@ -379,6 +379,15 @@ impl Items {
                 "an item came with no id, so the export stopped and wrote nothing".into(),
             )
         })?;
+        let occurred_at = item
+            .get("occurred_at")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                CliError::Invalid(
+                    "an item came with no occurred_at, so the export stopped and wrote nothing"
+                        .into(),
+                )
+            })?;
         let held_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
         let wanted = match &self.chosen {
             Some(chosen) => chosen.clone(),
@@ -418,7 +427,9 @@ impl Items {
         let Some(exporter) = self.exporter.as_mut() else {
             return Ok(());
         };
-        let bytes = exporter.item(id, properties, &tags).map_err(refused)?;
+        let bytes = exporter
+            .item(id, properties, &tags, occurred_at)
+            .map_err(refused)?;
         self.sink.write(&bytes)
     }
 }

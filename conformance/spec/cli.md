@@ -3072,7 +3072,7 @@ While `--blanks` is not `clear`, the CLI MUST leave a value the table holds as i
 
 ### `cli/transfer-blanks-clear`
 
-Where `--blanks clear` is given, the CLI MUST clear a value the table holds when the file's cell for it is blank.
+Where `--blanks clear` is given, the CLI MUST clear a value the table holds when the file's cell for it is blank, other than an item's own time.
 
 **Tests:** `cli/transfer-files.test.ts › leaves a value a blank cell would clear as it is, unless --blanks clear says to clear it`.
 
@@ -3414,6 +3414,92 @@ If another writer adds a tag to an item after the preview and the file's tags fo
 
 **Tests:** `cli/items-transfer.test.ts › keeps a tag added after the preview and still writes the file's other fields when the file leaves the item's tags as the preview read them`.
 
+### `cli/transfer-time-column`
+
+When a file for `marfa items import` has a column headed `occurred_at`, or a column `--map HEADER=occurred_at` sends there, the CLI MUST set each item's own time, `occurred_at`, from that column.
+
+**Reason:** an item's own time is not one of its properties, and a type cannot declare a field of that name (`types/field-shadows-item`), so the column is not a field of the type.
+
+**Tests:** `cli/items-transfer.test.ts › reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property`.
+
+### `cli/transfer-time-utc`
+
+When the CLI sets an item's own time from a file, the CLI MUST send it as an RFC 3339 instant in UTC with milliseconds.
+
+**Tests:** `cli/items-transfer.test.ts › reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property`.
+
+### `cli/transfer-time-offset`
+
+When a cell for `occurred_at` holds a date and time with an offset, the CLI MUST set the item's own time to that instant.
+
+**Tests:** `cli/items-transfer.test.ts › reads a column headed occurred_at, or sent there with --map, as the item's own time in UTC and not as a property`.
+
+### `cli/transfer-time-date-alone`
+
+When a cell for `occurred_at` holds a date alone and `--time-zone` names a zone, the CLI MUST set the item's own time to midnight of that date in the zone.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`.
+
+### `cli/transfer-time-zoneless`
+
+When a cell for `occurred_at` holds a date and time with no offset and `--time-zone` names a zone, the CLI MUST read it in that zone.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`.
+
+### `cli/transfer-time-zone-missing`
+
+If a cell for `occurred_at` holds a date alone, or a date and time with no offset, and `--time-zone` is not given, then the CLI MUST refuse that record.
+
+**Reason:** a time with no zone is a different instant in each place, and only the person knows which.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone and a time with no offset in the zone --time-zone names, and refuses them when no zone is named`.
+
+### `cli/transfer-time-date-format`
+
+Where `--date-format` names a layout for the `occurred_at` column, the CLI MUST read the column's cells in that layout.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
+
+### `cli/transfer-time-unclear`
+
+If a cell for `occurred_at` is not a date or a date and time in a form the CLI reads, then the CLI MUST refuse that record and name the column.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
+
+### `cli/transfer-time-workbook`
+
+When an Excel cell for `occurred_at` holds a date, the CLI MUST read it as that date and time in the zone `--time-zone` names.
+
+**Tests:** `cli/items-transfer.test.ts › reads an Excel date as the item's own time in the zone --time-zone names`.
+
+### `cli/transfer-time-blank-skip`
+
+While `--blanks` is not `clear`, the CLI MUST leave an item's own time as it is when the file's cell for `occurred_at` is blank.
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item's own time as it is when its cell is blank, under --blanks skip and --blanks clear`.
+
+### `cli/transfer-time-blank-clear`
+
+Where `--blanks clear` is given, the CLI MUST leave an item's own time as it is when the file's cell for `occurred_at` is blank.
+
+**Reason:** an item always has an own time, so a blank cell has nothing to clear (`cli/transfer-blanks-clear` clears the rest).
+
+**Tests:** `cli/items-transfer.test.ts › leaves an item's own time as it is when its cell is blank, under --blanks skip and --blanks clear`.
+
+### `cli/transfer-time-same-unchanged`
+
+If the file's `occurred_at` for an item is the instant the item holds, however it is written, then the CLI MUST count the item as unchanged for its time.
+
+**Reason:** `+00:00` and `Z`, or a fraction of a second, name one instant, and a person who exports, edits and imports must not see every item change.
+
+**Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
+### `cli/transfer-time-differs-changed`
+
+If the file's `occurred_at` for an item is another instant than the item holds, then the CLI MUST count the item as changed and write the file's instant.
+
+**Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
 ### `cli/transfer-key-taken`
 
 If another writer creates an item under the import's source with a key the preview found no item for, then the CLI MUST leave that item as it is.
@@ -3632,9 +3718,17 @@ Where `--output` is not given, the CLI MUST write the export to standard output 
 
 ### `cli/transfer-export-columns`
 
-When the CLI exports rows or items as CSV, the CLI MUST write the id first, then the columns or fields in the declared order, and for items the tags last.
+When the CLI exports rows or items as CSV, the CLI MUST write the id first, then the columns or fields in the declared order, and for items the tags and then `occurred_at`.
 
 **Tests:** `cli/rows-transfer.test.ts › writes to standard output when no file is named, and the report to standard error`, `cli/items-transfer.test.ts › exports the items of a type to standard output, and the same to a file`.
+
+### `cli/transfer-export-time`
+
+When the CLI exports items in any format, the CLI MUST write each item's own time, `occurred_at`, as an RFC 3339 instant in UTC as the server answers it.
+
+**Reason:** an import reads the column back as the same instant, so an exported file imports as unchanged (`cli/transfer-time-same-unchanged`).
+
+**Tests:** `cli/items-transfer.test.ts › writes each format and reads each back as nothing to change`, `cli/items-transfer.test.ts › exports the items of a type to standard output, and the same to a file`.
 
 ### `cli/transfer-formula-count`
 

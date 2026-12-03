@@ -270,11 +270,16 @@ pub enum ItemsCommand {
     /// them: tags added in Marfa since the preview are kept, and the file's
     /// other fields are written, when the file's tags are the item's tags at
     /// the preview; when the file changes the tags and the item's tags changed
-    /// since the preview, the item is left as it is and reported.
+    /// since the preview, the item is left as it is and reported. A column
+    /// headed `occurred_at`, or sent there with `--map`, sets the item's own
+    /// time. It is read as a `datetime` field is, with `--date-format` and
+    /// `--time-zone`; a date alone is midnight in the named zone. A blank cell
+    /// leaves the time as it is, with or without `--blanks clear`.
     Import(transfer::ItemsImportArgs),
     /// Write the items of one type, the items a filter selects or the items
     /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which
-    /// `items import` reads back as it is. With `--type` or `--filter`,
+    /// `items import` reads back as it is. Each item is written with its
+    /// tags and its own time, `occurred_at`, in UTC. With `--type` or `--filter`,
     /// active and archived items are written and items in the bin are left
     /// out; with `--view`, the items the view lists are written. The items a
     /// view or a filter selects must all be of one type, or `--type` must
