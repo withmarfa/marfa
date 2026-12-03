@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-/** The tracked files whose text names `needle`. */
 function namingFiles(needle: string): string[] {
   const listed = execFileSync("git", ["ls-files", "-z"], {
     cwd: root,
@@ -36,12 +35,10 @@ function namingFiles(needle: string): string[] {
 describe("the test hooks and what is released", () => {
   it("sets none of the hooks in the image, so the released server runs with them off", () => {
     const dockerfile = readFileSync(`${root}deploy/Dockerfile`, "utf8");
-    // The environment the image sets, which is what an owner's server starts with.
     const set = [...dockerfile.matchAll(/^ENV\s+((?:.*\\\n)*.*)$/gm)]
       .flatMap((match) => match[1]?.replace(/\\\n/g, " ").split(/\s+/) ?? [])
       .map((pair) => pair.split("=")[0] ?? "")
       .filter((name) => name !== "");
-    // The witness: it reads the names the Dockerfile does set.
     expect(set).toContain("MARFA_DATABASE_PATH");
     expect(set.filter((name) => name.startsWith("MARFA_TEST_"))).toEqual([]);
     expect(dockerfile).not.toContain("MARFA_TEST_HOOKS");
@@ -56,8 +53,6 @@ describe("the test hooks and what is released", () => {
       "MARFA_TEST_NETWORK_SHARE",
     ]) {
       const naming = namingFiles(name);
-      // The witness: the scan finds the harness that sets the hooks, so an
-      // empty answer below would mean none does.
       expect(naming.some((path) => path.startsWith("conformance/"))).toBe(true);
       for (const path of naming) {
         expect(

@@ -1,10 +1,3 @@
-/**
- * One compiler version builds the release and runs every check. The release
- * installs the one `native/manifest.txt` names, and CI installs the one
- * `core/rust-toolchain.toml` names, so a new stable release cannot fail an
- * unchanged pull request and a check cannot pass on a compiler the release
- * does not build with.
- */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

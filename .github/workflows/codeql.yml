@@ -1,18 +1,5 @@
 name: CodeQL
 
-# A pull request or a push to `main` that changes only documentation, the
-# license, agent settings, issue templates, the README's images or the deploy
-# folder starts no run. CodeQL reads GitHub Actions workflows, JavaScript,
-# TypeScript and Rust, and the deploy folder holds a Dockerfile and prose,
-# neither of which it analyzes. Code in the
-# other agent folders, which ESLint also reads, is analyzed. CodeQL is
-# not a required check, so a run that never starts leaves no check pending.
-# A draft pull request is analyzed once it is marked ready for review, and on
-# every push after that. A run Dependabot starts on a pull request is held, as
-# `ci.yml` describes. Rust, which takes 11 to 17 minutes, is analyzed on a
-# push to `main` and in the weekly run, not on a pull request. The matrix holds
-# no Rust entry there, so a pull request shows no skipped job for it. The
-# weekly run analyzes the whole tree.
 on:
   push:
     branches: [main]
@@ -38,12 +25,8 @@ on:
   schedule:
     - cron: "41 4 * * 1"
 
-# Every push to `main` shares one group and none is cancelled while it runs:
-# GitHub lets the running run finish, keeps only the newest waiting one and
-# cancels the older waiting ones. The weekly run gets its own group. A pull
-# request's draft and ready runs have separate groups: a push to a draft and
-# marking it ready start two runs at once, and in one group the later-queued
-# run cancels the other.
+# A push to `main` is never cancelled; GitHub keeps only the newest waiting run.
+# Draft and ready runs have separate groups: in one group the later of two simultaneous runs cancels the other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.ref, github.event.pull_request.draft && 'draft' || 'ready') || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -61,10 +44,7 @@ jobs:
       contents: read
       security-events: write
     env:
-      # The default saves a database of about 335 MB from every push to `main`
-      # so that a pull request can analyze only what it changed. Nothing reads
-      # those but pull requests, and each push left one more beside the caches
-      # a build needs, past the repository's size limit.
+      # The default saves a database of about 335 MB from every push to `main`, which only pull requests read.
       CODEQL_OVERLAY_DATABASE_MODE: none
     strategy:
       fail-fast: false

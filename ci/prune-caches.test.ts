@@ -1,13 +1,7 @@
-/**
- * The repository's Actions caches share a size limit, and a key that changes
- * with its inputs leaves the last one behind. `scripts/prune-caches.ts` keeps
- * the newest few of each kind and deletes the rest; `cache-upkeep.yml` runs it
- * each day. Nothing here reaches GitHub: the script runs against a stand-in
- * for `gh`.
- */
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -58,7 +52,6 @@ describe("which caches are deleted", () => {
     ];
     expect(removed(four)).toEqual([`marfa-rust-contract-Linux-${hash("d")}`]);
     expect(removed([...four].reverse())).toEqual(removed(four));
-    // The witness: the same four are all kept once the rule allows four.
     expect(removed(four.slice(0, 3))).toEqual([]);
   });
 
@@ -107,7 +100,6 @@ describe("which caches are deleted", () => {
   });
 
   it("recognizes every key the workflows save, so that none is left to pile up", () => {
-    // The witness: a key of each kind, written as the workflows write it.
     const keys = [
       `v0-rust-core-checks-Darwin-arm64-009b2da3-6002cadb`,
       `marfa-rust-server-hooks-Linux-${hash("1")}`,
@@ -141,7 +133,6 @@ describe("which caches are deleted", () => {
           ),
         ].map((match) => match[1] ?? ""),
       );
-    // The witness: the workflows write these, and the search finds them.
     expect([...new Set(written)].sort()).toEqual([
       "marfa-cargo-swift-",
       "marfa-native-",
@@ -188,7 +179,6 @@ describe("scripts/prune-caches.ts", () => {
     },
   ];
 
-  /** Runs the script with a `gh` that serves the listing and records what it is asked to delete. */
   function run(args: string[], failDelete?: { id: number; error: string }) {
     const bin = mkdtempSync(join(scratch, "bin-"));
     const calls = join(bin, "calls.txt");
@@ -228,12 +218,9 @@ describe("scripts/prune-caches.ts", () => {
       status = failed.status;
       output = failed.stdout;
     }
-    let recorded: string[] = [];
-    try {
-      recorded = readFileSync(calls, "utf8").trim().split("\n");
-    } catch {
-      // Nothing was called.
-    }
+    const recorded = existsSync(calls)
+      ? readFileSync(calls, "utf8").trim().split("\n")
+      : [];
     return { status, output, calls: recorded };
   }
 

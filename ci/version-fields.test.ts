@@ -1,40 +1,3 @@
-/**
- * No file in the repository holds a product version.
- *
- * A version exists only when a git tag is cut: `release.yml` runs
- * `scripts/release/stamp-version.sh` in its own checkout, which writes the
- * tag's version into every manifest there, and nothing on a branch runs it.
- * So every manifest here carries the placeholder, and a change that moves
- * one off it is refused, whatever else it does. The placeholder is `0.0.0`,
- * which npm and cargo both accept as a version and which no release can ever
- * be, so a stamped build and an unstamped one cannot be confused.
- *
- * Three files carry one: `package.json` (`version`, on every package; the
- * root is a workspace, not a package, and holds none), `Cargo.toml` and
- * `Cargo.lock`. Cargo manifests are read through `cargo metadata` rather
- * than parsed here, because TOML has more than one spelling for a version
- * (`version = `, `version.workspace = true`, a dotted key, a commented
- * header) and cargo's own reading is the one a build uses. The lock's
- * entries for the workspace's own crates, the ones with no `source`, are
- * cargo's own formatting and are read directly. The API document's
- * `info.version` is the contract version, not a product version.
- *
- * Two kinds of file that are not manifests are read for a product version
- * written as text: `core/marfa-rules/src/contract.rs`, where the contract
- * version lives and a product version could be mistaken for it, and every
- * README a published package ships, where an install line is the natural
- * place to write one. Either would pass the manifest rules untouched. What
- * is refused is the release grammar, three dotted numbers; the contract
- * version is one integer and is not one.
- *
- * The placeholder has to be present, not merely not-something-else: the
- * stamp sets the version wherever it finds the placeholder, so a manifest
- * that dropped the field would build unversioned. A `Cargo.toml` is also
- * held to the line the stamp rewrites, `version = "0.0.0"` or
- * `version.workspace = true`, because cargo reads a crate with no version as
- * `0.0.0` and the stamp would then refuse it at the tag. The manifests are
- * read from `git ls-files`, the same listing the stamp walks.
- */
 import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
@@ -58,11 +21,8 @@ export interface Manifest {
   text: string;
 }
 
-/** One manifest holding something other than the placeholder. */
 export interface VersionHeld {
   path: string;
-  /** The version found; `(none)` where a package.json has none, and for a
-   *  Cargo.toml the line found or `(no placeholder line)`. */
   version: string;
 }
 
@@ -70,8 +30,6 @@ function packageJsonVersions(m: Manifest): VersionHeld[] {
   const pkg = JSON.parse(m.text) as { version?: unknown };
   const version = typeof pkg.version === "string" ? pkg.version : "(none)";
   if (m.path === "package.json") {
-    // The root is the workspace, not a package: nothing publishes it and
-    // nothing reads a version off it.
     return version === "(none)" ? [] : [{ path: m.path, version }];
   }
   return version === PLACEHOLDER ? [] : [{ path: m.path, version }];
@@ -80,8 +38,6 @@ function packageJsonVersions(m: Manifest): VersionHeld[] {
 function cargoLockVersions(m: Manifest): VersionHeld[] {
   const held: VersionHeld[] = [];
   for (const block of m.text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
-    // A crate cargo fetched carries `source`; a workspace member does not,
-    // and its version is the manifest's, which the stamp rewrites.
     if (/^source\s*=/m.test(block)) continue;
     const version = /^version\s*=\s*"([^"]*)"/m.exec(block)?.[1] ?? "(none)";
     if (version !== PLACEHOLDER) {
@@ -92,8 +48,6 @@ function cargoLockVersions(m: Manifest): VersionHeld[] {
   return held;
 }
 
-/** The crate's own version line, as the stamp reads it: the first `version`
- *  key under `[package]` or `[workspace.package]`, never a dependency's. */
 function packageVersionLine(text: string): string | undefined {
   let own = false;
   for (const line of text.split("\n")) {
@@ -106,7 +60,6 @@ function packageVersionLine(text: string): string | undefined {
   return undefined;
 }
 
-/** A `Cargo.toml` without the line the stamp rewrites. */
 function cargoTomlLine(m: Manifest): VersionHeld[] {
   const line = packageVersionLine(m.text);
   if (line === "version.workspace = true") return [];
@@ -114,8 +67,6 @@ function cargoTomlLine(m: Manifest): VersionHeld[] {
   return [{ path: m.path, version: line ?? "(no placeholder line)" }];
 }
 
-/** Every version a manifest holds that is not the placeholder, and every
- *  `Cargo.toml` the stamp could not rewrite. */
 export function versionsHeld(manifests: readonly Manifest[]): VersionHeld[] {
   const held: VersionHeld[] = [];
   for (const m of manifests) {
@@ -132,12 +83,6 @@ interface CargoPackage {
   manifest_path: string;
 }
 
-/**
- * Every crate of the cargo workspace at `dir` whose version is not the
- * placeholder, as cargo itself reads the manifests. Offline and without
- * dependencies: the question is about the workspace's own crates, and a
- * check must not reach for the registry.
- */
 export function cargoVersionsHeld(dir: string, root: string): VersionHeld[] {
   const metadata = JSON.parse(
     execFileSync(
@@ -154,10 +99,8 @@ export function cargoVersionsHeld(dir: string, root: string): VersionHeld[] {
     }));
 }
 
-/** A product version as a release tag carries it: three dotted numbers. */
 const VERSION_TEXT = /\bv?\d+\.\d+\.\d+\b/g;
 
-/** Every product version a file writes as text. */
 export function versionsWritten(files: readonly Manifest[]): VersionHeld[] {
   return files.flatMap((f) =>
     [...f.text.matchAll(VERSION_TEXT)].map((match) => ({
@@ -167,13 +110,8 @@ export function versionsWritten(files: readonly Manifest[]): VersionHeld[] {
   );
 }
 
-/** The file that states the contract version, generated from the document. */
 const CONTRACT_FILE = "core/marfa-rules/src/contract.rs";
 
-/**
- * Every directory a published package is built from: a package.json that is
- * not private, and a crate cargo would publish.
- */
 function publishedDirs(manifests: readonly Manifest[]): string[] {
   const dirs = new Set<string>();
   for (const m of manifests) {
@@ -198,8 +136,6 @@ function publishedDirs(manifests: readonly Manifest[]): string[] {
   return [...dirs].sort();
 }
 
-/** The READMEs a published package ships, read off the tree, with or
- *  without an extension: npm ships a bare `README` too. */
 function publishedReadmes(dirs: readonly string[]): Manifest[] {
   return execFileSync(
     "git",
@@ -211,7 +147,6 @@ function publishedReadmes(dirs: readonly string[]): Manifest[] {
     .map((path) => ({ path, text: readFileSync(join(ROOT, path), "utf8") }));
 }
 
-/** The tracked manifests, read off the tree. */
 function trackedManifests(): Manifest[] {
   const listed = execFileSync(
     "git",
@@ -226,8 +161,6 @@ function trackedManifests(): Manifest[] {
   }));
 }
 
-/** Every directory holding a tracked `Cargo.toml`: each is asked of cargo,
- *  so a crate outside every tracked lock is read too. */
 function cargoDirs(manifests: readonly Manifest[]): string[] {
   return manifests
     .filter((m) => m.path.endsWith("Cargo.toml"))
@@ -265,9 +198,6 @@ describe("no file holds a version", () => {
   });
 
   it("finds every published package and its README", () => {
-    // Derived rather than listed, so a package that starts publishing is
-    // read here without anyone adding it; counted, so one that is dropped
-    // is noticed.
     const dirs = publishedDirs(manifests);
     expect(dirs).toEqual(["packages/client"]);
     expect(publishedReadmes(dirs).map((f) => f.path)).toEqual([
@@ -287,8 +217,6 @@ describe("no file holds a version", () => {
   });
 
   it("would refuse a version written as text, and not the contract integer", () => {
-    // The witness: the rule over files that do write one, beside the
-    // contract file as it is, which must pass.
     expect(
       versionsWritten([
         {
@@ -316,8 +244,6 @@ describe("no file holds a version", () => {
   });
 
   it("would refuse a package.json or Cargo.lock that holds a version, or none", () => {
-    // The witness: the same rule over manifests that do hold one, so the
-    // green above is the rule passing and not the rule reading nothing.
     const held = versionsHeld([
       {
         path: "packages/example/package.json",
@@ -356,8 +282,6 @@ describe("no file holds a version", () => {
   });
 
   it("would refuse a Cargo.toml without the line the stamp rewrites", () => {
-    // cargo reads a crate with no version as 0.0.0, so the cargo check below
-    // passes it; the stamp would refuse it at the tag.
     expect(
       versionsHeld([
         { path: "a/Cargo.toml", text: '[package]\nname = "a"\n' },
@@ -374,8 +298,6 @@ describe("no file holds a version", () => {
   });
 
   it("would refuse a crate whose manifest holds a version, however spelled", () => {
-    // A workspace of one crate, spelled two ways a line parser misses and
-    // cargo reads: a commented table header, and dotted keys with no header.
     const dir = mkdtempSync(join(tmpdir(), "version-fields-"));
     scratch.push(dir);
     mkdirSync(join(dir, "src"));

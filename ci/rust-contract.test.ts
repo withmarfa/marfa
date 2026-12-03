@@ -1,12 +1,3 @@
-/**
- * The contract judged with the Rust server: a release build, shards that boot
- * it through the meter and run the server projects, and a score that fails
- * when a fixture file did not pass whole, no shard reported one, or a shard
- * wrote no report.
- * `Full CI` waits for the score. MCP conformance and the restore drill boot
- * the same build, and the nightly runs the device and CLI fixtures against a
- * build of its own on macOS, scored the same way.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
@@ -46,7 +37,6 @@ const release = jobs["rust-contract-release"];
 const releaseCheck = jobs["rust-contract-release-check"];
 const shards = jobs["rust-contract-shards"];
 const score = jobs["rust-contract-score"];
-/** The shards the classifier hands the job, which `changes` filters by what a change can affect. */
 const matrix: readonly Shard[] = SHARDS;
 const needsOf = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 const step = (job: Job | undefined, name: string): Step => {
@@ -55,7 +45,6 @@ const step = (job: Job | undefined, name: string): Step => {
   return found;
 };
 
-/** The projects a shard's arguments name, and the Vitest shard if it has one. */
 function projectsOf(args: string): { projects: string[]; shard?: string } {
   return {
     projects: [...args.matchAll(/--project (\w+)/g)].map((m) => m[1] ?? ""),
@@ -144,7 +133,6 @@ describe("the Rust server a release ships", () => {
     expect(releaseCheck?.if).toContain(
       "needs.rust-contract-release.result == 'success'",
     );
-    // The build and its fixture run together, for the same answer.
     expect(releaseCheck?.if).toContain(
       "needs.changes.outputs.rust-contract-release != 'false'",
     );
@@ -163,20 +151,15 @@ describe("the Rust server a release ships", () => {
       "--project compliance src/suites/compliance/hook-free-server.test.ts",
     );
     expect(run).toContain("--reporter=json");
-    // Like a shard, it retries a failed test once, and the score lists a pass
-    // on the retry.
     expect(run).toContain("--retry=1");
     expect(run).not.toContain("--retry=0");
     expect(run).toContain('test -s "$report"');
     const keep = step(releaseCheck, "Keep the report");
     expect(keep.if).toBe("always()");
     expect(keep.with?.name).toBe("rust-contract-report-release");
-    // The score downloads every artifact of that pattern, this one included.
     expect(keep.with?.name?.startsWith("rust-contract-report-")).toBe(true);
     expect(keep.with?.["if-no-files-found"]).toBe("error");
     expect(step(releaseCheck, "Stop the server").if).toBe("always()");
-    // The file it runs is the one the shards leave out, and the one that
-    // reads the build without test hooks.
     expect(RUN_APART).toEqual([
       "src/suites/compliance/hook-free-server.test.ts",
     ]);
@@ -189,8 +172,6 @@ describe("the Rust server a release ships", () => {
 describe("the Rust contract shards", () => {
   it("wait for the build and run only when it passed", () => {
     expect(needsOf(shards)).toEqual(["changes", "rust-contract"]);
-    // The matrix is the classifier's, so the job cannot read it when the
-    // classifier did not run: `Full CI` fails for that on its own.
     expect(shards?.if).toBe(
       "${{ !cancelled() && needs.rust-contract.result == 'success' && needs.changes.result == 'success' && (needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false') }}",
     );
@@ -215,11 +196,8 @@ describe("the Rust contract shards", () => {
       }
     }
     expect([...whole.keys()].sort()).toEqual(["cli", "correctness", "sync"]);
-    // The witness: the matrix is the classifier's whole list, and a project
-    // is in it or it is not judged.
     expect(matrix.length).toBeGreaterThan(0);
     for (const count of whole.values()) expect(count).toBe(1);
-    // A split project has every shard of one count, once each.
     expect([...split.keys()].sort()).toEqual(["compliance", "device"]);
     for (const [project, listed] of split) {
       const count = Number(listed[0]?.split("/")[1]);
@@ -266,10 +244,7 @@ describe("the Rust contract shards", () => {
     );
     expect(step(shards, "Boot the Rust server").run).toContain("pnpm marfa:up");
     const run = step(shards, "Run the shard").run ?? "";
-    // The step fails for a missing report and for nothing Vitest says.
     expect(run).toContain("--reporter=json");
-    // A failed test is retried once. The reporters above replace the one that
-    // records a pass on a retry, so the score lists it from the report.
     expect(run).toContain("--retry=1");
     expect(run).not.toContain("--retry=0");
     expect(run).toContain("|| status=$?");
@@ -327,8 +302,6 @@ describe("the Rust contract score", () => {
     const first = score?.steps[0];
     expect(first?.run).toContain('[ "$BUILD" != success ]');
     expect(first?.run).toContain('[ "$SHARDS" != success ]');
-    // A run the classifier owes the build without test hooks and its fixture
-    // fails when either did not pass; a run it left them out of does not.
     expect(first?.run).toContain('[ "$RELEASE_OWED" = true ]');
     expect(first?.run).toContain('[ "$RELEASE" != success ]');
     expect(first?.run).toContain('[ "$RELEASE_CHECK" != success ]');
@@ -345,15 +318,10 @@ describe("the Rust contract score", () => {
     const run = step(score, "Score the run").run ?? "";
     expect(run).toContain("pnpm rust:score");
     expect(run).toContain('--markdown "$GITHUB_STEP_SUMMARY"');
-    // Only the projects of the shards that ran are judged, from the list
-    // that made the matrix.
     expect(run).toContain('--projects "$PROJECTS"');
     expect(step(score, "Score the run").env?.PROJECTS).toBe(
       "${{ needs.changes.outputs.rust-projects }}",
     );
-    // The fixture that runs apart from the shards is owed only when its job
-    // ran; without that, a run that skipped it would fail for a file no report
-    // names.
     expect(run).toContain('--run-apart "$RUN_APART"');
     expect(step(score, "Score the run").env?.RUN_APART).toBe(
       "${{ needs.changes.result != 'success' || needs.changes.outputs.rust-contract-release != 'false' }}",

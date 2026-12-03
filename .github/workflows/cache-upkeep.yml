@@ -1,14 +1,5 @@
 name: Cache upkeep
 
-# The repository's Actions caches share 10 GB. A cache is named by a hash of
-# what it holds, so each change to its inputs saves another and leaves the
-# last beside it until nothing has read it for seven days. Each day this keeps
-# the newest few of each kind and deletes the rest (`scripts/prune-caches.ts`
-# says which and why), so that what a job restores is never pushed out by what
-# no job will. It leaves alone a cache of `main` whose key it does not
-# recognize.
-#
-# A failed scheduled run is reported like the other scheduled workflows.
 on:
   schedule:
     - cron: "23 3 * * *"
@@ -51,8 +42,6 @@ jobs:
           if [[ "${DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
           node scripts/prune-caches.ts "${args[@]}"
 
-  # A failed scheduled run opens an issue, or comments on the one that is open.
-  # Only a schedule reports, so no pull request run can open an issue.
   # A job that reaches its timeout ends as cancelled, not failed, so a cancelled
   # job reports too.
   report-failure:

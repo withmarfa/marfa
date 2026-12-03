@@ -1,12 +1,3 @@
-/**
- * The reference lists every operation once, under its own group.
- *
- * Each tag in the committed `openapi.json` carries `x-operation-order`, the
- * group's operations in reading order, and the document orders `paths` by
- * the first appearance of their operations in those lists. A failure names
- * each operation that is missing, repeated, filed under another group or
- * not published.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
@@ -48,7 +39,6 @@ function published(doc: Json): Published[] {
   return out;
 }
 
-/** Every way the lists can disagree with the operations, each naming its operation. */
 function problems(doc: Json): string[] {
   const found: string[] = [];
   const lists = new Map<string, string[]>();
@@ -101,8 +91,6 @@ function problems(doc: Json): string[] {
     }
   }
 
-  // `paths` follows the lists: each path stands where its earliest
-  // operation does.
   const rank = new Map<string, number>();
   for (const order of lists.values()) {
     for (const id of order) if (!rank.has(id)) rank.set(id, rank.size);
@@ -130,7 +118,6 @@ function problems(doc: Json): string[] {
 
 describe("the reference lists every operation once, in its group", () => {
   it("holds in the committed document", () => {
-    // The witness: there are operations and webhooks to compare.
     expect(published(document).length).toBeGreaterThan(100);
     expect(
       published(document).some(({ where }) => where.startsWith("webhook ")),

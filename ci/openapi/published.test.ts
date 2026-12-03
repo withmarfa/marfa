@@ -1,16 +1,9 @@
-/**
- * What the committed `openapi.json` says about itself, beyond the style
- * guide: every operation is identifiable, the refusals are closed sets, no
- * shape is written out twice and no component admits a null it cannot
- * answer.
- */
 import { describe, expect, it } from "vitest";
 import { document, inlineRefs } from "./document.js";
 
 type Operation = Record<string, unknown>;
 type Paths = Record<string, Record<string, Operation>>;
 
-/** `GET /items/{id}` as the document keys an operation. */
 function operationKeys(spec: Record<string, unknown>): Map<string, Operation> {
   const paths = (spec.paths ?? {}) as Paths;
   const out = new Map<string, Operation>();
@@ -22,11 +15,6 @@ function operationKeys(spec: Record<string, unknown>): Map<string, Operation> {
   return out;
 }
 
-/**
- * A schema as a shape, which is how it is written without the values it
- * shows: the same fields with different examples are one shape. A property
- * that is itself called `example` is a field and stays.
- */
 function shapeOf(node: unknown, isPropertyMap = false): unknown {
   if (Array.isArray(node)) return node.map((child) => shapeOf(child));
   if (node === null || typeof node !== "object") return node;
@@ -38,28 +26,16 @@ function shapeOf(node: unknown, isPropertyMap = false): unknown {
   return out;
 }
 
-/** The key two schemas share when they are one shape. */
 function shapeKey(node: unknown): string {
   return JSON.stringify(shapeOf(node));
 }
 
-/**
- * Every refusal the document declares whose code is not a closed set.
- *
- * A refusal names its code under `error.code`, or, in the RFC shapes the
- * OAuth doors answer, as a top-level `error`. Either position has to carry an
- * `enum` or a `const`: an open string admits every code, so a generated client
- * has nothing to branch on and no check can tell a new code from a declared
- * one. A refusal with no code position at all is reported too.
- */
 function openRefusals(document: Record<string, unknown>): string[] {
   const out: string[] = [];
   const closedCode = (schema: unknown): boolean => {
     const record = (schema ?? {}) as { enum?: unknown[]; const?: unknown };
     return Array.isArray(record.enum) || record.const !== undefined;
   };
-  // What a body this schema admits can fail to say: every branch of a union
-  // is a body of its own, and the branches of an `allOf` are one body.
   const problem = (schema: unknown): string | undefined => {
     const record = (schema ?? {}) as Record<string, unknown>;
     for (const key of ["anyOf", "oneOf"]) {
@@ -76,8 +52,6 @@ function openRefusals(document: Record<string, unknown>): string[] {
       string,
       { properties?: Record<string, unknown> }
     >;
-    // A described reference reaches here as `allOf`, the error block in one
-    // branch and the field's own text in the other.
     const error =
       properties.error === undefined
         ? undefined
@@ -96,10 +70,8 @@ function openRefusals(document: Record<string, unknown>): string[] {
     >;
     for (const [status, response] of Object.entries(responses)) {
       if (Number(status) < 400) continue;
-      // A down instance answers its health check with the health itself.
       if (key === "GET /health" && status === "503") continue;
       const media = Object.values(response.content ?? {});
-      // A HEAD answer has no body, so its refusal is the header alone.
       if (key.startsWith("HEAD ")) continue;
       if (media.length === 0) out.push(`${key} ${status} (no content)`);
       for (const { schema } of media) {
@@ -116,7 +88,6 @@ describe("the committed OpenAPI document", () => {
   const published = operationKeys(document);
 
   it("gives every published operation an operationId", () => {
-    // Reference renderers otherwise generate an unstable anchor.
     const anonymous = [...published.entries()]
       .filter(([, operation]) => typeof operation.operationId !== "string")
       .map(([key]) => key)
@@ -125,16 +96,12 @@ describe("the committed OpenAPI document", () => {
   });
 
   it("declares 500 internal_error on every operation the error handler answers for", () => {
-    // The handler answers a fault nothing named alike on every door, so a
-    // door that left the status out would send a client branching on the
-    // document to a status it never declared.
     const ref = "#/components/schemas/InternalErrorRefusal";
     const declares = (operation: Operation, key = ""): boolean => {
       const responses = (operation.responses ?? {}) as Record<
         string,
         { content?: Record<string, { schema?: { $ref?: string } }> }
       >;
-      // A HEAD answer has no body to name the code in.
       if (key.startsWith("HEAD ")) {
         return responses["500"] !== undefined;
       }
@@ -146,22 +113,11 @@ describe("the committed OpenAPI document", () => {
       .filter(([key, operation]) => !declares(operation, key))
       .map(([key]) => key);
     expect(without).toEqual([]);
-    // The witness: the check is about an operation that declares it.
     expect(declares(published.get("GET /items/{id}")!)).toBe(true);
     expect(declares({ responses: {} })).toBe(false);
   });
 
   it("does not send a reader to a documentation site to learn what a door does", () => {
-    // `AGENTS.md`: the server's behavior is the specification and the docs
-    // site is not a source of truth. A description that sends the reader
-    // somewhere else to find out what a door does is therefore a
-    // description that does not say, and the somewhere else is a page
-    // nothing in this repository can hold to the code.
-    //
-    // A floor rather than a proof. It catches the shapes that leave the
-    // document — root-relative, protocol-relative, and anything carrying a
-    // scheme — and lets a relative target or a bare anchor through, because
-    // those resolve wherever the description is rendered.
     const offenders: string[] = [];
     for (const [key, operation] of published.entries()) {
       const text = JSON.stringify(operation);
@@ -171,27 +127,10 @@ describe("the committed OpenAPI document", () => {
         offenders.push(`${key} -> ${match[1] ?? ""}`);
       }
     }
-    // The positive control. Both this and the walk above read `published`,
-    // so an empty document would satisfy the assertion having examined
-    // nothing.
     expect(published.size).toBeGreaterThan(50);
     expect(offenders.sort()).toEqual([]);
   });
 
-  /**
-   * Every object shape the document writes out, and where.
-   *
-   * Keyed by the shape itself, so two positions carrying the same fields
-   * are one entry whatever they are called. Schemas with no `properties`
-   * are left out: a bare string or an integer is a shape that repeats for
-   * the good reason that many fields are strings.
-   *
-   * Handed the operations and the components together, because a shape
-   * written out inside two components is the same defect as one written out
-   * on two doors and reaches a client the same way. A component's own top
-   * level is skipped by the caller below, since a registered shape is
-   * supposed to appear there once.
-   */
   function inlineShapes(paths: unknown): Map<string, string[]> {
     const found = new Map<string, string[]>();
     const walk = (node: unknown, where: string): void => {
@@ -212,8 +151,6 @@ describe("the committed OpenAPI document", () => {
         found.set(key, [...(found.get(key) ?? []), where]);
       }
       for (const [field, value] of Object.entries(record)) {
-        // An example is a value, so its `properties` is data, not a shape. A
-        // field called `example` sits in a `properties` map and stays.
         if (
           (field === "example" || field === "examples") &&
           !where.endsWith("/properties")
@@ -228,11 +165,6 @@ describe("the committed OpenAPI document", () => {
   }
 
   it("registers no component that admits a null it cannot answer", () => {
-    // `.nullable()` on a registered shape does not wrap the reference: it
-    // folds the null into the component, so one door that answers `null`
-    // makes every door referencing that shape declare a null it never
-    // sends. A null belongs at the one position that has it, beside the
-    // reference.
     const components = (
       document.components as { schemas: Record<string, unknown> }
     ).schemas;
@@ -254,8 +186,6 @@ describe("the committed OpenAPI document", () => {
       "Carry the null at the position that has one, beside the reference.",
     ).toEqual([]);
 
-    // The witness: a shape that admits a null is what the predicate has to
-    // catch.
     expect(admitsNull({ type: ["string", "null"] })).toBe(true);
     expect(admitsNull({ type: "null" })).toBe(true);
     expect(admitsNull({ enum: ["ok", null] })).toBe(true);
@@ -263,10 +193,6 @@ describe("the committed OpenAPI document", () => {
   });
 
   it("finds a shape written out twice", () => {
-    // The control for the two checks below, which both assert an absence.
-    // A walk that reads nothing, or a key that stops matching equal
-    // shapes, reports no repeats and no inlined components — which reads
-    // exactly like a clean document.
     const copy = structuredClone(document.paths) as Record<string, unknown>;
     const item = (document.components as { schemas: Record<string, unknown> })
       .schemas.Item;
@@ -280,8 +206,6 @@ describe("the committed OpenAPI document", () => {
     expect(repeats.flat()).toContain("//items/__probe/schema");
     expect(repeats.flat()).toContain("//items/__probe_again/schema");
 
-    // An example that holds a `properties` field is data, and repeating it is
-    // no second shape.
     const sample = { properties: { name: "Renewal" }, version: 1 };
     const examples = inlineShapes({
       "/a": { example: sample },
@@ -291,9 +215,6 @@ describe("the committed OpenAPI document", () => {
   });
 
   it("sees two shapes that differ only in their examples as one shape", () => {
-    // The key a repeat is found by leaves the examples out, so a copy that
-    // shows other values is still a copy. A witness for all three checks
-    // below, which read the same key.
     const shape = (example: string, note: string) => ({
       type: "object",
       properties: {
@@ -315,8 +236,6 @@ describe("the committed OpenAPI document", () => {
     ].filter((places) => places.length > 1);
     expect(repeats.flat()).toEqual(["//a/schema", "//b/schema"]);
 
-    // A different field is a different shape, and a field called `example`
-    // is a field, so a shape that holds one differs from a shape without.
     expect(shapeKey({ properties: { name: { type: "string" } } })).not.toEqual(
       shapeKey({ properties: { title: { type: "string" } } }),
     );
@@ -330,10 +249,6 @@ describe("the committed OpenAPI document", () => {
     expect(shapeKey(withField)).not.toEqual(shapeKey({ properties: {} }));
   });
 
-  /**
-   * The operations, plus what each component carries below its own top
-   * level.
-   */
   function shapeSources(): Record<string, unknown> {
     const components = (
       document.components as { schemas?: Record<string, unknown> }
@@ -355,9 +270,6 @@ describe("the committed OpenAPI document", () => {
   }
 
   it("writes a shape once, as a component, wherever it appears twice", () => {
-    // A shape written out twice is two types in every generated client,
-    // and they drift the moment one door's schema is edited and the other
-    // is not.
     const repeated = [...inlineShapes(shapeSources()).entries()]
       .filter(([, places]) => places.length > 1)
       .map(([shape, places]) => {
@@ -378,9 +290,6 @@ describe("the committed OpenAPI document", () => {
     ).schemas;
     expect(components, "the document registers no components").toBeDefined();
 
-    // Two names for one shape is the same defect as one shape written out
-    // twice, a level up: the client gets both types, and a door referencing
-    // one of them reads as though it answered something else.
     const namesByShape = new Map<string, string[]>();
     for (const [name, schema] of Object.entries(components ?? {})) {
       const key = shapeKey(schema);
@@ -394,7 +303,6 @@ describe("the committed OpenAPI document", () => {
         .sort(),
     ).toEqual([]);
 
-    // And a component written out on an operation rather than referenced.
     const byShape = new Map(
       Object.entries(components ?? {}).map(([name, schema]) => [
         shapeKey(schema),
@@ -420,8 +328,6 @@ describe("the committed OpenAPI document", () => {
       "Declare the codes this status answers as an enum.",
     ).toEqual([]);
 
-    // The witness: one refusal component opened to any string, and a
-    // refusal declared with no code at all.
     const opened = structuredClone(document) as {
       components: { schemas: Record<string, Record<string, unknown>> };
       paths: Record<string, Record<string, Operation>>;
@@ -443,8 +349,6 @@ describe("the committed OpenAPI document", () => {
       "GET /items 401 (no code)",
     ]);
 
-    // A union whose one branch says nothing about its code, and a refusal
-    // with no content at all.
     const union = structuredClone(document) as typeof opened;
     const itemsGet = union.paths["/items"]?.get?.responses as Record<
       string,
@@ -471,9 +375,6 @@ describe("the committed OpenAPI document", () => {
   });
 
   it("declares a credential on every operation but the public ones", () => {
-    // A door with no `security` is reachable without a credential, so each is
-    // named here with why. A door the private socket also answers is marked,
-    // since no security scheme describes the socket.
     const PUBLIC = new Set([
       "GET /",
       "GET /health",
@@ -494,7 +395,6 @@ describe("the committed OpenAPI document", () => {
       .sort();
     expect(open).toEqual([...PUBLIC].sort());
 
-    // The witnesses: the check reads declarations and marks that exist.
     expect(published.get("GET /items")?.security).toEqual([{ bearerAuth: [] }]);
     expect(published.get("POST /restore")?.security).toEqual([
       { bearerAuth: [] },

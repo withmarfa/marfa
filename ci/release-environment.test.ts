@@ -1,4 +1,3 @@
-// The credentials that sign, publish and push to the tap belong to the `release` environment, which only tags can use.
 import {
   chmodSync,
   mkdtempSync,
@@ -34,7 +33,6 @@ const jobs = (
   }
 ).jobs;
 
-// Reads of the credentials this change moves; `github.token` and `GITHUB_TOKEN` are the run's own.
 const CREDENTIAL = /secrets\.(APPLE_[A-Z0-9_]+|HOMEBREW_TAP_TOKEN)/g;
 
 describe("a release's credentials are read only in the release environment", () => {
@@ -108,7 +106,6 @@ describe("Require green CI accepts a run of main only for a tag", () => {
     branch: string;
   }
 
-  // The stand-in applies the step's own jq filter to a canned answer.
   function gate(eventName: string, runs: Ci[]) {
     expect(script).toBeTypeOf("string");
     const directory = mkdtempSync(join(tmpdir(), "marfa-require-ci-"));

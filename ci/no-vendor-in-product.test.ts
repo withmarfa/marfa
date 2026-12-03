@@ -1,17 +1,3 @@
-/**
- * Marfa sends nothing about itself until its owner sets where, so product code
- * carries no vendor's name or token and no vendor's SDK, except the places
- * below, each with its reason.
- *
- * Product code is what an owner runs or reads, and what builds it: `core/`,
- * `packages/`, `deploy/`, `scripts/install.sh`, `scripts/release/`, the release
- * workflow, `.env.example` and the committed `openapi.json`. The contract
- * (`conformance/`), the other workflows and `ci/` are not shipped, and
- * `ci/test-telemetry.test.ts` and the Rust tests hold what a run sends.
- *
- * An allowed path must still exist and still name the vendor, so a file that
- * is renamed or cleaned up fails here until its entry goes.
- */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -32,7 +18,6 @@ const SCOPE = [
   "openapi.json",
 ];
 
-/** A path ending in `/` allows the folder; any other allows that file alone. */
 const ALLOWED: readonly (readonly [path: string, reason: string])[] = [
   [
     "core/marfa-server/src/telemetry/sinks.rs",
@@ -176,7 +161,6 @@ const ALLOWED: readonly (readonly [path: string, reason: string])[] = [
   ],
 ];
 
-/** A vendor token starts `phc_`; a name is matched in any case. */
 const VENDOR = [
   "-e",
   "posthog",
@@ -196,7 +180,6 @@ function allows(path: string): boolean {
   );
 }
 
-/** The tracked text files in scope that name the vendor. */
 function hits(): string[] {
   try {
     return execFileSync(
@@ -224,7 +207,6 @@ function tracked(pattern: string): string[] {
 
 const DEPENDENCY_TABLES = /(^|-)dependencies$/;
 
-/** Every dependency a Cargo manifest names, by its own name and by its `package`. */
 export function cargoDependencies(manifest: string): string[] {
   const found: string[] = [];
   const walk = (table: Record<string, unknown>, key: string): void => {
@@ -246,7 +228,6 @@ export function cargoDependencies(manifest: string): string[] {
   return found;
 }
 
-/** Every package a `package.json` depends on, overrides included. */
 export function npmDependencies(manifest: string): string[] {
   const json = JSON.parse(manifest) as Record<string, unknown>;
   const names = (value: unknown): string[] =>
@@ -262,7 +243,6 @@ export function npmDependencies(manifest: string): string[] {
     .concat(names(pnpm.overrides));
 }
 
-/** The packages a Cargo lockfile resolved. */
 export function lockedCrates(lock: string): string[] {
   return [...lock.matchAll(/^name = "([^"]+)"$/gm)].map((match) => match[1]!);
 }
@@ -277,7 +257,6 @@ describe("product code names no vendor outside its allowlist", () => {
   });
 
   it("is not looking at an empty tree", () => {
-    // The witness: the scan finds the vendor where it is allowed.
     expect(found).toContain("core/marfa-server/src/telemetry/sinks.rs");
     expect(found).toContain(
       "core/marfa-rules/icons/icon-set-simple-icons.json",
@@ -322,7 +301,6 @@ describe("no product manifest depends on a vendor's SDK", () => {
 
   it("holds for every Cargo manifest and lockfile in the core and the Swift crate", () => {
     const cargo = manifests("Cargo.toml");
-    // The witness: the workspace's manifests are found.
     expect(cargo).toContain("core/Cargo.toml");
     expect(cargo).toContain("core/marfa-server/Cargo.toml");
     const named = cargo.flatMap((path) =>
@@ -383,7 +361,6 @@ posthog-rs = "0.3"
     expect(
       lockedCrates('[[package]]\nname = "posthog-rs"\nversion = "1"\n'),
     ).toEqual(["posthog-rs"]);
-    // And it leaves a plain manifest alone.
     expect(
       cargoDependencies('[dependencies]\nserde = "1"\n').filter(isVendor),
     ).toEqual([]);

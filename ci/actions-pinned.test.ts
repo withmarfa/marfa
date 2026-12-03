@@ -1,9 +1,3 @@
-/**
- * Every action a workflow or a composite action uses is pinned by the commit
- * it runs, with its version after it, so that moving a tag or a branch
- * upstream cannot change what a job runs without a commit here. A local action
- * (`./`) is the repository's own code and is exempt.
- */
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,7 +17,6 @@ interface Use {
   comment: string | undefined;
 }
 
-/** Each `uses:` line of a workflow or action file, with its trailing comment. */
 function usesOf(text: string): Use[] {
   const found: Use[] = [];
   text.split("\n").forEach((line, index) => {
@@ -39,7 +32,6 @@ function usesOf(text: string): Use[] {
   return found;
 }
 
-/** What is wrong with each external `uses:` of a file, one sentence each. */
 function refused(text: string): string[] {
   const problems: string[] = [];
   for (const { line, uses, comment } of usesOf(text)) {
@@ -57,7 +49,6 @@ function refused(text: string): string[] {
   return problems;
 }
 
-/** The workflow files and the composite actions, as paths from the root. */
 function files(): string[] {
   const workflows = readdirSync(join(GITHUB, "workflows"))
     .filter((name) => /\.ya?ml$/.test(name))
@@ -140,7 +131,6 @@ describe("every workflow and composite action", () => {
   );
 
   it("reads as many `uses` as the YAML holds", () => {
-    // The text scan is what sees the comment; the parse is what sees every step.
     for (const path of all) {
       const text = readFileSync(path, "utf8");
       const document = parse(text) as {
@@ -180,8 +170,6 @@ describe("Dependabot keeps the pins current", () => {
   });
 
   it("reads every folder of the composite actions", () => {
-    // `/` covers the workflows only; a folder under .github/actions is read
-    // when a glob in `directories` names it.
     expect(entry?.directories).toContain("/.github/actions/*");
     const folders = readdirSync(join(GITHUB, "actions"), {
       withFileTypes: true,

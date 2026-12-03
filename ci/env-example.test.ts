@@ -1,23 +1,15 @@
-/**
- * `.env.example` names the server's start-only settings, the ones the
- * contract tables under "Start-only settings", and nothing else. The server's
- * own tests hold that table to the settings it declares, so a setting added,
- * renamed or dropped there reaches this file through the table.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = resolve(import.meta.dirname, "..");
 
-/** The setting names a settings file lists, commented out or not. */
 function listed(text: string): string[] {
   return [...text.matchAll(/^#?\s*([A-Z][A-Z0-9_]*)=/gm)].map(
     (match) => match[1] ?? "",
   );
 }
 
-/** The names in the first column of the start-only settings table. */
 function tabled(instance: string): string[] {
   const section = instance
     .split("\n## Start-only settings\n")[1]
@@ -36,8 +28,6 @@ describe(".env.example", () => {
 
   it("lists every start-only setting the contract tables, each once, and nothing else", () => {
     const names = listed(example);
-    // The witness: both readers find settings, so an empty answer below
-    // would mean neither did.
     expect(tabled(instance)).toContain("MARFA_PORT");
     expect(names).toContain("MARFA_PORT");
     expect(new Set(names).size, "a name listed twice").toBe(names.length);

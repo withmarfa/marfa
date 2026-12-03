@@ -1,7 +1,3 @@
-/**
- * Literal routing keeps public pull requests off personal and paid runners.
- * The only expression is a per-architecture matrix's runner, pinned whole.
- */
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -24,10 +20,6 @@ const MAC_JOBS = new Set([
   "release.yml:sign",
 ]);
 
-// The server image is built, each Linux archive is run, and the install is
-// proved on a runner of each platform they ship for, and all are standard
-// GitHub-hosted runners. The install proof also runs on the Mac the archive is
-// signed on.
 const PER_ARCHITECTURE_JOBS = new Map([
   ["release.yml:image", ["ubuntu-latest", "ubuntu-24.04-arm"]],
   ["release.yml:run-linux", ["ubuntu-latest", "ubuntu-24.04-arm"]],
@@ -50,7 +42,6 @@ interface Workflow {
   >;
 }
 
-// Parse YAML so quoted labels, arrays and expressions cannot bypass the rule.
 function jobsOf(text: string): Workflow["jobs"] {
   return (parse(text) as Workflow).jobs;
 }
@@ -71,8 +62,6 @@ describe("jobs use standard GitHub-hosted runners", () => {
     for (const [job, config] of Object.entries(
       jobsOf(readFileSync(join(WORKFLOWS, file), "utf8")),
     )) {
-      // A job that calls a workflow of this repository has no runner of its
-      // own; the jobs of the workflow it calls are held to the policy here.
       if (config.uses !== undefined) {
         expect(config.uses, `${file}: ${job}`).toMatch(
           /^\.\/\.github\/workflows\/[\w-]+\.yml$/,

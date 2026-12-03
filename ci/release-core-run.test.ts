@@ -1,5 +1,3 @@
-// Exercises what a release waits for from `core.yml`: a green run for the
-// commit, or for the nearest run before it with no core change since.
 import {
   chmodSync,
   mkdtempSync,
@@ -25,7 +23,6 @@ interface Run {
   head_sha: string;
   status: string;
   conclusion: string | null;
-  /** Newer runs have larger numbers. */
   created_at: string;
 }
 
@@ -43,13 +40,9 @@ const run = (
 });
 
 interface World {
-  /** What the list of runs on `main` answers. */
   main: Run[];
-  /** What the list of runs for the release commit answers. */
   own?: Run[];
-  /** Runs' commits whose comparison fails with a server error, not a 404. */
   broken?: string[];
-  /** How the release commit stands to a run's commit, and what changed since. */
   compare: Record<
     string,
     { status: string; files: (string | { from: string; to: string })[] }

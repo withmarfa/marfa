@@ -1,7 +1,3 @@
-/**
- * `scripts/ci-required.ts`, pinned: what each kind of change runs, that each
- * job reads its own answer, and that what a job is known to read reaches it.
- */
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -44,36 +40,25 @@ function runs(paths: string[]): Job[] {
   return JOBS.filter((job) => answer[job]);
 }
 
-/** The lane that needs no server. */
 const OFFLINE: Job[] = ["conformance-offline"];
-/** The shards that run the server fixtures, and those that run the device and CLI fixtures. */
 const SERVER_SHARDS: Job[] = ["rust-contract-server"];
 const DEVICE_SHARDS: Job[] = ["rust-contract-device"];
 const CONTRACT_SHARDS: Job[] = [...SERVER_SHARDS, ...DEVICE_SHARDS];
-/** The fixtures: the offline lane holds the citations, and the shards run them. */
 const CONTRACT: Job[] = [...OFFLINE, ...CONTRACT_SHARDS];
-/** A workspace package's code reaches the workspace's build and tests, and the offline lane. */
 const PACKAGES: Job[] = ["quick-checks", "workspace", ...OFFLINE];
-/** The build without test hooks and the fixture that boots it. */
 const RELEASE: Job[] = ["rust-contract-release"];
-/** Every job that reads the server's crates. */
 const RUST_SERVER: Job[] = [
   ...CONTRACT_SHARDS,
   ...RELEASE,
   "mcp-conformance",
   "restore-drill",
 ];
-/** A change in the server's closure reaches every Linux job that builds or boots it. */
 const RUST_LINUX: Job[] = ["core-checks-linux", ...OFFLINE, ...RUST_SERVER];
-/** A change to the core or the command line reaches the Linux jobs the server does not read. */
 const DEVICE_LINUX: Job[] = ["core-checks-linux", ...OFFLINE, ...DEVICE_SHARDS];
-/** The two jobs that run on a Mac, which a pull request runs only for what a Mac alone can break. */
 const MACOS: Job[] = ["core-checks", "core"];
 const RUST: Job[] = [...RUST_LINUX, ...MACOS];
 const DEVICE: Job[] = [...DEVICE_LINUX, ...MACOS];
-/** The two jobs that read `marfa-enrichment`: its fault-injection tests and its native build. */
 const ENRICHMENT: Job[] = ["core-native", "core-fault-injection"];
-/** The chapters of the contract a fixture reads while it runs, and the shards the fixture is in. */
 const READ_AT_RUN_TIME: Record<string, Job[]> = {
   "errors.md": SERVER_SHARDS,
   "coverage.md": SERVER_SHARDS,
@@ -872,7 +857,6 @@ describe("what a change runs", () => {
     const embedded = tracked().filter((path) =>
       /^core\/marfa-rules\/icons\/icon-set-[\w-]+\.json$/.test(path),
     );
-    // The witness: there are icon sets, and a change to one reaches the jobs.
     expect(embedded.length).toBeGreaterThan(0);
     for (const path of embedded) {
       expect(runs([path]), path).toEqual(
@@ -889,12 +873,9 @@ describe("what a change runs", () => {
   });
 
   it("reaches the Rust contract jobs from every file outside core/ that the Rust crates embed", () => {
-    // `include_str!` and `include_bytes!` read a file at build time, so a
-    // change to it changes the program the jobs judge.
     const outside = embeddedOutsideCore(
       (path) => !/^core\/(marfa-cli|bindings)\//.test(path),
     );
-    // The witness: the scan finds the files, so an empty list is not blindness.
     expect(outside).toContain("openapi.json");
     for (const target of outside) {
       expect(runs([target]), target).toEqual(
@@ -918,7 +899,6 @@ describe("what a change runs", () => {
       if (chapter.test(program)) inProgram.push(path);
       if (chapter.test(tests)) inTests.push(path);
     }
-    // The witness: the scan finds the test code that reads a chapter.
     expect(inTests).toContain("core/marfa-server/src/app/refusal.rs");
     expect(inProgram).toEqual([]);
   });
@@ -926,7 +906,6 @@ describe("what a change runs", () => {
   it("names every tracked path in a rule, so only a new one runs everything", () => {
     const unnamed = (path: string) =>
       !RULES.some(([pattern]) => pattern.test(path));
-    // The witness: a path no rule names reaches every job.
     expect(unnamed("tools/new.ts")).toBe(true);
     expect([...affected("tools/new.ts")].sort()).toEqual([...JOBS].sort());
     expect(tracked().filter(unnamed)).toEqual([]);
@@ -935,10 +914,8 @@ describe("what a change runs", () => {
   it("treats Markdown as documentation but the contract, package READMEs, the command reference and the telemetry page", () => {
     const beyond = (path: string) =>
       [...affected(path)].filter((job) => job !== "quick-checks");
-    // The rule fixtures and generated trees fall through on purpose.
     const docs = RULES.find(([pattern]) => pattern.test("README.md"))?.[0];
     expect(docs?.test("packages/client/src/fixtures/note.md")).toBe(false);
-    // The witnesses: the contract and a package's README reach a job.
     expect(beyond("conformance/spec/items.md")).toEqual([
       "workspace",
       "conformance-offline",
@@ -1044,11 +1021,6 @@ describe("the core's Apple-only code", () => {
   });
 });
 
-/**
- * Whether every test a Rust source declares is ignored, and the file reaches
- * nothing outside itself: no module file, no `#[path]`, no platform `cfg`.
- * Returns what disqualifies it, or nothing.
- */
 function notLiveOnly(source: string): string | undefined {
   const code = source
     .split("\n")
@@ -1175,9 +1147,6 @@ describe("the core's live test files, which only the live job runs", () => {
       expect([...affected(path)], path).toEqual(
         expect.arrayContaining(["core-checks", "core-checks-linux", "core"]),
       );
-    // A support file or a test of another name in the live crate's folder, a
-    // live file in a folder of its own, and a live-named file of a crate
-    // whose rule is wider, each keep the macOS jobs.
     for (const path of [
       "core/marfa-core/tests/sync.rs",
       "core/marfa-core/tests/live/support.rs",
@@ -1189,21 +1158,18 @@ describe("the core's live test files, which only the live job runs", () => {
   });
 });
 
-/** Every tracked path. */
 function tracked(): string[] {
   return execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" })
     .split("\n")
     .filter(Boolean);
 }
 
-/** The harness tests `MCP conformance` runs with `pnpm test:harness`. */
 function harnessTests(): string[] {
   return tracked().filter((path) =>
     /^conformance\/src\/utils\/[^/]*\.harness\.test\.ts$/.test(path),
   );
 }
 
-/** Every file a TypeScript entry point reaches through relative imports. */
 function closure(entries: string[]): string[] {
   const seen = new Set<string>();
   const stack = entries.map((entry) => resolve(ROOT, entry));
@@ -1242,7 +1208,6 @@ function walk(dir: string): string[] {
   );
 }
 
-/** Whether an `@actions/glob` pattern, as `hashFiles` reads it, matches a path. */
 function globMatches(glob: string, path: string): boolean {
   const pattern = glob
     .split("**")
@@ -1256,11 +1221,6 @@ function globMatches(glob: string, path: string): boolean {
   return new RegExp(`^${pattern}$`).test(path);
 }
 
-/**
- * The files outside `core/` that the program code of the scanned Rust files
- * embeds at build time. A test module, which sits at the end of its file, and
- * the tests of a crate are not the program.
- */
 function embeddedOutsideCore(scan: (path: string) => boolean): string[] {
   const outside: string[] = [];
   for (const path of tracked().filter(
@@ -1298,7 +1258,6 @@ interface Manifest {
   >;
 }
 
-/** Every dependency table of a manifest: the plain, build and per-target ones. */
 function dependencyTables(manifest: Manifest): Dependencies[] {
   return [
     manifest.dependencies ?? {},
@@ -1310,7 +1269,6 @@ function dependencyTables(manifest: Manifest): Dependencies[] {
   ];
 }
 
-/** The crates a crate is built from: itself and the path dependencies of each, from the manifests. */
 function crateClosure(root: string): string[] {
   const manifest = (crate: string) =>
     parseToml(
@@ -1329,7 +1287,6 @@ function crateClosure(root: string): string[] {
     for (const [name, dep] of dependencyTables(manifest(crate)).flatMap(
       (table) => Object.entries(table),
     )) {
-      // A workspace dependency's path is the workspace root's, not the crate's.
       const path =
         dep.workspace === true
           ? workspace[name]?.path
@@ -1342,12 +1299,10 @@ function crateClosure(root: string): string[] {
   return [...crates].sort();
 }
 
-/** The globs of a step's `hashFiles(...)`, with `!` kept on the ones that exclude. */
 function hashedGlobs(step: { run?: string } | undefined): string[] {
   return [...(step?.run ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1] ?? "");
 }
 
-/** Whether `hashFiles` over these globs reads the path. */
 function hashes(globs: string[], path: string): boolean {
   const excluded = globs
     .filter((g) => g.startsWith("!"))
@@ -1398,19 +1353,11 @@ function workflow(file: string): Workflow {
 const gate = (output: string) =>
   `\${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.${output} != 'false') }}`;
 
-/**
- * The call of `core-live.yml` runs for a pull request alone: `core.yml` runs
- * it for a push to `main`, the nightly and a dispatch.
- */
 const coreGate =
   "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.core != 'false') }}";
 
 describe("the contract's chapters", () => {
   it("read every chapter a server fixture reads while it runs", () => {
-    // The witness for the spec rule: a fixture that reads a chapter at run
-    // time is red or green by what the chapter says. A new reader of the
-    // contract among the server suites is named here and its chapter in
-    // `READ_AT_RUN_TIME`, so that a change to the chapter runs the fixture.
     const reads = ["compliance", "correctness", "sync", "device"]
       .flatMap((suite) => walk(`conformance/src/suites/${suite}`))
       .filter(
@@ -1445,9 +1392,6 @@ describe("what a draft runs", () => {
       "types-freshness",
       "version-fields",
     ]);
-    // A change only the core's tests read names no quick job but `Quick
-    // checks`, which every change names; `Draft CI` keeps the draft from
-    // merging.
     expect(runs(["core/marfa-core/tests/sync.rs"])).toEqual([
       "quick-checks",
       "core-checks",
@@ -1478,15 +1422,6 @@ describe("what a draft runs", () => {
   });
 });
 
-/**
- * The jobs of `ci.yml` that are not one job of the classifier's:
- * `Conformance` collects the offline lane and MCP conformance into one
- * verdict, the workspace's tests are one job that reads the answers for
- * `workspace` and `full`, `Full CI` collects every job for the ruleset and
- * `report-failure` reports a failed night.
- * `ci/workspace-tests.test.ts`, `ci/full-ci-gate.test.ts` and
- * `ci/nightly-report.test.ts` pin the last three.
- */
 const CONFORMANCE_GATE = "conformance";
 const QUICK_JOBS = ["typecheck"];
 const STOP_JOBS = [
@@ -1499,11 +1434,7 @@ const NOT_CLASSIFIED = [
   "workspace-tests",
   "gate",
   "report-failure",
-  // Runs on the schedule alone, whatever the diff, so no path can name it
-  // (`ci/core-enrichment.test.ts`).
   "core-fuzz",
-  // The jobs after each Rust server build wait for it, and
-  // `ci/rust-contract.test.ts` pins them.
   "rust-contract-release-check",
   "rust-contract-shards",
   "rust-contract-score",
@@ -1513,15 +1444,12 @@ const NOT_CLASSIFIED = [
   ...STOP_JOBS,
 ];
 
-/** The jobs that boot the Rust server's release build wait for it to pass. */
 const afterBuild = (output: string) =>
   `\${{ !cancelled() && needs.rust-contract.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.${output} != 'false') }}`;
 
-/** The build runs for any job that boots it. */
 const buildGate =
   "${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false' || needs.changes.outputs.mcp-conformance != 'false' || needs.changes.outputs.restore-drill != 'false') }}";
 
-/** The macOS run of the device and CLI fixtures is for the nightly and a dispatch that asks. */
 const macGate =
   "${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}";
 
@@ -1531,7 +1459,6 @@ describe("each job reads its own answer", () => {
     const gated = Object.keys(jobs).filter(
       (name) => name !== "changes" && !NOT_CLASSIFIED.includes(name),
     );
-    // The shards of the two groups share one build, so one job stands for both.
     expect(gated.sort()).toEqual(
       [
         ...JOBS.filter(
@@ -1568,7 +1495,6 @@ describe("each job reads its own answer", () => {
                 : gate(name),
       );
     }
-    // A push asks whether this workflow passed on the commit before it.
     expect(jobs.changes?.permissions).toEqual({
       contents: "read",
       actions: "read",
@@ -1583,8 +1509,6 @@ describe("each job reads its own answer", () => {
     const format = steps.findIndex((step) => step.run === "pnpm format:check");
     expect(format).toBeGreaterThan(0);
     expect(steps[format]?.if).toBeUndefined();
-    // The release check reads the newest tag, so that tag alone is fetched
-    // first, and named for the test in MARFA_RELEASE_TAG.
     const fetchTag = steps[format + 1];
     expect(fetchTag?.name).toBe("Fetch the newest release tag");
     expect(fetchTag?.run).toContain("node scripts/release/newest-release.ts");
@@ -1602,13 +1526,7 @@ describe("each job reads its own answer", () => {
       "working-directory": "conformance",
       run: "pnpm exec vitest run --project generators src/utils/spec-citations.test.ts",
     });
-    // The build, typecheck and lint are jobs of their own, so that each one
-    // reports as soon as it can: see the next test.
     expect(steps.slice(format + 4)).toEqual([]);
-    // The tests wait until the pull request is ready: they are the job
-    // `Workspace tests`, which `ci/workspace-tests.test.ts` pins.
-    // A draft passes here with the rest skipped; `Draft CI` keeps it from
-    // merging, so no step of any job fails a draft for being one.
     const draftSteps = (all: Workflow["jobs"]) =>
       Object.entries(all).flatMap(([id, job]) =>
         (job.steps ?? [])
@@ -1616,7 +1534,6 @@ describe("each job reads its own answer", () => {
           .map(() => id),
       );
     expect(draftSteps(workflow("ci.yml").jobs)).toEqual([]);
-    // The witness: the same check finds a step that fails a draft.
     expect(
       draftSteps({
         "quick-checks": {
@@ -1626,15 +1543,11 @@ describe("each job reads its own answer", () => {
         },
       }),
     ).toEqual(["quick-checks"]);
-    // Nothing before the gated steps needs Rust, and nothing after does now
-    // that the version check, the one test that runs cargo, is left out.
     expect(steps.some((step) => step.uses?.includes("rust"))).toBe(false);
   });
 
   it("Typecheck is a job of its own, for the workspace, and Lint one for what ESLint reads, so that a failure of either is known in minutes", () => {
     const { jobs } = workflow("ci.yml");
-    // Only Typecheck builds: it is the one job before the release that shows
-    // the published client still builds, and nothing reads the build.
     for (const [name, output, commands] of [
       ["typecheck", "workspace", ["pnpm build", "pnpm typecheck"]],
       ["lint", "lint", ["pnpm lint"]],
@@ -1666,8 +1579,6 @@ describe("each job reads its own answer", () => {
     expect(build?.if).toBe(
       "${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}",
     );
-    // A push to `main` and the nightly run it once, in the live job, which
-    // builds it unless the pull request's `Core checks` did.
     const live = workflow("core-live.yml").jobs.live?.steps ?? [];
     const liveBuild = live.find((step) => step.run === "./build.sh");
     expect(liveBuild?.name).toBe("Build the Swift package");
@@ -1677,9 +1588,6 @@ describe("each job reads its own answer", () => {
       live.filter((step) => /cargo swift|\.\/build\.sh\b/.test(step.run ?? ""))
         .length,
     ).toBe(1);
-    // Both jobs restore one cache of cargo-swift before they build, so neither
-    // compiles it, and `main` saves it right after the build, so a job that is
-    // stopped later has still saved it.
     const keyOf = (list: typeof live) =>
       list.find((step) => step.run?.includes("key=marfa-cargo-swift-"))?.run;
     expect(keyOf(live)).toBeDefined();
@@ -1695,7 +1603,6 @@ describe("each job reads its own answer", () => {
     expect(at(live, "Save cargo-swift")).toBe(
       at(live, "Build the Swift package") + 1,
     );
-    // The Apple targets and the Xcode are the ones `core-live.yml` builds with.
     expect(
       steps.some((step) => step.uses === "./.github/actions/rust-toolchain"),
     ).toBe(true);
@@ -1723,7 +1630,6 @@ describe("each job reads its own answer", () => {
       expect(found, text).toHaveLength(1);
       return found[0]!;
     };
-    // A pull request still lints the core without telemetry.
     expect(
       stepWith("cargo clippy --locked -p marfa-core --all-targets").if,
     ).toBe(undefined);
@@ -1734,8 +1640,6 @@ describe("each job reads its own answer", () => {
     expect(release.run).toContain(
       "cargo clippy --locked --release -p marfa-core",
     );
-    // Both runs write one report file: each is read after its run and before
-    // the next, once, and the second only when its run was not skipped.
     const order = steps.filter(
       (step) =>
         (step.run?.includes("cargo nextest run") ?? false) ||
@@ -1764,8 +1668,6 @@ describe("each job reads its own answer", () => {
       !paths
         .filter((pattern) => pattern.startsWith("!"))
         .some((pattern) => filterMatches(pattern.slice(1), path));
-    // The script and its check, the crate and its lockfile, the workspace the
-    // crate's path dependency belongs to, and the compiler version.
     for (const path of [
       "core/bindings/swift/build.sh",
       "core/bindings/swift/check-targets.sh",
@@ -1780,7 +1682,6 @@ describe("each job reads its own answer", () => {
     ]) {
       expect(starts(path), path).toBe(true);
     }
-    // The crate depends on nothing outside `core/`.
     const manifest = readFileSync(
       join(ROOT, "core/bindings/swift/Cargo.toml"),
       "utf8",
@@ -1807,10 +1708,6 @@ describe("each job reads its own answer", () => {
   });
 });
 
-/**
- * Whether a workflow's `paths` filter pattern matches a path, as Actions reads
- * it: `**` crosses folders, and `**` followed by a slash matches none too.
- */
 function filterMatches(pattern: string, path: string): boolean {
   const source = pattern
     .split("**/")
@@ -1896,25 +1793,17 @@ describe("CodeQL", () => {
     const request = JSON.parse(match?.[1] ?? "[]") as string[];
     const otherwise = JSON.parse(match?.[2] ?? "[]") as string[];
     expect(request).toEqual(["actions", "javascript-typescript"]);
-    // The witness: the other events do analyze Rust, so the list can hold it.
     expect(otherwise).toEqual(["actions", "javascript-typescript", "rust"]);
-    // No job is skipped on a pull request, so none shows a name for a language
-    // it does not analyze.
     expect(job).not.toHaveProperty("strategy.matrix.exclude");
     expect(jobs.analyze?.if).toBe(analyzes);
-    // Each language is analyzed under its own category.
     const analyze = job.steps.find((step) => step.with?.category);
     expect(analyze?.with?.category).toBe("/language:${{ matrix.language }}");
   });
 
   it("skips the README's images and the deploy folder, which hold nothing it analyzes", () => {
-    // A JavaScript, TypeScript or Rust file added to either folder fails the
-    // test below that no skipped file is in a language it analyzes.
     const files = tracked().filter(
       (path) => path.startsWith("assets/") || path.startsWith("deploy/"),
     );
-    // The witness: both folders hold tracked files, so the filter has
-    // something to skip.
     expect(files).toContain("deploy/Dockerfile");
     expect(files.some((path) => path.startsWith("assets/"))).toBe(true);
     for (const path of files) {
@@ -1937,7 +1826,6 @@ describe("CodeQL", () => {
       ).toEqual([]);
     }
     expect(skips("conformance/spec/items.md")).toBe(true);
-    // No tracked file it skips is in a language it analyzes.
     expect(
       tracked().filter(
         (path) => skips(path) && /\.([cm]?[jt]sx?|rs)$/.test(path),
@@ -2011,7 +1899,6 @@ describe("what a job reads reaches it", () => {
       "conformance/vitest.config.ts",
     ]);
     expect(files).toContain("conformance/src/utils/target.ts");
-    // The harness tests reach the typed client through a helper.
     expect(files).toContain("conformance/src/client/api.ts");
     const read = [...files, "conformance/package.json", "pnpm-lock.yaml"];
     expect(read.filter((f) => !affected(f).has("mcp-conformance"))).toEqual([]);
@@ -2066,9 +1953,6 @@ describe("what a job reads reaches it", () => {
           `${job} keys its binary on ${source}`,
         ).toEqual([]);
       }
-      // Restored only for a pull request, and made newer than the checkout,
-      // which the device suite refuses a binary for not being. The shards
-      // that leave the device alone neither restore nor build it.
       const restore = steps.find((s) => s.id === "device");
       expect(restore?.if).toBe(
         "${{ matrix.binary && github.event_name == 'pull_request' }}",
@@ -2103,7 +1987,6 @@ describe("what a job reads reaches it", () => {
     const hooked = jobs["rust-contract"]?.steps ?? [];
     const released = jobs["rust-contract-release"]?.steps ?? [];
     const globs = hashedGlobs(hooked.find((s) => s.id === "key"));
-    // The two builds are keyed on the same files, and by a name of their own.
     expect(hashedGlobs(released.find((s) => s.id === "key"))).toEqual(globs);
     expect(hooked.find((s) => s.id === "key")?.run).toContain(
       "marfa-rust-server-hooks-",
@@ -2111,14 +1994,11 @@ describe("what a job reads reaches it", () => {
     expect(released.find((s) => s.id === "key")?.run).toContain(
       "marfa-rust-server-release-",
     );
-    // The witness: the helpers read a list, and tell a file in it from one out.
     expect(globs.length).toBeGreaterThan(0);
     expect(hashes(globs, "core/marfa-server/src/lib.rs")).toBe(true);
     expect(hashes(globs, "core/marfa-core/src/lib.rs")).toBe(false);
     expect(globs.some((glob) => glob.startsWith("!"))).toBe(false);
 
-    // Every file of every crate the server is built from, and what ties
-    // their versions and flags together.
     const read = tracked().filter(
       (path) =>
         crates.some((crate) => path.startsWith(`core/${crate}/`)) ||
@@ -2130,14 +2010,11 @@ describe("what a job reads reaches it", () => {
     );
     expect(read.length).toBeGreaterThan(0);
     expect(read.filter((path) => !hashes(globs, path))).toEqual([]);
-    // Every file the program embeds from outside `core/`.
     const embedded = embeddedOutsideCore((path) =>
       crates.some((crate) => path.startsWith(`core/${crate}/`)),
     );
     expect(embedded).toContain("openapi.json");
     expect(embedded.filter((path) => !hashes(globs, path))).toEqual([]);
-    // The crates the server is not built from are not in the key, or a change
-    // to the core would build the server again.
     for (const path of tracked().filter(
       (file) =>
         file.startsWith("core/") &&
@@ -2147,8 +2024,6 @@ describe("what a job reads reaches it", () => {
     )) {
       expect(hashes(globs, path), path).toBe(false);
     }
-    // Everything the key reads that the program is built from runs the
-    // server's shards, so that a changed input is never judged on the cache.
     for (const path of read.filter(
       (file) => !/(^|\/)tests\//.test(file) && !file.endsWith(".md"),
     )) {
@@ -2158,8 +2033,6 @@ describe("what a job reads reaches it", () => {
       ).toBe(true);
     }
 
-    // Restored only for a pull request, by the exact key; saved by `main`
-    // only, once the server is built.
     for (const steps of [hooked, released]) {
       const restore = steps.find((s) => s.id === "server");
       expect(restore?.if).toBe("${{ github.event_name == 'pull_request' }}");
@@ -2171,7 +2044,6 @@ describe("what a job reads reaches it", () => {
       );
       expect(save?.with?.key).toBe("${{ steps.key.outputs.key }}");
       expect(save?.with?.path).toBe(restore?.with?.path);
-      // What is restored is what is built where it misses: nothing builds on a hit.
       expect(steps.filter((s) => s.run?.includes("release.sh")).length).toBe(1);
       for (const name of [
         "Show the free disk space",
@@ -2199,9 +2071,6 @@ describe("what a job reads reaches it", () => {
       const embedded = embeddedOutsideCore((path) =>
         crates.some((crate) => path.startsWith(`core/${crate}/`)),
       );
-      // The witness: the scan finds a file outside `core/` that a crate
-      // embeds, so an empty list for these programs is a fact and not
-      // blindness.
       expect(embeddedOutsideCore(() => true)).toContain("openapi.json");
       expect(
         embedded.filter((path) => !hashes(globs, path)),
@@ -2239,8 +2108,6 @@ describe("what a job reads reaches it", () => {
         `${source} does not run the shards that drive the module`,
       ).toBe(true);
     }
-    // What the build writes, and what only tests it, is not what it is built
-    // from: keying on it would key the module on itself.
     for (const written of [
       "core/bindings/node/marfa-core.linux-x64-gnu.node",
       "core/bindings/node/index.js",
@@ -2252,8 +2119,6 @@ describe("what a job reads reaches it", () => {
         `the module is keyed on ${written}`,
       ).not.toEqual([]);
     }
-    // Restored only for a pull request, and made newer than the checkout,
-    // which the device suite refuses a module for not being.
     const restore = steps.find((s) => s.id === "module");
     expect(restore?.if).toBe(
       "${{ matrix.module && github.event_name == 'pull_request' }}",
@@ -2263,7 +2128,6 @@ describe("what a job reads reaches it", () => {
     expect(
       steps.find((s) => s.run === "touch core/bindings/node/*.node")?.if,
     ).toBe("${{ matrix.module && steps.module.outputs.cache-hit == 'true' }}");
-    // Built where it is not restored, and told to the suite.
     expect(
       steps.find((s) => s.name === "Build the Node module under test")?.run,
     ).toContain("run build:debug");
@@ -2274,7 +2138,6 @@ describe("what a job reads reaches it", () => {
   });
 });
 
-/** The conformance helpers: the modules beside the tests that are neither a test nor the benchmark's. */
 function helpers(): string[] {
   return tracked().filter(
     (path) =>
@@ -2290,12 +2153,6 @@ interface ConformanceConfig {
 }
 
 describe("what the jobs that run a script or a harness load from the helpers", () => {
-  /**
-   * What each job loads: the scripts it runs, the tests it runs and, for a
-   * Vitest run, the config and the setup files of the project it picks, and
-   * everything those import. Each job boots the server with
-   * `scripts/marfa-server.ts`, which spawns `run-server.mjs`.
-   */
   async function loaded(): Promise<Record<string, string[]>> {
     const { default: config } =
       (await import("../conformance/vitest.config.js")) as ConformanceConfig;
@@ -2321,7 +2178,6 @@ describe("what the jobs that run a script or a harness load from the helpers", (
         "conformance/scripts/garage.ts",
         ...boot.slice(0, 1),
       ]),
-      // The score judges its report, and it is run by Vitest from the config.
       "rust-contract-release": closure([
         "conformance/src/suites/compliance/hook-free-server.test.ts",
         "conformance/vitest.config.ts",
@@ -2337,14 +2193,12 @@ describe("what the jobs that run a script or a harness load from the helpers", (
     const reads = await loaded();
     const all = helpers();
     for (const [job, files] of Object.entries(reads)) {
-      // Every file the job loads, through any number of imports, runs it.
       expect(
         [...files, "conformance/scripts/run-server.mjs"].filter(
           (file) => !affected(file).has(job as Job),
         ),
         `${job} loads a file that does not run it`,
       ).toEqual([]);
-      // A helper it does not load leaves it out, and one it does load runs it.
       expect(
         all.filter(
           (file) => !files.includes(file) && affected(file).has(job as Job),
@@ -2358,9 +2212,6 @@ describe("what the jobs that run a script or a harness load from the helpers", (
         `${job} skips a helper it loads`,
       ).toEqual([]);
     }
-    // The witnesses: each job loads helpers the others do not, so each set
-    // was producible, and a stream helper no script or harness loads runs
-    // none of them but still runs every fixture.
     expect(reads["restore-drill"]).toContain("conformance/src/utils/drill.ts");
     expect(reads["mcp-conformance"]).not.toContain(
       "conformance/src/utils/drill.ts",
@@ -2395,8 +2246,6 @@ describe("the build without test hooks and its fixture", () => {
       ),
     );
     expect(key.length).toBeGreaterThan(0);
-    // Every file the build is made from, apart from the Rust tests and the
-    // Markdown, which the program does not embed.
     const built = tracked().filter(
       (path) =>
         hashes(key, path) &&
@@ -2406,7 +2255,6 @@ describe("the build without test hooks and its fixture", () => {
     expect(built).toContain("openapi.json");
     expect(built).toContain("core/marfa-server/src/lib.rs");
     expect(built.filter((path) => !release(path))).toEqual([]);
-    // The witness: a fixture is none of those, and the shards still run it.
     const fixtures = tracked().filter(
       (path) =>
         /^conformance\/src\/suites\/(compliance|correctness|sync)\/.*\.ts$/.test(
@@ -2430,14 +2278,12 @@ describe("the build without test hooks and its fixture", () => {
     expect(release(fixture)).toBe(true);
     for (const path of closure([fixture]))
       expect(release(path), path).toBe(true);
-    // Two compliance fixtures, as in a change that touches only fixtures.
     expect(
       runs([
         "conformance/src/suites/compliance/edge-events.test.ts",
         "conformance/src/suites/compliance/stream-credential.test.ts",
       ]),
     ).toEqual(["quick-checks", "workspace", ...OFFLINE, ...SERVER_SHARDS]);
-    // The same change with the fixture they boot.
     expect(runs([fixture])).toContain("rust-contract-release");
   });
 
@@ -2450,7 +2296,6 @@ describe("the build without test hooks and its fixture", () => {
         ).toContain("rust-contract-server");
       }
     }
-    // The device's group alone does not owe the build or the fixture.
     const device = classify(["core/marfa-core/src/store/mod.rs"]);
     expect(device["rust-contract-device"]).toBe(true);
     expect(device["rust-contract-release"]).toBe(false);
@@ -2470,7 +2315,6 @@ describe("what Lint reads", () => {
     expect(ignores).toContain("conformance/");
     expect(ignores).toContain("core/");
     expect(ignores).toContain("packages/client/src/generated/");
-    // A folder pattern, which the classifier's pattern must ignore a file in.
     for (const pattern of ignores) {
       expect(pattern, "an ignore this test cannot read").toMatch(
         /^(\*\*\/)?[\w.-]+(\/[\w.-]+)*\/(\*\*)?$/,
@@ -2484,7 +2328,6 @@ describe("what Lint reads", () => {
         `${pattern} is not ignored by the classifier`,
       ).toBe(true);
     }
-    // ESLint's own answer, for every file it could read, agrees with the classifier's.
     const eslint = new ESLint({ cwd: ROOT });
     const disagree: string[] = [];
     for (const path of code()) {
@@ -2502,14 +2345,11 @@ describe("what Lint reads", () => {
     const linted = code().filter((path) => !ESLINT_IGNORED.test(path));
     expect(linted.length).toBeGreaterThan(50);
     expect(linted.filter((path) => !affected(path).has("lint"))).toEqual([]);
-    // A rule that reads types reads what a linted file imports, in a folder
-    // ESLint ignores too.
     const reached = closure(linted);
     const typed = reached.filter((path) => ESLINT_IGNORED.test(path));
     expect(typed).toContain("conformance/src/utils/rust-score.ts");
     expect(typed).toContain("packages/client/src/generated/schema.ts");
     expect(typed.filter((path) => !affected(path).has("lint"))).toEqual([]);
-    // Nothing else runs it but a setting, or a path whose change runs every job.
     const settings =
       /(^|\/)(package\.json|tsconfig[^/]*\.json)$|^(pnpm-lock|pnpm-workspace)\.yaml$/;
     expect(
@@ -2522,8 +2362,6 @@ describe("what Lint reads", () => {
           !settings.test(path),
       ),
     ).toEqual([]);
-    // The witnesses: the files it skips were producible, and the same kinds
-    // of file in a place it reads run it.
     for (const path of [
       "conformance/src/suites/compliance/owner.test.ts",
       "conformance/src/utils/stream.ts",
@@ -2538,7 +2376,6 @@ describe("what Lint reads", () => {
     expect(affected("ci/ci-required.test.ts").has("lint")).toBe(true);
     expect(affected("packages/client/package.json").has("lint")).toBe(true);
     expect(affected("conformance/package.json").has("lint")).toBe(true);
-    // The tracked paths are the evidence: each skipped one exists.
     for (const path of ["conformance/src/utils/stream.ts", "openapi.json"]) {
       expect(tracked()).toContain(path);
     }
@@ -2561,13 +2398,9 @@ describe("what Lint reads", () => {
 describe("the command line on a Mac", () => {
   it("stays whole in the rule, because its server manager is launchd only on a Mac and no Apple-only cfg names the files that drive it", () => {
     const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
-    // The manager is chosen by the platform, in one place.
     expect(read("core/marfa-cli/src/server/service.rs")).toMatch(
       /if cfg!\(target_os = "macos"\) \{[\s\S]*?Ok\(Manager::Launchd\)/,
     );
-    // The upgrade and install flows reach it through the manager and
-    // `launchd`, and name no platform: the search for an Apple-only cfg does
-    // not find them, and a Linux run drives them through systemd.
     for (const path of [
       "core/marfa-cli/src/server/lifecycle.rs",
       "core/marfa-cli/src/server/docker.rs",
@@ -2577,7 +2410,6 @@ describe("the command line on a Mac", () => {
     expect(read("core/marfa-cli/src/server/lifecycle.rs")).not.toMatch(
       /target_os|target_vendor/,
     );
-    // The tests that run it on a Mac hold launchd's side, which only a Mac runs.
     expect(read("core/marfa-cli/tests/server.rs")).toMatch(
       /cfg!\(target_os = "macos"\)/,
     );
@@ -2590,7 +2422,6 @@ describe("the command line on a Mac", () => {
         expect.arrayContaining(["core-checks", "core"]),
       );
     }
-    // The witness: what no job reads on a Mac stays off it.
     expect([...affected("core/marfa-cli/COMMANDS.md")]).not.toContain(
       "core-checks",
     );
@@ -2600,23 +2431,18 @@ describe("the command line on a Mac", () => {
 describe("the classifier as CI runs it", () => {
   const script = resolve(ROOT, "scripts/ci-required.ts");
   const directory = mkdtempSync(join(tmpdir(), "marfa-ci-paths-"));
-  // Stands in for `gh` on PATH: it records each call, then prints what the
-  // first entry of `routes` whose key starts the request's path says (or
-  // fails for one that says `null`), and otherwise prints `response`, or
-  // fails when there is none.
   const fake = mkdtempSync(join(tmpdir(), "marfa-ci-gh-"));
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim();
   const commits: Record<string, string> = {};
 
-  /** The commit each one follows, for a diff of one change. */
   const parents: Record<string, string> = {};
 
   function commit(name: string, files: Record<string, string>) {
     try {
       parents[name] = git("rev-parse", "--quiet", "--verify", "HEAD");
     } catch {
-      // The first commit follows nothing.
+      // No HEAD before the first commit.
     }
     for (const [path, text] of Object.entries(files)) {
       mkdirSync(dirname(join(directory, path)), { recursive: true });
@@ -2662,7 +2488,6 @@ describe("the classifier as CI runs it", () => {
     commit("fixture", {
       "conformance/src/suites/compliance/owner.test.ts": "export {};\n",
     });
-    // One commit for each kind of change the shards are chosen by.
     commit("core", { "core/marfa-core/src/store/mod.rs": "// store\n" });
     commit("cli", { "core/marfa-cli/src/main.rs": "// main\n" });
     commit("serverRs", { "core/marfa-server/src/lib.rs": "// lib\n" });
@@ -2757,7 +2582,6 @@ process.stdout.write(fs.readFileSync(file("response")));
     });
   }
 
-  /** The matrix and the projects of the shards a run owes. */
   const owed = (shards: typeof SHARDS) => ({
     "rust-shards": JSON.stringify({ include: shards }),
     "rust-projects": projectsOf(shards).join(","),
@@ -2813,7 +2637,6 @@ process.stdout.write(fs.readFileSync(file("response")));
     );
 
     it("lists the shards, and a lane's shards belong to its projects", () => {
-      // The witness: both lanes hold shards, and every project is in one.
       expect(device.length).toBeGreaterThan(0);
       expect(server.length).toBeGreaterThan(0);
       expect(projectsOf(SHARDS)).toEqual([
@@ -2830,7 +2653,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         projectsOf(SHARDS.filter((s) => s.lane === "rust-contract-server")),
       ).toEqual(["correctness", "sync", "compliance"]);
       expect(new Set(names(SHARDS)).size).toBe(SHARDS.length);
-      // An answer names the shards of the groups it runs, in list order.
       expect(
         names(shardsFor(classify(["core/marfa-core/src/store/mod.rs"]))),
       ).toEqual(device);
@@ -2843,9 +2665,7 @@ process.stdout.write(fs.readFileSync(file("response")));
           s.args.includes(`--project ${project}`),
         );
         expect(of.length, project).toBeGreaterThan(0);
-        // One lane holds all of a project.
         expect(new Set(of.map((s) => s.lane)).size, project).toBe(1);
-        // A project split in shards names every one of them.
         const total = of
           .map((s) => /--shard=\d+\/(\d+)/.exec(s.args)?.[1])
           .filter((n) => n !== undefined);
@@ -2922,7 +2742,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         expect(names(matrix.include)).toEqual(
           names(SHARDS).filter((slug) => slugs.includes(slug)),
         );
-        // The score judges the projects of the shards that run, no fewer.
         expect(answer["rust-projects"]).toBe(
           projectsOf(matrix.include).join(","),
         );
@@ -2998,8 +2817,6 @@ process.stdout.write(fs.readFileSync(file("response")));
     );
     expect(quick(server)).toEqual(["quick-checks", "workspace", "lint"]);
     expect(server.full).toBe("false");
-    // Documentation names no quick job but the format check, which `Quick checks`
-    // runs for every change.
     const docs = outputs(
       "pull_request",
       commits.base ?? "",
@@ -3045,7 +2862,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         },
         { GITHUB_ACTOR: actor },
       );
-    // The witness: the same change by a person runs jobs.
     expect(pullRequest(false, "a-person")).toMatchObject({
       "quick-checks": "true",
       workspace: "true",
@@ -3057,7 +2873,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         full: "false",
       });
     }
-    // Only a pull request is held.
     expect(
       run("workflow_dispatch", {}, { GITHUB_ACTOR: "dependabot[bot]" }),
     ).toMatchObject({ "quick-checks": "true", full: "true" });
@@ -3093,9 +2908,7 @@ process.stdout.write(fs.readFileSync(file("response")));
     expect(JOBS.filter((job) => night[job] === "true")).toEqual(
       JOBS.filter((job) => NIGHTLY_JOBS.includes(job)),
     );
-    // The Swift package is built by `core.yml`'s live job on the same night.
     expect(NIGHTLY_JOBS).toEqual(["rust-contract-macos", "core-checks"]);
-    // The pull request's lanes are untouched by the nightly's answer.
     expect(forNightly()).toEqual(
       Object.fromEntries(JOBS.map((job) => [job, NIGHTLY_JOBS.includes(job)])),
     );
@@ -3119,10 +2932,6 @@ process.stdout.write(fs.readFileSync(file("response")));
       conclusion: "success",
     });
 
-    /**
-     * The push's outputs, with `gh` answering `runs` for the commit before
-     * it, or failing for `undefined`, or printing a string as it is.
-     */
     function pushed(
       before: string,
       after: string,
@@ -3130,7 +2939,6 @@ process.stdout.write(fs.readFileSync(file("response")));
       options: {
         forced?: boolean;
         env?: Record<string, string | undefined>;
-        /** What `gh` answers by the start of the request's path; `null` fails. */
         routes?: Record<string, unknown>;
       } = {},
     ): { output: Record<string, string>; calls: string[] } {
@@ -3174,7 +2982,6 @@ process.stdout.write(fs.readFileSync(file("response")));
       expect(calls).toEqual([
         `api repos/example/marfa/actions/workflows/ci.yml/runs?head_sha=${before}&status=success&per_page=100`,
       ]);
-      // A dispatch on that commit is a run the release gate accepts too.
       expect(
         pushed(before, commits.instructions ?? "", [
           green(before, "workflow_dispatch", "some-branch"),
@@ -3278,12 +3085,10 @@ process.stdout.write(fs.readFileSync(file("response")));
         minute: number;
       }
       interface Ran {
-        /** The commit the run is for. */
         sha: string;
         id: number;
         event?: string;
         branch?: string | null;
-        /** Whether the whole run is over. */
         running?: boolean;
         jobs: Result[];
       }
@@ -3301,7 +3106,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         jobs,
       });
 
-      /** The answers `gh` gives for runs of this workflow and their jobs. */
       function world(list: Ran[]): Record<string, unknown> {
         const routes: Record<string, unknown> = {
           [LIST]: {
@@ -3336,7 +3140,6 @@ process.stdout.write(fs.readFileSync(file("response")));
       }
 
       const c = (name: string) => commits[name] ?? "";
-      /** `Core checks` is the one job that is left out. */
       const leftOut = { ...every("true"), "core-checks": "false" };
       const everyJob = every("true");
       const push = (
@@ -3362,8 +3165,6 @@ process.stdout.write(fs.readFileSync(file("response")));
       });
 
       it("runs the job when an earlier attempt of it failed on the pushed commit", () => {
-        // A rerun of every job classifies again, and the failed attempt is
-        // still among the run's jobs.
         const before = ran(c("serverRs"), 1, passed(1));
         expect(
           push(c("serverRs"), c("rules"), [
@@ -3371,7 +3172,6 @@ process.stdout.write(fs.readFileSync(file("response")));
             before,
           ]).output,
         ).toEqual(everyJob);
-        // A first attempt that has no result yet says nothing.
         expect(
           push(c("serverRs"), c("rules"), [
             { ...ran(c("rules"), 2), running: true },
@@ -3381,20 +3181,14 @@ process.stdout.write(fs.readFileSync(file("response")));
       });
 
       it("passes over commits with no result, up to the commit that has one, and judges every path since", () => {
-        // `cliFixture` is the commit before, and it has no run: a newer push
-        // replaced its waiting run.
         const list = [ran(c("lock"), 1, passed(1))];
         expect(push(c("cliFixture"), c("deviceFixture"), list).output).toEqual(
           leftOut,
         );
-        // `lock` changed a Cargo.lock, which a Mac builds from, so a pass on the
-        // commit before it covers nothing that follows.
         expect(
           push(c("lock"), c("cliFixture"), [ran(c("rules"), 1, passed(1))])
             .output,
         ).toEqual(everyJob);
-        // The push alone reaches no Mac job, but a commit between the pass and
-        // this push did: `cli` changed the command line.
         expect(
           push(c("serverRs"), c("rules"), [ran(c("core"), 1, passed(1))])
             .output,
@@ -3424,8 +3218,6 @@ process.stdout.write(fs.readFileSync(file("response")));
           expect(
             push(c("deviceFixture"), c("correctnessFixture"), list).output,
           ).toEqual(leftOut);
-          // The witness: the same result as a pass is what leaves it out, and
-          // with no pass behind it the job runs.
           expect(
             push(c("deviceFixture"), c("correctnessFixture"), [
               list[0] ?? ran("", 0),
@@ -3442,7 +3234,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         expect(push(c("cliFixture"), c("deviceFixture"), list).output).toEqual(
           everyJob,
         );
-        // The witness: without the failure the same push leaves it out.
         expect(
           push(c("cliFixture"), c("deviceFixture"), [list[1] ?? ran("", 0)])
             .output,
@@ -3452,15 +3243,12 @@ process.stdout.write(fs.readFileSync(file("response")));
       it("counts every attempt: a failure runs the job unless a later success on that commit replaces it", () => {
         const before = c("serverRs");
         const after = c("rules");
-        // A rerun of the failed job passed.
         expect(
           push(before, after, [ran(before, 1, failed(1), passed(2))]).output,
         ).toEqual(leftOut);
-        // A rerun that failed after a pass.
         expect(
           push(before, after, [ran(before, 1, passed(1), failed(2))]).output,
         ).toEqual(everyJob);
-        // The failure of the nightly after a push's pass, and the other way.
         expect(
           push(before, after, [
             ran(before, 1, passed(1)),
@@ -3473,7 +3261,6 @@ process.stdout.write(fs.readFileSync(file("response")));
             { ...ran(before, 2, passed(3)), event: "schedule" },
           ]).output,
         ).toEqual(leftOut);
-        // A failure and a pass at one moment: the pass does not replace it.
         expect(
           push(before, after, [ran(before, 1, failed(1), passed(1))]).output,
         ).toEqual(everyJob);
@@ -3529,8 +3316,6 @@ process.stdout.write(fs.readFileSync(file("response")));
       });
 
       it("runs the job when the only pass is on a commit that is not an ancestor", () => {
-        // `lock` follows this push's commit before, and an unknown commit is
-        // no ancestor of anything.
         for (const sha of [c("lock"), "f".repeat(40)]) {
           expect(
             push(c("serverRs"), c("rules"), [ran(sha, 1, passed(1))]).output,
@@ -3562,7 +3347,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         expect(calls.at(-1)).toBe(
           `api ${REPO}/runs/1/jobs?filter=all&per_page=100&page=2`,
         );
-        // Too many pages is a doubt, not a pass.
         const huge = Array.from({ length: 600 }, (_, index) => filler(index));
         expect(
           push(c("serverRs"), c("rules"), [
@@ -3617,7 +3401,6 @@ process.stdout.write(fs.readFileSync(file("response")));
           expect(push(c("serverRs"), c("rules"), routes).output).toEqual(
             everyJob,
           );
-          // Without the break, the same push leaves it out.
           expect(
             push(
               c("serverRs"),
@@ -3662,7 +3445,6 @@ process.stdout.write(fs.readFileSync(file("response")));
         const before = c("rename");
         const { output } = pushed(before, c("instructions"), [green(before)]);
         expect(output).toEqual(skipped);
-        // The Core checks pass of an older commit does not stand in for it.
         expect(
           push(before, c("instructions"), [ran(c("docs"), 1, passed(1))])
             .output,

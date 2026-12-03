@@ -1,31 +1,3 @@
-/**
- * What a published release shipped stays as it shipped.
- *
- * A release's databases must keep opening, and a migration's SQL is what makes
- * them. `core/marfa-server/src/db/pinned.rs` pins each migration's digest, but a
- * pin is rewritten in the same change as the edit it guards, so the pin alone
- * lets an edit through (v0.0.88 edited `0001` in place and could not open a
- * v0.0.87 database). This test compares the tree with the newest published tag
- * and holds three things the tag has to what the tag has:
- *
- * - every migration file, byte for byte;
- * - every entry of `PINS` (version, file and holds), so a released version
- *   cannot be pointed at another file, dropped or re-pinned;
- * - every entry of the device store's `SHAPES`, which must be a prefix of the
- *   tree's list. Whether a store a release wrote still opens is
- *   `OLDEST_UPGRADED`'s choice in `core/marfa-core/src/store/open.rs`, not
- *   this test's.
- *
- * Something the tag lacks is new, and allowed. The Rust tests tie `PINS` and
- * `SHAPES` to what the build makes, so together they cover a change the files
- * alone would miss.
- *
- * In `Quick checks` the `Fetch the newest release tag` step fetches the tag
- * and names it in `MARFA_RELEASE_TAG`. Elsewhere the test chooses from the
- * local tags, and a checkout with none fails here, loudly, since a skip would
- * be a silent pass. It reads git from the repository root, so it works in a
- * linked worktree.
- */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -67,7 +39,6 @@ const atTag = (tag: string, path: string): string => {
 
 const atHead = (path: string): string => readFileSync(`${ROOT}${path}`, "utf8");
 
-/** The files a tag holds under a folder, with the blob id of each. */
 export function treeBlobs(tag: string, folder: string): Map<string, string> {
   const listing = git("ls-tree", "-r", tag, "--", folder);
   const blobs = new Map<string, string>();
@@ -87,7 +58,6 @@ const hashHere = (path: string): string | undefined => {
   }
 };
 
-/** Each `PINS` entry of `pinned.rs`, by version, as `file holds`. */
 export function pins(source: string): Map<string, string> {
   const start = source.indexOf("const PINS");
   const table = source.slice(start, source.indexOf("];", start));
@@ -105,7 +75,6 @@ export function pins(source: string): Map<string, string> {
   return found;
 }
 
-/** The `SHAPES` of the store's opening tests, by version, as the hash. */
 export function shapes(source: string): Map<string, string> {
   const start = source.indexOf("const SHAPES");
   const body = source.slice(start, source.indexOf("];", start));
@@ -116,11 +85,6 @@ export function shapes(source: string): Map<string, string> {
   return found;
 }
 
-/**
- * What a release holds that the tree lacks or has changed. `here` answers
- * undefined for what is absent. The two cases need different words: a branch
- * behind the tag lacks what the tag has, and must not add a duplicate.
- */
 export function frozenProblems(
   tag: string,
   what: string,
@@ -187,7 +151,6 @@ describe("a migration a release has shipped", () => {
   const tag = releaseTag();
 
   it("is never edited, deleted or renamed", () => {
-    // A stale fetch shows here: the tag this run compared with.
     console.log(
       `Migrations compared with the newest published release, ${tag}`,
     );

@@ -1,4 +1,3 @@
-// Exercises the signing step and the reading proof of the signed server.
 import {
   chmodSync,
   mkdtempSync,
@@ -120,7 +119,6 @@ describe("the release signs the programs in a job of its own", () => {
     const step = sign.steps[signing];
     expect(step?.if).toBe("github.event_name == 'push'");
     expect(step?.["continue-on-error"]).toBeUndefined();
-    // Exactly one of the two runs: a run that signed neither would pack unsigned programs.
     expect(sign.steps[adHoc]?.if).toBe("github.event_name != 'push'");
     expect(sign.steps[adHoc]?.["continue-on-error"]).toBeUndefined();
     expect(JSON.stringify(sign.steps[adHoc])).not.toContain("secrets.");
@@ -139,7 +137,6 @@ describe("the release signs the programs in a job of its own", () => {
       (candidate.run ?? "").includes("pack-programs.sh"),
     );
     expect(packing?.run).toContain("marfa-$VERSION-darwin-arm64.tar.gz");
-    // A tag run holds the archive's programs to the release's team; a dry run has no team.
     expect(packing?.env?.MARFA_EXPECT_TEAM).toBe(
       "${{ github.event_name == 'push' && secrets.APPLE_TEAM_ID || '' }}",
     );
@@ -240,8 +237,6 @@ describe("prove-reading.sh holds the signed server to the reader's protocol", ()
   const PROVE = join(ROOT, "scripts", "release", "prove-reading.sh");
   const FIXTURES = join(ROOT, "core", "marfa-enrichment", "fixtures");
 
-  // A stand-in for `marfa-server`. As a reading child it ends with status 3 and no frame
-  // unless started as `isolated/parent.rs` starts one.
   function stand_in(frame: string, status: number, text: string) {
     return `#!/bin/bash
 [ "$1" = --marfa-enrichment-child ] || { echo 'Setup code: 4815-1623'; echo 'the server log line'; exit 0; }

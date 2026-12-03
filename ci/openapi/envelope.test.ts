@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { document as committed } from "./document.js";
 
-/**
- * Every list and search answers `{data, next_cursor}`, both required and
- * nothing else beside them but the siblings some doors declare about the
- * answer. The conformance suite holds the served bodies to this; this holds
- * the document to it, so a door that publishes a page shape of its own fails
- * here rather than in a generated client.
- */
-
 interface Schema {
   $ref?: string;
   allOf?: Schema[];
@@ -33,7 +25,6 @@ interface Document {
   components?: { schemas?: Record<string, Schema> };
 }
 
-/** The keys a page may carry beside `data` and `next_cursor`, by component. */
 const SIBLINGS: Record<string, { required: string[]; optional: string[] }> = {
   TrashPage: { required: ["retention_days"], optional: [] },
   AppVendorDataPage: {
@@ -67,19 +58,6 @@ function joined(left: Shape, right: Shape): Shape {
   };
 }
 
-/**
- * Each object a response schema may answer: its own properties and required
- * keys, and the components it reached on the way. Every keyword at one level
- * applies at once, so a `$ref`, its siblings and each `allOf` branch add to
- * the same object, while each `oneOf` or `anyOf` branch is an object of its
- * own. A page is found however it is declared, so an inline one or one
- * composed across an `allOf` is held to the same shape as one named by
- * reference.
- *
- * `refs` holds the references being expanded on the way down rather than
- * every one seen, because the same component named twice side by side is
- * not a cycle.
- */
 function shapesOf(
   schema: Schema | undefined,
   document: Document,
@@ -139,17 +117,6 @@ function shapesOf(
 const isPage = (shape: Shape) =>
   shape.properties.has("data") && shape.properties.has("next_cursor");
 
-/**
- * Every door that answers a success with a JSON page, and each page shape
- * it answers. Each status and media type is judged on its own, so keys two
- * different answers declare are never added together into a page neither
- * is.
- *
- * **A union counts only when every branch is a page, and one whose branches
- * disagree throws, naming the door.** Such a door answers a page on some
- * calls and not others: left out of the count, the only sign would be a
- * number one short, with nothing saying which door fell away.
- */
 function pagesIn(document: Document): Map<string, Shape[]> {
   const out = new Map<string, Shape[]>();
   for (const [path, methods] of Object.entries(document.paths)) {
@@ -293,7 +260,6 @@ describe("finding the pages in a document", () => {
         },
       }),
     ).toEqual([]);
-    // The witness: a whole page on either answer is found.
     expect(
       doorsOf({
         paths: {
@@ -395,7 +361,6 @@ describe("finding the pages in a document", () => {
   });
 
   it("expands one component named twice side by side", () => {
-    // The witness for the cycle guard: a repeat that is not a cycle passes.
     expect(
       doorsOf({
         paths: {

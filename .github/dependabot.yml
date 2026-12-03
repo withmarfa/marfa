@@ -1,41 +1,12 @@
 version: 2
 updates:
-  # One npm entry at the workspace root, not one per package.
-  #
-  # This repository is a single pnpm workspace with one lockfile at the root.
-  # A job that runs at `/` reads `pnpm-workspace.yaml`, expands the globs in
-  # it, and pulls in every member manifest, so the root already covers every
-  # package. Naming the members separately buys no coverage. It makes one job
-  # walk the same workspace once per directory.
-  #
-  # Naming members is not a way to widen coverage, and it costs. Each named
-  # directory is another pass over the same workspace, and enough of them
-  # kill the run at Dependabot's time limit, which is fixed on GitHub's side
-  # and cannot be raised. The only lever is how much work the job does, so
-  # it walks the workspace once.
-  #
-  # The root entry is also the one that cannot go stale: a package added to
-  # `pnpm-workspace.yaml` is covered with no change here. Its one gap is an
-  # npm manifest placed outside the workspace, which needs an entry of its
-  # own. There is one: `core/bindings/node`, which has its own lockfile and
-  # is built with `pnpm --ignore-workspace`. Its entry is further down.
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "monthly"
-    # Two groups rather than one bucket of everything. A single `*` group
-    # puts every bump behind one review, majors included, and such a pull
-    # request does not get merged. Minor and patch updates usually land
-    # together on a green run; majors have to be read one at a time and
-    # should not hold the rest hostage.
-    #
     # Order is load-bearing. A dependency joins the first group it matches, so
     # the minor and patch group has to come first for the major group to
     # receive anything.
-    #
-    # This split is about mergeability, not about the time limit. It adds one
-    # more pass to the job rather than removing any; the single directory
-    # above is what pays for it.
     groups:
       npm-minor-and-patch:
         applies-to: "version-updates"
@@ -58,27 +29,12 @@ updates:
     labels:
       - "dependencies"
     ignore:
-      # TypeScript majors, because `typescript-eslint` declares
-      # `typescript: >=4.8.4 <6.1.0`. Taking TypeScript 7 trades the compiler
-      # upgrade for losing lint entirely, which is the wrong way round.
-      #
-      # Grouping does not cover this. A major nothing can accept sits in the
-      # major group and takes every other major down with it, so the block
-      # belongs where the update is proposed rather than being rediscovered
-      # on each pull request. Minor and patch releases of the current major
-      # still flow.
-      #
+      # typescript-eslint declares `typescript: >=4.8.4 <6.1.0`, so a TypeScript major would lose lint.
       # Lift it when `npm view typescript-eslint peerDependencies` shows a
       # range admitting 7.x, and only once lint passes on the new compiler.
       - dependency-name: "typescript"
         update-types:
           - "version-update:semver-major"
-  # Every action is pinned by commit, with its version in the comment after it
-  # (`ci/actions-pinned.test.ts`), and Dependabot moves the commit and the
-  # comment together. `/` covers the workflows only: a composite action under
-  # `.github/actions/` is read through the glob. Each directory gets a pull
-  # request of its own, so the limit is one per directory
-  # (`ci/actions-pinned.test.ts`).
   - package-ecosystem: "github-actions"
     directories:
       - "/"
@@ -92,13 +48,6 @@ updates:
     open-pull-requests-limit: 3
     labels:
       - "dependencies"
-  # The Node binding is outside the pnpm workspace on purpose, so the root
-  # entry never reads it. It has its own manifest and lockfile and needs its
-  # own entry, and a `pnpm-workspace.yaml` of its own: Dependabot runs `pnpm
-  # update -r` here, which without that file works in the root workspace and
-  # changes nothing in this folder (`ci/dependabot.test.ts`). Minor and patch
-  # updates share one group, and a major is a pull request of its own. Two can be
-  # open, so that an open major does not hold back the group.
   - package-ecosystem: "npm"
     directory: "/core/bindings/node"
     schedule:
@@ -114,16 +63,6 @@ updates:
     open-pull-requests-limit: 2
     labels:
       - "dependencies"
-  # Two Cargo workspaces, each with its own `Cargo.lock`, and Dependabot reads
-  # one lockfile per entry. `core/Cargo.toml` is the core's workspace, which
-  # holds `marfa-core`, `marfa-cli` and the Node binding's crate.
-  # `core/bindings/swift` is excluded from it and declares its own
-  # `[workspace]`, so the entry for `/core` never sees it.
-  #
-  # A single group for minor and patch updates, with majors as separate pull
-  # requests. For Cargo, Dependabot applies the pre-1.0 rule: a `0.x` crate
-  # moving to a new minor (`0.40` to `0.41`) is a major update, so it gets its
-  # own pull request and does not join the group.
   - package-ecosystem: "cargo"
     directory: "/core"
     schedule:
@@ -140,15 +79,12 @@ updates:
     labels:
       - "dependencies"
     ignore:
-      # `matchit` is the router `axum` pins at one exact version, and the
-      # server's CORS preflight matches paths with it as `axum` does. It moves
-      # when `axum` does.
+      # axum 0.8.9 pins `matchit =0.8.4`, and the CORS preflight must route as axum does.
       - dependency-name: "matchit"
         update-types:
           - "version-update:semver-minor"
           - "version-update:semver-major"
-      # On macOS, `notify` 9 wakes each idle watch twice a second and holds
-      # file descriptors for it.
+      # notify 9.0.0 wakes each idle macOS watch every 0.5 s (`RUNLOOP_STOP_RECHECK_SECONDS` in `fsevent.rs`).
       - dependency-name: "notify"
         update-types:
           - "version-update:semver-major"
@@ -168,23 +104,12 @@ updates:
     labels:
       - "dependencies"
     ignore:
-      # `uniffi` stays on 0.31 because `build.sh` generates the Swift glue with
-      # `cargo-swift`, which embeds one UniFFI bindgen, `=0.31.1` in its
-      # newest release, 0.11.1. A crate built with 0.32 writes metadata that
-      # bindgen cannot read, and the build stops at "Could not generate
-      # UniFFI bindings". The `uniffi_*` crates are not declared here, so
-      # this entry covers all of them. Patch releases still flow.
-      #
-      # Lift it when `cargo info cargo-swift` shows a release that embeds the
-      # 0.32 bindgen, and only once `build.sh` passes with that release and
-      # `uniffi = "0.32"`. The `Core checks` step "Build the Swift package"
-      # fails a pull request for which it does not.
+      # cargo-swift 0.11.1 embeds `uniffi_bindgen =0.31.1`, which cannot read the metadata of a crate built with 0.32.
+      # Lift it when a cargo-swift release embeds the 0.32 bindgen and `build.sh` passes with it.
       - dependency-name: "uniffi"
         update-types:
           - "version-update:semver-minor"
           - "version-update:semver-major"
-      # `notify` arrives through `marfa-core`; the `/core` entry says why it
-      # stays on 8.
       - dependency-name: "notify"
         update-types:
           - "version-update:semver-major"

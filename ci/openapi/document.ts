@@ -1,14 +1,9 @@
 import { readFileSync } from "node:fs";
 
-/** The committed `openapi.json`, parsed once. */
 export const document = JSON.parse(
   readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as Record<string, unknown>;
 
-/**
- * Follow every local `$ref` in `node` to what it names. A reference met again
- * on the way down stays as it is, so a cycle ends instead of looping.
- */
 export function inlineRefs(
   node: unknown,
   root: Record<string, unknown> = document,

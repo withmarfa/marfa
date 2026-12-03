@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-/** `[key, words]` pairs from one table of GLOSSARY.md's "Access words" section. */
 type Pairs = [string, string][];
 
 function glossaryTables(): { levels: Pairs; rows: Pairs; powers: Pairs } {
@@ -35,7 +34,6 @@ function glossaryTables(): { levels: Pairs; rows: Pairs; powers: Pairs } {
   };
 }
 
-/** `[a, b]` string pairs of a `pub const NAME: [(&str, &str); N] = [...]` in the CLI. */
 function cliPairs(name: string): Pairs {
   const source = readFileSync(
     new URL("../core/marfa-cli/src/access.rs", import.meta.url),
@@ -51,11 +49,6 @@ function cliPairs(name: string): Pairs {
   );
 }
 
-/**
- * The words the server's approval pages use, read from the source that holds
- * them: the title of each level, of each named power and of each row that is
- * not one item type, keyed as the glossary keys them.
- */
 function serverWords(): {
   levels: Map<string, string>;
   powers: Map<string, string>;

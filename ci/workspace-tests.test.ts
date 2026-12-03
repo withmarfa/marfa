@@ -1,9 +1,3 @@
-/**
- * The workspace's tests are one job of `ci.yml`, `workspace-tests`, which
- * runs when the workspace changed and the pull request is not a draft. The
- * quick job runs no test, so that its format check, classifier test and
- * reference check report as soon as they can. `Full CI` waits for both.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";

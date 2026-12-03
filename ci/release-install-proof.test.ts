@@ -1,4 +1,3 @@
-// Exercises the workflow's install proof.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

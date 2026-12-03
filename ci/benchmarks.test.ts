@@ -1,9 +1,3 @@
-/**
- * The nightly benchmarks judge the Rust server: a release build without test
- * hooks, which both jobs download and boot through `MARFA_SERVER_BIN`. The
- * performance, load and hydration projects are in no other workflow, so what
- * this one boots is the only server that judges them.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -87,8 +81,6 @@ describe("the nightly benchmarks", () => {
     expect([report?.needs ?? []].flat()).toContain("benchmarks");
     expect(report?.if).toContain("failure()");
     expect(report?.if).toContain("schedule");
-    // Their only verdict is the job's exit status, so none of their files may
-    // be among the fixtures the gate's score judges.
     expect(CONTRACT_PROJECTS).not.toContain("performance");
     expect(CONTRACT_PROJECTS).not.toContain("load");
     expect(CONTRACT_PROJECTS).not.toContain("hydration");

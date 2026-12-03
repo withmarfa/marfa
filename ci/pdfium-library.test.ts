@@ -1,11 +1,3 @@
-/**
- * The PDFium library a release or a CI run links is the one the repository
- * names. `native/pdfium.sh` unpacks the saved library, hashes what it holds and
- * compares it with `native/pdfium-libraries.txt`, so a library that a cache
- * holds is never trusted on the word of its own entry. The script is run here
- * on a copy of the native folder against archives made in the test, and builds
- * nothing.
- */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -37,7 +29,6 @@ const TARGETS = [
 const sha256 = (data: Buffer | string): string =>
   createHash("sha256").update(data).digest("hex");
 
-/** The hash `tree_hash` in lib.sh makes: every file's hash and path, sorted. */
 function treeHash(folder: string): string {
   const files: string[] = [];
   const walk = (dir: string): void => {
@@ -87,13 +78,9 @@ describe("native/pdfium.sh on a saved library", () => {
   let count = 0;
 
   interface Setup {
-    /** What the file names for the target: the saved library's hash, another, or nothing. */
     names?: "the library" | "another" | "nothing";
-    /** The file names the library, but for another target. */
     otherTarget?: boolean;
-    /** The library changes after its hash was taken. */
     tamper?: boolean;
-    /** The archive holds a link. */
     link?: boolean;
     unpinned?: boolean;
   }
@@ -111,7 +98,6 @@ describe("native/pdfium.sh on a saved library", () => {
       { encoding: "utf8" },
     ).trim();
 
-    // The library as the build saves it.
     const tree = join(dir, "tree");
     mkdirSync(join(tree, "lib"), { recursive: true });
     mkdirSync(join(tree, "include", "pdfium"), { recursive: true });

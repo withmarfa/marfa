@@ -1,27 +1,14 @@
-/**
- * Every example in `openapi.json` is an answer, or a value, its own schema
- * accepts, and the times and IDs it shows are written the way Marfa writes
- * them. An example that drifts from its schema teaches the wrong shape to a
- * reader and to a code generator alike.
- */
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { document } from "./document.js";
 
 type Json = Record<string, unknown>;
 
-/** A UUIDv7 in lowercase, the form of every ID Marfa creates. */
 const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** A time in UTC with milliseconds: `2026-10-03T09:30:00.000Z`. */
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/**
- * A media type whose example is the raw text of the body, not a value of its
- * schema: a stream's schema describes one frame, and its example shows the
- * stream.
- */
 const RAW_TEXT = new Set(["text/event-stream"]);
 
 function resolve(ref: string, root: Json): unknown {
@@ -39,10 +26,6 @@ function resolve(ref: string, root: Json): unknown {
   return target;
 }
 
-/**
- * The schema with every reference replaced by what it names. A reference with
- * keywords beside it is both at once, so it becomes an `allOf` of the two.
- */
 function inline(node: unknown, root: Json): unknown {
   if (Array.isArray(node)) return node.map((child) => inline(child, root));
   if (node === null || typeof node !== "object") return node;
@@ -60,12 +43,6 @@ function inline(node: unknown, root: Json): unknown {
   return out;
 }
 
-/**
- * Refuse a property the schema does not declare, so an example that names a
- * field the document never described fails. A property bag with no
- * `properties`, a declared record and each branch of an `allOf` stay as they
- * are: the `allOf` itself refuses what no branch declared.
- */
 function closed(node: unknown, isAllOfBranch = false): unknown {
   if (Array.isArray(node)) return node.map((child) => closed(child));
   if (node === null || typeof node !== "object") return node;
@@ -93,12 +70,6 @@ interface Example {
   schema: unknown;
 }
 
-/**
- * Every example in the document, with the schema it must satisfy: a media
- * type's `example` and each of its `examples` against its `schema`, a
- * parameter's against its `schema`, and any other `example` against the schema
- * it sits in.
- */
 function examples(doc: Json): Example[] {
   const out: Example[] = [];
   const visit = (node: unknown, where: string) => {
@@ -138,7 +109,6 @@ function examples(doc: Json): Example[] {
   return out;
 }
 
-/** The examples that a schema of the same document does not accept. */
 function mismatches(doc: Json): string[] {
   const ajv = new Ajv2020({
     strict: false,
@@ -158,18 +128,11 @@ function mismatches(doc: Json): string[] {
 }
 
 interface Leaf {
-  /** The field the value sits in, or empty for a value in a list or at the top. */
   name: string;
   value: unknown;
   where: string;
 }
 
-/**
- * Every value an example shows, with the name of the field that holds it: an
- * example set on a field, a parameter, a named schema, a media type (`example`
- * and each of `examples`), and the JSON frames of a stream's raw text. A
- * property that is itself called `example` is a field, not the keyword.
- */
 function leaves(doc: Json): Leaf[] {
   const out: Leaf[] = [];
   const value = (node: unknown, where: string, name: string): void => {
@@ -242,13 +205,8 @@ function leaves(doc: Json): Leaf[] {
   return out;
 }
 
-/** The name of a type or an edge type, which an `id` shows instead of a UUID. */
 const TYPE_NAME = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 
-/**
- * A field called `id` or ending `_id` shows a lowercase UUIDv7 unless it is
- * listed here, each with where it holds something else and why.
- */
 const NOT_A_UUID: {
   field: RegExp;
   at?: RegExp;
@@ -284,10 +242,6 @@ const NOT_A_UUID: {
   },
 ];
 
-/**
- * How many `id` and `*_id` examples the document shows, the ones that are not
- * a lowercase UUIDv7, and the allowances nothing used.
- */
 function idExamples(doc: Json): {
   checked: number;
   offenders: string[];
@@ -320,12 +274,6 @@ function idExamples(doc: Json): {
   };
 }
 
-/**
- * The times that are not written the way Marfa writes them: UTC text with
- * milliseconds, or `null` for a time that has not happened. Only
- * `client_id_issued_at` is a number, seconds since the Unix epoch as RFC 7591
- * defines it.
- */
 function badTimes(doc: Json): { checked: number; offenders: string[] } {
   const times = leaves(doc).filter(({ name }) => name.endsWith("_at"));
   return {
@@ -340,11 +288,6 @@ function badTimes(doc: Json): { checked: number; offenders: string[] } {
   };
 }
 
-/**
- * The success responses whose example answers a list with nothing in it: an
- * empty `data`, or an empty `tombstones`, `failures` or `skipped`. An empty
- * list shows no entry, so it teaches no shape.
- */
 function emptyLists(doc: Json): string[] {
   const found: string[] = [];
   const paths = (doc.paths ?? {}) as Record<string, Record<string, Json>>;
@@ -417,7 +360,6 @@ describe("the examples in the API description", () => {
   it("shows an entry in every list a success response answers", () => {
     expect(emptyLists(document)).toEqual([]);
 
-    // The witness: the same walk finds a list left empty.
     const doc = structuredClone(document) as Json;
     const response = (
       (doc.paths as Record<string, Record<string, Json>>)["/occurrences"]?.get
@@ -433,8 +375,6 @@ describe("the examples in the API description", () => {
     expect(checked).toBeGreaterThan(100);
     expect(offenders).toEqual([]);
 
-    // The witness: a time in any other form, in a field or a response, and
-    // the one number there is, written as text.
     const planted = (example: unknown, name = "created_at") =>
       badTimes({
         components: {
@@ -474,8 +414,6 @@ describe("the examples in the API description", () => {
   });
 
   it("holds an `id` example in a field, a response, a request and a stream to the form", () => {
-    // The witness: the same walk, over examples in each position it reads,
-    // finds the opaque ID a passkey would be shown with.
     const opaque = "dGVzdC1wYXNza2V5LWNyZWRlbnRpYWw";
     const at = (doc: Json) => idExamples(doc).offenders;
     const media = (example: unknown) =>
@@ -510,7 +448,6 @@ describe("the examples in the API description", () => {
       }) as Json;
     const good = "0199a9c4-7c1e-7d3a-9f2b-3c4d5e6f7a8b";
     expect(at(media({ data: [{ id: good, item_id: good }] }))).toEqual([]);
-    // Every position the example can sit in reports its own place.
     expect(at(media({ data: [{ id: opaque }] }))).toHaveLength(5);
     expect(at(media({ credential_id: opaque }))).toHaveLength(5);
     expect(at(media({ id: good.toUpperCase() }))).toHaveLength(5);
@@ -541,8 +478,6 @@ describe("the examples in the API description", () => {
         },
       }),
     ).toHaveLength(1);
-    // A field literally named `example` holds no ID, and a name that only
-    // contains `id` is not one.
     expect(
       at({
         components: {
@@ -558,7 +493,6 @@ describe("the examples in the API description", () => {
         },
       }),
     ).toEqual([]);
-    // An allowance holds only where it names, and only for a name.
     expect(
       at({
         paths: {

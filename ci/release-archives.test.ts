@@ -1,4 +1,3 @@
-// Exercises the release's archives and the checks on them.
 import {
   chmodSync,
   copyFileSync,
@@ -56,7 +55,6 @@ const jobs = (
 
 const needs = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 
-/** Runs `script` in a fresh folder holding `files`, and says how it ended. */
 function inFolder<T>(
   files: Record<string, string>,
   script: (directory: string) => T,
@@ -203,7 +201,6 @@ describe("the workflow builds the programs for every platform", () => {
     );
     expect(notices).toBeGreaterThanOrEqual(0);
     expect(fetched).toBeGreaterThan(notices);
-    // After the Linux build that runs inside the image and exits early, so it runs outside it.
     expect(fetched).toBeGreaterThan(script.indexOf("exit 0"));
   });
 });
@@ -292,7 +289,6 @@ describe("a release is published only when every archive built", () => {
   });
 });
 
-/** A program that reports `name version`, in a folder with the other files. */
 function archiveOf(
   programs: Record<string, string>,
   extra: Record<string, string> = {},
@@ -307,7 +303,6 @@ function archiveOf(
   return { directory, folder, archive: join(directory, "out.tar.gz") };
 }
 
-/** The release the pin file names. */
 const PINNED = /^version (\S+)$/m.exec(readFileSync(PINS, "utf8"))![1]!;
 
 const connector = (version: string = PINNED) =>
@@ -372,18 +367,12 @@ describe("pack-programs.sh", () => {
   );
 });
 
-/** A pin file naming `version`, which is all `check-archive.sh` reads of it. */
 function pinsFile(directory: string, version = PINNED) {
   const file = join(directory, "pins.txt");
   writeFileSync(file, `version ${version}\n`);
   return file;
 }
 
-/**
- * A `codesign` stand-in for `check-archive.sh`, as it runs on a Mac. It verifies every program
- * except those named in CODESIGN_UNSIGNED, and says every program is signed by CODESIGN_TEAM
- * under the flags in CODESIGN_FLAGS.
- */
 const CODESIGN_STAND_IN = `#!/bin/sh
 if [ "$1" = --verify ]; then
   case ",$CODESIGN_UNSIGNED," in *",$(basename "$3"),"*) exit 1 ;; esac
@@ -614,7 +603,6 @@ describe("check-archive.sh", () => {
 describe("boot-server.sh", () => {
   const BOOT = join(RELEASE, "boot-server.sh");
 
-  /** A stand-in server: listens by log line only, and answers /health with a status. */
   function boot(script: string) {
     const directory = mkdtempSync(join(tmpdir(), "marfa-boot-"));
     try {
@@ -881,7 +869,6 @@ describe("cloudflared-licences.txt", () => {
     expect(entries.length).toBeGreaterThan(20);
     expect(bodies).toHaveLength(entries.length);
     for (const [index, body] of bodies.entries()) {
-      // Every module's text is one or more files, each opened by its name.
       const label = `${entries[index]![1]!} ${entries[index]![2]!}`;
       if (index > 0) expect(body, label).toMatch(/^--- \S+ ---$/m);
       expect(body.trim().length, label).toBeGreaterThan(200);
@@ -902,7 +889,6 @@ describe("cloudflared-licences.txt", () => {
 describe("the Go modules of cloudflared are all licensed", () => {
   const MODULES = join(RELEASE, "cloudflared-modules.sh");
 
-  /** What `go version -m` prints, with tabs as it prints them. */
   const info = (release: string, deps: string[]) =>
     [
       `program: ${release}`,
@@ -944,7 +930,6 @@ describe("the Go modules of cloudflared are all licensed", () => {
   });
 });
 
-/** A tarball holding the supplied files, as in the Mac download. */
 function tarball(directory: string, files: Record<string, string>) {
   const inner = join(directory, "inner");
   mkdirSync(inner);
@@ -1109,27 +1094,20 @@ describe("fetch-cloudflared.sh", () => {
     ].join("\n");
 
   interface Setup {
-    /** What the download serves, by the asset's name. */
     served?: Record<string, string | Buffer>;
-    /** The pin file's text, from the folder that holds the served files. */
     pins?: (served: string) => string;
     notices?: string | null;
     target?: string;
     env?: Record<string, string>;
-    /** A `codesign` stand-in, put first on the path. */
     codesign?: {
       details: string;
       verifies: boolean;
-      /** Whether `--remove-signature` leaves the program unsigned; true unless said. */
       removes?: boolean;
     };
-    /** What `go version -m` prints, or null for a machine without go. */
     go?: string | null;
-    /** The bundle the script reads. */
     bundle?: string;
   }
 
-  /** The pin file's lines for a download, with the licences and the bundle's hashes. */
   const pinText = (
     target: string,
     asset: string,
@@ -1202,7 +1180,6 @@ echo '${details}' >&2
         env: {
           ...process.env,
           PATH: `${bin}:${process.env.PATH ?? ""}`,
-          // A runner may have go in a system folder, so a name nothing provides stands for none.
           MARFA_CLOUDFLARED_GO:
             setup.go === null ? "marfa-test-no-go" : join(bin, "go"),
           MARFA_CLOUDFLARED_PINS: join(directory, "pins.txt"),
@@ -1461,8 +1438,6 @@ echo '${details}' >&2
     );
   });
 
-  // The release runs this on the real downloads; set MARFA_FETCH_REAL=1 to run it here, with
-  // network access and go.
   describe.skipIf(process.env.MARFA_FETCH_REAL !== "1")(
     "the pinned release, downloaded",
     () => {

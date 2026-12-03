@@ -1,8 +1,3 @@
-/**
- * The weekly check that prepares a PDFium move. The workflow runs
- * `scripts/prepare-pdfium-move.sh`; the script is run here against stand-ins
- * for `gh`, `git` and `curl`, and nothing in these tests reaches the network.
- */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -94,12 +89,10 @@ describe("scripts/prepare-pdfium-move.sh", () => {
   ].join("\n");
 
   interface Setup {
-    /** Days between the pinned release and the newest. */
     gap?: number;
     newest?: string;
     tag?: "commit" | "annotated";
     issues?: unknown;
-    /** `gh api` paths, `issue list`, `curl` or `git ls-remote` answer an error. */
     fail?: string;
     lsRemote?: string;
     manifest?: string;

@@ -1,4 +1,3 @@
-// A release refuses a draft or an image tag that was built from another commit.
 import {
   chmodSync,
   existsSync,
@@ -38,7 +37,6 @@ const DIGEST = `sha256:${"a".repeat(64)}`;
 
 interface Release {
   isDraft: boolean;
-  /** What the release's `targetCommitish` answers. */
   targetCommitish: string;
   assets: string[];
 }
@@ -46,9 +44,7 @@ interface Release {
 interface Outcome {
   status: number | null;
   said: string;
-  /** Each write the step made, one per line. */
   writes: string[];
-  /** How many times the step asked docker to inspect the tag. */
   inspects: number;
 }
 
@@ -190,10 +186,6 @@ const platform = (revision: string | null) => ({
   },
 });
 
-/**
- * What `docker buildx imagetools inspect` does for the image tag: an index
- * answers a map of platforms to configs, a single manifest answers its config.
- */
 function image(
   tag:
     | { amd64: string | null; arm64: string | null }

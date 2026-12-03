@@ -1,17 +1,8 @@
-/**
- * Every version in the committed document is an integer.
- *
- * A version is a whole number of at least 0 or 1. A generated client types a
- * plain number as a float, so a version published as `number` leaves every
- * client to convert it. This walks the whole document, request and response,
- * for each member or parameter named for a version.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 const COMMITTED = new URL("../../openapi.json", import.meta.url);
 
-/** A member or parameter that holds one version of an item, edge or type. */
 const VERSION_NAME =
   /^(version|schema_version|requested_version|from_version)$/;
 
@@ -63,9 +54,6 @@ function versionPositions(node: unknown, path: string[] = []): Position[] {
 describe("the committed API description", () => {
   const document: unknown = JSON.parse(readFileSync(COMMITTED, "utf8"));
   const positions = versionPositions(document).filter(
-    // The release the instance runs, as `GET /`, `GET /health`, `GET /overview`
-    // and `GET /metrics` answer it, not a version of a row.
-    // A plugin's version is its release, such as `1.2.0`, not a version of a row.
     (p) =>
       !/^components\/schemas\/(PluginBundle|Plugin|PluginInstalled|PluginRemoved\/properties\/removed|TypeProvenance\/properties\/plugin|(ConnectorHost|ConnectorHostSelf)\/properties\/connectors\/items)\/properties\/version$/.test(
         p.where,
