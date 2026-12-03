@@ -22,7 +22,7 @@ export const LINE_FILES: LineFile[] = [
 
 export const ARCHIVE_VERSION = 1;
 
-export const WRITTEN_ARCHIVE_VERSION = 5;
+export const WRITTEN_ARCHIVE_VERSION = 6;
 
 export const ARCHIVE_FORMAT = "marfa-archive";
 

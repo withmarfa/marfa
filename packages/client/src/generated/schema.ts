@@ -8762,7 +8762,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** @description A row of an item's table. A row is never an item: it has no version, tags or edges. */
+        /** @description A row of an item's table. A row is never an item: it has no tags, edges or history of its own. */
         TableRow: {
             /**
              * @description Unique identifier for the row, a UUIDv7.
@@ -8778,6 +8778,11 @@ export interface components {
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
+            /**
+             * @description The row's version, which every change to the row raises. Compare versions only for equality: Marfa gives no version twice. Name it on a `delete` to remove the row only while it's unchanged.
+             * @example 1791019800000
+             */
+            version: number;
             /** @description Present when a column of type `item` names an item you can't read: those columns, left out of `values`. */
             withheld?: string[];
         };
@@ -8839,6 +8844,11 @@ export interface components {
             expect?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description The row's version you read, for a `delete`. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` and a `patch` take none.
+             * @example 1791019800000
+             */
+            version?: number;
         };
         /** @description What a batch of row changes did. */
         RowBatchResult: {
@@ -8864,6 +8874,16 @@ export interface components {
                  * @enum {string}
                  */
                 outcome: "created" | "replaced" | "patched" | "unchanged" | "deleted" | "absent";
+                /**
+                 * @description The version the operation left the row at. Not there for a `delete`.
+                 * @example 1791019800000
+                 */
+                version?: number;
+                /**
+                 * @description The version the row held before the batch. Not there for a `delete`, or for a row the table didn't hold then.
+                 * @example 1791019700000
+                 */
+                previous_version?: number;
             }[];
         };
         /** @description The totals of a table's columns that add up, over the rows a filter selects. */
@@ -8964,6 +8984,11 @@ export interface components {
                 values?: {
                     [key: string]: unknown;
                 };
+                /**
+                 * @description The row's version after the batch. Not there for a removed row, or when `values_included` is `false`.
+                 * @example 1791019800000
+                 */
+                version?: number;
                 /**
                  * @description Present, as `true`, when the batch removed the row.
                  * @enum {boolean}
@@ -18457,7 +18482,8 @@ export interface operations {
                      *             "amount": 12.5,
                      *             "memo": "Coffee"
                      *           },
-                     *           "updated_at": "2026-10-03T09:30:00.000Z"
+                     *           "updated_at": "2026-10-03T09:30:00.000Z",
+                     *           "version": 1791019800000
                      *         }
                      *       ],
                      *       "next_cursor": null
@@ -18637,7 +18663,8 @@ export interface operations {
                  *         },
                  *         {
                  *           "op": "delete",
-                 *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71"
+                 *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71",
+                 *           "version": 1791019700000
                  *         }
                  *       ]
                  *     }
@@ -18665,11 +18692,14 @@ export interface operations {
                      *       "results": [
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f72",
-                     *           "outcome": "created"
+                     *           "outcome": "created",
+                     *           "version": 1791019800000
                      *         },
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70",
-                     *           "outcome": "patched"
+                     *           "outcome": "patched",
+                     *           "version": 1791019800000,
+                     *           "previous_version": 1791019700000
                      *         },
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71",
@@ -18754,7 +18784,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't hold a value an operation's `expect` names. Marfa wrote nothing. `details.operation` names the operation, and `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value.
+             * @description - `row_changed`: a row doesn't hold a value an operation's `expect` names, or has another version than a `delete` names. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value. For `version`, `details.rows` gives each such delete's `operation` and the row's `id` and `version` now.
              *     - `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.
              */
             409: {
@@ -18900,7 +18930,8 @@ export interface operations {
                      *         "amount": 12.5,
                      *         "memo": "Coffee"
                      *       },
-                     *       "updated_at": "2026-10-03T09:30:00.000Z"
+                     *       "updated_at": "2026-10-03T09:30:00.000Z",
+                     *       "version": 1791019800000
                      *     }
                      */
                     "application/json": components["schemas"]["TableRow"];

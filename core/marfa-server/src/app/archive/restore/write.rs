@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
 use super::{checks, judge};
 use crate::app::access::Permission;
+use crate::app::archive::ROW_VERSIONS_SINCE;
 use crate::app::blobs::Scratch;
 use crate::app::blobs::restore::{self as blobs, Copy, Placed, Sealed};
 use crate::app::catalog::{self, Catalog, Snapshot};
@@ -79,11 +80,13 @@ pub(super) struct Archive {
     mark_types: HashMap<String, String>,
     skipped: Vec<String>,
     unknown_kinds: Vec<String>,
+    version: u64,
 }
 
 impl Archive {
     pub(super) fn split(received: Received) -> (Archive, Vec<(Sealed, String)>) {
         let Received {
+            manifest,
             registrations,
             spools,
             snapshots,
@@ -100,6 +103,7 @@ impl Archive {
             mark_types,
             skipped,
             unknown_kinds,
+            version: manifest.version,
         };
         (archive, carried)
     }
@@ -480,11 +484,13 @@ impl Commit {
         items: &Items,
     ) -> Result<(usize, usize)> {
         let mut restoring = tables::archive::Restoring::new(unit, catalog);
+        let versioned = self.archive.version >= ROW_VERSIONS_SINCE;
         for (row, line) in lines(&self.archive.spools[LineFile::Rows.slot()])?.enumerate() {
             let line = line?;
-            let key = checks::row(&line, row + 1).map_err(|refused| refused.refusal)?;
+            let key =
+                checks::row(&line, row + 1, versioned).map_err(|refused| refused.refusal)?;
             let holds = bits(&key.item_id).is_some_and(|id| items.written.contains_key(&id));
-            restoring.row(&line, key, holds)?;
+            restoring.row(&line, key, holds, versioned)?;
         }
         restoring.finish()
     }

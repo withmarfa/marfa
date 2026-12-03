@@ -35,7 +35,9 @@ use crate::settings::registry;
 pub use spool::Sealed;
 use spool::{Lines, Spooled};
 
-pub const VERSION: u64 = 5;
+pub const VERSION: u64 = 6;
+/// The first version whose row lines carry the row's version.
+pub const ROW_VERSIONS_SINCE: u64 = 6;
 pub const FORMAT: &str = "marfa-archive";
 pub const LINE_CAP: usize = 64 * 1024 * 1024;
 /// The entries an archive holds, in the order it holds them, before its `blobs/` entries.
@@ -961,7 +963,7 @@ trait RowSink: Send + 'static {
 }
 
 fn row_text(row: &ArchivedRow, at: u64, cap: usize) -> Result<String> {
-    checks::row(&row.line, at as usize).map_err(|refused| {
+    checks::row(&row.line, at as usize, true).map_err(|refused| {
         Refusal::internal(&format!(
             "a stored row does not pass a restore's check: {}",
             refused.refusal.message

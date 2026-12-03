@@ -432,11 +432,11 @@ When a caller sends `marfa_save_type` with `action` `change` and `tables`, the s
 
 ## Rows
 
-An item of a type that declares a table holds rows in it. A row is `{ "id", "values", "updated_at" }`: `id` is a UUIDv7, `values` an object keyed by column name holding the row's values, and `updated_at` when the row last changed. A row has no version, tags, edges or history of its own, and is never an item. The doors are under the item: `GET /items/{id}/tables`, `GET` and `POST /items/{id}/tables/{table}/rows`, `GET /items/{id}/tables/{table}/rows/{row}` and `GET /items/{id}/tables/{table}/totals`.
+An item of a type that declares a table holds rows in it. A row is `{ "id", "values", "updated_at", "version" }`: `id` is a UUIDv7, `values` an object keyed by column name holding the row's values, `updated_at` when the row last changed, and `version` the whole number that names the state the row is in (`tables/row-version`). A row has no tags, edges or history of its own, and is never an item. The doors are under the item: `GET /items/{id}/tables`, `GET` and `POST /items/{id}/tables/{table}/rows`, `GET /items/{id}/tables/{table}/rows/{row}` and `GET /items/{id}/tables/{table}/totals`.
 
 ## Writing rows
 
-`POST /items/{id}/tables/{table}/rows` takes a batch, `{ "operations": [...] }`, for one table of one item. An operation is `{ "op": "put", "id"?, "values" }`, which creates or replaces a whole row, `{ "op": "patch", "id", "values" }`, which sets the columns it names, or `{ "op": "delete", "id" }`. Each refusal below names in `details.operation` the index of the operation it refuses.
+`POST /items/{id}/tables/{table}/rows` takes a batch, `{ "operations": [...] }`, for one table of one item. An operation is `{ "op": "put", "id"?, "values" }`, which creates or replaces a whole row, `{ "op": "patch", "id", "values" }`, which sets the columns it names, or `{ "op": "delete", "id", "version"? }`. Each refusal below names in `details.operation` the index of the operation it refuses.
 
 ### `tables/rows-write`
 
@@ -476,9 +476,9 @@ If an operation's `op` is not `put`, `patch` or `delete`, or a `patch` or `delet
 
 ### `tables/rows-op-member-refused`
 
-If an operation names a member other than `op`, `id`, `values` and `expect`, or a `delete` names `values`, then the server MUST answer `400 validation_error` naming `operations.<index>.<member>`.
+If an operation names a member other than `op`, `id`, `values`, `expect` and `version`, a `delete` names `values`, or a `put` or `patch` names `version`, then the server MUST answer `400 validation_error` naming `operations.<index>.<member>`.
 
-**Reason:** a member the server would not read, such as a `version`, asks for something the write would not do. A row has no version; a writer that must not overwrite a value it has not seen names the values it read in `expect` (`tables/rows-expect-changed`).
+**Reason:** a member the server would not read asks for something the write would not do. Only a delete takes a version (`tables/rows-delete-version`); a writer that must not overwrite a value it has not seen names the values it read in a patch's `expect` (`tables/rows-expect-changed`).
 
 **Tests:** `compliance/table-rows.test.ts › refuses an operation with a member it does not take, or a delete that sends values`.
 
@@ -700,7 +700,7 @@ When a batch names one row in more than one operation, the server MUST apply eac
 
 If the server refuses a batch, or any operation of it, then the server MUST write none of the batch.
 
-**Tests:** `compliance/table-rows.test.ts › refuses a patch of a row the table does not hold, and writes nothing of its batch`, `compliance/table-rows-expect.test.ts › refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `compliance/table-rows.test.ts › writes nothing of a batch with one bad operation among many`, `› refuses a patch that would leave a row over 64 KiB`, `› reads rows as the item is read, and refuses a key with read but not write`, `› refuses to read or write the rows of an item in the bin`, `› refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`.
+**Tests:** `compliance/table-rows.test.ts › refuses a patch of a row the table does not hold, and writes nothing of its batch`, `compliance/table-rows-version.test.ts › refuses a delete naming a version the row has left, naming each such row, and writes none of the batch`, `compliance/table-rows-expect.test.ts › refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `compliance/table-rows.test.ts › writes nothing of a batch with one bad operation among many`, `› refuses a patch that would leave a row over 64 KiB`, `› reads rows as the item is read, and refuses a key with read but not write`, `› refuses to read or write the rows of an item in the bin`, `› refuses a put or patch naming a column whose value the key may not read, and writes nothing of its batch`.
 
 ### `tables/rows-operations-required`
 
@@ -836,7 +836,7 @@ When a credential repeats under its `Idempotency-Key` a batch holding a `put`, a
 
 **Reason:** a `patch` or a `delete` sent again after a lost answer cannot be told from a new one without the key, and a `delete` run twice answers `absent` for a row it deleted the first time. The answer is the first answer's (`items/idempotency-replay`).
 
-**Tests:** `compliance/table-rows-keyed.test.ts › answers a put, a patch and a delete sent again under their key from the record, writing each once`, `› writes a batch once when its answer was lost and the batch is sent again`.
+**Tests:** `compliance/table-rows-keyed.test.ts › answers a put, a patch and a delete sent again under their key from the record, writing each once`, `› answers a delete by version sent again under its key as the first send was answered, whatever the row's version is since`, `› writes a batch once when its answer was lost and the batch is sent again`.
 
 ### `tables/rows-keyed-reused`
 
@@ -865,6 +865,100 @@ If a key may not read an item, then the server MUST answer each door under `/ite
 **Reason:** `table_not_found` says that the item exists and what its type declares, which a key that may not read the item must not learn. `tables/rows-read-access` states the answer for a table the type declares.
 
 **Tests:** `compliance/table-rows.test.ts › answers item_not_found, and not table_not_found, to a key that may not read the item`.
+
+## Row versions
+
+### `tables/row-version`
+
+When a write changes a row, the server MUST give the row a `version`, a whole number of at most 2^53 - 1, greater than every `version` it has given a row.
+
+**Reason:** a reader that holds a version knows whether the row is still in the state it read. A row deleted and put again under its ID takes a greater version, so no two states of a row share one. A write is any batch or undo, and a batch may give the rows it changes one version.
+
+**Tests:** `compliance/table-rows-version.test.ts › raises a row's version on each write that changes it, an undo included`, `› gives a row deleted and put again under its id a greater version`.
+
+### `tables/row-version-time`
+
+When a write changes a row, the server MUST give the row a `version` of at least the time of the write in milliseconds since 1970-01-01T00:00:00Z.
+
+**Reason:** a server restored from a backup holds no record of the versions it gave after the backup, and the time keeps it from giving one of them again.
+
+**Tests:** `compliance/table-rows-version.test.ts › raises a row's version on each write that changes it, an undo included`.
+
+### `tables/row-version-unchanged`
+
+When a write leaves a row as it is, the server MUST keep the row's `version`.
+
+**Tests:** `compliance/table-rows-version.test.ts › keeps a row's version through a write that leaves it as it is`.
+
+### `tables/row-version-read`
+
+The server MUST answer each row's `version` wherever it answers the row on a read, with or without `columns`.
+
+**Tests:** `compliance/table-rows-version.test.ts › answers a row's version on a read and a page, with or without columns, and in a batch's results`.
+
+### `tables/row-version-answered`
+
+When a batch applies a `put` or a `patch`, the server MUST answer in the operation's result the `version` the operation left the row at.
+
+**Reason:** a writer that deletes the row later names the version it wrote without reading the row again.
+
+**Tests:** `compliance/table-rows-version.test.ts › answers a row's version on a read and a page, with or without columns, and in a batch's results`.
+
+### `tables/row-version-previous`
+
+When a batch applies a `put` or a `patch` to a row the table held before the batch, the server MUST answer in the operation's result, as `previous_version`, the `version` the row had before the batch.
+
+**Reason:** a writer that changed columns of a row it had read learns whether another write came between.
+
+**Tests:** `compliance/table-rows-version.test.ts › answers a row's version on a read and a page, with or without columns, and in a batch's results`.
+
+## Deleting a row by its version
+
+A `delete` may name in `version` the version of the row its writer read, so the delete removes only the state the writer saw.
+
+### `tables/rows-delete-version`
+
+When each `delete` that names a `version` names the version its row had before the batch, the server MUST apply the batch as it applies one whose deletes name no `version`.
+
+**Tests:** `compliance/table-rows-version.test.ts › applies a delete that names the row's version, and one that names none whatever the version`.
+
+### `tables/rows-delete-version-changed`
+
+If a `delete` names a `version` and the row the table held before the batch has another, then the server MUST answer `409 row_changed` with `details.operation` naming the first such operation and `details.rows` holding, for each such operation, its `operation`, the row's `id` and its `version` before the batch.
+
+**Reason:** another write changed the row after the writer read it, and the delete would remove what it never saw. The server writes none of the batch (`tables/rows-all-or-none`), and names every such row at once, so a writer settles them all before it sends again.
+
+**Tests:** `compliance/table-rows-version.test.ts › refuses a delete naming a version the row has left, naming each such row, and writes none of the batch`.
+
+### `tables/rows-delete-version-before`
+
+The server MUST compare the `version` a `delete` names with the row as it stood before the batch, whatever the operations before it in the batch do to the row.
+
+**Reason:** a version names a state its writer read, and no writer can name one its own batch is about to make, so a patch and then a delete of a row a person read land together.
+
+**Tests:** `compliance/table-rows-version.test.ts › compares a delete's version with the row as it stood before the batch`.
+
+### `tables/rows-delete-version-absent`
+
+When a `delete` that names a `version` names a row the table does not hold, the server MUST answer its outcome `absent`.
+
+**Reason:** the row is gone, so the delete removes nothing newer than its writer saw, and a delete sent again after a lost answer is acknowledged. A row put again under the ID has another version (`tables/row-version`), which the delete is refused for.
+
+**Tests:** `compliance/table-rows-version.test.ts › answers a delete with a version of a row the table does not hold absent`.
+
+### `tables/rows-delete-version-atomic`
+
+The server MUST compare the `version` a `delete` names in the write that applies the batch.
+
+**Reason:** no other write lands between the comparison and the delete.
+
+**Tests:** `compliance/table-rows-version.test.ts › lands only one of a patch and a delete that race on one version without losing the patch`.
+
+### `tables/rows-delete-version-refused`
+
+If an operation's `version` is not a whole number from 1 to 2^53 - 1, then the server MUST answer `400 validation_error` naming `operations.<index>.version`.
+
+**Tests:** `compliance/table-rows-version.test.ts › refuses a version that is not a whole number from 1, naming it`.
 
 ## Who may read and write rows
 
@@ -1650,7 +1744,7 @@ When `GET /items` names `sort` `last_activity_at`, the server MUST answer the it
 
 ### `tables/rows-event`
 
-When a batch changes at least one row, the server MUST announce one `rows.changed` naming the `item` by `id`, `type` and `source`, the `table`, the `batch`, the batch's time as `last_activity_at`, and in `rows` each row the batch changed, as `{ "id", "values" }` as the batch left it or `{ "id", "deleted": true }`.
+When a batch changes at least one row, the server MUST announce one `rows.changed` naming the `item` by `id`, `type` and `source`, the `table`, the `batch`, the batch's time as `last_activity_at`, and in `rows` each row the batch changed, as `{ "id", "values", "version" }` as the batch left it or `{ "id", "deleted": true }`.
 
 **Reason:** a device applies a batch from one event on the one cursor, without a read; each row's `updated_at` is the event's `last_activity_at`, which an item that held a later `last_activity_at` keeps (`tables/last-activity`).
 
@@ -2130,7 +2224,7 @@ When an undo names a batch that changed a row `POST /restore` wrote to the table
 
 ## Rows in an archive
 
-An archive carries rows in `rows.ndjson.gz`, one line per row. A line is `{ "item_id", "table", "id", "values", "refs"?, "updated_at" }`.
+An archive carries rows in `rows.ndjson.gz`, one line per row. A line is `{ "item_id", "table", "id", "values", "refs"?, "updated_at", "version" }`. An archive at version 5 or earlier carries no `version` on a line.
 
 ### `tables/archive-rows`
 
@@ -2142,11 +2236,11 @@ When `GET /export?format=archive` carries an item, the server MUST carry in `row
 
 ### `tables/archive-row-line`
 
-The server MUST write each line of `rows.ndjson.gz` as an object holding the row's `item_id`, `table`, `id`, `values` and `updated_at`.
+The server MUST write each line of `rows.ndjson.gz` as an object holding the row's `item_id`, `table`, `id`, `values`, `updated_at` and `version`.
 
-**Reason:** this is all a row holds. A row has no version, records no time it was created, and carries no batch, because the change log stays out of an archive and a restored batch would name nothing the instance records.
+**Reason:** this is all a row holds. A row records no time it was created, and carries no batch, because the change log stays out of an archive and a restored batch would name nothing the instance records.
 
-**Tests:** `compliance/table-rows-archive.test.ts › carries a row's item_id, table, id, values and updated_at, and in refs the columns written as an item's id`.
+**Tests:** `compliance/table-rows-archive.test.ts › carries a row's item_id, table, id, values, updated_at and version, and in refs the columns written as an item's id`.
 
 ### `tables/archive-row-refs`
 
@@ -2154,7 +2248,7 @@ When a row holds a value written to a column of type `item` (`tables/rows-item-o
 
 **Reason:** a value is withheld by how it was written and not by what its column is now, so a restore needs the mark to keep withholding it.
 
-**Tests:** `compliance/table-rows-archive.test.ts › carries a row's item_id, table, id, values and updated_at, and in refs the columns written as an item's id`.
+**Tests:** `compliance/table-rows-archive.test.ts › carries a row's item_id, table, id, values, updated_at and version, and in refs the columns written as an item's id`.
 
 ### `tables/archive-rows-order`
 
@@ -2185,6 +2279,30 @@ When `GET /export?format=archive` carries a row of a table its item's type does 
 When `POST /restore` writes an item, the server MUST write each row that `rows.ndjson.gz` holds for it, with its `table`, `id`, `values` and `updated_at` as the line holds them.
 
 **Tests:** `compliance/table-rows-archive.test.ts › restores each row with its values, refs and updated_at, and the tables' row counts and bytes`.
+
+### `tables/restore-row-version`
+
+When `POST /restore` writes a row from an archive at version 6 or later, the server MUST give the row the `version` its line holds.
+
+**Reason:** a reader that read the row before the export finds the version it read, so its versioned delete lands where the row is as it saw it.
+
+**Tests:** `compliance/table-rows-archive.test.ts › keeps each row's version through a restore, and gives later writes greater ones`.
+
+### `tables/restore-row-version-above`
+
+When `POST /restore` has written rows, the server MUST give each later write a `version` greater than every `version` it wrote.
+
+**Reason:** the instance that wrote the archive may have had a clock ahead of this one, and a version given twice would pass one row's state off as another's.
+
+**Tests:** `compliance/table-rows-archive.test.ts › keeps each row's version through a restore, and gives later writes greater ones`.
+
+### `tables/restore-row-version-absent`
+
+When `POST /restore` writes a row from an archive at version 5 or earlier, the server MUST give the row a new `version` as `tables/row-version` states.
+
+**Reason:** such an archive carries no row version.
+
+**Tests:** `compliance/table-rows-archive.test.ts › gives each row of a version 5 archive a version`.
 
 ### `tables/restore-rows-refs`
 
@@ -2270,9 +2388,9 @@ If a line of `rows.ndjson.gz` is not a JSON object, then the server MUST answer 
 
 ### `tables/restore-row-shape`
 
-If a line of `rows.ndjson.gz` is an object that holds no `table` that `tables/name-grammar` takes, no `id` that is a UUIDv7 in lowercase, no object of `values`, no `updated_at` that is an instant or, where it holds `refs`, anything but an array of distinct columns that each hold an item ID in `values`, then the server MUST answer `400 validation_error` naming the line and the field.
+If a line of `rows.ndjson.gz` is an object that holds no `table` that `tables/name-grammar` takes, no `id` that is a UUIDv7 in lowercase, no object of `values`, no `updated_at` that is an instant, in an archive at version 6 or later no `version` that is a whole number from 1 to 2^53 - 1, or, where it holds `refs`, anything but an array of distinct columns that each hold an item ID in `values`, then the server MUST answer `400 validation_error` naming the line and the field.
 
-**Tests:** `compliance/table-rows-archive.test.ts › refuses a row line whose %s is malformed, naming its line and field, and writes nothing`.
+**Tests:** `compliance/table-rows-archive.test.ts › refuses a row line whose %s is malformed, naming its line and field, and writes nothing`, `› refuses a row line whose version is missing or is no whole number from 1, naming its line and field`.
 
 ### `tables/restore-row-limit`
 

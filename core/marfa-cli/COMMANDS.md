@@ -2244,7 +2244,7 @@ marfa rows list [OPTIONS] <ID> <TABLE>
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column, and `id` and `updated_at` are the row's own. |
 | `--sort <FIELD>` | What to order by: `id`, `updated_at` or `values.<column>`. The default is the table's own order, or `id` for a table that names none. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is `asc`. One of `asc`, `desc`. |
-| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id` and `updated_at` always come back, and `--filter` and `--sort` may still name any column. |
+| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id`, `updated_at` and `version` always come back, and `--filter` and `--sort` may still name any column. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -2265,11 +2265,11 @@ marfa rows get [OPTIONS] <ID> <TABLE> <ROW>
 
 | Option | Description |
 | --- | --- |
-| `--columns <COLUMNS>` | Only these columns, as a comma-separated list such as `amount,memo`. The row's `id` and `updated_at` always come back. |
+| `--columns <COLUMNS>` | Only these columns, as a comma-separated list such as `amount,memo`. The row's `id`, `updated_at` and `version` always come back. |
 
 ### marfa rows write
 
-Apply a batch of `put`, `patch` and `delete` operations to a table, all of them or none. The batch is a JSON object holding `operations`, up to 1000, applied in order.
+Apply a batch of `put`, `patch` and `delete` operations to a table, all of them or none. The batch is a JSON object holding `operations`, up to 1000, applied in order. A `delete` may name the `version` of the row that was read, and the batch is refused if the row has changed since.
 
 ```text
 marfa rows write [OPTIONS] <ID> <TABLE>
@@ -4433,7 +4433,7 @@ marfa device rows list [OPTIONS] <ID> <TABLE>
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column, and `id` and `updated_at` are the row's own. |
 | `--sort <FIELD>` | What to order by: `id`, `updated_at` or `values.<column>`. The default is the table's own order, or `id` for a table that names none. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is `asc`. One of `asc`, `desc`. |
-| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id` and `updated_at` always come back, and `--filter` and `--sort` may still name any column. |
+| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id`, `updated_at` and `version` always come back, and `--filter` and `--sort` may still name any column. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |

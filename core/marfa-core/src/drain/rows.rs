@@ -587,10 +587,30 @@ fn renumbered_path(path: &str, at: usize, local: usize) -> Option<String> {
     (rest.is_empty() || rest.starts_with('.')).then(|| format!("operations.{local}{rest}"))
 }
 
-fn renumber(envelope: &mut Value, at: usize, local: usize) {
+/// `count` is the operations of the write the refusal is kept on, the one at `at` being its `local`th.
+fn renumber(envelope: &mut Value, at: usize, local: usize, count: usize) {
     let Some(error) = envelope.get_mut("error") else {
         return;
     };
+    // The rows of a version refusal that another write named are that write's to hear of when it is sent again.
+    if let Some(rows) = error
+        .pointer_mut("/details/rows")
+        .and_then(Value::as_array_mut)
+    {
+        let first = at - local;
+        rows.retain_mut(|row| {
+            let Some(operation) = row
+                .get("operation")
+                .and_then(Value::as_u64)
+                .and_then(|operation| usize::try_from(operation).ok())
+                .filter(|operation| (first..first + count).contains(operation))
+            else {
+                return false;
+            };
+            row["operation"] = json!(operation - first);
+            true
+        });
+    }
     let mut first = None;
     if let Some(errors) = error
         .pointer_mut("/details/errors")
@@ -638,7 +658,12 @@ fn split(core: &Core, writes: &[&QueuedWrite], refused: &Answer, at: usize) -> R
     }
     let (owner, local) = owner;
     let mut envelope: Value = serde_json::from_str(&refused.body)?;
-    renumber(&mut envelope, at, local);
+    renumber(
+        &mut envelope,
+        at,
+        local,
+        operations_of(writes[owner]).len(),
+    );
     let envelope = envelope.to_string();
     let code = if refused.code.is_empty() {
         "unknown".to_string()
@@ -815,7 +840,7 @@ mod tests {
                 {"path": "operations.7.values.qty", "message": "Another operation's"},
             ]},
         }});
-        renumber(&mut envelope, 5, 0);
+        renumber(&mut envelope, 5, 0, 3);
         assert_eq!(
             envelope,
             json!({"error": {
@@ -836,7 +861,7 @@ mod tests {
             "message": "The table holds no row with this id.",
             "details": {"operation": 3, "id": "x"},
         }});
-        renumber(&mut envelope, 3, 1);
+        renumber(&mut envelope, 3, 1, 2);
         assert_eq!(
             envelope,
             json!({"error": {
@@ -844,6 +869,28 @@ mod tests {
                 "message": "The table holds no row with this id.",
                 "details": {"operation": 1, "id": "x"},
             }})
+        );
+    }
+
+    #[test]
+    fn a_version_refusal_keeps_only_the_refused_write_s_rows_numbered_its_own_way() {
+        let mut envelope: Value = json!({"error": {
+            "code": "row_changed",
+            "message": "A row has changed.",
+            "details": {"operation": 3, "rows": [
+                {"operation": 3, "id": "a", "version": 9},
+                {"operation": 4, "id": "b", "version": 9},
+                {"operation": 6, "id": "c", "version": 9},
+            ]},
+        }});
+        // The write holds operations 2 to 4 of the batch.
+        renumber(&mut envelope, 3, 1, 3);
+        assert_eq!(
+            envelope["error"]["details"],
+            json!({"operation": 1, "rows": [
+                {"operation": 1, "id": "a", "version": 9},
+                {"operation": 2, "id": "b", "version": 9},
+            ]})
         );
     }
 }

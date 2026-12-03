@@ -12,7 +12,8 @@ use serde_json::{Map, Value, json};
 use super::untar::{NotTar, Part, Reader};
 use crate::app::access::Levers;
 use crate::app::archive::{
-    BLOBS, EDGES, ENTRIES, FILES, FORMAT, INSTANCE, ITEMS, MANIFEST, ROWS, VERSION, VERSIONS,
+    BLOBS, EDGES, ENTRIES, FILES, FORMAT, INSTANCE, ITEMS, MANIFEST, ROW_VERSIONS_SINCE, ROWS,
+    VERSION, VERSIONS,
     checks,
 };
 use crate::app::blobs::Hash;
@@ -510,7 +511,8 @@ impl Rows {
     }
 
     fn row_line(&mut self, line: &Value, row: usize) -> Result<()> {
-        let key = checks::row(line, row).map_err(|refused| refused.refusal)?;
+        let versioned = self.version >= ROW_VERSIONS_SINCE;
+        let key = checks::row(line, row, versioned).map_err(|refused| refused.refusal)?;
         let held = bits(&key.item_id).is_some_and(|id| self.items_held.contains_key(&id));
         if !held {
             return Err(invalid(format!(
@@ -1495,15 +1497,15 @@ mod tests {
 
     #[test]
     fn a_manifest_at_a_later_version_is_refused_and_one_at_none_is_mistyped() {
-        let text = r#"{"format":"marfa-archive","version":6,"written_by":"marfa-server 9.0.0"}"#;
+        let text = r#"{"format":"marfa-archive","version":7,"written_by":"marfa-server 9.0.0"}"#;
         let refused = manifest(text.as_bytes()).unwrap_err();
         assert!(
-            refused.message.contains("up to version 5"),
+            refused.message.contains("up to version 6"),
             "{}",
             refused.message
         );
         let details = refused.details.unwrap();
-        assert_eq!(details["version"], 6);
+        assert_eq!(details["version"], 7);
         assert_eq!(details["written_by"], "marfa-server 9.0.0");
         for version in ["0", "1.5", "\"1\"", "null"] {
             let text = format!(r#"{{"format":"marfa-archive","version":{version}}}"#);

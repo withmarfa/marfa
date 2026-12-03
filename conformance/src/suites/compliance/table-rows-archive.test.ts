@@ -14,6 +14,7 @@ import {
   itemsArchive,
   listEntries,
   ndjson,
+  tar,
 } from "../../utils/archive.js";
 import {
   bootFreshServer,
@@ -36,6 +37,7 @@ interface RowLine {
   values: Record<string, unknown>;
   refs?: string[];
   updated_at: string;
+  version: number;
 }
 
 const LEDGER = "user.rows_archive_ledger";
@@ -338,7 +340,7 @@ describe("rows in an archive", () => {
     );
   });
 
-  it("carries a row's item_id, table, id, values and updated_at, and in refs the columns written as an item's id", () => {
+  it("carries a row's item_id, table, id, values, updated_at and version, and in refs the columns written as an item's id", () => {
     const lines = archiveLines<RowLine>(archive, "rows");
     const photos = made.sourceRows.get(`${made.first}/photos`)!;
     const read = (id: string) => photos.find((row) => row.id === id)!;
@@ -349,6 +351,7 @@ describe("rows in an archive", () => {
       values: { caption: "a target", picture: made.target },
       refs: ["picture"],
       updated_at: read(made.photoRow).updated_at,
+      version: read(made.photoRow).version,
     });
     expect(lines.find((line) => line.id === made.captionRow)).toEqual({
       item_id: made.first,
@@ -356,8 +359,127 @@ describe("rows in an archive", () => {
       id: made.captionRow,
       values: { caption: "words alone" },
       updated_at: read(made.captionRow).updated_at,
+      version: read(made.captionRow).version,
     });
   });
+
+  /** The exported archive with its rows and manifest rewritten, restored into a server of its own. */
+  async function restoredAs(
+    label: string,
+    manifest: Record<string, unknown>,
+    row: (line: RowLine) => Record<string, unknown>,
+  ): Promise<{ server: FreshServer; client: MarfaClient }> {
+    const edited = editLineFile(archive, "rows", () =>
+      ndjson(archiveLines<RowLine>(archive, "rows").map(row)),
+    );
+    const rewritten = tar(
+      listEntries(edited).map((entry) =>
+        entry.name === "manifest.json"
+          ? {
+              name: entry.name,
+              body: JSON.stringify({
+                ...(JSON.parse(entry.body.toString("utf8")) as object),
+                ...manifest,
+              }),
+            }
+          : { name: entry.name, body: entry.body },
+      ),
+    );
+    const server = await bootFreshServer(label);
+    const owner = new MarfaClient({
+      baseUrl: server.apiUrl,
+      controlSocket: server.controlSocket,
+    });
+    await ok(owner.restoreArchive(rewritten));
+    return {
+      server,
+      client: new MarfaClient({
+        baseUrl: server.apiUrl,
+        apiKey: server.workingKey,
+      }),
+    };
+  }
+
+  it("refuses a row line whose version is missing or is no whole number from 1, naming its line and field", async () => {
+    // The witness: the same archive, versions untouched, is the one the setup restored.
+    expect(restored.rows_imported).toBeGreaterThan(0);
+    for (const version of [undefined, 0, 1.5, "7", 2 ** 53]) {
+      const damaged = editLineFile(archive, "rows", () =>
+        ndjson(
+          archiveLines<RowLine>(archive, "rows").map((line, at) =>
+            at === 0 ? { ...line, version } : line,
+          ),
+        ),
+      );
+      const refused = await destinationOwner.restoreArchive(damaged);
+      expect(refused.status, String(version)).toBe(400);
+      expect(refused.error?.error.details).toMatchObject({
+        line: 1,
+        field: "version",
+      });
+    }
+  });
+
+  it(
+    "keeps each row's version through a restore, and gives later writes greater ones",
+    { timeout: FRESH_SERVER_TIMEOUT_MS * 2 },
+    async () => {
+      const [first] = archiveLines<RowLine>(archive, "rows").filter(
+        (line) => line.item_id === made.first && line.table === "lines",
+      );
+      const read = await ok(
+        restoredInto.getRow(made.first, "lines", first!.id),
+      );
+      expect(read.version).toBe(first!.version);
+
+      // Versions far ahead of this clock, as an instance whose clock ran ahead would write.
+      const ahead = 2 ** 50;
+      const { server, client: into } = await restoredAs(
+        "rows-archive-ahead",
+        {},
+        (line) => ({ ...line, version: ahead + line.version }),
+      );
+      try {
+        const kept = await ok(into.getRow(made.first, "lines", first!.id));
+        expect(kept.version).toBe(ahead + first!.version);
+        const written = await ok(
+          into.writeRows(made.first, "lines", {
+            operations: [{ op: "put", values: { amount: 7 } }],
+          }),
+        );
+        const highest = Math.max(
+          ...archiveLines<RowLine>(archive, "rows").map(
+            (line) => line.version,
+          ),
+        );
+        expect(written.results[0]!.version).toBeGreaterThan(ahead + highest);
+      } finally {
+        await server.stop();
+      }
+    },
+  );
+
+  it(
+    "gives each row of a version 5 archive a version",
+    { timeout: FRESH_SERVER_TIMEOUT_MS * 2 },
+    async () => {
+      const before = Date.now();
+      const { server, client: into } = await restoredAs(
+        "rows-archive-five",
+        { version: 5 },
+        ({ version, ...line }) => line,
+      );
+      try {
+        const rows = await allRows(into, made.first, "lines");
+        expect(rows).toHaveLength(5);
+        for (const restoredRow of rows) {
+          expect(restoredRow.version).toBeGreaterThanOrEqual(before);
+        }
+      } finally {
+        await server.stop();
+      }
+    },
+  );
 
   it("leaves out of an archive a value the exporting key may not read, and its mark", async () => {
     const narrow = await ok(

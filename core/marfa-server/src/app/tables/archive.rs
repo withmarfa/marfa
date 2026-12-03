@@ -112,6 +112,7 @@ impl Rows {
                 updated_at,
                 mut values,
                 mut refs,
+                version,
                 ..
             } in page
             {
@@ -142,6 +143,7 @@ impl Rows {
                     "id": id,
                     "values": values,
                     "updated_at": updated_at,
+                    "version": version,
                 });
                 if !marked.is_empty() {
                     line["refs"] = json!(marked);
@@ -175,6 +177,10 @@ pub(crate) struct Restoring<'a, 'u, 'c> {
     catalog: &'a Catalog,
     run: Option<Run>,
     types: Types,
+    /// The highest version a row of the archive carried, which later versions go above.
+    highest: i64,
+    /// The one version given to rows whose archive carries none.
+    given: Option<i64>,
     pub imported: usize,
     pub skipped: usize,
 }
@@ -186,17 +192,36 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
             catalog,
             run: None,
             types: Types::default(),
+            highest: 0,
+            given: None,
             imported: 0,
             skipped: 0,
         }
     }
 
-    pub fn row(&mut self, line: &Value, key: RowKey, written: bool) -> Result<()> {
+    /// `versioned` where the archive's version carries each row's own.
+    pub fn row(&mut self, line: &Value, key: RowKey, written: bool, versioned: bool) -> Result<()> {
         if !written {
             self.skipped += 1;
             return Ok(());
         }
         let tx = self.unit.tx();
+        let version = match (versioned, self.given) {
+            (true, _) => {
+                let version = line
+                    .get("version")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| Refusal::internal("a checked row has no version"))?;
+                self.highest = self.highest.max(version);
+                version
+            }
+            (false, Some(given)) => given,
+            (false, None) => {
+                let given = store::next_version(tx, self.unit.instant.ms())?;
+                self.given = Some(given);
+                given
+            }
+        };
         let same = self
             .run
             .as_ref()
@@ -271,6 +296,7 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
                 body: &body,
                 refs: refs_text(&refs).as_deref(),
                 order: run.kept.order.as_ref(),
+                version,
             },
         )?;
         keys::keep(tx, run.table_seq, &key.id, &run.sorts)?;
@@ -291,18 +317,23 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
         if run.held > events::VALUES_CAP && !run.over {
             run.over = true;
             for (_, change) in &mut run.changed {
-                *change = Changed::Held {
-                    values: Map::new(),
-                    refs: Map::new(),
-                };
+                if let Changed::Held { values, refs, .. } = change {
+                    values.clear();
+                    refs.clear();
+                }
             }
         }
         let change = match run.over {
             true => Changed::Held {
                 values: Map::new(),
                 refs: Map::new(),
+                version,
             },
-            false => Changed::Held { values, refs },
+            false => Changed::Held {
+                values,
+                refs,
+                version,
+            },
         };
         run.changed.push((key.id, change));
         self.imported += 1;
@@ -380,6 +411,9 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
 
     pub fn finish(mut self) -> Result<(usize, usize)> {
         self.close()?;
+        if self.highest > 0 {
+            store::raise_version(self.unit.tx(), self.highest)?;
+        }
         Ok((self.imported, self.skipped))
     }
 }

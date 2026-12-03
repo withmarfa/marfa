@@ -492,7 +492,7 @@ pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A row the server holds at a later time was moved on by another writer; one at the same time is the same row only with the same values: rows carry no version.
+/// A row the server holds at a later time was moved on by another writer; one at the same time is the same row only with the same values, since a restored server may give a row a version the copy never read.
 fn behind(held: (&Value, &Value, &str), server: Option<(&Value, &Value, &str)>) -> bool {
     let Some((values, withheld, at)) = server else {
         return true;
@@ -578,7 +578,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
     }
     {
         let mut query = conn.prepare_cached(
-            "SELECT k.id, MAX(k.at), r.updated_at FROM row_receipts k
+            "SELECT k.id, MAX(k.at), r.updated_at, r.version FROM row_receipts k
                JOIN table_rows r ON r.item_id = k.item_id AND r.name = k.name AND r.id = k.id
               WHERE k.item_id = ?1 AND k.name = ?2 AND k.removal = 1 AND k.answered_at >= ?3
               GROUP BY k.id
@@ -589,12 +589,14 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
             ))
         })?;
         for row in rows {
-            let (id, removed_at, server_at) = row?;
+            let (id, removed_at, server_at, version) = row?;
             if !set_aside.contains(&id) && earlier(&server_at, &removed_at) {
-                ops.push(Op::Delete { id });
+                // Against the row as the restored server brought it back.
+                ops.push(Op::Delete { id, version });
             }
         }
     }
@@ -642,9 +644,12 @@ mod tests {
             "item",
             "steps",
             id,
-            values.as_object().unwrap(),
-            &[],
-            at,
+            &crate::tables::RowState {
+                values: values.as_object().unwrap(),
+                withheld: &[],
+                updated_at: at,
+                version: Some(1),
+            },
         )
         .unwrap();
     }
@@ -741,9 +746,12 @@ mod tests {
             "item",
             "steps",
             id,
-            values.as_object().unwrap(),
-            &[],
-            at,
+            &crate::tables::RowState {
+                values: values.as_object().unwrap(),
+                withheld: &[],
+                updated_at: at,
+                version: Some(1),
+            },
         )
         .unwrap();
     }
@@ -1533,6 +1541,7 @@ mod tests {
         let ops: Vec<Op> = (0..=most)
             .map(|at| Op::Delete {
                 id: format!("row-{at:05}"),
+                version: None,
             })
             .collect();
         let ids = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
@@ -1547,8 +1556,11 @@ mod tests {
         let conn = copy();
         waiting(&conn, "first", 1, None, "a");
         waiting(&conn, "second", 2, Some("first"), "a");
-        let ids =
-            row_writes::keep(&conn, "item", "steps", &[Op::Delete { id: "b".into() }]).unwrap();
+        let delete = Op::Delete {
+            id: "b".into(),
+            version: None,
+        };
+        let ids = row_writes::keep(&conn, "item", "steps", &[delete]).unwrap();
         let order: Vec<(String, Option<String>)> = conn
             .prepare("SELECT id, follows FROM queue ORDER BY seq")
             .unwrap()
@@ -1576,6 +1588,7 @@ mod tests {
         let ops: Vec<Op> = (0..=marfa_rules::rows::MAX_OPERATIONS)
             .map(|at| Op::Delete {
                 id: format!("row-{at:05}"),
+                version: None,
             })
             .collect();
         let kept = row_writes::keep(&conn, "item", "steps", &ops).unwrap();

@@ -178,6 +178,13 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("migrations/0025_table_rows_recording.sql"),
         done: None,
     },
+    Migration {
+        version: 26,
+        sql: include_str!("migrations/0026_row_versions.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('table_rows') WHERE name = 'version')",
+        ),
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

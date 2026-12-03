@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -22,7 +22,21 @@ pub(super) const UPGRADES: &[&str] = &[
     HOLDS_WAIT_ON,
     MADE_FOR_AND_ORDER,
     CLAIM_ANCHOR,
+    ROW_VERSIONS,
 ];
+
+// The server gave every row it held version 1 when rows got versions, so a held row takes it too.
+const ROW_VERSIONS: &str = "
+ALTER TABLE table_rows ADD COLUMN version INTEGER;
+ALTER TABLE rows_beneath ADD COLUMN version INTEGER;
+ALTER TABLE rows_laid ADD COLUMN version INTEGER;
+ALTER TABLE rows_laid ADD COLUMN previous INTEGER;
+UPDATE table_rows SET version = 1
+  WHERE NOT EXISTS (SELECT 1 FROM rows_beneath b
+                     WHERE b.item_id = table_rows.item_id AND b.name = table_rows.name
+                       AND b.id = table_rows.id AND b.body IS NULL);
+UPDATE rows_beneath SET version = 1 WHERE body IS NOT NULL;
+";
 
 const JOURNAL_BY_ITEM: &str = "
 ALTER TABLE folder_journal RENAME TO folder_journal_before;
@@ -127,7 +141,7 @@ ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if found == SCHEMA_VERSION {
+    if found == SCHEMA_VERSION || found == 15 {
         Some((&[], ""))
     } else if found == 14 {
         Some((&["unanswered_sent_at", "claim_anchor"], ""))

@@ -229,6 +229,28 @@ describe("row writes under an Idempotency-Key", () => {
     });
   });
 
+  it("answers a delete by version sent again under its key as the first send was answered, whatever the row's version is since", async () => {
+    const { type, item } = await ledger();
+    const actor = await writer(type);
+    const row = uuidv7();
+    const seeded = await client.writeRows(item, "lines", {
+      operations: [{ op: "put", id: row, values: { amount: 1 } }],
+    });
+    const send = keyed(actor, `/items/${item}/tables/lines/rows`, {
+      operations: [
+        { op: "delete", id: row, version: seeded.data.results[0]!.version },
+      ],
+    });
+    const first = await send();
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    // The row put again has a greater version, which a fresh send would be refused for.
+    await client.writeRows(item, "lines", {
+      operations: [{ op: "put", id: row, values: { amount: 2 } }],
+    });
+    expectReplay(await send(), first);
+    expect(await values(item)).toEqual({ [row]: { amount: 2 } });
+  });
+
   it("writes a batch once when its answer was lost and the batch is sent again", async () => {
     const { type, item } = await ledger();
     const actor = await writer(type);

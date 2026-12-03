@@ -95,6 +95,7 @@ interface RowsFrame {
   rows: {
     id: string;
     values?: Record<string, unknown>;
+    version?: number;
     deleted?: boolean;
     withheld?: string[];
   }[];
@@ -147,7 +148,11 @@ describe("announcing rows", () => {
         last_activity_at: written.data.last_activity_at,
       });
       expect(frame.rows).toEqual([
-        { id: written.data.results[0]!.id, values: { count: 2 } },
+        {
+          id: written.data.results[0]!.id,
+          values: { count: 2 },
+          version: written.data.results[0]!.version,
+        },
         { id: gone, deleted: true },
       ]);
       const delivered = await receiver.waitFor(

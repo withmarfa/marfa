@@ -875,6 +875,7 @@ export interface TableRow {
   id: string;
   values: Record<string, unknown>;
   updated_at: string;
+  version: number;
   withheld?: string[];
 }
 
@@ -886,7 +887,12 @@ export type RowOperation =
       values: Record<string, unknown>;
       expect?: Record<string, unknown>;
     }
-  | { op: "delete"; id: string; expect?: Record<string, unknown> };
+  | {
+      op: "delete";
+      id: string;
+      expect?: Record<string, unknown>;
+      version?: number;
+    };
 
 export interface RowBatch {
   operations: RowOperation[];
@@ -899,6 +905,8 @@ export interface RowBatchAnswer {
     id: string;
     outcome:
       "created" | "replaced" | "patched" | "unchanged" | "deleted" | "absent";
+    version?: number;
+    previous_version?: number;
   }[];
 }
 

@@ -471,15 +471,28 @@ fn invalid() -> CoreError {
     crate::reach::invalid()
 }
 
+/// A row to hold, as an answer, an event or a waiting write says it is.
+pub(crate) struct RowState<'a> {
+    pub values: &'a Map<String, Value>,
+    pub withheld: &'a [String],
+    pub updated_at: &'a str,
+    /// The server's; `None` on a row it has not made.
+    pub version: Option<i64>,
+}
+
 pub(crate) fn hold_row(
     conn: &Connection,
     item: &str,
     table: &str,
     id: &str,
-    values: &Map<String, Value>,
-    withheld: &[String],
-    updated_at: &str,
+    row: &RowState<'_>,
 ) -> Result<bool> {
+    let RowState {
+        values,
+        withheld,
+        updated_at,
+        version,
+    } = *row;
     let mut values = values.clone();
     for column in withheld {
         values.remove(column);
@@ -494,28 +507,37 @@ pub(crate) fn hold_row(
         .map(str::to_string)
         .collect();
     let body = printed(&Value::Object(values))?;
-    let held: Option<(String, Option<String>, String)> = conn
+    let held: Option<(String, Option<String>, String, Option<i64>)> = conn
         .prepare_cached(
-            "SELECT body, withheld, updated_at FROM table_rows
+            "SELECT body, withheld, updated_at, version FROM table_rows
               WHERE item_id = ?1 AND name = ?2 AND id = ?3",
         )?
         .query_row(params![item, table, id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
-    if held.as_ref().is_some_and(|(was, was_withheld, was_at)| {
-        *was == body && *was_withheld == withheld && was_at == updated_at
-    }) {
+    if held
+        .as_ref()
+        .is_some_and(|(was, was_withheld, was_at, was_version)| {
+            *was == body
+                && *was_withheld == withheld
+                && was_at == updated_at
+                && *was_version == version
+        })
+    {
         return Ok(false);
     }
-    let before = held.map(|(was, _, _)| was.len() as i64);
+    let before = held.map(|(was, ..)| was.len() as i64);
     conn.prepare_cached(
-        "INSERT INTO table_rows (item_id, name, id, body, withheld, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO table_rows (item_id, name, id, body, withheld, updated_at, version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (item_id, name, id) DO UPDATE SET
-           body = excluded.body, withheld = excluded.withheld, updated_at = excluded.updated_at",
+           body = excluded.body, withheld = excluded.withheld, updated_at = excluded.updated_at,
+           version = excluded.version",
     )?
-    .execute(params![item, table, id, body, withheld, updated_at])?;
+    .execute(params![
+        item, table, id, body, withheld, updated_at, version
+    ])?;
     conn.prepare_cached(
         "UPDATE item_tables SET rows = rows + ?3, bytes = bytes + ?4, revision = revision + 1
           WHERE item_id = ?1 AND name = ?2",
@@ -551,9 +573,24 @@ fn hold_answered(conn: &Connection, item: &str, table: &str, row: &Value) -> Res
         .get("updated_at")
         .and_then(Value::as_str)
         .ok_or_else(invalid)?;
+    let version = row
+        .get("version")
+        .and_then(Value::as_i64)
+        .ok_or_else(invalid)?;
     let withheld = withheld_of(row)?;
     crate::row_writes::unjudge(conn, item, table, Some(id))?;
-    crate::row_writes::take_server_row(conn, item, table, id, Some((values, &withheld, updated_at)))
+    crate::row_writes::take_server_row(
+        conn,
+        item,
+        table,
+        id,
+        Some(RowState {
+            values,
+            withheld: &withheld,
+            updated_at,
+            version: Some(version),
+        }),
+    )
 }
 
 fn read_gone(conn: &Connection, item: &str, table: &str, id: &str) -> Result<bool> {
@@ -1299,12 +1336,19 @@ pub(crate) fn apply(conn: &Connection, event: &RowsEvent, read: Option<&Named>) 
         }
         if event.values_included {
             let values = row.values.as_ref().ok_or_else(invalid)?;
+            // An event logged before rows had versions: the server gave each such row 1.
+            let version = Some(row.version.unwrap_or(1));
             crate::row_writes::take_server_row(
                 conn,
                 item,
                 table,
                 &row.id,
-                Some((values, &row.withheld, &event.last_activity_at)),
+                Some(RowState {
+                    values,
+                    withheld: &row.withheld,
+                    updated_at: &event.last_activity_at,
+                    version,
+                }),
             )?;
             continue;
         }
@@ -1609,6 +1653,7 @@ fn shown(
     body: &str,
     withheld: Option<String>,
     updated_at: String,
+    version: Option<i64>,
     chosen: Option<&[String]>,
 ) -> Result<Value> {
     let mut values: Value = serde_json::from_str(body)?;
@@ -1624,6 +1669,10 @@ fn shown(
         }
     }
     let mut row = json!({ "id": id, "values": values, "updated_at": updated_at });
+    // A row the server has not made yet has no version to name.
+    if let Some(version) = version {
+        row["version"] = json!(version);
+    }
     if let Some(withheld) = withheld.filter(|withheld| !withheld.is_empty()) {
         row["withheld"] = json!(withheld);
     }
@@ -1669,7 +1718,7 @@ fn page_from_copy(
     let mut values: Vec<Value> = Vec::new();
     let key_sql = key.expression();
     let mut sql = format!(
-        "SELECT * FROM (SELECT r.id, r.body, r.withheld, r.updated_at, {key_sql} AS k
+        "SELECT * FROM (SELECT r.id, r.body, r.withheld, r.updated_at, r.version, {key_sql} AS k
            FROM table_rows r WHERE r.item_id = ? AND r.name = ?"
     );
     values.push(Value::String(item.into()));
@@ -1721,13 +1770,14 @@ fn page_from_copy(
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
-                row.get::<_, Bound>(4)?,
+                row.get::<_, Option<i64>>(4)?,
+                row.get::<_, Bound>(5)?,
             ))
         })?
         .map(|row| {
-            let (id, body, withheld, updated_at, key) = row?;
+            let (id, body, withheld, updated_at, version, key) = row?;
             Ok((
-                shown(id, &body, withheld, updated_at, chosen.as_deref())?,
+                shown(id, &body, withheld, updated_at, version, chosen.as_deref())?,
                 key,
             ))
         })
@@ -1858,17 +1908,24 @@ pub(crate) fn row(
         let conn = core.conn()?;
         if let Some(definition) = local_table(&conn, item, table)? {
             let chosen = chosen(columns, &self::columns(&definition))?;
-            let held: Option<(String, Option<String>, String)> = conn
+            let held: Option<(String, Option<String>, String, Option<i64>)> = conn
                 .query_row(
-                    "SELECT body, withheld, updated_at FROM table_rows
+                    "SELECT body, withheld, updated_at, version FROM table_rows
                       WHERE item_id = ?1 AND name = ?2 AND id = ?3",
                     params![item, table, row],
-                    |found| Ok((found.get(0)?, found.get(1)?, found.get(2)?)),
+                    |found| Ok((found.get(0)?, found.get(1)?, found.get(2)?, found.get(3)?)),
                 )
                 .optional()?;
             return match held {
-                Some((body, withheld, updated_at)) => Ok(marked(
-                    shown(row.into(), &body, withheld, updated_at, chosen.as_deref())?,
+                Some((body, withheld, updated_at, version)) => Ok(marked(
+                    shown(
+                        row.into(),
+                        &body,
+                        withheld,
+                        updated_at,
+                        version,
+                        chosen.as_deref(),
+                    )?,
                     true,
                 )),
                 None => Err(CoreError::NotFound {
@@ -2102,9 +2159,12 @@ mod tests {
                     "i",
                     "messages",
                     id,
-                    values.as_object().unwrap(),
-                    &[],
-                    "2026-01-01T00:00:00Z",
+                    &super::RowState {
+                        values: values.as_object().unwrap(),
+                        withheld: &[],
+                        updated_at: "2026-01-01T00:00:00Z",
+                        version: Some(1),
+                    },
                 )
                 .unwrap();
             }

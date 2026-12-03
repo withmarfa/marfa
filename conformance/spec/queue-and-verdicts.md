@@ -512,6 +512,14 @@ When a device refuses a write under `queue-and-verdicts/rows-refused-operation`,
 
 **Tests:** `device/table-writes-live.test.ts › keeps a refused write's refusal numbered by the write's own operation, in its message and in every error's path`.
 
+### `queue-and-verdicts/rows-refused-versions`
+
+When a device refuses a write under `queue-and-verdicts/rows-refused-operation` for the versions its deletes name, a device MUST keep in the refusal's `details.rows` only the entries of that write, each `operation` the operation's place in that write.
+
+**Reason:** the server names every such row of the batch (`tables/rows-delete-version-changed`); an entry of another write is told when that write is sent again.
+
+**Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`.
+
 ### `queue-and-verdicts/rows-refused-others`
 
 When the server refuses a batch the device had not sent before, or answers a batch with a refusal from its record, naming an operation of one of its writes, a device MUST send the batch's other writes again in the same drain, in a batch of their own under a fresh key.

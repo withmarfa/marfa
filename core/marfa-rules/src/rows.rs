@@ -9,7 +9,9 @@ pub const MAX_OPERATIONS: usize = 1000;
 /// The most bytes a row's values hold, written as JSON.
 pub const MAX_ROW_BYTES: usize = 65_536;
 
-const OP_MEMBERS: [&str; 4] = ["op", "id", "values", "expect"];
+const OP_MEMBERS: [&str; 5] = ["op", "id", "values", "expect", "version"];
+/// The largest row version, which a JSON number carries exactly.
+pub const MAX_VERSION: i64 = 9_007_199_254_740_991;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -25,6 +27,7 @@ pub enum Op {
     Delete {
         id: String,
         expect: Option<Map<String, Value>>,
+        version: Option<i64>,
     },
 }
 
@@ -104,6 +107,24 @@ fn expect_of(index: usize, value: Option<&Value>) -> Result<Option<Map<String, V
     }
 }
 
+/// The row version a delete was made against.
+fn version_of(index: usize, value: Option<&Value>) -> Result<Option<i64>, Refused> {
+    match value {
+        None => Ok(None),
+        Some(value) => value
+            .as_i64()
+            .filter(|version| (1..=MAX_VERSION).contains(version))
+            .map(Some)
+            .ok_or_else(|| {
+                Refused::at(
+                    index,
+                    "version",
+                    format!("version is a whole number from 1 to {MAX_VERSION}."),
+                )
+            }),
+    }
+}
+
 pub fn operations(sent: Option<&Value>, most: usize) -> Result<Vec<Op>, Refused> {
     let Some(Value::Array(sent)) = sent else {
         return Err(Refused::batch("operations is a list of operations."));
@@ -131,10 +152,15 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 return Err(Refused::at(
                     index,
                     unknown,
-                    "An operation names op, id, values and expect.",
+                    "An operation names op, id, values, expect and version.",
                 ));
             }
             match entry.get("op").and_then(Value::as_str) {
+                Some("put" | "patch") if entry.contains_key("version") => Err(Refused::at(
+                    index,
+                    "version",
+                    "Only a delete names a version; a patch can name expect.",
+                )),
                 Some("put") if entry.contains_key("expect") => Err(Refused::at(
                     index,
                     "expect",
@@ -155,6 +181,7 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 Some("delete") => Ok(Op::Delete {
                     id: row_id(index, entry.get("id"), true)?.unwrap_or_default(),
                     expect: expect_of(index, entry.get("expect"))?,
+                    version: version_of(index, entry.get("version"))?,
                 }),
                 _ => Err(Refused::at(index, "op", "op is put, patch or delete.")),
             }
@@ -290,6 +317,7 @@ mod tests {
         let ops = operations(Some(&sent), MAX_OPERATIONS).unwrap();
         let read = |op: &Op| match op {
             Op::Patch { expect, .. } | Op::Delete { expect, .. } => expect.clone(),
+
             Op::Put { .. } => None,
         };
         assert_eq!(
@@ -309,6 +337,35 @@ mod tests {
         ] {
             let refused = operations(Some(&sent), MAX_OPERATIONS).unwrap_err();
             assert_eq!(refused.path, "operations.0.expect", "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_delete_alone_names_a_version_a_whole_number_from_1() {
+        let sent = json!([
+            { "op": "delete", "id": ID, "version": 7 },
+            { "op": "delete", "id": ID },
+        ]);
+        let ops = operations(Some(&sent), MAX_OPERATIONS).unwrap();
+        assert!(matches!(
+            &ops[0],
+            Op::Delete {
+                version: Some(7),
+                ..
+            }
+        ));
+        assert!(matches!(&ops[1], Op::Delete { version: None, .. }));
+        for sent in [
+            json!([{ "op": "delete", "id": ID, "version": 0 }]),
+            json!([{ "op": "delete", "id": ID, "version": "7" }]),
+            json!([{ "op": "delete", "id": ID, "version": 1.5 }]),
+            json!([{ "op": "delete", "id": ID, "version": null }]),
+            json!([{ "op": "delete", "id": ID, "version": MAX_VERSION + 1 }]),
+            json!([{ "op": "patch", "id": ID, "values": {}, "version": 7 }]),
+            json!([{ "op": "put", "values": {}, "version": 7 }]),
+        ] {
+            let refused = operations(Some(&sent), MAX_OPERATIONS).unwrap_err();
+            assert_eq!(refused.path, "operations.0.version", "{sent}");
         }
     }
 
