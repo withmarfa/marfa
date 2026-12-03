@@ -774,7 +774,6 @@ describe("where a file sits", () => {
     );
     harness = placed.harness;
     // An empty text file at each placement, which is each item's body: the witness is taken back, and the one whose item left by state is new.
-    // witness is taken back, and the one whose item left by state is new.
     put(harness, "gone.txt", "");
     put(harness, "kept.txt", "");
     const pushed = await harness.folder.push();

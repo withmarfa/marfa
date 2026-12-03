@@ -410,8 +410,7 @@ describe("a run of some of the projects", () => {
     ]);
     expect(run.failures).toEqual([]);
     expect(run.files.map((file) => file.file)).toEqual([D1, D2, K1]);
-    // The witness: the same reports, scored as a whole run, fail for the
-    // server files that no report names.
+    // The witness: the same reports, scored as a whole run, fail for the server files that no report names.
     const whole = scoreRun(
       [
         {

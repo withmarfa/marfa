@@ -4417,12 +4417,6 @@ describe("a cursor the log no longer holds", () => {
         "an aged-out store did not report itself as stale, so a caller weighing whether the copy in hand is worth anything is told the wrong thing about it",
       ).toBe("stale");
       // The witness for the word: `stale` is worth having only on a store with items in it, since the declaration survives a store with nothing in it.
-      // The witness for the word. `stale` is only worth having on a
-      // store that has something in it: with the slice and the items gone,
-      // it would describe an empty store and promise items that are not there.
-      // The items, not only the declaration — the declaration survives a
-      // store with nothing in it, and what the word promises a caller is
-      // that the copy in hand is still worth something.
       expect(
         reported.value.slice_types,
         "the report says the slice is empty as well, so `stale` is a guess rather than a reading of what the store holds",

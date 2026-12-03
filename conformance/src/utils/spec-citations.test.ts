@@ -213,8 +213,7 @@ describe("the reference checks see what they are for", () => {
     });
 
     it("passes an ID, another file and a number, and a section of an RFC", () => {
-      // The witness for each: a chapter, and a number near it, that are not
-      // a reference by number.
+      // The witness for each: a chapter, and a number near it, that are not a reference by number.
       for (const text of [
         "See \`sample/first-rule\`.",
         `See README${md} 5.`,

@@ -11,7 +11,7 @@ export interface LoadMetrics {
   max: number;
   runs: number;
   errors: number;
-  throughput?: number;
+  throughput?: number; // ops/sec or items/sec
 }
 
 export interface LoadThreshold {
