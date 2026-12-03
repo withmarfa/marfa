@@ -13,7 +13,7 @@ import {
   type McpConnection,
 } from "../../utils/mcp.js";
 
-// A server of its own: a fault and a source list long enough to outgrow an answer are not for the shared server; the sources case boots inside the test so a retry meets a short list again.
+// A server of its own: a fault and a long source list are not for the shared server; the sources case boots inside the test so a retry meets a short list.
 let server: FreshServer;
 let owner: MarfaClient;
 

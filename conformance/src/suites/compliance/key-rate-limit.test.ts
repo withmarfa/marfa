@@ -7,7 +7,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-// A server of its own: the shared server boots with limiting off, and `KEYS_LIMIT` is low so a server that ignored the setting would answer every request alike.
+// A server of its own: the shared server boots with limiting off, and a low `KEYS_LIMIT` exposes a server that ignored the setting.
 let server: FreshServer | undefined;
 let unset: FreshServer | undefined;
 
@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-// A credential with a window of its own, minted by the working key: the limiter keys on the credential, and the boot spent one of the operator's `/keys` requests.
+// A credential with a window of its own, minted by the working key: the boot spent one of the operator's `/keys` requests.
 async function freshKey(label: string): Promise<MarfaClient> {
   const minter = new MarfaClient({
     baseUrl: server!.apiUrl,

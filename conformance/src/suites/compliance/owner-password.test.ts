@@ -16,7 +16,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-// A server of its own, since the owner's whole state is the subject; each case that sends a password takes an address of its own, and each replacement is put back.
+// A server of its own, since the owner's whole state is the subject; each case that sends a password uses its own address, and each replacement is put back.
 let server: FreshServer;
 let origin: string;
 

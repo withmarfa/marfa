@@ -3,7 +3,7 @@ import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 
-// Four items share a word, made oldest first, so `created_at` and `updated_at` run in that order and `occurred_at` the other way; two more hold the same body and no title, so they tie.
+// Four items share a word, made oldest first, so `created_at` and `updated_at` run in that order and `occurred_at` the other way; two more tie on body and have no title.
 let client: MarfaClient;
 let ctx: TestContext;
 let word: string;

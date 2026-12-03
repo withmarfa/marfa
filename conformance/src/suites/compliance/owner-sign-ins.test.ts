@@ -20,7 +20,7 @@ import { expectMatchesSchema } from "../../utils/openapi.js";
 import { jobs, quiet } from "../../utils/moved-clock.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
-// A session's age is the server's clock moved forward, which only goes forward, so a case needing sessions of different ages signs the oldest in first; each sign-in comes from an address of its own.
+// A session's age is the server's clock moved forward, which only goes forward, so the oldest session is signed in first; each sign-in uses an address of its own.
 let server: FreshServer;
 let origin: string;
 

@@ -11,7 +11,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { DISK_ONLY, everythingClient } from "../../utils/own-blob-server.js";
 
-// The archive is the frozen file `fixtures/archive-version-4/marfa-0.0.104.tar`: no operation can make an earlier release's archive, so a field a later build adds within version 4 is absent from it.
+// The archive is the frozen `fixtures/archive-version-4/marfa-0.0.104.tar`: no operation makes an earlier release's archive, so later additions within version 4 are absent.
 
 const ARCHIVE = new Uint8Array(
   readFileSync(

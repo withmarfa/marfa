@@ -26,7 +26,7 @@ afterAll(async () => {
 });
 
 async function narrowClient(label: string): Promise<MarfaClient> {
-  // `metadata.types:write` is needed as well as content reach: the metadata gate runs first, and a key without it never reaches the reserved-namespace check.
+  // `metadata.types:write` is needed too: the metadata gate runs first, so a key without it never reaches the reserved-namespace check.
   const resp = await client.createKey({
     label,
     source: `${ctx.source}-${label}`,
@@ -44,7 +44,7 @@ describe("namespace grammar", () => {
       type: "user.namespace-accept-user",
       properties: {},
     });
-    // Two create-time gates run in order, grammar then registration, and no `user.*` schema is pre-registered, so stopping at the registration gate proves the grammar accepted the namespace.
+    // The create-time gates run in order, grammar then registration, so stopping at the registration gate proves the grammar accepted the namespace.
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("unknown_type");
   });
@@ -68,13 +68,13 @@ describe("namespace grammar", () => {
     expect(r.ok).toBe(false);
     expect(r.status).toBe(400);
     expect(r.error?.error.code).toBe("validation_error");
-    // The field is the witness: `validation_error` is the code every shape failure answers, so the code alone would pass if the grammar gate went.
+    // The field is the witness: `validation_error` is every shape failure's code, so the code alone would pass if the grammar gate went.
     const errors = r.error?.error.details?.errors as
       { path: string }[] | undefined;
     expect(errors?.[0]?.path).toBe("type");
   });
 
-  // A type under a root that heads a scope family, such as `keys.thing`, would be an item no grant can reach; `space` heads nothing and is reserved so nobody may claim it.
+  // A type under a root that heads a scope family, such as `keys.thing`, no grant can reach; `space` heads nothing and is reserved so nobody claims it.
   const REFUSED_ROOTS = [
     "schema",
     "keys",
@@ -102,7 +102,7 @@ describe("namespace grammar", () => {
         properties: {},
       });
       expect(r.status, root).toBe(400);
-      // `validation_error`, not `unknown_type`: an unregistered publisher type answers `unknown_type` and could be registered, and these never can.
+      // `validation_error`, not `unknown_type`: an unregistered publisher type answers `unknown_type` and could be registered; these never can.
       expect(r.error?.error.code, root).toBe("validation_error");
       const errors = r.error?.error.details?.errors as
         { path: string }[] | undefined;
@@ -176,7 +176,7 @@ describe("namespace grammar", () => {
     expect(errors?.[0]?.path).toBe("type");
   });
 
-  // Asserted with the broadest credential: a narrower caller is refused by the permission check too, so the rule could regress to credential-gated unnoticed.
+  // Asserted with the broadest credential: a narrower caller is refused by the permission check too, hiding a regression to credential-gated.
   it.each(["core", "system", "marfa"] as const)(
     "refuses %s.* registration from the broadest credential the suite holds",
     async (tier) => {

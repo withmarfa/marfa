@@ -13,7 +13,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-// A fixture talks from one address, so each server believes a header naming the client's address; the shared window holds strangers out for an hour once it fills, so each case that fills it has a server of its own.
+// Each server believes a header naming the client's address, since a fixture has one; the shared window locks strangers out for an hour once full, so each filling case has its own server.
 let shared: FreshServer;
 let account: FreshServer;
 let every: FreshServer;
@@ -467,6 +467,7 @@ describe("password sign-in", () => {
     }
     expect(await refusalsLogged(noted, "too_many_attempts")).toBe(1);
 
+    // The shared window runs an hour, so it still refuses, and a new quarter hour records its first refusal.
     await noted.advanceClock(15 * 60 * 1000);
     for (let n = 1; n <= 10; n++) {
       const refused = await signIn(
@@ -481,6 +482,7 @@ describe("password sign-in", () => {
   }, 120_000);
 
   it("records the next refused sign-in when the record of the one before could not be written", async () => {
+    // A new quarter hour; the shared window the case before filled still refuses.
     await noted.advanceClock(15 * 60 * 1000);
     const before = await refusalsLogged(noted, "too_many_attempts");
     await noted.setFault("fail:lock=1");
@@ -624,6 +626,7 @@ describe("counting only wrong passwords", () => {
     const deviceValue = device!.slice(device!.indexOf("=") + 1);
     expect(await page(`${sessionName!}=${deviceValue}`)).toBe(302);
 
+    // Past 400 days the device is a stranger, and a fresh cookie is known.
     await known.advanceClock(400 * DAY + 60_000);
     const fresh = await deviceCookie(known, "198.51.100.4");
     await fillAccount(known, 2);
@@ -842,6 +845,7 @@ describe("device code lookups", () => {
       expect(
         await enter(timed, `QQ31000${String(i)}`, "203.0.113.9"),
       ).toContain("error=invalid_code");
+    // The instance's window ended and opens again, and ten other addresses fill its hundred.
     await timed.advanceClock(6 * 60_000);
     for (let a = 1; a <= 10; a++)
       for (let i = 0; i < 10; i++)

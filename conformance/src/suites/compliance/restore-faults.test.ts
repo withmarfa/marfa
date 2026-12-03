@@ -41,7 +41,7 @@ import { beatReceiver } from "../../utils/beat-receiver.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-// A server of its own: the target interface's faults (`hold:restore:before-commit`, `fail:audit`, `fail:commit`, `fail:commit-full`) and a `SIGKILL` stop a restore, and each case restores an archive of its own.
+// A server of its own: the target interface's faults (`hold:restore:before-commit`, `fail:audit`, `fail:commit`, `fail:commit-full`) and a `SIGKILL` stop a restore.
 let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
@@ -446,6 +446,7 @@ describe("a writer while a restore writes", () => {
     expect(registered.status, JSON.stringify(registered.error)).toBe(201);
     const ends: string[] = [];
     for (let at = 0; at < 2; at += 1) {
+      // The body has not ended, so the restore cannot have begun to write.
       const made = await working.createItem({
         type: "core.note",
         source,

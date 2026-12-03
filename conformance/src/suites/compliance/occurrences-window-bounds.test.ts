@@ -6,7 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-// The server runs in a zone ahead of UTC, so a bound read as local time lands on another instant than UTC and the event falls in one window and out of the other.
+// The server runs in a zone ahead of UTC, so a bound read as local time lands on another instant than UTC and changes the window the event falls in.
 
 let server: FreshServer;
 let client: MarfaClient;

@@ -13,7 +13,7 @@ import {
   signInOutcome,
 } from "../../client/owner-session.js";
 
-// Each case that signs in or sends a password takes an address of its own, so the per-address limit never holds another back; a case that changes the password changes it back.
+// Each case that signs in or sends a password uses an address of its own, so the per-address limit never holds another back; the password is put back.
 let server: FreshServer;
 let origin: string;
 

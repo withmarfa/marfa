@@ -305,6 +305,7 @@ describe("the setup code", () => {
         const line = (await serverOutput(server.state))
           .split("\n")
           .find((one) => one.includes("setup code:"))!;
+        // A boolean with a message, so a failure never prints the line, which holds a live code.
         expect(
           /setup code: [A-Z2-7-]+/.test(line),
           "the line has no code",
@@ -326,6 +327,7 @@ describe("the setup code", () => {
           .find((one) => one.includes("setup code:"))!;
         expect(
           /setup code: [A-Z2-7-]+/.test(line),
+          // A boolean with a message, so a failure never prints the line, which holds a live code.
           "the line has no code",
         ).toBe(true);
         return line.includes("#handoff=");

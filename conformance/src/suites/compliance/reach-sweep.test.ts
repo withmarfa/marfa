@@ -15,7 +15,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
-// A retention sweep purges without a request, so no write answers the change; the fixture moves the clock through the target interface and runs the sweep with the operator's key.
+// A retention sweep purges without a request, so no write answers it; the fixture moves the clock and runs the sweep with the operator's key.
 
 let server: FreshServer;
 let writer: MarfaClient;

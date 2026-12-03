@@ -280,6 +280,7 @@ describe("the instance", () => {
     expect(absent.status).toBe(404);
     expect(absent.error?.error.code).toBe("not_found");
 
+    // Driven from what the root advertises, not from `FEATURE_DOORS`.
     const r = await client.root();
     expect(r.ok).toBe(true);
     for (const feature of r.data.features as string[]) {

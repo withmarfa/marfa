@@ -33,7 +33,7 @@ import {
 import { visibleText } from "../../utils/page-html.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-// A session's age is the server's clock moved forward, which only goes forward, so each case signs the stale session in first, lets six minutes pass, and signs the fresh one in after; each sign-in comes from an address of its own.
+// The clock only goes forward, so each case signs the stale session in first, lets six minutes pass, then signs the fresh one in; each sign-in uses its own address.
 let server: FreshServer;
 let origin: string;
 
@@ -74,7 +74,7 @@ async function pass(ms: number): Promise<void> {
   await server.advanceClock(ms);
 }
 
-// Longer than the fifteen minutes sign-in stays recent, which device code lookups are also counted over, so a case never spends the previous one's lookups.
+// Longer than the fifteen minutes sign-in stays recent and device code lookups are counted over, so a case never spends the previous one's lookups.
 async function staleAndFresh(): Promise<{ stale: string; fresh: string }> {
   const stale = await signIn();
   await pass(16 * MINUTE);

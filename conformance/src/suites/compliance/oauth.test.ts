@@ -25,7 +25,7 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-// The shared server has no owner, so a flow ending in a person's approval is driven in `signed-in-apps.test.ts` and `device-grant.test.ts`, each on a server of its own.
+// The shared server has no owner, so approval flows are driven in `signed-in-apps.test.ts` and `device-grant.test.ts`, each on a server of its own.
 describe("OAuth provider", () => {
   it("serves the authorization server metadata at the root, naming the instance's origin as its issuer", async () => {
     const r = await fetch(`${apiUrl}/.well-known/oauth-authorization-server`);

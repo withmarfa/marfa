@@ -19,7 +19,7 @@ afterAll(async () => {
 
 describe("the order of an item's properties", () => {
   it("answers the properties in the order they were written, names that read as numbers included", async () => {
-    // A JavaScript object puts a name such as `10` first, and a parsed body cannot show the order sent, so the body goes out as text and the order is read from the text that returns.
+    // A JavaScript object puts a name such as `10` first and a parsed body hides the order sent, so the body goes out as text and the order is read from the reply text.
     const orderOf = (text: string, names: string[]): string[] =>
       names
         .map((name) => ({ name, at: text.indexOf(`"${name}":`) }))

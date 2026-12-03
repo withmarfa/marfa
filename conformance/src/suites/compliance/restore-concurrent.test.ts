@@ -10,9 +10,10 @@ import {
 } from "../../utils/fresh-server.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
-// A server of its own per test: the restore is in flight for a while and the run's server must not carry its items or settings; the writes are fired while it runs, so every assertion holds wherever they land.
+// A server of its own per test: the restore stays in flight a while and the run's server must not carry its data; writes are untimed, so every assertion holds wherever they land.
 
 const RESTORED = 4_000;
+// Enough items that the restore holds the writer well past `BUDGET_MS`.
 const RESTORED_PAST_THE_WAIT = 20_000;
 
 let ordered: FreshServer;
@@ -45,7 +46,7 @@ function ownerOf(server: FreshServer): MarfaClient {
   });
 }
 
-// Keeps at most `IN_FLIGHT` writes waiting: a server whose accept queue is full resets the ones past it, which says nothing about what a write is answered.
+// Keeps at most `IN_FLIGHT` writes waiting: a server whose accept queue is full resets the extra ones, which says nothing about a write's answer.
 const IN_FLIGHT = 16;
 
 async function writesWhile<T>(

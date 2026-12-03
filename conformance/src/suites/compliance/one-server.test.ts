@@ -31,7 +31,7 @@ import { storeSettingRow } from "../../utils/instance-database.js";
 import { inspectStores } from "../../utils/store-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-// A second server is started on the first's files, from a state folder and a control socket of its own, which `bootRefused` gives every boot that names none.
+// A second server starts on the first's files, with a state folder and control socket of its own, which `bootRefused` gives any boot naming none.
 const MiB = 1024 * 1024;
 /** Large enough that the time a write is allowed for its size outlasts the refused starts. */
 const UPLOAD_BYTES = 8 * MiB;

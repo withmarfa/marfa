@@ -231,7 +231,7 @@ describe("strict_mode lever", () => {
   });
 
   it("strict-on rejects the same unknown property arriving through the restore door", async () => {
-    // The restore writes through the store directly, where validation runs loose, so an archive was the way around a lever the create door enforces.
+    // The restore writes through the store directly, where validation runs loose, so an archive bypassed a lever the create door enforces.
     await setConfig({
       enforcement: {
         strict_mode: { types: ["core.note"] },
@@ -305,7 +305,7 @@ describe("strict_mode lever", () => {
   });
 
   it("strict-on rejects the same unknown property through the bulk door, on both halves of an upsert", async () => {
-    // The bulk door writes through a store whose validation runs loose, so it asks the lever itself, on the items a page creates and the items it updates.
+    // The bulk door writes through a store whose validation runs loose, so it asks the lever itself, for both created and updated items.
     await setConfig({
       enforcement: { strict_mode: { types: ["core.note"] } },
     });
@@ -413,7 +413,7 @@ describe("strict_mode lever", () => {
   });
 
   it("takes a patch naming only declared properties, whatever else the type requires", async () => {
-    // A strict parse also refuses a property set missing a required field, and a patch is not a complete set (`core.message` requires `from`), so the lever refuses an undeclared key and nothing else; the store asks for required fields against the merged item.
+    // A strict parse also refuses a property set missing a required field, and a patch is not a complete set (`core.message` requires `from`); the store checks required fields on the merged item.
     await setConfig({
       enforcement: { strict_mode: { types: ["core.message"] } },
     });
@@ -1365,7 +1365,7 @@ describe("source_filter lever", () => {
     const found = await client.search(marker, { limit: 50 });
     expect(found.ok).toBe(true);
     const searchIds = found.data.data.map((r) => r.item.id);
-    // Both directions: asserting only the absence passes vacuously against a search that returned nothing, since indexing need not be synchronous.
+    // Both directions: asserting only the absence passes vacuously on an empty search result, since indexing need not be synchronous.
     expect(searchIds).toContain(shown.data.item.id);
     expect(searchIds).not.toContain(concealed.data.item.id);
 
@@ -1456,7 +1456,7 @@ describe("source_filter lever", () => {
     }
   });
 
-  // `GET /items/{id}` is exempt on purpose: the lever narrows a result set and is not an access gate, so a filtered-out item would become a 404 for a caller holding its id.
+  // `GET /items/{id}` is exempt on purpose: the lever narrows a result set and is not an access gate, so a filtered-out item would 404 for a caller holding its id.
   it("does not narrow a read by id", async () => {
     await setConfig({});
 

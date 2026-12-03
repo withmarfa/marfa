@@ -8,7 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-// Servers of their own: a `PUT` would replace the configuration every other file reads, and an identity that survives a restart needs a server the fixture may stop; a second server is the witness that one identity is not every instance's.
+// Servers of their own: a `PUT` replaces what every other file reads, and a restart needs a server the fixture may stop; the second is the witness.
 let server: FreshServer | undefined;
 let other: FreshServer | undefined;
 

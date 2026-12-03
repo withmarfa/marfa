@@ -205,7 +205,7 @@ describe("occurred_at compliance", () => {
   });
 
   it("both bounds exclude an item sitting exactly on them", async () => {
-    // A distinct base instant per run, so a bound set to it is answered only by these items; three items, because two cannot tell a dropped bound from one that excluded everything.
+    // A distinct base instant per run, so a bound is answered only by these items; three items, since two cannot tell a dropped bound from one that excluded all.
     const base =
       Date.UTC(2001, 0, 1) + Number.parseInt(ctx.runId.slice(1, 7), 16);
     const at = (offsetMs: number) => new Date(base + offsetMs).toISOString();
@@ -264,7 +264,7 @@ describe("occurred_at compliance", () => {
     expect(beforeBound).not.toContain(later);
   });
 
-  // Read through a door that takes no `source`: the search finds the items by a word and the export by the source, and a distinct base instant per run keeps a sibling run's items out.
+  // Read through a door that takes no `source`: search finds the items by a word and export by the source; a distinct base instant per run keeps sibling runs out.
   async function seedAroundABound(word: string): Promise<{
     at: (offsetMs: number) => string;
     earlier: string;

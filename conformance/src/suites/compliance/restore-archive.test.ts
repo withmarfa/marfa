@@ -1,4 +1,4 @@
-// The round trip is end to end through `GET /export?format=archive` and `POST /restore`; the other cases build their archive with `utils/archive.ts` for what no door writes.
+// The round trip runs through `GET /export?format=archive` and `POST /restore`; other cases build their archive with `utils/archive.ts` for what no door writes.
 
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
@@ -61,7 +61,7 @@ afterAll(async () => {
 
 describe("restore", () => {
   it("round-trips: archive export then restore accepts the same payload", async () => {
-    // An explicit `source_id` makes the re-import hit the `(source, source_id)` dedup, which proves the round trip and not net-new items.
+    // An explicit `source_id` makes the re-import hit the `(source, source_id)` dedup, proving the round trip rather than net-new items.
     const sourceId = `archive-rt-${ctx.runId}`;
     const r = await client.createItem(
       createNote({ source: ctx.source, source_id: sourceId }),
@@ -86,7 +86,7 @@ describe("restore", () => {
   });
 
   it("restores an archive carrying a blob larger than the request cap, byte for byte, and leaves out an entry that does not hash to its name", async () => {
-    // Random bytes twice the cap every other body sits under (the cap's own fixture is `compliance/adversarial.test.ts`) and one more, so the archive cannot compress under it and the entry is not block-aligned.
+    // Random bytes twice the cap every other body sits under, plus one, so the archive cannot compress under it and the entry is not block-aligned.
     const data = new Uint8Array(randomBytes(2 * 1024 * 1024 + 1));
     const hash = blobHash(data);
     const impostor = new Uint8Array(randomBytes(64));
@@ -207,7 +207,7 @@ describe("restore", () => {
     expect((await client.getItem(fine)).status).toBe(404);
     expect((await client.getItem(impossible)).status).toBe(404);
 
-    // A `system.*` item's lifecycle is `active | revoked`, so only a built archive can ask for `trashed`; restoring it in `active` is not tried, since no door could remove it.
+    // A `system.*` item's lifecycle is `active | revoked`, so only a built archive can ask for `trashed`; restoring it `active` is not tried, as no door could remove it.
     const systemId = uuidv7();
     const systemRefused = await owner.restoreArchive(
       itemsArchive([
@@ -1031,7 +1031,7 @@ describe("restore", () => {
       apiKey: keyResp.data.key,
     });
 
-    // A real minimal archive isolates the 403 path: scoped to this file's `source` and without file bytes, it stays under the request cap, so the server reads all of it before it closes the connection.
+    // A real minimal archive isolates the 403 path: scoped to this file's `source` and without file bytes, it stays under the request cap, so the server reads it all before closing the connection.
     const url = `${apiUrl}/export?source=${encodeURIComponent(ctx.source)}&format=archive&files=false`;
     const archiveRes = await fetch(url, {
       headers: { Authorization: `Bearer ${fileKey}` },
@@ -2073,7 +2073,7 @@ describe("a restore refused while its body is still arriving", () => {
       { name: "padding.bin", body: new Uint8Array(size) },
     ]);
 
-  // Sends `body` the way `marfa restore` does, after `Expect: 100-continue`: only once the server says `100 Continue`, and not at all if it answers first.
+  // Sends `body` as `marfa restore` does, after `Expect: 100-continue`: only once the server says `100 Continue`, never if it answers first.
   const sendAfterContinue = (
     authorization: string,
     body: Uint8Array,

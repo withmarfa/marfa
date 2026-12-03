@@ -8,7 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { tapStream } from "../../utils/stream-tap.js";
 
-// `hold:read-snapshot` holds a conditional read inside its snapshot, after the reach is judged and before the door reads; the answer may be `409`, but a `200` must show one state, never a mixture.
+// `hold:read-snapshot` holds a conditional read after the reach is judged and before the door reads; the answer may be `409`, but a `200` must show one state.
 
 let server: FreshServer;
 let working: MarfaClient;

@@ -5,7 +5,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
 } from "../../utils/fresh-server.js";
 
-// A server of its own: on the shared server every file's items would match, and the items must be many enough that the ranking could go past the depth.
+// A server of its own: on the shared server every file's items would match, and the ranking must be able to go past the depth.
 
 const DEPTH = 10_000;
 const BULK_PAGE = 500;

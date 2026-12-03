@@ -23,7 +23,7 @@ import {
 import { checkDeviceCode } from "../../utils/device-check.js";
 import { TEST_OWNER } from "../../utils/target.js";
 
-// Each case talks from an address of its own, which the server believes from a header, so no case holds another back; each count of audit records has a server of its own.
+// Each case talks from an address of its own, which the server reads from a header, so none holds another back; each audit-record count has a server of its own.
 let limited: FreshServer;
 let unset: FreshServer;
 let registrations: FreshServer;
@@ -396,6 +396,7 @@ describe("what every address together leaves in the audit log", () => {
       await abandoned.clearFault("hold:bulk-page");
       expect((await page).status).toBe(200);
 
+      // A registration that answers was queued behind every one that left.
       expect((await register(abandoned, "203.0.113.1")).status).toBe(201);
       const first = await audited(abandoned, "auth.client.created");
       expect(first).toHaveLength(10);
