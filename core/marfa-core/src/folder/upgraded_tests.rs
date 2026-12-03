@@ -18,8 +18,6 @@ fn version(dir: &Path) -> i64 {
         .unwrap()
 }
 
-/// Each row of the folder's record of missing files, with its item, why it
-/// is kept and the binding's identity and bytes.
 fn journal(dir: &Path) -> Vec<String> {
     read(dir)
         .prepare(
@@ -59,7 +57,6 @@ fn a_folder_at_schema_11_is_read_without_advice_to_remove_it_and_upgraded_by_its
     assert_eq!(a.scan().unwrap().created, 2);
     let held_item = landed(&a, "held.txt");
     landed(&a, "later.txt");
-    // Another folder is on the computer, so the delete is held for the person.
     std::fs::remove_file(from.path().join("held.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 1);
     past_the_grace(&a, "held.txt");
@@ -84,7 +81,6 @@ fn a_folder_at_schema_11_is_read_without_advice_to_remove_it_and_upgraded_by_its
         assert_eq!(version(dir), 11);
     }
 
-    // A command that only reads leaves it, and says the next writer upgrades it.
     for refused in [
         Folder::status_of(from.path()).err().unwrap(),
         Folder::held_of(from.path()).err().unwrap(),
@@ -106,7 +102,6 @@ fn a_folder_at_schema_11_is_read_without_advice_to_remove_it_and_upgraded_by_its
     assert_eq!(version(from.path()), crate::store::SCHEMA_VERSION);
     assert_eq!(journal(from.path()), held_before);
 
-    // The other folder, not yet upgraded, holds the next delete for the person.
     std::fs::remove_file(from.path().join("later.txt")).unwrap();
     assert_eq!(a.scan().unwrap().missing, 2);
     past_the_grace(&a, "later.txt");

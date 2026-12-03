@@ -1,7 +1,3 @@
-//! A watch over a quiet folder rests between its full passes, whatever
-//! stands in the folder, and a file held for a link line its item never took
-//! goes to the bin, once the person deletes it, as any other file does.
-
 use super::held_links_tests::{Answer, held, nothing_found, online_folder};
 use super::tests::{
     ScannedDir, changed_elsewhere, deletes_queued, folder_with, kept, landed, past_the_grace,
@@ -10,19 +6,14 @@ use super::tests::{
 use super::*;
 use crate::scripted::{Scripted, certified};
 
-/// Two default full-pass intervals of a watch's ticks.
 const TWO_INTERVALS: usize = 1200;
 
-/// One default full-pass interval of a watch's ticks.
 const ONE_INTERVAL: usize = 600;
 
-/// Whether `pulls` is at most the one full pull an interval allows over two
-/// intervals.
 fn once_an_interval(pulls: usize) -> bool {
     pulls <= 2
 }
 
-/// Ticks two quiet intervals, answering the pulls they ran.
 fn two_quiet_intervals(passes: &mut watch::Passes, folder: &Folder) -> usize {
     passes.pulls();
     for _ in 0..TWO_INTERVALS {
@@ -31,7 +22,6 @@ fn two_quiet_intervals(passes: &mut watch::Passes, folder: &Folder) -> usize {
     passes.pulls()
 }
 
-/// Ticks until `woken` holds, for at most an interval, answering whether it did.
 fn wakes_within_an_interval(
     passes: &mut watch::Passes,
     folder: &Folder,
@@ -43,8 +33,6 @@ fn wakes_within_an_interval(
     })
 }
 
-/// The folder at `path` opened again over a server that answers nothing it
-/// is not scripted to, as a watch holds it.
 fn served(path: &Path, folder: Folder) -> (Folder, Scripted) {
     drop(folder);
     let server = Scripted::start();
@@ -59,7 +47,6 @@ fn served(path: &Path, folder: Folder) -> (Folder, Scripted) {
     (folder, server)
 }
 
-/// Answers every write the folder queued, as a server that took them would.
 fn answered(folder: &Folder) {
     folder
         .core
@@ -69,7 +56,6 @@ fn answered(folder: &Folder) {
         .unwrap();
 }
 
-/// Gives the note at `path` the frontmatter line `line`.
 fn with_line(path: &Path, line: &str) {
     let text = std::fs::read_to_string(path).unwrap();
     let lined = match text.strip_prefix("---\n") {
@@ -79,11 +65,6 @@ fn with_line(path: &Path, line: &str) {
     std::fs::write(path, lined).unwrap();
 }
 
-/// A watched folder with the note `A.md`, which the folder wrote and the
-/// person then gave a parent no item is named for. The file is held, and its
-/// item has every line the folder recorded except that one. Answers the
-/// folder's directory, the folder, its server, the watch's passes and the
-/// note's item.
 pub(super) fn held_note() -> (ScannedDir, Folder, Scripted, watch::Passes, String) {
     let (dir, folder, server) = online_folder(nothing_found());
     std::fs::write(dir.path().join("A.md"), "A\n").unwrap();
@@ -105,12 +86,6 @@ pub(super) fn held_note() -> (ScannedDir, Folder, Scripted, watch::Passes, Strin
     (dir, folder, server, passes, id)
 }
 
-/// A folder with the notes `A.md` and `B.md`, where `A.md` was given
-/// the line `took`, naming `B`, which its item took. The person then made
-/// it `line`, which holds the file for `reason` while names are looked up
-/// with `lookup`, and deleted it. `seed` runs first, over the empty folder.
-/// Answers the folder's directory, the folder, its server and the item of
-/// `A.md`.
 fn deleted_after(
     took: &str,
     line: &str,
@@ -153,7 +128,6 @@ fn deleted_after(
     (dir, folder, server, id)
 }
 
-/// Deletes `A.md` and runs a scan that finds it missing.
 fn deleted(dir: &ScannedDir, folder: &Folder) {
     std::fs::remove_file(dir.path().join("A.md")).unwrap();
     let scanned = folder.scan().unwrap();
@@ -164,8 +138,6 @@ fn bound(folder: &Folder, path: &str) -> Option<state::Bound> {
     state::bound_at(&folder.core.conn().unwrap(), path).unwrap()
 }
 
-/// That the deleted `A.md` stays deleted through a pull inside the grace,
-/// and the sweep once it has run out trashes its item.
 fn goes_to_the_bin(dir: &ScannedDir, folder: &Folder) {
     let pulled = folder.pull().unwrap();
     assert!(!dir.path().join("A.md").exists(), "{pulled:?}");
@@ -189,9 +161,6 @@ fn goes_to_the_bin(dir: &ScannedDir, folder: &Folder) {
     assert!(!dir.path().join("A.md").exists(), "{pulled:?}");
 }
 
-/// That the sweep sends no delete for the deleted `A.md` once its grace has
-/// run out, and the pull writes it back as its item renders. Answers the
-/// file.
 fn comes_back(dir: &ScannedDir, folder: &Folder, id: &str) -> String {
     past_the_grace(folder, "A.md");
     let swept = folder.scan().unwrap();
@@ -206,15 +175,12 @@ fn comes_back(dir: &ScannedDir, folder: &Folder, id: &str) -> String {
     std::fs::read_to_string(dir.path().join("A.md")).unwrap()
 }
 
-/// The ticks, of `count`, on which a quiet watch ran a pass: with nothing
-/// standing, only a full pass runs.
 fn ticks_of_full_passes(passes: &mut watch::Passes, folder: &Folder, count: usize) -> Vec<usize> {
     (1..=count)
         .filter(|_| passes.tick(folder).unwrap())
         .collect()
 }
 
-/// Sets the interval in the folder's row on the copy; `null` removes it.
 fn set_interval(folder: &Folder, value: serde_json::Value) {
     let changed = folder
         .core
@@ -380,14 +346,12 @@ fn a_quiet_watch_rests_over_a_held_delete_and_sends_none_once_the_registry_reads
     std::fs::remove_file(dir.path().join("a.md")).unwrap();
     assert_eq!(folder.scan().unwrap().missing, 1);
     past_the_grace(&folder, "a.md");
-    // Another folder the file may have moved to cannot be told.
     let listed = std::fs::read(registry.path()).unwrap();
     std::fs::write(registry.path(), "not a registry").unwrap();
     passes.run(&folder, false).unwrap();
     let unsure = || matches!(kept(&folder, "a.md"), Some(state::Kept::Unsure(_)));
     assert!(unsure(), "{:?}", kept(&folder, "a.md"));
 
-    // Only the full pass ten minutes off runs: nothing is looked for.
     assert_eq!(
         ticks_of_full_passes(&mut passes, &folder, 130),
         Vec::<usize>::new()
@@ -398,9 +362,6 @@ fn a_quiet_watch_rests_over_a_held_delete_and_sends_none_once_the_registry_reads
     assert!(deletes_queued(&folder).is_empty(), "a held delete was sent");
 }
 
-/// A watch whose registry cannot be read, over notes named `names` that are
-/// each landed and settled, with `a.md` deleted past the grace and kept as
-/// `Unsure` by one quick pass.
 fn watch_keeping_one(
     id: &str,
     names: &[&str],
@@ -449,7 +410,6 @@ fn a_quiet_watch_over_a_kept_file_and_a_paused_removal_passes_at_most_once_a_min
     std::fs::remove_file(dir.path().join("b.md")).unwrap();
     passes.run(&folder, false).unwrap();
     past_the_grace(&folder, "b.md");
-    // The threshold now stops the sweep, and a held file is no part of it.
     folder
         .core
         .conn()
@@ -506,7 +466,6 @@ fn a_restarted_watch_over_a_persisted_kept_file_passes_at_most_once_a_minute() {
     );
     let (folder, _server) = served(dir.path(), folder);
     let mut passes = watch::Passes::default();
-    // The restarted watch's pass is a quick one: no full pass has run yet.
     passes.run(&folder, false).unwrap();
     assert!(
         matches!(kept(&folder, "a.md"), Some(state::Kept::Unsure(_))),
@@ -574,7 +533,6 @@ fn a_quiet_watch_over_a_paused_removal_rests_until_the_full_pass_finds_the_file_
     );
     assert_eq!(paused(), ["a.md"], "the witness: the removal stands paused");
 
-    // The file comes back, which no event here tells.
     std::fs::write(&path, &before).unwrap();
     assert!(
         wakes_within_an_interval(&mut passes, &folder, || paused().is_empty()),
@@ -742,8 +700,6 @@ fn a_held_file_back_on_the_disk_inside_the_grace_stays_as_it_is() {
     assert!(held(&folder, "A.md").is_some());
 }
 
-/// `A.md` changed by `change`, which the server refuses at the item's door
-/// `door` and then reads back the row it owes the copy, and deleted.
 fn deleted_after_refusal(door: &str, change: impl FnOnce(&Path)) -> (ScannedDir, Folder, Scripted) {
     let (dir, folder, server, mut passes) = watched_notes(&["A.md"]);
     let id = bound(&folder, "A.md").unwrap().item_id;
@@ -791,7 +747,6 @@ fn a_deleted_file_held_for_its_refused_state_goes_to_the_bin() {
     goes_to_the_bin(&dir, &folder);
 }
 
-/// Appends a line to the note at `path`.
 fn their_own_edit(path: &Path) {
     let text = std::fs::read_to_string(path).unwrap();
     std::fs::write(path, format!("{text}their own edit\n")).unwrap();
@@ -801,7 +756,6 @@ fn their_own_edit(path: &Path) {
 fn a_deleted_file_held_for_its_refused_edit_comes_back_once_its_item_is_archived_elsewhere() {
     let (dir, folder, _server) = deleted_after_refusal("", their_own_edit);
     let id = bound(&folder, "A.md").unwrap().item_id;
-    // The server archives an item without a version step.
     let archived = folder
         .core
         .conn()
@@ -882,8 +836,6 @@ fn a_pass_that_wrote_a_file_leaves_the_folder_at_rest() {
         "a tick ran another pass over the file the pull had just written"
     );
 
-    // The witness: an event naming a file a person has since edited or
-    // removed is not passed over.
     std::fs::write(&note, "a person's edit\n").unwrap();
     assert!(!folder.stands_as_read(&note));
     std::fs::remove_file(&note).unwrap();
@@ -962,8 +914,6 @@ fn a_quiet_watch_over_a_refused_placement_wakes_once_the_key_can_be_read_again()
     let (_dir, folder, server, mut passes) = watched_notes(&["a.md", "b.md"]);
     server.on("/keys/current", vec![key("references")]);
     let id = super::tests::id_at(&folder, "a.md");
-    // The server refused the placement under a key that may not place, and
-    // the copy took it back.
     folder.withhold(&id, "a.md").unwrap();
     folder
         .core
@@ -980,8 +930,6 @@ fn a_quiet_watch_over_a_refused_placement_wakes_once_the_key_can_be_read_again()
         "a placement was sent under the refusal that withholds it"
     );
 
-    // The witness for the rest: the watch is not run for the refusal at
-    // every tick.
     for _ in 0..30 {
         assert!(
             !passes.tick(&folder).unwrap(),
@@ -989,8 +937,6 @@ fn a_quiet_watch_over_a_refused_placement_wakes_once_the_key_can_be_read_again()
         );
     }
 
-    // The grant is back, which no event tells, and the minute the key's
-    // answer stands for is over.
     server.on("/keys/current", vec![key("*")]);
     passes.elapse_key(&folder, Duration::from_secs(61));
     assert!(

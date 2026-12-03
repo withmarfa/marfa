@@ -12,13 +12,10 @@ pub struct Unmatched {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_id: Option<String>,
-    /// Why removing the file would keep it, where it would, as a clause that
-    /// follows `is kept:`.
+    /// Why removing the file would keep it, where it would, as a clause that follows `is kept:`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
-    /// Why the folder holds the file where it has no item yet: a new file the
-    /// query would not hold, in a folder whose `outside_query` is `hold`.
-    /// Removing unmatched files never takes it away.
+    /// Why the folder holds the file where it has no item yet: a new file the query would not hold, in a folder whose `outside_query` is `hold`. Removing unmatched files never takes it away.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held: Option<String>,
 }
@@ -30,22 +27,17 @@ pub struct UnmatchedRemoved {
     pub removed: Vec<Unmatched>,
     /// The files left in place, each with why.
     pub kept: Vec<Unmatched>,
-    /// The folder's placements of the removed files' items, ended and queued
-    /// to be sent.
+    /// The folder's placements of the removed files' items, ended and queued to be sent.
     pub ended: usize,
 }
 
 impl Folder {
-    /// The unmatched files of the folder at `root` as the last pull left
-    /// them, read from its store without claiming it, so it answers beside a
-    /// running watch.
+    /// The unmatched files of the folder at `root` as the last pull left them, read from its store without claiming it, so it answers beside a running watch.
     pub fn unmatched_of(root: impl AsRef<Path>) -> Result<Vec<Unmatched>> {
         Folder::reading(root.as_ref())?.unmatched_files()
     }
 
-    /// The files whose items the last pull left in place because the query
-    /// no longer matches them, in path order. Each says why removing it would
-    /// keep it, where it would.
+    /// The files whose items the last pull left in place because the query no longer matches them, in path order.
     pub fn unmatched_files(&self) -> Result<Vec<Unmatched>> {
         self.refuse_if_gone()?;
         let (unmatched, bound) = {
@@ -79,12 +71,7 @@ impl Folder {
         Ok(files)
     }
 
-    /// Takes away the named unmatched files, each only while it is still
-    /// unmatched, still the bytes the folder wrote, and has no edit waiting
-    /// to be sent. Ends the folder's placement of each item first; the item
-    /// itself is not changed. A file that cannot go is kept and reported, and
-    /// the rest go on. A path named twice is taken once, and one that is not
-    /// plainly inside the folder, or names no unmatched file, is kept.
+    /// Takes away the named unmatched files, each only while it is still unmatched, still the bytes the folder wrote, and has no edit waiting to be sent. A file that cannot go is kept and reported, and the rest go on.
     pub fn remove_unmatched(&self, paths: &[String]) -> Result<UnmatchedRemoved> {
         self.refuse_if_gone()?;
         self.refuse_while_paused()?;
@@ -169,9 +156,6 @@ impl Folder {
         Ok(done)
     }
 
-    /// Why removing `row`'s file would leave it, where it would: it is not
-    /// the folder's to take, or something of the person's is in it or waits
-    /// behind it.
     fn kept_because(
         &self,
         row: &state::Bound,
@@ -224,9 +208,7 @@ impl Folder {
     }
 }
 
-/// A file made from a new file outside the query's states holds the bytes
-/// the person made, which the folder never wrote; the scan's read of them
-/// stands for what it wrote, so they go while unchanged.
+/// A file made from a new file outside the query's states holds bytes the folder never wrote; the scan's read of them stands for what it wrote, so they go while unchanged.
 fn as_removable(mut row: state::Bound, recorded: &[String]) -> state::Bound {
     if row.written_hash.is_none() && recorded.contains(&row.item_id) {
         row.written_hash = Some(row.content_hash.clone());
@@ -243,7 +225,6 @@ fn entry(row: &state::Bound, kept: Option<String>) -> Unmatched {
     }
 }
 
-/// The reason the status of a held file gives, too.
 pub(super) const HELD_OUTSIDE_REASON: &str = "is a new file that the folder's query would not hold, so it is held on disk and not sent, with no item: it is sent once its content matches the query, or once the folder's `outside_query` is `send`";
 
 fn held_entry(path: String) -> Unmatched {
@@ -266,7 +247,6 @@ mod tests {
     };
     use super::super::{Folder, registry, state};
 
-    /// A folder whose `new.md` is unmatched and may be removed, with its item's id.
     fn removable() -> (
         impl std::ops::Deref<Target = tempfile::TempDir>,
         Folder,
@@ -275,8 +255,6 @@ mod tests {
         removable_at("new.md")
     }
 
-    /// A folder whose file at `path` is unmatched and may be removed, with
-    /// its item's id.
     fn removable_at(
         path: &str,
     ) -> (
@@ -307,8 +285,6 @@ mod tests {
         (dir, folder, id)
     }
 
-    /// Moves the directory `sub` of `dir` into `elsewhere` and leaves a
-    /// symbolic link to it in its place.
     fn sub_made_a_link(dir: &Path, elsewhere: &Path) {
         std::fs::rename(dir.join("sub"), elsewhere.join("sub")).unwrap();
         std::os::unix::fs::symlink(elsewhere.join("sub"), dir.join("sub")).unwrap();
@@ -511,7 +487,6 @@ mod tests {
             let item = folder.core.get(&id).unwrap().unwrap();
             assert_eq!(item.state, crate::model::ItemState::Archived, "{point}");
             let bound = state::bound_at(&folder.core.conn().unwrap(), "new.md").unwrap();
-            // Stopped before the file went, it stays bound for a later removal.
             assert_eq!(
                 bound.is_some(),
                 root.join("new.md").exists(),
@@ -532,7 +507,6 @@ mod tests {
         }
     }
 
-    /// Reopens the folder after the injected stop.
     #[cfg(debug_assertions)]
     fn stopped_at(folder: Folder, root: &Path, path: &str, point: &str) -> Folder {
         {
@@ -546,7 +520,6 @@ mod tests {
         Folder::open(root, None).unwrap()
     }
 
-    /// Scans, and once more past the rename grace where the file is journaled.
     #[cfg(debug_assertions)]
     fn scanned_past_the_grace(folder: &Folder, path: &str) {
         folder.scan().unwrap();
@@ -570,7 +543,6 @@ mod tests {
             .is_some_and(|age| !age.is_zero())
     }
 
-    /// Held, with its record, and no delete once the person removes it.
     #[cfg(debug_assertions)]
     fn held_until_removed(folder: &Folder, root: &Path, path: &str) {
         assert_eq!(state::taken(&folder.core.conn().unwrap()).unwrap().len(), 1);
@@ -694,7 +666,6 @@ mod tests {
         assert_eq!(deletes_queued(&folder).len(), 1);
     }
 
-    /// The device cannot distinguish the owner's delete from its own removal.
     #[cfg(debug_assertions)]
     #[test]
     fn a_removal_stopped_before_the_move_aside_then_deleted_by_the_owner_keeps_the_item() {

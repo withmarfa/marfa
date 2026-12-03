@@ -1,6 +1,4 @@
-//! A body link to an item retitled since it was written is rewritten in the
-//! folder's file to name the item by its new title
-//! (`folder-documents/body-link-retitled`).
+//! folder-documents/body-link-retitled
 
 use super::tests::{ScannedDir, scanned_folder};
 use super::*;
@@ -11,16 +9,12 @@ const HOST: &str = "01a00000-0000-7000-8000-000000024372";
 const NAMESAKE: &str = "01a00000-0000-7000-8000-000000024373";
 const BODY: &str = "See [[Old]], [[Old|the plan]] and [[Old#Steps]].\n\n`[[Old]]` stays.\n";
 
-/// A synced folder holding `Old` and a note whose body links to it three
-/// ways, both written out by a pull.
 fn linked_folder() -> (ScannedDir, Folder) {
     let (dir, folder) = linked_folder_with(&[(HOST, "Host.md", BODY)]);
     assert_eq!(read(&dir, "Host.md").matches("[[Old").count(), 4);
     (dir, folder)
 }
 
-/// A synced folder holding `Old` and each of `hosts`, an id, a path and a
-/// body that links to `Old`, all written out by a pull.
 fn linked_folder_with(hosts: &[(&str, &str, &str)]) -> (ScannedDir, Folder) {
     let (dir, folder) = scanned_folder();
     {
@@ -34,7 +28,6 @@ fn linked_folder_with(hosts: &[(&str, &str, &str)]) -> (ScannedDir, Folder) {
         let at = "2026-01-01T00:00:00Z";
         store::put_server_item(&conn, &testing::note(TARGET, "Old", "", at), None, &catalog)
             .unwrap();
-        // Placed already, so the pull queues no placement of its own.
         let folder_id = "01a00000-0000-7000-8000-000000000001";
         let mut placed = vec![(TARGET, "Old.md")];
         for (id, path, body) in hosts {
@@ -61,7 +54,6 @@ fn linked_folder_with(hosts: &[(&str, &str, &str)]) -> (ScannedDir, Folder) {
     (dir, folder)
 }
 
-/// Another device retitles `id`, and this copy hears it.
 fn retitle(folder: &Folder, id: &str, title: &str, version: i64) {
     let conn = folder.core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
@@ -79,7 +71,6 @@ fn body_of(text: &str) -> &str {
     text.rsplit_once("---\n").map_or(text, |(_, body)| body)
 }
 
-/// The body each queued update of `id` sends, with its `version_match`.
 fn updates(folder: &Folder, id: &str) -> Vec<(String, Option<String>)> {
     let conn = folder.core.conn().unwrap();
     store::queued_writes(&conn)
@@ -111,9 +102,7 @@ fn a_link_to_a_retitled_item_names_it_by_its_new_title() {
     assert_eq!(pulled.relinked, 1, "{pulled:?}");
     let rewritten = "See [[New]], [[New|the plan]] and [[New#Steps]].\n\n`[[Old]]` stays.\n";
     assert_eq!(body_of(&read(&dir, "Host.md")), rewritten);
-    // Its own file followed the title.
     assert!(dir.path().join("New.md").exists());
-    // No frontmatter line stands in for a link that names the item still.
     assert!(
         !read(&dir, "Host.md").contains("references"),
         "{}",
@@ -124,7 +113,6 @@ fn a_link_to_a_retitled_item_names_it_by_its_new_title() {
         [(rewritten.to_string(), Some("exact".to_string()))]
     );
 
-    // Settled, the folder neither writes the file nor sends anything again.
     let scanned = folder.scan().unwrap();
     assert_eq!(scanned.updated, 0, "{scanned:?}");
     let again = folder.pull().unwrap();
@@ -169,7 +157,6 @@ fn bytes_the_person_changed_are_kept_and_their_links_wait_for_their_answer() {
     assert_eq!(read(&dir, "Host.md"), edited);
     assert!(updates(&folder, HOST).is_empty());
 
-    // Once sent, the edit waits for its answer, and the link with it.
     let scanned = folder.scan().unwrap();
     assert_eq!(scanned.updated, 1, "{scanned:?}");
     assert_eq!(folder.pull().unwrap().relinked, 0);
@@ -192,7 +179,6 @@ fn a_retitle_this_copy_has_not_heard_the_server_take_rewrites_nothing() {
     assert_eq!(body_of(&read(&dir, "Host.md")), BODY);
 }
 
-/// A namesake titled `New`, so a link to the retitled item names it by id.
 fn add_namesake(folder: &Folder) {
     let conn = folder.core.conn().unwrap();
     let catalog = crate::catalog::load(&conn).unwrap();
@@ -218,7 +204,6 @@ fn a_title_that_would_turn_text_after_the_link_into_code_or_a_comment_names_the_
             body.replace("[[Old]]", &format!("[[{TARGET}|Old]]")),
             "{title}"
         );
-        // The link still names the item, so the scan keeps its edge.
         let scanned = folder.scan().unwrap();
         assert_eq!(scanned.updated, 0, "{title}: {scanned:?}");
         assert!(!read(&dir, "Host.md").contains("references"), "{title}");

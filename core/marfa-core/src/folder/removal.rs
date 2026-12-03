@@ -20,13 +20,10 @@ pub struct Confirmed {
     pub removed: usize,
     /// Held new files the confirmation let go of, sent at the next push.
     pub added: usize,
-    /// Paused files the volume could not take away safely, each with why.
-    /// Each stays, and stays paused.
+    /// Paused files the volume could not take away safely, each with why. Each stays paused.
     pub refused: Vec<Unsure>,
 }
 
-/// A paused removal, with when its file went missing as the confirm found it
-/// before its scan, where it was not held.
 struct Paused {
     path: String,
     item_id: String,
@@ -37,9 +34,7 @@ struct Paused {
 pub struct Restored {
     /// Missing files the restore's pull wrote back.
     pub put_back: usize,
-    /// Missing files the restore's pull could not write back, such as one
-    /// whose bytes could not be fetched, each with why. Every later pull
-    /// tries each again.
+    /// Missing files the restore's pull could not write back, each with why. Every later pull tries each again.
     pub not_written_back: Vec<Flagged>,
     pub restored: usize,
     pub pull: PullReport,
@@ -74,7 +69,6 @@ impl Folder {
                     item_id: row.item_id.clone(),
                     missing_since: (!row.held()).then(|| row.missing_since.clone()),
                 })),
-                // A pass that could not read its path cleared its row.
                 None => {
                     if let Some(bound) = state::bound_at(&*self.core.conn()?, path)? {
                         paused.push(Paused {
@@ -97,8 +91,6 @@ impl Folder {
             state::set_additions_allowed(&*self.core.conn()?, &held)?;
         }
         if !paused.is_empty() || !held.is_empty() {
-            // A scan that failed before it read the folder leaves the
-            // confirmation for the next one.
             let scanned = self.scan_holding_missing()?;
             confirmed.added = released;
             if !paused.is_empty() {
@@ -145,11 +137,6 @@ impl Folder {
         Ok(confirmed)
     }
 
-    /// Lets go of each paused file, a path and its item, that `scanned`, a
-    /// fresh scan of the whole folder that let go of nothing, finds under no
-    /// name, and of no other file. A file the scan finds back, at its path or
-    /// another, keeps its item. Returns the paths still inside the rename
-    /// grace, whose removal stays paused.
     fn confirm_removals(
         &self,
         paused: &[Paused],
@@ -158,7 +145,6 @@ impl Folder {
         confirmed: &mut Confirmed,
     ) -> Result<Vec<String>> {
         let mut waiting = Vec::new();
-        // A file another file carries is no removal to confirm.
         let journaled: HashMap<(String, String), (String, Option<state::Unsure>)> =
             state::journaled(&*self.core.conn()?)?
                 .into_iter()
@@ -182,12 +168,10 @@ impl Folder {
         {
             let bound = state::bound_at(&*self.core.conn()?, path)?
                 .is_some_and(|bound| &bound.item_id == item_id);
-            // Unbound: found under another name by the scan.
             if !bound {
                 continue;
             }
             let since = journaled.get(&(path.clone(), item_id.clone()));
-            // The scan clears the row of a path it cannot reach, not its grace.
             let in_grace = match since {
                 Some((since, None)) => Some(since),
                 Some((_, Some(_))) => None,
@@ -197,7 +181,6 @@ impl Folder {
             let unseen = since.is_none() && missing_since.is_none();
             let unsure = match self.file_at(&self.root.join(path)) {
                 Ok(true) => continue,
-                // Paused, it stays in view for a confirm that reads it all.
                 Ok(false) if !scanned.swept => {
                     waiting.push(path.clone());
                     confirmed.unsure.push(Unsure {
@@ -206,8 +189,6 @@ impl Folder {
                     });
                     continue;
                 }
-                // A rename takes as long to show here as a sweep waits,
-                // whether or not its path can be read.
                 _ if in_grace => {
                     waiting.push(path.clone());
                     confirmed.unsure.push(Unsure {
@@ -216,7 +197,6 @@ impl Folder {
                     });
                     continue;
                 }
-                // Unread, it may have come back and gone again since.
                 Err(error) if unseen => {
                     waiting.push(path.clone());
                     confirmed.unsure.push(Unsure {
@@ -229,19 +209,14 @@ impl Folder {
                 }
                 Err(error) => state::Unsure::why(format!("its path cannot be checked ({error})")),
                 Ok(false) => match since {
-                    // The person settles a held file with `folders held`.
                     Some((_, Some(unsure))) => unsure.clone(),
                     Some(_) => {
                         missing.push((path.clone(), item_id.clone()));
                         continue;
                     }
-                    // Bound and missing, yet not journaled: a file the lists
-                    // no longer reach, which no scan deletes.
                     None => continue,
                 },
             };
-            // The confirm's own scan may have cleared the row of a path it
-            // could not reach, and status needs the reason once the pause ends.
             let conn = self.core.conn()?;
             let tx = conn.unchecked_transaction()?;
             state::journal_missing(&tx, path, item_id)?;
@@ -279,10 +254,7 @@ impl Folder {
         Ok(waiting)
     }
 
-    /// Lets every new file of the next scan on this open become an item,
-    /// whatever its number, for a push no person is at (`folders push
-    /// --confirm-additions`). Kept in memory, so a scan that does not run
-    /// leaves nothing for a later one.
+    /// Lets every new file of the next scan on this open become an item, whatever its number, for a push no person is at (`folders push --confirm-additions`). Kept in memory.
     pub fn allow_additions(&self) -> Result<()> {
         self.refuse_if_gone()?;
         self.every_addition
@@ -311,8 +283,6 @@ impl Folder {
                 let Some(bound) = state::bound_at(&conn, path)? else {
                     continue;
                 };
-                // No pull writes back an item the query's states no longer hold, so
-                // bound it would be journaled again.
                 let held = crate::store::items_by_ids(&conn, std::slice::from_ref(&bound.item_id))?
                     .pop()
                     .is_some_and(|item| settings.holds_state(item.state));
@@ -326,9 +296,6 @@ impl Folder {
                 state::unbind(&conn, path)?;
                 continue;
             }
-            // A missing unmatched file remains the person's deletion: the pull
-            // never writes a new file for an item outside the query unless a
-            // document here embeds it or has it attached.
             if !members.contains(&bound.item_id) && !attachments.contains(&bound.item_id) {
                 continue;
             }
@@ -348,8 +315,7 @@ impl Folder {
             let Some(row) = state::bound_at(&*self.core.conn()?, path)? else {
                 continue;
             };
-            // The ordinary read excludes the bin, but restoring a paused
-            // removal must still find the trashed row the copy holds.
+            // The ordinary read excludes the bin, but restoring a paused removal must still find the trashed row.
             let Some(item) = crate::store::items_by_ids(
                 &*self.core.conn()?,
                 std::slice::from_ref(&row.item_id),
@@ -391,9 +357,7 @@ impl Folder {
         let pull = self.pull()?;
         let mut not_written_back = Vec::new();
         for (path, item_id) in &marked {
-            // Written where its binding holds the bytes the pull wrote, at
-            // this path or one the item moved to; a file at the path proves
-            // nothing, since it can be somebody else's.
+            // A file at the path proves nothing, since it can be somebody else's: written only where the binding holds the bytes the pull wrote.
             let conn = self.core.conn()?;
             if state::every_bound_to_item(&conn, item_id)?
                 .iter()
@@ -401,9 +365,7 @@ impl Folder {
             {
                 continue;
             }
-            // Bound, the missing file would be read as deleted by the next
-            // scan, and its item sent to the bin. Unbound, it is an item the
-            // folder has not written yet, which every pull tries again.
+            // Bound, the missing file would be read as deleted by the next scan and its item sent to the bin.
             if state::bound_at(&conn, path)?
                 .is_some_and(|bound| &bound.item_id == item_id && bound.content_hash == PUT_BACK)
             {
@@ -427,8 +389,6 @@ impl Folder {
     }
 }
 
-/// Why a scan that did not read the whole folder leaves a missing file
-/// unsure, naming the first directory it could not read.
 fn unread_reason(scanned: &super::ScanReport) -> String {
     match scanned
         .directories
@@ -446,9 +406,6 @@ fn unread_reason(scanned: &super::ScanReport) -> String {
     }
 }
 
-/// What the pull said of the item's own file, or else of a file at its path
-/// that the pull tied to no item: a flag on another item's file at the path
-/// is about that item.
 pub(super) fn flagged_for(flagged: &[Flagged], item_id: &str, path: &str) -> Option<Flagged> {
     flagged
         .iter()
@@ -471,15 +428,11 @@ mod tests {
 
     struct Paused {
         dir: tempfile::TempDir,
-        /// Outside the folder, holding each moved-out file by its name with
-        /// `/` as `-`.
         away: tempfile::TempDir,
         folder: Folder,
         items: Vec<String>,
     }
 
-    /// A folder that pauses every removal, over one note per name the server
-    /// has taken, each moved out of the folder and its removal paused.
     fn paused_over(id: &str, names: &[&str]) -> Paused {
         paused_over_query(id, names, serde_json::json!({}))
     }
@@ -591,7 +544,6 @@ mod tests {
             .map(|file| file.path.as_str())
             .collect();
         unsure.sort_unstable();
-        // Unread, `sub` may hold `gone.md` too, under another name.
         assert_eq!(unsure, ["gone.md", "sub/original.md"], "{confirmed:?}");
         assert!(
             confirmed
@@ -640,7 +592,6 @@ mod tests {
             .map(|problem| problem.count)
     }
 
-    /// The person trashes a held file, which no later scan decides.
     fn trashed_by_person(folder: &Folder, path: &str) {
         let settled = folder
             .settle_held(&[path.to_string()], super::super::Settle::Trash)
@@ -686,7 +637,6 @@ mod tests {
         assert_eq!((read.paused, read.deleted), (0, 0), "{read:?}");
         assert_eq!(held_as(folder, "gone.md"), Some(("held", Some("unsure"))));
         assert!(deletes_queued(folder).is_empty(), "a delete was queued");
-        // The witness: the person's trash sends the delete the hold kept.
         trashed_by_person(folder, "gone.md");
         assert_eq!(deletes_queued(folder).len(), 1);
     }
@@ -718,7 +668,6 @@ mod tests {
             .into_iter()
             .map(|file| file.path)
             .collect();
-        // Its path unreadable, the file put back in `sub` is held instead.
         assert_eq!(held, ["sub/original.md"]);
     }
 
@@ -768,7 +717,6 @@ mod tests {
         let read = folder.scan().unwrap();
         assert_eq!((read.paused, read.deleted), (0, 0), "{read:?}");
         assert!(deletes_queued(folder).is_empty(), "a delete was queued");
-        // The witness: the person's trash sends the delete the hold kept.
         trashed_by_person(folder, "sub/gone.md");
         assert_eq!(deletes_queued(folder).len(), 1);
     }
@@ -795,7 +743,6 @@ mod tests {
         paused.back("original.md", "q.md");
         let Paused { folder, items, .. } = &paused;
         let confirmed = folder.confirm().unwrap();
-        // The witness: the file gone under every name is let go.
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
         assert_eq!(bound_item(folder, "gone.md"), None);
@@ -809,7 +756,6 @@ mod tests {
         );
         let again = folder.scan().unwrap();
         assert_eq!((again.deleted, again.paused), (0, 0), "{again:?}");
-        // Free of the clash, the file is read and its item follows it.
         std::fs::remove_file(paused.dir.path().join("Q.md")).unwrap();
         folder.scan().unwrap();
         assert_eq!(bound_item(folder, "q.md").as_ref(), Some(&items[0]));
@@ -841,13 +787,11 @@ mod tests {
             !status.files.iter().any(|file| file.path == "original.md"),
             "{status:?}"
         );
-        // Written back, the item would have two files.
         let pulled = folder.pull().unwrap();
         assert!(
             !paused.dir.path().join("original.md").exists(),
             "{pulled:?}"
         );
-        // Once the file is gone under every name, its item goes too.
         std::fs::remove_file(paused.dir.path().join("original.bin")).unwrap();
         assert_eq!(folder.scan().unwrap().paused, 1);
         past_the_grace(folder, "original.md");
@@ -879,7 +823,6 @@ mod tests {
         );
         past_the_grace(&folder, "gone.md");
         let swept = folder.scan().unwrap();
-        // The witness: the file gone under every name is let go.
         assert_eq!(swept.trashed, ["gone.md"], "{swept:?}");
         assert_eq!(deletes_queued(&folder).len(), 1);
         assert_eq!(bound_item(&folder, "note.md"), Some(item));
@@ -939,7 +882,6 @@ mod tests {
             again.trashed.is_empty(),
             "a held delete was sent unasked: {again:?}"
         );
-        // The witness: the person's trash of it sends the delete.
         let settled = folder
             .settle_held(&["sub/note.md".into()], super::super::Settle::Trash)
             .unwrap();
@@ -947,8 +889,6 @@ mod tests {
         assert_eq!(deletes_queued(&folder).len(), 1);
     }
 
-    /// A folder of notes whose `note.md` moved to `note.bin`, a name it does
-    /// not send, and a scan that found it there, with the item's id.
     fn carried_note(id: &str) -> (tempfile::TempDir, Folder, String) {
         let (dir, folder) = folder_with(
             id,
@@ -999,8 +939,6 @@ mod tests {
         })
     }
 
-    /// `carried_note` with a new file written at the carried path, which the
-    /// next scan holds.
     fn held_at_carried_path(id: &str) -> (tempfile::TempDir, Folder, String) {
         let (dir, folder, item) = carried_note(id);
         std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
@@ -1086,8 +1024,6 @@ mod tests {
     fn a_new_file_at_a_carried_path_whose_carrier_went_in_the_same_scan_is_the_items_edit() {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c617");
-        // The witness: with no carrier, a file saved anew at another note's
-        // path is its edit.
         std::fs::write(dir.path().join("other.md"), "other words\n").unwrap();
         assert_eq!(folder.scan().unwrap().created, 1);
         let other = landed(&folder, "other.md");
@@ -1154,7 +1090,6 @@ mod tests {
         folder.pull().unwrap();
         std::fs::rename(dir.path().join("note.md"), dir.path().join("note.bin")).unwrap();
         std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
-        // The witness: a file saved anew at a path whose file went is its edit.
         std::fs::remove_file(dir.path().join("other.md")).unwrap();
         std::fs::write(dir.path().join("other.md"), "other words, edited\n").unwrap();
         let scanned = folder.scan().unwrap();
@@ -1177,7 +1112,6 @@ mod tests {
         assert!(items_deleted(&folder).is_empty());
     }
 
-    /// A folder of notes holding `note.md`, which the server has taken.
     fn bound_note(id: &str) -> (tempfile::TempDir, Folder, String) {
         let (dir, folder) = folder_with(
             id,
@@ -1191,8 +1125,6 @@ mod tests {
         (dir, folder, item)
     }
 
-    /// Saves `name` as `sed -i.bak` does: the original is renamed to its name
-    /// plus `.bak` and the new words are written at its name.
     fn saved_with_backup(dir: &std::path::Path, name: &str, bytes: &str) {
         std::fs::rename(dir.join(name), dir.join(format!("{name}.bak"))).unwrap();
         std::fs::write(dir.join(name), bytes).unwrap();
@@ -1226,8 +1158,6 @@ mod tests {
                 && file.flag.is_none()),
             "{status:?}"
         );
-        // The witness: a file of another name that carries the item still
-        // holds a new file at its path.
         std::fs::rename(dir.path().join("note.md"), dir.path().join("note.bin")).unwrap();
         std::fs::write(dir.path().join("note.md"), "a different note altogether\n").unwrap();
         let held = folder.scan().unwrap();
@@ -1277,8 +1207,6 @@ mod tests {
         assert_eq!(items_deleted(&folder), [item]);
     }
 
-    /// Saves `name` as an editor that writes a temporary file and renames it
-    /// over the original does, which gives the file a new identity.
     fn saved_atomically(dir: &std::path::Path, name: &str, bytes: &str) {
         let temporary = dir.join(format!("{name}.tmp"));
         std::fs::write(&temporary, bytes).unwrap();
@@ -1309,7 +1237,6 @@ mod tests {
             .map(|conn| state::bound_at(&conn, "note.md").unwrap().unwrap().identity)
             .unwrap();
         assert_ne!(before, after, "the binding kept the old carrier's identity");
-        // Followed by its new identity once renamed again.
         std::fs::rename(dir.path().join("note.bin"), dir.path().join("note.dat")).unwrap();
         let renamed = folder.scan().unwrap();
         assert_eq!((renamed.updated, renamed.missing), (0, 0), "{renamed:?}");
@@ -1382,8 +1309,6 @@ mod tests {
             written.contains("changed elsewhere"),
             "{pulled:?} {written}"
         );
-        // The witness: unchanged, the same item goes once its grace has run,
-        // on a computer with no other folder.
         let (_, _alone) = registry::tests::own_registry();
         let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61b");
         std::fs::remove_file(dir.path().join("note.md")).unwrap();
@@ -1441,8 +1366,6 @@ mod tests {
         let observed = folder.observed_health().unwrap();
         assert_eq!(observed.pending_downloads, 0, "{observed:?}");
         assert!(observed.problems.is_empty(), "{observed:?}");
-        // The witness: an item whose file is gone under every name is a
-        // download its pull counts.
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         let unwritten = super::super::PullReport {
             flagged: vec![Flagged {
@@ -1461,7 +1384,6 @@ mod tests {
     fn status_names_the_item_on_an_emptied_file_that_carries_it() {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder, item) = carried_note("01a00000-0000-7000-8000-00000000c613");
-        // Emptied in place, the file keeps its identity.
         std::fs::OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -1480,7 +1402,6 @@ mod tests {
             !status.files.iter().any(|file| file.path == "note.md"),
             "{status:?}"
         );
-        // The witness: gone under every name, the file waits for its delete.
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         let status = folder.status().unwrap();
         assert!(
@@ -1551,7 +1472,6 @@ mod tests {
             "{scanned:?}"
         );
         drop(sealed.lock().unwrap().take());
-        // The witness: once the held file can be read, the file gone is journaled.
         let again = folder.scan().unwrap();
         assert_eq!(again.missing, 1, "{again:?}");
         assert_eq!(bound_item(&folder, "gone.md"), Some(gone));
@@ -1576,8 +1496,6 @@ mod tests {
         for name in &names {
             past_the_grace(folder, name);
         }
-        // No longer a large removal, so a scan that let go of files past the
-        // grace would decide them before the confirmation could.
         settled_under(
             folder,
             serde_json::json!({
@@ -1591,7 +1509,6 @@ mod tests {
             (5, 0),
             "{confirmed:?}"
         );
-        // The other folder may hold the rest under names Marfa cannot follow.
         assert_eq!(confirmed.unsure.len(), 10, "{confirmed:?}");
         assert!(
             confirmed
@@ -1621,14 +1538,11 @@ mod tests {
         .unwrap();
         std::os::unix::fs::symlink(away.path().join("sub"), dir.path().join("sub")).unwrap();
         let confirmed = folder.confirm().unwrap();
-        // The walk does not follow the link, so the file is in no name the
-        // folder holds, on Linux too, where the path's check is a loop.
         assert!(confirmed.unsure.is_empty(), "{confirmed:?}");
         assert_eq!(confirmed.deleted, 1, "{confirmed:?}");
         assert_eq!(deletes_queued(folder).len(), 1);
     }
 
-    /// Everything a command that refuses must leave as it found it.
     fn kept(folder: &Folder) -> String {
         let queued = folder.core.queue().unwrap().len();
         let conn = folder.core.conn().unwrap();
@@ -1643,7 +1557,6 @@ mod tests {
         )
     }
 
-    /// Change the item between the restore's read and its queue admission.
     #[cfg(debug_assertions)]
     fn restore_while_changed(
         folder_id: &str,
@@ -1814,7 +1727,6 @@ mod tests {
             );
         };
 
-        // The witness: each command acts on this state before the pause.
         let witness = kept(folder);
         assert!(witness.contains("one.md"), "{witness}");
         assert_eq!(
@@ -1838,7 +1750,6 @@ mod tests {
             "a refused command changed the folder"
         );
 
-        // Resumed, the same restore goes ahead.
         folder.resume_sync().unwrap();
         folder.restore().unwrap();
         assert_ne!(kept(folder), witness);
@@ -1877,8 +1788,6 @@ mod tests {
             flagged_for(&[stranger.clone(), own.clone()], "item", "notes/a.md"),
             Some(own)
         );
-        // A flag at the path that names no item still stands for the file,
-        // but a stranger's alone says nothing of it.
         let untied = flag("notes/a.md", "unreadable", None);
         assert_eq!(
             flagged_for(&[stranger.clone(), untied.clone()], "item", "notes/a.md"),

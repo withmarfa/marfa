@@ -18,15 +18,11 @@ const FILE_NAME: &str = "folders.json";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Registered {
     pub dir: PathBuf,
-    /// The `system.folder` it follows.
     pub folder: String,
-    /// The folder's own store, so a folder listing itself under a new
-    /// directory takes the place of its old entry.
+    /// The folder's own store, so a folder listed under a new directory replaces its old entry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<String>,
-    /// The identity (device, inode and birth time) of the directory the
-    /// folder was admitted at, so a different directory standing at `dir`
-    /// is never taken for it.
+    /// The identity of the directory the folder was admitted at (device, inode, birth time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
 }
@@ -41,7 +37,6 @@ pub struct Registry {
     path: PathBuf,
 }
 
-/// Whether a registry that cannot be read is written afresh or left as it is.
 #[derive(Clone, Copy, PartialEq)]
 enum Unreadable {
     Refuse,
@@ -72,9 +67,6 @@ impl Registry {
         ))))
     }
 
-    /// The runner that names a registry applies only when Cargo runs from
-    /// under `core/`, so a unit test run from elsewhere or by an editor would
-    /// otherwise list its folders in the machine's own.
     #[cfg(test)]
     fn unnamed() -> Option<Registry> {
         Some(Registry::at(
@@ -92,11 +84,7 @@ impl Registry {
             .map(|(listed, _)| listed)
     }
 
-    /// The folders listed, read without the lock or a rewrite, since every
-    /// write lands whole. Unlike [`Registry::folders`], it opens no listed
-    /// directory, so a volume that does not answer cannot hold it up: an
-    /// entry whose state was removed is listed still. `None` where there is
-    /// no registry file.
+    /// Read without the lock or a rewrite, and without opening any listed directory, so a volume that does not answer cannot hold it up. `None` where there is no registry file.
     pub fn read(&self) -> Result<Option<Vec<Registered>>> {
         let path = resolved(&self.path);
         let parent = path
@@ -121,9 +109,6 @@ impl Registry {
         Ok(Some(listing.folders))
     }
 
-    /// Lists a folder again where the registry lost it or the directory
-    /// moved, recording the identity of `root`, the directory the folder
-    /// holds open. A registry that cannot be read is left as it is.
     pub(crate) fn register(
         &self,
         dir: &Path,
@@ -134,10 +119,6 @@ impl Registry {
         self.list(dir, root, folder, store, Unreadable::Refuse)
     }
 
-    /// Lists a folder being added at `dir`, whose directory `root` holds,
-    /// refusing one nested with another and taking the place of an entry
-    /// that lists the same directory by another spelling. An unreadable
-    /// registry is written afresh.
     pub(crate) fn add(
         &self,
         dir: &Path,
@@ -152,8 +133,7 @@ impl Registry {
             root: root_identity(root),
         };
         let mut nested = None;
-        // Judged under the lock, so two folders added at once cannot each
-        // miss the other.
+        // Judged under the lock, so two folders added at once cannot each miss the other.
         self.change(Unreadable::Replace, |listed| {
             let mut respelled = Vec::new();
             for other in listed.iter() {
@@ -198,9 +178,7 @@ impl Registry {
             .map(|_| ())
     }
 
-    /// Takes off the entry for `dir`, and every entry for `store` where one
-    /// is given, so a folder moved since it was listed leaves no entry
-    /// behind. Answers whether any was listed.
+    /// Takes off the entry for `dir`, and every entry for `store` where one is given. Answers whether any was listed.
     pub fn unregister(&self, dir: &Path, store: Option<&str>) -> Result<bool> {
         let dir = absolute(dir);
         self.change(Unreadable::Refuse, |listed| {
@@ -213,8 +191,6 @@ impl Registry {
         .map(|(_, changed)| changed)
     }
 
-    /// The entries as written, read without the lock or a rewrite, since
-    /// every write lands whole.
     fn listing(&self) -> Option<Vec<Registered>> {
         let path = resolved(&self.path);
         let (parent, name) = (path.parent()?, path.file_name()?);
@@ -226,8 +202,6 @@ impl Registry {
             .map(|listing| listing.folders)
     }
 
-    /// Reads the list under the registry's lock, tidies it, applies `edit`,
-    /// and writes it back where anything changed.
     fn change(
         &self,
         unreadable: Unreadable,
@@ -236,10 +210,7 @@ impl Registry {
         self.change_unless(unreadable, None, edit)
     }
 
-    /// As `change`, but leaves the list as it is, untidied, where it already
-    /// holds `listed`: the tidy opens every listed directory, and a folder
-    /// lists itself at every pass, so one volume that does not answer would
-    /// hold up every folder's pass.
+    /// Leaves the list untidied where it already holds `listed`: the tidy opens every listed directory, which a volume that does not answer would hold up.
     fn change_unless(
         &self,
         unreadable: Unreadable,
@@ -268,8 +239,7 @@ impl Registry {
             return Ok((listing.folders, false));
         }
         let mut tidied: Vec<Registered> = Vec::new();
-        // Entries are listed resolved; resolving one again would follow a
-        // link that replaced its directory since.
+        // Entries are listed resolved; resolving one again would follow a link that replaced its directory.
         for entry in listing.folders.iter().cloned() {
             if gone(&entry) {
                 continue;
@@ -289,11 +259,7 @@ impl Registry {
         Ok((listing.folders, edited))
     }
 
-    /// The registry's directory and file name, with its lock taken until the
-    /// file is dropped.
     fn locked(&self) -> Result<(Directory, PathBuf, std::fs::File)> {
-        // Resolved as a file, so a link at the registry's own directory is
-        // followed and only the file itself is opened without following.
         let path = resolved(&self.path);
         let parent = path
             .parent()
@@ -305,8 +271,6 @@ impl Registry {
             path.file_name()
                 .ok_or_else(|| CoreError::Invalid("registry needs a file name".into()))?,
         );
-        // Two folders registering at once would each write back a list
-        // missing the other's entry.
         let lock = open_lock(&directory, &name.with_extension("lock"))
             .map_err(|error| self.failed("lock", &error))?;
         #[cfg(debug_assertions)]
@@ -315,9 +279,6 @@ impl Registry {
         Ok((directory, name, lock))
     }
 
-    /// Runs `act` on the folders listed, but those gone, under the lock every
-    /// registration takes, so no folder is listed between what `act` reads
-    /// and what it writes.
     pub(crate) fn while_listed<T>(&self, act: impl FnOnce(&[Registered]) -> T) -> Result<T> {
         self.while_written(|written| {
             let listed: Vec<Registered> = written
@@ -329,7 +290,6 @@ impl Registry {
         })
     }
 
-    /// Runs `act` on every entry as the file holds it, under the same lock.
     pub(crate) fn while_written<T>(&self, act: impl FnOnce(&[Registered]) -> T) -> Result<T> {
         let (directory, name, _lock) = self.locked()?;
         let listed = match directory.read(&name) {
@@ -349,7 +309,6 @@ impl Registry {
         Ok(act(&listed))
     }
 
-    /// Held under the lock, so whatever is there is this process's to replace.
     fn write(&self, directory: &Directory, name: &Path, listing: &Listing) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(listing)?;
         super::landing::land_owned_at(directory, name, |file, _| file.write_all(&bytes))
@@ -365,8 +324,6 @@ impl Registry {
     }
 }
 
-/// Lists `entry` in place of any entry for its directory spelled the same,
-/// or for its store. Answers whether the list changed.
 fn put(listed: &mut Vec<Registered>, entry: &Registered) -> bool {
     if listed.contains(entry) {
         return false;
@@ -378,20 +335,12 @@ fn put(listed: &mut Vec<Registered>, entry: &Registered) -> bool {
     true
 }
 
-/// How a folder being added stands to a listed one.
 enum Relation {
-    /// The same directory.
     Same,
-    /// One directory holds the other.
     Nested,
     Apart,
 }
 
-/// Judged by the directories themselves, so that no spelling of either path,
-/// such as another letter case on a case-insensitive volume, hides one
-/// folder inside the other. A listed path that does not open without
-/// following links, as on a volume that is away, is judged by its spelling,
-/// which is all there is of it.
 fn relation(root: &Directory, dir: &Path, entry: &Registered) -> Relation {
     let spelled = || {
         if entry.dir == dir {
@@ -415,11 +364,8 @@ fn relation(root: &Directory, dir: &Path, entry: &Registered) -> Relation {
     }
 }
 
-/// Whether `inner` lies below `outer`, climbing from `inner` one `..` at a
-/// time; `None` where a step cannot be taken.
 fn within(inner: &Directory, outer: &Directory) -> Option<bool> {
-    // No path reaches deeper than `PATH_MAX` allows; a file system that
-    // answers `..` with ever new directories would otherwise never end.
+    // Bounds the climb: a file system that answers `..` with ever new directories would never end.
     const DEEPEST: usize = 4096;
     let mut at = inner.clone();
     for _ in 0..DEEPEST {
@@ -435,9 +381,6 @@ fn within(inner: &Directory, outer: &Directory) -> Option<bool> {
     None
 }
 
-/// Opens the registry's lock file, making it where it is missing. macOS can
-/// answer that the file does not exist to one of several processes making it
-/// at the same moment, so that answer is asked again a few times.
 pub(super) fn open_lock(directory: &Directory, name: &Path) -> std::io::Result<std::fs::File> {
     let mut asked = 0;
     loop {
@@ -469,31 +412,16 @@ fn machine_path(home: &Path) -> PathBuf {
     base.join(FILE_NAME)
 }
 
-/// The directories above a root are the person's and outside the folder, and
-/// the system links some of them (`/var` and `/tmp` on macOS), so links there
-/// are followed. The root's own entry, and every component a later `..`
-/// climbs back out of, are opened without following links, and a `..` is
-/// removed only after the walk through it returns to the directory it left,
-/// so a link before `..` cannot disappear. A path [`named`] refuses keeps
-/// its spelling from the refused component on.
+/// Follows links above the root (`/var` and `/tmp` on macOS); the root's own entry is opened without following links.
 pub fn resolved(dir: &Path) -> PathBuf {
     walk(dir).0
 }
 
-/// What a path given for an existing folder reaches.
 pub(crate) enum Reached {
-    /// The listed folder this path names, at the path it is listed at.
     Listed(Registered),
-    /// No listed folder: the path as [`named`] resolves it.
     Unlisted(PathBuf),
 }
 
-/// A path the registry lists by this spelling names that entry, never
-/// resolved again. Any other path is [`named`], and names a listed folder
-/// only where that folder's own listed path, opened without following links,
-/// is the directory it reaches. Where a listed path now reaches that
-/// directory only through a link, or two listed paths reach it, the path
-/// could mean either folder, so it is refused.
 pub(crate) fn reach(dir: &Path) -> Result<Reached> {
     let spelled = absolute(dir);
     let listed = listing();
@@ -527,17 +455,12 @@ pub(crate) fn reach(dir: &Path) -> Result<Reached> {
     }
 }
 
-/// The machine's registry as written, or nothing where there is none or it
-/// cannot be read.
 pub(crate) fn listing() -> Vec<Registered> {
     Registry::located()
         .and_then(|registry| registry.listing())
         .unwrap_or_default()
 }
 
-/// The entry listed at the directory `root` names: the one whose listed path,
-/// opened without following links, is that directory, or where nothing opens
-/// there, the one listed by that path.
 pub(crate) fn listed_at(root: &Path, listed: &[Registered]) -> Option<Registered> {
     match Directory::open(root) {
         Ok(target) => listed
@@ -548,7 +471,6 @@ pub(crate) fn listed_at(root: &Path, listed: &[Registered]) -> Option<Registered
     }
 }
 
-/// The first symbolic link on `path`, checked one spelled prefix at a time.
 pub(crate) fn first_link(path: &Path) -> Option<PathBuf> {
     let mut prefix = PathBuf::new();
     for part in path.components() {
@@ -560,10 +482,6 @@ pub(crate) fn first_link(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Why a listed path is not opened: a symbolic link that now stands in it,
-/// which a listed folder is never reached through. A listed folder the path
-/// now leads to is named, since naming that directory would work on that
-/// folder instead.
 pub(crate) fn linked_listing(dir: &Path) -> Option<CoreError> {
     let link = first_link(dir)?;
     let leads = std::fs::canonicalize(dir)
@@ -585,15 +503,12 @@ pub(crate) fn linked_listing(dir: &Path) -> Option<CoreError> {
     )))
 }
 
-/// Whether `dir`, following its links, is the directory `target` holds.
 fn leads_to(dir: &Path, target: &Directory) -> bool {
     std::fs::canonicalize(dir)
         .and_then(|path| Directory::open(&path))
         .is_ok_and(|directory| directory.same(target).unwrap_or(false))
 }
 
-/// Whether `dir`, opened without following links, is the directory `target`
-/// holds.
 pub(crate) fn stands_at(dir: &Path, target: &Directory) -> bool {
     Directory::open(dir).is_ok_and(|directory| directory.same(target).unwrap_or(false))
 }
@@ -602,9 +517,6 @@ pub(crate) fn absolute(dir: &Path) -> PathBuf {
     std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
-/// [`resolved`], or why a folder cannot be named by this path: a symbolic
-/// link it would be opened through, or a `..` that climbs back out of a
-/// directory that does not exist, which creating the folder would make.
 pub(crate) fn named(dir: &Path) -> Result<PathBuf> {
     match walk(dir) {
         (path, None) => Ok(path),
@@ -612,20 +524,13 @@ pub(crate) fn named(dir: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Why a walk stopped short. It becomes an error only where a path is
-/// [`named`], because saying why reads the registry, whose own path is
-/// [`resolved`].
 enum Refusal {
-    /// A symbolic link the folder would be opened through: the folder's own
-    /// entry where `own`, and what the link, or else the whole path, reaches.
     Link {
         link: PathBuf,
         reached: std::io::Result<PathBuf>,
         own: bool,
-        /// The whole path, made absolute.
         named: PathBuf,
     },
-    /// A `..` that climbs back out of a directory that does not exist.
     Missing(CoreError),
 }
 
@@ -640,19 +545,11 @@ impl Refusal {
                 named,
             } => {
                 let listed = listing();
-                // A link standing where a folder is listed has taken that
-                // folder's place, however the path spells the link, so the
-                // directory it leads to is not the folder the path names.
                 if let Some(refused) =
                     replaced(&link, &listed).and_then(|entry| linked_listing(&entry.dir))
                 {
                     return refused;
                 }
-                // A directory that a listed path reaches only through a link,
-                // or one inside it, is not offered, since a link to that
-                // listing or into it, or a chain of them, reaches it too, and
-                // the folder meant may be the listed one. Past a climbed link,
-                // a path can also read as one directory and reach another.
                 let reached = reached.ok().filter(|target| {
                     !behind_relinked_listing(target, &listed)
                         && (own || same_directory(target, &resolved(&as_written(&named))))
@@ -729,9 +626,6 @@ fn walk(dir: &Path) -> (PathBuf, Option<Refusal>) {
     (at, None)
 }
 
-/// Why a walk through `segment` from `at` did not come back: the first link
-/// on it, or the first directory on it that does not exist. Anything else is
-/// left for the open to report.
 fn climb_refused(at: &Path, segment: &[Component], absolute: &Path) -> Option<Refusal> {
     let mut prefix = at.to_path_buf();
     for part in segment {
@@ -764,9 +658,6 @@ fn climb_refused(at: &Path, segment: &[Component], absolute: &Path) -> Option<Re
     None
 }
 
-/// The no-follow open refuses a link with the system's own error, such as
-/// `Not a directory` on macOS, which names neither the link nor the
-/// directory to name instead.
 fn through_link(link: &Path, reached: Option<&Path>, own: bool) -> CoreError {
     let instead = match (reached, own) {
         (Some(target), true) => format!("the directory it points to, {}", target.display()),
@@ -780,9 +671,6 @@ fn through_link(link: &Path, reached: Option<&Path>, own: bool) -> CoreError {
     ))
 }
 
-/// The listed folder whose own directory entry, reached through any links
-/// above it, is now the symbolic link at `link`. Found by the link's
-/// identity, so that no spelling of either path is missed.
 fn replaced(link: &Path, listed: &[Registered]) -> Option<Registered> {
     let found = link_identity(link)?;
     listed
@@ -791,8 +679,6 @@ fn replaced(link: &Path, listed: &[Registered]) -> Option<Registered> {
         .cloned()
 }
 
-/// Whether `target` is, or lies inside, a directory that a listed folder's
-/// path now reaches only through a symbolic link.
 fn behind_relinked_listing(target: &Path, listed: &[Registered]) -> bool {
     let Ok(target) = Directory::open(target) else {
         return false;
@@ -807,8 +693,6 @@ fn behind_relinked_listing(target: &Path, listed: &[Registered]) -> bool {
     })
 }
 
-/// The identity of the symbolic link at `path`, reached without following
-/// any link above it.
 fn link_identity(path: &Path) -> Option<(u64, u64)> {
     let (parent, name) = (path.parent()?, path.file_name()?);
     Directory::open(parent)
@@ -816,7 +700,6 @@ fn link_identity(path: &Path) -> Option<(u64, u64)> {
         .ok()
 }
 
-/// `path` as it reads, each `..` taking off the name before it.
 fn as_written(path: &Path) -> PathBuf {
     let mut written = PathBuf::new();
     for part in path.components() {
@@ -831,8 +714,6 @@ fn as_written(path: &Path) -> PathBuf {
     written
 }
 
-/// Whether `one` and `other`, opened without following links, are one
-/// directory.
 fn same_directory(one: &Path, other: &Path) -> bool {
     match (Directory::open(one), Directory::open(other)) {
         (Ok(one), Ok(other)) => one.same(&other).unwrap_or(false),
@@ -840,8 +721,6 @@ fn same_directory(one: &Path, other: &Path) -> bool {
     }
 }
 
-/// Whether walking `climbed` from `at` without following links comes back
-/// to the directory `at` names.
 fn returns(at: &Path, climbed: &Path) -> bool {
     let (Ok(left), Ok(back)) = (Directory::open(at), Directory::open(&at.join(climbed))) else {
         return false;
@@ -849,8 +728,6 @@ fn returns(at: &Path, climbed: &Path) -> bool {
     left.same(&back).unwrap_or(false)
 }
 
-/// Resolves the longest prefix that exists and keeps the components that do
-/// not exist yet, since a folder being added need not exist.
 fn existing_prefix_resolved(path: &Path) -> PathBuf {
     for base in path.ancestors() {
         if let Ok(mut found) = std::fs::canonicalize(base) {
@@ -865,18 +742,11 @@ fn existing_prefix_resolved(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// The identity of the directory `root` holds open, as an entry records it.
-/// `None` where the file system keeps no birth time, which admission refuses.
 pub(super) fn root_identity(root: &Directory) -> Option<String> {
     super::identity::of(&root.metadata().ok()?).map(|identity| identity.key())
 }
 
-/// Whether the folder was removed from the directory it was admitted at. A
-/// missing or unreadable root is kept, since a disconnected volume cannot
-/// establish that the admitted folder was removed. So is a root that is not
-/// the admitted directory, such as an empty mount point or a recreated
-/// directory standing at the path, whatever it holds. An entry that records
-/// no admitted directory is judged by what its path holds.
+/// A missing or unreadable root is kept: a disconnected volume cannot show the folder was removed.
 pub(super) fn gone(entry: &Registered) -> bool {
     let Ok(root) = Directory::open(&entry.dir) else {
         return false;
@@ -897,15 +767,10 @@ pub(crate) mod tests {
     use super::*;
 
     thread_local! {
-        /// A registry of one test's own. Every test in a process otherwise
-        /// shares the one the runner names, so a test that deletes its
-        /// registry would take it from the tests running beside it.
         pub(super) static OWN: std::cell::RefCell<Option<PathBuf>> =
             const { std::cell::RefCell::new(None) };
     }
 
-    /// Ends a test's own registry, panicking or not, since a single test
-    /// thread runs the next test on the same thread.
     pub(crate) struct OwnRegistry {
         _dir: tempfile::TempDir,
     }
@@ -916,20 +781,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// Lists this test's folders, on this thread, in a registry of its own.
     pub(crate) fn own_registry() -> (Registry, OwnRegistry) {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         OWN.with(|own| *own.borrow_mut() = Some(dir.path().join(FILE_NAME)));
         (Registry::located().unwrap(), OwnRegistry { _dir: dir })
     }
 
-    /// Adds the folder at `dir` as a folder add does, with its directory open.
     fn add(registry: &Registry, dir: &Path, folder: &str, store: Option<&str>) -> Result<()> {
         registry.add(dir, &Directory::open(dir).unwrap(), folder, store)
     }
 
-    /// Lists the folder at `dir` as a pass of a folder does, with its
-    /// directory open.
     fn register(registry: &Registry, dir: &Path, folder: &str, store: Option<&str>) -> Result<()> {
         registry.register(dir, &Directory::open(dir).unwrap(), folder, store)
     }
@@ -941,7 +802,6 @@ pub(crate) mod tests {
         dir
     }
 
-    /// The file's inode, which a rewrite, landing a new file, changes.
     fn written(registry: &Registry) -> u64 {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(registry.path()).unwrap().ino()
@@ -975,7 +835,6 @@ pub(crate) mod tests {
             before,
             "a read that changed nothing rewrote the file"
         );
-        // The witness: a change is written.
         let other = folder_at(temp.path(), "other");
         add(&registry, &other, "other", Some("store-other")).unwrap();
         assert_ne!(written(&registry), before);
@@ -989,8 +848,6 @@ pub(crate) mod tests {
         let registry = Registry::at(base.join(FILE_NAME));
         let admitted = folder_at(base, "notes");
         add(&registry, &admitted, "f1", Some("s1")).unwrap();
-        // The witness: a root whose own state is removed is unlisted by the
-        // same read.
         let removed = folder_at(base, "removed");
         add(&registry, &removed, "f2", Some("s2")).unwrap();
         std::fs::remove_dir_all(removed.join(STATE_DIR)).unwrap();
@@ -1004,7 +861,6 @@ pub(crate) mod tests {
         };
         assert_eq!(dirs(&registry), vec![admitted.clone()]);
 
-        // An empty directory, as an unmounted mount point looks.
         let away = base.join("notes-away");
         std::fs::rename(&admitted, &away).unwrap();
         std::fs::create_dir(&admitted).unwrap();
@@ -1016,16 +872,12 @@ pub(crate) mod tests {
             "a read that dropped nothing rewrote the file"
         );
 
-        // A directory that holds another folder's state is not the folder
-        // that was admitted.
         std::fs::remove_dir(&admitted).unwrap();
         let other = folder_at(base, "notes");
         assert_eq!(other, admitted);
         assert_eq!(dirs(&registry), vec![admitted.clone()]);
         std::fs::remove_dir_all(&admitted).unwrap();
 
-        // The original, back, is judged again: it keeps its entry with its
-        // state and loses it without.
         std::fs::rename(&away, &admitted).unwrap();
         assert_eq!(dirs(&registry), vec![admitted.clone()]);
         std::fs::remove_dir_all(admitted.join(STATE_DIR)).unwrap();
@@ -1065,8 +917,6 @@ pub(crate) mod tests {
             "an entry with no identity whose state was removed stayed listed"
         );
 
-        // A pass that opens the folder records the identity, and from then
-        // on a directory replacing it is not taken for it.
         register(&registry, &kept, "f1", Some("s1")).unwrap();
         let [listed] = &registry.folders().unwrap()[..] else {
             panic!("the folder is listed once");
@@ -1090,7 +940,6 @@ pub(crate) mod tests {
         let other = folder_at(temp.path(), "other");
         add(&registry, &own, "own", Some("store-own")).unwrap();
         add(&registry, &other, "other", Some("store-other")).unwrap();
-        // Only a look into the other folder's directory finds this.
         std::fs::remove_file(other.join(STATE_DIR).join("core.sqlite")).unwrap();
         let before = written(&registry);
         register(&registry, &own, "own", Some("store-own")).unwrap();
@@ -1104,7 +953,6 @@ pub(crate) mod tests {
             before,
             "a folder already listed rewrote the file"
         );
-        // The witness: a folder that is not listed as it is tidies the list.
         let moved = folder_at(temp.path(), "moved");
         register(&registry, &moved, "own", Some("store-own")).unwrap();
         let listed: Vec<PathBuf> = registry
@@ -1126,8 +974,6 @@ pub(crate) mod tests {
         add(&registry, &kept, "kept", Some("store-kept")).unwrap();
         add(&registry, &removed, "removed", Some("store-removed")).unwrap();
         std::fs::remove_file(removed.join(STATE_DIR).join("core.sqlite")).unwrap();
-        // A directory may sit on a volume that does not answer, so only a
-        // folder's own watch looks at it.
         let read: Vec<PathBuf> = registry
             .read()
             .unwrap()
@@ -1136,7 +982,6 @@ pub(crate) mod tests {
             .map(|entry| entry.dir)
             .collect();
         assert_eq!(read, vec![kept.clone(), removed.clone()]);
-        // The witness: a read that looks at each directory drops it.
         let looked: Vec<PathBuf> = registry
             .folders()
             .unwrap()
@@ -1170,8 +1015,6 @@ pub(crate) mod tests {
         std::fs::create_dir(listed.join("inner")).unwrap();
         std::fs::create_dir(base.join("x")).unwrap();
         let apart = folder_at(base, "apart");
-        // A spelling through `..` reaches the listed directory on any volume
-        // without either path being a prefix of the other.
         let spelled = base.join("x/../a/notes");
         register(&registry, &spelled, "f1", Some("s1")).unwrap();
         let refused = |dir: &Path| {
@@ -1186,7 +1029,6 @@ pub(crate) mod tests {
             refused(&listed.join("inner")),
             "a folder inside the listed one"
         );
-        // The witness: a directory beside it holds nothing listed.
         add(&registry, &apart, "f3", Some("s3")).unwrap();
         let dirs: Vec<PathBuf> = registry
             .folders()
@@ -1207,8 +1049,6 @@ pub(crate) mod tests {
         register(&registry, &listed, "f1", Some("s1")).unwrap();
 
         for folded in [base.join("A"), base.join("a/NOTES/inner")] {
-            // On a case-sensitive volume the spelling is another directory,
-            // which holds nothing listed and lies inside nothing listed.
             let insensitive = folded.exists();
             if !insensitive {
                 std::fs::create_dir_all(&folded).unwrap();
@@ -1342,13 +1182,10 @@ pub(crate) mod tests {
         let named = temp.path().join("link/notes");
 
         assert_eq!(Folder::open(&named, None).unwrap().root(), root);
-        // Its copy holds no settings, so the status is refused only after
-        // the folder opened.
         assert!(!matches!(
             Folder::status_of(&named),
             Err(CoreError::Invalid(message)) if message.contains("is not a folder")
         ));
-        // A removal through a link is refused, naming the listed path.
         assert!(matches!(
             Folder::remove_at(&named),
             Err(CoreError::Invalid(message))
@@ -1508,8 +1345,6 @@ pub(crate) mod tests {
             })
         };
 
-        // The directory the path reaches is offered only where the path,
-        // read without following the link, names the same directory.
         for (named, link, instead) in [
             (
                 base.join("link/../real/notes"),
@@ -1636,7 +1471,6 @@ pub(crate) mod tests {
             base.join("a/notes/inner/.."),
             base.join("x/../a/notes"),
         ];
-        // Only a volume that folds letter case reaches the link by these.
         spellings.extend(
             [
                 base.join("a/NOTES"),
@@ -1671,9 +1505,6 @@ pub(crate) mod tests {
             );
         }
 
-        // A listed path whose directory above is now a link to a directory
-        // where a link to the other folder stands: every path to that link
-        // names the listing.
         let fourth = base.join("d/notes");
         bound_folder(&fourth, "01a00000-0000-7000-8000-000000000004");
         drop(Folder::open(&fourth, None).unwrap());
@@ -1700,8 +1531,6 @@ pub(crate) mod tests {
             );
         }
 
-        // A climb out of a link whose path reads as one directory and reaches
-        // another is never told to name the one it reaches.
         std::fs::create_dir_all(base.join("c")).unwrap();
         std::fs::create_dir(second.join("sub")).unwrap();
         std::os::unix::fs::symlink(second.join("sub"), base.join("c/l")).unwrap();
@@ -1712,8 +1541,6 @@ pub(crate) mod tests {
                 if message.ends_with("name the folder by a path without it")
         ));
 
-        // The witness: a link to a folder that no relinked listing reaches is
-        // refused naming the directory it points to.
         let third = base.join("g/notes");
         bound_folder(&third, "01a00000-0000-7000-8000-000000000007");
         drop(Folder::open(&third, None).unwrap());
@@ -1748,9 +1575,6 @@ pub(crate) mod tests {
                 .iter()
                 .all(|dir| dir.join(STATE_DIR).join("core.sqlite").exists())
         };
-        // Links the person made to listed folders, then the listings relinked:
-        // the first folder's own directory to the second folder, and the
-        // directory above the fourth folder to the one holding the fifth.
         std::os::unix::fs::symlink(first, base.join("alias")).unwrap();
         std::os::unix::fs::symlink(base.join("alias"), base.join("chain")).unwrap();
         std::os::unix::fs::symlink(fourth, base.join("ln")).unwrap();
@@ -1790,8 +1614,6 @@ pub(crate) mod tests {
             assert!(stores(), "{name}");
         }
 
-        // The witness: a link to a folder that no relinked listing reaches is
-        // refused naming the directory it points to.
         std::os::unix::fs::symlink(third, base.join("to-third")).unwrap();
         assert!(matches!(
             Folder::status_of(base.join("to-third")).err(),
@@ -1812,9 +1634,6 @@ pub(crate) mod tests {
             dir
         });
         let [first, second, third] = &folders;
-        // A link the person made to a plain directory inside the first
-        // folder, then the first folder's directory relinked to the directory
-        // that holds the second folder, so the link now reaches the second.
         std::fs::create_dir(first.join("notes")).unwrap();
         std::os::unix::fs::symlink(first.join("notes"), base.join("into")).unwrap();
         std::fs::rename(first, base.join("a/notes-moved")).unwrap();
@@ -1844,8 +1663,6 @@ pub(crate) mod tests {
                 .all(|dir| dir.join(STATE_DIR).join("core.sqlite").exists())
         );
 
-        // The witness: a link to a folder that no relinked listing reaches is
-        // refused naming the directory it points to.
         std::os::unix::fs::symlink(third, base.join("to-third")).unwrap();
         assert!(matches!(
             Folder::status_of(base.join("to-third")).err(),
@@ -1857,7 +1674,6 @@ pub(crate) mod tests {
     #[test]
     fn no_other_spelling_of_a_relinked_listed_folder_removes_the_folder_its_link_leads_to() {
         use crate::folder::Folder;
-        // It deletes its registry.
         let (registry, _own) = own_registry();
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let base = temp.path();
@@ -1886,7 +1702,6 @@ pub(crate) mod tests {
             );
         };
 
-        // None is told to name a directory, which would be the other folder's.
         let redirects = |error: Option<CoreError>| match error {
             Some(CoreError::Invalid(message)) => message.contains("name the directory"),
             _ => true,
@@ -1928,7 +1743,6 @@ pub(crate) mod tests {
     #[test]
     fn a_relinked_listed_path_never_removes_the_folder_it_leads_to_however_often_or_unlisted() {
         use crate::folder::Folder;
-        // It deletes its registry.
         let (registry, _own) = own_registry();
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let base = temp.path();
@@ -1951,8 +1765,6 @@ pub(crate) mod tests {
         );
         assert!(store.exists());
 
-        // A pass through the path once the registry is lost lists the folder
-        // the path leads to, as a scan does.
         std::fs::remove_file(registry.path()).unwrap();
         Folder::open(&first, None).unwrap().register();
         assert!(
@@ -2018,7 +1830,6 @@ pub(crate) mod tests {
             "the folder moved into the listed folder's place was removed"
         );
 
-        // State the registry lists for no folder is said to be unlisted.
         let (fourth, fifth) = (base.join("d/notes"), base.join("e/notes"));
         bound_folder(&fourth, "01a00000-0000-7000-8000-000000000004");
         bound_folder(&fifth, "01a00000-0000-7000-8000-000000000005");
@@ -2035,7 +1846,6 @@ pub(crate) mod tests {
         ));
         assert!(fourth.join(STATE_DIR).join("core.sqlite").exists());
 
-        // State whose store id cannot be read is not said to be anyone's.
         let sixth = base.join("f/notes");
         bound_folder(&sixth, "01a00000-0000-7000-8000-000000000006");
         register(
@@ -2054,7 +1864,6 @@ pub(crate) mod tests {
         );
         assert!(sixth.join(STATE_DIR).join("core.sqlite").exists());
 
-        // An entry with no store cannot be shown to own the state there.
         let third = base.join("c/notes");
         bound_folder(&third, "01a00000-0000-7000-8000-000000000003");
         register(
@@ -2161,8 +1970,6 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read(shut.path()).unwrap(), b"");
     }
 
-    /// Adds `folder` against a server that answers its row with `status` and
-    /// `body`, and answers the refusal the add ends in.
     fn add_refused_with(status: u16, body: &str) -> CoreError {
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let (_registry, _own) = own_registry();
@@ -2230,9 +2037,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Answers an add of `folder` as a server holding it does, up to the
-    /// listing: its row, the catalog its query reads, and a credential that
-    /// is not a key, of which no placement grant is asked.
     fn served(server: &crate::scripted::Scripted, folder: &str) {
         use crate::scripted::{json, refusal, types};
         server.on(
@@ -2248,9 +2052,6 @@ pub(crate) mod tests {
         server.on("/keys/current", vec![refusal(403, "forbidden")]);
     }
 
-    /// What `dir` holds, each entry by its path inside it, with a short
-    /// file's text, a longer file's length, or where a link points, read
-    /// without following a link.
     fn tree(dir: &Path) -> Vec<(PathBuf, String)> {
         let mut found = Vec::new();
         let mut pending = vec![PathBuf::new()];
@@ -2322,7 +2123,6 @@ pub(crate) mod tests {
                 let state = target.join(STATE_DIR);
                 match start {
                     "empty" => std::fs::create_dir(&target).unwrap(),
-                    // As removing a folder leaves its state.
                     "emptied" => std::fs::create_dir_all(state.join("core.sqlite.blobs")).unwrap(),
                     "held" => {
                         std::fs::create_dir_all(state.join("core.sqlite.blobs")).unwrap();
@@ -2335,7 +2135,6 @@ pub(crate) mod tests {
                 let mut url = server.url();
                 match refusal {
                     "unreachable" => url = "http://127.0.0.1:9".into(),
-                    // Refused only once the store it opens is made.
                     "address" => url = "mailto:folder".into(),
                     "unreadable" => server.on(
                         &format!("/items/{folder}"),
@@ -2352,8 +2151,6 @@ pub(crate) mod tests {
                         );
                     }
                     _ => {
-                        // The directory holding the one added is a listed
-                        // folder, which the add learns only once it lists.
                         served(&server, folder);
                         std::fs::create_dir(base.join(STATE_DIR)).unwrap();
                         std::fs::write(base.join(STATE_DIR).join("core.sqlite"), b"").unwrap();
@@ -2384,8 +2181,6 @@ pub(crate) mod tests {
         }
         assert!(left.is_empty(), "{}", left.join("\n"));
 
-        // The witness: where nothing refuses it, the same add makes the
-        // directories and the store.
         let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let target = temp.path().join("new/deeper/notes");
         let server = Scripted::start();
@@ -2413,8 +2208,6 @@ pub(crate) mod tests {
         bound_folder(&root, first);
         std::fs::create_dir(root.join(STATE_DIR).join("core.sqlite.blobs")).unwrap();
         std::fs::write(root.join("Note.md"), "the person's note\n").unwrap();
-        // The store's own bytes are SQLite's to keep; every other entry is
-        // compared whole.
         let kept = |dir: &Path| {
             tree(dir)
                 .into_iter()

@@ -1,7 +1,3 @@
-//! A refused edge create a folder has proved it no longer needs leaves its
-//! queue as a drain begins, with nothing else moved: one whose edge the server
-//! holds, and one a later create of the same edge carries.
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -15,7 +11,6 @@ use marfa_rules::catalog::End;
 const ONE_TO_ONE: &str = "supersedes";
 const CONSTRAINT: &str = "edge_constraint_violation";
 
-/// A folder of a source and a target, with the watch's server kept alive.
 struct Fixture {
     dir: tests::ScannedDir,
     folder: Folder,
@@ -44,8 +39,6 @@ fn item_of(folder: &Folder, path: &str) -> String {
         .item_id
 }
 
-/// Gives the file a line naming `target` and the words `body`, keeping the
-/// frontmatter the folder wrote, and scans.
 fn lined(dir: &Path, folder: &Folder, name: &str, target: &str, body: &str) {
     let path = dir.join(name);
     let text = std::fs::read_to_string(&path).unwrap();
@@ -65,7 +58,6 @@ fn lined(dir: &Path, folder: &Folder, name: &str, target: &str, body: &str) {
     folder.scan().unwrap();
 }
 
-/// The edge create waiting in the queue, of which the test expects one.
 fn waiting_create(folder: &Folder) -> QueuedWrite {
     let waiting = store::read_writes(
         &folder.core.conn().unwrap(),
@@ -77,9 +69,6 @@ fn waiting_create(folder: &Folder) -> QueuedWrite {
     waiting.into_iter().next().unwrap()
 }
 
-/// Answers each write still to be answered as a drain does: the server takes
-/// it, but with `refuse` an edge create is refused for its one-to-one end,
-/// which takes the create's edge back out of the copy.
 fn answered(folder: &Folder, refuse: bool) {
     let conn = folder.core.conn().unwrap();
     for row in store::read_writes(&conn, "WHERE verdict IS NULL", []).unwrap() {
@@ -103,8 +92,6 @@ fn answered(folder: &Folder, refuse: bool) {
     }
 }
 
-/// A refused edge create as a drain left it: sent, answered, with its row
-/// gone from the copy.
 fn seeded(fixture: &Fixture, id: &str, edge_type: &str, properties: Value) -> String {
     seeded_at(fixture, id, "1", "refused", edge_type, properties)
 }
@@ -154,7 +141,6 @@ fn seeded_at(
     id.to_string()
 }
 
-/// The edge as a read of the server's brings it.
 fn held(fixture: &Fixture, id: &str, edge_type: &str, properties: Value) {
     let mut edge = store::testing::wire_edge(id, &fixture.source, &fixture.target, edge_type);
     edge.properties = properties.as_object().cloned().unwrap_or_default();
@@ -210,7 +196,6 @@ fn execute(folder: &Folder, sql: &str, values: impl rusqlite::Params) {
     folder.core.conn().unwrap().execute(sql, values).unwrap();
 }
 
-/// Records on the file a refusal of the line, as a drain does.
 fn flag_line(folder: &Folder, path: &str, change: state::Change) {
     let conn = folder.core.conn().unwrap();
     let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
@@ -240,7 +225,6 @@ fn a_refused_edge_create_leaves_at_the_drain_after_the_server_holds_its_edge() {
     folder.drain().unwrap();
     assert_eq!(file_status(folder, "a.md").flag, Some("refused"));
 
-    // Saved again, and this time the server takes it and the copy reads it.
     lined(dir, folder, "a.md", &fixture.target, "second");
     let taken = waiting_create(folder);
     answered(folder, false);
@@ -316,7 +300,6 @@ fn a_refused_create_of_an_edge_the_copy_does_not_hold_stays_until_it_is_discarde
     let fixture = fixture();
     let folder = &fixture.folder;
     let refused = seeded(&fixture, "refused", ONE_TO_ONE, json!({}));
-    // An edge of the type at either end alone is not the edge asked for.
     let mut other_target =
         store::testing::wire_edge("other-target", &fixture.source, "elsewhere", ONE_TO_ONE);
     store::put_server_edge(&folder.core.conn().unwrap(), &other_target).unwrap();
@@ -339,7 +322,6 @@ fn a_refused_write_of_another_kind_stays_though_the_edge_is_held() {
     let fixture = fixture();
     let folder = &fixture.folder;
     held(&fixture, "edge", ONE_TO_ONE, json!({}));
-    // The witness: a refused create beside them goes.
     let create = seeded(&fixture, "create", ONE_TO_ONE, json!({}));
     let conn = folder.core.conn().unwrap();
     conn.execute(
@@ -351,7 +333,6 @@ fn a_refused_write_of_another_kind_stays_though_the_edge_is_held() {
             &fixture.source,
             &fixture.target,
             &CONSTRAINT.to_string(),
-            // Shaped as a create's, so only its kind keeps it.
             &json!({
                 "id": "edge",
                 "from_id": fixture.source,
@@ -489,7 +470,6 @@ fn a_refused_create_a_files_flag_shows_stays_with_its_reason() {
         assert!(!in_queue(folder, &refused), "no flag on {path} shows it");
     }
 
-    // A line to another item, and of another type, is another refusal.
     let refused = seeded(&fixture, "refused", ONE_TO_ONE, json!({}));
     flag_line(
         folder,
@@ -514,7 +494,6 @@ fn a_refused_create_a_files_flag_shows_stays_with_its_reason() {
     folder.drain().unwrap();
     assert!(!in_queue(folder, &refused));
 
-    // A record a landing keeps shows it too.
     let refused = seeded(&fixture, "behind-landing", ONE_TO_ONE, json!({}));
     {
         let conn = folder.core.conn().unwrap();
@@ -543,8 +522,6 @@ fn only_an_edge_the_server_gave_the_copy_proves_a_refused_create_satisfied() {
     let fixture = fixture();
     let folder = &fixture.folder;
 
-    // The copy's own row, with no write left to it, and with one that cannot
-    // go until a person acts.
     let refused = seeded(&fixture, "refused", ONE_TO_ONE, json!({}));
     let mut local =
         store::testing::wire_edge("local", &fixture.source, &fixture.target, ONE_TO_ONE);
@@ -565,7 +542,6 @@ fn only_an_edge_the_server_gave_the_copy_proves_a_refused_create_satisfied() {
     execute(folder, "DELETE FROM queue WHERE id = ?1", [&dead]);
     execute(folder, "DELETE FROM edges WHERE id = 'local'", []);
 
-    // A server's row a waiting move lays this edge over.
     let mut moved = store::testing::wire_edge("moved", &fixture.source, "elsewhere", ONE_TO_ONE);
     moved.version = 3;
     store::put_server_edge(&folder.core.conn().unwrap(), &moved).unwrap();
@@ -587,7 +563,6 @@ fn only_an_edge_the_server_gave_the_copy_proves_a_refused_create_satisfied() {
     execute(folder, "DELETE FROM queue WHERE id = 'move'", []);
     execute(folder, "DELETE FROM edges WHERE id = 'moved'", []);
 
-    // A server's row of which a refused write's read has yet to land.
     held(&fixture, "edge", ONE_TO_ONE, json!({}));
     execute(
         folder,
@@ -597,7 +572,6 @@ fn only_an_edge_the_server_gave_the_copy_proves_a_refused_create_satisfied() {
     folder.clear_answered().unwrap();
     assert!(in_queue(folder, &refused), "an edge with a read owed");
 
-    // The witness: with all of that gone, the server's edge proves it.
     execute(folder, "DELETE FROM read_backs", []);
     folder.clear_answered().unwrap();
     assert!(!in_queue(folder, &refused));
@@ -660,7 +634,6 @@ fn a_refused_create_with_a_read_or_a_receipt_owed_stays() {
     )
     .unwrap();
     let unsent = seeded_at(&fixture, "unsent", "0", "refused", ONE_TO_ONE, json!({}));
-    // The witness: one with none of those goes.
     let plain = seeded(&fixture, "plain", ONE_TO_ONE, json!({}));
 
     folder.clear_answered().unwrap();
@@ -793,12 +766,9 @@ fn an_older_refused_create_goes_when_the_same_create_is_queued_and_the_flag_keep
 fn an_older_refused_create_stays_where_a_later_one_does_not_carry_it() {
     let fixture = fixture();
     let folder = &fixture.folder;
-    // Carries what the later create lacks, and a value it changes.
     let lacks = seeded(&fixture, "lacks", ONE_TO_ONE, json!({ "gone": "words" }));
     let changes = seeded(&fixture, "changes", ONE_TO_ONE, json!({ "note": "before" }));
-    // Carried, the later create adding to it.
     let carried = seeded(&fixture, "carried", ONE_TO_ONE, json!({ "note": "after" }));
-    // Older than a create of another type.
     let other_type = seeded(&fixture, "other-type", "references", json!({}));
     let later = seeded(
         &fixture,
@@ -835,14 +805,11 @@ fn a_later_create_that_may_never_be_sent_does_not_take_an_older_refused_one_with
         execute(folder, "DELETE FROM queue WHERE id = ?1", [id]);
     }
 
-    // The witness: a create still to be sent, or refused by the server, does.
     seeded_at(&fixture, "blocked", "0", "blocked", ONE_TO_ONE, json!({}));
     folder.clear_answered().unwrap();
     assert!(!in_queue(folder, &older));
 }
 
-/// A store as the last release wrote it: the rows that release left, in the
-/// tables as they stood, with an edge read from the server.
 #[test]
 fn a_store_holding_such_rows_clears_them_with_no_change_of_format() {
     let shape = |folder: &Folder| {

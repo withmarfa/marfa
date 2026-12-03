@@ -1,10 +1,4 @@
-//! A folder's store that another build of the core made. Where it holds no
-//! write still to be sent and no answer the folder has yet to record, the
-//! store holds three things: a copy of the server's rows, which a hydration fills
-//! again; the folder's record of its files, in tables whose shape seldom
-//! changes; and what the folder records of itself in the store's meta. So a
-//! folder's writer replaces it with a store of this build's shape that keeps
-//! the record and the meta, as a hydration does (`folder-setup/refused-store-replaced`).
+//! folder-setup/refused-store-replaced
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,17 +8,7 @@ use crate::directory::Directory;
 use crate::lock::WriterLock;
 use crate::{Core, CoreError, FolderStore, Result, Server, store};
 
-/// Whether the meta key `key` is one the folder records of itself and no
-/// hydration brings back: every key a folder sets starts `folder_`; the
-/// server the store was filled from goes with them, so the new store is
-/// filled from the same instance (`folder-setup/refused-store-kept`,
-/// `folder-setup/refused-store-origin-kept`); and so does each purge remembered
-/// of a pinned row, since no hydration brings a purged row back and only
-/// that record tells the folder its file goes (`folder-setup/refused-store-purge-kept`).
-/// What else a hydration keeps no folder needs: the source a credential was
-/// learned to stamp, which is asked again; the file cache's budget, which
-/// only a device's own store is given; and what each write in the queue,
-/// which the replacement does not carry, needed.
+/// folder-setup/refused-store-kept, folder-setup/refused-store-origin-kept, folder-setup/refused-store-purge-kept
 fn carried(key: &str) -> bool {
     key.starts_with("folder_")
         || key.starts_with(store::PURGED_PIN)
@@ -32,12 +16,6 @@ fn carried(key: &str) -> bool {
         || key == store::META_INSTANCE_ID
 }
 
-/// Opens the folder's store in `state` under `lock`, refused with
-/// `ReadingHandle` unless `lock` is the writer's. A store this build
-/// refuses `wrong_schema` that holds nothing unsent and that this build can
-/// carry is replaced first, and the reason it was refused is answered with
-/// the store. `adding` replaces one that names no folder too, since the add
-/// names it.
 pub(super) fn opened(
     state: &Directory,
     label: &Path,
@@ -64,10 +42,7 @@ pub(super) fn opened(
     Ok((core, Some(reason)))
 }
 
-/// What a folder's store this build refuses to read says of the folder, read
-/// from its meta, for a store the folder's writer upgrades or replaces on open.
 pub(super) struct Recorded {
-    /// The server the store was hydrated from.
     pub(super) origin: Option<String>,
     pub(super) first_sync_waiting: bool,
     pub(super) paused: bool,
@@ -100,8 +75,6 @@ mod tests {
     const FOLDER: &str = "01a00000-0000-7000-8000-000000000001";
     const ORIGIN: &str = "https://marfa.example";
 
-    /// What the folder records of its files, in each table a replacement
-    /// carries, and a list it keeps in its meta.
     const RECORD: &str = "
         INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, writes, seen_at)
           VALUES ('Note.md', 'note', 'h', '[]', '[]', '{\"save\":2,\"queued\":[],\"refused\":[]}', '2026-01-01T00:00:00Z');
@@ -112,9 +85,6 @@ mod tests {
         INSERT INTO meta (key, value) VALUES ('folder_paused_disk', '[\"Gone.md\"]');
     ";
 
-    /// A folder whose store another build of the core made: a column this
-    /// build does not make. `bound` names the folder in it, and `sql` runs
-    /// on it before it is given the column.
     fn refused_folder(bound: bool, sql: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         let state = dir.path().join(STATE_DIR);
@@ -150,7 +120,6 @@ mod tests {
             .unwrap()
     }
 
-    /// Every row the folder records of its files, as text.
     fn recorded(path: &Path) -> Vec<String> {
         [
             "SELECT path || ' ' || item_id || ' ' || writes FROM folder_files",
@@ -185,7 +154,6 @@ mod tests {
         let (dir, path) = refused_folder(true, RECORD);
         let record = recorded(&path);
         assert_eq!(record.len(), 6, "{record:?}");
-        // The witness: this build refuses the store as it is.
         assert!(matches!(
             Core::open(&path, None),
             Err(CoreError::WrongSchema {
@@ -227,8 +195,6 @@ mod tests {
         );
     }
 
-    /// `folder_journal` with this build's columns under a check that allows
-    /// no `carried`.
     const JOURNAL_OLDER_CHECK: &str = "
         DROP TABLE folder_journal;
         CREATE TABLE folder_journal (
@@ -393,8 +359,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
-    /// A file's state waiting on the answer of the write `id`, which the
-    /// server took, and the write in the queue.
     fn answered_waited_on(id: &str, queued: bool) -> String {
         let mut sql = format!(
             "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, writes, seen_at)
@@ -428,8 +392,6 @@ mod tests {
         assert!(refused.to_string().contains("marfa folders push"));
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
-        // The witness: the same store whose queue no longer holds the write
-        // is replaced, the file's state carried as it was.
         let (dir, path) = refused_folder(true, &answered_waited_on("waited", false));
         let folder = Folder::open(dir.path(), None).unwrap();
         assert!(folder.replaced_store().is_some());
@@ -440,9 +402,6 @@ mod tests {
         );
     }
 
-    /// A write the server refused that the folder has recorded against its
-    /// file, as a file held after its item went to the bin is, stays in the
-    /// queue until a person discards it, which no folder asks for.
     fn recorded_refusal(verdict: &str) -> String {
         format!(
             "INSERT INTO folder_files (path, item_id, content_hash, links, edge_lines, writes, seen_at)
@@ -452,9 +411,6 @@ mod tests {
         )
     }
 
-    /// A write in the queue answered `verdict`, of `kind` to the item `note`
-    /// unless `extra` names another, with the columns and payload `extra`
-    /// names.
     fn answered(id: &str, kind: &str, verdict: &str, extra: &[(&str, &str)]) -> String {
         let mut columns = vec!["id", "kind", "item_id", "idempotency_key", "depends_on"];
         let mut values = vec![
@@ -483,7 +439,6 @@ mod tests {
         )
     }
 
-    /// The file `Note.md`, bound to the item `note`, recording `refused`.
     fn bound_recording(refused: &[state::Refused]) -> String {
         let writes = state::Writes {
             save: 2,
@@ -512,8 +467,6 @@ mod tests {
 
     #[test]
     fn a_refused_or_dead_write_the_folder_has_not_recorded_keeps_its_store_refused() {
-        // A dead write may yet have landed, and no file records a delete, a
-        // restore or a metadata write: nothing but the queue holds them.
         for (kind, verdict, extra) in [
             ("delete_item", "dead", vec![]),
             ("delete_item", "refused", vec![]),
@@ -537,7 +490,6 @@ mod tests {
             );
             assert_eq!(std::fs::read(&path).unwrap(), before, "{kind} {verdict}");
 
-            // The witness: the same write taken by the server is replaced.
             let row = answered("taken", kind, "accepted", &extra);
             let (dir, _) = refused_folder(true, &format!("{RECORD} {row}"));
             assert!(
@@ -587,8 +539,6 @@ mod tests {
             ),
         ] {
             let row = answered("refused", kind, "refused", &extra);
-            // Recorded against the file, and cleared from it once a later
-            // save was taken.
             let recorded = state::Refused {
                 change: state::Change::Edge {
                     line: line.clone(),
@@ -607,8 +557,6 @@ mod tests {
                 );
             }
 
-            // The witness: no file is bound to either end, so the refusal is
-            // the queue's alone.
             let (dir, _) = refused_folder(true, &row);
             assert_eq!(
                 unsent_of(&refused_with(dir.path())),
@@ -620,8 +568,6 @@ mod tests {
 
     #[test]
     fn a_refusal_a_later_accepted_save_cleared_does_not_keep_its_store_refused() {
-        // A save the server took after a refused one clears the file's record
-        // of the refusal, and the refused write stays in the queue.
         let refused = answered("refused", "update_item", "refused", &[("sent", "1")]);
         let accepted = answered("accepted", "update_item", "accepted", &[("sent", "1")]);
         let (dir, path) = refused_folder(true, &format!("{RECORD} {refused} {accepted}"));
@@ -632,8 +578,6 @@ mod tests {
         drop(folder);
         assert_eq!(recorded(&path), record);
 
-        // The witness: the same refusal of an item no file is bound to is the
-        // queue's alone.
         let refused = answered(
             "refused",
             "update_item",
@@ -663,8 +607,6 @@ mod tests {
         };
         let record = "INSERT INTO meta (key, value) VALUES ('folder_placements_refused',
             '{\"key\":null,\"settings\":1,\"placements\":{\"note\":{\"path\":\"Note.md\",\"at\":null}}}');";
-        // Recorded as a refused placement, and as one made over another
-        // machine's, which the folder records nowhere.
         for recorded in [record, ""] {
             let (dir, path) =
                 refused_folder(true, &format!("{RECORD} {} {recorded}", placement("note")));
@@ -684,7 +626,6 @@ mod tests {
             );
         }
 
-        // The witness: a placement of an item no file is bound to.
         let (dir, _) = refused_folder(true, &format!("{RECORD} {}", placement("unbound")));
         assert_eq!(unsent_of(&refused_with(dir.path())), Some(1));
     }
@@ -757,7 +698,6 @@ mod tests {
         drop(folder);
         assert_eq!(read(&path, "SELECT writes FROM folder_files"), record);
 
-        // The witness: a write still to be sent keeps it refused.
         let (dir, _) = refused_folder(true, &recorded_refusal("blocked"));
         let refused = Folder::open(dir.path(), None).err().unwrap();
         assert!(
@@ -772,8 +712,6 @@ mod tests {
         );
     }
 
-    /// The previous build's queue, whose column for an edge's to end had
-    /// another name, holding `rows` once it is renamed.
     fn previous_queue(rows: &str) -> String {
         format!("ALTER TABLE queue RENAME COLUMN to_id TO target_id; {rows}")
     }
@@ -822,7 +760,6 @@ mod tests {
                 .is_some()
         );
 
-        // Its to end is not read, so a write bound only there counts.
         let to_note = answered(
             "refused",
             "create_edge",
@@ -837,7 +774,6 @@ mod tests {
         assert_eq!(unsent_of(&refused_with(dir.path())), Some(1));
     }
 
-    /// `RECORD` with `Note.md`'s lines and writes as given.
     fn recording(lines: &str, writes: &str) -> String {
         RECORD
             .replace("'h', '[]', '[]'", &format!("'h', '[]', '{lines}'"))
@@ -882,7 +818,6 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
 
-        // The witness: the same records in this build's words are carried.
         let (dir, path) = refused_folder(true, &recording(&line("to"), &refused_line("from")));
         let folder = Folder::open(dir.path(), None)
             .unwrap_or_else(|error| panic!("the store was left: {error:?}"));

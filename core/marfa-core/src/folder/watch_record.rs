@@ -1,14 +1,4 @@
-//! What a machine's folder watches are doing, kept in a file beside the
-//! folder registry for any program on the machine to read.
-//!
-//! Every watch process owns one entry in the file, under the process's id. It
-//! rewrites the whole file under a lock of its own, keeping the entries of the
-//! other processes, so two watches never lose each other's entries and a
-//! reader never sees half of a record.
-//!
-//! Nothing a folder's watch does waits on the file: the entry is built from
-//! memory, and the file lock is only tried, so a process that holds the lock
-//! costs the record a beat and nothing else.
+//! What a machine's folder watches are doing, in a file beside the folder registry for any program on the machine to read. Each watch process owns one entry, under its process id.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -34,32 +24,21 @@ pub const FILE_NAME: &str = "folder-watch.json";
 
 const LOCK_NAME: &str = "folder-watch.lock";
 
-/// The version of the file's shape.
 const FORMAT: u32 = 1;
 
-/// How often a running watch writes the record again, whether or not
-/// anything changed, so that a reader can tell a current record from one
-/// whose process has gone.
+/// How often a running watch writes the record again, so a reader can tell a current record from one whose process has gone.
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
 
-/// How long an entry nothing has written to is kept by the processes that
-/// write after it. A process that crashed leaves its entry until then.
 const KEPT: Duration = Duration::from_secs(3600);
 
-/// The least wait between two writes that follow a change.
 const GAP: Duration = Duration::from_millis(250);
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// How often a folder's saved health is looked at again.
 const LOOK: Duration = Duration::from_secs(1);
 
-/// How long the last write waits for the file's lock before the watch ends
-/// without it.
 const LAST_LOCK: Duration = Duration::from_millis(300);
 
-/// How long the end of a watch waits for its last write, whatever the disk
-/// does.
 const LAST_WRITE: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,46 +50,32 @@ struct File {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Process {
     pid: u32,
-    /// The version of the build running the watch, which a program reading
-    /// the record compares with its own. `None` in an entry a build written
-    /// before the field wrote, or rewrote, and such an entry is still kept.
+    /// The version of the build running the watch; `None` in an entry written before the field.
     #[serde(default)]
     build_version: Option<String>,
     started_at: String,
     heartbeat_at: String,
     heartbeat_interval_seconds: u64,
-    /// When the process stopped its watches on purpose; `None` while it runs
-    /// or if it was killed.
+    /// When the process stopped its watches on purpose; `None` while it runs or if it was killed.
     ended_at: Option<String>,
-    /// What the process has used since it started. `None` in an entry a build
-    /// wrote before the field, and in one that could not read it.
     #[serde(default)]
     usage: Option<Usage>,
     folders: Vec<Entry>,
 }
 
-/// What a watch process has used since it started, and the files its folders
-/// follow, as of its last write.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Usage {
     #[serde(flatten)]
     used: Used,
-    /// The files across the folders it holds, as last counted; `None` before
-    /// any folder has been.
     files: Option<u64>,
 }
 
-/// The values from a folder's latest report to the server are `None` until a
-/// report has been read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
     dir: String,
     folder: String,
     watching: bool,
-    /// The code of the error that keeps a listed folder from being watched;
-    /// `None` while it is watched or has not been tried.
     reason: Option<String>,
-    /// Whether the person paused the folder's sync.
     #[serde(default)]
     paused: bool,
     last_success_at: Option<String>,
@@ -121,13 +86,11 @@ struct Entry {
     paused_removals: Option<u64>,
 }
 
-/// What the watch of one folder holds.
 struct Held {
     folder: String,
     watching: bool,
     reason: Option<String>,
     health: Option<Snapshot>,
-    /// How many files the folder follows, as last counted.
     files: Option<u64>,
 }
 
@@ -151,7 +114,6 @@ impl Held {
             reason: self.reason.clone(),
             paused: self.reason.as_deref() == Some(super::PAUSED),
             last_success_at: health.and_then(|health| health.last_success_at.clone()),
-            // The reason is a fact about the folder with no report read.
             first_sync_waiting: if self.reason.as_deref() == Some("first_sync_waiting") {
                 Some(true)
             } else {
@@ -169,20 +131,13 @@ struct Inner {
     folders: BTreeMap<PathBuf, Held>,
     ended_at: Option<String>,
     finished: bool,
-    /// Counts the changes, so that one made while a write was under way is
-    /// still written.
     generation: u64,
     written: u64,
     last_write: Option<Instant>,
     warned: bool,
-    /// Since when every beat has found the file's lock held, if it has.
     busy_since: Option<Instant>,
-    /// Said that the lock has been held for long, until a write succeeds.
     busy_said: bool,
-    /// When the process reports its own cost.
     schedule: Schedule,
-    /// How many times `keep` has gone round, so a test can tell that a turn
-    /// ran whole after it moved the clock.
     #[cfg(test)]
     turns: u64,
 }
@@ -205,8 +160,6 @@ impl Inner {
         }
     }
 
-    /// The folders held and the files they follow, `None` while no folder
-    /// has been counted.
     fn followed(&self) -> (u64, Option<u64>) {
         let held = self.folders.values().filter(|held| held.watching).count();
         let counted: Vec<u64> = self
@@ -233,11 +186,9 @@ pub struct WatchRecord {
     writing: Arc<Mutex<()>>,
 }
 
-/// A folder whose saved health can be looked at while it is watched.
 pub(super) trait Observed: Sync {
     fn observed(&self) -> Option<Snapshot>;
 
-    /// How many files the folder follows, where it can say.
     fn files(&self) -> Option<u64> {
         None
     }
@@ -253,12 +204,9 @@ impl Observed for Folder {
     }
 }
 
-/// What came of an attempt to write the record.
 #[derive(Debug, PartialEq, Eq)]
 enum Landed {
-    /// Written, with the moment its heartbeat was stamped.
     Written(Instant),
-    /// Another process held the file's lock.
     Busy,
 }
 
@@ -317,7 +265,6 @@ impl WatchRecord {
         self.change(dir, |held| held.folder = folder.to_string());
     }
 
-    /// The folder is watched.
     pub(super) fn watching(&self, dir: &Path) {
         self.change(dir, |held| {
             held.watching = true;
@@ -334,7 +281,6 @@ impl WatchRecord {
         });
     }
 
-    /// Whether the folder is watched and why not, as the record has it.
     #[cfg(test)]
     pub(super) fn state_of(&self, dir: &Path) -> Option<(bool, Option<String>)> {
         let inner = self.inner();
@@ -342,7 +288,6 @@ impl WatchRecord {
         Some((held.watching, held.reason.clone()))
     }
 
-    /// The registry no longer lists the folder.
     pub(super) fn left(&self, dir: &Path) {
         let mut inner = self.inner();
         if inner.folders.remove(dir).is_some() {
@@ -350,9 +295,6 @@ impl WatchRecord {
         }
     }
 
-    /// What a look at the folder's saved health found. A folder the registry
-    /// no longer lists, which a look that was under way when it left finds,
-    /// is not added back.
     fn observed(&self, dir: &Path, health: Snapshot, files: Option<u64>) {
         let mut inner = self.inner();
         if inner.finished {
@@ -366,8 +308,6 @@ impl WatchRecord {
         inner.generation += 1;
     }
 
-    /// Runs `run`, the watch of the folder at `dir`, while the folder's saved
-    /// health is looked at and kept in the record.
     pub(super) fn beating<O: Observed, R>(
         &self,
         dir: &Path,
@@ -394,7 +334,6 @@ impl WatchRecord {
             let raise = Raise(&done);
             let ran = run();
             drop(raise);
-            // What the last pass saved, before the look that is waiting.
             if let Some(health) = folder.observed() {
                 self.observed(dir, health, folder.files());
             }
@@ -402,10 +341,7 @@ impl WatchRecord {
         })
     }
 
-    /// Keeps the record of one folder's watch, as `folders watch DIR` does,
-    /// with [`Folder::watch_handing_over`]: a folder let go to a command is
-    /// recorded as not watched, with the reason `handed_over`, and one whose
-    /// server now answers as another instance with `instance_changed`.
+    /// Keeps the record of one folder's watch, as `folders watch DIR` does: a folder let go to a command is recorded as not watched with the reason `handed_over`, and one whose server now answers as another instance with `instance_changed`.
     pub fn watch_folder<E>(
         &self,
         folder: &Folder,
@@ -432,13 +368,7 @@ impl WatchRecord {
         watched
     }
 
-    /// Writes the record when something changed and as often as the heartbeat
-    /// asks, until [`WatchRecord::finish`]. `warn` is told once, with the
-    /// reason, if the record cannot be written; the writing goes on, so the
-    /// record appears once it can be. A beat that finds the file's lock held
-    /// by another process is tried again at the next poll. On Apple platforms
-    /// the calling thread runs at utility quality of service until this
-    /// returns.
+    /// Writes the record when something changed and as often as the heartbeat asks, until [`WatchRecord::finish`]. On Apple platforms the calling thread runs at utility quality of service until it returns.
     pub fn keep(&self, warn: impl Fn(&str)) {
         let _lowered = lowered();
         loop {
@@ -457,8 +387,7 @@ impl WatchRecord {
             if let Some((mine, built)) = due {
                 let landed = {
                     let _writing = self.writing_turn();
-                    // The end of the watch writes after it is marked, and
-                    // nothing that was built before may land over it.
+                    // The end of the watch writes after it is marked, and nothing built before may land over it.
                     if self.inner().finished {
                         return;
                     }
@@ -467,15 +396,13 @@ impl WatchRecord {
                 let mut inner = self.inner();
                 let failed = match landed {
                     Ok(Landed::Written(stamped)) => {
-                        // From the stamp, so a wait for the lock or the disk
-                        // does not stretch the gap to the next beat.
+                        // From the stamp, so a wait for the lock or the disk does not stretch the gap to the next beat.
                         inner.last_write = Some(stamped);
                         inner.written = built;
                         inner.busy_since = None;
                         inner.busy_said = false;
                         None
                     }
-                    // Tried again at the next poll.
                     Ok(Landed::Busy) => {
                         let now = crate::clock::now();
                         let since = *inner.busy_since.get_or_insert(now);
@@ -510,8 +437,6 @@ impl WatchRecord {
         }
     }
 
-    /// Reports the process's own cost when the day, or the start, says to. The
-    /// check is a clock reading, so it adds no wake to the loop that calls it.
     fn report_if_due(&self) {
         if let Some(report) = self.report_due_at(crate::clock::system_time()) {
             crate::telemetry::watch_report(&report);
@@ -529,11 +454,7 @@ impl WatchRecord {
         inner.schedule.take(now, all_watched, followed)
     }
 
-    /// The watches are over: every folder is marked not watched, and nothing
-    /// is written after but that. Answers at once the second time. The last
-    /// write waits briefly for the file's lock and the disk, and the watch
-    /// ends without it if they do not answer, leaving `ended_at` unset for a
-    /// reader's heartbeat rule to show as ended.
+    /// Marks every folder not watched and writes nothing after. The last write waits briefly for the lock and the disk, and the watch ends without it if they do not answer.
     pub fn finish(&self) {
         let mine = {
             let mut inner = self.inner();
@@ -559,8 +480,6 @@ impl WatchRecord {
         let _ = landed.recv_timeout(LAST_WRITE);
     }
 
-    /// Writes the entry as it stands, waiting for the file's lock as long as
-    /// it takes. For a test.
     #[cfg(test)]
     fn write_now(&self) -> Result<(), String> {
         let mine = self.process(&self.inner());
@@ -574,7 +493,6 @@ impl WatchRecord {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// This process's entry, built from memory.
     fn process(&self, inner: &Inner) -> Process {
         Process {
             pid: self.pid,
@@ -596,15 +514,11 @@ impl WatchRecord {
     }
 }
 
-/// Whether a write is due, `since` the last one was stamped. A beat is due a
-/// quarter of the interval early, so that a poll the system runs late, or a
-/// write that waits, still beats the interval.
+/// A beat is due a quarter of the interval early, so a poll the system runs late still beats the interval.
 fn beat_due(since: Option<Duration>, changed: bool, heartbeat: Duration) -> bool {
     since.is_none_or(|since| since + heartbeat / 4 >= heartbeat || (changed && since >= GAP))
 }
 
-/// Replaces `mine` in the file, under its lock, which is tried for `wait`
-/// and then given up, and stamps its heartbeat as it lands.
 fn publish(path: &Path, pid: u32, mut mine: Process, wait: Duration) -> Result<Landed, String> {
     let failed = |doing: &str, error: &dyn std::fmt::Display| {
         format!("cannot {doing} {}: {error}", path.display())
@@ -664,8 +578,6 @@ fn publish(path: &Path, pid: u32, mut mine: Process, wait: Duration) -> Result<L
     Ok(Landed::Written(stamped))
 }
 
-/// Whether an entry another process wrote was written lately enough to keep:
-/// within the hour, and not at a time still to come.
 fn recent(process: &Process) -> bool {
     let Ok(at) = marfa_rules::time::read(&process.heartbeat_at) else {
         return false;
@@ -684,9 +596,6 @@ mod tests {
 
     use super::*;
 
-    /// Ends the record's keeping when dropped, a panic unwinding included,
-    /// so that a failed assertion fails the test and does not leave the
-    /// thread scope waiting for ever.
     struct Finishing<'a>(&'a WatchRecord);
 
     impl Drop for Finishing<'_> {
@@ -703,7 +612,6 @@ mod tests {
         WatchRecord::at(dir.join(FILE_NAME), pid, Duration::from_millis(200))
     }
 
-    /// The record's lock, held as another process would hold it.
     fn lock_held(dir: &Path) -> std::fs::File {
         let path = resolved(&dir.join(FILE_NAME));
         let directory = Directory::create(path.parent().unwrap()).unwrap();
@@ -777,7 +685,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let wait = |seconds: u64| crate::clock::system_time() + Duration::from_secs(seconds);
 
-        // The first folder watched does not start the report; the last does.
         let both = record(temp.path(), 11);
         both.listed(Path::new("/a"), "folder-a");
         both.listed(Path::new("/b"), "folder-b");
@@ -787,7 +694,6 @@ mod tests {
         let report = both.report_due_at(wait(1)).unwrap();
         assert_eq!(report.folders, 2);
 
-        // A folder that is never watched holds the report only for the wait.
         let one = record(temp.path(), 12);
         one.listed(Path::new("/a"), "folder-a");
         one.listed(Path::new("/b"), "folder-b");
@@ -838,7 +744,6 @@ mod tests {
             usage["peak_resident_bytes"].as_u64()
                 >= usage["resident_bytes"].as_u64().map(|n| n / 2)
         );
-        // The figures are numbers alone: no path or name is among the keys.
         let mut keys: Vec<_> = usage.as_object().unwrap().keys().cloned().collect();
         keys.sort();
         assert_eq!(
@@ -935,7 +840,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(FILE_NAME);
         let record = record(temp.path(), 11);
-        // Enough entries that a torn write would show.
         for n in 0..300 {
             record.listed(Path::new(&format!("/folder-{n}")), "folder");
         }
@@ -966,7 +870,6 @@ mod tests {
                 reads += 1;
             }
         });
-        // The witness: the reader saw the record change under it.
         assert!(
             reads > 20 && versions.len() > 3,
             "{reads} reads, {versions:?}"
@@ -985,7 +888,6 @@ mod tests {
         let process = only(&read(&temp.path().join(FILE_NAME)), 11);
         assert!(!process.folders[0].watching);
         assert!(process.ended_at.is_some());
-        // Nothing is written after the end.
         record.watching(Path::new("/a"));
         record.finish();
         assert!(!only(&read(&temp.path().join(FILE_NAME)), 11).folders[0].watching);
@@ -1000,7 +902,6 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| record.keep(|_| {}));
             let _end = Finishing(&record);
-            // Waits for the beats, so a stall under load only delays them.
             let deadline = Instant::now() + Duration::from_secs(10);
             while beats.lock().unwrap().len() < 4 && Instant::now() < deadline {
                 if let Ok(bytes) = std::fs::read(temp.path().join(FILE_NAME))
@@ -1050,7 +951,6 @@ mod tests {
                     usage: None,
                     folders: Vec::new(),
                 },
-                // A heartbeat still to come is no heartbeat.
                 Process {
                     pid: 32,
                     build_version: None,
@@ -1061,8 +961,6 @@ mod tests {
                     usage: None,
                     folders: Vec::new(),
                 },
-                // The same process id as the writer's, so a process that
-                // ended and whose id came round again.
                 Process {
                     pid: 11,
                     build_version: None,
@@ -1097,7 +995,6 @@ mod tests {
     #[test]
     fn a_directory_that_cannot_be_written_warns_once_and_the_record_appears_once_it_can() {
         let temp = tempfile::tempdir().unwrap();
-        // A file where the directory should be.
         let blocked = temp.path().join("status");
         std::fs::write(&blocked, b"in the way").unwrap();
         let record = WatchRecord::at(blocked.join(FILE_NAME), 11, Duration::from_millis(100));
@@ -1172,7 +1069,6 @@ mod tests {
         assert!(beat_due(None, false, interval));
         assert!(!beat_due(at(3749), false, interval));
         assert!(beat_due(at(3750), false, interval));
-        // A change waits out the gap between writes, and no longer.
         assert!(!beat_due(at(249), true, interval));
         assert!(beat_due(at(250), true, interval));
         assert!(!beat_due(at(250), false, interval));
@@ -1183,7 +1079,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let record = record(temp.path(), 11);
         let path = temp.path().join(FILE_NAME);
-        // Another process: its own open file description of the lock file.
         let other = lock_held(temp.path());
         let quick = |what: &str, took: Duration| {
             assert!(took < Duration::from_millis(100), "{what} took {took:?}");
@@ -1191,7 +1086,6 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| record.keep(|_| {}));
             let _end = Finishing(&record);
-            // Long enough for the first beat to meet the lock.
             std::thread::sleep(Duration::from_millis(500));
             for n in 0..20 {
                 let at = Instant::now();
@@ -1207,12 +1101,10 @@ mod tests {
             let at = Instant::now();
             record.finish();
             let took = at.elapsed();
-            // The end waits for the lock a little, and then goes without it.
             assert!(took < Duration::from_secs(2), "the end took {took:?}");
         });
         assert!(!path.exists());
         drop(other);
-        // The witness: with the lock free the same record is written.
         let free = WatchRecord::at(path.clone(), 12, Duration::from_millis(200));
         free.listed(Path::new("/kept"), "folder-kept");
         std::thread::scope(|scope| {
@@ -1237,8 +1129,6 @@ mod tests {
         record.listed(Path::new("/a"), "folder-a");
         let said = Mutex::new(Vec::new());
         let said_so_far = || said.lock().unwrap().clone();
-        // Moves the clock, then waits until `keep` has gone round once whole
-        // after the move, so what it says is what the new time makes it say.
         let moved = |by: Duration| {
             crate::clock::advance(by);
             let target = record.inner().turns + 2;
@@ -1251,7 +1141,6 @@ mod tests {
             scope.spawn(|| record.keep(|reason| said.lock().unwrap().push(reason.to_string())));
             let _end = Finishing(&record);
             moved(Duration::ZERO);
-            // Not yet three intervals: nothing said.
             moved(Duration::from_millis(2500));
             assert!(said_so_far().is_empty(), "{:?}", said_so_far());
             moved(Duration::from_millis(2000));
@@ -1262,7 +1151,6 @@ mod tests {
             drop(held);
             moved(Duration::ZERO);
             assert!(path.exists(), "never written once the lock was free");
-            // Held again, past three intervals: said again.
             let held = lock_held(temp.path());
             moved(Duration::from_secs(1));
             moved(Duration::from_millis(2500));
@@ -1331,7 +1219,6 @@ mod tests {
                 );
                 std::thread::sleep(Duration::from_millis(20));
             }
-            // Changed just before the end, inside the look's own wait.
             *scripted.0.lock().unwrap() = Some(Snapshot::succeeded("2026-03-03T00:00:00.000Z"));
         });
         assert_eq!(seen(&record).as_deref(), Some("2026-03-03T00:00:00.000Z"));

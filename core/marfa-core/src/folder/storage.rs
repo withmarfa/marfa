@@ -1,9 +1,3 @@
-//! Where a folder's directory sits. A directory in iCloud Drive or in a
-//! cloud provider's synced location has a second program syncing the same
-//! files, and one on a network file system may never hear of a change made
-//! from another computer. The core says which; what to do about it is the
-//! caller's.
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,10 +10,7 @@ pub enum StorageCause {
     /// A cloud service's File Provider syncs the files: the directory is
     /// below `Library/CloudStorage`.
     CloudService,
-    /// macOS reports the directory as ubiquitous outside both of those
-    /// places, as it does for `Desktop` and `Documents` with iCloud's
-    /// "Desktop & Documents" on. It reports every File Provider item so, so
-    /// which service syncs it is not known.
+    /// macOS reports the directory as ubiquitous outside both places, as it does for `Desktop` and `Documents` with iCloud's "Desktop & Documents" on. It reports every File Provider item so, so which service syncs it is not known.
     CloudSynced,
     /// The directory is on a network file system, named as the operating
     /// system names it (`smbfs`, `nfs`, `afpfs`, `webdav` on macOS; `nfs`,
@@ -27,16 +18,9 @@ pub enum StorageCause {
     NetworkFileSystem(String),
 }
 
-/// How long `git_tracked` waits for git's answer. A git on a stuck mount or
-/// over a huge index can stall, and the answer only informs.
 const GIT_WAIT: Duration = Duration::from_secs(1);
 
-/// Whether git tracks `dir`: it is in a git work tree and the index holds a
-/// file in it. A directory that is untracked or ignored, one outside any work
-/// tree, a machine with no `git`, any error from git, and a git that does not
-/// answer within `GIT_WAIT` all answer `false`, since the answer only informs.
-/// A `.git` file, as in a linked work tree or a submodule, is read by git like
-/// a `.git` directory.
+/// `false` for anything that cannot be told, including a git that does not answer within `GIT_WAIT`, since the answer only informs.
 pub fn git_tracked(dir: &Path) -> bool {
     git_tracked_within(dir, GIT_WAIT)
 }
@@ -67,9 +51,6 @@ fn git_tracked_within(dir: &Path, wait: Duration) -> bool {
         stop(git);
         return false;
     };
-    // One byte is enough to know; a large index need not be read. The read
-    // is on a thread, which ends when git does, so a git that never answers
-    // holds nothing here.
     let (told, heard) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut first = [0u8; 1];
@@ -80,9 +61,7 @@ fn git_tracked_within(dir: &Path, wait: Duration) -> bool {
     tracked
 }
 
-/// Ends `git` and what it started, and waits for it, so none is left running.
-/// A process stuck in the kernel on a mount ends when the mount answers, so
-/// past a moment a thread of its own waits for it.
+/// A process stuck in the kernel on a mount ends when the mount answers, so a thread of its own waits for it.
 fn stop(mut git: std::process::Child) {
     #[cfg(unix)]
     if let Some(group) = rustix::process::Pid::from_raw(git.id() as i32) {
@@ -100,17 +79,13 @@ fn stop(mut git: std::process::Child) {
     });
 }
 
-/// The cause for `dir`, or `None` for a directory anywhere else, and for one
-/// that cannot be examined. Reads the file system, so it can wait on a mount
-/// that does not answer.
+/// `None` for anywhere else and for a directory that cannot be examined. Reads the file system, so it can wait on a mount that does not answer.
 pub fn storage_cause(dir: &Path) -> Option<StorageCause> {
     let dir = std::fs::canonicalize(dir).ok()?;
     cause_of(&dir, &homes(), &ubiquitous, &network_file_system)
 }
 
-/// The cause for the canonical `dir`, given the homes to look below and what
-/// the system says of the directory. Synced locations by path come first: a
-/// provider's folder can also be a network volume, and one cause is named.
+/// Synced locations by path come first: a provider's folder can also be a network volume, and one cause is named.
 fn cause_of(
     dir: &Path,
     homes: &[PathBuf],
@@ -135,19 +110,13 @@ fn cause_of(
     network(dir).map(StorageCause::NetworkFileSystem)
 }
 
-/// Whether the canonical `dir` is `below` or inside it, where `below` is
-/// named from `home`. Both are resolved first, so a link to either still
-/// finds the other.
 fn under(dir: &Path, home: &Path, below: &str) -> bool {
     let resolved = |path: PathBuf| std::fs::canonicalize(&path).unwrap_or(path);
     let location = resolved(resolved(home.to_path_buf()).join(below));
     dir.starts_with(location)
 }
 
-/// The home directory the operating system records for the user, and the one
-/// `HOME` names. Files in iCloud Drive are in the recorded home whatever
-/// `HOME` says, as the credential locks are; `HOME` is what a person's
-/// shell, a profile or a test sets as home, so either counts.
+/// Files in iCloud Drive are in the recorded home whatever `HOME` says; `HOME` is what a shell, profile or test sets, so either counts.
 fn homes() -> Vec<PathBuf> {
     let mut homes = Vec::new();
     #[cfg(unix)]
@@ -161,7 +130,6 @@ fn homes() -> Vec<PathBuf> {
     homes
 }
 
-/// The home directory the operating system records for the effective user.
 #[cfg(unix)]
 pub fn user_home() -> std::io::Result<PathBuf> {
     use std::ffi::CStr;
@@ -218,11 +186,6 @@ pub fn user_home() -> std::io::Result<PathBuf> {
     }
 }
 
-/// Whether macOS reports `dir` as ubiquitous (`kCFURLIsUbiquitousItemKey`),
-/// as it does for every File Provider item, not only iCloud Drive's. It is
-/// how `Desktop` and `Documents` are told with iCloud's "Desktop & Documents"
-/// on, being real directories outside `Library/Mobile Documents`. The
-/// question is answered locally, with no prompt.
 #[cfg(target_os = "macos")]
 fn ubiquitous(dir: &Path) -> bool {
     use core_foundation::array::CFArray;
@@ -264,7 +227,6 @@ fn ubiquitous(_: &Path) -> bool {
     false
 }
 
-/// The name of the network file system `dir` is on, where it is on one.
 #[cfg(target_os = "macos")]
 fn network_file_system(dir: &Path) -> Option<String> {
     let found = rustix::fs::statfs(dir).ok()?;
@@ -277,7 +239,6 @@ fn network_file_system(dir: &Path) -> Option<String> {
     network_by_name(std::str::from_utf8(&name).ok()?).map(str::to_string)
 }
 
-/// The name of the network file system `dir` is on, where it is on one.
 #[cfg(target_os = "linux")]
 fn network_file_system(dir: &Path) -> Option<String> {
     let found = rustix::fs::statfs(dir).ok()?;
@@ -291,7 +252,6 @@ fn network_file_system(_: &Path) -> Option<String> {
     None
 }
 
-/// `statfs` names a file system on macOS by the name its driver registered.
 #[cfg(target_os = "macos")]
 fn network_by_name(name: &str) -> Option<&'static str> {
     ["smbfs", "nfs", "afpfs", "webdav"]
@@ -299,9 +259,7 @@ fn network_by_name(name: &str) -> Option<&'static str> {
         .find(|network| *network == name)
 }
 
-/// The magic numbers Linux reports for NFS, CIFS and SMB2 or SMB3 mounts
-/// (`NFS_SUPER_MAGIC`, `CIFS_SUPER_MAGIC` and `SMB2_SUPER_MAGIC` in the
-/// kernel's `linux/magic.h`).
+/// The magic numbers Linux reports for NFS, CIFS and SMB2 or SMB3 mounts (`linux/magic.h`).
 #[cfg(target_os = "linux")]
 fn network_by_magic(magic: u32) -> Option<&'static str> {
     match magic {
@@ -348,8 +306,6 @@ mod tests {
         let homes = [home];
         assert_eq!(found(&icloud, &homes), Some(StorageCause::ICloudDrive));
         assert_eq!(found(&provider, &homes), Some(StorageCause::CloudService));
-        // The witness: the same home and the same checks find nothing for a
-        // directory elsewhere in it.
         assert_eq!(found(&elsewhere, &homes), None);
     }
 
@@ -378,7 +334,6 @@ mod tests {
         let target = made(&home, "Library/CloudStorage/Dropbox");
         let link = home.join("Dropbox");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        // `storage_cause` resolves the directory first.
         let resolved = std::fs::canonicalize(&link).unwrap();
         assert_eq!(found(&resolved, &[home]), Some(StorageCause::CloudService));
     }
@@ -394,7 +349,6 @@ mod tests {
         ];
         assert_eq!(found(&one, &homes), Some(StorageCause::CloudService));
         assert_eq!(found(&other, &homes), Some(StorageCause::ICloudDrive));
-        // The witness: with only the first home, the second's is not found.
         assert_eq!(found(&other, &homes[..1]), None);
     }
 
@@ -410,9 +364,7 @@ mod tests {
             cause_of(&documents, &homes, &reported, &local),
             Some(StorageCause::CloudSynced)
         );
-        // The witness: the same answer, asked of a directory it is false for.
         assert_eq!(cause_of(&downloads, &homes, &reported, &local), None);
-        // A path settles which service it is, whatever macOS reports.
         let all = |_: &Path| true;
         let icloud = made(&homes[0], "Library/Mobile Documents/notes");
         let provider = made(&homes[0], "Library/CloudStorage/Box/notes");
@@ -458,7 +410,6 @@ mod tests {
             Some(StorageCause::NetworkFileSystem("nfs".into()))
         );
         assert_eq!(cause_of(&dir, &[], &neither, &local), None);
-        // A synced location that is also on a network volume names one cause.
         let provider = made(temp.path(), "Library/CloudStorage/Box/notes");
         assert_eq!(
             cause_of(&provider, &[temp.path().to_path_buf()], &neither, &nfs),
@@ -475,7 +426,6 @@ mod tests {
     #[test]
     fn the_file_system_of_an_ordinary_directory_is_read_and_is_not_a_network_one() {
         let temp = tempdir();
-        // The witness: the call reads a file system at all.
         assert!(rustix::fs::statfs(temp.path()).is_ok());
         assert_eq!(network_file_system(temp.path()), None);
         assert_eq!(storage_cause(temp.path()), None);
@@ -536,15 +486,11 @@ mod tests {
         std::fs::write(repo.join("untracked/b.md"), "b").unwrap();
         std::fs::write(repo.join("marfa/c.md"), "c").unwrap();
         git(&repo, &["add", ".gitignore", "tracked"]);
-        // Tracked, and below a tracked directory.
         assert!(git_tracked(&repo.join("tracked")));
         assert!(git_tracked(&repo));
-        // The witness above: the same repository, so each of these is a
-        // directory git is asked about and does not track.
         assert!(!git_tracked(&repo.join("untracked")));
         assert!(!git_tracked(&repo.join("marfa")));
         assert!(!git_tracked(&repo.join("empty")));
-        // Not a directory that exists.
         assert!(!git_tracked(&repo.join("missing")));
     }
 
@@ -571,8 +517,6 @@ mod tests {
         assert!(git_tracked(&linked.join("notes")));
     }
 
-    /// A `git` on a `PATH` of its own, made of `script`, and the directory
-    /// the script writes the process IDs it names into.
     fn fake_git(script: &str) -> (tempfile::TempDir, tempfile::TempDir) {
         use std::os::unix::fs::PermissionsExt;
         let (bin, pids) = (tempdir(), tempdir());
@@ -610,7 +554,6 @@ mod tests {
         let started = std::time::Instant::now();
         assert!(!git_tracked(dir.path()));
         assert!(started.elapsed() < Duration::from_secs(10));
-        // Neither git nor what it started is left running.
         assert!(!running(&pids.path().join("git")));
         assert!(!running(&pids.path().join("sleep")));
     }
