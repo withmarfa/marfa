@@ -793,7 +793,7 @@ guarded! {
             )
         }
 
-        /// For items of one type with these `fields`, each written with its id first and its tags last.
+        /// For items of one type with these `fields`, each written with its id first, then its tags and its own time, `occurred_at`, last.
         #[uniffi::constructor(default(options = None))]
         pub fn for_items(
             format: TransferFormat,
@@ -815,13 +815,17 @@ guarded! {
             Ok(self.exporter()?.row(&id, &values.into_map()?)?)
         }
 
+        /// An item as Marfa answers it: `occurred_at` is its own time, an RFC 3339 instant in UTC.
         pub fn item(
             &self,
             id: String,
             properties: JsonObject,
             tags: Vec<String>,
+            occurred_at: String,
         ) -> Result<Vec<u8>, MarfaError> {
-            Ok(self.exporter()?.item(&id, &properties.into_map()?, &tags)?)
+            Ok(self
+                .exporter()?
+                .item(&id, &properties.into_map()?, &tags, &occurred_at)?)
         }
 
         /// What ends the file.
@@ -1416,6 +1420,59 @@ mod tests {
             .map(|_| ())
             .unwrap_err();
         assert!(matches!(refused, MarfaError::Invalid { .. }), "{refused:?}");
+    }
+
+    #[test]
+    fn items_are_exported_with_their_tags_and_own_time_and_an_own_time_column_is_accepted_on_import()
+     {
+        let Value::Object(fields) = json!({ "title": { "type": "string" } }) else {
+            unreachable!()
+        };
+        let properties: JsonObject = json!({ "title": "Rioja" })
+            .as_object()
+            .unwrap()
+            .clone()
+            .into();
+        let written = |format: TransferFormat| {
+            let exporter =
+                TransferExporter::for_items(format, fields.clone().into(), None).unwrap();
+            let mut bytes = exporter.start().unwrap();
+            bytes.extend(
+                exporter
+                    .item(
+                        "01900000-0000-7000-8000-000000000001".into(),
+                        properties.clone(),
+                        vec!["red".into()],
+                        "2026-10-03T09:30:00.000Z".into(),
+                    )
+                    .unwrap(),
+            );
+            bytes.extend(exporter.finish().unwrap());
+            String::from_utf8(bytes).unwrap()
+        };
+        assert_eq!(
+            written(TransferFormat::Csv),
+            "id,title,tags,occurred_at\r\n01900000-0000-7000-8000-000000000001,Rioja,\"[\"\"red\"\"]\",2026-10-03T09:30:00.000Z\r\n"
+        );
+        assert!(
+            written(TransferFormat::JsonLines)
+                .contains("\"tags\":[\"red\"],\"occurred_at\":\"2026-10-03T09:30:00.000Z\"")
+        );
+
+        let items = ImportTarget::Items {
+            type_id: "core.wine".into(),
+            fields: fields.into(),
+        };
+        let options = ImportOptions {
+            name: "cellar".into(),
+            match_key: Some("title".into()),
+            ..ImportOptions::default()
+        };
+        assert!(
+            file("title,occurred_at\nRioja,2026-10-03T09:30:00Z\n")
+                .begin_import(items, options, false)
+                .is_ok()
+        );
     }
 
     #[test]

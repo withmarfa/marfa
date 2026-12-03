@@ -151,7 +151,7 @@ pub(crate) struct Held {
 #[derive(Debug, Clone)]
 pub(crate) enum Class {
     New,
-    Changed(Held, Vec<Change>),
+    Changed(Box<Held>, Vec<Change>),
     Unchanged,
     Refused(Vec<Reason>),
 }
@@ -789,7 +789,7 @@ impl Import {
                 if changes.is_empty() {
                     Class::Unchanged
                 } else {
-                    Class::Changed(held.clone(), changes)
+                    Class::Changed(Box::new(held.clone()), changes)
                 }
             }
             several => Class::Refused(vec![Reason {
