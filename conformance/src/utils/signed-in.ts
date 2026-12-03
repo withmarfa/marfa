@@ -4,17 +4,8 @@ import { asDrawn } from "./approval-form.js";
 import type { FreshServer } from "./fresh-server.js";
 import { TEST_OWNER } from "./target.js";
 
-/**
- * The steps an app and a person take through the sign-in operations, on a
- * server of the fixture's own: register, sign in, authorize, decide, and
- * exchange. Each returns what the server answered, so a fixture asserts the
- * answer rather than trusting a helper that threw on the unexpected.
- */
-
-/** The redirect URI every app here registers. Nothing listens on it. */
 export const CALLBACK = "http://127.0.0.1:9/callback";
 
-/** The origin the issuer names, which the browser operations trust. */
 export async function issuerOrigin(server: FreshServer): Promise<string> {
   const discovery = await fetch(
     `${server.apiUrl}/.well-known/oauth-authorization-server`,
@@ -23,7 +14,6 @@ export async function issuerOrigin(server: FreshServer): Promise<string> {
     .origin;
 }
 
-/** The owner's session cookie, from a password sign-in. */
 export async function signIn(
   server: FreshServer,
   origin: string,
@@ -35,7 +25,6 @@ export interface App {
   clientId: string;
 }
 
-/** Registers a public native app for the code flow with no credential. */
 export async function registerApp(
   server: FreshServer,
   scope: string,
@@ -77,7 +66,6 @@ export function pkce(): Pkce {
   };
 }
 
-/** The parameters of an authorization request, with PKCE unless told not. */
 export function authorizeQuery(
   clientId: string,
   scope: string,
@@ -97,7 +85,6 @@ export function authorizeQuery(
   });
 }
 
-/** `GET /oauth/authorize` as `cookie`'s browser, or nobody's. */
 export function authorize(
   server: FreshServer,
   query: URLSearchParams,
@@ -109,10 +96,6 @@ export function authorize(
   });
 }
 
-/**
- * Where an answer sends the caller: a `302`'s `Location`, or the `url` the
- * provider answers a program's request with. Undefined for neither.
- */
 export async function sentTo(
   server: FreshServer,
   response: Response,
@@ -129,7 +112,6 @@ export async function sentTo(
   return body.url === undefined ? undefined : new URL(body.url, server.apiUrl);
 }
 
-/** Posts individual permissions through Custom and the remaining scopes through scopes. */
 export function chosenFields(
   chosen: readonly string[],
   held?: string,
@@ -150,11 +132,6 @@ export function chosenFields(
   ];
 }
 
-/**
- * The person's decision on the consent screen `consent` is the address of,
- * posting what they chose as `chosenFields` does, answered as the server
- * answered it.
- */
 export function decideResponse(
   server: FreshServer,
   origin: string,
@@ -182,11 +159,6 @@ export function decideResponse(
   });
 }
 
-/**
- * The person's decision on the consent screen `consent` is the address of,
- * posting what they chose as `chosenFields` does. Answers where the server
- * sends them.
- */
 export async function decide(
   server: FreshServer,
   origin: string,
@@ -212,11 +184,6 @@ export async function decide(
   );
 }
 
-/**
- * The person approves the consent screen `consent` is the address of without
- * changing anything on it, as a browser posts it. Answers where the server
- * sends them.
- */
 export async function approveAsDrawn(
   server: FreshServer,
   origin: string,
@@ -243,7 +210,6 @@ export async function approveAsDrawn(
   );
 }
 
-/** One request to the token operation, answered status and body. */
 export async function token(
   server: FreshServer,
   form: Record<string, string>,
@@ -268,11 +234,6 @@ export interface TokenAnswer {
   error?: string;
 }
 
-/**
- * The code an accepted authorization sends to the redirect URI, with the
- * verifier that redeems it: through the consent screen, approved as drawn,
- * when no consent covers the request, at once when one does.
- */
 export async function codeFor(
   server: FreshServer,
   origin: string,
@@ -296,7 +257,6 @@ export async function codeFor(
   return { code, verifier: proof.verifier, silent };
 }
 
-/** The tokens an accepted authorization exchanges its code for. */
 export async function connect(
   server: FreshServer,
   origin: string,
@@ -320,7 +280,6 @@ export async function connect(
   return answer.body;
 }
 
-/** What `GET /items` answers an access token, which shows whether it works. */
 export async function itemsStatus(
   server: FreshServer,
   accessToken: string,

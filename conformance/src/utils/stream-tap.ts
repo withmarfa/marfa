@@ -6,27 +6,16 @@ import {
   type SseEvent,
 } from "./sse.js";
 
-/**
- * An open event stream read in the background, so a fixture can hold the
- * server at a point, write, and look at what arrived without a reader of its
- * own waiting on each step. Every frame the stream sends is kept in order.
- */
 export interface StreamTap {
-  /** Every frame received so far, in order. */
   readonly events: SseEvent[];
-  /** The response status. */
   readonly status: number;
-  /** Whether the server has closed the body. */
   readonly closed: boolean;
-  /** Resolves with every frame once `done` holds of them; rejects after `timeoutMs` or when the stream closes first. */
   until(
     done: (events: SseEvent[]) => boolean,
     waitingFor: string,
     timeoutMs?: number,
   ): Promise<SseEvent[]>;
-  /** Resolves once the server has closed the body. */
   untilClosed(timeoutMs?: number): Promise<void>;
-  /** Ends the request. */
   close(): Promise<void>;
 }
 
@@ -38,7 +27,6 @@ function names(events: SseEvent[]): string {
     : events.map((event) => event.event).join(", ");
 }
 
-/** Opens a stream and reads it until it closes or the fixture closes it. */
 export async function tapStream(
   apiUrl: string,
   apiKey: string,
@@ -80,7 +68,6 @@ export async function tapStream(
         if (done) break;
       }
     } catch {
-      // The fixture closed the stream, or the server cut it.
     } finally {
       state.closed = true;
       wake();
@@ -140,17 +127,14 @@ export async function tapStream(
   };
 }
 
-/** The ids of the item a frame carries, or undefined. */
 export const itemIdOf = (event: SseEvent): string | undefined =>
   (event.data as { item?: { id?: string } }).item?.id;
 
-/** Whether a frame announces `id`'s item. */
 export const announces =
   (id: string) =>
   (event: SseEvent): boolean =>
     itemIdOf(event) === id;
 
-/** The cursor a fresh stream announces: the head of the log as the server reads it now. */
 export async function streamHead(
   apiUrl: string,
   apiKey: string,

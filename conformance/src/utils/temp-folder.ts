@@ -10,36 +10,13 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 
-/**
- * The folders a contract run makes, and everything else it must undo, so a
- * run that passes, fails or is interrupted leaves nothing in the temporary
- * folder.
- *
- * Every folder a fixture makes comes from `tempFolder`. A test process keeps
- * one run folder of its own, and each folder is made inside it, so removing
- * the run folder at the end removes a folder whose removal nobody registered.
- * What a fixture starts or mounts (a disk image, a process) is undone through
- * `onCleanup`, and runs before the folders go.
- *
- * Removal runs after each file (`temp-folder-teardown.ts`), when the process
- * exits, and on `SIGINT`, `SIGTERM` and `SIGHUP`, except that the run's own
- * process leaves a signal Vitest handles to the run's last teardown or to exit.
- */
-
-/**
- * Names the file the run's processes list their run folders in, so
- * `temp-folder-run.ts` can fail the run when one outlives its process.
- */
 export const RUN_LIST_VARIABLE = "MARFA_TEST_RUN_LIST";
 
 interface TempFolders {
-  /** This process's run folder, made when the first folder is asked for. */
   folder: string | undefined;
-  /** Folders made outside the run folder, because a fixture needs them there. */
   elsewhere: string[];
   actions: (() => void)[];
   handlersInstalled: boolean;
-  /** The run's list, and how many project setups are using it. */
   runList: { path: string; setups: number } | undefined;
 }
 
@@ -55,15 +32,8 @@ const state = ((globalThis as Record<symbol, unknown>)[KEY] ??= {
   runList: undefined,
 } satisfies TempFolders) as TempFolders;
 
-// A socket path is limited to about a hundred characters on a Mac, and the
-// folders that hold one sit inside this one.
 const RUN_FOLDER_PREFIX = "marfa-r-";
 
-/**
- * Makes a folder under this process's run folder (or, with `parent`, under
- * that folder instead) and returns its real path. It is removed, whatever it
- * holds, after the file, at exit and on an interrupt.
- */
 export function tempFolder(
   prefix: string,
   options: { parent?: string } = {},
@@ -88,12 +58,7 @@ function runFolder(): string {
   return made;
 }
 
-/**
- * Joins the run's list: the first setup in this process makes it and names it
- * in `MARFA_TEST_RUN_LIST`, and each later one uses the same. Vitest runs a
- * project's setup once per project in one process, so every project shares
- * the list and only the last to tear down may check it.
- */
+/** Vitest runs a project's setup once per project in one process, so every project shares the list and only the last to tear down may check it. */
 export function joinRunList(make: () => string): string {
   if (state.runList === undefined) {
     const path = make();
@@ -104,10 +69,6 @@ export function joinRunList(make: () => string): string {
   return state.runList.path;
 }
 
-/**
- * Leaves the run's list. Returns its path when this was the last setup using
- * it, and nothing before that.
- */
 export function leaveRunList(): string | undefined {
   const list = state.runList;
   if (list === undefined) return undefined;
@@ -118,22 +79,13 @@ export function leaveRunList(): string | undefined {
   return list.path;
 }
 
-/**
- * Registers something a fixture started or attached that outlives its
- * folders: a disk image to detach, a process to stop. Actions run last in,
- * first out, before any folder is removed, and one that throws does not stop
- * the rest.
- */
+/** Actions run last in, first out, before any folder is removed, and one that throws does not stop the rest. */
 export function onCleanup(action: () => void): void {
   install();
   state.actions.push(action);
 }
 
-/**
- * Removes a folder made by `tempFolder` before its turn comes, unlocking it
- * first. Refuses a path this process did not make, so a wrong path cannot take
- * anything else with it.
- */
+/** Refuses a path this process did not make, so a wrong path cannot take anything else with it. */
 export function removeTempFolder(path: string): void {
   if (!existsSync(path)) return;
   const real = realpathSync(path);
@@ -144,10 +96,6 @@ export function removeTempFolder(path: string): void {
   unlockAndRemove(real);
 }
 
-/**
- * Undoes everything this process registered, then removes every folder it
- * made. Throws what could not be undone, after trying everything.
- */
 export function removeTempFolders(): void {
   const failures: unknown[] = [];
   for (const action of state.actions.splice(0).reverse()) {
@@ -175,12 +123,6 @@ export function removeTempFolders(): void {
   }
 }
 
-/**
- * Removes a folder a fixture may have locked: clears the immutable flag,
- * removes access rules that deny deletion, gives the owner access back to
- * everything, then removes it. Acts on the folder given and what is inside
- * it, and follows no link out of it.
- */
 export function unlockAndRemove(path: string): void {
   if (lstatSync(path, { throwIfNoEntry: false }) === undefined) return;
   if (process.platform === "darwin") {
@@ -191,10 +133,6 @@ export function unlockAndRemove(path: string): void {
   rmSync(path, { recursive: true, force: true });
 }
 
-/**
- * Detaches a disk image mounted at `mount`, forcing it when the first try is
- * refused. Does nothing when nothing is mounted there.
- */
 export function detachImage(mount: string): void {
   if (process.platform !== "darwin") return;
   if (!mounted(mount)) return;
@@ -212,21 +150,12 @@ function mounted(mount: string): boolean {
   return listed.stdout.split("\n").some((line) => line.endsWith(`\t${mount}`));
 }
 
-/**
- * Registers the detaching of a disk image fixture has just attached at
- * `mount`. Call it straight after the attach.
- */
 export function detachImageAtCleanup(mount: string): void {
   onCleanup(() => {
     detachImage(mount);
   });
 }
 
-/**
- * Registers the stopping of a process the fixture started, if it is still
- * running when the cleanup comes. Goes by the child the fixture holds, whose
- * process ID is not reused while the fixture has not seen it end.
- */
 export function stopChildAtCleanup(child: {
   pid?: number;
   exitCode: number | null;
@@ -239,7 +168,6 @@ export function stopChildAtCleanup(child: {
   });
 }
 
-/** `SIGTERM`, then `SIGKILL` when the process is still there after a few seconds. */
 function stopNow(pid: number): void {
   if (!isRunning(pid)) return;
   try {
@@ -253,8 +181,6 @@ function stopNow(pid: number): void {
   waitUntilGone(pid, 5_000);
 }
 
-/** Whether the process still runs: one that ended and has not been waited for
- *  is still listed, and is not running. */
 export function isRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -280,28 +206,21 @@ function waitUntilGone(pid: number, budgetMs: number): boolean {
 function removeQuietly(): void {
   try {
     removeTempFolders();
-  } catch {
-    // Nothing is left to report to once the process is ending.
-  }
+  } catch {}
 }
 
 function install(): void {
   if (state.handlersInstalled) return;
   state.handlersInstalled = true;
   process.on("exit", removeQuietly);
-  // A runner that handles a signal itself, and a worker it ends in its own
-  // time, would never reach `exit` for a process that is being stopped, so
-  // the folders go at the signal. When nothing else listens, the signal ends
-  // the process as it would have.
+  // A runner that handles a signal itself would never reach `exit` for a process being stopped, so the folders go at the signal; when nothing else listens, the signal ends the process as it would have.
   for (const [signal, number] of [
     ["SIGINT", 2],
     ["SIGTERM", 15],
     ["SIGHUP", 1],
   ] as const) {
     process.once(signal, () => {
-      // While the run's setups are active, Vitest tears them down after its
-      // own handler, and the last teardown checks the folders this would
-      // remove. Exit removes them if that never comes.
+      // Vitest tears the setups down after its own handler, and the last teardown checks the folders this would remove; exit removes them if that never comes.
       if (state.runList !== undefined && process.listenerCount(signal) > 0) {
         return;
       }

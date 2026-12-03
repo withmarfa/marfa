@@ -12,7 +12,6 @@ import { RUN_APART, SHARD_SECONDS, UNKNOWN_SECONDS } from "./shard-weights.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-/** Every file under a suite folder that a project's `include` would run. */
 function suiteFiles(suite: string): string[] {
   return readdirSync(resolve(root, "src/suites", suite))
     .filter((name) => name.endsWith(".test.ts"))
@@ -46,7 +45,6 @@ describe("splitting a project's files over its shards", () => {
 
   it("puts the longest file where nothing else is heavy", () => {
     const [first] = assignShards(files, 4, seconds);
-    // 100 seconds against 39 files of 5 seconds over the other three shards.
     expect(first).toEqual(["src/f0.test.ts"]);
     expect(shardLoads(assignShards(files, 4, seconds), seconds)).toEqual([
       100, 65, 65, 65,
@@ -115,7 +113,6 @@ describe("the sequencer vitest runs for --shard", () => {
   });
 
   it("leaves a file run apart out of every shard, where a run without --shard keeps it", async () => {
-    // The witness: the file exists and a whole run takes it.
     expect(apart.length).toBeGreaterThan(0);
     for (const id of apart) {
       expect(specs.map((spec) => spec.moduleId)).toContain(id);

@@ -18,7 +18,6 @@ describe("matching a change to where it showed up", () => {
   });
 
   it("matches by content when the server shows the changes in another order", () => {
-    // b was written second and showed first; a showed late.
     const result = matchArrivals(
       [
         { marker: "edit-a", wroteAt: 1_000 },
@@ -57,7 +56,6 @@ describe("matching a change to where it showed up", () => {
   });
 
   it("does not match a reading taken before the write", () => {
-    // A stale reading with the marker cannot belong to a later write of it.
     const result = matchArrivals(
       [{ marker: "edit-a", wroteAt: 1_000 }],
       [{ text: "edit-a", seenAt: 900 }],

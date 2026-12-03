@@ -1,12 +1,9 @@
 import { createServer } from "node:http";
 import { waitFor } from "./wait.js";
 
-/** A heartbeat receiver on loopback that counts the requests it answers. */
 export interface BeatReceiver {
-  /** The value to give `heartbeat_url`. */
   url: string;
   count(): number;
-  /** Waits until `more` beats beyond the count now have arrived. */
   more(more: number, what: string, timeoutMs?: number): Promise<void>;
   close(): Promise<void>;
 }

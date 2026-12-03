@@ -13,10 +13,6 @@ import {
 } from "./spec-statements.js";
 import { tempFolder } from "./temp-folder.js";
 
-// The chapters below are called `sample`, which no chapter is, so the IDs
-// written in this file are not read as references by the checks that walk
-// its source.
-
 describe("a chapter", () => {
   const text = [
     "# Sample",

@@ -9,74 +9,39 @@ import type {
 import type { FreshServer } from "./fresh-server.js";
 import { getOwnerClient, requireApiUrl, trackKey, trackType } from "./setup.js";
 
-/**
- * A connector registers only with the key a connector host minted for an
- * installed plugin's connector. This is the one way a fixture gets such a
- * key: it installs a plugin of its own whose connector writes one type, links
- * a connector host, assigns the connector to it and has the host mint the
- * key. Every name holds a part no earlier run used, so a file runs again on
- * the same server.
- */
-
 export interface RegisteredConnectorOptions {
-  /** What the plugin and its types are named after; the registration's name unless `register` says. */
   label?: string;
-  /**
-   * What to register with. `false` leaves the key unregistered. Omitted, the
-   * key registers under the label.
-   */
   register?:
     false | { name?: string; description?: string; read_only_types?: string[] };
-  /**
-   * Applied to the minted key by the owner, for a fixture that needs a reach
-   * or an expiry the mint does not give. A permission map named here is added
-   * to the one the mint gave, so the key keeps the connector's own types.
-   */
   keyChanges?: Partial<ApiKeyRequest>;
-  /** Added to the connector section of the plugin's bundle. */
   connector?: Record<string, unknown>;
-  /** The `source` of the connector, which every item the key writes carries. */
   source?: string;
 }
 
 export interface RegisteredConnector {
-  /** Bears the key the connector host minted. */
   client: MarfaClient;
   key: string;
   keyId: string;
-  /** The connector's source: the key's own, and the root of the plugin's types. */
   source: string;
   plugin: string;
-  /** The one type the plugin's connector writes. */
   type: string;
   readonly host: MarfaClient;
   hostId: string;
-  /** The registration, or `null` while the key holds none. */
   registration: ConnectorRow | null;
-  /** The registration's `id`; empty while the key holds none. */
   id: string;
-  /** Registers the key, answering `201` for the first time and `200` after. */
   register(input?: {
     name?: string;
     description?: string;
     read_only_types?: string[];
   }): Promise<ConnectorRow>;
-  /**
-   * Has the host mint the plugin's key again, which revokes this one, and
-   * gives the new key what `keyChanges` gave the first, or `changes` where
-   * named. The new key holds no registration.
-   */
   remint(
     changes?: Partial<ApiKeyRequest>,
   ): Promise<{ client: MarfaClient; key: string; keyId: string }>;
-  /** Removes the plugin, which revokes the key and removes its registration, then the host. */
   remove(): Promise<void>;
 }
 
 export interface ConnectorTarget {
-  /** Read at each call, since a server that restarts may answer at another address. */
   apiUrl: () => string;
-  /** Local authority: installs the plugin, links the host and assigns the connector. */
   owner: () => MarfaClient;
 }
 
@@ -219,11 +184,6 @@ export async function registeredConnector(
   return connector;
 }
 
-/**
- * A connector for a fixture on the shared server. The key and the plugin are
- * tracked, so `cleanup` removes the registration, the plugin and its host and
- * revokes the key, and the plugin's type is deleted with the file's own.
- */
 export async function connectorFor(
   ctx: TestContext,
   label: string,
@@ -243,7 +203,6 @@ export async function connectorFor(
   return connector;
 }
 
-/** A connector for a fixture that boots a server of its own, which it stops at the end. */
 export async function connectorOn(
   server: Pick<FreshServer, "apiUrl" | "controlSocket">,
   label: string,
@@ -262,11 +221,6 @@ export async function connectorOn(
   );
 }
 
-/**
- * Keys for sources, for a fixture that hands a source from one key to the
- * next: the first key for a source is its plugin's first mint, and each later
- * one is the connector host's next mint, which revokes the one before.
- */
 export function connectorKeys(
   server: Pick<FreshServer, "apiUrl" | "controlSocket">,
   label: string,

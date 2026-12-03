@@ -1,80 +1,35 @@
-/**
- * Hold every status a server was observed answering to the statuses the
- * committed `openapi.json` declares for that operation.
- *
- * The observation is the server's own request log rather than a client's,
- * because the fixtures reach the server four ways — the typed client, bare
- * `fetch`, and the binary in each of two suites — and only the server sees
- * all four.
- *
- * Pure, so `status-declarations.test.ts` can show it a log naming an
- * undeclared status; `scripts/check-statuses.ts` is the shell that reads a
- * real log and a real document into it.
- */
-
 import { redactSetupProof } from "./target.js";
 
-/** One request as `middleware/logger.ts` writes it. */
 export interface RequestLine {
   method: string;
-  /** Assigned by the server listener, never by request headers. */
   transport: "http" | "local_socket";
-  /** The route template, in the document's spelling: `/items/{id}`. */
   route: string;
-  /** The concrete path, which is what resolves a wildcard route. */
   path: string;
   status: number;
-  /** `X-Error-Code`, present on a refusal the error handler rendered. */
   code: string | undefined;
 }
 
-/** A status a published operation answered and does not declare. */
 export interface UndeclaredStatus {
   operation: string;
   status: number;
-  /** The refusal codes seen on it, which is what the declaration needs. */
   codes: string[];
   declared: number[];
 }
 
 export interface StatusReport {
-  /** Published operations, each with the statuses and codes observed. */
   observed: Map<string, Map<number, Set<string>>>;
-  /** Routes the server served that the document does not publish. */
   unpublished: Map<string, Set<number>>;
-  /** Unpublished private control operations, outside the HTTP contract. */
   local: Map<string, Set<number>>;
-  /** Control operations the public listener answered, which it must not. */
   exposedControl: string[];
   undeclared: UndeclaredStatus[];
-  /**
-   * `METHOD /path status code` for a refusal code drawn on a declared
-   * status that declares other codes and not this one: a caller switching
-   * on the declared set meets a code it was never told of.
-   */
   undeclaredCodes: string[];
-  /**
-   * Declared statuses no request drew, by operation, less the ones the
-   * harness cannot reach by construction. Only meaningful over a run that
-   * reaches every door; see {@link unreachedDebt}.
-   */
   unanswered: string[];
-  /** Exempt codes the document no longer declares anywhere. */
   staleCodes: string[];
-  /** Request lines read, so an empty log cannot read as a clean run. */
   lines: number;
 }
 
 const HTTP_METHODS = ["get", "head", "post", "put", "patch", "delete"];
 
-/**
- * The statuses each sign-in route, discovery document and the page an item's
- * link opens answers, which no document declares because none publishes them,
- * so they are declared here
- * and held as a published operation's are: a status a run draws and this
- * does not list fails the run. `authentication.md`, `keys-and-oauth.md` and `instance.md`
- * rule what each answers and when.
- */
 export const SIGN_IN_ROUTE_STATUSES: Readonly<
   Record<string, readonly number[]>
 > = {
@@ -106,20 +61,8 @@ export const SIGN_IN_ROUTE_STATUSES: Readonly<
   "GET /i/{*id}": [200, 404],
 };
 
-/**
- * Statuses any sign-in route answers through a refusal no route makes
- * itself: the body deadline, on a route that reads a body; the limiter, which
- * a run switches off and a fixture booting its own server with it on draws;
- * and the database's write lock.
- */
 export const SIGN_IN_ROUTE_ANY_STATUS: readonly number[] = [408, 429, 503];
 
-/**
- * Refusals the harness's server cannot be made to answer on most doors, by
- * code. A declared status is exempt from being drawn only when every code
- * the document declares on it is here or in {@link RACE_CODES}, so a door's
- * own refusal on the same status is still held to a fixture.
- */
 export const HARNESS_CODES: Readonly<Record<string, string>> = {
   rate_limited:
     "the limiter, which `marfa:up` boots with rate limiting off so a full suite does not throttle itself",
@@ -133,10 +76,6 @@ export const HARNESS_CODES: Readonly<Record<string, string>> = {
     "a fault the server holds no refusal for, which no request provokes; drawn once, on `GET /audit`, by renaming a table in the fixture server's own file",
 };
 
-/**
- * Refusals a run draws only when two requests race, so one run draws them
- * and the next does not, by code.
- */
 export const RACE_CODES: Readonly<Record<string, string>> = {
   idempotency_key_in_flight:
     "a second request under a key whose first is still being written, which two concurrent requests draw when they interleave",
@@ -144,13 +83,6 @@ export const RACE_CODES: Readonly<Record<string, string>> = {
     "a run already holding the job, which a request draws when the scheduler has started one, as an upload does",
 };
 
-/**
- * Declared statuses on a door's own account that no fixture draws, each
- * with what drawing one would take. The list is the size of what the
- * document says and nothing asserts: a run that draws one of these reports
- * the entry as stale, and a run that leaves a declaration undrawn and
- * unlisted fails.
- */
 export const UNREACHED: Readonly<Record<string, string>> = {
   "PATCH /profile 404":
     "an owner is missing only on an unclaimed instance, where no public credential exists yet; `compliance/profile.test.ts` draws it over the private socket",
@@ -160,18 +92,14 @@ export const UNREACHED: Readonly<Record<string, string>> = {
     "an owner is missing only on an unclaimed instance, where no public credential exists yet; `compliance/profile.test.ts` draws it over the private socket",
 };
 
-/** A line of the server log that is neither a request record nor a log record. */
 export interface UnreadableLine {
-  /** 1-based, within the log. */
   line: number;
   reason: string;
-  /** The start of the line, with a setup code taken out. */
   text: string;
 }
 
 const LOG_LEVELS = new Set(["info", "warn", "error"]);
 
-/** Why `record` is not a request record, or `undefined` when it is one. */
 function requestProblem(record: Record<string, unknown>): string | undefined {
   if (typeof record.method !== "string") return "method is not a string";
   if (typeof record.path !== "string") return "path is not a string";
@@ -185,17 +113,7 @@ function requestProblem(record: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-/**
- * Reads a server log in the format `conformance/TARGET-INTERFACE.md` states: the
- * server's stdout carries JSON objects, one per line, and nothing else.
- * A line with a string `level` and a string `message` is a log record and
- * is not a request. Any other object is a request record: `method`, `path`,
- * `status` and `transport` are required, `route` is absent when no route
- * answered, and such a request is read but belongs to no operation.
- *
- * A line that is neither is returned in `unreadable` and not dropped,
- * because a request the reader cannot see is a status nothing checked.
- */
+/** A line that is neither a log record nor a request is returned in `unreadable`, not dropped: a request the reader cannot see is a status nothing checked. */
 export function readRequestLog(log: string): {
   lines: RequestLine[];
   unreadable: UnreadableLine[];
@@ -245,7 +163,6 @@ export function readRequestLog(log: string): {
       );
       return;
     }
-    // Checked above: a request with no route answered no operation.
     if (typeof record.route !== "string") return;
     lines.push({
       method: (record.method as string).toUpperCase(),
@@ -260,7 +177,6 @@ export function readRequestLog(log: string): {
   return { lines, unreadable };
 }
 
-/** The request lines in a server log; see {@link readRequestLog}. */
 export function parseRequestLines(log: string): RequestLine[] {
   return readRequestLog(log).lines;
 }
@@ -270,7 +186,6 @@ export interface OpenApiLike {
   components?: Record<string, unknown>;
 }
 
-/** Follow `$ref`s through the document. The document has no cycle. */
 function resolveRefs(node: unknown, document: OpenApiLike): unknown {
   if (Array.isArray(node)) return node.map((n) => resolveRefs(n, document));
   if (node === null || typeof node !== "object") return node;
@@ -293,8 +208,6 @@ function resolveRefs(node: unknown, document: OpenApiLike): unknown {
   );
 }
 
-/** The refusal codes a response schema declares, under `error.code` or as
- *  an RFC shape's top-level `error`. */
 function codesIn(schema: unknown): string[] {
   const record = (schema ?? {}) as Record<string, unknown>;
   const out: string[] = [];
@@ -305,7 +218,6 @@ function codesIn(schema: unknown): string[] {
   type ErrorPart = { properties?: { code?: unknown }; enum?: unknown };
   const error = (record.properties as Record<string, unknown> | undefined)
     ?.error as (ErrorPart & { allOf?: unknown }) | undefined;
-  // A described `error` is published as an `allOf` of its schema and its text.
   const parts = [error, ...(Array.isArray(error?.allOf) ? error.allOf : [])];
   for (const part of parts as (ErrorPart | undefined)[]) {
     const code = (part?.properties?.code ?? part) as
@@ -317,7 +229,6 @@ function codesIn(schema: unknown): string[] {
   return out;
 }
 
-/** `METHOD /path` to each declared status's refusal codes. */
 export function declaredCodes(
   document: OpenApiLike,
 ): Map<string, Map<number, Set<string>>> {
@@ -348,8 +259,6 @@ export function declaredCodes(
   return out;
 }
 
-/** Whether a declared status is exempt from being drawn: every code it
- *  declares is the harness's or a race's. */
 function exempt(codes: ReadonlySet<string> | undefined): boolean {
   if (codes === undefined || codes.size === 0) return false;
   return [...codes].every(
@@ -358,15 +267,12 @@ function exempt(codes: ReadonlySet<string> | undefined): boolean {
   );
 }
 
-/** `METHOD /path` to the statuses the document declares for it. */
 export function declaredStatuses(
   document: OpenApiLike,
 ): Map<string, Set<number>> {
   const out = new Map<string, Set<number>>();
   for (const [path, item] of Object.entries(document.paths ?? {})) {
     for (const [method, operation] of Object.entries(item)) {
-      // A path item also carries `parameters` and `summary`, which are not
-      // operations.
       if (!HTTP_METHODS.includes(method)) continue;
       const responses = (operation as { responses?: Record<string, unknown> })
         .responses;
@@ -381,15 +287,8 @@ export function declaredStatuses(
   return out;
 }
 
-/** The status the request log gives a request its client dropped. */
 const CLIENT_CLOSED_REQUEST = 499;
 
-/**
- * A route the document does not publish is counted, and a sign-in route among
- * them is held to `signInStatuses`: the sign-in routes, `/health` and the
- * document itself are outside the reference by design. This report does not
- * ask whether a served route is missing from the document.
- */
 export function reportStatuses(
   lines: readonly RequestLine[],
   document: OpenApiLike,
@@ -402,13 +301,9 @@ export function reportStatuses(
   const unpublished = new Map<string, Set<number>>();
   const local = new Map<string, Set<number>>();
   const exposedControl = new Set<string>();
-  /** What the sign-in routes answered, held to `signInStatuses`. */
   const signIn = new Map<string, Map<number, Set<string>>>();
 
   for (const line of lines) {
-    // A request whose client closed the connection while the body was read
-    // is logged as 499 and answered to no one (`errors/client-closed-request`),
-    // so no document declares it.
     if (line.status === CLIENT_CLOSED_REQUEST) continue;
     // HEAD is answered by the GET handler unless the document gives it an
     // operation of its own, so it is held to what GET declares.
@@ -416,9 +311,6 @@ export function reportStatuses(
       line.method === "HEAD" && !declared.has(`HEAD ${line.route}`)
         ? "GET"
         : line.method;
-    // A catch-all mount serves several routes under one pattern, the
-    // published registration door among them, so the concrete path decides
-    // which route answered.
     const byRoute = `${method} ${line.route}`;
     const byPath = `${method} ${line.path}`;
     const operation =
@@ -436,11 +328,6 @@ export function reportStatuses(
     if (!declared.has(operation) && line.path.startsWith("/_control/")) {
       exposedControl.add(operation);
     }
-    // The sign-in catch-all refusing a path it does not serve, in the
-    // envelope, answered for no door: there is no route to explain and no
-    // status to hold. The log names the path decoded, so a served route
-    // spelled with a percent-escape, which the fence refuses, reads as that
-    // route. A path it serves and nothing names is still reported.
     if (
       !declared.has(operation) &&
       line.route.includes("*") &&
@@ -505,8 +392,6 @@ export function reportStatuses(
   for (const [operation, byStatus] of observed) {
     for (const [status, seen] of byStatus) {
       const declaredHere = codes.get(operation)?.get(status);
-      // A status with no code of its own, a success or a shape outside the
-      // envelope, has no set for a code to be missing from.
       if (declaredHere === undefined || declaredHere.size === 0) continue;
       for (const code of seen) {
         if (!declaredHere.has(code)) {
@@ -550,10 +435,6 @@ export function reportStatuses(
   };
 }
 
-/**
- * Hold a run that reaches every door to {@link UNREACHED}: a declaration no
- * request drew and nothing listed, and a listed one a request did draw.
- */
 export function unreachedDebt(
   report: StatusReport,
   listed: Readonly<Record<string, string>> = UNREACHED,
@@ -570,7 +451,6 @@ export function unreachedDebt(
   };
 }
 
-/** The observed table, one line per operation, for the run's output. */
 export function formatObserved(report: StatusReport): string {
   return [...report.observed]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -588,7 +468,6 @@ export function formatObserved(report: StatusReport): string {
     .join("\n");
 }
 
-/** What a failing run prints: every status with no declaration behind it. */
 export function formatUndeclared(report: StatusReport): string {
   return report.undeclared
     .map(

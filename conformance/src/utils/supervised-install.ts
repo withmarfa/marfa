@@ -23,22 +23,9 @@ import { groupAlive, signalGroup, waitUntilGone } from "./server-process.js";
 import { TEST_OWNER } from "./target.js";
 import { onCleanup, removeTempFolder, tempFolder } from "./temp-folder.js";
 
-/**
- * A native install that `marfa server install` made, run by the real
- * `marfa server run` over copies of this run's `marfa` and `marfa-server`.
- * The fixture is the service manager: `launchctl` and `systemctl` are
- * stand-ins that only record the call, and the fixture starts and restarts
- * `marfa server run` itself. A stand-in for GitHub on loopback serves the
- * newer release, whose programs are shell scripts.
- */
-
 export const OLD_RELEASE = "0.0.0";
 export const NEW_RELEASE = "9.9.9";
 
-/**
- * What a start of the new release's server does. `serve` runs this build as
- * the new release, so it can stay up and settle.
- */
 export type Behavior =
   | "serve"
   | "hang"
@@ -46,90 +33,57 @@ export type Behavior =
   | `upgrade-then-hang ${number}`
   | `exit ${number}`;
 
-/** A path of the install that its server locks while it runs. */
 export type Held = "database" | "blobs" | "socket";
 
 export interface Started {
-  /** The exit status once the process has ended, or the signal that ended it. */
   exited: Promise<number | NodeJS.Signals>;
   running(): boolean;
   signal(name: "SIGTERM" | "SIGKILL"): void;
-  /** What the process and the server under it wrote to its outputs. */
   said(): string;
 }
 
 export interface RunOptions {
   env?: Record<string, string>;
-  /** Starts it from a shell under this umask. */
   umask?: string;
 }
 
 export interface Supervised {
-  /** The folder holding everything of this install. */
   root: string;
-  /** The install folder `--dir` names. */
   dir: string;
   home: string;
   programs: string;
   database: string;
   client: MarfaClient;
-  /** Where the server answers, and the key `client` sends. */
   apiUrl: string;
   apiKey: string;
-  /** Has GitHub's stand-in name `release`, whose files it does not serve, as the newest. */
   announce(release: string): void;
-  /** The release check, asked of the stand-in by the server that now runs. */
   check(): Promise<void>;
-  /** The service `marfa server install` left running, under the old release. */
   service: Started;
-  /** `marfa server run`, as the service manager would start it. */
   run(options?: RunOptions): Started;
-  /** Waits until the server answers its health check. */
   healthy(): Promise<void>;
-  /**
-   * Updates to the stand-in release through `POST /update`, and ends once the
-   * running service has exited for the new release to start.
-   */
   swap(behavior: Behavior): Promise<void>;
   behave(behavior: Behavior): void;
-  /**
-   * Makes an item and answers a function that reads it, with a key of its own
-   * that may read content.
-   */
   itemReader(): Promise<() => Promise<unknown>>;
-  /**
-   * A server of the install that runs with no `marfa server run` over it. With
-   * `holding`, only that one of the install's paths is its own to lock.
-   */
   lingeringServer(holding?: Held): Promise<Started>;
   setFault(name: string): Promise<void>;
   waitingAt(name: string): Promise<number>;
-  /** A file of the update's record, parsed, or `null` when it is not there. */
   record<T = Record<string, unknown>>(name: string): T | null;
-  /** The lines the new release's programs wrote of how they were run. */
   asked(): string[];
   starts(): string[];
   forgetAsked(): void;
   digest(path: string): string;
-  /** The digests of the programs as installed, and of the new release's. */
   before: { marfa: string; server: string };
   next: { marfa: string; server: string };
-  /** Writes a program of a script's own in the programs folder. */
   replace(name: string, script: string): void;
-  /** What `marfa server run` and its server have logged, wherever they log. */
   log(): string;
 }
 
 export interface SupervisedOptions {
-  /** The folders of `--dir` below the install's root, `i` unless named. */
   dir?: string[];
-  /** Added to `marfa.env`, which the server and every question to it read. */
   settings?: Record<string, string>;
-  /** The umask `marfa server install` runs under. */
   umask?: string;
 }
 
-/** The build of this run that the environment variable `name` names. */
 function build(name: "MARFA_DEVICE_BIN" | "MARFA_SERVER_BIN"): string {
   const program = process.env[name];
   if (program === undefined || program === "") {
@@ -160,7 +114,6 @@ function digest(path: string): string {
 }
 
 function program(path: string, text: string): void {
-  // Removed first: the file may be a hard link to a program still wanted.
   rmSync(path, { force: true });
   writeFileSync(path, text, { mode: 0o755 });
   chmodSync(path, 0o755);
@@ -179,7 +132,6 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** Starts a process in a group of its own, so that all it starts can be ended. */
 function start(
   command: string,
   args: string[],
@@ -217,7 +169,6 @@ function start(
   };
 }
 
-/** Stands in for the service managers: it records each call and loads nothing. */
 const LAUNCHCTL = `#!/bin/sh
 case "$1" in
 print) [ -e "$MARFA_AUTOSTART_ROOT/started" ] || exit 1; echo "	state = running" ;;
@@ -238,7 +189,6 @@ show) echo 0 ;;
 esac
 `;
 
-/** The releases GitHub's stand-in serves, and the stand-in itself. */
 async function github(root: string, newServer: string, newMarfa: string) {
   const source = join(root, "release");
   mkdirSync(source);
@@ -315,18 +265,11 @@ async function github(root: string, newServer: string, newMarfa: string) {
   };
 }
 
-/**
- * Installs and starts an instance of the old release. Everything it starts is
- * ended and its folder removed when the test finishes, which fails the test
- * if a process is still running then.
- */
 export async function supervised(
   options: SupervisedOptions = {},
 ): Promise<Supervised> {
   const marfa = build("MARFA_DEVICE_BIN");
   const server = build("MARFA_SERVER_BIN");
-  // Under `/tmp`: the server binds its control socket inside the install
-  // folder, at a path of at most 100 bytes.
   const root = tempFolder("m-sr-", { parent: "/tmp" });
   const programs = join(root, "bin");
   const home = join(root, "home");
@@ -342,8 +285,6 @@ export async function supervised(
   program(join(home, "bin", "journalctl"), "#!/bin/sh\nexit 0\n");
   copyProgram(marfa, join(programs, "marfa"));
   copyProgram(server, join(programs, "marfa-server"));
-  // Where the stand-in's `serve` finds the build it runs as the new release:
-  // beside the programs, which is what makes it one that can settle.
   const serving = join(programs, "new-release-server");
   copyProgram(server, serving);
   const lingering = join(root, "lingering-server");
@@ -403,7 +344,6 @@ esac
 
   const groups: number[] = [];
   const runs: Started[] = [];
-  // For a run that is interrupted before the test finishes.
   onCleanup(() => groups.forEach((group) => signalGroup(group, "SIGKILL")));
   onTestFinished(async () => {
     for (const run of runs) run.signal("SIGTERM");
@@ -423,7 +363,6 @@ esac
     expect(existsSync(root), `${root} was left behind`).toBe(false);
   });
 
-  // Nothing of the developer's environment reaches what is run here.
   const environment: Record<string, string> = {
     PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
     HOME: home,
@@ -437,7 +376,6 @@ esac
   ): [string, string[]] => {
     const command = join(programs, "marfa");
     if (umask === undefined) return [command, args];
-    // The folder is the witness that the umask was in force.
     const script = `umask ${umask}; mkdir -p "$0"; exec "$@"`;
     return ["/bin/sh", ["-c", script, join(root, "witness"), command, ...args]];
   };
@@ -475,7 +413,6 @@ esac
   const added = Object.entries(settings)
     .map(([name, value]) => `${name}=${value}\n`)
     .join("");
-  // A `--dir` below folders of its own is left for the install to make.
   if (options.dir === undefined) {
     mkdirSync(dir, { mode: 0o700 });
     writeFileSync(join(dir, "marfa.env"), added, { mode: 0o600 });
@@ -505,7 +442,6 @@ esac
     .toBe(true);
   expect(install.running(), install.said()).toBe(true);
   if (options.dir !== undefined) {
-    // What `install` wrote, with the settings a test server needs added.
     appendFileSync(join(dir, "marfa.env"), added);
   }
   const service = run();
@@ -608,7 +544,6 @@ esac
       expect(digest(join(programs, "marfa-server"))).toBe(nextDigest.server);
       expect(digest(join(programs, ".marfa.next"))).toBe(nextDigest.marfa);
       expect(digest(join(programs, "marfa"))).toBe(before.marfa);
-      // The swap's own questions to the new programs are not a start's.
       rmSync(asked, { force: true });
     },
     async itemReader() {

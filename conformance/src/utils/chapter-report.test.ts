@@ -125,14 +125,12 @@ describe("the chapter report", () => {
   it("sorts a file by the declared operations it reached with no route, hooks included", () => {
     const records = log([
       { level: "info", message: "listening" },
-      // Before the first test of a file: a `beforeAll`.
       {
         timestamp: new Date(3_100).toISOString(),
         method: "POST",
         path: "/items",
         status: 404,
       },
-      // A path nothing declares is the fixture's own probe, not a lacking door.
       {
         timestamp: new Date(1_500).toISOString(),
         method: "GET",

@@ -1,12 +1,4 @@
-/**
- * Judging what the server's answers say about the work it did. A bulk page
- * that answers 200 can still have written fewer entries than it was sent, so
- * every page is checked by its counts and not by its status. Pure, so the
- * checks have tests; the steps do the requests.
- */
-
 export interface PageJudgement {
-  /** Entries not written: errored, skipped or missing from the counts. */
   errors: number;
   note: string | null;
 }
@@ -18,12 +10,6 @@ function countOf(counts: Record<string, unknown>, name: string): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-/**
- * A page of `size` entries sent as new or changed (`/items/bulk` or
- * `/edges/bulk` in upsert mode). The server must say, in `counts`, that every
- * one was created or updated; the figure counts each entry it does not say
- * that of as an error.
- */
 export function judgePage(
   status: number,
   text: string,
@@ -41,9 +27,7 @@ export function judgePage(
     if (typeof parsed?.counts === "object" && parsed.counts !== null) {
       counts = parsed.counts as Record<string, unknown>;
     }
-  } catch {
-    // Handled with the missing counts below.
-  }
+  } catch {}
   const created = counts && countOf(counts, "created");
   const updated = counts && countOf(counts, "updated");
   const errored = counts && countOf(counts, "errored");
@@ -69,7 +53,6 @@ export function judgePage(
   };
 }
 
-/** Several pages' judgements as one figure's errors. */
 export function sumPageErrors(pages: PageJudgement[]): PageJudgement {
   const short = pages.filter((page) => page.errors > 0);
   if (short.length === 0) return WHOLE;
@@ -79,7 +62,6 @@ export function sumPageErrors(pages: PageJudgement[]): PageJudgement {
   };
 }
 
-/** The count of items in an `/items/stats` answer: `{"active": 20120}` and so on. */
 export function totalOfStats(text: string): number | null {
   let parsed: unknown;
   try {
@@ -102,10 +84,7 @@ export interface ItemTotal {
   note: string | null;
 }
 
-/**
- * The instance's size, judged against what the seed says it wrote. Later steps
- * add items, so the total may be above the claim and never below it.
- */
+/** Later steps add items, so the total may be above the claim and never below it. */
 export function judgeItemTotal(
   status: number,
   text: string,
@@ -136,11 +115,6 @@ export function judgeItemTotal(
   return { value: total, errors: 0, note: null };
 }
 
-/**
- * A count that must equal what was generated: the stats of a source and type
- * the step alone writes. Above it is as wrong as below, since an extra item
- * means something wrote what it should not.
- */
 export function judgeExactCount(
   status: number,
   text: string,

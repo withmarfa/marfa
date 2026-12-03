@@ -9,16 +9,6 @@ import {
   unlockAndRemove,
 } from "./temp-folder.js";
 
-/**
- * The run's check that nothing it made is left. Every test process lists the
- * run folder it makes in a file named in `MARFA_TEST_RUN_LIST`; at the end,
- * every folder listed must be gone, and no disk image of the run may be
- * attached. A leftover is removed, so the next run starts clean, and fails the
- * run, so the test that missed it is found. Every project that makes folders
- * lists it first in its `globalSetup`, which makes it the last to tear down.
- * Vitest runs that setup once per project, so the projects of one run share one
- * list and the last teardown checks it.
- */
 export default function listRunFolders(): () => void {
   joinRunList(() => {
     const made = join(tempFolder("marfa-run-list-"), "folders");

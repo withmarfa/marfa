@@ -1,8 +1,3 @@
-/**
- * Shared measurement helpers for the `performance` suites. They keep the raw
- * durations beside the summary so an assertion can look at the distribution.
- */
-
 import type { MarfaClient } from "../client/api.js";
 import type {
   BulkItemInput,
@@ -12,20 +7,12 @@ import type {
 import { trackItem } from "./setup.js";
 import { measure, percentile } from "./timing.js";
 
-/** Outcome of a measured series. */
 export interface PerfSeries {
   summary: PerfResult;
-  /** Sample durations, ascending. */
   samples: number[];
-  /** Calls whose response was not a success status. */
   errors: number;
 }
 
-/**
- * Run `runs` measured iterations. `fn` reports whether the call succeeded so
- * a series that is fast only because the server is erroring can be caught by
- * the caller.
- */
 export async function measureSeries(
   name: string,
   fn: () => Promise<boolean>,
@@ -44,7 +31,6 @@ export async function measureSeries(
   return { summary: summarize(name, samples), samples, errors };
 }
 
-/** Percentile summary over an already-collected set of durations. */
 export function summarize(name: string, durations: number[]): PerfResult {
   const sorted = [...durations].sort((a, b) => a - b);
   if (sorted.length === 0) {
@@ -62,12 +48,6 @@ export function summarize(name: string, durations: number[]): PerfResult {
   };
 }
 
-/**
- * Print one line per measured series. Percentile numbers are the point of
- * these suites, so they go to the console even on a passing run — a threshold
- * only says "not catastrophic", the printed distribution is what a human
- * compares against the last run.
- */
 export function logPerf(series: PerfSeries, note?: string): void {
   const s = series.summary;
   const suffix = [
@@ -84,25 +64,13 @@ export function logPerf(series: PerfSeries, note?: string): void {
   );
 }
 
-/** Per-scale knobs for the performance suites. */
 export interface PerfScaleConfig {
-  /** Measured iterations for a cheap read benchmark. */
   runs: number;
-  /** Items a suite seeds into its own source-scoped working set. */
   seedItems: number;
-  /** Cumulative working-set sizes the volume suite steps through. */
   volumeSteps: number[];
-  /** Measured iterations for blob transfers — larger payloads, fewer runs. */
   blobRuns: number;
 }
 
-/**
- * `small` is the default and must stay fast enough to run on every change; the
- * larger scales trade wall-clock for a tighter distribution and a bigger
- * working set. Every step is sized to fit one test body, since seeding an item
- * costs far more than the read being measured. Genuine high-volume behavior
- * belongs to the load suites, not here.
- */
 export const PERF_SCALES: Record<
   "small" | "medium" | "large",
   PerfScaleConfig
@@ -122,16 +90,6 @@ export const PERF_SCALES: Record<
   },
 };
 
-/**
- * Seed a working set through `POST /items/bulk` and track every created id for
- * teardown.
- *
- * Seeding is not what these suites measure, but it dominates their wall clock,
- * so it goes through bulk rather than one create per item. Writes are stamped
- * with the credential's `source`, which is unique per test file, so the seeded
- * set stays addressable as `source=ctx.source`. `source_id` carries the run id
- * so a re-run seeds fresh items instead of deduplicating onto the last run's.
- */
 export async function seedWorkingSet(
   client: MarfaClient,
   ctx: TestContext,

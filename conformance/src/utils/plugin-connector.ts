@@ -3,17 +3,10 @@ import { expect } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import type { FreshServer } from "./fresh-server.js";
 
-/**
- * What the fixtures of a plugin's connector share: a bundle with a connector
- * section, keys minted by local authority, and a connector host linked once.
- */
-
-/** A part of a name or id that no earlier run of a test body on this server used. */
 export function fresh(): string {
   return randomUUID().replaceAll("-", "").slice(0, 8);
 }
 
-/** A connector section whose one kind is `type`, writing under `source`. */
 export function connectorSection(
   type: string,
   source: string,
@@ -29,7 +22,6 @@ export function connectorSection(
   };
 }
 
-/** A bundle of one type, `<root>.entry`, and a connector writing it under `source`. */
 export function connectorBundle(
   name: string,
   root: string,
@@ -61,7 +53,6 @@ export function connectorBundle(
 
 let minted = 0;
 
-/** A key minted by local authority: an owner's key, holding what it names. */
 export async function ownerKey(
   server: FreshServer,
   permissions: string[],
@@ -95,7 +86,6 @@ export type LinkedHost = {
   keyId: string;
 };
 
-/** Makes a host and redeems its link, answering the host's key. */
 export async function linkedHost(
   server: Pick<FreshServer, "apiUrl">,
   owner: MarfaClient,
@@ -116,7 +106,6 @@ export async function linkedHost(
   };
 }
 
-/** Has `host` mint the connector key of `plugin`, answering a client bearing it. */
 export async function connectorKey(
   server: FreshServer,
   host: LinkedHost,

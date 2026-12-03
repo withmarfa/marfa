@@ -4,18 +4,10 @@ import type { HousekeepingJobRow, HousekeepingRun } from "../client/types.js";
 import type { FreshServer } from "./fresh-server.js";
 import { QUIET_TUNING, tuning } from "./tuning.js";
 
-/**
- * What a fixture that moves a server's clock shares: clients over a fresh
- * server's current address, a housekeeping run that waits out the scheduler,
- * and the settings that keep the scheduler from running a job the fixture
- * did not ask for.
- */
-
 export const MINUTE_MS = 60 * 1000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
 
-/** Keeps the scheduler from running jobs a fixture runs by hand; start such a fixture with `quiet`. */
 export const QUIET_SCHEDULE: Record<string, string> = tuning(...QUIET_TUNING);
 
 export const operatorOf = (server: FreshServer): MarfaClient =>
@@ -24,11 +16,6 @@ export const operatorOf = (server: FreshServer): MarfaClient =>
 export const writerOf = (server: FreshServer): MarfaClient =>
   new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey });
 
-/**
- * Runs a housekeeping job with the operator's key and answers the run.
- * A job the scheduler has started is refused `409 housekeeping_job_running`,
- * so the request is made again until the earlier run has ended.
- */
 export async function runJob(
   server: FreshServer,
   name: string,
@@ -48,10 +35,8 @@ export async function runJob(
   }
 }
 
-/** Past the longest first run after boot (a minute), with margin. */
 const FIRST_RUN_REACH_MS = 90_000;
 
-/** Runs each job once its first run is due, so the scheduler has no run of it left to make. */
 export async function quiet(
   server: FreshServer,
   names: readonly string[],
@@ -68,14 +53,7 @@ export async function quiet(
   }
 }
 
-/**
- * For a fixture that boots with the scheduler polling: waits until each job's
- * next run is out of reach. A run asked for ahead of schedule leaves the
- * schedule where it was (the job's first run is some seconds after boot), so
- * the scheduler still makes that first run itself, and only after it is the
- * next run an interval away. Without this wait the first run can land between
- * the fixture's setup and its own run.
- */
+/** A run asked for ahead of schedule leaves the schedule where it was, so the scheduler still makes its own first run; waiting for it stops that run landing between the fixture's setup and its own. */
 export async function settle(
   server: FreshServer,
   names: readonly string[],
@@ -97,7 +75,6 @@ export async function settle(
   }
 }
 
-/** The housekeeping listing, by job name. */
 export async function jobs(
   server: FreshServer,
 ): Promise<Record<string, HousekeepingJobRow>> {
@@ -106,12 +83,6 @@ export async function jobs(
   return Object.fromEntries(listed.data.data.map((row) => [row.name, row]));
 }
 
-/**
- * Tracks the server's clock for a fixture that has moved it, so the fixture
- * can say what time the server reads. The offset includes the boot offset and subsequent steps;
- * it is exact to the milliseconds the two clocks differ by, which on one
- * machine is none. While paused, `now` is the exact instant the target returned.
- */
 export function movedClock(server: FreshServer): {
   advance(ms: number): Promise<void>;
   now(): number;
@@ -135,24 +106,11 @@ export function movedClock(server: FreshServer): {
   };
 }
 
-/** Something done at a time, given as how long before the end of the
- *  timeline it happens. */
 export interface Moment {
   before: number;
   run(): Promise<void>;
 }
 
-/**
- * Plays a history out on a server whose clock only goes forward: each moment
- * is run once the clock stands `before` ms short of the end, the earliest
- * first, and the clock is then moved to the end, the instant the job under
- * test runs. A moment's `before` is the age it has at the end, so a fixture
- * writes the ages it means rather than the steps between them.
- *
- * Real time passes between steps and the clock follows it, so each age is a
- * little more than the one written. A fixture that stamps a record "at" a
- * retention relies on that: it is past the retention when the job runs.
- */
 export async function playOut(
   clock: ReturnType<typeof movedClock>,
   moments: readonly Moment[],

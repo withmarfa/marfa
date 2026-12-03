@@ -2,33 +2,16 @@ import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { onCleanup } from "./temp-folder.js";
 
-/** What a failed read is answered with: an S3 error, or nothing at all. */
 export type ReadFault = { status: number; code: string } | "silent";
 
-/**
- * A pass-through in front of the run's object store that can fail chosen reads, and
- * answer for chosen objects as a store that moved them to another storage class does,
- * until they are written again.
- * It keeps the `Host` it was sent, so the store checks each signature as sent.
- */
 export interface ObjectStoreProxy {
   endpoint: string;
-  /** From now, a `GET` of an object whose path ends with one of `keys` is answered with `fault`. */
   failReads(keys: string[], fault: ReadFault): void;
-  /** From now, a `HEAD` of an object whose path ends with one of `keys` is answered with `fault`. */
   failHeads(keys: string[], fault: ReadFault): void;
-  /** From now, a listing and a `HEAD` name the object whose key ends with `key` in the storage class `named`. */
   storageClass(key: string, named: string): void;
-  /** From now, a `HEAD` of the object whose path ends with `key` answers the archive tier `tier`. */
   archiveTier(key: string, tier: string): void;
-  /**
-   * From now, the object whose path ends with `key` is read again as a store reads one it restored
-   * from an archive: it keeps its class and a `HEAD` answers `x-amz-restore`.
-   */
   restoreFromArchive(key: string): void;
-  /** Every request reaches the store again, answered as the store answers it. */
   pass(): void;
-  /** Each request taken, as its method and path without the query. */
   requests(): { method: string; path: string; failed: boolean }[];
   close(): Promise<void>;
 }
@@ -169,7 +152,6 @@ export async function objectStoreProxy(
   };
 }
 
-/** A listing's XML with each object `named` answers a class for listed in it. */
 function classed(
   listing: string,
   named: (key: string) => string | undefined,

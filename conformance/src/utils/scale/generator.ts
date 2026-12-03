@@ -1,16 +1,5 @@
-/**
- * A deterministic generator of items and edges shaped like a real instance:
- * what a person's notes, tasks and bookmarks look like once there are many.
- * The same position always makes the same item, so a rerun measures the same
- * instance and two nights are comparable.
- *
- * Positions run from 1. An item's `source_id` names its position, so a bulk
- * upsert of a position that already exists updates it and a rerun adds only
- * what is new.
- */
 import type { BulkItemInput } from "../../client/types.js";
 
-/** The words every text is built from. The first few are common by design. */
 const WORDS = (
   "marfa note idea plan draft review sync folder device server rust swift " +
   "connector budget memory speed light reliable design decision ticket epic " +
@@ -18,14 +7,9 @@ const WORDS = (
   "meeting call email invoice tax health run sleep coffee tea letter project"
 ).split(" ");
 
-/**
- * Held in one item in every `RARE_EVERY`, so a search for it finds a few items
- * on any instance and the benchmark can tell a rare word from a common one.
- */
 export const RARE_WORD = "quokka";
 const RARE_EVERY = 2_000;
 
-/** A small seeded generator (mulberry32), one per position and purpose. */
 function rng(seed: number): () => number {
   let s = seed | 0;
   return () => {
@@ -46,7 +30,6 @@ function sentence(r: () => number, words: number): string {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
-/** The title of position `n`, which another note's `[[link]]` can name. */
 function titleOf(n: number): string {
   const r = rng(n);
   return `${sentence(r, int(r, 2, 6)).slice(0, -1)} ${n}`;
@@ -74,7 +57,6 @@ function noteBody(r: () => number, n: number): string {
   return parts.join("\n");
 }
 
-/** The item at position `n`: 60% notes, 25% tasks, 15% bookmarks. */
 export function scaleItem(n: number): BulkItemInput {
   const r = rng(n);
   const kind = r();
@@ -124,20 +106,15 @@ export function scaleItem(n: number): BulkItemInput {
   };
 }
 
-/** How far back a parent can be, which makes the `parent-of` edges deep trees. */
 const PARENT_WINDOW = 200;
-/** Items with a parent: 45% reaches 100,000 `parent-of` edges at 250,000 items. */
 const PARENT_SHARE = 0.45;
 const ABOUT_SHARE = 0.2;
 
 export interface EdgePlan {
-  /** The position of the item's parent, whose `parent-of` edge points at it. */
   parent: number | null;
-  /** The position of an earlier item it is `about`. */
   about: number | null;
 }
 
-/** The edges item `n` adds. They only reach earlier positions. */
 export function edgePlan(n: number): EdgePlan {
   const r = rng(n * 7);
   const parent =

@@ -1,6 +1,5 @@
 import { request } from "node:http";
 
-/** Sends an unknown-length body, including when the server refuses it early. */
 export async function chunkedUpload(
   apiUrl: string,
   key: string,
@@ -35,8 +34,7 @@ export async function chunkedUpload(
         response.once("end", () => resolve({ status: status!, body }));
       });
       req.on("error", (error) => {
-        // An early response can close the request's still-pending writes.
-        // Once headers arrive, the response's end/error decides the result.
+        // An early response can close the request's still-pending writes; once headers arrive, the response's end or error decides.
         if (status === undefined) reject(error);
       });
     },

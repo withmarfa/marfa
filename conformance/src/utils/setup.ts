@@ -2,10 +2,6 @@ import { randomUUID } from "node:crypto";
 import { MarfaClient } from "../client/api.js";
 import type { TestContext, TrackedResource } from "../client/types.js";
 
-/**
- * The target is required and has no default. An unset value stops the run
- * rather than reaching for a server nobody chose.
- */
 export function requireApiUrl(): string {
   const url = process.env.MARFA_API_URL;
   if (!url) {
@@ -18,10 +14,6 @@ export function requireApiUrl(): string {
   return url;
 }
 
-/**
- * The ordinary provisioning key issued through the private local connection
- * after the real owner claim. It mints per-file keys within its own reach.
- */
 export function requireApiKey(): string {
   const key = process.env.MARFA_API_KEY;
   if (!key) {
@@ -33,12 +25,7 @@ export function requireApiKey(): string {
   return key;
 }
 
-/**
- * Mint a key, retrying a dropped connection or a gateway failure. Every file
- * mints a key before it can do anything, so one lost response here takes
- * down every test in the file and reports as a hook error. A rejected payload
- * is deterministic and is not retried.
- */
+/** Retries a dropped connection or gateway failure: every file mints a key first, so one lost response takes down every test in it. A rejected payload is deterministic and not retried. */
 async function mintKeyWithRetry<
   T extends {
     ok: boolean;
@@ -62,28 +49,10 @@ async function mintKeyWithRetry<
   return response;
 }
 
-/**
- * A per-file token, unique across runs, safe to embed in an identifier the
- * server parses.
- *
- * The leading letter matters: suites put this in a dotted segment of its own,
- * and the type-identifier grammar requires every segment to begin with a
- * letter. A raw UUID slice begins with a digit most of the time.
- */
 export function newRunId(): string {
   return `r${randomUUID().slice(0, 11)}`;
 }
 
-/**
- * Set up an isolated test context: a per-file key whose server-stamped
- * `source` is unique to this file, and a client bound to it. Every write the
- * client makes carries `ctx.source`, which is what isolates one file's items
- * from every other file's inside the one dataset. The key is tracked so
- * `cleanup` revokes it.
- *
- * The per-file key names no permission maps, so it inherits the provisioning
- * key's dataset reach. Its source identifies this file's writes.
- */
 export async function createTestContext(
   suite: string,
   file: string,
@@ -136,10 +105,6 @@ export async function createTestContext(
   return { ctx, client, apiUrl: env.apiUrl, apiKey: keyResp.data.key };
 }
 
-/**
- * Mint a second key with its own `source` and return a client bound to it, for
- * racing two writers against one item. The key is tracked for revocation.
- */
 export async function createSecondClient(
   ctx: TestContext,
   label = "second",
@@ -198,13 +163,6 @@ export function trackEdgeType(ctx: TestContext, id: string): void {
   }
 }
 
-/**
- * Track an outbound webhook subscription for cleanup, with the credential that
- * registered it. Call it the moment the id is in hand: a subscription left
- * behind keeps attempting delivery. `DELETE /webhooks/{id}` answers 404 to a
- * credential that cannot see the subscription, which teardown reads as already gone, so
- * the registering credential is the one that has to delete it.
- */
 export function trackWebhook(
   ctx: TestContext,
   id: string,
@@ -214,12 +172,6 @@ export function trackWebhook(
   ctx.trackedWebhooks.push({ id, createdBy });
 }
 
-/**
- * Record every successful type registration made through this client, and
- * every replacement, so `cleanup` removes the types in an order the server
- * accepts. Wrapping the client rather than asking each call site to remember
- * is what makes the rule hold for the next file too.
- */
 export function trackRegisteredTypes(
   ctx: TestContext,
   client: MarfaClient,
@@ -262,12 +214,6 @@ export function trackRegisteredTypes(
   };
 }
 
-/**
- * Track a registered item type for cleanup, with the credential that
- * registered it and the dependencies it declared. A registered type is permanent
- * and global, so a suite that leaves them behind slowly stops modeling the
- * thing it exists to model.
- */
 export function trackType(
   ctx: TestContext,
   id: string,
@@ -282,7 +228,6 @@ export function trackType(
   ctx.trackedTypes.push({ id, createdBy, parent });
 }
 
-/** Every type a column of `tables` names in its `type_constraints`. */
 function constraintTargets(
   tables?: Record<string, { columns?: Record<string, unknown> }>,
 ): string[] | undefined {
@@ -300,18 +245,7 @@ function constraintTargets(
   return named.size > 0 ? [...named] : undefined;
 }
 
-/**
- * Deletes within a phase are independent, so they go out in bounded batches;
- * the cap keeps a large teardown inside the hook timeout without flooding the
- * server. Phase order is the caller's.
- */
 const CLEANUP_CONCURRENCY = 8;
-/**
- * A delete that waits past the server's write wait answers `503
- * write_contention` (`errors/contention`). On the shared CI server, other
- * files' writes can hold the lock that long, so a 503 is tried again before
- * it counts as a leak.
- */
 const CONTENTION_TRIES = 4;
 const CONTENTION_PAUSE_MS = 250;
 
@@ -350,8 +284,6 @@ async function deleteAll(
             answer = await del(id);
           }
           const res = answer as { ok?: boolean; status?: number } | undefined;
-          // A 404 is the goal state of a deletion: tests legitimately remove
-          // their own fixtures mid-run. Any other refusal is a leak.
           if (res && res.ok === false && res.status !== 404) {
             failed += 1;
             firstStatus ??= res.status;
@@ -378,12 +310,6 @@ async function deleteAll(
   return { kind, failed, total: ids.length, firstStatus };
 }
 
-/**
- * Delete a phase's resources through the credential that created each one,
- * falling back to `fallback` where none was recorded. Both routes this serves
- * answer 404 to a credential that cannot see the resource, and 404 is what
- * `deleteAll` treats as already gone.
- */
 async function deleteAllByOwner(
   tracked: readonly TrackedResource[],
   fallback: MarfaClient,
@@ -403,15 +329,7 @@ async function deleteAllByOwner(
   );
 }
 
-/**
- * Split tracked types into deletion levels, dependents first.
- *
- * `DELETE /types/{id}` answers 409 while another registered type declares
- * this one as its parent or names it in a column's `type_constraints`.
- * Deletes within a level are concurrent, so each dependent's level must
- * finish before its targets'. A cycle has no deletion order; attempt the
- * remaining items once so teardown reports refusals instead of hanging.
- */
+/** Dependents first: `DELETE /types/{id}` answers 409 while another type declares this one as parent or in `type_constraints`. A cycle gets one attempt, so teardown reports instead of hanging. */
 export function typeDeletionLevels(
   tracked: readonly TrackedResource[],
 ): TrackedResource[][] {
@@ -452,20 +370,8 @@ function mergeOutcomes(
 }
 
 /**
- * Teardown has one owner: this function. Files must not keep their own
- * delete loops beside it. Deleting a fixture mid-test as part of the test's
- * own logic is fine; cleanup treats the already-gone fixture as done.
- *
- * Phase order is load-bearing. Edges go first so `parent-of` cascades do not
- * race the deletion of tracked children. Items are soft-deleted then purged,
- * because a soft delete alone leaves the item. Webhooks, edge types and types
- * go through the credential that made them, types dependents first.
- * Keys go last, through the provisioning client, because one of the tracked
- * keys is the file's own. Types are deleted non-forced: a type that still
- * owns items at that point is a genuine leak and fails loudly.
- *
- * Every phase runs before anything throws, and then it throws: a suite that
- * cannot clean up after itself must not report green.
+ * Phase order is load-bearing: edges first, so `parent-of` cascades do not race the deletion of children; items soft-deleted then purged; keys last, as one is the file's own; types non-forced, so a leak fails loudly.
+ * Every phase runs before anything throws, and then it throws.
  */
 export async function cleanup(ctx: TestContext): Promise<void> {
   if (!ctx) return;
@@ -476,10 +382,7 @@ export async function cleanup(ctx: TestContext): Promise<void> {
   outcomes.push(
     await deleteAll(ctx.trackedEdges, (id) => scoped.deleteEdge(id), "Edge"),
   );
-  // The first reportable refusal wins: a refused soft delete leaves a live item
-  // and the purge behind it answers 404, so reporting only the purge would
-  // hide the failure that left something behind. A 404 on the delete is
-  // already-gone and must not shadow the purge's answer.
+  // The first reportable refusal wins: a refused soft delete leaves a live item and the purge then answers 404, which must not shadow it.
   outcomes.push(
     await deleteAll(
       ctx.trackedItems,
@@ -497,7 +400,6 @@ export async function cleanup(ctx: TestContext): Promise<void> {
       ctx.trackedFolders,
       async (id) => {
         const revoked = await scoped.revokeFolder(id);
-        // Already-revoked folders cannot be purged through an item door.
         return revoked.status === 400 ? { ok: true, status: 200 } : revoked;
       },
       "Folder",
@@ -534,8 +436,7 @@ export async function cleanup(ctx: TestContext): Promise<void> {
     );
   }
   outcomes.push(mergeOutcomes("Type", typeLevels));
-  // Before the keys go: a registration stands after its key is revoked
-  // (`connectors/revoked-registration-stays`); removing another key's needs connectors.manage.
+  // Before the keys go: a registration stands after its key is revoked, and removing another key's needs connectors.manage.
   outcomes.push(await removeTrackedRegistrations(ctx));
   outcomes.push(
     await deleteAll(ctx.trackedKeys, (id) => provisioner.revokeKey(id), "Key"),
@@ -552,11 +453,6 @@ export async function cleanup(ctx: TestContext): Promise<void> {
   }
 }
 
-/**
- * Remove the plugins a file installed for its connectors, each of which revokes
- * the key its host minted and removes its registration, and then their hosts.
- * The plugins' types stay until the file's types are deleted.
- */
 async function removeTrackedConnectors(
   ctx: TestContext,
 ): Promise<CleanupOutcome> {
@@ -582,12 +478,6 @@ async function removeTrackedConnectors(
   };
 }
 
-/**
- * Remove every connector registration a tracked key made, through the
- * management client. Called by `cleanup`, and by a file whose fixtures register, so
- * one failed fixture does not hand the next a registration it did not make.
- * Cleanup needs connectors.manage and is skipped without its credential.
- */
 export async function removeTrackedRegistrations(
   ctx: TestContext,
 ): Promise<CleanupOutcome> {
@@ -597,7 +487,6 @@ export async function removeTrackedRegistrations(
   }
   const management = getManagementClient();
   const listed = await management.listConnectors();
-  // A server without the door holds no registration to remove.
   if (listed.status === 404) return { kind, failed: 0, total: 0 };
   if (!listed.ok) {
     console.warn(
@@ -611,11 +500,6 @@ export async function removeTrackedRegistrations(
   return deleteAll(mine, (id) => management.deleteConnector(id), kind);
 }
 
-/**
- * An ordinary key with the explicit management permissions.
- * Required by the fixtures that call it; a missing variable is a failure,
- * not a skip.
- */
 export function getManagementClient(): MarfaClient {
   const key = process.env.MARFA_MANAGEMENT_KEY;
   if (!key)
@@ -625,7 +509,6 @@ export function getManagementClient(): MarfaClient {
   return new MarfaClient({ baseUrl: requireApiUrl(), apiKey: key });
 }
 
-/** The owner, through the private local listener. */
 export function getOwnerClient(): MarfaClient {
   const socket = process.env.MARFA_CONTROL_SOCKET;
   if (!socket) {
@@ -636,9 +519,6 @@ export function getOwnerClient(): MarfaClient {
   return new MarfaClient({ baseUrl: requireApiUrl(), controlSocket: socket });
 }
 
-/**
- * Get the provisioning client and configuration from the environment.
- */
 export function getClientFromEnv(): {
   client: MarfaClient;
   apiUrl: string;

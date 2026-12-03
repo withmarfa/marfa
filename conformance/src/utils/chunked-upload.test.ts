@@ -33,7 +33,6 @@ it("returns an early refusal while the body sender is still waiting", async () =
   let timer: ReturnType<typeof setTimeout> | undefined;
   const upload = chunkedUpload(url, "test-key", async (write) => {
     await write(new Uint8Array(1024));
-    // A sender blocked by backpressure must not hide a complete response.
     await held;
   });
   try {

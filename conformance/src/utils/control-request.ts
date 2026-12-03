@@ -5,11 +5,6 @@ import {
 } from "undici";
 import { request } from "node:http";
 
-/**
- * Uses the server's production local listener, without an HTTP credential.
- * A `Uint8Array` body is sent as it is, as `application/octet-stream`; any
- * other body is sent as JSON.
- */
 export function controlRequest(
   socketPath: string,
   path: string,
@@ -77,11 +72,6 @@ export function controlRequest(
 
 const agents = new Map<string, Agent>();
 
-/**
- * `fetch` through the production local listener at `socketPath`, which
- * answers as the private local command. `url` names the server as usual; only
- * its path and query reach the socket.
- */
 export function localFetch(
   socketPath: string,
   url: string,
@@ -92,7 +82,6 @@ export function localFetch(
     agent = new Agent({ connect: { socketPath } });
     agents.set(socketPath, agent);
   }
-  // Node's own fetch carries an older undici, which refuses this Agent.
   return undiciFetch(url, {
     ...(init as UndiciInit),
     dispatcher: agent,

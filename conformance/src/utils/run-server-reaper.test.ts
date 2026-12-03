@@ -35,10 +35,6 @@ interface Booted {
   server: number;
 }
 
-/**
- * Starts the supervisor the way `marfa-server.ts up` does (detached, stdout
- * to the state directory's log) around a stand-in server that only waits.
- */
 async function boot(settings: Record<string, string>): Promise<Booted> {
   const root = tempFolder("marfa-reaper-");
   folders.push(root);
@@ -122,8 +118,7 @@ describe("a supervised server nobody will stop", () => {
   });
 
   it("keeps running past the idle limit while requests arrive", async () => {
-    // A loaded runner can delay the 200 ms writes by a second or more, so the
-    // limit leaves room for that and the window still spans two limits.
+    // A loaded runner can delay the 200 ms writes by a second or more, so the limit leaves room for that.
     const booted = await boot({ CONFORMANCE_SERVER_IDLE_MS: "3000" });
     const log = join(booted.state, "server.log");
     const timer = setInterval(

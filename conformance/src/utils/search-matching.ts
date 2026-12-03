@@ -1,11 +1,3 @@
-/**
- * The corpus and the queries the server's search fixtures and the device's hold
- * to one answer (the sections on search in `search-and-filters.md` and
- * `device.md`). Both halves create these items under a type of their own and
- * search that type, so a case names the items it expects by key and the other
- * items on the server cannot change the answer.
- */
-
 export interface MatchingItem {
   key: string;
   properties: Record<string, unknown>;
@@ -53,8 +45,6 @@ export const MATCHING_ITEMS: MatchingItem[] = [
   { key: "k2", properties: { body: "kiwi kiwi pear" } },
   { key: "k3", properties: { body: "kiwi pear pear" } },
   { key: "k4", properties: { body: "kiwi pear pear" } },
-  // The same match in the other column, created first: only a weight on the
-  // title puts `mango-title` ahead, since equal weights leave the tie to the identifier.
   { key: "mango-body", properties: { title: "alpha beta", body: "mango" } },
   { key: "mango-title", properties: { title: "mango", body: "alpha beta" } },
   {
@@ -66,7 +56,6 @@ export const MATCHING_ITEMS: MatchingItem[] = [
   { key: "markup", properties: { body: `<b>numbat</b> & "q" 'p'` } },
 ];
 
-/** `remark` is left undeclared on purpose: a property the type does not declare is not indexed. */
 export const MATCHING_FIELDS = {
   title: { type: "string" },
   body: { type: "string" },
@@ -81,11 +70,6 @@ export const MATCHING_FIELDS = {
 export interface MatchingCase {
   name: string;
   query: string;
-  /**
-   * Item keys in rank order, best first; the items of one group tie and come
-   * in identifier order. An unranked case lists one group and is compared as
-   * a set.
-   */
   hits: string[][];
   ranked?: boolean;
 }
@@ -259,12 +243,9 @@ export const MATCHING_CASES: MatchingCase[] = [
   },
 ];
 
-/** The words a hit's snippet is held to: a match deep in a long text. */
 export const SNIPPET_QUERY = "needle";
 
-/** A word in an item whose text holds the characters HTML gives meaning to. */
 export const MARKUP_QUERY = "numbat";
 
-/** The excerpt `MARKUP_QUERY` answers: the item's text escaped, the match marked. */
 export const MARKUP_SNIPPET =
   "&lt;b&gt;<mark>numbat</mark>&lt;/b&gt; &amp; &quot;q&quot; &#39;p&#39;";

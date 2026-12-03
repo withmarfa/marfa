@@ -1,6 +1,5 @@
 import { expect } from "vitest";
 
-/** The instance's own id, which an item's `app_url` carries. */
 export async function instanceIdOf(
   apiUrl: string,
   apiKey: string,
@@ -14,7 +13,6 @@ export async function instanceIdOf(
   return body.instance_id as string;
 }
 
-/** The origin of an item's `web_url` while no sign-in address is stored: localhost and the bound port. */
 export function unsetSignInOrigin(apiUrl: string): string {
   const port = new URL(apiUrl).port;
   return port === "" || port === "80"
@@ -22,7 +20,6 @@ export function unsetSignInOrigin(apiUrl: string): string {
     : `http://localhost:${port}`;
 }
 
-/** What an item with this id answers as `web_url` and `app_url`. */
 export function itemLinks(
   origin: string,
   instance: string,

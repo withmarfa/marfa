@@ -1,17 +1,7 @@
-/**
- * Matching a change written in one place to the moment it showed in another:
- * a file edit to the server's item, or a server write to a device's copy.
- *
- * A change is found by the marker it carries, never by its position in a
- * list, so changes that arrive out of order, twice or not at all are each
- * judged on their own. Pure, so the matching has tests; the steps do the
- * reading.
- */
+/** A change is found by the marker it carries, never by its position in a list, so changes that arrive out of order, twice or not at all are each judged on their own. */
 
 export interface Written {
-  /** Text unique to this change, found again wherever it arrives. */
   marker: string;
-  /** Milliseconds on the clock all readings use, taken as the write finished. */
   wroteAt: number;
 }
 
@@ -21,9 +11,7 @@ export interface Reading {
 }
 
 export interface Matched {
-  /** One per change that arrived, in the order the changes were written. */
   latenciesMs: number[];
-  /** The markers of changes that never arrived, in the order written. */
   missing: string[];
 }
 
@@ -31,7 +19,6 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** True where `marker` stands whole in `text`: `edit-1` is not found in `edit-10`. */
 export function holdsMarker(text: string, marker: string): boolean {
   return new RegExp(
     `(?<![A-Za-z0-9])${escape(marker)}(?![A-Za-z0-9])`,

@@ -1,12 +1,3 @@
-/**
- * The catalogues in the contract: the shipped types, the shipped edge types,
- * the fifteen permissions and the event types, each a table between two
- * markers in the chapter where it belongs. The rows come in as data so that
- * nothing here reads the server: `scripts/catalogue-tables.ts` passes them in
- * and the repository's own check compares what comes out to the chapters.
- */
-
-/** The four catalogues, each named by the pair of markers around its table. */
 export const CATALOGUES = [
   "types",
   "edge-types",
@@ -16,7 +7,6 @@ export const CATALOGUES = [
 
 export type Catalogue = (typeof CATALOGUES)[number];
 
-/** The chapter each catalogue sits in, as a file name under `spec/`. */
 export const CATALOGUE_CHAPTER: Readonly<Record<Catalogue, string>> = {
   types: "types.md",
   "edge-types": "edges.md",
@@ -32,17 +22,14 @@ export function tableEnd(name: Catalogue): string {
   return `<!-- ${name}-table:end -->`;
 }
 
-/** One shipped type, as the registry holds it. */
 export interface TypeRow {
   id: string;
   family: "core" | "system";
   parent?: string;
-  /** Every required property, the parent's included. */
   required: readonly string[];
   description?: string;
 }
 
-/** One shipped edge type, as its definition holds it. */
 export interface EdgeTypeRow {
   id: string;
   label: string;
@@ -54,16 +41,11 @@ export interface EdgeTypeRow {
   toTypes: readonly string[];
 }
 
-/** One event type: its name and whether a webhook subscription may name it. */
 export interface EventTypeRow {
   name: string;
   webhook: boolean;
 }
 
-/**
- * What each permission lets a credential do, in the words of the first
- * sentence of its row in `GLOSSARY.md`, which fixes the fifteen.
- */
 const PERMISSION_TEXT: Readonly<Record<string, string>> = {
   "audit.read": "Reading the audit log.",
   "backups.manage":
@@ -95,7 +77,6 @@ const PERMISSION_TEXT: Readonly<Record<string, string>> = {
     "Reading, registering, changing and removing the outbound subscriptions that send an instance's events out, and redelivering what they sent.",
 };
 
-/** When each event is sent, written for this table, and the statements that hold each write to its event. */
 const EVENT_TEXT: Readonly<
   Record<string, { when: string; statements: readonly string[] }>
 > = {
@@ -226,7 +207,6 @@ function cell(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
 
-/** Source prose with its em dashes turned into colons, which the contract's form test requires. */
 function plain(text: string): string {
   return text.replace(/\s*—\s*/g, ": ");
 }
@@ -235,10 +215,6 @@ function listOf(names: readonly string[]): string {
   return names.length === 0 ? "None" : names.map(code).join(", ");
 }
 
-/**
- * A Markdown table with its columns padded the way Prettier pads them, so
- * the format check accepts the chapter as written.
- */
 export function renderTable(
   header: readonly string[],
   body: readonly (readonly string[])[],
@@ -260,7 +236,6 @@ export function renderTable(
   ].join("\n");
 }
 
-/** The shipped types, core before system and each by identifier. */
 export function typesTable(rows: readonly TypeRow[]): string {
   const ordered = [...rows].sort(
     (a, b) => CODE_POINT(a.family, b.family) || CODE_POINT(a.id, b.id),
@@ -277,7 +252,6 @@ export function typesTable(rows: readonly TypeRow[]): string {
   );
 }
 
-/** How an edge type names the types it joins. */
 function endpoints(constraints: readonly string[]): string {
   if (constraints.includes("*")) return "Any type";
   return constraints
@@ -289,7 +263,6 @@ function endpoints(constraints: readonly string[]): string {
     .join(", ");
 }
 
-/** The shipped edge types by identifier. */
 export function edgeTypesTable(rows: readonly EdgeTypeRow[]): string {
   const ordered = [...rows].sort((a, b) => CODE_POINT(a.id, b.id));
   return renderTable(
@@ -316,7 +289,6 @@ export function edgeTypesTable(rows: readonly EdgeTypeRow[]): string {
   );
 }
 
-/** The permissions by name, each with what it lets a credential do. */
 export function permissionsTable(names: readonly string[]): string {
   const missing = names.filter((name) => PERMISSION_TEXT[name] === undefined);
   const extra = Object.keys(PERMISSION_TEXT).filter(
@@ -335,7 +307,6 @@ export function permissionsTable(names: readonly string[]): string {
   );
 }
 
-/** The event types: the events first, then the frames only a stream sends. */
 export function eventTypesTable(rows: readonly EventTypeRow[]): string {
   const names = rows.map((row) => row.name);
   const missing = names.filter((name) => EVENT_TEXT[name] === undefined);
@@ -345,8 +316,6 @@ export function eventTypesTable(rows: readonly EventTypeRow[]): string {
       `the event list and the table's wording differ: no wording for ${JSON.stringify(missing)}, wording for no event ${JSON.stringify(extra)}`,
     );
   }
-  // Source order is the stream's: the events as the webhook list names them,
-  // then the frames that steer a stream.
   return renderTable(
     ["Event", "Sent to", "When it is sent", "Statements"],
     rows.map((row) => [
@@ -358,7 +327,6 @@ export function eventTypesTable(rows: readonly EventTypeRow[]): string {
   );
 }
 
-/** The chapter with the table between a catalogue's two markers replaced by `table`. */
 export function withTable(
   chapter: string,
   name: Catalogue,

@@ -1,14 +1,10 @@
 import { type IncomingHttpHeaders, request } from "node:http";
 
-/** Where a request goes: the public listener, or the private control socket. */
 export type Door = { apiUrl: string } | { socketPath: string };
 
 export interface SlowUpload {
-  /** Sends one part of the body and resolves once the socket has taken it. */
   write(part: Uint8Array): Promise<void>;
-  /** Ends the body. */
   end(): void;
-  /** The answer, which can arrive before the body is whole. */
   answered: Promise<{
     status: number;
     headers: IncomingHttpHeaders;
@@ -16,12 +12,7 @@ export interface SlowUpload {
   }>;
 }
 
-/**
- * A `POST` whose body the fixture sends a part at a time, however slowly, as
- * a person on a poor link does. The body has no declared length, so the
- * server cannot judge it before the last part. A connection the server cuts
- * before it answers rejects `answered`.
- */
+/** The body has no declared length, so the server cannot judge it before the last part. */
 export function slowPost(
   door: Door,
   path: string,
@@ -76,11 +67,8 @@ export function slowPost(
 }
 
 export interface HeldRequest {
-  /** `true` on `100 Continue`; `false` on a final answer before it. */
   asked: Promise<boolean>;
-  /** Sends the whole body. */
   send(): void;
-  /** The answer, which can arrive before the body is sent. */
   answered: Promise<{
     status: number;
     headers: IncomingHttpHeaders;
@@ -88,7 +76,6 @@ export interface HeldRequest {
   }>;
 }
 
-/** `100 Continue` lets a fixture change authority after admission and before the body. */
 export function heldRequest(
   apiUrl: string,
   method: string,
@@ -142,7 +129,6 @@ function urlOptions(apiUrl: string): { hostname: string; port: string } {
   return { hostname: url.hostname, port: url.port };
 }
 
-/** `body` cut into `count` parts of nearly equal size. */
 export function inParts(body: Uint8Array, count: number): Uint8Array[] {
   const size = Math.ceil(body.length / count);
   return Array.from({ length: count }, (_, index) =>

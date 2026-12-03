@@ -17,22 +17,14 @@ import type { FreshServer } from "./fresh-server.js";
 import { clientsFor } from "./own-blob-server.js";
 import { waitFor } from "./wait.js";
 
-/**
- * The run's object store, reached directly with the credentials the
- * environment names, under the prefix a fixture's own server was given.
- */
 export interface Bucket {
   prefix: string;
-  /** Every key under the prefix, sorted. */
   keys(): Promise<string[]>;
-  /** The keys directly and indirectly under `<prefix>/backups/`, sorted. */
   backupKeys(): Promise<string[]>;
-  /** The keys under `<prefix>/backup-parts/<instance>/`, sorted. */
   partKeys(instance: string): Promise<string[]>;
   get(key: string): Promise<Uint8Array>;
   put(key: string, body: Uint8Array | string): Promise<void>;
   delete(key: string): Promise<void>;
-  /** The keys of multipart uploads begun under the prefix and not finished. */
   unfinishedUploads(): Promise<string[]>;
 }
 
@@ -94,7 +86,6 @@ export function bucketAt(prefix: string): Bucket {
   };
 }
 
-/** The owner's client on a fresh server, through its private local command. */
 export function ownerOf(server: FreshServer): MarfaClient {
   return new MarfaClient({
     baseUrl: server.apiUrl,
@@ -102,12 +93,10 @@ export function ownerOf(server: FreshServer): MarfaClient {
   });
 }
 
-/** The name a backup taken at `at` carries: the instant in the ISO 8601 basic format. */
 export function backupName(at: Date): string {
   return `${at.toISOString().replace(/[-:]/g, "")}.json`;
 }
 
-/** One part a backup's manifest names. */
 export interface BackupPart {
   entry: string;
   sha256: string;
@@ -115,7 +104,6 @@ export interface BackupPart {
   lines: number;
 }
 
-/** What a backup's manifest holds. */
 export interface BackupManifest {
   format: string;
   version: number;
@@ -123,7 +111,6 @@ export interface BackupManifest {
   parts: BackupPart[];
 }
 
-/** The name a part is stored under: the SHA-256 of its bytes. */
 export function partName(part: { sha256: string }): string {
   return `${part.sha256}.ndjson.gz`;
 }
@@ -132,11 +119,6 @@ export function sha256Of(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-/**
- * The archive a backup's manifest and parts make: the archive manifest as
- * `manifest.json`, then each line file as its parts joined in order. Each part
- * read must hold the bytes its name gives.
- */
 export async function assembled(
   manifest: BackupManifest,
   read: (name: string) => Promise<Uint8Array>,
@@ -160,15 +142,12 @@ export async function assembled(
   ]);
 }
 
-/** A backup as its destination holds it: its manifest, and the archive it and its parts make. */
 export interface StoredBackup {
   manifest: BackupManifest;
-  /** The bytes of the manifest itself. */
   manifestBytes: number;
   archive: Uint8Array;
 }
 
-/** The backup `name` of `instance` in `bucket`. */
 export async function backupInBucket(
   bucket: Bucket,
   instance: string,
@@ -186,7 +165,6 @@ export async function backupInBucket(
   return { manifest, manifestBytes: bytes.length, archive };
 }
 
-/** The backup `name` of `instance` in the backup folder `root`. */
 export async function backupInFolder(
   root: string,
   instance: string,
@@ -202,7 +180,6 @@ export async function backupInFolder(
   return { manifest, manifestBytes: bytes.length, archive };
 }
 
-/** What a stored backup takes: its manifest and every part it names. */
 export function storedSize(backup: StoredBackup): number {
   return backup.manifest.parts.reduce(
     (sum, part) => sum + part.size_bytes,
@@ -210,17 +187,12 @@ export function storedSize(backup: StoredBackup): number {
   );
 }
 
-/** The server's instance id, which names the folder its backups go in. */
 export async function instanceIdOf(server: FreshServer): Promise<string> {
   const root = await fetch(`${server.apiUrl}/`);
   return ((await root.json()) as { instance_id: string }).instance_id;
 }
 
-/**
- * Waits until the first scheduled backup run of a server that has the
- * schedule on has ended, so that with a long interval no scheduled run comes
- * during the test that follows, whenever the first one falls due.
- */
+/** Waits for the first scheduled backup run to end, so with a long interval no scheduled run comes during the test that follows. */
 export async function afterFirstScheduledBackup(
   server: FreshServer,
 ): Promise<void> {
@@ -236,7 +208,6 @@ export async function afterFirstScheduledBackup(
   );
 }
 
-/** One entry of the owner's attention list. */
 export interface Concern {
   kind: string;
   reference: string;
@@ -244,7 +215,6 @@ export interface Concern {
   description: string;
 }
 
-/** The attention list, read through the private socket. */
 export async function attentionOf(server: FreshServer): Promise<Concern[]> {
   const answer = await controlRequest(server.controlSocket, "/attention");
   if (answer.status !== 200) {
@@ -253,14 +223,12 @@ export async function attentionOf(server: FreshServer): Promise<Concern[]> {
   return (answer.body as { data: Concern[] }).data;
 }
 
-/** The entries of the attention list that concern backups. */
 export async function backupConcerns(server: FreshServer): Promise<Concern[]> {
   return (await attentionOf(server)).filter(
     (concern) => concern.kind === "backup",
   );
 }
 
-/** `GET /health` as the operator reads it, with the reasons. */
 export async function healthDetail(server: FreshServer): Promise<{
   status: string;
   backups: Record<string, unknown>;
@@ -275,7 +243,6 @@ export async function healthDetail(server: FreshServer): Promise<{
   return answer.data;
 }
 
-/** Every file under `root`, gunzipped where it is gzip, as text. */
 export function textUnder(root: string): string {
   const texts: string[] = [];
   const walk = (dir: string) => {

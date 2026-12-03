@@ -5,7 +5,6 @@ import {
   sign,
 } from "node:crypto";
 
-/** A software authenticator: signed WebAuthn messages without an OS credential store. */
 export function testAuthenticator() {
   const keys = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const jwk = keys.publicKey.export({ format: "jwk" });

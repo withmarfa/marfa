@@ -1,13 +1,3 @@
-/**
- * Every chapter follows `spec/README.md`.
- *
- * Every rule asserted here is one the README states and a reader or a
- * script can check from the text alone. A failure lists each statement or
- * line that breaks the rule, by name: `<chapter> <id>` for a statement and
- * `<chapter> line <n>` for a line. The README and `coverage.md`, which hold
- * no statements, are outside it. A reference by number anywhere in the
- * repository is `spec-citations.test.ts`'s.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -21,7 +11,6 @@ import {
   UNCITED_TESTS,
 } from "./spec-statements.js";
 
-/** The rules, each with the sentence a failure reports. */
 const RULES = {
   hasStatements: "a chapter states at least one rule",
   noNumberedStatements:
@@ -55,8 +44,6 @@ const OTHER_KEYWORD = /\b(?:SHALL|SHOULD|MAY|REQUIRED|RECOMMENDED|OPTIONAL)\b/;
 
 const SUBJECT = "(?:the server|a device|the CLI)";
 const UBIQUITOUS = /^(?:The server|A device|The CLI)$/;
-// A state or an event, with an unwanted condition inside it; or the
-// unwanted condition alone.
 const EARS = new RegExp(
   `^(?:(?:When|While|Where) .+?, (?:if .+?, then )?|If .+?, then )${SUBJECT}$`,
 );
@@ -71,13 +58,11 @@ function empty(): Record<Rule, string[]> {
   ) as unknown as Record<Rule, string[]>;
 }
 
-/** Whether a statement's paragraphs are one rule, perhaps a reason, and tests. */
 function shaped(statement: Statement): boolean {
   const kinds = (statement.paragraphs ?? []).map((p) => p.kind).join(" ");
   return kinds === "rule tests" || kinds === "rule reason tests";
 }
 
-/** What breaks each rule in one chapter, named so a failure says where to look. */
 function violations(name: string, text: string): Record<Rule, string[]> {
   const found = empty();
   const chapter = readChapter(text);
@@ -147,7 +132,6 @@ function violations(name: string, text: string): Record<Rule, string[]> {
   return found;
 }
 
-// The witness below is what shows each rule can fail.
 describe("the chapters", () => {
   const chapters = [...readChapters()];
   it("are read", () => {
@@ -174,9 +158,6 @@ describe("the chapters", () => {
 });
 
 describe("the form check sees what it is for", () => {
-  // The chapter is called `sample`, which no chapter is, so the IDs written
-  // here are not read as references by the checks that walk this file's
-  // source.
   const GOOD = [
     "# Sample",
     "",
@@ -305,7 +286,6 @@ describe("the form check sees what it is for", () => {
     "",
     "**Tests:** waiting on #1.",
     "",
-    // The tool's subject before the CLI was named; it stays refused.
     "### `sample/old-subject`",
     "",
     "When asked, the command MUST answer.",
@@ -440,9 +420,6 @@ describe("the form check sees what it is for", () => {
   });
 
   it("names every statement and line that breaks a rule, and only those", () => {
-    // The offenders are the ones the text above was written to produce.
-    // Anything else in the list, or one missing, is the check disagreeing
-    // with the README about what a rule means.
     expect(violations("sample", BAD)).toEqual({
       hasStatements: [],
       noNumberedStatements: [at("NUMBERED")],

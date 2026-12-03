@@ -7,60 +7,10 @@ import {
 import { fileURLToPath } from "node:url";
 import { waitFor } from "./wait.js";
 
-/**
- * A stand-in for Marfa Cloud's link API, on loopback, for a server booted
- * with `MARFA_CLOUD_URL` at its `url`.
- *
- * It answers `POST /link/start`, `POST /link/poll`, `POST /link/cancel`,
- * `GET /link`, `POST /link/token` and `POST /link/unlink` as Marfa Cloud
- * does, records
- * every request it is sent, and is driven by the test through its methods
- * or, when it runs on its own, through `POST /_fake/<action>`:
- *
- * - `approve`, `deny`, `expire` and `refuse` decide the latest link. An
- *   approval with `ready: false` answers `pending` until `ready`, as Marfa
- *   Cloud does while it readies the name.
- * - `slow_down` answers the next poll with `slow_down` and a new interval.
- * - `lose_next_approved` makes a credential for the next `approved` answer
- *   and drops the connection before the answer is sent.
- * - `forget` makes Cloud forget the latest link, as an unlink on the Marfa
- *   Cloud account page does.
- * - `answer_next_use` answers the next request made with a link credential
- *   with the `status` and error `code` given, and leaves the credential unused.
- * - `fail_cancels` answers every cancel `500` until `up`.
- * - `rotate_token` gives the latest link a new tunnel token, which `POST
- *   /link/token` answers from then on, as Marfa Cloud does when it rotates it.
- * - `fail_token_read` answers the next `POST /link/token` with `503
- *   unavailable` and `Retry-After: 60`, as Marfa Cloud does when Cloudflare
- *   does not answer. The read counts against the link's token limit.
- * - `unlink_after` answers each `POST /link/unlink` once `ms` milliseconds
- *   have passed, as a slow Marfa Cloud does.
- * - `down` and `up` stop and start answering the link API.
- *
- * It holds the limits Marfa Cloud documents: each route answers `429
- * rate_limited` with `Retry-After: 60` past 60 requests a minute from one IP
- * address, and each link reads its tunnel token once a minute (`POST
- * /link/token`): the first read answers at once and another within the
- * minute answers `429 rate_limited` with `Retry-After` set to the seconds
- * left, `tokenIntervalMs` being the minute. Every answer carries
- * `cache-control: no-store`, and a `401` carries `WWW-Authenticate: Bearer`.
- * A `POST` without `content-type: application/json` answers `415
- * unsupported_media_type`, and a body past 8 KB `413 too_large`.
- *
- * Each `approved` answer before the first use of a credential makes a new
- * credential that replaces the last, so only the latest works, and once it
- * is used the poll secret stops working. An approved link is answered for
- * ten minutes after its approval, even past its expiry. A start answers how
- * long the link waits as `expires_in`, in seconds, as RFC 8628 does.
- *
- * On its own: `tsx src/utils/fake-cloud.ts --port <port>`.
- */
+/** A stand-in for Marfa Cloud's link API, on loopback. Run on its own with `tsx src/utils/fake-cloud.ts --port <port>`; a test drives it through its methods, or `POST /_fake/<action>`. */
 export interface FakeCloud {
-  /** The origin to give `MARFA_CLOUD_URL`. */
   url: string;
-  /** Every request to the link API, in the order it came. */
   requests: Recorded[];
-  /** The links started, oldest first. */
   links: FakeLink[];
   latest(): FakeLink;
   approve(decided?: { name?: string; address?: string; ready?: boolean }): void;
@@ -75,15 +25,11 @@ export interface FakeCloud {
   failCancels(): void;
   failNextTokenRead(): void;
   originReplies(...replies: OriginReply[]): void;
-  /** Answers each `POST /link/unlink` once `ms` milliseconds have passed. */
   unlinkAfter(ms: number): void;
-  /** Gives the latest link a new tunnel token and returns it. */
   rotateToken(): string;
   down(): void;
   up(): void;
-  /** Waits until the link API has been sent `count` requests to `path`. */
   waitFor(path: string, count?: number, timeoutMs?: number): Promise<void>;
-  /** What `GET /link` answers to `credential`, without counting it as a use. */
   answers(credential: string): number;
   close(): Promise<void>;
 }
@@ -110,53 +56,38 @@ export interface FakeLink {
   instanceId: string;
   instanceName: string | null;
   decision: "pending" | "approved" | "denied" | "refused";
-  /** When it was approved, if it was. */
   approvedAt: number | null;
-  /** `false` while an approval is answered as `pending`. */
   ready: boolean;
   refusedMessage: string;
   name: string;
   address: string;
   linkedAt: string;
   tunnelToken: string;
-  /** Every credential made for the link; only the last works. */
   credentials: string[];
   used: boolean;
   unlinked: boolean;
-  /** Ended by `POST /link/cancel`. */
   canceled: boolean;
-  /** When the link's tunnel token was last read, if it was. */
   tokenReadAt: number | null;
-  /** Polls that came sooner than the interval the last answer gave. */
   tooSoon: number;
   lastPoll: number | null;
-  /** The interval the next poll answers with `slow_down`, if one is set. */
   slowDownTo: number | null;
-  /** When the last `slow_down` answer was sent. */
   slowedAt: number | null;
 }
 
 export interface FakeCloudOptions {
   port?: number;
-  /** Seconds between polls the start and each `pending` answer give. */
   interval?: number;
-  /** How long a link waits for approval, a whole number of seconds. */
   lifetimeMs?: number;
-  /** The time between two reads of a link's tunnel token; Marfa Cloud's is a minute. */
   tokenIntervalMs?: number;
 }
 
-/** How long past its approval an approved link is answered, even past `expires_at`. */
 const APPROVED_FOR_MS = 600_000;
 
-/** A poll this much sooner than the interval is still in time. */
 const POLL_GRACE_MS = 1_000;
 
-/** Marfa Cloud's limit on each route from one IP address, and the minute it counts in. */
 const ROUTE_LIMIT = 60;
 const ROUTE_WINDOW_MS = 60_000;
 const MOST_BODY_BYTES = 8 * 1024;
-/** The user code's alphabet: no vowel, so a code never spells a word. */
 const CODE_LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
 
 export async function fakeCloud(
@@ -477,7 +408,6 @@ export async function fakeCloud(
     json(response, 200, { unlinked: true });
   }
 
-  /** Counts a request against its route's minute, and says whether it is past the limit. */
   function overLimit(route: string): boolean {
     const now = Date.now();
     const held = windows.get(route);

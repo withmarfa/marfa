@@ -10,11 +10,6 @@ interface Frame {
 
 const KEPT_PROBLEMS = 10;
 
-/**
- * Matches the batches a writer was told were written against the `rows.changed`
- * frames a stream received, exactly: each batch once, with the rows the writer
- * created and, where the frame carries values, the values that were written.
- */
 export class BatchLedger {
   readonly lags: number[] = [];
   readonly problems: string[] = [];
@@ -34,7 +29,6 @@ export class BatchLedger {
     if (this.problems.length < KEPT_PROBLEMS) this.problems.push(message);
   }
 
-  /** How many written batches have no frame yet. */
   get waiting(): number {
     return this.writes.size;
   }
@@ -43,7 +37,6 @@ export class BatchLedger {
     return this.matched.size;
   }
 
-  /** The writer's answer for a batch: the ids of the rows it created. */
   written(batch: string, ids: string[], at: number): void {
     if (this.matched.has(batch) || this.writes.has(batch)) {
       this.fail(`batch ${batch} was answered twice`);
@@ -53,7 +46,6 @@ export class BatchLedger {
     this.meet(batch);
   }
 
-  /** A frame the stream received; frames of other items are not this table's. */
   frame(data: unknown, at: number): void {
     const frame = data as Frame | null;
     if (typeof frame?.item?.id !== "string") {
@@ -121,7 +113,6 @@ export class BatchLedger {
     }
   }
 
-  /** Calls out every batch the two sides did not both see; call once, last. */
   finish(): void {
     for (const batch of this.writes.keys()) {
       this.fail(`batch ${batch} was written and no frame reached the stream`);

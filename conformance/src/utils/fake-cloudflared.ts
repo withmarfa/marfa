@@ -10,53 +10,16 @@ import { join } from "node:path";
 import { onCleanup, tempFolder } from "./temp-folder.js";
 import { waitFor } from "./wait.js";
 
-/**
- * A stand-in for the tunnel connector `cloudflared`, for a server booted
- * with `MARFA_CLOUDFLARED` at its `path`.
- *
- * The file at `path` is a small Node program with a shebang line and the
- * folder baked in, because the server gives the connector none of its own
- * environment, so nothing can be passed that way, and no shell stands between
- * the server and it to add variables of its own. It records each start
- * (arguments, environment, process ID, and the token file it was given, as
- * it was when the program started), prints what the connector prints, serves `/ready` on the address `--metrics` names, and acts as the
- * plan for that start says.
- *
- * A plan is one entry per start, the last standing for every start after
- * it. An entry says whether the connector `ready`s itself, whether it
- * `refuse`s the tunnel tokens it lists (or every one, with `"*"`) as the
- * edge refuses an old token (with the error text in `refusal`, which is the
- * edge's secret refusal unless given), whether it `echoToken`s the token it was given
- * into its output, which `lines` it prints, and whether it `exit`s with a
- * code after a time, and whether, asked to end, it first `onTerminate`s by
- * sending one request, as the connector sends the requests it still carries.
- * `ready(true)` makes `/ready` answer `200` whatever the
- * plan says, and `ready(false)` goes back to the plan. `refuseNow` refuses
- * tokens while the connector runs.
- *
- * It prints the line the real connector prints at every start, that no
- * ingress rules were defined, since the origin is set on Marfa Cloud.
- */
+/** The file at `path` is a small Node program with a shebang and the folder baked in, because the server gives the connector none of its own environment and no shell stands between them. */
 export interface FakeCloudflared {
-  /** The file to give `MARFA_CLOUDFLARED`. */
   path: string;
-  /** The folder that holds it and its records. */
   folder: string;
   plan(entries: PlanEntry[]): void;
   ready(on: boolean): void;
-  /**
-   * Makes every connector running with one of `tokens`, now or later, print
-   * the refusal and stop answering `/ready`, as the edge does for a token
-   * that was rotated.
-   */
   refuseNow(tokens: string[]): void;
-  /** Every start so far, oldest first. */
   starts(): Start[];
-  /** Waits until `count` starts have been recorded. */
   waitForStarts(count: number, timeoutMs?: number): Promise<Start[]>;
-  /** Removes the file at `path`, as a connector that is not installed. */
   uninstall(): void;
-  /** Puts the file back after `uninstall`. */
   install(): void;
 }
 
@@ -67,7 +30,6 @@ export interface PlanEntry {
   echoToken?: boolean;
   lines?: string[];
   exit?: { code: number; afterMs: number };
-  /** The one request sent, and answered, before the connector ends when it is asked to. */
   onTerminate?: {
     socketPath: string;
     path: string;
@@ -210,15 +172,11 @@ export function fakeCloudflared(): FakeCloudflared {
       .filter((line) => line !== "")
       .map((line) => JSON.parse(line) as Start);
   };
-  // A fixture that failed leaves no connector behind it: the server's own
-  // stop is what is under test, so only what is still running is ended.
   onCleanup(() => {
     for (const start of starts()) {
       try {
         process.kill(start.pid, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
+      } catch {}
     }
   });
   return {

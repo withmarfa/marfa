@@ -1,15 +1,8 @@
 import { createHash } from "node:crypto";
 
-/**
- * GitHub's answer about a made-up release's proof of origin, in the form a
- * server with the `release-proof=stand-in` fault reads: the claims a signing
- * certificate would carry and the statement it would sign, with no signature.
- */
-
 export const sha256 = (bytes: Buffer | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** The claims of a run of Marfa's release workflow on the tag of `version`. */
 export function releaseClaims(version: string): Record<string, string> {
   const repository = "https://github.com/withmarfa/marfa";
   const run = `${repository}/.github/workflows/release.yml@refs/tags/v${version}`;
@@ -27,7 +20,6 @@ export function releaseClaims(version: string): Record<string, string> {
   };
 }
 
-/** A proof that names each file of `files` with the digest of its bytes. */
 export function standInProof(
   version: string,
   files: Record<string, Buffer | string>,
@@ -52,7 +44,6 @@ export function standInProof(
   });
 }
 
-/** The path a server asks for the proof of a file with these bytes. */
 export function proofPath(bytes: Buffer | string): string {
   return `/repos/withmarfa/marfa/attestations/sha256:${sha256(bytes)}?per_page=100`;
 }

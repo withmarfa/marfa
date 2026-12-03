@@ -61,7 +61,6 @@ describe("the supervised server runtime", () => {
           "});",
           'writeFileSync(process.argv[3], "entered");',
           'process.stdout.write("ready\\n");',
-          // Synchronous work holds the signal handler off until it finishes.
           "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);",
           "setInterval(() => undefined, 1000);",
         ].join("\n"),

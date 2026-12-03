@@ -2,11 +2,6 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 
-/**
- * A provider's token address on this machine, which a `sign-in-provider`
- * fault points a connector's sign-in at, so no sign-in leaves the machine.
- */
-
 export type Asked = {
   method: string;
   path: string;
@@ -18,16 +13,13 @@ export type Answer = { status: number; body: unknown; delayMs?: number };
 
 export type Provider = {
   origin: string;
-  /** Each request the provider was sent, in order. */
   asked: Asked[];
-  /** How the provider answers the next request; a test sets it. */
   answer: (asked: Asked) => Answer;
   close(): Promise<void>;
 };
 
 let tokens = 0;
 
-/** A token answer Google gives, each with a refresh token no other answer gave. */
 export function granted(): Answer {
   tokens += 1;
   return {
@@ -88,7 +80,6 @@ export async function runProvider(): Promise<Provider> {
   return made;
 }
 
-/** The owner's browser arriving at the callback, as a provider sends it. */
 export async function arriveAt(
   apiUrl: string,
   query: Record<string, string>,

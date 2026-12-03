@@ -1,9 +1,3 @@
-/**
- * Where `actual` first differs from `expected`, or `null` when they hold the
- * same bytes, for a body too large for `toEqual`. Vitest compares a typed
- * array as an object with a key per byte: two equal 8 MiB buffers take more
- * than the 2 GB of heap Node gets on a macOS runner.
- */
 export function byteDifference(
   actual: Uint8Array,
   expected: Uint8Array,

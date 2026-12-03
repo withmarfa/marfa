@@ -1,6 +1,5 @@
 import { request as httpRequest, type ClientRequest } from "node:http";
 
-/** What a sender reads back from a receipt. */
 export interface RawAnswer {
   status: number;
   headers: Record<string, string | string[] | undefined>;
@@ -32,12 +31,7 @@ function target(base: string, path: string) {
   };
 }
 
-/**
- * A sender's request, written by hand: the headers go out in the order and
- * case given, repeats kept, and no credential is added. `Host` and
- * `Content-Length` are the target's and the body's own unless `headers` names
- * them.
- */
+/** A sender's request, written by hand: headers go out in the order and case given, repeats kept, and no credential is added. */
 export function send(
   base: string,
   path: string,
@@ -71,10 +65,6 @@ export function send(
   });
 }
 
-/**
- * A request whose body is sent in chunks with no length declared, so the
- * server learns the size only by reading it.
- */
 export function sendChunked(
   base: string,
   path: string,
@@ -98,21 +88,12 @@ export function sendChunked(
   });
 }
 
-/** A body that has begun and not ended: the headers and the first bytes are
- *  out, and the rest is the fixture's to send or to abandon. */
 export interface OpenBody {
-  /** What the server answered, once it did. */
   answer: Promise<RawAnswer>;
-  /** Sends the rest of the body and ends the request. */
   finish(rest: Buffer | string): void;
-  /** Drops the connection with the body unfinished. */
   abandon(): void;
 }
 
-/**
- * Declares `declared` bytes, sends `first` of them and goes quiet. The
- * server's answer, if it gives one before the body ends, is in `answer`.
- */
 export function openBody(
   base: string,
   path: string,
@@ -133,7 +114,6 @@ export function openBody(
       (res) => answerOf(res, resolve),
     );
     request.on("error", (error) => {
-      // A request dropped on purpose ends in a reset, which is its answer.
       if ((error as NodeJS.ErrnoException).code === "ECONNRESET") {
         resolve({ status: 0, headers: {}, body: "" });
       } else {
@@ -154,10 +134,6 @@ export function openBody(
   };
 }
 
-/**
- * What the server answers to a body that is declared and then left unsent,
- * or sent in part: its answer, with the connection dropped once it came.
- */
 export async function answerToUnfinished(
   base: string,
   path: string,
@@ -183,7 +159,6 @@ export function idOf(answer: RawAnswer): string {
   return (JSON.parse(answer.body) as { id: string }).id;
 }
 
-/** What `openCounted` needs of a fresh server. */
 interface Faultable {
   apiUrl: string;
   setFault(spec: string): Promise<void>;
@@ -191,11 +166,6 @@ interface Faultable {
   waitForHold(name: string): Promise<void>;
 }
 
-/**
- * Like `openBody`, but resolves once the server counts the body's bytes among
- * those in flight, which `hold:inbound-reserved` marks. Rejects if the body
- * is answered first, as a body the server refused is never counted.
- */
 export async function openCounted(
   server: Faultable,
   path: string,
