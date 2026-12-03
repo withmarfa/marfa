@@ -1347,7 +1347,7 @@ marfa items bulk-action cancel [OPTIONS] <ID>
 
 ### marfa items import
 
-Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. A record finds its item again by the column `--match-key` names, under the source `import:TYPE/NAME` that `--as` names, or by a column of item ids that `--match-id` names. With neither, a column of item ids headed `id` is matched. Shows what would change first and asks before it saves, or saves at once with `--yes`. With `--json`, or without a terminal, and without `--yes`, nothing is saved. An item whose fields another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview. Tags are checked only when the file changes them: tags added in Marfa since the preview are kept, and the file's other fields are written, when the file's tags are the item's tags at the preview; when the file changes the tags and the item's tags changed since the preview, the item is left as it is and reported.
+Read a CSV, TSV, JSON, JSON Lines or Excel file and write its records as items of one type. A record finds its item again by the column `--match-key` names, under the source `import:TYPE/NAME` that `--as` names, or by a column of item ids that `--match-id` names. With neither, a column of item ids headed `id` is matched. Shows what would change first and asks before it saves, or saves at once with `--yes`. With `--json`, or without a terminal, and without `--yes`, nothing is saved. An item whose fields another writer changed after the preview, or whose key another item took, is left as it is and reported as changed since the preview. Tags are checked only when the file changes them: tags added in Marfa since the preview are kept, and the file's other fields are written, when the file's tags are the item's tags at the preview; when the file changes the tags and the item's tags changed since the preview, the item is left as it is and reported. A column headed `occurred_at`, or sent there with `--map`, sets the item's own time. It is read as a `datetime` field is, with `--date-format` and `--time-zone`, except that a date alone is midnight in the zone `--time-zone` names and is refused without one. A blank cell leaves the time as it is, with or without `--blanks clear`.
 
 ```text
 marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
@@ -1370,13 +1370,13 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
 | `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
-| `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
+| `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. A blank `occurred_at` cell of an item leaves its time as it is in both. One of `skip`, `clear`. Default: `skip`. |
 | `--preview` | Show what the import would do and save nothing. It exits with status 1 when any record is refused, as a save does. |
 | `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked; with `--json`, or with no terminal, nothing is saved. |
 
 ### marfa items export
 
-Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is. With `--type` or `--filter`, active and archived items are written and items in the bin are left out; with `--view`, the items the view lists are written. The items a view or a filter selects must all be of one type, or `--type` must name the one to write.
+Write the items of one type, the items a filter selects or the items of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which `items import` reads back as it is. Each item is written with its tags and its own time, `occurred_at`, in UTC. With `--type` or `--filter`, active and archived items are written and items in the bin are left out; with `--view`, the items the view lists are written. The items a view or a filter selects must all be of one type, or `--type` must name the one to write.
 
 ```text
 marfa items export [OPTIONS] <--type <TYPE>|--filter <FILTER>|--view <ID>>
@@ -2440,7 +2440,7 @@ marfa rows import [OPTIONS] <ITEM> [TABLE] [FILE]...
 | `--match-id <HEADER>` | The file's column that holds the ids of the rows or items to change. |
 | `--date-format <HEADER=LAYOUT>` | How a column writes its dates and times, as `HEADER=LAYOUT`, such as `Date=DD/MM/YYYY`. A layout is made of `YYYY`, `MM`, `DD`, `HH`, `mm` and `ss`; any other character stands for itself. Repeat it for more columns. |
 | `--time-zone <NAME>` | The time zone a date and time without one is read in, as an IANA name such as `Europe/London`. |
-| `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. One of `skip`, `clear`. Default: `skip`. |
+| `--blanks <BLANKS>` | What a blank cell does to a record that already holds a value: `skip` leaves the value as it is, and `clear` clears it. A blank `occurred_at` cell of an item leaves its time as it is in both. One of `skip`, `clear`. Default: `skip`. |
 | `--preview` | Show what the import would do and save nothing. It exits with status 1 when any record is refused, as a save does. |
 | `--yes` | Save without asking, after showing what will change. Without it, a terminal is asked; with `--json`, or with no terminal, nothing is saved. |
 

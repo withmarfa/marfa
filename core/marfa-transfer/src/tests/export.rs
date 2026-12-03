@@ -77,13 +77,18 @@ fn exported_items_import_back_as_nothing_to_do() {
         unreachable!()
     };
     let held: Vec<Item> = [
-        ("Dune", 412, vec!["sf", "classic"]),
-        ("Emma", 474, vec![]),
-        ("Ubik", 0, vec!["sf"]),
+        (
+            "Dune",
+            412,
+            vec!["sf", "classic"],
+            "2026-10-03T09:30:00.000Z",
+        ),
+        ("Emma", 474, vec![], "2024-02-29T23:59:59.999Z"),
+        ("Ubik", 0, vec!["sf"], "1969-07-20T20:17:40.000Z"),
     ]
     .into_iter()
     .enumerate()
-    .map(|(n, (title, pages, tags))| {
+    .map(|(n, (title, pages, tags, at))| {
         Item::new(
             &format!("01900000-0000-7000-8000-{:012x}", n + 1),
             "book",
@@ -96,13 +101,17 @@ fn exported_items_import_back_as_nothing_to_do() {
             tags.into_iter().map(String::from).collect(),
             3,
         )
+        .occurring(at)
     })
     .collect();
     for format in FORMATS {
         let mut out = Exporter::items(format, &fields).unwrap();
         let mut bytes = out.start().unwrap();
         for item in &held {
-            bytes.extend(out.item(&item.id, &item.properties, &item.tags).unwrap());
+            bytes.extend(
+                out.item(&item.id, &item.properties, &item.tags, &item.occurred_at)
+                    .unwrap(),
+            );
         }
         bytes.extend(out.finish());
         let sheet = read(&bytes, format, &ReadOptions::default()).unwrap();
@@ -239,4 +248,62 @@ fn a_byte_order_mark_and_a_formula_guard_are_refused_alike_for_json() {
                 .is_ok()
         );
     }
+}
+
+fn book_fields() -> Map<String, Value> {
+    let Value::Object(fields) = json!({
+        "title": { "type": "string", "label": "Title" },
+    }) else {
+        unreachable!()
+    };
+    fields
+}
+
+fn one_book(format: Format) -> String {
+    let mut out = Exporter::items(format, &book_fields()).unwrap();
+    let mut bytes = out.start().unwrap();
+    let properties = json!({ "title": "Dune" });
+    bytes.extend(
+        out.item(
+            "01900000-0000-7000-8000-000000000001",
+            properties.as_object().unwrap(),
+            &["sf".to_string()],
+            "2026-10-03T09:30:00.000Z",
+        )
+        .unwrap(),
+    );
+    bytes.extend(out.finish());
+    String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn every_format_writes_an_items_own_time_after_its_tags_as_marfa_answers_it() {
+    let csv = one_book(Format::Csv);
+    assert_eq!(
+        csv,
+        "id,title,tags,occurred_at\r\n01900000-0000-7000-8000-000000000001,Dune,\"[\"\"sf\"\"]\",2026-10-03T09:30:00.000Z\r\n"
+    );
+    let tsv = one_book(Format::Tsv);
+    assert!(tsv.starts_with("id\ttitle\ttags\toccurred_at\n"), "{tsv}");
+    assert!(tsv.ends_with("\t2026-10-03T09:30:00.000Z\n"), "{tsv}");
+    for format in [Format::Json, Format::JsonLines] {
+        let text = one_book(format);
+        assert!(
+            text.contains("\"tags\":[\"sf\"],\"occurred_at\":\"2026-10-03T09:30:00.000Z\""),
+            "{format:?}: {text}"
+        );
+    }
+}
+
+#[test]
+fn a_field_named_occurred_at_cannot_be_exported_beside_the_items_own_time() {
+    let Value::Object(fields) = json!({ "occurred_at": { "type": "datetime" } }) else {
+        unreachable!()
+    };
+    let refused = Exporter::items(Format::Csv, &fields)
+        .err()
+        .expect("refused");
+    assert!(refused.to_string().contains("\"occurred_at\""), "{refused}");
+    let rows = Exporter::rows(Format::Csv, &fields);
+    assert!(rows.is_ok(), "a table's column of that name has no clash");
 }

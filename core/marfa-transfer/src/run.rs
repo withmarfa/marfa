@@ -7,7 +7,7 @@ use marfa_rules::rows::MAX_OPERATIONS;
 use marfa_rules::schema::{OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE};
 use serde_json::{Map, Value, json};
 
-use crate::import::{Change, Class, Existing, Held, Import, Key, Preview, Reason};
+use crate::import::{Change, Class, Existing, Held, Import, Key, Preview, Reason, same_time};
 use crate::sheet::Position;
 use crate::target::Target;
 
@@ -324,6 +324,7 @@ impl Reader {
                         version: None,
                         source_id: None,
                         state: None,
+                        occurred_at: None,
                     });
                 }
                 self.cursor = body
@@ -395,6 +396,10 @@ fn held_item(item: &Value, metadata: Option<&Value>) -> Option<Held> {
             .map(str::to_string),
         state: item
             .get("state")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        occurred_at: item
+            .get("occurred_at")
             .and_then(Value::as_str)
             .map(str::to_string),
     })
@@ -1055,6 +1060,9 @@ impl Machine {
                         let cleared = changes
                             .iter()
                             .any(|change| change.file.is_null() && change.field != "tags");
+                        let own_time = changes
+                            .iter()
+                            .find(|change| self.import.is_own_time(&change.field));
                         if cleared {
                             let mut whole = held.values.clone();
                             for (name, value) in &record.values {
@@ -1069,10 +1077,16 @@ impl Machine {
                         } else {
                             let changed: Map<String, Value> = changes
                                 .iter()
-                                .filter(|change| change.field != "tags")
+                                .filter(|change| {
+                                    change.field != "tags"
+                                        && !self.import.is_own_time(&change.field)
+                                })
                                 .map(|change| (change.field.clone(), change.file.clone()))
                                 .collect();
                             entry.insert("properties".into(), Value::Object(changed));
+                        }
+                        if let Some(change) = own_time {
+                            entry.insert("occurred_at".into(), change.file.clone());
                         }
                         if let Some(tags) = &record.tags
                             && changes.iter().any(|change| change.field == "tags")
@@ -1089,6 +1103,9 @@ impl Machine {
                         entry.insert("properties".into(), Value::Object(present));
                         if let Some(tags) = &record.tags {
                             entry.insert("tags".into(), tags.clone().into());
+                        }
+                        if let Some(time) = &record.occurred_at {
+                            entry.insert("occurred_at".into(), time.clone().into());
                         }
                     }
                 }
@@ -1465,7 +1482,12 @@ impl Machine {
             b.sort();
             a == b
         });
-        values_match && tags_match
+        let time_matches = record.occurred_at.as_ref().is_none_or(|file| {
+            now.occurred_at
+                .as_deref()
+                .is_some_and(|current| same_time(current, file))
+        });
+        values_match && tags_match && time_matches
     }
 
     fn still_as_read(&self, changes: &[Change], now: &Held) -> bool {
@@ -1485,6 +1507,12 @@ impl Machine {
                 a.sort();
                 b.sort();
                 return a == b;
+            }
+            if self.import.is_own_time(&change.field) {
+                return match (now.occurred_at.as_deref(), change.current.as_str()) {
+                    (Some(a), Some(b)) => same_time(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                };
             }
             let current = now.values.get(&change.field).unwrap_or(&Value::Null);
             self.import.same(&change.field, current, &change.current)

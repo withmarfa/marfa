@@ -384,6 +384,7 @@ export interface ItemEnvelope {
     version: number;
     source: string;
     source_id?: string;
+    occurred_at: string;
     properties: Record<string, unknown>;
   };
   metadata?: { tags: string[] };

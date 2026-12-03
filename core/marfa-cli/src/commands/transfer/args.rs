@@ -98,7 +98,8 @@ pub struct ImportArgs {
     #[arg(long, value_name = "NAME")]
     pub time_zone: Option<String>,
     /// What a blank cell does to a record that already holds a value: `skip`
-    /// leaves the value as it is, and `clear` clears it.
+    /// leaves the value as it is, and `clear` clears it. A blank `occurred_at`
+    /// cell of an item leaves its time as it is in both.
     #[arg(long, value_enum, default_value = "skip")]
     pub blanks: Blanks,
     /// Show what the import would do and save nothing. It exits with status 1

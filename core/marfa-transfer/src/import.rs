@@ -12,8 +12,8 @@ use crate::convert::{Convert, json_text, unusable};
 use crate::error::Refusal;
 use crate::sheet::{Cell, Position, Sheet, is_blank};
 use crate::target::{
-    ColumnHint, ID, Options, Proposal, Role, Slot, Target, find_header, id_columns, propose, route,
-    slots_of,
+    ColumnHint, ID, OCCURRED_AT, Options, Proposal, Role, Slot, Target, find_header, id_columns,
+    propose, route, slots_of,
 };
 
 /// Why one cell, or one record, is refused.
@@ -128,6 +128,8 @@ pub(crate) struct Prepared {
     pub values: Map<String, Value>,
     /// Tags the file sets; none where it says nothing.
     pub tags: Option<Vec<String>>,
+    /// The item's own time the file sets, in UTC; none where it says nothing.
+    pub occurred_at: Option<String>,
     pub reasons: Vec<Reason>,
 }
 
@@ -142,12 +144,14 @@ pub(crate) struct Held {
     pub source_id: Option<String>,
     /// An item's lifecycle state.
     pub state: Option<String>,
+    /// An item's own time, as Marfa answers it.
+    pub occurred_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Class {
     New,
-    Changed(Held, Vec<Change>),
+    Changed(Box<Held>, Vec<Change>),
     Unchanged,
     Refused(Vec<Reason>),
 }
@@ -206,6 +210,17 @@ fn shell_word(word: &str) -> String {
         word.to_string()
     } else {
         format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
+/// Whether two times name one instant, however each is written; a text that is no time is the same only as itself.
+pub(crate) fn same_time(a: &str, b: &str) -> bool {
+    match (
+        marfa_rules::time::epoch_ms(a),
+        marfa_rules::time::epoch_ms(b),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
     }
 }
 
@@ -466,6 +481,7 @@ impl Import {
             file_id: None,
             values: Map::new(),
             tags: None,
+            occurred_at: None,
             reasons: Vec::new(),
         };
         let mut refuse = |header: &str, column: Option<&str>, message: String| {
@@ -477,6 +493,7 @@ impl Import {
         };
         let mut id = None;
         let mut tags = None;
+        let mut occurred_at = None;
         let mut values = Map::new();
         for (index, cell) in cells.iter().enumerate() {
             let Some(at) = self.routes[index] else {
@@ -491,7 +508,7 @@ impl Import {
                             values.insert(slot.name.clone(), Value::Null);
                         }
                         Role::Tags => tags = Some(Vec::new()),
-                        Role::Id => {}
+                        Role::Id | Role::OccurredAt => {}
                     }
                 }
                 continue;
@@ -515,6 +532,10 @@ impl Import {
                 },
                 Role::Tags => match tag_list(cell) {
                     Ok(list) => tags = Some(list),
+                    Err(why) => refuse(header, Some(&slot.name), why),
+                },
+                Role::OccurredAt => match convert.occurred_at(cell, Some(header)) {
+                    Ok(time) => occurred_at = Some(time),
                     Err(why) => refuse(header, Some(&slot.name), why),
                 },
                 Role::Value => match convert.value_in(cell, &slot.definition, Some(header)) {
@@ -611,6 +632,7 @@ impl Import {
         }
         prepared.file_id = id;
         prepared.tags = tags;
+        prepared.occurred_at = occurred_at;
         prepared.values = values;
         prepared
     }
@@ -767,7 +789,7 @@ impl Import {
                 if changes.is_empty() {
                     Class::Unchanged
                 } else {
-                    Class::Changed(held.clone(), changes)
+                    Class::Changed(Box::new(held.clone()), changes)
                 }
             }
             several => Class::Refused(vec![Reason {
@@ -879,6 +901,11 @@ impl Import {
         }
     }
 
+    /// Whether a change is to an item's own time rather than to a property or a column of that name.
+    pub(crate) fn is_own_time(&self, field: &str) -> bool {
+        field == OCCURRED_AT && matches!(self.target, Target::Items { .. })
+    }
+
     pub(crate) fn same(&self, field: &str, current: &Value, file: &Value) -> bool {
         let kind = self
             .slots
@@ -911,6 +938,18 @@ impl Import {
                 })
             })
             .collect();
+        if let Some(file) = &record.occurred_at
+            && !held
+                .occurred_at
+                .as_deref()
+                .is_some_and(|current| same_time(current, file))
+        {
+            changes.push(Change {
+                field: OCCURRED_AT.into(),
+                current: held.occurred_at.clone().map_or(Value::Null, Value::String),
+                file: Value::String(file.clone()),
+            });
+        }
         if let Some(file) = &record.tags {
             let (mut now, mut then) = (held.tags.clone(), file.clone());
             now.sort();

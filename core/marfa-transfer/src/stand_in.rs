@@ -24,8 +24,10 @@ pub struct Item {
     pub tags: Vec<String>,
     pub version: u64,
     pub state: String,
-    /// The properties each version held, which a stale write is merged against.
-    history: BTreeMap<u64, Map<String, Value>>,
+    /// The item's own time, in UTC.
+    pub occurred_at: String,
+    /// The properties and own time each version held, which a stale write is merged against.
+    history: BTreeMap<u64, (Map<String, Value>, String)>,
 }
 
 impl Item {
@@ -43,20 +45,49 @@ impl Item {
             type_id: type_id.into(),
             source: source.map(str::to_string),
             source_id: source_id.map(str::to_string),
-            history: BTreeMap::from([(version, properties.clone())]),
+            history: BTreeMap::from([(version, (properties.clone(), CREATED.into()))]),
             properties,
             tags,
             version,
             state: "active".into(),
+            occurred_at: CREATED.into(),
         }
+    }
+
+    pub fn occurring(mut self, at: &str) -> Item {
+        self.occurred_at = at.into();
+        let version = self.version;
+        self.history
+            .insert(version, (self.properties.clone(), at.into()));
+        self
+    }
+
+    /// Another writer changes the own time: the item moves to its next version.
+    pub fn retime(&mut self, at: &str) {
+        self.occurred_at = at.into();
+        self.version += 1;
+        self.history
+            .insert(self.version, (self.properties.clone(), at.into()));
     }
 
     /// Another writer changes one property: the item moves to its next version.
     pub fn edit(&mut self, field: &str, value: Value) {
         self.properties.insert(field.into(), value);
         self.version += 1;
-        self.history.insert(self.version, self.properties.clone());
+        self.history.insert(
+            self.version,
+            (self.properties.clone(), self.occurred_at.clone()),
+        );
     }
+}
+
+/// The own time of an item that names none.
+pub const CREATED: &str = "2026-10-03T09:30:00.000Z";
+
+/// An own time as the server stores it: in UTC to the millisecond.
+fn stored_time(entry: &Value) -> Option<String> {
+    let at = entry["occurred_at"].as_str()?;
+    Some(marfa_rules::time::epoch_ms(at).map_or_else(|| at.to_string(), marfa_rules::time::written))
 }
 
 pub enum Fault {
@@ -130,6 +161,7 @@ fn item_json(item: &Item) -> Value {
         "properties": item.properties,
         "version": item.version,
         "state": item.state,
+        "occurred_at": item.occurred_at,
     });
     if let Some(source) = &item.source {
         out["source"] = json!(source);
@@ -483,7 +515,8 @@ impl Server {
                         properties,
                         tags.unwrap_or_default(),
                         1,
-                    ),
+                    )
+                    .occurring(&stored_time(entry).unwrap_or_else(|| CREATED.into())),
                 );
             }
             return json!({ "index": index, "outcome": "created", "id": id });
@@ -493,49 +526,76 @@ impl Server {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "trashed" });
         }
         let replace = entry["properties_mode"] == json!("replace");
-        if let Some(read) = version {
+        let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
+            (Some(a), Some(b)) => same_value(a, b),
+            (a, b) => a == b,
+        };
+        let wanted_time = stored_time(entry);
+        // `versions/bulk-merge`: a stale write is judged against the version it read. A field
+        // collides when it is sent at another value than that and the item moved off it since
+        // (`versions/collision-same-value`); one sent back as read changes nothing
+        // (`versions/collision-echo`, `versions/collision-echo-kept`).
+        let (next, next_time) = if let Some(read) = version {
             // `versions/bulk-ancestor-none`: version 0 and a version no snapshot covers have no ancestor.
-            let Some(base) = item.history.get(&read) else {
+            let Some((base, base_time)) = item.history.get(&read) else {
                 return refuse(Some(&id), "ancestor_unavailable", Value::Null);
             };
-            let mut touched: Vec<&String> = properties.keys().collect();
-            if replace {
-                touched.extend(
-                    item.properties
-                        .keys()
-                        .filter(|key| !properties.contains_key(*key)),
-                );
+            let changes = |name: &String| !same(properties.get(name), base.get(name));
+            let moved = |name: &String| !same(item.properties.get(name), base.get(name));
+            let sent = properties.keys().filter(|name| changes(name));
+            // `versions/merge-replace-keeps-added`: a replace clears only what the writer read.
+            let cleared = base
+                .keys()
+                .filter(|name| replace && !properties.contains_key(*name))
+                .filter(|name| item.properties.contains_key(*name));
+            if sent.clone().chain(cleared.clone()).any(moved) {
+                return refuse(Some(&id), "version_conflict", Value::Null);
             }
-            for field in touched {
-                let wanted = properties.get(field);
-                let now = item.properties.get(field);
-                let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
-                    (Some(a), Some(b)) => same_value(a, b),
-                    (a, b) => a == b,
-                };
-                if !same(wanted, now) && !same(now, base.get(field)) {
-                    return refuse(Some(&id), "version_conflict", Value::Null);
-                }
+            // `versions/bulk-merge`: the own time is judged as a property is.
+            let time_sent = wanted_time.as_ref().filter(|wanted| *wanted != base_time);
+            if time_sent.is_some() && item.occurred_at != *base_time {
+                return refuse(Some(&id), "version_conflict", Value::Null);
             }
-        }
+            let mut next = item.properties.clone();
+            for name in sent {
+                next.insert(name.clone(), properties[name].clone());
+            }
+            for name in cleared {
+                next.remove(name);
+            }
+            let next_time = time_sent.unwrap_or(&item.occurred_at).clone();
+            (next, next_time)
+        } else {
+            let mut next = if replace {
+                Map::new()
+            } else {
+                item.properties.clone()
+            };
+            next.extend(properties);
+            (
+                next,
+                wanted_time.unwrap_or_else(|| item.occurred_at.clone()),
+            )
+        };
         if !same_tags(&item.tags) {
             return refuse(Some(&id), "version_conflict", Value::Null);
         }
-        let mut next = if replace {
-            Map::new()
-        } else {
-            item.properties.clone()
-        };
-        next.extend(properties);
         let next_tags = tags.unwrap_or_else(|| item.tags.clone());
-        if same_object(&next, &item.properties) && next_tags == item.tags {
+        if same_object(&next, &item.properties)
+            && next_tags == item.tags
+            && next_time == item.occurred_at
+        {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "unchanged" });
         }
         if write {
             item.properties = next;
             item.tags = next_tags;
+            item.occurred_at = next_time;
             item.version += 1;
-            item.history.insert(item.version, item.properties.clone());
+            item.history.insert(
+                item.version,
+                (item.properties.clone(), item.occurred_at.clone()),
+            );
         }
         json!({ "index": index, "outcome": "updated", "id": id })
     }
