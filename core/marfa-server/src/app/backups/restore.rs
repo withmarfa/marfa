@@ -44,7 +44,7 @@ impl App {
         }
         // No backup prunes parts while they are read.
         let reading = self.backups.running.lock().await;
-        // Flagged first, so a backup refused during any read below names this restore.
+        // Flagged before any read, so a backup asked for meanwhile is told a restore runs.
         let restoring = Flagged::begin(&self.backups.restoring);
         if instance == self.instance_id {
             self.faults.hold(HOLD_RESTORE_REFUSED, None).await;
