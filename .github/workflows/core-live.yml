@@ -1,17 +1,9 @@
 name: Core live
 
-# The core's live checks: the Rust workspace and the Node module against a
-# booted Rust server, the Swift FFI crate, and the Node binding proof. Two
-# workflows call it. `ci.yml` calls it for a pull request that reaches what it
-# reads, so that `Full CI` waits for it, and `core.yml` calls it for a push to
-# `main`, the nightly and a dispatch. It has no `concurrency` of its own: a
-# called workflow's `github.workflow` is its caller's, so a group here would be
-# the caller's own and cancel the run that called it.
+# No `concurrency` here: a called workflow's `github.workflow` is its caller's, so a group would cancel the caller.
 on:
   workflow_call:
     inputs:
-      # `Core checks` in `ci.yml` runs `build.sh` for a pull request, so the
-      # run that did needs no second build here.
       swift-built:
         description: The caller already built the Swift package with build.sh
         type: boolean
@@ -91,11 +83,6 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-swift
           key: ${{ steps.cargo-swift-key.outputs.key }}
-      # The script marfa-swift runs at the commit it pins. cargo-swift embeds
-      # one UniFFI bindgen and reads the metadata the crate's `uniffi` wrote,
-      # so a bump of either alone fails here and not in marfa-swift. A push to
-      # `main` and the nightly build it only here; a pull request builds it in
-      # `Core checks` and passes `swift-built`.
       - name: Build the Swift package
         if: ${{ !inputs.swift-built }}
         working-directory: core/bindings/swift
@@ -107,9 +94,6 @@ jobs:
           path: ~/.cargo/bin/cargo-swift
           key: ${{ steps.cargo-swift-key.outputs.key }}
 
-      # Outside the pnpm workspace, so every call carries the flag.
-      # The step took 3 minutes when last measured. A hang in a Node test
-      # ends in the test's own timeout; this limit is for one outside any test.
       - name: Build, check and test the Node module
         timeout-minutes: 15
         working-directory: core/bindings/node

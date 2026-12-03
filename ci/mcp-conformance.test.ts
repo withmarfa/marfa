@@ -1,7 +1,3 @@
-/**
- * The verdict of `MCP conformance`: every check of the required scenarios
- * passes, the pinned checks still fail, and nothing else may.
- */
 import { describe, expect, it } from "vitest";
 import {
   type Check,
@@ -18,7 +14,6 @@ const fail = (id: string): Check => ({
   errorMessage: "no",
 });
 
-/** A run as the server answers today. */
 function today(): Record<string, Check[]> {
   return {
     ...Object.fromEntries(REQUIRED.map((s) => [s, [pass(s)]])),

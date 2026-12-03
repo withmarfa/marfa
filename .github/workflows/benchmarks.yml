@@ -1,10 +1,5 @@
 name: Benchmarks
 
-# The conformance suite's performance, load and hydration projects, and the
-# scale benchmark, against the Rust server, off the gate: their budgets measure
-# a shared runner as much as the server, so a slow night should not block a
-# merge, but a failure still has to land somewhere it is seen. A scheduled run
-# that fails or times out opens an issue, or comments on the one that is open.
 on:
   schedule:
     - cron: "43 4 * * *"
@@ -27,12 +22,6 @@ permissions:
   contents: read
 
 jobs:
-  # The program a person runs: the release build with the file readers linked
-  # in and no test hooks, built the way `Rust server (release build)` builds
-  # it in `ci.yml`. The figures are those of a program with no clock shim or
-  # fault routes, and the suites below set what the hooks would have
-  # (`CONFORMANCE_SERVER_HOOK_FREE=true`: the boot turns the limiter and file
-  # reading off through `PATCH /config`).
   server:
     name: Rust server (release build)
     timeout-minutes: 30
@@ -61,7 +50,6 @@ jobs:
         uses: ./.github/actions/native-build-image
       - name: Build the Rust server
         run: core/marfa-enrichment/native/release.sh "$TARGET" --server
-      # An input of the jobs below, so it is kept on success.
       - name: Keep the server
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -109,16 +97,11 @@ jobs:
         working-directory: conformance
         run: pnpm test:performance
 
-      # Runs after a failed performance step too, so one night reports both.
       - name: Load
         if: ${{ !cancelled() }}
         working-directory: conformance
         run: pnpm test:load
 
-      # After the load suites, which share the server, and apart from the
-      # build above: the binary is a release build, since a debug build would
-      # measure the build, and a failed compile must not keep the server's
-      # own benchmarks from reporting.
       - uses: ./.github/actions/rust-toolchain
         if: ${{ !cancelled() }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -131,10 +114,6 @@ jobs:
         working-directory: core
         run: cargo build --locked --release -p marfa-cli
 
-      # A device filling a large image library, not a gate: it fails only
-      # when a hydration fails. Its report, `hydration.json`, lands beside
-      # the load reports. Each set is 100,000 rows; the set with thumbnails
-      # takes most of the time, which the job's timeout allows for.
       - name: Hydration
         if: ${{ !cancelled() }}
         working-directory: conformance
@@ -172,42 +151,6 @@ jobs:
         working-directory: conformance
         run: pnpm marfa:down --state "$RUNNER_TEMP/marfa"
 
-  # What a person feels on a large instance, and the figures kept so a trend
-  # can be read. Size and shape of the instance:
-  #   - 250,000 items, the size the budgets were set at in the 2 November 2026
-  #     scale test. MARFA_SCALE_ITEMS overrides it (1,000 or more).
-  #   - 60% notes, 25% tasks and 15% bookmarks; about 40% carry one to three
-  #     tags; 10% sit in the feed tier; at least 100,000 parent-of edges and
-  #     about edges besides. A seeded generator makes every night the same.
-  #   - Seeded in pages of 1,000 through /items/bulk and /edges/bulk.
-  # After the server figures, the release `marfa` binary measures what a
-  # person's machine does against that instance:
-  #   - `device`: a copy of the whole instance, and a server change reaching a
-  #     device that follows the event stream.
-  #   - `folder`: the first sync of 10,000 generated, linked notes into the
-  #     instance, with a key and a folder query of the folder's own. The first
-  #     sync is stopped and counted as an error after 20 minutes.
-  #   - `watch`: 30 edits timed from the file write to the new version on the
-  #     server, then 10 quiet minutes of the watch's CPU and memory. It is
-  #     inotify here, where a Mac uses FSEvents.
-  # Each of these stops only the processes it started, by process ID, and keeps
-  # what it measured if one hangs. Every measuring step has a limit of its own,
-  # and they add up, with room for the report, the upload and the verdict, to
-  # no more than the job's. On the Rust server the seed took 5 minutes and the
-  # whole run about 12 on a Mac; a hosted runner is slower, and the first
-  # night's own figures set the limits down further. The device and folder
-  # steps stay above their own 20-minute stops.
-  # Each step writes a fragment under conformance/reports/scale/, so a step
-  # that crashes or times out keeps the figures of the others. The `finish`
-  # step merges them, compares them with the previous night's artifact and
-  # writes the table to the job summary. A figure over its ceiling fails the
-  # night unless it is listed in KNOWN_OVER (conformance/src/utils/scale/
-  # figures.ts) against an open issue.
-  # Hosted runners vary by more than the ceilings allow, so the night's own
-  # `seed_rate` says how slow the host was. When a whole seed ran well under a
-  # fast night's rate, a figure over a time ceiling is shown as not judged, up
-  # to a bound, and does not fail the night. Errors, a missing measurement,
-  # memory and size still fail it, and a partial seed excuses nothing.
   scale:
     name: Scale
     needs: server
@@ -217,14 +160,10 @@ jobs:
       contents: read
       actions: read
     env:
-      # The memory and restart figures are of the release server a person runs,
-      # built by the `server` job. It has no test hooks (clock shim, fault
-      # routes), which nothing here uses.
       CONFORMANCE_SERVER_HOOK_FREE: "true"
       MARFA_DEVICE_BIN: ${{ github.workspace }}/core/target/release/marfa
     steps:
-      # A step, since a job's `env` cannot read the `runner` context. No `..`
-      # in it: `upload-artifact` refuses such a path.
+      # A step, since a job's `env` cannot read the `runner` context.
       - name: Name the state directory
         run: echo "MARFA_SCALE_STATE=$RUNNER_TEMP/marfa-scale" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -292,8 +231,6 @@ jobs:
         timeout-minutes: 2
         working-directory: conformance
         run: pnpm scale storage
-      # Each of these has a limit of its own inside the script; the step limit
-      # is only a backstop that ends the step if the script itself hangs.
       - name: Device copy and follow
         if: ${{ !cancelled() }}
         timeout-minutes: 23
@@ -340,7 +277,6 @@ jobs:
           MARFA_SCALE_SEND_REPORT: ${{ inputs.send_report }}
         run: pnpm scale finish
 
-      # Kept whatever the verdict: the next night reads it to show a change.
       - name: Keep the scale figures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -3,20 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
-  # A draft runs only the quick jobs; marking it ready for review runs the
-  # rest, and so does every push after that. `Full CI` is the required check.
-  # A run Dependabot starts on a pull request is held: it skips the gate, so
-  # `Full CI` is never reported and the merge stays blocked. To run CI, push a
-  # commit to its branch, or run `gh pr ready --undo <n> && gh pr ready <n>`.
-  # A rerun stays held.
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  # The nightly runs only what needs a Mac, on macOS: the device and CLI
-  # fixtures against the Rust server and the core's checks, for file
-  # watching, name case, Finder packages and a real keychain.
-  # Every push to `main` runs the rest on Linux. A dispatch runs everything,
-  # and runs the device and CLI fixtures on macOS when `macos` is set.
   schedule:
     - cron: "7 4 * * *"
   workflow_dispatch:
@@ -26,15 +15,9 @@ on:
         type: boolean
         default: false
 
-# Every push to `main` shares one group and none is cancelled while it runs:
-# GitHub lets the running run finish, keeps only the newest waiting one and
-# cancels the older waiting ones, so a burst of merges costs one run in
-# flight and one waiting. A release tags the newest commit whose run passed.
-# The nightly and a dispatch each get their own group. A pull request's draft
-# and ready runs have separate groups: a push to a draft and marking it ready
-# start two runs at once, and in one group the later-queued run cancels the
-# other. When the draft run won, only `Draft CI` reported and the required
-# `Full CI` stayed expected.
+# A push to `main` is never cancelled; GitHub keeps only the newest waiting run.
+# Draft and ready runs have separate groups: a push to a draft and marking it ready start two runs
+# at once, and in one group the later one cancels the other, leaving `Full CI` expected.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.ref, github.event.pull_request.draft && 'draft' || 'ready') || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -48,13 +31,6 @@ permissions:
   contents: read
 
 jobs:
-  # Every job below runs only when `scripts/ci-required.ts` says the change
-  # can affect it. A skipped job satisfies its required check, where a
-  # `paths` filter on the workflow would leave the check pending. A draft
-  # runs only the jobs `DRAFT_JOBS` names there, and `full` is `false` for it.
-  # A push to `main` skips them only when it changes nothing but
-  # documentation and this workflow passed on the commit before it, which
-  # `actions: read` lets the classifier ask.
   changes:
     name: Classify changes
     runs-on: ubuntu-latest
@@ -115,19 +91,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Prettier reads Markdown as well as code, and the classifier's test
-      # and the contract's reference check read the whole tree, so a
-      # documentation change stops after these. The build, typecheck and lint
-      # are jobs of their own, so that each one reports as soon as it can.
-      # The vendor check runs here because a change to any product file can
-      # breach it, and this job runs for every change, a draft's too.
       - run: pnpm format:check
-      # A migration a release has shipped is never edited, so the check reads
-      # the newest published tag's files. Only that tag is fetched, one commit
-      # deep, because fetching every tag grows with each release. The remote
-      # is asked once more after a failure, since a network hiccup here would
-      # cancel the run of a ready pull request. The test reads the tag's name
-      # from MARFA_RELEASE_TAG.
       - name: Fetch the newest release tag
         run: |
           for attempt in 1 2; do
@@ -160,7 +124,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # No check reads the build; it shows the published client still builds.
       - run: pnpm build
       - run: pnpm typecheck
 
@@ -182,14 +145,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
 
-  # A format, typecheck or lint failure is certain and known within minutes,
-  # and the slow jobs would run on for twenty more. On a pull request that is
-  # ready for review, each of these stops the run the moment its quick job
-  # fails. The run ends as cancelled, and `Full CI` still reports and fails,
-  # because the gate runs after a cancel and fails for the failed job. A
-  # draft runs no slow job, and a push to `main` is never stopped. A failed
-  # classifier stops nothing: it is not a quick check, and `Full CI` fails
-  # for it as a need of the gate.
+  # On a ready pull request a failed quick job cancels the run; `Full CI` still fails, because the
+  # gate runs after a cancel. A push to `main` is never stopped.
   stop-after-format:
     name: Stop the run after a failed quick check
     needs: [changes, quick-checks]
@@ -229,9 +186,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" || echo "::warning::The run could not be cancelled; the slow jobs run on."
 
-  # The workspace's tests: the client, the types package, the repository's
-  # own checks under `ci/` and the root's scripts. A draft skips
-  # them, like every job `full` guards.
   workspace-tests:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.workspace != 'false' && needs.changes.outputs.full != 'false')) }}
@@ -248,9 +202,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The version check asks cargo how it reads the manifests, so it runs
-      # in its own job and this one needs no Rust. The release check needs the
-      # tags, which Quick checks fetches.
       - run: pnpm test --exclude ci/version-fields.test.ts --exclude ci/ci-required.test.ts --exclude ci/released-migrations.test.ts
 
   core-checks:
@@ -259,14 +210,11 @@ jobs:
     name: Core checks
     timeout-minutes: 60
     runs-on: macos-26
-    # A failing test is run once more, and one that then passes is named in
-    # the job summary as flaky; see `[profile.ci]` in `core/.config/nextest.toml`.
     env:
       NEXTEST_PROFILE: ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
-      # nextest kills a test past the budget in `core/.config/nextest.toml`.
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
@@ -281,15 +229,9 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-          # The tests above compile the server with its test hooks. A release
-          # build leaves them out, so the server is linted without them too.
           cargo clippy --locked -p marfa-server --no-deps -- -D warnings
           scripts/login-keychain-unchanged.sh cargo nextest run --locked --workspace
-          # The next run writes its report over this one's.
           scripts/report-flaky.py target/nextest/ci/junit.xml
-          # The faults `marfa-enrichment` makes a reader suffer are proved here
-          # too: macOS confines and measures a reader with other code than
-          # Linux does (`sandbox_init`, the physical footprint).
           cargo clippy --locked -p marfa-enrichment --all-targets --features fault-injection --no-deps -- -D warnings
           scripts/login-keychain-unchanged.sh cargo nextest run --locked -p marfa-enrichment --features fault-injection
       - name: Check the Swift FFI crate
@@ -316,11 +258,6 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-swift
           key: ${{ steps.cargo-swift-key.outputs.key }}
-      # The script marfa-swift runs at the commit it pins. cargo-swift embeds
-      # one UniFFI bindgen and reads the metadata the crate's `uniffi` wrote,
-      # so a bump of either alone fails here and not in marfa-swift. Only a
-      # pull request builds it here: `core.yml` builds it once, in the live
-      # job, for a push to `main` and the nightly.
       - name: Build the Swift package
         if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.swift-package != 'false' }}
         working-directory: core/bindings/swift
@@ -328,27 +265,17 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
         run: ./build.sh
 
-  # The core workspace on Linux, where the credential store that is not the
-  # macOS keychain, and the in-memory test keychain it uses, are built, linted
-  # and tested. `Core checks` keeps the macOS keychain and the Apple builds,
-  # and a pull request runs it only for what a Linux run cannot vouch for
-  # (`scripts/ci-required.ts` names the paths). It leaves out the login
-  # keychain check, which needs macOS's `security`, and the Swift crate's
-  # tests and Apple builds.
   core-checks-linux:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-checks-linux != 'false') }}
     name: Core checks (Linux)
     timeout-minutes: 40
     runs-on: ubuntu-latest
-    # A failing test is run once more, and one that then passes is named in
-    # the job summary as flaky; see `[profile.ci]` in `core/.config/nextest.toml`.
     env:
       NEXTEST_PROFILE: ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
-      # nextest kills a test past the budget in `core/.config/nextest.toml`.
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
@@ -365,16 +292,10 @@ jobs:
           cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
           cargo clippy --locked -p marfa-server --no-deps -- -D warnings
           cargo nextest run --locked --workspace
-      # Each nextest run writes the same report file, so each run is reported
-      # before the next one starts, and once.
       - name: Report flaky tests
         if: ${{ !cancelled() }}
         working-directory: core
         run: scripts/report-flaky.py target/nextest/ci/junit.xml
-      # The `marfa` binary turns the core's `telemetry` feature on for the
-      # workspace above, so the core alone is checked here with it off, as
-      # the Swift and Node builds ship it. A pull request lints it; a push to
-      # `main` and a dispatch test it too.
       - name: Lint the core without telemetry
         working-directory: core
         run: cargo clippy --locked -p marfa-core --all-targets --no-deps -- -D warnings
@@ -398,35 +319,23 @@ jobs:
         run: |
           cargo check --locked --release --workspace --all-targets
           cargo clippy --locked --release -p marfa-core --all-targets --no-deps -- -D warnings
-      # A pull request that leaves the bindings, keychain and file watching
-      # alone skips the macOS job, so the Swift FFI crate's format, lints and
-      # compile are checked here too. Its tests and the Apple builds stay on
-      # macOS.
       - name: Check the Swift FFI crate
         working-directory: core/bindings/swift
         run: |
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
 
-  # `marfa-enrichment`'s tests with the `fault-injection` feature, which makes a
-  # reader crash, hang, spin, run out of memory and say what a file that took it
-  # over could say, to prove the process that called it survives each. Linux
-  # builds and tests the crate without the feature in `Core checks (Linux)`;
-  # `Core checks` runs these on macOS, where the sandbox is other code.
   core-fault-injection:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-fault-injection != 'false') }}
     name: Core fault injection (Linux)
     timeout-minutes: 10
     runs-on: ubuntu-latest
-    # A failing test is run once more, and one that then passes is named in
-    # the job summary as flaky; see `[profile.ci]` in `core/.config/nextest.toml`.
     env:
       NEXTEST_PROFILE: ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
-      # nextest kills a test past the budget in `core/.config/nextest.toml`.
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: nextest@0.9
@@ -444,9 +353,6 @@ jobs:
         working-directory: core
         run: scripts/report-flaky.py target/nextest/ci/junit.xml
 
-  # The dependency graph against `core/deny.toml`: advisories, yanked crates,
-  # licenses and duplicate major versions. The Swift crate has a lockfile of
-  # its own, so it is checked apart from the workspace.
   core-deny:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-deny != 'false') }}
@@ -465,20 +371,6 @@ jobs:
           cargo deny --locked check
           cargo deny --locked --manifest-path bindings/swift/Cargo.toml --config deny.toml check
 
-  # `marfa-enrichment`'s PDF and OCR readers, built on x86_64 from the sources
-  # `native/manifest.txt` pins and checked on the machine they are built for.
-  # `native/release.sh --full` builds PDFium, Leptonica and Tesseract, links
-  # and checks the programs, gathers the licences into `NOTICES.txt`, and runs
-  # `native/verify.sh`: every format, the refusals, the injected faults, a
-  # reader that has been taken over, and the memory limit. The nightly's
-  # `core-fuzz` then reads mutated files through the real reader. A hosted
-  # x86_64 Linux runner is what the Landlock and seccomp of an x86_64 kernel
-  # can be proved on at all: an Apple silicon Mac runs the program only under
-  # emulation, where it cannot confine itself and reads nothing.
-  #
-  # PDFium's finished library (`archives/`) and the pinned downloads are cached
-  # by what pins and builds them, saved only from `main` so that a pull request
-  # restores but never fills the cache.
   core-native:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.core-native != 'false') }}
@@ -495,7 +387,6 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      # Pillow draws the scanned page and the large picture the checks read.
       - name: Install what the checks need beside Docker
         run: sudo apt-get update && sudo apt-get install -y python3-pil
       - name: Choose the folder for downloads and results
@@ -511,8 +402,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/downloads
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.key.outputs.key }}
-      # The image is restored from the cache, never built from the package
-      # archive when the cache holds it; `main` saves it.
       - name: Make the build image
         uses: ./.github/actions/native-build-image
       - name: Build and check the programs
@@ -527,8 +416,6 @@ jobs:
             echo "::error::Only $passed cases passed; the checks did not run as they should"
             exit 1
           fi
-      # The licences ship beside the program, so the job says whether the build
-      # made them, and leaves the file as it is.
       - name: Check that the build made the licences
         run: |
           notices="$MARFA_NATIVE_ROOT/out/$TARGET/NOTICES.txt"
@@ -545,9 +432,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/downloads
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.key.outputs.key }}
-      # The checks name what failed in their own report; this puts it where the
-      # run's summary is read, and hands the report and the licences to whoever
-      # has to look further.
       - name: Say what failed
         if: ${{ failure() }}
         run: |
@@ -577,13 +461,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/SHA256SUMS
           if-no-files-found: ignore
 
-  # Reads mutated copies of the test files through the real reader, to find a
-  # file that crashes, hangs or exhausts its memory. The fuzz reads the test
-  # files `verify.sh` makes and the program `program.sh` builds, so the job
-  # builds and checks the programs as `core-native` does. Every run uses the
-  # same seed and job count, so it reads the files of the run before it, up to
-  # where that run stopped; a pull request, a push and a dispatch gain nothing
-  # from it, so only the nightly runs it, and no input starts it by hand.
   core-fuzz:
     if: ${{ github.event_name == 'schedule' }}
     name: Core native fuzz (x86_64 Linux)
@@ -601,8 +478,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y python3-pil
       - name: Choose the folder for downloads and results
         run: echo "MARFA_NATIVE_ROOT=$RUNNER_TEMP/marfa-native" >> "$GITHUB_ENV"
-      # The same key `core-native` saves under from `main`, so the downloads
-      # and the PDFium library are restored and never saved here.
       - name: Key the cache on the pins, the patches and the build scripts
         id: key
         run: echo "key=marfa-native-$RUNNER_OS-${{ hashFiles('core/marfa-enrichment/native/manifest.txt', 'core/marfa-enrichment/native/patches/**', 'core/marfa-enrichment/native/build.sh', 'core/marfa-enrichment/native/pdfium.sh', 'core/marfa-enrichment/native/tesseract.sh', 'core/marfa-enrichment/native/models.sh', 'core/marfa-enrichment/native/lib.sh', 'core/marfa-enrichment/native/linux/**') }}" >> "$GITHUB_OUTPUT"
@@ -645,11 +520,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/out/x86_64-unknown-linux-musl/fuzz/findings/
           if-no-files-found: ignore
 
-  # The lane that needs no server and no object store: the generators,
-  # everything under `src/utils/`, the decision tests and the checks that the
-  # contract cites only what exists. A change to the contract alone runs
-  # this and nothing else of the conformance jobs, but for the two chapters
-  # a fixture reads.
   conformance-offline:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.conformance-offline != 'false') }}
@@ -670,10 +540,6 @@ jobs:
         working-directory: conformance
         run: pnpm test:generators
 
-  # The MCP project's own conformance tool, against `/mcp` on the Rust
-  # server's release build from `Rust server (release build)`.
-  # `conformance/scripts/mcp-conformance.ts` names the scenarios and the
-  # checks pinned as known failures, with the reason for each.
   mcp-conformance:
     needs: [changes, rust-contract]
     if: ${{ !cancelled() && needs.rust-contract.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.mcp-conformance != 'false') }}
@@ -689,7 +555,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Nothing in the workspace is built for the Rust server.
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -708,8 +573,6 @@ jobs:
         working-directory: conformance
         run: pnpm mcp:conformance --state "$RUNNER_TEMP/marfa-mcp"
 
-      # Each test boots servers of its own from the same binary, so it runs
-      # beside the one booted above.
       - name: Hold the harness to the target interface
         working-directory: conformance
         run: pnpm test:harness
@@ -736,10 +599,6 @@ jobs:
         working-directory: conformance
         run: pnpm marfa:down --state "$RUNNER_TEMP/marfa-mcp"
 
-  # The conformance jobs as one verdict, which `Full CI` collects with the
-  # rest. It passes when every conformance job that ran passed and when the
-  # classifier skipped them all; it fails when any of them ended in anything
-  # but success or skipped, or was owed a run and skipped.
   conformance:
     needs: [changes, conformance-offline, mcp-conformance]
     if: ${{ !cancelled() }}
@@ -750,8 +609,6 @@ jobs:
       - name: Require every conformance job that ran to have passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          # A skipped job passes only when the classifier skipped it. One it
-          # owes a run that was skipped anyway is a failure.
           OFFLINE: ${{ needs.conformance-offline.result }}
           OFFLINE_OWED: ${{ needs.changes.outputs.conformance-offline != 'false' }}
           MCP: ${{ needs.mcp-conformance.result }}
@@ -776,37 +633,6 @@ jobs:
             esac
           done
 
-  # The contract, run against the Rust server (`core/marfa-server/`) and
-  # scored. Three jobs: the build of the server, the shards that boot it
-  # through the meter (`MARFA_SERVER_BIN`, `conformance/scripts/marfa-server.ts`),
-  # and the score. MCP conformance and the restore drill boot the same build.
-  #
-  # The shards are two groups, which `scripts/ci-required.ts` runs apart. The
-  # server's own (compliance, correctness and sync) read what the server is
-  # built from. The device's (`cli` and `device`) drive the `marfa` binary and
-  # the Node module against the same server, so they run for a change to either
-  # and for a change to the server, but a change to the device alone leaves the
-  # server's out. The classifier hands the matrix to the shards job and the
-  # projects to the score, from one list, so the score judges exactly the
-  # shards that ran.
-  #
-  # No pinned server commit and no second checkout: the tree under test is
-  # the tree the suite runs against, so a server change and the contract
-  # change that admits it are one pull request. The jobs are in this workflow
-  # because `release.yml` names `ci.yml` as the run a commit must be green on
-  # before it can be released.
-  #
-  # A shard does not fail because a test failed: it fails when it has no
-  # report to give, and the score counts the tests. Every fixture file of the
-  # projects whose shards ran must pass whole; the score job fails if one does
-  # not, and `Full CI` waits for it. An object store sits beside the server, so
-  # the stores chapter and the backups are asserted.
-  #
-  # The servers are built on `main` and saved by a hash of everything they are
-  # built from, which a pull request restores instead of building them when it
-  # changed none of it, as a change to the device or to a fixture does. The
-  # `Key the servers` step lists what the hash reads, and
-  # `ci/ci-required.test.ts` holds that list to the server's crates.
   rust-contract:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false' || needs.changes.outputs.mcp-conformance != 'false' || needs.changes.outputs.restore-drill != 'false') }}
@@ -820,8 +646,6 @@ jobs:
       - name: Key the server on everything it is built from
         id: key
         run: echo "key=marfa-rust-server-hooks-$RUNNER_OS-${{ hashFiles('core/Cargo.toml', 'core/Cargo.lock', 'core/.cargo/**', 'core/marfa-server/**', 'core/marfa-rules/**', 'core/marfa-enrichment/**', 'core/marfa-acl/**', 'core/marfa-allocator/**', 'core/marfa-telemetry/**', 'openapi.json', '.github/actions/native-build-image/**', '.github/workflows/ci.yml') }}" >> "$GITHUB_OUTPUT"
-      # Saved by `main` only, and restored for a pull request only, by the
-      # exact key: a server a pull request gets was built from these files.
       - name: Restore the server
         id: server
         if: ${{ github.event_name == 'pull_request' }}
@@ -829,18 +653,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/marfa-server
           key: ${{ steps.key.outputs.key }}
-      # The runner starts with about 88 GB free, and this build uses about 6,
-      # so nothing is removed to make room.
       - name: Show the free disk space
         if: ${{ steps.server.outputs.cache-hit != 'true' }}
         run: df -h /
       - name: Choose the folder for downloads and results
         run: echo "MARFA_NATIVE_ROOT=$RUNNER_TEMP/marfa-native" >> "$GITHUB_ENV"
-      # The server is built with the file readers linked in, the way the
-      # native job builds them: in the pinned image, for the static musl
-      # target, from the sources `native/manifest.txt` pins. The same key as
-      # the native job's, so that both restore what a push to `main` there
-      # saved: PDFium's finished library and the pinned downloads.
       - name: Key the cache on the pins, the patches and the build scripts
         id: native
         if: ${{ steps.server.outputs.cache-hit != 'true' }}
@@ -853,8 +670,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/downloads
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.native.outputs.key }}
-      # The image is restored from the cache, never built from the package
-      # archive when the cache holds it; `main` saves it.
       - name: Make the build image
         if: ${{ steps.server.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/native-build-image
@@ -874,9 +689,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/marfa-server
           key: ${{ steps.key.outputs.key }}
-      # Every shard downloads it, and a re-run of one shard does too, so it
-      # is kept as long as the shards' reports. It is an input, not a
-      # diagnostic, so it is kept on success like the reports.
       - name: Keep the server
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -885,10 +697,6 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # The program a release ships, built without test hooks, in a job of its
-  # own so that the build the shards wait for is the one with the hooks. The
-  # one compliance fixture that runs it, `Rust contract (server without test
-  # hooks)`, is the only thing that waits for this.
   rust-contract-release:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-release != 'false') }}
@@ -902,8 +710,6 @@ jobs:
       - name: Key the server on everything it is built from
         id: key
         run: echo "key=marfa-rust-server-release-$RUNNER_OS-${{ hashFiles('core/Cargo.toml', 'core/Cargo.lock', 'core/.cargo/**', 'core/marfa-server/**', 'core/marfa-rules/**', 'core/marfa-enrichment/**', 'core/marfa-acl/**', 'core/marfa-allocator/**', 'core/marfa-telemetry/**', 'openapi.json', '.github/actions/native-build-image/**', '.github/workflows/ci.yml') }}" >> "$GITHUB_OUTPUT"
-      # Saved by `main` only, and restored for a pull request only, by the
-      # exact key: a server a pull request gets was built from these files.
       - name: Restore the server
         id: server
         if: ${{ github.event_name == 'pull_request' }}
@@ -911,18 +717,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/marfa-server
           key: ${{ steps.key.outputs.key }}
-      # The runner starts with about 88 GB free, and this build uses about 6,
-      # so nothing is removed to make room.
       - name: Show the free disk space
         if: ${{ steps.server.outputs.cache-hit != 'true' }}
         run: df -h /
       - name: Choose the folder for downloads and results
         run: echo "MARFA_NATIVE_ROOT=$RUNNER_TEMP/marfa-native" >> "$GITHUB_ENV"
-      # The server is built with the file readers linked in, the way the
-      # native job builds them: in the pinned image, for the static musl
-      # target, from the sources `native/manifest.txt` pins. The same key as
-      # the native job's, so that both restore what a push to `main` there
-      # saved: PDFium's finished library and the pinned downloads.
       - name: Key the cache on the pins, the patches and the build scripts
         id: native
         if: ${{ steps.server.outputs.cache-hit != 'true' }}
@@ -935,8 +734,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/downloads
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.native.outputs.key }}
-      # The image is restored from the cache, never built from the package
-      # archive when the cache holds it; `main` saves it.
       - name: Make the build image
         if: ${{ steps.server.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/native-build-image
@@ -964,16 +761,12 @@ jobs:
 
   rust-contract-shards:
     needs: [changes, rust-contract]
-    # The matrix is the classifier's, so it cannot be read when the
-    # classifier did not run, and `Full CI` fails for that on its own.
     if: ${{ !cancelled() && needs.rust-contract.result == 'success' && needs.changes.result == 'success' && (needs.changes.outputs.rust-contract-server != 'false' || needs.changes.outputs.rust-contract-device != 'false') }}
     name: Rust contract shard (${{ matrix.name }})
     timeout-minutes: 25
     runs-on: ubuntu-latest
     strategy:
-      # Every shard reports, so one failure shows all the others there are.
       fail-fast: false
-      # `SHARDS` in `scripts/ci-required.ts`, less the group a change leaves out.
       matrix: ${{ fromJSON(needs.changes.outputs.rust-shards) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -984,7 +777,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Nothing in the workspace is built for the Rust server.
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -995,11 +787,6 @@ jobs:
           chmod +x "$RUNNER_TEMP/rust-contract-server/marfa-server"
           echo "MARFA_SERVER_BIN=$RUNNER_TEMP/rust-contract-server/marfa-server" >> "$GITHUB_ENV"
 
-      # The CLI and device fixtures drive the `marfa` binary, and the device
-      # fixtures the Node module. The keys leave out `core/marfa-server/`,
-      # which neither is built from, so a change to the server alone reuses
-      # what `main` built. A stale binary is a silent pass, so the keys hash
-      # every file of `core/` the programs embed.
       - name: Key the device under test
         id: device-key
         if: ${{ matrix.binary }}
@@ -1044,7 +831,6 @@ jobs:
         with:
           path: core/target/debug/marfa
           key: ${{ steps.device-key.outputs.key }}
-      # Outside the pnpm workspace, so every call carries the flag.
       - name: Build the Node module under test
         if: ${{ matrix.module && steps.module.outputs.cache-hit != 'true' }}
         working-directory: core/bindings/node
@@ -1058,11 +844,9 @@ jobs:
           key: ${{ steps.module-key.outputs.key }}
       - if: ${{ matrix.binary }}
         run: echo "MARFA_DEVICE_BIN=$PWD/core/target/debug/marfa" >> "$GITHUB_ENV"
-      # The one module `napi build --platform` wrote for this machine.
       - if: ${{ matrix.module }}
         run: echo "MARFA_DEVICE_MODULE=$(ls "$PWD"/core/bindings/node/*.node)" >> "$GITHUB_ENV"
 
-      # `garage:up` writes S3 settings to GITHUB_ENV for the server.
       - name: Put an object store beside the server
         working-directory: conformance
         run: |
@@ -1080,10 +864,7 @@ jobs:
           pnpm marfa:up --state "$RUNNER_TEMP/marfa"
           cat "$RUNNER_TEMP/marfa/env" >> "$GITHUB_ENV"
 
-      # A failed test does not fail the step: the score job counts it. A run
-      # that wrote no report does. A failed test is retried once; the score
-      # counts a pass on the retry as passing and lists it as flaky, because
-      # this step's reporters replace the one that would.
+      # A failed test does not fail the step: the score job counts it.
       - name: Run the shard
         working-directory: conformance
         env:
@@ -1093,32 +874,23 @@ jobs:
           report="$RUNNER_TEMP/rust-contract-report/vitest.json"
           mkdir -p "$(dirname "$report")"
           read -r -a args <<< "$ARGS"
-          # The last reporter writes each file's time for the drift check below.
           args+=(--retry=1 --reporter=default --reporter=json "--outputFile.json=$report" --reporter=./src/utils/shard-times-reporter.ts)
           status=0
           pnpm exec vitest run "${args[@]}" || status=$?
           echo "Vitest exited with status $status."
           test -s "$report"
 
-      # Reads the log of the server the shard just drove, so it runs before
-      # the stop, which clears the state directory the log is in, and holds
-      # every status observed to its declaration in the document. Only the
-      # shards that `SHARDS` marks with `statuses` run it: the server group
-      # and the command line. The device shards do not yet.
+      # Reads the server's log, so it runs before the stop that clears the state directory.
       - name: Hold every status observed to its declaration
         if: ${{ !cancelled() && matrix.statuses }}
         working-directory: conformance
         run: pnpm check:statuses --state "$RUNNER_TEMP/marfa"
 
-      # Warns, and never fails, when a file takes much longer or shorter than
-      # the weight `shard-weights.ts` gives it, and lists the slow files in the
-      # job summary. Only a split project has weights to compare.
       - name: Compare each file's time with its weight
         if: ${{ !cancelled() && contains(matrix.args, '--shard') }}
         working-directory: conformance
         run: pnpm check:shard-drift "$RUNNER_TEMP/shard-times.json"
 
-      # Kept whether or not the shard passed: the score job reads every one.
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1158,10 +930,6 @@ jobs:
         working-directory: conformance
         run: pnpm garage:down --state "$RUNNER_TEMP/garage"
 
-  # The compliance fixture that runs the program a release ships, which needs
-  # the build without test hooks and, for its witnesses, the one with them
-  # and a server booted from it. No other fixture needs the first, so it runs
-  # here and the shards never wait for that build.
   rust-contract-release-check:
     needs: [changes, rust-contract, rust-contract-release]
     if: ${{ !cancelled() && needs.rust-contract.result == 'success' && needs.rust-contract-release.result == 'success' && needs.changes.result == 'success' && needs.changes.outputs.rust-contract-release != 'false' }}
@@ -1177,7 +945,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Nothing in the workspace is built for the Rust server.
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1199,8 +966,6 @@ jobs:
         run: |
           pnpm marfa:up --state "$RUNNER_TEMP/marfa"
           cat "$RUNNER_TEMP/marfa/env" >> "$GITHUB_ENV"
-      # Like a shard: a failed test is retried once and does not fail the step,
-      # the score counts it and lists a pass on the retry.
       - name: Run the fixture
         working-directory: conformance
         run: |
@@ -1239,15 +1004,6 @@ jobs:
         working-directory: conformance
         run: pnpm marfa:down --state "$RUNNER_TEMP/marfa"
 
-  # The score of the Rust server against the contract: tests passing out of
-  # all, by file, in the job summary (`conformance/TARGET-INTERFACE.md` says how it is
-  # counted). It fails when a fixture file did not pass whole,
-  # when a shard wrote no report, and when the build or a shard failed. It
-  # lists every test that passed only on a retry, in the summary and as a
-  # warning, and counts it as passing. A
-  # skipped job passes only when the classifier skipped it; this job runs
-  # exactly when the classifier owes a run, so a build or shard skipped while
-  # a run is owed fails here.
   rust-contract-score:
     needs:
       [
@@ -1266,9 +1022,6 @@ jobs:
         env:
           BUILD: ${{ needs.rust-contract.result }}
           SHARDS: ${{ needs.rust-contract-shards.result }}
-          # A change to what the server is built from, or to the fixture that
-          # runs the build without test hooks and what it loads, owes that
-          # build and the fixture; a change to other fixtures does not.
           RELEASE_OWED: ${{ needs.changes.result != 'success' || needs.changes.outputs.rust-contract-release != 'false' }}
           RELEASE: ${{ needs.rust-contract-release.result }}
           RELEASE_CHECK: ${{ needs.rust-contract-release-check.result }}
@@ -1297,21 +1050,11 @@ jobs:
           path: ${{ runner.temp }}/rust-contract-reports
       - name: Score the run
         working-directory: conformance
-        # The projects of the shards that ran, from the list that made the
-        # matrix. A project left out is not judged; one named and not run fails.
-        # The fixture that runs apart from the shards is judged only when the
-        # classifier ran it, and a file it owes that no report names fails.
         env:
           PROJECTS: ${{ needs.changes.outputs.rust-projects }}
           RUN_APART: ${{ needs.changes.result != 'success' || needs.changes.outputs.rust-contract-release != 'false' }}
         run: pnpm rust:score --reports "$RUNNER_TEMP/rust-contract-reports" --projects "$PROJECTS" --run-apart "$RUN_APART" --markdown "$GITHUB_STEP_SUMMARY"
 
-  # The restore drill: a Rust server with an object store takes a backup,
-  # its data directory is deleted, and a fresh server on the same bucket
-  # restores the backup from the bucket alone; then the same with a backup
-  # folder in place of the bucket. Every instance, item, edge and row line and
-  # every file is compared; `conformance/scripts/restore-drill.ts` says what it
-  # proves and prints its report, which is kept when it failed.
   restore-drill:
     needs: [changes, rust-contract]
     if: ${{ !cancelled() && needs.rust-contract.result == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.restore-drill != 'false') }}
@@ -1327,7 +1070,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Nothing in the workspace is built for the Rust server.
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1366,15 +1108,6 @@ jobs:
           path: ${{ runner.temp }}/drill/reports/
           if-no-files-found: ignore
 
-  # The device and CLI fixtures against the Rust server on macOS, for what
-  # only a Mac has: FSEvents, name case, Finder packages and the login
-  # keychain, which the run must leave as it found it. The nightly and a
-  # dispatch with `macos` run it; every pull request runs the same files on
-  # Linux in the Rust contract shards, where a test that runs only on macOS
-  # is left out of the score. The server is built here once, natively and
-  # with its test hooks, without the native file readers, which the fixtures
-  # turn off, with the device and the Node module, and every shard downloads
-  # them.
   rust-contract-macos:
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}
@@ -1403,7 +1136,6 @@ jobs:
           cd bindings/node
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm --ignore-workspace run build:debug
-      # Every shard downloads them, so they are inputs and kept on success.
       - name: Keep what is under test
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1451,8 +1183,6 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # Into the checkout where they were built, so each path is the one the
-      # build left.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rust-contract-macos-build
@@ -1466,7 +1196,6 @@ jobs:
           echo "MARFA_DEVICE_BIN=$PWD/core/target/debug/marfa" >> "$GITHUB_ENV"
           echo "MARFA_DEVICE_MODULE=$(ls "$PWD"/core/bindings/node/*.node)" >> "$GITHUB_ENV"
 
-      # `garage:up` writes S3 settings to GITHUB_ENV for the server.
       - name: Put an object store beside the server
         working-directory: conformance
         run: |
@@ -1481,9 +1210,6 @@ jobs:
           pnpm marfa:up --state "$RUNNER_TEMP/marfa"
           cat "$RUNNER_TEMP/marfa/env" >> "$GITHUB_ENV"
 
-      # A failed test is retried once and fails the shard if it fails again.
-      # The score job judges the report, where a skip fails too unless the
-      # test says this machine cannot run it, and lists a pass on a retry.
       - name: Run the shard
         working-directory: conformance
         env:
@@ -1530,10 +1256,6 @@ jobs:
         working-directory: conformance
         run: pnpm garage:down --state "$RUNNER_TEMP/garage"
 
-  # The score of the macOS shards, judged as the Linux score is but for the
-  # CLI and device projects, on macOS: every test there must pass, and a
-  # test that runs only on macOS counts. It fails when the build did not
-  # pass or a shard wrote no report.
   rust-contract-macos-score:
     needs: [changes, rust-contract-macos, rust-contract-macos-shards]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.macos) && (needs.changes.result != 'success' || needs.changes.outputs.rust-contract-macos != 'false') }}
@@ -1568,11 +1290,6 @@ jobs:
         working-directory: conformance
         run: pnpm rust:score --reports "$RUNNER_TEMP/rust-contract-reports" --platform darwin --projects cli,device --markdown "$GITHUB_STEP_SUMMARY"
 
-  # The shipped image, made as a release makes it: the static Linux programs
-  # from `scripts/release/build-programs.sh`, then `deploy/Dockerfile` around
-  # them, then `scripts/check-image.sh`, which boots it on a read-only root
-  # with a volume and holds it to what an owner is told. The native downloads
-  # and PDFium library are the ones `core-native` saves from `main`.
   image:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.image != 'false') }}
@@ -1599,8 +1316,6 @@ jobs:
             ${{ runner.temp }}/marfa-native/downloads
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.key.outputs.key }}
-      # The image is restored from the cache, never built from the package
-      # archive when the cache holds it; `main` saves it.
       - name: Make the build image
         uses: ./.github/actions/native-build-image
       - name: Build and check the programs
@@ -1626,10 +1341,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The rules crate writes the shapes' digest from the shipped definitions
-      # and the icon sets from the pinned Iconify releases. It embeds the icon
-      # sets, so they stay in the tree while it builds, and the writer's own
-      # folder is compared with them after.
       - uses: ./.github/actions/rust-toolchain
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
@@ -1651,7 +1362,6 @@ jobs:
           fi
       - name: Write the icon sets with Rust and check for drift
         run: |
-          # A fresh folder, so a set already in the tree cannot stand in for one the Rust writer did not write.
           sets="icon-set-lucide.json icon-set-simple-icons.json"
           fresh="${RUNNER_TEMP}/icon-sets"
           rm -rf "${fresh}"
@@ -1688,26 +1398,11 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/rust-toolchain
-      # No build step: the check reads manifests off the tree. A version
-      # exists only when a tag is cut, and `release.yml` is the one writer;
-      # a pull request that moves a manifest off the placeholder is refused
-      # here, whatever else it does. cargo is on PATH because the check asks
-      # cargo how it reads the manifests rather than parsing TOML itself.
       - name: Every manifest carries the placeholder
         run: pnpm vitest run ci/version-fields.test.ts
 
-  # What is generated from `openapi.json` is committed, so a consumer reads
-  # the types the document declares without generating anything. This
-  # regenerates it from the committed document and refuses a difference: a
-  # change to the document that did not regenerate, a hand edit to a
-  # generated file, or a file under a generated directory the generator did
-  # not write.
-  #
-  # Each step empties its client's generated directory before regenerating
-  # it, so the generator's own output is the whole of what may be there: a
-  # committed file it did not write shows as deleted, and one it writes that
-  # is not committed shows as untracked. `git status` rather than `git diff`,
-  # which does not see an untracked file.
+  # Each step empties the generated directory first, and `git status` is used because `git diff`
+  # does not see an untracked file.
   clients-freshness:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients-freshness != 'false') }}
@@ -1759,12 +1454,8 @@ jobs:
             exit 1
           fi
 
-  # The core's live checks, `core-live.yml`, for a pull request that reaches
-  # what they read, so that `Full CI` waits for them: a workflow of its own on
-  # `pull_request` would run beside the gate, and a merge waits only on
-  # required checks. `core.yml` runs the same workflow for a push to `main`,
-  # the nightly and a dispatch, so this job leaves those to it. Marking a
-  # draft ready for review starts a run that includes it.
+  # A workflow of its own on `pull_request` would run beside the gate, and a merge waits only on
+  # required checks, so a pull request calls `core-live.yml` from here.
   core:
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.core != 'false') }}
@@ -1773,19 +1464,9 @@ jobs:
     with:
       swift-built: ${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}
 
-  # The one required check. A skipped job passes a required check, and a draft
-  # skips most jobs, so on a draft this job is named `Draft CI`: the required
-  # `Full CI` stays expected, which blocks a merge, until the run that marking
-  # the pull request ready starts has finished every job.
-  # It runs after a failed job and fails then. It also runs after the run was
-  # cancelled, when a job it waits for failed: the fail-fast jobs above cancel
-  # the run once the format check, typecheck or lint fails, and a gate that
-  # skipped would leave `Full CI` expected forever. A run cancelled with no
-  # failed job (a newer push replaced it) skips it, as it always has. Cancelled
-  # slow jobs and the failed quick one make it fail, so a cancel cannot leave
-  # it green. It waits for every job but `report-failure`, which only reports.
-  # A held run skips it, so `Full CI` is never reported and the merge stays
-  # blocked. GitHub leaves a skipped job's name expression unevaluated.
+  # A skipped job passes a required check, so a draft's gate is named `Draft CI` and the required
+  # `Full CI` stays expected. It also runs after a cancel when a job it waits for failed.
+  # GitHub leaves a skipped job's name expression unevaluated.
   gate:
     name: ${{ github.event_name == 'pull_request' && github.actor == 'dependabot[bot]' && 'Held CI' || (github.event.pull_request.draft && 'Draft CI' || 'Full CI') }}
     needs:
@@ -1839,8 +1520,6 @@ jobs:
             esac
           done
 
-  # A failed nightly run opens an issue, or comments on the one that is open.
-  # Only a schedule reports, so no pull request run can open an issue.
   # A job that reaches its timeout ends as cancelled, not failed, so a cancelled
   # job reports too.
   report-failure:

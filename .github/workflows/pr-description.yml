@@ -1,8 +1,5 @@
 name: Pull request description
 
-# GitHub cannot require the pull request template, and a body passed from the
-# command line skips it, so this check does. It is its own workflow so that
-# editing a description reruns only this and never `ci.yml`.
 on:
   pull_request:
     branches: [main]
@@ -18,8 +15,7 @@ permissions:
 jobs:
   description:
     name: Pull request description
-    # A skipped job satisfies a required check, so a bot's pull request
-    # (Dependabot and the like) passes without a description.
+    # A skipped job satisfies a required check, so a bot's pull request (Dependabot and the like) passes without a description.
     if: ${{ github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

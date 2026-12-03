@@ -1,12 +1,3 @@
-/**
- * A scheduled run that fails, or has a job cancelled or timed out, opens one
- * issue, and each failure after it comments on that issue instead of opening
- * another. The job that does it, `report-failure`, is the last job of every
- * scheduled workflow but CodeQL's (whose findings are code scanning alerts),
- * runs only for a schedule, and calls `scripts/report-nightly-failure.sh`. The
- * script is run here against a stand-in for `gh`; nothing in these tests
- * reaches GitHub.
- */
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -27,7 +18,6 @@ const WORKFLOWS = join(ROOT, ".github", "workflows");
 const SCRIPT = join(ROOT, "scripts", "report-nightly-failure.sh");
 
 const REPORT = "report-failure";
-/** Reported through code scanning alerts, not an issue. */
 const NOT_REPORTED = new Set(["codeql.yml"]);
 
 interface Step {
@@ -54,12 +44,6 @@ interface Workflow {
 const REPORT_CONDITION =
   "${{ github.event_name == 'schedule' && (failure() || contains(needs.*.result, 'cancelled')) }}";
 
-/**
- * Evaluates a report job's `if` the way GitHub does for the pieces it uses.
- * `failure()` is true when a job it needs ended as `failure`, and a condition
- * that holds a status function skips the implicit `success()`. Anything else
- * in the expression throws, so a new construct cannot pass unevaluated.
- */
 function fires(condition: string, event: string, results: string[]): boolean {
   const body = condition.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
   const js = body
@@ -116,7 +100,6 @@ describe("the job that reports a failed scheduled run", () => {
       "core.yml",
       "pdfium-upkeep.yml",
     ]);
-    // The witness: CodeQL is scheduled too, and is left out on purpose.
     expect(
       workflows.find(({ file }) => file === "codeql.yml")?.workflow.on,
     ).toHaveProperty("schedule");
@@ -134,7 +117,6 @@ describe("the job that reports a failed scheduled run", () => {
           .filter((id) => id !== REPORT && id !== "gate")
           .sort(),
       );
-      // Nothing waits for it, so a report that fails cannot fail a run.
       for (const [id, job] of Object.entries(jobs)) {
         expect([job.needs ?? []].flat(), id).not.toContain(REPORT);
       }
@@ -146,7 +128,6 @@ describe("the job that reports a failed scheduled run", () => {
 
     it("reports a job that timed out, which GitHub ends as cancelled, and a failed one, and nothing else", () => {
       const condition = report?.if ?? "";
-      // The witness: the condition this one replaced was false for a timeout.
       const before = "${{ failure() && github.event_name == 'schedule' }}";
       expect(fires(before, "schedule", ["success", "cancelled"])).toBe(false);
       expect(fires(before, "schedule", ["success", "failure"])).toBe(true);
@@ -167,7 +148,6 @@ describe("the job that reports a failed scheduled run", () => {
       const { concurrency } = workflow as Workflow & {
         concurrency?: { "cancel-in-progress"?: boolean | string };
       };
-      // `ci.yml` cancels only a pull request's run, and a schedule's group is its own run.
       expect([
         undefined,
         false,
@@ -189,7 +169,6 @@ describe("the job that reports a failed scheduled run", () => {
       const call = steps.at(-1);
       expect(call?.run).toBe("scripts/report-nightly-failure.sh");
       expect(call?.env).toEqual({ GH_TOKEN: "${{ github.token }}" });
-      // Only the script is fetched.
       const checkout = steps.find((step) =>
         step.uses?.startsWith("actions/checkout"),
       );
@@ -210,7 +189,6 @@ describe("the job that reports a failed scheduled run", () => {
         .filter(([, job]) => job.permissions?.issues !== undefined)
         .map(([id]) => `${file}: ${id}`),
     ]);
-    // The weekly PDFium check opens the issue that links its branch.
     expect(holders.sort()).toEqual(
       [
         ...scheduled.map(({ file }) => `${file}: ${REPORT}`),
@@ -226,10 +204,6 @@ describe("scripts/report-nightly-failure.sh", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  /**
-   * A stand-in for `gh` that records each call on a line of its own, keeps
-   * the body file `issue create` is given, and answers what the test sets.
-   */
   function fakeGh(name: string): { bin: string; dir: string } {
     const dir = join(scratch, name);
     const bin = join(dir, "bin");
@@ -333,7 +307,6 @@ describe("scripts/report-nightly-failure.sh", () => {
     expect(creates[0]).toContain("--label needs-triage");
     expect(creates[0]).toContain("--label ci");
     expect(result.calls.filter(isCall("issue comment"))).toEqual([]);
-    // The sections of an issue, in order, for an engineer who knows nothing else.
     const headings = [...result.body.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
     expect(headings).toEqual([
       "Summary",
@@ -348,7 +321,6 @@ describe("scripts/report-nightly-failure.sh", () => {
     expect(result.body).toContain("0123456789abcdef0123456789abcdef01234567");
     expect(result.body).toContain("- Core checks (Linux): failed");
     expect(result.body).toContain("- Rust contract on macOS (cli): failed");
-    // Only a job that failed is named.
     expect(result.body).not.toContain("Classify changes");
     expect(result.body).not.toContain("Restore drill");
     expect(result.body).toContain("The nightly run passes.");

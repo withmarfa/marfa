@@ -1,17 +1,9 @@
 name: PDFium upkeep
 
-# File reading pins PDFium, which reads untrusted files, and its fixes land
-# about weekly. Each week this compares the pin in
-# core/marfa-enrichment/native/manifest.txt with the newest
-# bblanchon/pdfium-binaries release. Once the pin is four weeks behind it
-# pushes a branch with the manifest moved and opens one issue, or updates the
-# open one, that links the branch.
-#
-# It opens no pull request: GitHub Actions may not create pull requests in this
+# This workflow opens no pull request: GitHub Actions may not create pull requests in this
 # repository, and one opened with the workflow's token would start no CI. A
 # person or agent opens it from the issue, adds the hashes of the new libraries
 # to `native/pdfium-libraries.txt`, and its `Core native` job decides.
-# A failed scheduled run is reported like the other scheduled workflows.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -48,8 +40,6 @@ jobs:
           if [[ "${DRY_RUN}" == "true" ]]; then args+=(--dry-run); fi
           scripts/prepare-pdfium-move.sh "${args[@]}"
 
-  # A failed scheduled run opens an issue, or comments on the one that is open.
-  # Only a schedule reports, so no pull request run can open an issue.
   # A job that reaches its timeout ends as cancelled, not failed, so a cancelled
   # job reports too.
   report-failure:

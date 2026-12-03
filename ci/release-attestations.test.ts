@@ -1,4 +1,3 @@
-// A release attests the files a person downloads and the server image, from the one job that publishes.
 import {
   chmodSync,
   mkdirSync,

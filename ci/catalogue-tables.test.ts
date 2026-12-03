@@ -18,15 +18,6 @@ const chapter = (name: (typeof CATALOGUES)[number]) =>
     "utf8",
   );
 
-/**
- * The contract's catalogues are written from the server's own definitions by
- * `conformance/scripts/catalogue-tables.ts`: the shipped types and edge types
- * in the rules crate's `builtin_catalog.json`, and the permission list, the
- * event names in the webhook vocabulary and the stream's frame schema in
- * `openapi.json`. A definition added, removed or changed changes its table, so
- * one that was not rewritten is stale in the contract. Compared as text, because
- * the table is text a reader sees.
- */
 describe("the catalogues in the contract", () => {
   const tables = catalogueTables();
 
@@ -68,8 +59,6 @@ describe("the catalogues in the contract", () => {
     }
   });
 
-  // A type under a permission's root would read as that permission in a
-  // scope, so the core refuses to register one.
   it("reserve the root of every permission as a type root", () => {
     const catalog = JSON.parse(
       readFileSync(

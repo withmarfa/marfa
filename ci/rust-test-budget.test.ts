@@ -1,27 +1,3 @@
-/**
- * Every Rust test runs on a budget, and a stuck one is stopped.
- *
- * A query that never finishes spills into an unlinked SQLite temporary file,
- * which no listing of the disk shows and which grows until the disk is full.
- * Two bounds stop it, and each covers what the other cannot:
- *
- *   - nextest's budget (`.config/nextest.toml`) kills a test still running
- *     past it, and reports it by name. It holds only while nextest is alive.
- *   - The runner `core/.cargo/config.toml` names caps the size of any file a
- *     test binary writes and the processor time it takes. The kernel enforces
- *     it, so it holds for a binary whose runner is gone, and under
- *     `cargo test` as well as nextest.
- *
- * **A green suite cannot catch a recurrence.** A workflow step that goes back
- * to `cargo test`, a Rust workspace with no nextest config, or a config with
- * a `slow-timeout` and no `terminate-after` all pass every test on a day when
- * nothing hangs, and stay green until the day something does.
- *
- * The configs are parsed, not grepped: a file that mentions
- * `terminate-after` in a comment has no budget, and only the parsed value
- * tells the two apart.
- */
-
 import { spawnSync } from "node:child_process";
 import {
   accessSync,
@@ -49,11 +25,6 @@ function toml(path: string): Table {
   return parseToml(readFileSync(path, "utf8"));
 }
 
-/**
- * The Rust workspaces: the one at `core/`, and each directory it excludes
- * that holds a manifest of its own, which Cargo then treats as a workspace
- * root in its own right.
- */
 function workspaceRoots(): string[] {
   const workspace = toml(join(CORE, "Cargo.toml")).workspace as Table;
   const excluded = (workspace.exclude as string[] | undefined) ?? [];
@@ -68,8 +39,6 @@ function workspaceRoots(): string[] {
 describe("every Rust workspace kills a test that outlives its budget", () => {
   it("finds the workspaces it is meant to be checking", () => {
     const roots = workspaceRoots();
-    // A rename that hides the Swift crate from the list should redden here
-    // rather than quietly shrink the check.
     expect(roots).toContain("core");
     expect(roots).toContain(join("core", "bindings", "swift"));
   });
@@ -104,7 +73,6 @@ describe("every Rust test binary runs under the kernel's caps", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  /** A stand-in binary that prints the two caps it was started under. */
   function probe(dir: string): string {
     mkdirSync(dir, { recursive: true });
     const path = join(dir, "probe");
@@ -129,9 +97,7 @@ describe("every Rust test binary runs under the kernel's caps", () => {
     );
     expect(entry, "a target entry covering macOS and Linux").toBeDefined();
     expect((entry?.[1] as Table).runner).toBe(runner);
-    // Cargo takes a runner named for an exact target over one matched by
-    // `cfg`, so a second entry with a runner of its own would win on the
-    // machines it names and run their tests uncapped.
+    // Cargo prefers a runner named for an exact target over one matched by `cfg`.
     for (const [key, config] of Object.entries(targets)) {
       if (key === entry?.[0]) continue;
       expect(
@@ -149,8 +115,6 @@ describe("every Rust test binary runs under the kernel's caps", () => {
     const test = probe(join(scratch, "target", "debug", "deps"));
     const program = probe(join(scratch, "target", "debug"));
 
-    // The witness: started directly, the probe reports what this process
-    // was given, so a capped answer below is the runner's doing.
     const uncapped = run(program);
     const capped = run(script, test);
 
@@ -162,13 +126,8 @@ describe("every Rust test binary runs under the kernel's caps", () => {
   });
 });
 
-/** Where a `cargo test` would run tests without nextest's budget. */
 const BYPASS = /\bcargo\s+(?:\+\S+\s+)?test\b/;
 
-/**
- * A command as the shell reads it: a backslash before a line break joins the
- * two lines, so `cargo \` with `test` on the next line is `cargo test`.
- */
 function joined(command: string): string {
   return command.replace(/\\\r?\n\s*/g, " ");
 }
@@ -198,8 +157,6 @@ function workflowCommands(): { where: string; command: string }[] {
 
 describe("no Rust test run bypasses nextest", () => {
   it("recognizes a bypass when it sees one", () => {
-    // The witness: the pattern matches the forms a bypass takes and not
-    // the command that replaces it, so the absence below is the tree's.
     expect("cargo test --locked").toMatch(BYPASS);
     expect("x && cargo +nightly test").toMatch(BYPASS);
     expect(joined("cargo \\\n  test --locked")).toMatch(BYPASS);
@@ -232,10 +189,7 @@ describe("every workflow job has a timeout", () => {
     ).jobs;
     expect(Object.keys(jobs).length).toBeGreaterThan(0);
     for (const [job, config] of Object.entries(jobs)) {
-      // A job that calls a workflow takes no timeout, which GitHub refuses
-      // there; the jobs of the workflow it calls are checked in its file.
       if (config.uses !== undefined) continue;
-      // An expression that picks between limits counts.
       expect(
         ["number", "string"],
         `${file}: ${job} runs until GitHub's six-hour default`,

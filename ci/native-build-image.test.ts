@@ -1,13 +1,7 @@
-/**
- * The native build image is installed from a snapshot of the Ubuntu archive,
- * which is out of reach at times. It is built once, from `main`, kept in
- * GitHub's cache and loaded everywhere else, and `make_build_image` uses an
- * image that is already loaded with the recipe's hash, so a run with a cache
- * hit never contacts the archive.
- */
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -110,7 +104,6 @@ describe("make_build_image", () => {
     }
   });
 
-  /** A `docker` that holds one image, labelled as the test says, and logs what it is asked. */
   function run(script: string, held: { present: boolean; label: string }) {
     const directory = mkdtempSync(join(tmpdir(), "marfa-build-image-"));
     cleanup.push(directory);
@@ -138,12 +131,9 @@ esac
         env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: directory },
       },
     );
-    let calls: string[] = [];
-    try {
-      calls = readFileSync(log, "utf8").trim().split("\n");
-    } catch {
-      // docker was never called
-    }
+    const calls = existsSync(log)
+      ? readFileSync(log, "utf8").trim().split("\n")
+      : [];
     return { ...result, calls };
   }
 

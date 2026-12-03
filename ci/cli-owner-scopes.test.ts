@@ -26,7 +26,6 @@ describe("the CLI owner sign-in scopes", () => {
         .sort(),
     ).toEqual(
       permissionNames()
-        // Given only to a connector host's own key, never asked for as a scope.
         .filter((name) => name !== "connectors.host")
         .sort(),
     );

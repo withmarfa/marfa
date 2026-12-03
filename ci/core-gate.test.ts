@@ -1,13 +1,3 @@
-/**
- * `Full CI` cannot pass over a failing run of the core's live checks. The
- * job that builds the Node module, runs the live tests and proves the Node
- * binding is the `core` job of `ci.yml`, which calls `core-live.yml` for a
- * pull request that reaches what that workflow reads, and `Full CI` waits for
- * it. A workflow of its own on `pull_request` would run beside the gate
- * instead of under it, and a merge waits only on required checks.
- * `core.yml` runs the same workflow for a push to `main`, the nightly and a
- * dispatch. `ci/full-ci-gate.test.ts` pins the gate itself.
- */
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
@@ -45,19 +35,10 @@ const needsOf = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 
 const files = readdirSync(WORKFLOWS).filter((file) => /\.ya?ml$/.test(file));
 
-/**
- * The workflows that start on a pull request. `ci.yml` is the gate, and
- * `Pull request description` is required by its own name. CodeQL analyzes
- * the tree and runs no tests, and its check is not required. Any other
- * workflow that runs the project's tests on a pull request needs to be a job
- * of `ci.yml` instead, since a merge waits only on required checks.
- */
 const ON_PULL_REQUEST = ["ci.yml", "codeql.yml", "pr-description.yml"];
 
-/** Both run a workflow for a pull request. */
 const PULL_REQUEST_EVENTS = ["pull_request", "pull_request_target"];
 
-/** The events of a workflow, which `on` names as a string, a list or a map. */
 const eventsOf = (on: Workflow["on"]): string[] =>
   typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
 
@@ -74,15 +55,12 @@ describe("the core's live checks under Full CI", () => {
 
   it("start on a pull request only as a job of ci.yml, so that no other workflow runs them beside the gate", () => {
     expect(startsOnPullRequest(all)).toEqual(ON_PULL_REQUEST);
-    // The witness: a workflow that starts on its own pull request is found.
     expect(
       startsOnPullRequest({
         ...all,
         "core.yml": { ...all["core.yml"]!, on: { pull_request: null } },
       }),
     ).toContain("core.yml");
-    // And one that names its events as a string, a list or a map, with
-    // either event that runs a workflow for a pull request.
     for (const on of [
       "pull_request",
       "pull_request_target",
@@ -113,8 +91,6 @@ describe("the core's live checks under Full CI", () => {
       needs: "changes",
       if: "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.core != 'false') }}",
       uses: CALLED,
-      // `Core checks` builds the Swift package in a pull request's run, so the
-      // live job does not build it again.
       with: {
         "swift-built":
           "${{ needs.changes.outputs.core-checks != 'false' && needs.changes.outputs.swift-package != 'false' }}",
@@ -141,9 +117,6 @@ describe("the core's live checks under Full CI", () => {
     expect(jobs.core).toEqual({ name: "Core", uses: CALLED });
     expect(Object.keys(jobs)).toEqual(["core", "report-failure"]);
     expect(needsOf(jobs["report-failure"])).toEqual(["core"]);
-    // Pushes to main share one group and none is cancelled while running, so
-    // only the newest waiting run is kept; the nightly and a dispatch each get
-    // their own.
     expect(concurrency).toEqual({
       group:
         "${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}",
@@ -154,8 +127,7 @@ describe("the core's live checks under Full CI", () => {
   it("are one workflow that only another can call, with nothing a caller's run could collide with", () => {
     const text = read("core-live.yml");
     const { on, jobs, concurrency, permissions } = workflow("core-live.yml");
-    // A called workflow's `github.workflow` is the caller's, so a group
-    // here would be the caller's own and cancel the run that called it.
+    // `github.workflow` in a called workflow is the caller's, so a group here would cancel the caller.
     expect(on).toEqual({
       workflow_call: {
         inputs: {
@@ -174,7 +146,6 @@ describe("the core's live checks under Full CI", () => {
     expect(jobs.live?.name).toBe("Rust, bindings, live");
     expect(jobs.live?.["runs-on"]).toBe("macos-26");
     expect(jobs.live?.permissions).toBeUndefined();
-    // Nothing is passed to it, so nothing needs to be.
     expect(text).not.toMatch(/\$\{\{\s*secrets\./);
   });
 });

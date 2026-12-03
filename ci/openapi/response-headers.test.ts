@@ -1,14 +1,3 @@
-/**
- * The response headers the document declares.
- *
- * Every one is set by middleware or by the error handler, so no route
- * declares them and the document's general sections do. This holds the
- * declarations to each other: the always-on headers on every response,
- * `X-Error-Code` on refusals,
- * `Retry-After` on `429` and on a write turned away for a restore, copy proof on the supported reads and
- * `Idempotency-Replayed` on the writes that take an `Idempotency-Key`. What a
- * server sends is held by the contract's fixtures.
- */
 import { describe, it, expect, beforeAll } from "vitest";
 import { document } from "./document.js";
 
@@ -20,34 +9,21 @@ interface SpecResponse {
 
 const UNIVERSAL = ["X-Marfa-Contract", "X-Request-ID"];
 
-/**
- * Operations that bypass the general request limiter. Claim has its own
- * guessing allowance.
- */
 const AHEAD_OF_THE_LIMITER = new Set(["GET /", "GET /health", "POST /owner"]);
 
-/**
- * The body cap's refusal, answered before the limiter and the idempotency
- * claim see the request, so it carries neither's headers.
- */
 const ANSWERED_AHEAD = "413";
 
-/** A body that did not arrive in time, refused before the idempotency claim. */
 const BODY_LATE = "408";
 
-/** A request naming another contract version, refused before any claim. */
 const CONTRACT_REFUSED = "412";
 
-/** Statuses an idempotency claim gives back rather than records. */
 const RELEASED = new Set([401, 403]);
 
 const METHODS = new Set(["get", "put", "post", "patch", "delete", "head"]);
 
 describe("the document declares the headers the server sets", () => {
   const spec = document;
-  /** `POST /items` -> { "200": { … }, … } */
   const operations = new Map<string, Record<string, SpecResponse>>();
-  /** The writes that take an `Idempotency-Key`. */
   const keyed = new Set<string>();
 
   beforeAll(() => {
@@ -77,10 +53,6 @@ describe("the document declares the headers the server sets", () => {
     const headers = (components.headers ?? {}) as Record<string, unknown>;
     expect(Object.keys(headers).length).toBeGreaterThan(0);
 
-    // A `$ref` into a component that does not exist renders as nothing and
-    // fails no schema check, so the reference is only worth as much as the
-    // resolution — and a header with no description names itself and says
-    // nothing, which is the state this whole file exists to leave behind.
     const undescribed = Object.entries(headers)
       .filter(([, value]) => {
         const description = (value as { description?: unknown }).description;
@@ -127,8 +99,6 @@ describe("the document declares the headers the server sets", () => {
           /^(GET|HEAD) /.test(key) && ANSWERED_AHEAD in responses,
       )
       .map(([key]) => key);
-    // Witness: the cap is declared somewhere, so the filter above reads
-    // real declarations rather than none.
     expect(
       [...operations.values()].some((responses) => ANSWERED_AHEAD in responses),
     ).toBe(true);
@@ -136,10 +106,6 @@ describe("the document declares the headers the server sets", () => {
   });
 
   it("declares X-Error-Code on error responses and not on success", () => {
-    // Every error response declares the header and every success response
-    // does not, but the OAuth doors' own errors, which carry their code in
-    // the RFC shape. The item and edge conflicts return rather than throw,
-    // and stamp the header themselves.
     const KNOWN_UNSTAMPED = new Set<string>([
       "POST /oauth/register 401",
       "POST /oauth/device-authorization 400",
@@ -179,7 +145,6 @@ describe("the document declares the headers the server sets", () => {
         }
       }
     }
-    // Claim also answers 429 through its own code-guessing allowance.
     expect(operations.get("POST /owner")).toHaveProperty("429");
     expect(refusals).toBe(operations.size - AHEAD_OF_THE_LIMITER.size + 1);
     expect(wrong.sort()).toEqual([]);
@@ -229,8 +194,6 @@ describe("the document declares the headers the server sets", () => {
   });
 
   it("declares Idempotency-Replayed on exactly the write doors", () => {
-    // The doors are the operations that take an `Idempotency-Key`, so a
-    // door added or removed moves this expectation with it.
     expect(keyed.size).toBeGreaterThan(10);
     const declaring = new Set<string>();
     for (const [key, responses] of operations) {
@@ -242,16 +205,10 @@ describe("the document declares the headers the server sets", () => {
     }
     expect([...declaring].sort()).toEqual([...keyed].sort());
 
-    // On every response, not only the success one: a replay reproduces
-    // whatever the first attempt answered, so a recorded conflict replays
-    // as a conflict and carries the header with it.
     for (const key of keyed) {
       const responses = operations.get(key);
       expect(responses, `${key} is missing from the spec`).toBeDefined();
       for (const [status, response] of Object.entries(responses ?? {})) {
-        // 401 and 403 release the claim rather than recording it, and the
-        // body cap and the body deadline refuse before the claim is made, so
-        // none of them can ever be replayed and none carries the marker.
         const released =
           RELEASED.has(Number.parseInt(status, 10)) ||
           status === ANSWERED_AHEAD ||

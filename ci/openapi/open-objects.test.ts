@@ -1,23 +1,8 @@
-/**
- * Every open object in the committed document's `components.schemas` is open
- * on purpose.
- *
- * An open object is a position whose `additionalProperties` takes any value.
- * A generated client types it as a bag of unknowns, so a position with a real
- * shape published this way leaves every client to guess what the server
- * answers. Each one is either given its shape in the document or named below with
- * the reason it stays open, and a new one fails here until it is one or the
- * other.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
 const COMMITTED = new URL("../../openapi.json", import.meta.url);
 
-/**
- * Each entry matches positions by a pattern over the path `openPositions`
- * reports, and gives the reason they stay open.
- */
 const OPEN_ON_PURPOSE: readonly { pattern: RegExp; reason: string }[] = [
   {
     pattern: /^\w+Refusal\.error\.details$/,
@@ -92,10 +77,6 @@ type Schema = Record<string, unknown>;
 const isRecord = (value: unknown): value is Schema =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/**
- * Every position under `schemas` whose `additionalProperties` takes any
- * value, as a dotted path: a property by its name, a map's values as `*`.
- */
 function openPositions(schemas: Schema): string[] {
   const found: string[] = [];
   const walk = (node: unknown, path: string): void => {

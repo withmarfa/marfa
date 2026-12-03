@@ -1,14 +1,3 @@
-/**
- * `Full CI`, the check a ruleset waits on: the job of `ci.yml` that collects
- * the rest. On a draft it is named `Draft CI`, so the required `Full CI`
- * stays expected, and blocks a merge, until the run that marking the pull
- * request ready starts has finished: a skipped job passes a required check,
- * and a draft skips most jobs. A run Dependabot starts on a pull request skips
- * it, so `Full CI` is never reported and the merge stays blocked. These tests
- * hold that it exists once, waits for every other job, and passes only when
- * each job ended as success or skipped: a failed, cancelled or abandoned job
- * fails it. They also hold which jobs a held run starts.
- */
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -44,7 +33,6 @@ const { jobs } = parse(
 ) as { jobs: Record<string, Job> };
 
 const GATE = "gate";
-/** The job that opens an issue for a failed nightly run. Nothing waits for it. */
 const REPORT = "report-failure";
 const HELD =
   "github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'";
@@ -52,7 +40,6 @@ const NAME = `\${{ ${HELD} && 'Held CI' || (github.event.pull_request.draft && '
 
 const needsOf = (job: Job | undefined): string[] => [job?.needs ?? []].flat();
 
-/** What a run's conditions read. No job of it fails and nothing cancels it. */
 interface Run {
   event: string;
   actor: string;
@@ -60,7 +47,6 @@ interface Run {
   answers: Record<Owed, boolean>;
 }
 
-/** The value of an expression of `ci.yml`, read as JavaScript. */
 function value(
   expression: string,
   run: Run,
@@ -89,14 +75,12 @@ function value(
   });
 }
 
-/** The jobs of `ci.yml` a run starts. */
 function started(run: Run): string[] {
   const results: Record<string, string> = {};
   const resultOf = (id: string): string => {
     if (results[id] !== undefined) return results[id];
     const job = jobs[id];
     const needed = needsOf(job).map(resultOf);
-    // Without a status function, a job also requires that its needs passed.
     const implicit = /\b(cancelled|failure|success|always)\(\)/.test(
       job?.if ?? "",
     )
@@ -109,7 +93,6 @@ function started(run: Run): string[] {
   return Object.keys(jobs).filter((id) => resultOf(id) === "success");
 }
 
-/** The jobs of a workflow that `Full CI` does not wait for. */
 function unwaited(all: Record<string, Job>): string[] {
   const waited = new Set(needsOf(all[GATE]));
   return Object.keys(all).filter((id) => !waited.has(id));
@@ -140,7 +123,6 @@ describe("Full CI", () => {
         "changes",
         "conformance",
       ]);
-      // The witness: the same evaluation starts the jobs for a person.
       expect(started(person)).toContain("quick-checks");
       expect(started(person)).toContain("rust-contract-score");
       expect(started(person)).toContain(GATE);
@@ -148,7 +130,6 @@ describe("Full CI", () => {
 
     it("skips the gate, so Full CI is never reported", () => {
       const gate = jobs[GATE];
-      // Even with every job answered yes, as when the classifier itself failed.
       const unclassified = { ...held, answers: classify([]) };
       expect(started(unclassified)).not.toContain(GATE);
       expect(value(gate?.name ?? "", person)).toBe("Full CI");
@@ -173,7 +154,6 @@ describe("Full CI", () => {
         .filter((id) => id !== GATE && id !== REPORT)
         .sort(),
     );
-    // The witness: the same check refuses a job nobody made a need.
     const added = {
       ...jobs,
       "a-new-job": { steps: [{ run: "true" }] },
@@ -189,11 +169,6 @@ describe("Full CI", () => {
   });
 
   it("runs after a failed job, also in a cancelled run, and is skipped when a run is cancelled with nothing failed", () => {
-    // Not `always()`: a run replaced by a newer push is cancelled with every
-    // job green or cancelled, and its gate must stay skipped, as a skipped job
-    // never reports as `Full CI`. A run the fail-fast jobs cancelled has a
-    // failed job, and its gate must still run to fail, or `Full CI` would
-    // stay expected.
     expect(jobs[GATE]?.if).toBe(
       `\${{ !(${HELD}) && (!cancelled() || contains(needs.*.result, 'failure')) }}`,
     );
@@ -212,8 +187,6 @@ describe("Full CI", () => {
       (id, after) => {
         const job = jobs[id];
         expect(needsOf(job)).toEqual(["changes", after]);
-        // Never on `main`, a nightly or a dispatch, and never for a draft,
-        // which runs no slow job.
         expect(job?.if).toBe(
           "${{ failure() && needs.changes.result == 'success' && github.event_name == 'pull_request' && !github.event.pull_request.draft }}",
         );

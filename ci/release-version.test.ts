@@ -1,4 +1,3 @@
-// Exercises the workflow's version gate.
 import {
   chmodSync,
   mkdirSync,
@@ -31,15 +30,10 @@ const script = workflow.jobs.version?.steps.find(
 )?.run;
 
 interface World {
-  /** Versions whose tags are on the remote, such as `0.1.0`. */
   tags: string[];
-  /** Versions that have a public release. */
   released: string[];
-  /** Versions that have a draft release. */
   drafts?: string[];
-  /** What the compare answers, relative to the previous release. */
   relation?: string;
-  /** The lines of `scripts/release/abandoned-versions`. */
   abandoned?: string[];
 }
 

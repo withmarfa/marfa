@@ -1,10 +1,3 @@
-/**
- * `Conformance`, the one verdict `Full CI` collects for the offline lane and
- * MCP conformance: that it exists under that name and nothing else has it,
- * that it fails for any job that ended as anything but success or skipped and
- * passes for ones the classifier skipped, and that the Rust contract shards
- * cover every file of a split project once.
- */
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -55,9 +48,7 @@ describe("the Conformance check", () => {
 
   it("waits for every conformance job, whether or not they ran", () => {
     expect(jobs.conformance?.needs).toEqual(["changes", ...CONFORMANCE_JOBS]);
-    // Not `success()`, which a skipped job fails: the classifier skips them.
     expect(jobs.conformance?.if).toBe("${{ !cancelled() }}");
-    // Every job collected is one this workflow defines.
     for (const id of CONFORMANCE_JOBS) expect(jobs[id], id).toBeDefined();
   });
 
@@ -148,10 +139,7 @@ describe("the files of each group, over its shards", () => {
       const shards = assignShards(files, count);
       expect(shards.flat().sort()).toEqual([...files].sort());
       const loads = shardLoads(shards);
-      // The slowest shard sets how long the job takes.
       expect(Math.max(...loads) / Math.min(...loads)).toBeLessThan(1.2);
-      // The witness: the weights do the work, since the longest file by
-      // itself is heavier than a fair share of the plain count.
       const heaviest = Math.max(...files.map((file) => secondsOf(file)));
       expect(heaviest).toBeGreaterThan(Math.min(...loads) / 4);
     },

@@ -1,10 +1,3 @@
-/**
- * The core and the Swift crate are two workspaces with two lockfiles, and
- * both bundle the time zone database that `jiff-tzdb` carries. A zone rule
- * that differs between a Mac app and the server would put the same series on
- * two days, so the two lockfiles must pin the same `jiff-tzdb`. Dependabot
- * moves each lockfile on its own, so this test fails when one moves alone.
- */
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +12,6 @@ interface LockedPackage {
   dependencies?: string[];
 }
 
-/** The `jiff-tzdb` version the one `jiff` 1.x of a lockfile depends on. */
 function tzdbOfJiff(lock: string): string {
   const { package: packages } = parseToml(lock) as unknown as {
     package: LockedPackage[];
@@ -33,8 +25,6 @@ function tzdbOfJiff(lock: string): string {
       dependency === "jiff-tzdb" || dependency.startsWith("jiff-tzdb "),
   );
   expect(entries, "jiff 1.x depends on jiff-tzdb").toHaveLength(1);
-  // A lockfile names the version only when it holds more than one package of
-  // that name.
   const [, named] = entries[0]!.split(" ");
   if (named !== undefined) return named;
   const tzdbs = packages.filter((p) => p.name === "jiff-tzdb");

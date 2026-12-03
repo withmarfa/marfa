@@ -1,4 +1,3 @@
-// Exercises the workflow's server image jobs.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
@@ -138,7 +137,6 @@ describe("the server image in a release", () => {
     const pushes = imageSteps.filter((step) =>
       JSON.stringify(step.with ?? {}).includes("push=true"),
     );
-    // Witness: both kinds of step exist, so the loop below holds something.
     expect(login).toHaveLength(1);
     expect(pushes).toHaveLength(1);
     for (const step of [...login, ...pushes]) {
@@ -177,7 +175,6 @@ describe("the server image in a release", () => {
     expect(tag).toBeLessThan(verify);
     expect(verify).toBeLessThan(npm);
     expect(npm).toBeLessThan(open);
-    // Signed out, so a package that is still private fails here.
     expect(publishSteps[verify]?.run).toMatch(
       /docker logout ghcr\.io[\s\S]*docker pull/,
     );

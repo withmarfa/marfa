@@ -1,26 +1,3 @@
-/**
- * Every project that has tests runs them on a budget somebody chose.
- *
- * Neither a project matched by the root config's `packages/*` glob nor the
- * inline `ci-config` project inherits the root `test` block's timeouts, so a
- * project without its own runs on Vitest's stock budget. That is not a
- * failure anyone sees as one: it surfaces as a timeout on a busy machine, in
- * a file the change under test never touched.
- *
- * **A green suite cannot catch a recurrence.** A new package with no config,
- * or a config that sets `name` and `include` and no budget, is green on a
- * quiet machine and stays green until the day something else is running.
- *
- * ## Why it resolves the config rather than reading it as text
- *
- * Having a config file is not having a budget, and a check that reasons from
- * the presence of a file, or from grepping for the word `testTimeout`, passes
- * on a config that sets only `name` and `include`. Importing the config and
- * reading the resolved number cannot be satisfied by a file that merely looks
- * right, and it follows the spread of `sharedTestBudget` without knowing that
- * is how the value arrives.
- */
-
 import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const PACKAGES_DIR = "packages";
 
-/** Packages holding at least one test file, so the ones a budget applies to. */
 function testedPackages(): string[] {
   return readdirSync(PACKAGES_DIR, { withFileTypes: true })
     .filter((e) => e.isDirectory())
@@ -58,10 +34,6 @@ async function resolvedTestOptions(
   pkg: string,
 ): Promise<Record<string, unknown>> {
   const path = resolve(PACKAGES_DIR, pkg, "vitest.config.ts");
-  // A package with no config at all is already reported by the assertion
-  // above, by name. Returning empty rather than letting the import throw
-  // keeps this assertion's own message readable instead of burying it under
-  // a module-resolution stack.
   if (!existsSync(path)) return {};
   const module = (await import(
     /* @vite-ignore */ pathToFileURL(path).href
@@ -73,12 +45,8 @@ async function resolvedTestOptions(
 
 describe("every package runs its tests on a chosen budget", () => {
   it("finds the packages it is meant to be checking", () => {
-    // Without this the whole file passes by matching nothing, which is the
-    // failure mode it exists to prevent in the packages themselves.
     const packages = testedPackages();
     expect(packages.length).toBeGreaterThanOrEqual(1);
-    // A rename that hides a known package from this list should redden here
-    // rather than quietly shrink the check.
     expect(packages).toContain("client");
   });
 

@@ -1,15 +1,4 @@
-/**
- * `pnpm test:changed` runs the tests listed in `scripts/whole-tree-tests.ts`
- * whatever the diff, since Vitest selects by import and cannot see a test
- * that reads files by path.
- *
- * **A filter that matches nothing drops its test without a sound.** Vitest
- * takes the filters as alternatives, so one that matches no file adds
- * nothing and raises no error as long as another matches. Renaming a listed
- * test would turn its entry into a no-op while the quick check stayed
- * green. Each entry has to name at least one file, and none can start with
- * a dash, which Vitest would read as an option.
- */
+// Vitest takes its file filters as alternatives, so a filter that matches nothing is silent, and one starting with a dash is read as an option.
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -20,7 +9,6 @@ import {
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-/** Test files in the tree, including ones not yet added to Git. */
 const testFiles = execFileSync(
   "git",
   ["ls-files", "--cached", "--others", "--exclude-standard", "*.test.ts"],

@@ -3,12 +3,6 @@ import { describe, expect, it } from "vitest";
 import { contractVersionOf } from "../packages/client/scripts/contract-version.js";
 import { keyedWrites } from "../scripts/keyed-writes.js";
 
-/**
- * The core keeps its own transport rather than the generated client, so the
- * contract it holds a server to is a number written into it by
- * `scripts/generate-core-contract.ts`. The freshness job reruns that script;
- * this holds the number to the document whatever the script does.
- */
 describe("the contract the core is built for", () => {
   it("is the one the document states", () => {
     const document = JSON.parse(
@@ -34,8 +28,6 @@ describe("the contract the core is built for", () => {
     const listed = [
       ...source.matchAll(/^ {4}\("([A-Z]+)", "([^"]+)"\),$/gm),
     ].map((match) => [match[1], match[2]]);
-    // The witness: the document names keyed writes, so an empty list is not
-    // a match of nothing.
     expect(keyedWrites(document).length).toBeGreaterThan(0);
     expect(listed).toEqual(keyedWrites(document));
   });

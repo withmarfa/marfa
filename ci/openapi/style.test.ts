@@ -1,10 +1,3 @@
-/**
- * The API description follows `API-STYLE.md`.
- *
- * Every rule the guide marks **(checked)** is asserted here outright, against
- * the committed `openapi.json`. A failure lists each operation, parameter,
- * response, schema or field that breaks the rule, by name.
- */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 
@@ -21,10 +14,6 @@ interface Operation {
   operation: Json;
 }
 
-/**
- * Every operation, and every request Marfa sends to a webhook, which
- * `API-STYLE.md` holds to the same rules.
- */
 function operations(doc: Json = document): Operation[] {
   const out: Operation[] = [];
   const sources: [string, unknown][] = [
@@ -52,12 +41,6 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
-/**
- * Every property of every named schema, and of every unnamed object inside
- * one: a field's own object, an array's `items`, a map's values and each
- * `allOf`, `anyOf` or `oneOf` branch. A reference is checked where it is
- * named, so the walk stops there.
- */
 function namedFields(doc: Json): { name: string; field: Json }[] {
   const out: { name: string; field: Json }[] = [];
   const schemas = ((doc.components as Json | undefined)?.schemas ??
@@ -87,10 +70,6 @@ function namedFields(doc: Json): { name: string; field: Json }[] {
   return out;
 }
 
-/**
- * A field's description. A field that refers to a named schema carries its
- * own text in an `allOf` branch beside the reference.
- */
 function fieldDescription(field: Json): string | undefined {
   if (text(field.description) !== undefined) return text(field.description);
   for (const branch of (field.allOf ?? []) as Json[]) {
@@ -101,11 +80,6 @@ function fieldDescription(field: Json): string | undefined {
   return undefined;
 }
 
-/**
- * Every field named for an ID or a time, wherever it is declared: in a named
- * schema, or inline in a request, a response or a webhook. A field holds an ID
- * when its name is `id` or ends `_id`, and a time when its name ends `_at`.
- */
 function identityFields(doc: Json): { name: string; field: Json }[] {
   const out: { name: string; field: Json }[] = [];
   const visit = (value: unknown, where: string) => {
@@ -144,11 +118,6 @@ function identityFields(doc: Json): { name: string; field: Json }[] {
 const isIdName = (name: string) => name === "id" || name.endsWith("_id");
 const isTimeName = (name: string) => name.endsWith("_at");
 
-/**
- * Whether a field carries an example: its own, one in an inline `allOf`,
- * `anyOf` or `oneOf` branch beside a reference, or the one on the named schema
- * it refers to.
- */
 function fieldHasExample(field: Json, doc: Json): boolean {
   if (field.example !== undefined) return true;
   const named = ((doc.components as Json | undefined)?.schemas ?? {}) as Record<
@@ -166,32 +135,18 @@ function fieldHasExample(field: Json, doc: Json): boolean {
   );
 }
 
-/** A response is a success when its status is `2xx` or the range `2XX`. */
 const isSuccess = (status: string) => /^2(\d\d|XX)$/.test(status);
 
-/**
- * Whether a body is raw bytes, which no example can show: a schema that is a
- * string of `format: binary`.
- */
 const isBytes = (schema: unknown) =>
   (schema as Json | undefined)?.type === "string" &&
   (schema as Json).format === "binary";
 
-/**
- * Whether a media type of a success response carries an example, on the media
- * type itself: `example`, or `examples` with at least one entry.
- */
 function mediaTypeHasExample(media: Json): boolean {
   return (
     media.example !== undefined || Object.keys(media.examples ?? {}).length > 0
   );
 }
 
-/**
- * The rules checked against every operation, parameter, response, schema and
- * field, each with the sentence a failure reports. The limits are the ones
- * `API-STYLE.md` sets.
- */
 const RULES = {
   summaryForm:
     "every summary starts with a capital letter, is at most 32 characters and has no final period",
@@ -217,7 +172,6 @@ const RULES = {
 
 const BOOLEAN_WORDS = new Set(["true", "false", "1", "0", "yes", "no"]);
 
-/** What breaks each rule, named so a failure says where to look. */
 function violations(doc: Json): Record<keyof typeof RULES, string[]> {
   const found: Record<keyof typeof RULES, string[]> = {
     summaryForm: [],
@@ -465,8 +419,6 @@ describe("the API description follows API-STYLE.md", () => {
   });
 
   it("gives each shared parameter one text everywhere", () => {
-    // On the stream the reach resumes a copy rather than certifying one
-    // read, so it carries its own text, as API-STYLE.md allows.
     const ownMeaning = new Set(["GET /events X-Marfa-Reach"]);
     const texts = new Map<string, Set<string>>();
     for (const { key, operation } of operations()) {
@@ -479,8 +431,6 @@ describe("the API description follows API-STYLE.md", () => {
         )
           continue;
         if (ownMeaning.has(`${key} ${name}`)) continue;
-        // A listing a device walks reads a larger `limit` as its bound
-        // instead of refusing it, so its `limit` has a text of its own.
         const schema = parameter.schema as Json | undefined;
         const kind =
           name === "limit" && schema?.maximum === undefined
@@ -497,8 +447,6 @@ describe("the API description follows API-STYLE.md", () => {
   });
 
   it("gives each shared refusal one text everywhere", () => {
-    // Keyed by the status and the refusal component a response points at, so
-    // a door declaring the shared refusal in its own words is caught too.
     const shared = new Map([
       ["401", "UnauthorizedRefusal"],
       ["412", "ContractMismatchRefusal"],
@@ -507,11 +455,6 @@ describe("the API description follows API-STYLE.md", () => {
       ["503", "WriteContentionRefusal"],
       ["500", "InternalErrorRefusal"],
     ]);
-    // A restore, of a body or of a backup, takes no body cap, so its 413 is a
-    // row larger than a write takes. Claim checks machine-issued setup proof
-    // and its own persistent guessing allowance. A password replacement also
-    // answers 401 to a wrong current password. Each carries its own text, as
-    // API-STYLE.md allows.
     const ownMeaning = new Set([
       "POST /restore 413",
       "POST /backups/{instance_id}/{name}/restore 413",
@@ -544,7 +487,6 @@ describe("the API description follows API-STYLE.md", () => {
     }
   });
 
-  /** Every summary and description in the document, general sections included. */
   function prose(): string[] {
     const out: string[] = [];
     const visit = (value: unknown, key?: string) => {

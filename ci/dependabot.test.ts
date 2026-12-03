@@ -1,9 +1,3 @@
-/**
- * Dependabot updates an npm folder by running `pnpm update -r` in it, and pnpm
- * works in the nearest workspace it finds above. A folder the root workspace
- * does not list, and that has no workspace file of its own, is updated as the
- * root's packages are and ends in "No files were updated".
- */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

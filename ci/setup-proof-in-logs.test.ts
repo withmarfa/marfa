@@ -51,7 +51,6 @@ describe("the logs a failing check prints", () => {
             line,
           ),
         )
-        // The refusal check only reads the log for a phrase.
         .filter((line) => !line.includes("grep -q"));
       for (const line of printing)
         expect(line, line).toContain("redact_setup_proof");
@@ -76,7 +75,6 @@ describe("a failure path that prints a log", () => {
     );
     const output = run.stdout + run.stderr;
     expect(run.status).toBe(1);
-    // The witness: the failure printed the log, and only the proof is gone.
     expect(output).toContain("setup code: [redacted]");
     expect(output.includes(CODE), "the output holds the code").toBe(false);
     expect(output.includes("0f9a1b"), "the output holds the ticket").toBe(

@@ -9,11 +9,6 @@ interface Row {
   status: string;
 }
 
-/**
- * The table of codes in the errors chapter is the contract's own list. The
- * Rust server's `app/refusal.rs` holds its codes and statuses to it in a
- * unit test; this holds `openapi.json` to it.
- */
 function tableRows(): Row[] {
   const chapter = readFileSync(CHAPTER, "utf8");
   const start = chapter.indexOf("<!-- errors-table:start -->");
@@ -27,7 +22,6 @@ function tableRows(): Row[] {
   ].map((row) => ({ code: row[1]!, status: row[2]! }));
 }
 
-/** Every code an error response in the document can carry. */
 function documentCodes(): Set<string> {
   const codes = new Set<string>();
   const walk = (node: unknown): void => {

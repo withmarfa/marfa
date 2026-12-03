@@ -1,11 +1,5 @@
 name: Core
 
-# The core's live checks, `core-live.yml`, on a push to `main`, the nightly
-# and a dispatch. A pull request runs them as the `core` job of `ci.yml`,
-# which `Full CI` waits for, when `scripts/ci-required.ts` says the change can
-# affect them; a draft runs none of them. A push to `main` also runs them for
-# the Rust server the live tests boot, so a server pull request does not hold
-# a macOS runner. Push paths omit changes the live tests do not read.
 on:
   push:
     branches: [main]
@@ -21,11 +15,7 @@ on:
     - cron: "47 3 * * *"
   workflow_dispatch:
 
-# Every push to `main` shares one group and none is cancelled while it runs:
-# GitHub lets the running run finish, keeps only the newest waiting one and
-# cancels the older waiting ones. The nightly and a dispatch each get their
-# own group. A release that finds its commit's run cancelled tags the newest
-# commit whose run passed.
+# A push to `main` is never cancelled; GitHub keeps only the newest waiting run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: false
@@ -38,8 +28,6 @@ jobs:
     name: Core
     uses: ./.github/workflows/core-live.yml
 
-  # A failed nightly run opens an issue, or comments on the one that is open.
-  # Only a schedule reports, so no pull request run can open an issue.
   # A job that reaches its timeout ends as cancelled, not failed, so a cancelled
   # job reports too.
   report-failure:

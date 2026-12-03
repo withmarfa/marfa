@@ -1,14 +1,3 @@
-/**
- * The two jobs that prove `marfa-enrichment`: the native build on x86_64 Linux
- * and the fault-injection tests. A reader that is confined by Landlock and
- * seccomp can only be shown confined on the kernel and the CPU it ships for,
- * and a green run that never built the native readers, never counted a read's
- * sandbox or never fuzzed would vouch for nothing. The fuzz is a job of its
- * own that only the nightly runs.
- *
- * The workflow is parsed, not grepped, so a step that only mentions a command
- * in a comment does not count.
- */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
@@ -66,8 +55,6 @@ describe("the native build", () => {
     expect(text).not.toContain("fuzz.sh");
     expect(text).not.toContain("fuzz/");
     expect(JSON.stringify(native)).not.toContain("fuzz");
-    // The witness: the target is the one a Linux kernel without emulation
-    // can hold to `Full`.
     expect(native?.env?.TARGET).toBe("x86_64-unknown-linux-musl");
   });
 
@@ -102,7 +89,6 @@ describe("the native build", () => {
     expect(save?.with?.key).toBe("${{ steps.key.outputs.key }}");
     expect(save?.if).toContain("github.ref == 'refs/heads/main'");
     expect(restore?.if).toBeUndefined();
-    // What is cached is what the manifest pins: downloads and PDFium's library.
     for (const step of [restore, save]) {
       expect(step?.with?.path).toContain("marfa-native/downloads");
       expect(step?.with?.path).toContain("marfa-native/archives");
@@ -123,12 +109,10 @@ describe("the native build", () => {
   it("leaves NOTICES.txt as the build makes it, and checks that it exists", () => {
     const text = runs(native);
     expect(text).toContain("NOTICES.txt");
-    // The witness: the patterns recognize a step that writes to it.
     const writes =
       /(>>?\s*"?[^\s"]*NOTICES\.txt|\b(sed|tee|rm)\b[^\n]*NOTICES\.txt)/;
     expect('echo x >> "$out/NOTICES.txt"').toMatch(writes);
     expect("sed -i s/a/b/ NOTICES.txt").toMatch(writes);
-    // Nothing in the workflow writes to it.
     expect(text).not.toMatch(writes);
   });
 });
@@ -161,11 +145,9 @@ describe("the fuzz job", () => {
     expect(Object.keys(workflow.on.workflow_dispatch.inputs)).toEqual([
       "macos",
     ]);
-    // The witness: the other scheduled-only jobs state the event the same way.
     expect(jobs["rust-contract-macos"]?.if).toContain(
       "github.event_name == 'schedule'",
     );
-    // No other job runs the fuzz.
     for (const [name, job] of Object.entries(jobs))
       if (name !== "core-fuzz")
         expect(runs(job), name).not.toContain("fuzz.sh");
@@ -219,7 +201,6 @@ describe("the fault-injection job", () => {
     expect(text).toContain(
       "cargo clippy --locked -p marfa-enrichment --all-targets --features fault-injection",
     );
-    // The first run's report is read before the second writes over it.
     const first = text.indexOf("cargo nextest run --locked --workspace");
     const report = text.indexOf("scripts/report-flaky.py", first);
     const second = text.indexOf("--features fault-injection", report);
@@ -249,8 +230,6 @@ describe("the gate and the nightly", () => {
     const night = forNightly();
     expect(night["core-native"]).toBe(false);
     expect(night["core-fault-injection"]).toBe(false);
-    // The witness: the nightly does run `Core checks`, which holds the
-    // fault-injection tests on macOS.
     expect(night["core-checks"]).toBe(true);
   });
 

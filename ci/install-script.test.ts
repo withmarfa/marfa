@@ -1,11 +1,3 @@
-/**
- * `scripts/install.sh` installs the `marfa` command line, `marfa-server` and the
- * tunnel connector from a release. It installs nothing it has not checked: the
- * archive must match its line in the release's checksum file, GitHub's proof
- * that Marfa's release workflow made the release must hold where a tool can
- * check it, `marfa` and `marfa-server` in it must run and report the release
- * asked for, and a connector must run.
- */
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -40,10 +32,6 @@ afterEach(() => {
   }
 });
 
-/**
- * The programs the script needs, linked into one folder, so a test's PATH holds
- * neither the GitHub CLI nor cosign unless the test puts a stand-in there.
- */
 let tools: string | undefined;
 function systemTools(): string {
   if (tools === undefined) {
@@ -91,13 +79,6 @@ function folder(): string {
   return directory;
 }
 
-/**
- * A release folder with all three archives, each holding `marfa`, `marfa-server`
- * and the connector. Each program says `<program> <version>`, unless `says` gives another
- * answer for one, or `programs` leaves one out. The connector says what
- * Cloudflare's does unless `connector` is "broken" (it does not run) or "none"
- * (the release is from before it shipped).
- */
 function release(
   version: string,
   options: {
@@ -363,7 +344,6 @@ describe("it installs nothing it cannot vouch for", () => {
     );
   });
 
-  /** A machine that answers `uname -s` and `uname -m` as given, and `sysctl` as an Intel or Apple silicon Mac does. */
   function machine(kernel: string, cpu: string, appleSilicon = false) {
     const fake = folder();
     writeFileSync(
@@ -411,13 +391,10 @@ describe("it checks who made the release before it installs anything", () => {
     "https://github.com/withmarfa/marfa/.github/workflows/release.yml@refs/tags/v0.0.23";
 
   interface Stand {
-    /** An older gh has no `attestation` command; an older cosign cannot read GitHub's bundles. */
     old?: boolean;
-    /** gh answers `gh auth token` with an error when it is not signed in. */
     signedIn?: boolean;
   }
 
-  /** A program that logs its arguments and exits as asked. */
   function standIn(
     path: string,
     name: string,
@@ -446,7 +423,6 @@ case "$1" in version) echo "GitVersion: v2.2.0"; exit 0 ;; esac\n`;
     chmodSync(join(path, name), 0o755);
   }
 
-  /** The real curl, except that GitHub's attestation API answers with one bundle, or with `status`. */
   function curlStandIn(path: string, log: string, status = 200) {
     const real = execFileSync("sh", ["-c", "command -v curl"], {
       encoding: "utf8",
@@ -606,7 +582,6 @@ exec "${real}" "$@"
     const real = execFileSync("sh", ["-c", "command -v curl"], {
       encoding: "utf8",
     }).trim();
-    // GitHub's address answers from the local release, as the script's own tests do not.
     writeFileSync(
       join(path, "curl"),
       `#!/bin/sh

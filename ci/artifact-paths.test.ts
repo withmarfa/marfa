@@ -1,9 +1,3 @@
-/**
- * `actions/upload-artifact` refuses a path with a `..` segment, or a `.` segment after the first, and
- * failing there both turns the step red and loses what it was keeping. A path
- * can hide the segment in a variable, so each is read through the environment
- * the workflow gives it.
- */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
@@ -26,7 +20,6 @@ interface Workflow {
   jobs: Record<string, Job>;
 }
 
-/** A variable's value, from the job or workflow, or a step's `$GITHUB_ENV` line. */
 function valueOf(name: string, job: Job, workflow: Workflow): string | null {
   const declared = job.env?.[name] ?? workflow.env?.[name];
   if (declared !== undefined) return declared;
@@ -136,8 +129,7 @@ describe("what upload-artifact is given", () => {
 });
 
 describe("a job's env", () => {
-  // GitHub does not give `jobs.<id>.env` the `runner` context, so a value that
-  // names it stops the workflow from starting at all.
+  // `jobs.<id>.env` has no `runner` context; naming it stops the workflow from starting.
   it.each(files)("%s names no runner context in a job's env", (file) => {
     for (const [id, job] of Object.entries(read(file).jobs)) {
       for (const [name, value] of Object.entries(job.env ?? {})) {

@@ -1,8 +1,3 @@
-/**
- * `scripts/check-pr-description.ts`, pinned: what counts as a description
- * that follows the pull request template, and that the check runs on its own
- * workflow so editing a description reruns nothing else.
- */
 import { spawnSync } from "node:child_process";
 import {
   mkdtempSync,
@@ -243,7 +238,6 @@ describe("pr-description.yml", () => {
           on?: { pull_request?: { types?: string[] } | null };
         }
       ).on;
-      // A pull request trigger with no types never runs on an edit.
       return on?.pull_request?.types?.includes("edited") === true;
     });
     expect(editing).toEqual(["pr-description.yml"]);

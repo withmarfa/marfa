@@ -1,7 +1,5 @@
 name: Release
 
-# Builds, verifies, and publishes release artifacts.
-
 on:
   push:
     tags:
@@ -12,7 +10,6 @@ on:
         description: "The version a tag would carry, for a dry run that publishes nothing"
         required: true
 
-# Never cancel a release in flight.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -64,8 +61,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/release/require-core-run.sh
           sparse-checkout-cone-mode: false
-      # `core.yml` has a path filter, so a commit often has no run of its own;
-      # the script says which run vouches for it.
       - name: Require a green Core run for this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,16 +100,11 @@ jobs:
             echo "::error::The tag names no major.minor.patch version of up to six digits each."
             exit 1
           fi
-          # A release is the previous one's patch plus one, or the next minor
-          # at patch 0 (a new minor is for a breaking change). It never goes
-          # back, never skips, and stays at major 0: a 1.x needs this gate
-          # changed on purpose.
           IFS=. read -r major minor patch <<< "$version"
           if [ "$major" != 0 ]; then
             echo "::error::$version has a major above 0; this gate releases only 0.minor.patch versions."
             exit 1
           fi
-          # A lookup that errs fails the step; it is never read as true or false.
           released() {
             local answer
             if answer=$(gh release view "v$1" --json isDraft --jq .isDraft 2>&1); then
@@ -128,9 +118,7 @@ jobs:
           }
           key() { echo $(($1 * 1000000000000 + $2 * 1000000 + $3)); }
           want=$(key "$major" "$minor" "$patch")
-          # Every v* tag counts; one that is not a plain version is not a release.
-          # The remote is read without a pipe, whose empty answer would fail the
-          # step unexplained.
+          # Read without a pipe, whose empty answer would fail the step unexplained.
           remote_tags=$(git ls-remote --tags --refs origin 'refs/tags/v*')
           abandoned=" "
           while read -r line || [ -n "$line" ]; do
@@ -164,7 +152,6 @@ jobs:
             fi
             if [ "$tag_key" -gt "$want" ]; then above+=("$tag"); fi
           done <<< "$remote_tags"
-          # A higher version that is only tagged is waiting on this one.
           for tag in "${above[@]}"; do
             state=$(released "$tag")
             if [ "$state" = "true" ]; then
@@ -184,7 +171,6 @@ jobs:
             IFS=. read -r _ previous_minor previous_patch <<< "$previous"
             next_patch="0.$previous_minor.$((previous_patch + 1))"
             next_minor="0.$((previous_minor + 1)).0"
-            # An abandoned version takes its number with it.
             while [[ "$abandoned" == *" $next_patch "* ]]; do
               next_patch="0.$previous_minor.$((${next_patch##*.} + 1))"
             done
@@ -214,9 +200,6 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "building $version from $GITHUB_SHA"
 
-  # Only `ci.yml` on `main` saves the native cache, and only for x86_64 Linux,
-  # so this build starts with a cold PDFium.
-  #
   # PDFium is built against the system C++ library, so `libpdfium.a` holds the
   # macOS SDK's version and paths, and its hash in `pdfium-libraries.txt` holds
   # only for the Xcode named here. This is the only job that builds PDFium on a
@@ -250,7 +233,6 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # fetch-cloudflared.sh reads cloudflared's Go modules with `go version -m`.
       - name: Install cmake, ninja and go if the runner lacks them
         run: |
           missing=()
@@ -384,7 +366,6 @@ jobs:
             bash scripts/release/sign-binary.sh "$RUNNER_TEMP/build/$program"
           done
 
-      # The same shape of archive as a release's, signed by no identity.
       - name: Sign the programs ad hoc, for a dry run
         if: github.event_name != 'push'
         run: |
@@ -394,7 +375,6 @@ jobs:
             codesign --verify --strict "$RUNNER_TEMP/build/$program"
           done
 
-      # A tag run holds every program in the archive to the release's team.
       - name: Pack the programs and run them from the archive
         env:
           MARFA_EXPECT_TEAM: ${{ github.event_name == 'push' && secrets.APPLE_TEAM_ID || '' }}
@@ -421,7 +401,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Both targets build on x86_64 in Docker, statically linked against musl.
   programs-linux:
     name: Build the programs (${{ matrix.arch }} Linux)
     needs: version
@@ -474,7 +453,6 @@ jobs:
 
       - name: Choose the folder for downloads and results
         run: echo "MARFA_NATIVE_ROOT=$RUNNER_TEMP/marfa-native" >> "$GITHUB_ENV"
-      # The x86_64 key is the one `ci.yml`'s `Core native (x86_64 Linux)` job saves.
       - name: Key the cache on the pins, the patches and the build scripts
         id: key
         run: echo "key=${{ matrix.cache }}-$RUNNER_OS-${{ hashFiles('core/marfa-enrichment/native/manifest.txt', 'core/marfa-enrichment/native/patches/**', 'core/marfa-enrichment/native/build.sh', 'core/marfa-enrichment/native/pdfium.sh', 'core/marfa-enrichment/native/tesseract.sh', 'core/marfa-enrichment/native/models.sh', 'core/marfa-enrichment/native/lib.sh', 'core/marfa-enrichment/native/linux/**') }}" >> "$GITHUB_OUTPUT"
@@ -487,12 +465,9 @@ jobs:
             ${{ runner.temp }}/marfa-native/archives
           key: ${{ steps.key.outputs.key }}
 
-      # The image is restored from the cache, never built from the package
-      # archive when the cache holds it; `main` saves it.
       - name: Make the build image
         uses: ./.github/actions/native-build-image
 
-      # The arm64 programs are built here on x86_64 and read a sample under emulation.
       - name: Set up emulation for arm64
         if: matrix.arch == 'aarch64'
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -554,7 +529,6 @@ jobs:
       - name: Read a text file, a PDF and a picture with the server unpacked from the archive
         run: bash scripts/release/prove-reading.sh "$RUNNER_TEMP/archive/marfa-$VERSION-linux-${{ matrix.arch }}.tar.gz" core/marfa-enrichment/fixtures
 
-  # The formula is kept apart from the release's files because it is not part of the release.
   collect:
     name: Collect the release
     needs: [version, sign, programs-linux]
@@ -591,7 +565,6 @@ jobs:
           bash scripts/release/write-formula.sh "$VERSION" "$RUNNER_TEMP/artifacts/marfa-$VERSION-checksums.txt" > "$RUNNER_TEMP/formula/marfa.rb"
           cat "$RUNNER_TEMP/formula/marfa.rb"
 
-      # Exactly the five the publish job reads, by name.
       - name: Hold the artifacts to the five a release carries
         working-directory: ${{ runner.temp }}/artifacts
         run: |
@@ -617,8 +590,6 @@ jobs:
           path: ${{ runner.temp }}/formula/marfa.rb
           if-no-files-found: error
 
-  # A tag pushes each image untagged, by digest; the publish job adds the tags.
-  # The push repeats the build from the builder's cache, so what booted is what is pushed.
   image:
     name: Build the server image (${{ matrix.platform }})
     needs: [version, programs-linux]
@@ -825,8 +796,6 @@ jobs:
           present=()
           missing=()
           npm_packages=()
-          # `npm view` answers E404 for a missing package and nothing for a
-          # missing version.
           npm_state() {
             local found err
             err=$(mktemp)
@@ -870,7 +839,6 @@ jobs:
           PACKAGES: ${{ steps.plan.outputs.npm }}
         run: |
           for name in $PACKAGES; do
-            # A fresh identity for each exchange, as `npm publish` mints one.
             if ! identity=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | jq -r .value) \
               || [ -z "$identity" ] || [ "$identity" = null ]; then
@@ -903,11 +871,7 @@ jobs:
           name: release-${{ needs.version.outputs.version }}
           path: artifacts
 
-      # A release already there keeps the files it holds, which a registry may
-      # already have: a full re-run rebuilds them. A draft is given only the
-      # files it lacks, and only when it was made for this commit: its
-      # `target_commitish` is the commit it was created with (the API keeps it
-      # for a tag that exists). `Read the version` has refused a public release.
+      # A re-run rebuilds the files, and a registry may already hold the earlier ones, so a draft is given only the files it lacks.
       - name: Draft the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -948,9 +912,6 @@ jobs:
           cd "$RUNNER_TEMP/held"
           sha256sum -c "marfa-$VERSION-checksums.txt"
 
-      # The files a person downloads, as the draft holds them, and the
-      # checksum file that vouches for the archives. Only a tag reaches this
-      # job, so a dry run attests nothing.
       - name: Attest the archives and the checksum file
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -970,7 +931,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # A version tag is never moved once made; `latest` follows it either way.
       - name: Tag the server image
         run: |
           for arch in amd64 arm64; do
@@ -1046,7 +1006,6 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
-      # Signed out, as a person pulls it, so a private package fails here.
       - name: Check the published server image
         run: |
           docker logout ghcr.io
