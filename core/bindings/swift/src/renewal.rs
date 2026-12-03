@@ -125,16 +125,16 @@ pub(crate) struct Renewal {
     ended: AtomicBool,
     /// The last token a renewal answered, so a folder opened later starts with it rather than with one already refused.
     latest: Mutex<Option<String>>,
-    /// Held while the app renews. Each folder has a transport of its own,
-    /// whose lock covers only that folder, and a second exchange of one
-    /// refresh token is a replay that can end the whole sign-in.
-    ///
-    /// Taken under a transport's `renewing` lock, and never the other way
-    /// round: nothing here calls back into a transport.
-    ///
-    /// The store's connection is not taken under it (`on_renewed` runs after it
-    /// is released, and only tries the connection), and `latest` is taken under
-    /// it only briefly.
+    // Held while the app renews. Each folder has a transport of its own,
+    // whose lock covers only that folder, and a second exchange of one
+    // refresh token is a replay that can end the whole sign-in.
+    //
+    // Taken under a transport's `renewing` lock, and never the other way
+    // round: nothing here calls back into a transport.
+    //
+    // The store's connection is not taken under it (`on_renewed` runs after it
+    // is released, and only tries the connection), and `latest` is taken under
+    // it only briefly.
     asking: Mutex<()>,
 }
 
