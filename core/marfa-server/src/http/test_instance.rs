@@ -1,5 +1,3 @@
-//! A throwaway instance the router tests send requests to.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -19,7 +17,6 @@ pub struct Instance {
     pub app: Arc<App>,
     pub public: Router,
     pub control: Router,
-    /// A key holding no permission.
     pub key: String,
 }
 

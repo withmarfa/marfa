@@ -47,7 +47,6 @@ pub async fn run(
     Ok(json_answer(StatusCode::OK, &ended.to_json()))
 }
 
-/// Takes the server's clock as right, which ends a hold on clean-up.
 pub async fn confirm_clock(State(app): State<Arc<App>>, caller: Caller, uri: Uri) -> Answer {
     caller.require(Permission::InstanceMaintain)?;
     query::only(&uri, &[])?;

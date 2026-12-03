@@ -1,5 +1,3 @@
-//! An in-memory S3 fixture with controllable failures, delays, and bucket switching.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,21 +14,15 @@ use tokio::sync::{Notify, oneshot};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
-    /// Every answer leaves out the objects' `x-amz-meta-` headers, as some proxies do.
+    /// Every answer leaves out the objects' `x-amz-meta-` headers, as a store that drops metadata does.
     StripMetadata,
-    /// The next write lands, then the endpoint reaches the other bucket.
     SwapAfterPut,
-    /// The next `HEAD` that finds its object answers, then the endpoint reaches the other bucket.
     SwapAfterHead,
-    /// Every request answers `404`, as a deleted bucket or a misrouted proxy does.
     AllNotFound,
-    /// A body is sent in this many pieces, one a second.
     Trickle(u64),
-    /// The next this many marker reads answer as normal, and every request after them `404`.
     NotFoundAfterMarkers(u32),
 }
 
-/// A multipart upload begun and not yet completed or aborted.
 #[derive(Clone, Debug, Default)]
 struct Upload {
     key: String,
@@ -38,61 +30,45 @@ struct Upload {
     parts: std::collections::BTreeMap<u32, Vec<u8>>,
 }
 
-/// A continuation token a store gets wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Token {
-    /// The last page carries an empty one.
     Empty,
-    /// Every page is the first and carries the same one.
     Repeated,
 }
 
-/// An object's bytes and the `x-amz-meta-` headers it was written with.
 #[derive(Clone, Debug, Default)]
 pub struct Object {
     bytes: Vec<u8>,
     metadata: Vec<(String, String)>,
-    /// Another for each write, as a store's ETag changes when an object is written again.
     etag: String,
-    /// The class a listing gives it; none where the store names none.
     class: Option<String>,
-    /// The Intelligent-Tiering archive tier a `HEAD` of it answers.
     tier: Option<String>,
-    /// Restored from an archive: it keeps its class, and a `HEAD` answers `x-amz-restore`.
+    /// Restored from an archive: it keeps its class, and a `HEAD` answers `x-amz-restore`:
+    /// https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html
     restored: bool,
 }
 
 #[derive(Default)]
 struct Held {
     objects: HashMap<String, Object>,
-    /// The bucket the endpoint reaches after `swap_buckets`.
     other: HashMap<String, Object>,
     mode: Option<Mode>,
     refused: Vec<String>,
     requests: Vec<(Method, String)>,
-    /// Every request's path, as it was written on the wire.
     paths_as_sent: Vec<String>,
-    /// The next deletion waits for this, and lands even if its request is given up.
     late_delete: Option<Arc<Notify>>,
-    /// The next marker read says so on the sender and waits for the receiver.
     marker_held: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     landed: usize,
-    /// The next write under this prefix is answered as refused and kept in `late` until landed.
     late_next: Option<String>,
     late: Vec<(String, Object)>,
-    /// The next this many listings leave out every object whose key starts with the prefix.
     omitted: Option<(String, u32)>,
-    /// The next `GET` of the key finds this object in place of the one there.
     replaced: Option<(String, Object)>,
-    /// Every `GET` of the key answers with this status and error code.
     failing_gets: Vec<(String, StatusCode, String)>,
     uploads: HashMap<String, Upload>,
     next_upload: u64,
     writes: u64,
-    /// The most keys one listing answers, where a store pages them smaller than asked.
     page: Option<usize>,
     token: Option<Token>,
-    /// Every `HEAD` of the key answers with this status, or never answers.
     failing_heads: Vec<(String, Option<StatusCode>)>,
 }
 
@@ -136,7 +112,6 @@ fn range_of(headers: &HeaderMap, size: usize) -> Option<(usize, usize)> {
     Some((first, last))
 }
 
-/// The keys a bulk `POST /<bucket>?delete` names, as the paths their objects are kept at.
 fn named_for_deletion(bucket: &str, body: &[u8]) -> Vec<(String, String)> {
     String::from_utf8_lossy(body)
         .split("<Key>")
@@ -168,7 +143,6 @@ fn xml(body: String) -> Response {
         .unwrap()
 }
 
-/// Begins, fills, completes and aborts multipart uploads, as S3 does.
 async fn multipart(
     held: Arc<Mutex<Held>>,
     method: &Method,
@@ -231,7 +205,6 @@ async fn multipart(
     }
 }
 
-/// The prefix of a `ListObjectsV2` request, percent-decoded.
 fn listed_prefix(query: &str) -> Option<String> {
     let pairs: Vec<(&str, &str)> = query
         .split('&')
@@ -247,7 +220,6 @@ fn listed_prefix(query: &str) -> Option<String> {
     percent_decoded(raw, true)
 }
 
-/// `raw` with its percent escapes decoded, and `+` read as a space in a query.
 fn percent_decoded(raw: &str, in_query: bool) -> Option<String> {
     let mut decoded = Vec::new();
     let mut bytes = raw.bytes();
@@ -264,8 +236,6 @@ fn percent_decoded(raw: &str, in_query: bool) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// The objects of `bucket` under `prefix` after the key `after` names, as many as one page holds,
-/// but for those `omitted` leaves out.
 fn listing(held: &mut Held, bucket: &str, prefix: &str, after: Option<String>) -> Response {
     let under = format!("{bucket}/{prefix}");
     let left_out = match held.omitted.take() {
@@ -540,7 +510,8 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
                     "ongoing-request=\"false\", expiry-date=\"Fri, 21 Dec 2040 00:00:00 GMT\"",
                 );
             }
-            // A store names a class on a `HEAD` unless it is the default one.
+            // A store names a class on a `HEAD` unless it is the default one:
+            // https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html
             if let Some(class) = class.filter(|class| class != "STANDARD") {
                 builder = builder.header("x-amz-storage-class", class);
             }
@@ -594,8 +565,6 @@ async fn answer(State(held): State<Arc<Mutex<Held>>>, request: Request) -> Respo
     }
 }
 
-/// Removes the named objects, or, with a late deletion armed, leaves that to a task of its own
-/// that carries it out once released, whether or not this request is still waiting.
 async fn delete(held: Arc<Mutex<Held>>, named: Vec<(String, String)>) -> Response {
     let (mode, late) = {
         let mut held = held.lock().unwrap();
@@ -639,7 +608,6 @@ impl FakeS3 {
         FakeS3 { endpoint, held }
     }
 
-    /// The settings that name this store, in `bucket` under `prefix`. It listens on loopback.
     pub fn settings(&self, bucket: &str, prefix: &str) -> Vec<(String, String)> {
         [
             ("MARFA_OBJECT_STORE_BUCKET", bucket),
@@ -658,7 +626,6 @@ impl FakeS3 {
         self.held.lock().unwrap().mode = Some(mode);
     }
 
-    /// Holds the next marker read until released, and answers when it arrives.
     pub fn hold_marker(&self) -> (oneshot::Sender<()>, oneshot::Receiver<()>) {
         let (release, released) = oneshot::channel();
         let (began, arrived) = oneshot::channel();
@@ -671,7 +638,6 @@ impl FakeS3 {
         held.objects.get(key).map(|object| object.bytes.clone())
     }
 
-    /// The storage class the object at `key` lists in; none where it names none or it is absent.
     pub fn class_of(&self, key: &str) -> Option<String> {
         let held = self.held.lock().unwrap();
         held.objects
@@ -679,7 +645,6 @@ impl FakeS3 {
             .and_then(|object| object.class.clone())
     }
 
-    /// The object at `key` as the store holds it, metadata included.
     pub fn stored(&self, key: &str) -> Option<Object> {
         self.held.lock().unwrap().objects.get(key).cloned()
     }
@@ -692,14 +657,10 @@ impl FakeS3 {
             .insert(key.to_string(), object);
     }
 
-    /// Puts `object` at `key` just before the next `GET` of it reads it, as a write that lands
-    /// between a listing and a read does.
     pub fn replace_before_next_get(&self, key: &str, object: Object) {
         self.held.lock().unwrap().replaced = Some((key.to_string(), object));
     }
 
-    /// Answers every `GET` of `key` with `status` and the error `code`, as a store does for an
-    /// object it cannot give.
     pub fn fail_gets(&self, key: &str, status: StatusCode, code: &str) {
         self.held
             .lock()
@@ -708,7 +669,6 @@ impl FakeS3 {
             .push((key.to_string(), status, code.to_string()));
     }
 
-    /// Answers every `GET` of `key` as the object's own again, after `fail_gets`.
     pub fn answer_gets(&self, key: &str) {
         self.held
             .lock()
@@ -717,36 +677,30 @@ impl FakeS3 {
             .retain(|(at, ..)| at != key);
     }
 
-    /// Puts bytes at `key` with no metadata, as a write the server did not make.
     pub fn put_object(&self, key: &str, bytes: &[u8]) {
         let held = &mut *self.held.lock().unwrap();
         let object = held.written(bytes.to_vec(), Vec::new());
         held.objects.insert(key.to_string(), object);
     }
 
-    /// Puts bytes at `key` under the ETag the object there has, as a store's own rot does.
     pub fn rot_object(&self, key: &str, bytes: &[u8]) {
         let held = &mut *self.held.lock().unwrap();
         let object = held.objects.get_mut(key).unwrap();
         object.bytes = bytes.to_vec();
     }
 
-    /// Refuses with `403` every write of an object whose key starts with `prefix`.
     pub fn refuse_writes(&self, prefix: &str) {
         self.held.lock().unwrap().refused.push(prefix.to_string());
     }
 
-    /// Takes every write again after `refuse_writes`.
     pub fn allow_writes(&self) {
         self.held.lock().unwrap().refused.clear();
     }
 
-    /// Answers the next write under `prefix` as refused but keeps it until `land_late_writes`.
     pub fn late_write(&self, prefix: &str) {
         self.held.lock().unwrap().late_next = Some(prefix.to_string());
     }
 
-    /// Commits every write `late_write` kept.
     pub fn land_late_writes(&self) {
         let held = &mut *self.held.lock().unwrap();
         for (key, object) in held.late.drain(..) {
@@ -754,54 +708,43 @@ impl FakeS3 {
         }
     }
 
-    /// The keys of the writes `late_write` kept and has not committed.
     pub fn late_keys(&self) -> Vec<String> {
         let held = self.held.lock().unwrap();
         held.late.iter().map(|(key, _)| key.clone()).collect()
     }
 
-    /// Leaves every object whose key starts with `prefix` out of the next `times` listings.
     pub fn omit_from_listings(&self, prefix: &str, times: u32) {
         self.held.lock().unwrap().omitted = Some((prefix.to_string(), times));
     }
 
-    /// Moves the object at `key` to the storage class `class`, or to a listing that names none,
-    /// as a lifecycle rule moves it: under the ETag it has.
     pub fn set_class(&self, key: &str, class: Option<&str>) {
         let held = &mut *self.held.lock().unwrap();
         held.objects.get_mut(key).unwrap().class = class.map(str::to_string);
     }
 
-    /// Restores the object at `key` from an archive as a store does: it keeps its class and says
-    /// so in `x-amz-restore`, and reads answer again.
     pub fn restore_from_archive(&self, key: &str) {
         let held = &mut *self.held.lock().unwrap();
         held.objects.get_mut(key).unwrap().restored = true;
         held.failing_gets.retain(|(at, ..)| at != key);
     }
 
-    /// Moves the object at `key` to the Intelligent-Tiering archive tier `tier`, or back.
     pub fn set_tier(&self, key: &str, tier: Option<&str>) {
         let held = &mut *self.held.lock().unwrap();
         held.objects.get_mut(key).unwrap().tier = tier.map(str::to_string);
     }
 
-    /// Pages every listing by `page` keys.
     pub fn page_listings(&self, page: usize) {
         self.held.lock().unwrap().page = Some(page);
     }
 
-    /// Ends every listing with an empty continuation token.
     pub fn end_listings_with_an_empty_token(&self) {
         self.held.lock().unwrap().token = Some(Token::Empty);
     }
 
-    /// Answers every listing with its first page and one continuation token, whatever is asked.
     pub fn repeat_continuation_token(&self) {
         self.held.lock().unwrap().token = Some(Token::Repeated);
     }
 
-    /// Answers every `HEAD` of `key` with `status`, or never answers one where there is none.
     pub fn fail_heads(&self, key: &str, status: Option<StatusCode>) {
         self.held
             .lock()
@@ -810,12 +753,10 @@ impl FakeS3 {
             .push((key.to_string(), status));
     }
 
-    /// Answers every `HEAD` again after `fail_heads`.
     pub fn answer_heads(&self) {
         self.held.lock().unwrap().failing_heads.clear();
     }
 
-    /// How many requests of `method` reached the object at `key`.
     pub fn requests(&self, method: &Method, key: &str) -> usize {
         let held = self.held.lock().unwrap();
         held.requests
@@ -824,7 +765,6 @@ impl FakeS3 {
             .count()
     }
 
-    /// Every path requested so far, before any decoding.
     pub fn paths_as_sent(&self) -> Vec<String> {
         self.held.lock().unwrap().paths_as_sent.clone()
     }
@@ -833,7 +773,6 @@ impl FakeS3 {
         self.held.lock().unwrap().objects.remove(key);
     }
 
-    /// The keys of the objects whose key starts with `prefix`.
     pub fn objects_under(&self, prefix: &str) -> Vec<String> {
         let held = self.held.lock().unwrap();
         let mut keys: Vec<String> = held
@@ -846,21 +785,17 @@ impl FakeS3 {
         keys
     }
 
-    /// Holds the next deletion until the answer is released, and carries it out then whether
-    /// or not its request is still waiting.
     pub fn delay_next_delete(&self) -> Arc<Notify> {
         let release = Arc::new(Notify::new());
         self.held.lock().unwrap().late_delete = Some(release.clone());
         release
     }
 
-    /// Makes the endpoint reach the other bucket, as a changed endpoint or proxy does.
     pub fn swap_buckets(&self) {
         let held = &mut *self.held.lock().unwrap();
         std::mem::swap(&mut held.objects, &mut held.other);
     }
 
-    /// The keys of the multipart uploads begun and neither completed nor aborted.
     pub fn unfinished_uploads(&self) -> Vec<String> {
         let held = self.held.lock().unwrap();
         let mut keys: Vec<String> = held
@@ -872,7 +807,6 @@ impl FakeS3 {
         keys
     }
 
-    /// How many deletions held by `delay_next_delete` have been carried out.
     pub fn late_deletes_landed(&self) -> usize {
         self.held.lock().unwrap().landed
     }

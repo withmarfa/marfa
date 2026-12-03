@@ -1,5 +1,3 @@
-//! `marfa_backups` and `marfa_take_backup`: the backups, and taking one now.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

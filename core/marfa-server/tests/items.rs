@@ -1,5 +1,3 @@
-//! Where an item write's transaction ends, and what a retry sees.
-
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::io::{Read, Write};

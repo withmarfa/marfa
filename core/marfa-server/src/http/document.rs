@@ -1,5 +1,3 @@
-//! The routers and the committed `openapi.json`, held to each other.
-
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -313,7 +311,6 @@ fn published() -> BTreeSet<String> {
     found
 }
 
-/// What each listener answers.
 struct Served {
     _dir: TempDir,
     public: BTreeSet<String>,
@@ -382,7 +379,6 @@ fn controlled(route: &str) -> bool {
     path(route).starts_with(CONTROL_PREFIX)
 }
 
-/// Public routes that are neither published nor listed.
 fn unlisted(served: &Served, published: &BTreeSet<String>) -> Vec<String> {
     let known = unpublished();
     served
@@ -393,7 +389,6 @@ fn unlisted(served: &Served, published: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
-/// Control routes the unpublished list does not name.
 fn unlisted_control(served: &Served) -> Vec<String> {
     let known = unpublished();
     served
@@ -404,7 +399,6 @@ fn unlisted_control(served: &Served) -> Vec<String> {
         .collect()
 }
 
-/// Control routes outside `/_control/` that the public listener does not serve.
 fn strays(served: &Served) -> Vec<String> {
     served
         .control
@@ -498,7 +492,6 @@ fn marked(document: &Value) -> BTreeSet<String> {
     found
 }
 
-/// Published doors the socket serves and takes local authority at.
 fn taken(served: &Served, published: &BTreeSet<String>) -> BTreeSet<String> {
     let refused = listed_refusals();
     served

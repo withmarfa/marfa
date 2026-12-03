@@ -1,5 +1,3 @@
-//! The write on an edge's target that a cascade asks for, door by door, and writes that meet each other.
-
 use std::sync::Arc;
 
 use axum::Router;

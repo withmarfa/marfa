@@ -1,5 +1,3 @@
-//! Every served door is recorded here.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -20,27 +18,21 @@ type Inner = Router<Arc<App>>;
 
 pub type Credentials = HashMap<(Method, &'static str), (Asks, Option<Admission>)>;
 
-/// A method and the path pattern it is served at, as the router matches it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Door {
     pub method: Method,
     pub path: &'static str,
 }
 
-/// What a door needs presented before the server reads its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asks {
-    /// A token, or the private socket.
     Credential,
-    /// A credential, or the owner's session cookie.
     Session,
     /// Nothing: a stranger may send the body, so it is read only to a small fixed cap.
     Nothing,
-    /// A connector host's own key, the only credential such a door answers.
     Host,
 }
 
-/// The handlers of one path, each under its method.
 pub struct Handlers {
     methods: Vec<Method>,
     router: MethodRouter<Arc<App>>,
@@ -159,7 +151,6 @@ impl Doors {
         self
     }
 
-    /// The doors held so far ask `asks` rather than a credential.
     pub fn asking(mut self, asks: Asks) -> Self {
         for door in &self.served {
             self.asks.insert((door.method.clone(), door.path), asks);
@@ -172,7 +163,6 @@ impl Doors {
         self
     }
 
-    /// What each door asks before its body is read, and the credentials its group admits.
     pub(super) fn credentials(&self) -> Credentials {
         self.served
             .iter()
@@ -185,7 +175,6 @@ impl Doors {
             .collect()
     }
 
-    /// Admission and instance checks share the group's credential rule.
     pub fn admitting(mut self, app: Arc<App>, rule: Admission) -> Self {
         self.admissions.extend(
             self.served
@@ -243,7 +232,6 @@ impl Doors {
         self
     }
 
-    /// The methods each path is served under.
     pub(super) fn methods_by_path(&self) -> BTreeMap<&'static str, Vec<Method>> {
         let mut by_path: BTreeMap<&'static str, Vec<Method>> = BTreeMap::new();
         for door in &self.served {
@@ -255,7 +243,6 @@ impl Doors {
         by_path
     }
 
-    /// Every method and path this table routes, in a stable order.
     #[cfg(test)]
     pub fn served(&self) -> Vec<Door> {
         let mut served = self.served.clone();

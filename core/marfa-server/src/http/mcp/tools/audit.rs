@@ -1,5 +1,3 @@
-//! `marfa_audit`: the audit log, newest first, narrowed by filters.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

@@ -1,5 +1,3 @@
-//! The one thread that writes, first come first served, each job in its own transaction.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -21,7 +19,6 @@ const QUEUE_DEPTH: usize = 1024;
 /// refuses only what meets a lock.
 const QUEUE_FLOOR: Duration = Duration::from_millis(250);
 const CHECKPOINT_WAIT: Duration = Duration::from_secs(1);
-/// How long emptying the log waits for readers still on it, holding the writer meanwhile.
 const LOG_EMPTY_WAIT: Duration = Duration::from_millis(250);
 
 const QUEUED: u8 = 0;
@@ -30,7 +27,6 @@ const ABANDONED: u8 = 2;
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 
-/// Whether the writer's connection is set to leave its next commit unsynced.
 #[derive(Default)]
 struct Unsynced(AtomicBool);
 
@@ -47,7 +43,6 @@ impl Unsynced {
     }
 }
 
-/// Runs on the writer's thread after each job, with the connection between jobs.
 pub type Watcher = Box<dyn FnMut(&Connection) + Send>;
 
 enum Message {
@@ -56,7 +51,6 @@ enum Message {
     Stop(oneshot::Sender<()>),
 }
 
-/// A write queued behind a long job keeps waiting while it hears from it.
 #[derive(Clone)]
 pub struct Pulse {
     origin: Instant,
@@ -65,7 +59,6 @@ pub struct Pulse {
     held: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-/// While it lives, the pulse reads as current whatever the holder's thread is doing.
 #[cfg(feature = "test-hooks")]
 #[must_use]
 pub struct Holding(Pulse);
@@ -88,7 +81,6 @@ impl Pulse {
         }
     }
 
-    /// Marks the pulse current until the guard is dropped, which beats once more.
     #[cfg(feature = "test-hooks")]
     pub fn hold(&self) -> Holding {
         self.held.fetch_add(1, Ordering::SeqCst);
@@ -110,9 +102,7 @@ impl Pulse {
     }
 }
 
-/// Why a submitted job did not answer with its own result.
 pub enum Turned {
-    /// A hold refused it before it was queued.
     Held(Refusal),
     Failed(Refusal),
 }
@@ -161,10 +151,8 @@ fn commit_refused(error: rusqlite::Error) -> Refusal {
     }
 }
 
-/// Where one write's commit is counted.
 struct Count {
     all: watch::Sender<u64>,
-    /// Raised where the submitter asks whether its own write was counted.
     own: Option<Arc<AtomicBool>>,
 }
 
@@ -294,7 +282,6 @@ impl Writer {
         self.pulse.clone()
     }
 
-    /// Replaces the watcher, which then runs once at once and after every job.
     pub async fn watch(&self, watcher: Watcher) {
         if self.queue.send(Message::Watch(watcher)).await.is_err() {
             tracing::error!("The writer has stopped");
@@ -389,8 +376,6 @@ impl Writer {
         (until > Instant::now()).then_some(until)
     }
 
-    /// Moves the log into the database file and truncates it, in the writer's turn. A reader
-    /// still on the log leaves it as it is, for the next time.
     pub async fn empty_log(&self) {
         let (done, emptied) = oneshot::channel();
         let job: Job = Box::new(move |conn| {

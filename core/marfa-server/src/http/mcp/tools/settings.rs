@@ -1,5 +1,3 @@
-//! `marfa_settings` and `marfa_change_settings`: the instance's name, enforcement and settings.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

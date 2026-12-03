@@ -1,6 +1,3 @@
-//! `marfa_maintain`: running a housekeeping job now, cancelling a bulk job, and confirming the
-//! server's clock on a single-use confirmation bound to the hold its preview showed.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

@@ -1,5 +1,3 @@
-//! The settings as a real process meets them: its log, files and restarts.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;

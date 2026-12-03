@@ -1,6 +1,3 @@
-//! `marfa_delete_connector`: previews deleting a connector's registration or clearing its state,
-//! then does it on a single-use confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -207,8 +204,6 @@ pub(super) fn stands(refused: &Refusal) -> bool {
         )
 }
 
-/// What a confirmed call stopped by `refused` answers: stale, saying why, with `preview` where
-/// one could be made, unless the refusal [`stands`].
 pub(super) fn refused_stale(refused: Refusal, preview: Option<Map<String, Value>>) -> Stop {
     if stands(&refused) {
         return refused.into();
@@ -220,7 +215,6 @@ pub(super) fn refused_stale(refused: Refusal, preview: Option<Map<String, Value>
     stale(&format!("{} {next}", refused.message), preview)
 }
 
-/// What a confirmation whose target changed answers where the new preview was refused.
 pub(super) fn changed_unpreviewable(refused: Refusal) -> Stop {
     if stands(&refused) {
         return refused.into();

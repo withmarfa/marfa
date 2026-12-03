@@ -17,8 +17,6 @@ use crate::app::limiter::{KEY_OPERATIONS, Lane, retry_seconds};
 use crate::app::refusal::{Code, Refusal};
 use crate::settings::registry::{RATE_LIMIT_ENABLED, RATE_LIMIT_KEYS_REQUESTS};
 
-/// Takes one key operation from the caller's allowance, shared by every door that
-/// reaches the key operations, and answers the seconds to wait when none is left.
 pub fn key_operation_wait(app: &App, caller: &Caller) -> Option<i64> {
     let live = app.settings.live();
     if !live.get(RATE_LIMIT_ENABLED) {

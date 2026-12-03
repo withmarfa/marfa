@@ -23,13 +23,10 @@ const PRIVATE_FILE: u32 = 0o600;
 const SHARED_BITS: u32 = 0o077;
 const SEALED: &str = "sealed:";
 
-/// What the start found of the key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
     Kept,
-    /// Made now: a first start, or a database whose key was lost.
     Made,
-    /// The file did not read; it was set aside and a new key made.
     Replaced,
 }
 

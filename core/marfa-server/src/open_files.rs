@@ -1,7 +1,3 @@
-//! The open-file limit the connection caps must fit inside.
-
-/// Descriptors kept for the database and its readers, blob files, outbound sockets and the
-/// connections being turned away.
 pub const RESERVE: u64 = 256;
 
 /// `OPEN_MAX` in `<sys/syslimits.h>`, the soft limit macOS's `setrlimit(2)` names in place of
@@ -28,8 +24,6 @@ fn most_per_process() -> Option<libc::rlim_t> {
         .flatten()
 }
 
-/// Raises the soft limit as far as the system allows. `None` when the limit is unbounded or
-/// cannot be read.
 pub fn raise() -> Option<u64> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -66,7 +60,6 @@ pub fn raise() -> Option<u64> {
     (limit.rlim_cur != libc::RLIM_INFINITY).then_some(limit.rlim_cur)
 }
 
-/// The caps that fit inside `limit` beside the reserve, each at least one.
 pub fn fit(total: usize, per_address: usize, limit: Option<u64>) -> (usize, usize) {
     let total = match limit {
         Some(limit) => {

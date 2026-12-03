@@ -1,5 +1,3 @@
-//! Rules that compare settings, judged on what the settings would be after a change.
-
 use std::path::{Component, Path, PathBuf};
 
 use super::registry::{
@@ -205,7 +203,6 @@ fn version_windows(judged: &Judged) -> Vec<Breach> {
     breaches
 }
 
-/// Whether `key` is a reporting switch whose receiver `settings` lack.
 pub fn lacks_receiver(settings: &Snapshot, key: &str) -> bool {
     match key {
         "heartbeat_enabled" => !settings.secret_set(HEARTBEAT_URL.entry),
@@ -361,7 +358,6 @@ fn one_backup_destination(judged: &Judged) -> Vec<Breach> {
     }]
 }
 
-/// Names the setting at fault where the write sets it, else one the write sets.
 fn virtual_host_is_a_host(judged: &Judged) -> Vec<Breach> {
     let after = judged.after;
     let (Some(bucket), Some(endpoint)) = (
@@ -398,7 +394,6 @@ fn lexical(path: &Path) -> PathBuf {
         .collect()
 }
 
-/// The data directory and the blob folder, each as a path from the root.
 pub fn kept_folders(start: &Fixed) -> Vec<(&'static str, PathBuf)> {
     let here = std::env::current_dir().unwrap_or_default();
     let data = start

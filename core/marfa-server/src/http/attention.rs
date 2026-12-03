@@ -1,5 +1,3 @@
-//! `GET /attention`: what needs the owner's eye.
-
 use std::sync::Arc;
 
 use axum::extract::State;

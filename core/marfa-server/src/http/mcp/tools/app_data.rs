@@ -1,5 +1,3 @@
-//! `marfa_app_data`: previews an app's data under one vendor, then deletes it on confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -109,7 +107,6 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     confirmed_body(vendor, confirmed)
 }
 
-/// The answer to a confirming call, from what its write did or read.
 fn confirmed_body(vendor: String, confirmed: Confirmed<Removal, Repeat>) -> Outcome {
     let mut body = Map::new();
     body.insert("vendor".into(), vendor.into());

@@ -1,6 +1,3 @@
-//! What the server tells a receiver about an unhandled fault, where its settings say, and that
-//! a slow or silent receiver changes nothing for a request.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -17,7 +14,6 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
-/// The path, the head and the body of each request, and when its connection was accepted.
 type Received = Arc<Mutex<Vec<(String, String, String, Instant)>>>;
 
 fn receiver(silent: bool) -> (String, Received) {
@@ -93,7 +89,6 @@ fn posted(received: &Received, prefix: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Each request's headers, keyed by their lowercase names.
 fn heads(received: &Received, prefix: &str) -> Vec<Vec<(String, String)>> {
     received
         .lock()
@@ -225,7 +220,6 @@ impl Instance {
         send(&self.public, call).await.0
     }
 
-    /// Makes the next write fail inside the database by renaming a table it reaches.
     fn break_writes(&self) {
         let db = rusqlite::Connection::open(self.dir.path().join("marfa.db")).unwrap();
         db.execute_batch("ALTER TABLE event_log RENAME TO event_log_gone")
@@ -238,7 +232,6 @@ impl Instance {
             .unwrap();
     }
 
-    /// A write under `request_id` that ends in an unhandled fault.
     async fn fail_note(&self, request_id: &str) {
         self.break_writes();
         assert_eq!(
@@ -248,7 +241,6 @@ impl Instance {
         self.mend_writes();
     }
 
-    /// A write through the private local door, as `marfa config set` makes one.
     async fn configure(&self, body: Value) -> (StatusCode, Value) {
         send(
             &control(self.app.clone()),
@@ -265,7 +257,6 @@ impl Instance {
     }
 }
 
-/// The seeds of an OTLP collector at `host`, which a fault reaches with no PostHog setting.
 fn settings(host: &str, other: &[(&'static str, String)]) -> Vec<(String, String)> {
     let mut pairs = vec![
         (
@@ -273,7 +264,6 @@ fn settings(host: &str, other: &[(&'static str, String)]) -> Vec<(String, String
             host.to_string(),
         ),
         ("MARFA_OTEL_SAMPLE_RATIO".to_string(), "0".to_string()),
-        // The receiver listens on loopback.
         (
             "MARFA_ALLOW_PRIVATE_ADDRESSES".to_string(),
             "true".to_string(),
@@ -290,7 +280,6 @@ fn borrowed(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// The PostHog seeds, which a booted server reads in place of the settings' defaults.
 fn posthog(host: &str) -> [(&'static str, String); 2] {
     [
         ("MARFA_POSTHOG_HOST", host.to_string()),
@@ -468,7 +457,6 @@ async fn a_receiver_that_never_answers_changes_nothing_for_a_request() {
         started.elapsed()
     );
 
-    // Retiring an exporter stuck on the silent receiver holds up no write.
     let (other, _) = receiver(true);
     let swapping = Instant::now();
     let (status, answer) = instance
@@ -490,7 +478,6 @@ async fn a_receiver_that_never_answers_changes_nothing_for_a_request() {
     );
 }
 
-/// Each trace or log post's request ids among `ids`, with the header `name` it carried.
 fn sent_with(received: &Received, prefix: &str, ids: &[&str], name: &str) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for (path, head, body, _) in received.lock().unwrap().iter() {
@@ -518,7 +505,6 @@ fn pair(id: &str, header: &str) -> (String, String) {
     (id.to_string(), header.to_string())
 }
 
-/// The moment after which a request counts as late.
 fn mark() -> Instant {
     Instant::now()
 }
@@ -891,12 +877,10 @@ fn a_platform_variable_never_overrides_the_stored_settings() {
     assert!(planted.lock().unwrap().is_empty());
 }
 
-/// The metrics called `name`.
 fn named<'a>(all: &'a [Value], name: &str) -> Vec<&'a Value> {
     all.iter().filter(|metric| metric["name"] == name).collect()
 }
 
-/// The path of each request the receiver has taken.
 fn paths(received: &Received) -> Vec<String> {
     received
         .lock()
@@ -906,7 +890,6 @@ fn paths(received: &Received) -> Vec<String> {
         .collect()
 }
 
-/// Every metric of every `/v1/metrics` post.
 fn metrics_of(received: &Received) -> Vec<Value> {
     posted(received, "/v1/metrics")
         .iter()
@@ -968,7 +951,6 @@ async fn requests_and_memory_reach_the_base_endpoint_as_two_metrics_when_the_ser
         ask(&instance.public, &format!("/no/such/{id}"), None).await,
         StatusCode::NOT_FOUND
     );
-    // A refused request to the stream is recorded; the stream that follows is not.
     assert_eq!(
         ask(&instance.public, "/events", None).await,
         StatusCode::UNAUTHORIZED
@@ -1119,7 +1101,6 @@ async fn the_metrics_endpoint_and_headers_are_used_beside_the_base_and_a_change_
     assert_eq!(ask(&instance.public, "/health", None).await, StatusCode::OK);
     guard.stop(Duration::from_secs(5));
 
-    // The replaced exporter sends nothing more, so every post carries the new header.
     let heads = heads(&own, "/v1/metrics");
     assert!(!heads.is_empty());
     for head in heads {
@@ -1129,8 +1110,6 @@ async fn the_metrics_endpoint_and_headers_are_used_beside_the_base_and_a_change_
     assert!(posted(&received, "/v1/metrics").is_empty());
 }
 
-/// Every name a shell or a platform could carry from an older release or a vendor's own
-/// convention, all pointing at `host`.
 fn planted(host: &str) -> Vec<(&'static str, String)> {
     vec![
         ("OTEL_EXPORTER_OTLP_ENDPOINT", host.to_string()),
@@ -1155,8 +1134,6 @@ fn planted(host: &str) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Ordinary requests, a fault and a stop, which exports once: everything a server does that
-/// could reach a receiver.
 async fn drive(instance: &Instance, guard: marfa_server::telemetry::Guard, name: &str) {
     assert_eq!(instance.write_note(name).await, StatusCode::CREATED);
     assert_eq!(ask(&instance.public, "/health", None).await, StatusCode::OK);

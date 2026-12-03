@@ -1,5 +1,3 @@
-//! The only door to SQLite; nothing outside holds a `Connection`.
-
 mod hold;
 pub mod migrate;
 mod open;
@@ -35,7 +33,6 @@ use crate::app::provenance;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::failure::Failure;
 
-/// The refusal a database that cannot be read or written gives.
 pub fn io_refusal() -> Refusal {
     Refusal::from(rusqlite::Error::SqliteFailure(
         rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
@@ -85,7 +82,6 @@ impl Write {
     }
 }
 
-/// The most bookkeeping waits for a busy writer, a long job running on it included.
 const BRIEF_WAIT: Duration = Duration::from_millis(100);
 
 pub struct Db {
@@ -98,7 +94,6 @@ pub struct Db {
     damaged: AtomicBool,
     /// Keeps a second server off the file until `close`, or until the process ends.
     lock: Mutex<Option<File>>,
-    /// Whose mark every write keeps, from the moment the clock is made.
     clock: OnceLock<Arc<Clock>>,
 }
 
@@ -128,32 +123,26 @@ impl Db {
         &self.faults
     }
 
-    /// From now on every write keeps what `clock` keeps in its own transaction.
     pub fn keep_clock(&self, clock: Arc<Clock>) {
         let _ = self.clock.set(clock);
     }
 
-    /// The permit admits the holder's writes; dropping the guard admits other requests again.
     pub fn hold_writes(&self, refusal: Refusal) -> Result<Holding> {
         self.held.arm(refusal)
     }
 
-    /// The armed hold's refusal, whoever asks.
     pub fn writes_held(&self) -> Option<Refusal> {
         self.held.armed()
     }
 
-    /// Answers once no hold is armed.
     pub async fn writes_released(&self) {
         self.held.lifted().await;
     }
 
-    /// Answers once a write from this task would be refused, for a wait a hold's holder may own.
     pub async fn writes_refusing(&self) -> Refusal {
         self.held.refusing().await
     }
 
-    /// Whether the file has answered a statement with damage since the server started.
     pub fn damaged(&self) -> bool {
         self.damaged.load(Ordering::Relaxed)
     }
@@ -183,7 +172,6 @@ impl Db {
             .map_err(|refusal| self.answered(refusal, self.budget))
     }
 
-    /// As `read`, behind other work: for a long read that no request waits on.
     pub async fn read_background<T, F>(&self, job: F) -> Result<T>
     where
         T: Send + 'static,
@@ -198,7 +186,6 @@ impl Db {
             .map_err(|refusal| self.answered(refusal, self.budget))
     }
 
-    /// Empties the log a large write grew, so it does not stay the size of that write.
     pub async fn empty_log(&self) {
         self.writer.empty_log().await;
     }
@@ -288,7 +275,6 @@ impl Db {
             })
     }
 
-    /// Waits as for a lock another connection holds, until it is let go or the write wait is spent.
     async fn wait_out_lock(&self, budget: Duration) -> bool {
         if !self.faults.refusing(REFUSE_WRITE_LOCK) {
             return true;
@@ -305,7 +291,6 @@ impl Db {
         }
     }
 
-    /// The settings each connection runs with, for a test to read.
     #[cfg(feature = "test-hooks")]
     pub async fn connection_settings(&self) -> Result<serde_json::Value> {
         const NAMES: [&str; 5] = [

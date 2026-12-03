@@ -1,6 +1,3 @@
-//! What a listener says about itself, and whom it believes about a caller's
-//! address. Names no HTTP type: `http` acts on these.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use ipnet::IpNet;
@@ -52,7 +49,6 @@ impl Declaration {
         }
     }
 
-    /// The HTTP listener on the tunnel connector's private socket.
     pub fn tunnel() -> Declaration {
         Declaration {
             name: "tunnel",
@@ -87,7 +83,6 @@ pub fn network(address: IpAddr) -> IpAddr {
 }
 
 impl Trust {
-    /// Whether this listener believes an address a peer forwards for its callers.
     pub fn believes(&self, peer: IpAddr) -> bool {
         let peer = peer.to_canonical();
         match self {

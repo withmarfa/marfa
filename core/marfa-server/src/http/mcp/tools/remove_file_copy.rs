@@ -1,6 +1,3 @@
-//! `marfa_remove_file_copy`: previews removing one store's copy of a file, then removes it on a
-//! single-use confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -144,7 +141,6 @@ fn gone(refused: &Refusal) -> bool {
     matches!(refused.code, Code::BlobNotFound | Code::BlobCopyNotFound)
 }
 
-/// What a confirmation that changed nothing answers.
 async fn halted(
     app: &Arc<App>,
     caller: &Caller,

@@ -96,7 +96,6 @@ fn options(file: &Path, migrations: &'static [Migration]) -> Options {
     }
 }
 
-/// As a start does: the lock first, then the file.
 fn db_open(options: &Options, faults: Arc<Faults>) -> std::result::Result<Db, Failure> {
     Db::open(options, Lock::take(&options.path)?, faults)
 }
@@ -1348,8 +1347,6 @@ const KIN_BASE: Migration = Migration {
     done: None,
 };
 const KIN_ONE: &[Migration] = &[KIN_BASE];
-/// SQLite's steps for changing a table's definition, for a parent of a cascading child and a
-/// parent of a child that does not cascade.
 const KIN_REBUILT: &[Migration] = &[
     KIN_BASE,
     Migration {
@@ -1603,8 +1600,6 @@ async fn a_database_another_server_has_open_is_refused_however_its_path_is_writt
 const HELD_DATABASE: &str = "MARFA_TEST_HELD_DATABASE";
 const HELD_TO_READ: &str = "MARFA_TEST_HELD_TO_READ";
 
-/// Another process that has `file` open until it is killed: as a server does, or as a program
-/// that only reads it, holding a read snapshot and taking no lock file.
 struct Holder(std::process::Child);
 
 impl Holder {
@@ -1873,8 +1868,6 @@ async fn a_start_refused_for_its_log_keeps_the_last_copy_from_before_an_upgrade(
     );
 }
 
-/// Puts back the database's first page from a rollback journal, as a crash part-way through a
-/// commit leaves it, after the page in the file was overwritten.
 fn leave_hot_journal(file: &Path) {
     const SECTOR: usize = 512;
     const NONCE: u32 = 0x5eed_0001;

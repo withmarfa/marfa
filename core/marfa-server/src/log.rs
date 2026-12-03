@@ -122,7 +122,6 @@ pub fn now() -> String {
     time::written(jiff::Timestamp::now().as_millisecond())
 }
 
-/// A read answered well within this is in the request log only, not exported.
 const QUIET_READ_UNDER_MS: f64 = 1_000.0;
 
 /// Quick successful reads, health checks and polling among them, would be nearly every
@@ -236,7 +235,6 @@ impl Capture {
     }
 }
 
-/// What `f` logs, as the server writes it.
 #[cfg(test)]
 pub(crate) fn captured<R>(f: impl FnOnce() -> R) -> (R, String) {
     let capture = Capture::start();

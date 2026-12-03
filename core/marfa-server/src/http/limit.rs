@@ -1,5 +1,3 @@
-//! The general limit: one allowance for each key or app, across every operation it calls.
-
 use std::sync::Arc;
 
 use axum::extract::{Request, State};

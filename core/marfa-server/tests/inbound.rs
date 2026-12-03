@@ -23,7 +23,6 @@ mod hosted_key;
 
 const ORIGIN: &str = "http://127.0.0.1:8600";
 
-/// A body that sends its bytes and then waits for ever, telling `asked_again` when it is asked for a frame after them.
 struct Stalled(Option<Bytes>, Option<Arc<Notify>>);
 
 impl HttpBody for Stalled {
@@ -64,7 +63,6 @@ async fn json_of(router: &Router, request: Request<Body>) -> (StatusCode, Value)
 }
 
 impl Instance {
-    /// An instance with one address, and the settings named in `extra`.
     async fn start(extra: &[(&str, &str)]) -> Instance {
         let dir = TempDir::new().unwrap();
         let database = dir.path().join("marfa.db");
@@ -93,7 +91,6 @@ impl Instance {
         instance
     }
 
-    /// A source of its own with one address, which it answers.
     async fn source(&self, label: &str) -> String {
         let changes = json!({ "type_permissions": { "*": "write" } });
         let token = hosted_key::mint(&self.public, &self.control, label, changes)
@@ -133,7 +130,6 @@ impl Instance {
         Self::post(&self.address, Body::from(body))
     }
 
-    /// The status the server answers within a second, or `None` while it is still reading.
     async fn answered(&self, request: Request<Body>) -> Option<StatusCode> {
         timeout(Duration::from_secs(1), self.public.clone().oneshot(request))
             .await

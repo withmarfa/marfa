@@ -1,5 +1,3 @@
-//! Migrations apply in one transaction; a file a newer build wrote is refused.
-
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{self, Differences};
@@ -193,9 +191,7 @@ const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a
 #[derive(Debug, PartialEq, Eq)]
 pub enum Standing {
     Current,
-    /// New, or left partway through making its tables and holding no rows.
     Unfinished,
-    /// Written whole by an earlier build, at this version.
     Behind(u32),
 }
 
@@ -225,7 +221,6 @@ fn not_this_builds(label: &str, found: &str) -> Failure {
     ))
 }
 
-/// Reads a file without changing it.
 pub fn judge(
     conn: &Connection,
     migrations: &[Migration],
@@ -273,7 +268,6 @@ pub fn judge(
     judge_differences(conn, differences, version == newest, label)
 }
 
-/// Whether any table but a virtual table's own holds a row.
 pub fn holds_rows(conn: &Connection) -> rusqlite::Result<bool> {
     let tables: Vec<String> = conn
         .prepare(
@@ -328,15 +322,14 @@ fn judge_differences(
     Ok(Standing::Unfinished)
 }
 
-/// Why migrations did not leave the connection ready.
 #[derive(Debug)]
 pub enum Unapplied {
-    /// Nothing was committed.
     Failed(rusqlite::Error),
     /// Nothing was committed: each child table, its parent and its rows with no parent row.
     Dangling(Vec<(String, String, i64)>),
-    /// SQLite did not take the foreign key setting asked for.
-    KeysUnchanged { on: bool },
+    KeysUnchanged {
+        on: bool,
+    },
     /// The migrations committed, and foreign keys did not come back on.
     Committed(Box<Unapplied>),
     /// `COMMIT` failed, which does not prove the log did not take the transaction.
@@ -405,7 +398,6 @@ impl Unapplied {
     }
 }
 
-/// Applies the migrations after `from` to a file an earlier build wrote whole.
 pub fn upgrade(
     conn: &mut Connection,
     migrations: &[Migration],

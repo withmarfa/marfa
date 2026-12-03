@@ -29,7 +29,6 @@ use crate::http::pages::{
 };
 use crate::http::query;
 
-/// Short enough that a link cannot fill a page with an address.
 const SHOWN_CHARS: usize = 320;
 
 fn first<'p>(pairs: &'p [(String, String)], name: &str) -> Option<&'p str> {
@@ -47,7 +46,6 @@ fn shown(text: Option<&str>) -> String {
         .collect()
 }
 
-/// A browser's form post asks for a page; a script's does not.
 pub fn wants_page(headers: &HeaderMap) -> bool {
     asks_for_html(headers.get(ACCEPT).and_then(|value| value.to_str().ok()))
 }
@@ -57,7 +55,6 @@ fn authorization(app: &App, link: &str) -> Option<Verified> {
     signed_link::verify(link, now, &app.settings.start.auth_secret).ok()
 }
 
-/// The app a signed authorization link names, where the page can say where it sends the person.
 async fn asking_app(app: &App, sent: Option<&Verified>) -> Result<Option<AskingApp>> {
     let Some(link) = sent else {
         return Ok(None);
@@ -182,7 +179,6 @@ pub async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, uri: Uri) ->
     Ok(page.into_response())
 }
 
-/// A claimed instance's setup page, which recovers the owner while a recovery code is offered.
 async fn recovery_page(app: &App, headers: &HeaderMap) -> Result<pages::Page> {
     let live = match cookies::setup_token(headers) {
         Some(token) => claim::recovery_session_stands(app, token).await?,
@@ -249,9 +245,7 @@ fn wait_of(refusal: &Refusal) -> Option<Wait> {
     Wait::from_query(Some(&seconds.to_string()))
 }
 
-/// The form a code was posted from, which decides how the code is read.
 pub enum CodeForm {
-    /// The setup code form, with the `return_to` it carried as `kept` read it.
     Setup(String),
     Recovery,
 }

@@ -1,5 +1,3 @@
-//! `POST /restore`: an archive's body read as it arrives, under the idle limit and no size cap.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,12 +19,10 @@ use crate::settings::registry::MAX_REQUEST_BYTES;
 const PATH: &str = "/restore";
 const EARLY_DRAIN: Duration = Duration::from_secs(2);
 
-/// A body this door reads itself, whose size no cap holds in check.
 pub fn is_restore(request: &Request) -> bool {
     request.method() == Method::POST && request.uri().path() == PATH
 }
 
-/// How far the door read the body before it answered.
 #[derive(Default)]
 struct Read {
     begun: bool,

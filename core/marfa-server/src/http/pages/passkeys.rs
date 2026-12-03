@@ -13,7 +13,6 @@ pub struct OwnerPasskey {
     pub made_for: Option<String>,
 }
 
-/// What a form sent without JavaScript got wrong, as the line under the group it is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasswordProblem {
     CurrentMissing,
@@ -25,7 +24,6 @@ pub enum PasswordProblem {
     Other,
 }
 
-/// The fields a problem reddens. Too many attempts and an unknown problem are the line alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum About {
     Current,
@@ -79,7 +77,6 @@ pub struct OwnerPasskeys {
     /// For a password manager to file the new password under.
     pub username: String,
     pub rows: Vec<OwnerPasskey>,
-    /// The password was just changed.
     pub changed: bool,
     pub problem: Option<PasswordProblem>,
 }

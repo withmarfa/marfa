@@ -33,7 +33,6 @@ struct Reply {
 }
 
 impl Reply {
-    /// The `error` the sign-in form's redirect carries back to the page.
     fn sign_in_error(&self) -> Option<String> {
         let location = self.headers.get(header::LOCATION)?.to_str().ok()?;
         let (_, query) = location.split_once('?')?;
@@ -47,7 +46,6 @@ impl Reply {
         Some(line.split(';').next()?.to_string())
     }
 
-    /// The `name=value` of the cookie this reply sets under `name`.
     fn named(&self, name: &str) -> Option<String> {
         self.headers
             .get_all(header::SET_COOKIE)
@@ -57,7 +55,6 @@ impl Reply {
             .map(str::to_string)
     }
 
-    /// The id the device cookie this reply sets carries.
     fn device_id(&self) -> Option<String> {
         let pair = self.named("marfa_device")?;
         Some(pair.split_once('=')?.1.split('.').next()?.to_string())
@@ -95,7 +92,6 @@ fn post_signed_in(path: &str, body: &Value, cookie: &str) -> Request<Body> {
     request
 }
 
-/// A use of the session at the one door it counts on: the passkey page's list.
 fn on_the_passkey_list(cookie: &str) -> Request<Body> {
     Request::builder()
         .uri("/owner/passkeys")
@@ -104,7 +100,6 @@ fn on_the_passkey_list(cookie: &str) -> Request<Body> {
         .unwrap()
 }
 
-/// The sign-in page's form, as a browser posts it.
 fn sign_in_form(password: &str) -> Request<Body> {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("username", USERNAME)
@@ -1071,7 +1066,6 @@ async fn the_passkeys_page_marks_only_the_fields_a_problem_is_about() {
     assert!(invalid("").await.is_empty());
 }
 
-/// A browser's form post, which asks for a page.
 fn post_form(path: &str, fields: &[(&str, &str)], cookie: &str) -> Request<Body> {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(fields)
@@ -1094,7 +1088,6 @@ async fn page_of(router: Router, request: Request<Body>) -> (StatusCode, String)
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// A setup session cookie, made the way a person's browser makes one: with the setup code.
 async fn setup_session(router: &Router, private: &Router) -> String {
     let issued = send(private.clone(), post("/_control/setup/code", &json!({}))).await;
     let code = json!({ "code": issued.body["code"] });
@@ -1172,7 +1165,6 @@ async fn the_forgot_password_page_answers_to_anyone_and_prints_no_path() {
         "{sign_in}"
     );
 
-    // A signed-in person is answered the same page.
     let cookie = instance.sign_in(PASSWORD).await.cookie().unwrap();
     let (status, again) = page_of(
         instance.public.clone(),
@@ -1251,7 +1243,6 @@ async fn a_form_that_sets_a_password_must_repeat_it() {
         post_form("/setup/claim", &fields, &setup)
     };
 
-    // The page leaves the confirmation out: nothing is claimed.
     let (status, page) = page_of(router.clone(), claim_form(&[])).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(page.contains(MISMATCH), "{page}");

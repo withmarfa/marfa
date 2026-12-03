@@ -1,5 +1,3 @@
-//! `GET /events`: the refusals a request can meet, then a stream the server writes as the reader takes it.
-
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -47,7 +45,6 @@ impl http_body::Body for Feed {
     }
 }
 
-/// The entries of `type`, counted and cleaned; each is judged for its grammar and its type as it is reached.
 fn types_of(uri: &Uri) -> Result<Vec<String>> {
     let mut sent = Vec::new();
     for (name, value) in query::pairs(uri)? {
@@ -109,7 +106,6 @@ fn at_capacity() -> Refusal {
     .with_detail("reason", "viewer_cap")
 }
 
-/// The value a copy stream's query names for `name`, when it names it exactly once.
 fn once<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     let mut named = pairs.iter().filter(|(key, _)| key == name);
     match (named.next(), named.next()) {
@@ -118,7 +114,6 @@ fn once<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     }
 }
 
-/// What a copy stream resumes from: a cursor and the reach it was read under, both or neither.
 fn copy_resume(uri: &Uri, headers: &HeaderMap) -> Result<Option<(i64, String)>> {
     query::only(uri, &COPY_DECLARED)?;
     let pairs = query::pairs(uri)?;

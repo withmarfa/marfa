@@ -1,5 +1,3 @@
-//! Listing, creating, changing and deleting webhooks, and replacing a webhook's secret, through MCP.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -120,7 +118,6 @@ fn body_of(arguments: &Map<String, Value>, names: &[&str]) -> Map<String, Value>
     body
 }
 
-/// A webhook as the tools show it: the secret only when it was just made.
 fn view(subscription: &Subscription, secret_shown: bool) -> Value {
     let mut shown = hooks::answer(subscription, secret_shown);
     if !secret_shown {

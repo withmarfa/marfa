@@ -1,5 +1,3 @@
-//! Timings and batch sizes the server fixes, which a test-hooks server may shorten.
-
 use std::time::Duration;
 
 /// A job's name follows this, or `*` for every job a name does not give. Neither reaches a job
@@ -9,16 +7,13 @@ const INTERVAL: &str = "interval.";
 
 #[derive(Clone, Debug)]
 pub struct Tuning {
-    /// The longest the scheduler goes between looks, whatever has not woken it.
     pub housekeeping_poll: Duration,
     /// How long a request to run a job soon waits, so that a burst of writes makes one run.
     pub housekeeping_wake: Duration,
     pub write_wait: Duration,
     pub upload_idle: Duration,
-    /// How long a body the public listener buffers has to arrive whole.
     pub body_deadline: Duration,
     pub blob_read_idle: Duration,
-    /// How long a delivery's body may go without a byte before it is ended.
     pub inbound_idle: Duration,
     pub connector_hold: Duration,
     pub enrichment_batch: u64,
@@ -52,7 +47,6 @@ impl Default for Tuning {
 }
 
 impl Tuning {
-    /// How often a job runs: what a test names for it or for every job, else `fixed_ms`.
     pub fn interval_ms(&self, job: &str, fixed_ms: u64) -> u64 {
         let named = |name: &str| self.intervals.iter().rfind(|(held, _)| held == name);
         named(job)

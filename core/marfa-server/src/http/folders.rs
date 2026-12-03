@@ -1,5 +1,3 @@
-//! Folder settings and sync status.
-
 use std::sync::Arc;
 
 use axum::extract::State;

@@ -1,6 +1,3 @@
-//! Each page is a function from a view struct to a [`Page`]; nothing here reads a request
-//! or the database.
-
 mod consent;
 mod device;
 mod escape;
@@ -54,7 +51,6 @@ impl Page {
         &self.policy
     }
 
-    /// A page sent in place of a refusal keeps the refusal's status and headers.
     pub fn write_over(self, response: &mut Response) {
         *response.body_mut() = Body::from(self.html);
         let headers = response.headers_mut();
@@ -86,7 +82,6 @@ impl IntoResponse for Page {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Needs {
     pub connect: bool,
-    /// The page can open the "Confirm it's you" dialog, with this line under its title. It implies `connect`.
     pub confirm_dialog: Option<&'static str>,
 }
 
@@ -112,7 +107,6 @@ fn document(title: &str, body: &str, needs: Needs) -> Result<Page> {
     document_opening(title, body, needs, None)
 }
 
-/// `opens` is an address the browser goes to as soon as the page loads, by a refresh the policy allows.
 fn document_opening(title: &str, body: &str, needs: Needs, opens: Option<&str>) -> Result<Page> {
     let nonce = new_nonce()?;
     let connect = needs.connect || needs.confirm_dialog.is_some();

@@ -1,5 +1,3 @@
-//! The reference index every write keeps: which rows name a blob, and whether each lends.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -39,7 +37,6 @@ impl Reply {
     }
 }
 
-/// One row of the index: the hash, the row kind, the namespace, the version and whether it lends.
 type Reference = (String, String, String, i64, bool);
 
 fn hash_of(bytes: &[u8]) -> String {
@@ -183,7 +180,6 @@ impl Instance {
         Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap()
     }
 
-    /// The index rows of the item `id`, its namespaces and its versions.
     fn of_item(&self, id: &str) -> Vec<Reference> {
         self.select(
             "SELECT r.hash, r.kind, r.namespace, r.version, r.lends FROM blob_references r \

@@ -60,7 +60,6 @@ impl Shared {
         self.body.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether the body has been read to its end.
     pub fn is_whole(&self) -> bool {
         self.ended.load(Ordering::Acquire)
     }
@@ -114,14 +113,12 @@ impl HttpBody for Shared {
     }
 }
 
-/// The private socket's body deadline; the public one is `Tuning::body_deadline`.
 pub const CONTROL_BODY_DEADLINE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 #[error("the body did not arrive in time")]
 struct Late;
 
-/// A body that ends in an error once its deadline passes before it is whole.
 struct Due {
     body: Body,
     until: Pin<Box<tokio::time::Sleep>>,
@@ -173,8 +170,6 @@ fn due(body: Body, within: Duration, late: Arc<AtomicBool>) -> Body {
     })
 }
 
-/// Holds each request's body to arriving whole within `within`. A body that
-/// does not is answered `408`, and its connection is not kept.
 pub async fn due_within(State(within): State<Duration>, request: Request, next: Next) -> Response {
     if super::profile::reads_own_body(&request) {
         return next.run(request).await;
@@ -212,7 +207,6 @@ impl FromRequest<Arc<App>> for JsonBody {
     }
 }
 
-/// Marks a request to a door that asks no credential before it reads the body.
 #[derive(Clone, Copy)]
 struct Open;
 
@@ -254,7 +248,6 @@ fn under_connectors(path: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-/// The state document and the agreements batch carry more than the usual cap.
 fn connector_cap(app: &App, path: &str) -> Option<usize> {
     let mut parts = path.strip_prefix("/connectors/")?.split('/').skip(1);
     match (parts.next(), parts.next()) {
@@ -468,10 +461,8 @@ fn parsed_object(bytes: &[u8], bag: Option<Bag>) -> Result<Map<String, Value>, R
 #[derive(Clone, Copy, Debug)]
 pub enum Bag {
     Properties,
-    /// A bulk action's `patch`, which it lays over each item's properties.
     Patch,
     Entries(&'static str),
-    /// A row batch's operations, whose `values` the table's columns then judge.
     Rows,
     Whole,
 }
@@ -516,7 +507,6 @@ impl ReadBody {
         parsed_object(&self.bytes, Some(bag))
     }
 
-    /// As [`JsonBody::object`] reads it.
     pub fn declared_object(
         &self,
         allowed: &[&str],
@@ -627,7 +617,6 @@ fn scanned(bytes: &[u8]) -> Result<(), Refusal> {
 mod due_tests {
     use super::*;
 
-    /// A body that sends one frame and then nothing more.
     struct Stalled(bool);
 
     impl HttpBody for Stalled {
@@ -731,7 +720,6 @@ mod presented_tests {
             .map(|answer| answer.unwrap().status())
     }
 
-    /// Every method at every path, whether or not the credential map names it.
     #[tokio::test]
     async fn a_body_with_no_credential_is_answered_as_no_body_is_at_every_method_and_path() {
         let instance = start().await;
@@ -777,7 +765,6 @@ mod presented_tests {
         assert_eq!(disagree, Vec::<String>::new());
     }
 
-    /// The doors that take a body and ask no credential, each as a method and a path.
     fn open_body_doors(instance: &Instance) -> Vec<(Method, &'static str)> {
         let doors = public_doors(instance.app.clone());
         let credentials = doors.credentials();

@@ -155,7 +155,6 @@ impl Instance {
         assert!(status.is_success(), "{status} {answer}");
     }
 
-    /// Opens `GET /events` on a connection of its own, and reads up to the first frame named `until`.
     async fn stream(
         &self,
         token: &str,
@@ -182,7 +181,6 @@ impl Instance {
     }
 }
 
-/// What is left on the connection, and whether the connection closed before `wait` ran out.
 async fn rest(near: &mut DuplexStream, wait: Duration) -> (String, bool) {
     let mut seen = Vec::new();
     let closed = timeout(wait, near.read_to_end(&mut seen)).await.is_ok();

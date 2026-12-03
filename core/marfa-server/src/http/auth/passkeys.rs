@@ -174,9 +174,6 @@ fn shown(passkey: Listed, host: &str) -> Result<OwnerPasskey, Refusal> {
     })
 }
 
-/// `GET /auth/owner/passkeys`. Anyone but the signed-in owner goes to sign in.
-///
-/// `changed` and `problem` carry what the password form sent without JavaScript got.
 pub async fn page(State(app): State<Arc<App>>, OnPage(caller): OnPage, uri: Uri) -> Answer {
     require_safe_transport(&app)?;
     let pairs = query::pairs(&uri)?;

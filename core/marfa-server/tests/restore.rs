@@ -1,6 +1,3 @@
-//! What a restore does past its answer: files read from a slow object store, and the database
-//! log it leaves behind.
-
 #[allow(dead_code)]
 mod fake_s3;
 
@@ -79,7 +76,6 @@ impl Instance {
         call(&self.control, None, method, path, body, kind).await
     }
 
-    /// A request on the public door under the instance's own key.
     async fn keyed(&self, method: Method, path: &str, body: Body, kind: &str) -> Reply {
         let key = Some(self.writer.as_str());
         call(&self.public, key, method, path, body, kind).await

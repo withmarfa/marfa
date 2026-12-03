@@ -1,8 +1,7 @@
-//! A folder one running server alone writes in. The folder's own descriptor is locked first,
-//! before anything in it is made or changed, and every write goes through that descriptor, so
-//! a folder renamed or replaced at its path takes no write meant for the one that was locked.
-//! The lock file inside keeps out an older server, and is the only lock another machine sees on
-//! a network share.
+//! The folder's own descriptor is locked first, before anything in it is made or changed, and
+//! every write goes through it, so a folder renamed or replaced at its path takes no write meant
+//! for the one that was locked.
+//! The lock file inside is the only lock another machine sees on a network share.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
@@ -25,7 +24,6 @@ pub fn open_dir(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// The folders a test-hooks server is told to treat as being on another kind of file system.
 #[cfg(feature = "test-hooks")]
 pub mod stated {
     use std::fs::File;
@@ -73,7 +71,6 @@ pub mod stated {
     }
 }
 
-/// Why a folder's locks may not reach every server that could open it, where they may not.
 pub fn shared(dir: &File) -> Option<String> {
     #[cfg(feature = "test-hooks")]
     if stated::on_a_network_share(dir) {
@@ -116,7 +113,6 @@ fn shared_by(found: &rustix::fs::StatFs) -> Option<String> {
     Some(linux_named(kind))
 }
 
-/// The name of a Linux file system of the type `kind`, as the server reports it.
 #[cfg(any(test, not(target_os = "macos")))]
 fn linux_named(kind: u32) -> String {
     match kind {
@@ -128,7 +124,6 @@ fn linux_named(kind: u32) -> String {
     }
 }
 
-/// Whether a Linux file system of the type `kind` is local to the kernel that mounts it.
 #[cfg(any(test, not(target_os = "macos")))]
 fn local_on_linux(kind: u32) -> bool {
     // ext2, ext3 and ext4; XFS; Btrfs; tmpfs; ZFS; overlayfs, a container's own; F2FS; bcachefs.
@@ -150,7 +145,6 @@ thread_local! {
     static SHARED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `run` as if every folder were on a network file system, on this thread.
 #[cfg(test)]
 pub fn on_a_network_share<T>(run: impl FnOnce() -> T) -> T {
     SHARED.set(Some("nfs".into()));
@@ -164,8 +158,6 @@ thread_local! {
     static REMOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Runs `run` as if a folder not at its path had been removed or its disk had gone, on this
-/// thread.
 #[cfg(test)]
 pub fn as_removed<T>(run: impl FnOnce() -> T) -> T {
     REMOVED.set(true);
@@ -174,12 +166,11 @@ pub fn as_removed<T>(run: impl FnOnce() -> T) -> T {
     ran
 }
 
-/// A folder whose own descriptor is locked, before its lock file is taken.
 #[derive(Debug)]
 pub struct DirLocked {
     dir: File,
     shared: Option<String>,
-    /// Whether the folder's descriptor holds the lock; on a network share it may take none.
+    /// On a network share the descriptor may take no lock.
     locked: bool,
 }
 
@@ -218,7 +209,6 @@ impl DirLocked {
         &self.dir
     }
 
-    /// Takes the lock file inside the locked folder.
     pub fn with_file(self) -> Result<Held, Untaken> {
         let file = server_lock::take_in(&self.dir, LOCK, server_lock::me()).map_err(|untaken| {
             match untaken {
@@ -239,15 +229,11 @@ impl DirLocked {
     }
 }
 
-/// A folder a server writes in, through the descriptor it opened, holding its locks unless the
-/// file system takes none.
 #[derive(Debug)]
 pub struct Held {
     dir: File,
     lock: Option<Locked>,
-    /// Why the folder is not locked, where its file system would not lock it.
     unlocked: Option<String>,
-    /// What the server mended in the folder's locking since it took it.
     note: Mutex<Option<String>>,
 }
 
@@ -258,7 +244,6 @@ struct Locked {
     locked: bool,
 }
 
-/// Whether a held folder is still the one at its path, holding its lock file.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Standing {
     Kept,
@@ -267,7 +252,6 @@ pub enum Standing {
     Moved {
         gone: bool,
     },
-    /// The lock file was removed or replaced where the server cannot make it again alone.
     Lost(String),
 }
 
@@ -294,7 +278,6 @@ fn removed(dir: &File, own: &rustix::fs::Stat) -> bool {
 }
 
 impl Held {
-    /// A folder on a file system that takes no locks, written through `dir` all the same.
     pub fn unlocked(dir: File, why: String) -> Held {
         Held {
             dir,
@@ -312,7 +295,6 @@ impl Held {
         self.unlocked.as_deref()
     }
 
-    /// Why the folder's locks may not keep out a server on another machine.
     pub fn shared(&self) -> Option<&str> {
         self.lock.as_ref().and_then(|lock| lock.shared.as_deref())
     }

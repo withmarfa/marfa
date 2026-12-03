@@ -43,8 +43,6 @@ pub fn holds_rows(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     )
 }
 
-/// A table SQLite keeps for a virtual table, which holds rows from the moment
-/// the virtual table is made.
 pub fn is_shadow(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM pragma_table_list WHERE name = ?1 AND type = 'shadow')",
@@ -61,7 +59,6 @@ pub fn declared(migrations: &[Migration]) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Every object as `compare` reads it, and every row outside a virtual table's own tables.
 #[cfg(test)]
 pub fn held(conn: &Connection) -> rusqlite::Result<String> {
     let mut objects = objects(conn)?;

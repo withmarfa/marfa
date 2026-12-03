@@ -4,7 +4,6 @@ use super::wait::Wait;
 use super::{Needs, Page, document, render_body};
 use crate::app::refusal::Result;
 
-/// Which of the two fields a form was sent without, as the sign-in address names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Missing {
     pub username: bool,
@@ -44,7 +43,6 @@ impl SignInProblem {
         })
     }
 
-    /// The sentence without its closing full stop, which the page sets after any advice.
     fn message(self) -> String {
         match self {
             SignInProblem::InvalidCredentials => "That username or password isn’t right".into(),
@@ -57,13 +55,10 @@ impl SignInProblem {
         }
     }
 
-    /// A password lock does not close a passkey, so a lockout may say so.
     fn names_a_passkey(self) -> bool {
         matches!(self, SignInProblem::TooManyAttempts(_))
     }
 
-    /// Which fields are drawn red. A wrong pair marks the password alone, and a missing field is
-    /// marked only if the form was sent without it.
     fn marks(self) -> (bool, bool) {
         match self {
             SignInProblem::InvalidCredentials => (false, true),
@@ -73,7 +68,6 @@ impl SignInProblem {
     }
 }
 
-/// What an app's name is set beside: it is unverified, and a web app also names where it is.
 pub(super) fn unverified(address: Option<&str>) -> String {
     match address {
         Some(address) => format!("unverified, {address}"),
@@ -86,15 +80,11 @@ pub struct SignIn {
     pub username: String,
     /// A path on the instance. The caller has already replaced anything else.
     pub return_to: String,
-    /// A refused form comes back with it so the page still names the app.
     pub authorization: Option<String>,
     pub app: Option<String>,
-    /// Where a web app sends the person back to. A loopback app has none.
     pub app_address: Option<String>,
     pub problem: Option<SignInProblem>,
-    /// The owner's password has just been changed.
     pub recovered: bool,
-    /// Whether the owner holds a passkey that signs in here, which decides if the page offers one.
     pub passkey: bool,
 }
 
@@ -107,7 +97,6 @@ struct SignInBody<'a> {
     has_problem: bool,
     username_invalid: bool,
     password_invalid: bool,
-    /// Whether the lockout line adds "or use a passkey", which the page shows with the button.
     passkey_advice: bool,
 }
 
@@ -181,7 +170,6 @@ struct RunningBody<'a> {
     view: &'a Running,
 }
 
-/// The root as the signed-in owner sees it.
 pub fn running(view: &Running) -> Result<Page> {
     let body = render_body(&RunningBody { view })?;
     document(
@@ -198,7 +186,6 @@ pub fn running(view: &Running) -> Result<Page> {
 #[template(path = "forgot_password.html")]
 struct ForgotPasswordBody;
 
-/// How to reset the owner's password, for a person who cannot sign in.
 pub fn forgot_password() -> Result<Page> {
     let body = render_body(&ForgotPasswordBody)?;
     document("Forgot your password?", &body, Needs::default())

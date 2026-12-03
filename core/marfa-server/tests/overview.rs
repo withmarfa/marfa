@@ -1,5 +1,3 @@
-//! The overview's folders and its text cut on characters.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -90,7 +88,6 @@ impl Instance {
         body
     }
 
-    /// Folders are stored items, so each view is copied as one.
     async fn views_as_folders(self) -> Instance {
         self.app.close().await;
         let Instance { dir, .. } = self;

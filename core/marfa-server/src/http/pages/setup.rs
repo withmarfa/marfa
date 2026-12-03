@@ -52,14 +52,12 @@ impl SetupCodeProblem {
     }
 }
 
-/// The app that led to setup, named only beside the host it sends the person back to.
 #[derive(Debug, Clone)]
 pub struct AskingApp {
     pub name: String,
     pub host: String,
 }
 
-/// Whether `return_to` goes on with an app's request to connect.
 fn connects_an_app(return_to: &str) -> bool {
     let path = return_to.split(['?', '#']).next().unwrap_or_default();
     path == REQUEST_PATH || path == CHECK_PATH
@@ -68,12 +66,10 @@ fn connects_an_app(return_to: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct SetupCode {
     pub problem: Option<SetupCodeProblem>,
-    /// Where the browser goes once the instance is claimed, as `kept` read it.
     pub return_to: String,
     pub app: Option<AskingApp>,
 }
 
-/// The code page of an instance that has an owner and offers a recovery code.
 #[derive(Debug, Clone)]
 pub struct RecoveryCode {
     pub problem: Option<SetupCodeProblem>,
@@ -140,7 +136,6 @@ pub struct SetupDetails {
     pub username: String,
     pub errors: SetupFieldErrors,
     pub notice: Option<String>,
-    /// Where the browser goes once the instance is claimed, as `kept` read it.
     pub return_to: String,
 }
 
@@ -148,7 +143,6 @@ pub struct SetupDetails {
 #[template(path = "setup_details.html")]
 struct SetupDetailsBody<'a> {
     view: &'a SetupDetails,
-    /// One line under the profile group: the name's problem, else the username's.
     profile_problem: Option<&'a str>,
 }
 

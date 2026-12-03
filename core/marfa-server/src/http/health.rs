@@ -1,6 +1,3 @@
-//! `GET /health`: open to all, with the reasons kept for those who may read
-//! them.
-
 use std::sync::Arc;
 
 use axum::extract::State;

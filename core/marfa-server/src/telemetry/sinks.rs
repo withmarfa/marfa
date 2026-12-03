@@ -1,5 +1,3 @@
-//! PostHog's error tracking, posted from a thread of its own without retries.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +18,6 @@ const BATCH: usize = 20;
 const EXCEPTION_TIMEOUT: Duration = Duration::from_secs(5);
 const SDK_INFO: &str = concat!("marfa-server/", env!("CARGO_PKG_VERSION"));
 
-/// What a report says failed: a fault the server met, with its stack, or a fixed sentence.
 #[derive(Clone)]
 pub enum Raised {
     Fault(Arc<Fault>),
@@ -37,7 +34,6 @@ pub struct Failed {
     pub method: String,
     pub path: String,
     pub error_code: String,
-    /// The trace and span of the request that failed, where it was traced.
     pub trace: Option<(String, String)>,
 }
 
@@ -48,7 +44,6 @@ pub struct Report {
     pub timestamp: String,
 }
 
-/// Where reports go and what they carry, as the settings said when a report was made.
 #[derive(PartialEq)]
 pub struct Route {
     pub receiver: Receiver,

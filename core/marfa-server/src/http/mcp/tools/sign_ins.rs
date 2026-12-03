@@ -1,5 +1,3 @@
-//! `marfa_sign_ins` and `marfa_rename_sign_in`: where the owner is signed in, the owner's passkeys, and naming them.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

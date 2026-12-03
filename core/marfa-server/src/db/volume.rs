@@ -19,13 +19,11 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
     stats_of(path).map(|stats| u64::from(stats.f_bavail) * u64::from(stats.f_frsize))
 }
 
-/// The size of the volume that holds `path`, whatever is free on it.
 pub fn size_bytes(path: &Path) -> Option<u64> {
     #[allow(clippy::useless_conversion)]
     stats_of(path).map(|stats| u64::from(stats.f_blocks) * u64::from(stats.f_frsize))
 }
 
-/// What tells two paths' volumes apart or together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Facts {
     device: u64,

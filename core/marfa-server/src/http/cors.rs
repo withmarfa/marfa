@@ -1,5 +1,3 @@
-//! Which web pages may call the API from a browser, and what a preflight allows them.
-
 use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
@@ -72,13 +70,11 @@ static EXPOSED: LazyLock<Option<HeaderValue>> = LazyLock::new(|| {
     HeaderValue::from_str(&found.into_iter().collect::<Vec<_>>().join(", ")).ok()
 });
 
-/// What a path takes: the methods a page may ask for, and whether the path answers its own preflight.
 struct Path {
     methods: Vec<Method>,
     answers_itself: bool,
 }
 
-/// The methods each path serves.
 pub struct Served(matchit::Router<Path>);
 
 impl Served {
@@ -133,7 +129,6 @@ async fn approved(app: &App, origin: &HeaderValue) -> bool {
     }
 }
 
-/// The header names a preflight asks to send, `Ok(None)` when it asks for none.
 fn requested_headers(headers: &HeaderMap) -> Result<Option<HeaderValue>, ()> {
     let mut asked = headers.get_all(ACCESS_CONTROL_REQUEST_HEADERS).iter();
     let (Some(value), None) = (asked.next(), asked.next()) else {
@@ -189,7 +184,6 @@ fn preflight_answer(
     answer
 }
 
-/// The answer to a preflight from an approved page that asks for what the path takes.
 async fn preflight(pages: &Pages, path: &Path, headers: &HeaderMap) -> Option<Response> {
     let origin = named_origin(headers)?;
     let method = headers.get(ACCESS_CONTROL_REQUEST_METHOD)?;
@@ -204,7 +198,6 @@ async fn preflight(pages: &Pages, path: &Path, headers: &HeaderMap) -> Option<Re
     Some(preflight_answer(&pages.app, origin, &path.methods, asked))
 }
 
-/// Allows an origin only while `cors_origins` names it or an approved grant covers it, judged as each request arrives.
 pub async fn pages(State(pages): State<Pages>, request: Request, next: Next) -> Response {
     let uri_path = request.uri().path();
     if AUTHORIZATION_DOORS.contains(&uri_path) {

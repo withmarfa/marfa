@@ -1,6 +1,3 @@
-//! `marfa_retire_endpoint`: previews retiring a connector's inbound endpoint, then retires it on a
-//! single-use confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

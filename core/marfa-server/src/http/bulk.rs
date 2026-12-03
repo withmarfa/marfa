@@ -1,5 +1,3 @@
-//! `POST /items/bulk`. The door reads a page; `app::items::bulk` decides what becomes of it.
-
 use std::sync::Arc;
 
 use axum::extract::State;

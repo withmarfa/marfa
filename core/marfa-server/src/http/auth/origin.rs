@@ -36,8 +36,6 @@ pub fn said(headers: &HeaderMap, own: &[String]) -> Source {
     }
 }
 
-/// What `Origin` says, or the origin of `Referer` where a form's post has no
-/// `Origin`.
 pub fn said_by_form(headers: &HeaderMap, own: &[String]) -> Source {
     match (said(headers, own), headers.get(REFERER)) {
         (Source::Unsaid, Some(referer)) => judged(text(referer).and_then(origin_of), own),

@@ -1,5 +1,3 @@
-//! The doors to an item's tables. What the store decides happens in `app::tables`.
-
 use std::sync::Arc;
 
 use axum::extract::State;

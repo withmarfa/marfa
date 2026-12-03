@@ -44,11 +44,8 @@ fn steps(path: &Path) -> impl DoubleEndedIterator<Item = Step> + '_ {
     })
 }
 
-/// A path with every folder above its last name judged.
 struct Reached {
-    /// The deepest folder that is there, named without a link.
     folder: PathBuf,
-    /// The folders below `folder` that are not there yet.
     missing: Vec<OsString>,
     name: OsString,
 }
@@ -149,13 +146,11 @@ fn on_the_way(folder: &Path, me: u32) -> Result<(), Failure> {
     judged_on_the_way(folder, &looked, me)
 }
 
-/// A file or folder on the way, unfollowed, and what it says about itself.
 struct Looked {
     found: Metadata,
     /// Whether its own access control list lets another account change it, remove it or, for a
     /// folder, change what it holds.
     others_may_change: bool,
-    /// Where it points, when it is a symbolic link.
     target: Option<PathBuf>,
 }
 
@@ -302,22 +297,18 @@ pub struct Kept {
     blobs_made: bool,
 }
 
-/// The server's files, judged without a change to any of them.
 pub struct Judged {
     files: Vec<PathBuf>,
     blobs: PathBuf,
-    /// The blob folder, by the path it was reached on, where it is there.
     blob_folder: Option<(File, PathBuf)>,
     me: u32,
 }
 
 impl Judged {
-    /// The blob folder as it was opened, where it is there and the server's account owns it.
     pub fn blob_folder(&self) -> Option<&File> {
         self.blob_folder.as_ref().map(|(opened, _)| opened)
     }
 
-    /// Makes what is the server's private, once nothing refuses the start.
     pub fn keep(self) -> Result<Kept, Failure> {
         let blobs_made = match &self.blob_folder {
             Some((opened, path)) => {
@@ -403,8 +394,6 @@ impl Kept {
         })
     }
 
-    /// Makes a blob folder the store made at the start private, through `opened`, the
-    /// descriptor the store locked and writes through.
     pub fn blobs_opened(&self, opened: &File) -> Result<(), Failure> {
         if !self.blobs_made {
             return Ok(());
@@ -413,8 +402,6 @@ impl Kept {
     }
 }
 
-/// Opens a blob folder that came back after the start, judged as the start judges it, with
-/// nothing changed.
 pub fn open_returned_blob_folder(path: &Path) -> Result<File, Failure> {
     let me = me();
     let reached = walk(path, me)?;

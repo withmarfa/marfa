@@ -1,5 +1,3 @@
-//! Each schema version is pinned to what makes it, so a database a release wrote keeps opening.
-
 use sha2::{Digest, Sha256};
 
 use super::migrate::{MIGRATIONS, Migration};
@@ -7,13 +5,11 @@ use super::schema;
 
 struct Pin {
     version: u32,
-    /// SHA-256 of the migration's SQL.
     file: &'static str,
     /// SHA-256 of what a database made through this version holds, as the start reads it.
     holds: &'static str,
 }
 
-/// One entry for each version in `MIGRATIONS`.
 const PINS: &[Pin] = &[
     Pin {
         version: 1,
@@ -193,9 +189,6 @@ fn every_schema_version_makes_the_database_pinned_for_it() {
     );
 }
 
-/// The SQL without its comments, on one line, in capitals. A quoted string or
-/// name is reduced to its empty quotes, so nothing inside one is read as a
-/// comment or a statement.
 fn plain(sql: &str) -> String {
     let mut out = String::new();
     let mut rest = sql;
@@ -226,7 +219,6 @@ fn plain(sql: &str) -> String {
         .to_uppercase()
 }
 
-/// Whether the SQL holds a statement that fails on a file that already has its changes.
 fn cannot_run_twice(sql: &str) -> bool {
     let sql = plain(sql);
     let unguarded = |starts: &[&str], guard: &str| {
@@ -254,7 +246,6 @@ fn cannot_run_twice(sql: &str) -> bool {
         )
 }
 
-/// The versions whose SQL cannot run twice and that name no `done` query.
 fn missing_done(migrations: &[Migration]) -> Vec<u32> {
     migrations
         .iter()

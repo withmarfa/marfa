@@ -74,12 +74,10 @@ impl Instance {
         )
     }
 
-    /// A key that registers webhooks and reads every type, or one that writes items.
     async fn key(&self, source: &str, writes: bool) -> String {
         self.minted(source, writes).await.1
     }
 
-    /// The same key, with its ID.
     async fn minted(&self, source: &str, writes: bool) -> (String, String) {
         let permissions = if writes {
             json!(["webhooks.manage", "schema.write"])
@@ -149,7 +147,6 @@ impl Instance {
         self.app.faults.clear(Some("hold:webhook-schedule"));
     }
 
-    /// The status of the one delivery to `webhook`, and how many attempts it has had.
     fn recorded(&self, webhook: &str) -> (String, i64) {
         let db = rusqlite::Connection::open_with_flags(
             self.dir.path().join("marfa.db"),
@@ -170,7 +167,6 @@ impl Instance {
     }
 }
 
-/// Accepts connections and never answers; counts those it has accepted.
 async fn stalling() -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/hook", listener.local_addr().unwrap());
@@ -186,12 +182,10 @@ async fn stalling() -> (String, Arc<AtomicUsize>) {
     (url, accepted)
 }
 
-/// Answers every delivery `200`; counts those it has read in full.
 async fn answering() -> (String, Arc<AtomicUsize>) {
     replying(200).await
 }
 
-/// Answers the first delivery with `first` and every later one `200`; counts those it has read in full.
 async fn replying(first: u16) -> (String, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/hook", listener.local_addr().unwrap());
@@ -234,8 +228,6 @@ async fn replying(first: u16) -> (String, Arc<AtomicUsize>) {
     (url, received)
 }
 
-/// Answers every delivery `200`, after reading it or, with `first`, as soon as it accepts the
-/// connection. Counts each connection that sent any byte at all, a header alone included.
 async fn counting_any_byte(first: bool) -> (String, Arc<AtomicUsize>) {
     const OK: &[u8] = b"HTTP/1.1 200 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -491,16 +483,12 @@ async fn a_maker_alone_leaves_slots_free_for_a_maker_whose_delivery_falls_due_la
     instance.sender_released();
 }
 
-/// Where a delivery is held while its key changes.
 #[derive(Clone, Copy)]
 enum Held {
-    /// While the receiver's name is looked up.
     Lookup,
-    /// Once the connection is ready, before the key is read again and the request sent.
     Connected,
 }
 
-/// What reached each receiver, and the status recorded for the delivery whose key changed.
 struct Seen {
     changed: usize,
     standing: usize,

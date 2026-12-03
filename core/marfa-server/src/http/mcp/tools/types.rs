@@ -1,5 +1,3 @@
-//! `marfa_save_type`: registers a type or merges a change into one's own definition.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

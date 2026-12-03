@@ -1,6 +1,3 @@
-//! Backups to a folder the owner names: what the folder holds, how a run meets a folder that is
-//! gone, full or left half written, and a restore from the folder alone.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -126,7 +123,6 @@ impl Instance {
         self.app.instance_id.clone()
     }
 
-    /// Uploads `bytes` and names them in a `core.file` item, leaving replication to its job.
     async fn file(&self, bytes: &[u8]) -> (String, String) {
         let request = Request::builder()
             .method(Method::POST)
@@ -224,7 +220,6 @@ impl Instance {
     }
 }
 
-/// Where a files area under `folder` keeps `hash`; with no instance, the disk store at `folder`.
 fn copy_of(folder: &Path, instance: &str, hash: &str) -> PathBuf {
     let hex = hash.trim_start_matches("sha256:");
     let area = match instance {
@@ -234,7 +229,6 @@ fn copy_of(folder: &Path, instance: &str, hash: &str) -> PathBuf {
     area.join(&hex[0..4]).join(hex)
 }
 
-/// The archive manifest a backup's manifest file at `path` carries.
 fn manifest_of(path: &Path) -> Value {
     let backup: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(backup["format"], "marfa-backup", "{backup}");
@@ -281,7 +275,6 @@ async fn a_backup_holds_each_file_once_and_restores_whole_into_a_fresh_install_e
     assert_eq!(health["status"], "ok", "{health}");
     assert_eq!(health["destination"], "folder", "{health}");
 
-    // A second backup copies nothing again.
     let (status, body) = origin.back_up().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let area = folder.path().join("files").join(origin.id());
@@ -343,7 +336,6 @@ async fn a_folder_gone_at_a_run_fails_it_without_making_it_and_the_next_run_once
     assert_eq!(health["status"], "failing", "{health}");
     assert_eq!(health["failures"], 1, "{health}");
 
-    // An empty mount point is not the folder either, and nothing is made in it.
     fs::create_dir(&folder).unwrap();
     let (status, body) = instance.back_up().await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
@@ -742,7 +734,6 @@ async fn a_restore_that_lacks_a_copy_refuses_before_it_reads_any_file() {
     );
     let blobs = fresh.data.path().join("blobs");
     assert!(!copy_of(&blobs, "", &other).exists());
-    // The refused archive's spool is removed after the answer.
     let tmp = blobs.join("tmp");
     for _ in 0..250 {
         if names_in(&tmp).is_empty() {
@@ -876,7 +867,6 @@ async fn an_archive_that_would_leave_less_than_the_reserve_on_the_servers_volume
     );
     assert!(names_in(&own).is_empty(), "{:?}", names_in(&own));
     assert!(names_in(&parts).is_empty(), "{:?}", names_in(&parts));
-    // The refusal comes before any part is stored, and what was read is removed.
     let tmp = instance.data.path().join("blobs").join("tmp");
     for _ in 0..250 {
         if names_in(&tmp).is_empty() {
@@ -1095,7 +1085,6 @@ async fn an_adopt_whose_folder_cannot_take_its_marker_says_the_old_store_was_for
     assert!(copy_of(&folder, &instance.id(), &file).is_file());
 }
 
-/// Waits until a hold fault armed on `instance` holds a request.
 async fn until_held(instance: &Instance) {
     let began = std::time::Instant::now();
     while !instance
@@ -1110,9 +1099,6 @@ async fn until_held(instance: &Instance) {
     }
 }
 
-/// Starts an instance backing up to `<parent>/disk`, replaces that disk with an empty one and
-/// adopts it, the files area refusing writes once the record names the new store, so the adopt
-/// answers that it could not take the marker. Answers the instance and the files area.
 async fn adopted_without_its_marker(parent: &Path) -> (Arc<Instance>, PathBuf, String) {
     let folder = parent.join("disk");
     fs::create_dir(&folder).unwrap();
@@ -1215,7 +1201,6 @@ async fn a_held_claim_whose_pending_marker_went_away_lets_the_record_settle() {
     let (instance, area, _) = adopted_without_its_marker(parent.path()).await;
     fs::remove_file(area.join(".marfa-store.pending")).unwrap();
     let (status, body) = instance.back_up().await;
-    // The folder holds no marker, so the store is not reachable there.
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert!(
         instance.app.blobs.settled(),
@@ -1537,7 +1522,6 @@ async fn an_adopt_that_records_nothing_and_cannot_take_its_claim_back_says_so_an
 }
 
 impl Instance {
-    /// The attention entries of kind `backup`, by reference.
     async fn backup_concerns(&self) -> Vec<Value> {
         let (status, body) = self.local(Method::GET, "/attention", None).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -1599,7 +1583,6 @@ async fn a_folder_whose_disk_goes_away_is_said_at_once_with_the_files_that_wait_
     assert_eq!(concerns[0]["reference"], "store");
     assert_eq!(concerns[0]["title"], "The backup folder is not there");
 
-    // A backup run that fails for the same folder is part of the same entry.
     let (status, body) = instance.back_up().await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(instance.backup_references().await, ["store"]);
@@ -1645,7 +1628,6 @@ async fn a_folder_whose_disk_goes_away_is_said_at_once_with_the_files_that_wait_
     let health = instance.health().await;
     assert_eq!(health["store_error"], Value::Null, "{health}");
     assert_eq!(health["copies_waiting"], 0, "{health}");
-    // The folder answers again, so the failed run is told as its own entry until one is put.
     assert_eq!(instance.backup_references().await, ["run"]);
     let (status, body) = instance.back_up().await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -1743,10 +1725,8 @@ async fn a_backup_taken_by_hand_that_failed_is_in_attention_until_the_next_one_i
     fs::rename(&folder, &away).unwrap();
     let (status, body) = instance.back_up().await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    // While the folder is gone the failed run and the folder are one fault, told once.
     assert_eq!(instance.backup_references().await, ["store"]);
 
-    // Once it answers, the failed run stands on its own until a later one is put.
     fs::rename(&away, &folder).unwrap();
     assert_eq!(instance.backup_references().await, ["run"]);
     let (status, body) = instance.back_up().await;
@@ -1807,8 +1787,6 @@ async fn backups_turned_off_by_interval_are_told_apart_from_having_no_destinatio
     assert_eq!(concerns[0]["title"], "Scheduled backups are turned off");
 }
 
-/// The lines of the archive's `files.ndjson.gz`, which follows its manifest.
-/// The lines of the files part the backup whose manifest file is at `path` names.
 fn files_listed(folder: &Path, instance: &str, path: &Path) -> Vec<Value> {
     use std::io::Read;
     let backup: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();

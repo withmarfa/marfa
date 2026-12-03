@@ -1,5 +1,3 @@
-//! Backup operations use the destination immediately after its settings write answers.
-
 #[allow(dead_code)]
 mod fake_s3;
 
@@ -109,7 +107,6 @@ impl Instance {
         assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     }
 
-    /// The names of this instance's backups the next list answers with.
     async fn listed(&self) -> Vec<String> {
         let listed = self.run(Operation::List).await;
         assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
@@ -121,7 +118,6 @@ impl Instance {
             .collect()
     }
 
-    /// Takes a backup in the very next request and answers its name.
     async fn took(&self) -> String {
         let taken = self.run(Operation::Take).await;
         assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
@@ -129,12 +125,10 @@ impl Instance {
         taken.body["backup"]["name"].as_str().unwrap().to_string()
     }
 
-    /// Waits for every follow asked for so far.
     async fn settle(&self) {
         self.app.follow_stores(Retry::Settle).await.unwrap();
     }
 
-    /// Returns once a hold fault has a waiter.
     async fn reached(&self, hold: &str) {
         for _ in 0..500 {
             let waiting = self
@@ -151,7 +145,6 @@ impl Instance {
         panic!("nothing reached {hold}");
     }
 
-    /// Returns once a follow that met `fault` has ended in doubt.
     async fn failed_on(&self, fault: &str) {
         for _ in 0..500 {
             if self.fired(fault) > 0 && !self.app.blobs.settled() {
@@ -171,7 +164,6 @@ impl Instance {
             .map_or(0, |listed| u64::from(listed.fired))
     }
 
-    /// Where the store beside the disk is in use: its locator, or `disk` for none.
     fn in_use(&self) -> String {
         if let Some(s3) = self.app.blobs.s3() {
             return s3.locator().to_string();
@@ -222,14 +214,12 @@ fn folder_in(parent: &TempDir, name: &str) -> PathBuf {
     folder
 }
 
-/// The backups of `instance` that a backup folder holds.
 fn backups_of(folder: &Path, instance: &str) -> usize {
     fs::read_dir(folder.join("backups").join(instance))
         .map(|entries| entries.count())
         .unwrap_or(0)
 }
 
-/// Names the bucket under `prefix` and returns once its attach waits on the marker read.
 async fn name_while_attaching(
     instance: &Instance,
     s3: &FakeS3,
@@ -241,7 +231,6 @@ async fn name_while_attaching(
     release
 }
 
-/// Starts `operation`, shows it has not answered while the attach is held, then releases it.
 async fn answers_once_released(
     instance: &Arc<Instance>,
     operation: Operation,
@@ -630,7 +619,6 @@ async fn an_adopt_with_no_destination_named_refuses_without_waiting_for_an_attac
     assert_eq!(answer.code(), "no_backup_destination", "{}", answer.body);
 }
 
-/// A list whose follow ended before the settings named another store still decides from them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_resumed_after_its_follow_answers_unavailable_for_a_store_named_since() {
     use marfa_server::app::access::Caller;

@@ -531,7 +531,6 @@ fn details_page(errors: SetupFieldErrors) -> String {
     )
 }
 
-/// The input tag of the field with this id.
 fn input<'a>(html: &'a str, id: &str) -> &'a str {
     let start = html.find(&format!("<input id=\"{id}\"")).unwrap();
     &html[start..start + html[start..].find('>').unwrap()]

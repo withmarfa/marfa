@@ -92,7 +92,6 @@ impl Instance {
         send(&self.public, asked).await
     }
 
-    /// A registered connector that holds, has a run, a state and an agreement.
     async fn connector(&self) -> Connector {
         let changes = json!({ "type_permissions": { "*": "write" } });
         let token = hosted_key::mint(&self.public, &self.control, "feed", changes)
@@ -549,7 +548,6 @@ async fn a_key_no_connector_host_minted_is_refused_a_registration_and_one_a_host
     assert_eq!(again.body["id"], first.body["id"]);
 }
 
-/// A registration a key no host minted made, as one made before registration needed a host's key.
 fn insert_older_registration(instance: &Instance, id: &str, key_id: &str, source: &str) {
     instance
         .db()
@@ -562,7 +560,6 @@ fn insert_older_registration(instance: &Instance, id: &str, key_id: &str, source
         .unwrap();
 }
 
-/// A key no host minted, revoked, with a registration of `source` left behind.
 async fn revoked_key_with_registration(instance: &Instance, source: &str, id: &str) -> String {
     let key = json!({ "label": source, "source": source, "permissions": [] });
     let minted = instance.local(Method::POST, "/keys", Some(key)).await;
@@ -575,8 +572,6 @@ async fn revoked_key_with_registration(instance: &Instance, source: &str, id: &s
     key_id
 }
 
-/// An older registration of `source` that reports a run, takes its hold and, where it holds the
-/// source, makes an endpoint while its key stands, and then loses the key. Returns the endpoint.
 async fn busy_older_registration(
     instance: &Instance,
     source: &str,
@@ -640,8 +635,6 @@ async fn busy_older_registration(
     endpoint
 }
 
-/// What the registration holds as the owner reads it: its run summaries, whether its hold
-/// stands, and its endpoints' ids.
 async fn held_by(instance: &Instance, id: &str) -> (Vec<String>, bool, Vec<String>) {
     let listed = instance.local(Method::GET, "/connectors", None).await;
     let row = listed.body["data"]
@@ -680,7 +673,6 @@ async fn held_by(instance: &Instance, id: &str) -> (Vec<String>, bool, Vec<Strin
     )
 }
 
-/// A plugin's connector on `source` and a key its host minted, which holds no registration yet.
 async fn hosted_connector(instance: &Instance, source: &str) -> (String, Connector) {
     let hosted = hosted_key::mint(&instance.public, &instance.control, source, json!({})).await;
     let made = Connector {

@@ -1,5 +1,3 @@
-//! Fails when a trigger names what Rust owns or reads a file field Rust does not name.
-
 use std::collections::BTreeSet;
 
 use super::migrate::MIGRATIONS;
@@ -18,7 +16,6 @@ fn code(sql: &str) -> String {
         .join("\n")
 }
 
-/// The text of each trigger, from its `CREATE TRIGGER` to its closing `END;` line.
 fn triggers(sql: &str) -> Vec<&str> {
     sql.match_indices("CREATE TRIGGER")
         .map(|(start, _)| {
@@ -29,12 +26,10 @@ fn triggers(sql: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The text between each pair of single quotes.
 fn literals(sql: &str) -> Vec<&str> {
     sql.split('\'').skip(1).step_by(2).collect()
 }
 
-/// What in `sql` a rename on the Rust side would silently break, one line each.
 fn untied(sql: &str) -> Vec<String> {
     let mut found = Vec::new();
     let owned: BTreeSet<&str> = every_job_name()

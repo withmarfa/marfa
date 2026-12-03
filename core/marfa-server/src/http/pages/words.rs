@@ -1,5 +1,3 @@
-//! Words shared by both approval pages, so they cannot say the same thing two ways.
-
 use crate::app::access::{Level, Permission};
 use crate::app::oauth::offer::{AdminLevel, AppShown, LevelRow, Reach};
 
@@ -34,7 +32,6 @@ pub fn admin_level(level: AdminLevel) -> &'static str {
     }
 }
 
-/// Without scripts, which levels of the all-items row reach types added later, and that Each Type does not.
 pub fn later_by_level(levels: &[&str]) -> String {
     let verb = if levels.len() == 1 {
         "includes"
@@ -48,7 +45,6 @@ pub fn later_by_level(levels: &[&str]) -> String {
     )
 }
 
-/// Under a group of rows that counts only at one choice of the control above it.
 pub fn counts_when(control: &str, choice: &str) -> String {
     format!(
         "These count when {control} is set to {}.",
@@ -56,7 +52,6 @@ pub fn counts_when(control: &str, choice: &str) -> String {
     )
 }
 
-/// Follows the app's name, which the app chose itself.
 pub fn app_bracket(app: &AppShown) -> String {
     match app.destinations.first() {
         Some(host) => format!("(unverified, {host})"),
@@ -64,7 +59,6 @@ pub fn app_bracket(app: &AppShown) -> String {
     }
 }
 
-/// What approving reaches beyond the bracket, each part only where it applies.
 pub fn app_line(app: &AppShown) -> Option<String> {
     let mut sentences = Vec::new();
     if app.destinations.len() > 1 {
@@ -344,8 +338,6 @@ pub fn description(row: &LevelRow) -> Option<String> {
     Some(text.to_string())
 }
 
-/// What approving a row gives, at the level it starts at, for the summary box: the verb, and the
-/// object, which may carry a type's own name and so is drawn in its own direction.
 pub fn gives(
     reach: Reach,
     pattern: &str,
@@ -391,7 +383,6 @@ pub fn gives(
     (verb, object)
 }
 
-/// The name of the symbol a summary row starts with.
 pub fn symbol(reach: Reach) -> &'static str {
     match reach {
         Reach::Edge => "link",
@@ -400,7 +391,6 @@ pub fn symbol(reach: Reach) -> &'static str {
     }
 }
 
-/// What every power asked amounts to as one line, or all of them as admin access.
 pub fn admin_gives(powers: &[String]) -> String {
     if powers.len() >= POWERS.len() {
         ADMIN_GLANCE.to_string()

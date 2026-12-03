@@ -1,5 +1,3 @@
-//! Updates items in steps guarded by the preceding step's version.
-
 use std::sync::Arc;
 
 use marfa_rules::time;
@@ -17,7 +15,6 @@ use crate::http::mcp::results::{Outcome, Stop};
 
 pub const NAME: &str = "marfa_update";
 
-/// How many pages of an item's history a stale answer reads for its base.
 const HISTORY_PAGES: usize = 10;
 const HISTORY_PAGE_SIZE: i64 = 200;
 
@@ -125,7 +122,6 @@ fn version_and_state(done: &write::Done) -> Result<(i64, String), Stop> {
     }
 }
 
-/// What a stale or colliding write carries, kept for the agent to decide on.
 fn conflict_extra(mut stop: Stop) -> Stop {
     let kept: Vec<(String, Value)> = stop
         .refusal
@@ -148,7 +144,6 @@ fn conflict_extra(mut stop: Stop) -> Stop {
     stop
 }
 
-/// The item as it was at `version`, from its history.
 async fn snapshot_at(app: &Arc<App>, caller: &Caller, id: &str, version: i64) -> Option<Value> {
     let mut cursor: Option<String> = None;
     for _ in 0..HISTORY_PAGES {
@@ -194,7 +189,6 @@ fn same_time(a: Option<&str>, b: Option<&str>) -> bool {
     matches!((time::read(a), time::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Reports fields both sides changed, including fields removed by replacement.
 fn conflicting_fields(
     arguments: &Map<String, Value>,
     base: &Value,
@@ -263,7 +257,6 @@ fn conflicting_fields(
     fields
 }
 
-/// Reports the current item and overlapping changes for a stale version.
 async fn stale_answer(
     app: &Arc<App>,
     caller: &Caller,
@@ -299,7 +292,6 @@ async fn stale_answer(
     }
 }
 
-/// Whether the call asks only to bring the item back to `active`.
 fn restore_only(arguments: &Map<String, Value>) -> bool {
     arguments.get("state").and_then(Value::as_str) == Some("active")
         && arguments

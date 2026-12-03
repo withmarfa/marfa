@@ -1,5 +1,3 @@
-//! The owner's avatar: what is kept, what is refused, and what stays when a send fails.
-
 use std::collections::VecDeque;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -208,7 +206,6 @@ impl Instance {
         send(router, built).await
     }
 
-    /// Sent as the private local command.
     async fn put_local(&self, bytes: &[u8]) -> Reply {
         let body = Body::from(bytes.to_vec());
         send(&self.control, request(Method::PUT, "/profile/avatar", body)).await

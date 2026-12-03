@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The process's environment as read once. A blank value counts as unset.
 #[derive(Clone, Default)]
 pub struct Environment {
     values: BTreeMap<String, String>,

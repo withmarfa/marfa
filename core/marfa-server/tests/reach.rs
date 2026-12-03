@@ -1,5 +1,3 @@
-//! Reach changes, persistence, and copy stream endings.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -119,7 +117,6 @@ impl Instance {
         reply
     }
 
-    /// The reach of the private local process, read in a snapshot of its own.
     async fn reach(&self) -> String {
         let judge = Judge::of(&self.app);
         let clock = self.app.clock.clone();
@@ -484,7 +481,6 @@ async fn the_reach_is_the_same_after_a_restart() {
     assert_eq!(before, again.reach().await);
 }
 
-/// A key that reads notes and tasks, with the means to narrow it to notes.
 struct Reader {
     id: String,
     key: String,
@@ -528,7 +524,6 @@ impl Instance {
         assert_eq!(narrowed.status, StatusCode::OK, "{}", narrowed.body);
     }
 
-    /// A copy stream's response; the stream runs until its body is read or dropped.
     async fn copy_stream(&self, key: &str, resume: Option<(&str, &str)>) -> Body {
         let mut builder = Request::builder()
             .uri("/events?edges=all&copy=true")
@@ -559,7 +554,6 @@ impl Instance {
     }
 }
 
-/// A stream's body, read a little at a time, so a test decides when the stream finds room to send.
 struct Tap {
     body: Body,
     text: String,
@@ -573,7 +567,6 @@ impl Tap {
         }
     }
 
-    /// Reads until a frame named by `stop` has arrived, or the stream closes; true when it closed.
     async fn until(&mut self, stop: &[&str]) -> bool {
         let read = async {
             while let Some(frame) = self.body.frame().await {
@@ -595,7 +588,6 @@ impl Tap {
             .unwrap_or(false)
     }
 
-    /// The frames read so far, as (event name, data).
     fn events(&self) -> Vec<(String, Value)> {
         blocks(&self.text)
     }

@@ -1,5 +1,3 @@
-//! How an export ends when its client stalls, and when its credential narrows while it sends.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -201,7 +199,6 @@ impl Instance {
     }
 }
 
-/// Bytes nothing compresses, from a hash chain.
 fn noise(size: usize) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(size);
     let mut block = Sha256::digest(b"export").to_vec();
@@ -218,7 +215,6 @@ struct Taken {
     failed: bool,
 }
 
-/// Takes the first frame, pauses for `pause`, and reads to the end.
 async fn take(mut body: Body, pause: Duration) -> Taken {
     let mut bytes = Vec::new();
     let mut first = true;
@@ -249,7 +245,6 @@ async fn take(mut body: Body, pause: Duration) -> Taken {
     }
 }
 
-/// Whether a tar ends in its two empty blocks.
 fn tar_ends(bytes: &[u8]) -> bool {
     bytes.len() >= 1024 && bytes[bytes.len() - 1024..].iter().all(|byte| *byte == 0)
 }
@@ -294,7 +289,6 @@ async fn ndjson_whose_client_pauses_past_the_idle_limit_ends_with_an_error() {
     assert!(paused.failed, "a cut export ended cleanly");
 }
 
-/// Narrows the key to `narrowed` while the selection is read, then reads the archive.
 async fn narrowed_during_selection(narrowed: Value) -> Taken {
     let instance = Arc::new(Instance::start().await);
     instance.notes(3, "a note").await;
@@ -331,8 +325,6 @@ async fn narrowed_during_selection(narrowed: Value) -> Taken {
     take(opened.await.unwrap(), Duration::ZERO).await
 }
 
-/// An archive carrying a connector agreement for a note, whose key is narrowed to
-/// `type_permissions` while its selection is held.
 async fn agreement_narrowed(type_permissions: Value) -> Taken {
     let instance = Arc::new(Instance::start().await);
     let changes = json!({ "type_permissions": { "*": "write" } });

@@ -1,5 +1,3 @@
-//! `marfa_revoke_key`: previews a key, then revokes it on a single-use confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

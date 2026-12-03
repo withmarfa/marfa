@@ -1,6 +1,3 @@
-//! `marfa_end_sign_in`: previews ending a browser sign-in, an app or a passkey, then ends it on a
-//! single-use confirmation.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

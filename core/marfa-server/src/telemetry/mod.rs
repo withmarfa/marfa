@@ -40,7 +40,6 @@ use crate::settings::registry::{
 use crate::settings::{Settings, Snapshot};
 
 pub const FLUSH_WITHIN: Duration = Duration::from_millis(750);
-/// How long a retired exporter has to stop; its client sends nothing, so this is rarely spent.
 const RETIRE_WITHIN: Duration = Duration::from_secs(3);
 const CONNECTOR_RUN_FAILED: &str = "ConnectorRunFailed";
 const CONNECTOR_RUN_FAILED_VALUE: &str = "A connector reported that its last run failed.";
@@ -56,12 +55,10 @@ pub struct Finished<'a> {
     pub status: u16,
     pub error_code: Option<&'a str>,
     pub fault: Option<&'a Arc<Fault>>,
-    /// The settings as they stand now, which say where a fault is reported.
     pub settings: &'a Snapshot,
     pub timestamp: &'a str,
 }
 
-/// An exporter taken out of use, its client halted, shut down off the request path.
 enum Retired {
     Traces(Arc<Leg>),
     Logs(Loggers),
@@ -69,16 +66,13 @@ enum Retired {
     Drained(mpsc::SyncSender<()>),
 }
 
-/// What started once the instance's id was read.
 struct Started {
     instance_id: String,
     relay: Relay,
-    /// Where requests are recorded now; `None` while no metrics are sent.
     meters: ArcSwapOption<Meters>,
     tracer: SdkTracer,
     tracers: SdkTracerProvider,
     exceptions: Lane<Tracked>,
-    /// Where exception reports go now; `None` while none are sent.
     route: Arc<ArcSwapOption<Route>>,
     retire: Sender<Retired>,
     faults: Arc<Faults>,
@@ -97,7 +91,6 @@ struct Inner {
     applied: Mutex<Applied>,
 }
 
-/// Traces, log records, metrics and exception reports, rebuilt when their settings change.
 #[derive(Clone, Default)]
 pub struct Telemetry {
     inner: Arc<Inner>,
@@ -340,8 +333,6 @@ impl Telemetry {
         );
     }
 
-    /// Error tracking takes a report only while the settings name a receiver and allow it, and
-    /// only on the route telemetry follows now.
     fn offer(&self, settings: &Snapshot, report: Report) {
         let Some(started) = self.inner.started.get() else {
             return;
@@ -362,7 +353,6 @@ impl Telemetry {
         }
     }
 
-    /// Sends what the exporters hold, within `within` all told, and builds nothing after.
     fn stop(&self, within: Duration) {
         let Some(started) = self.inner.started.get() else {
             return;

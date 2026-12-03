@@ -1,5 +1,3 @@
-//! `marfa_files`: where a file's copies are kept.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

@@ -1,6 +1,3 @@
-//! Traces and log records over OTLP/HTTP with JSON bodies, sent by a blocking client from
-//! the exporters' own threads, with no retry. Metrics are in `metrics`, through the same client.
-
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::future::Future;
@@ -140,7 +137,6 @@ fn plain_integers(body: &[u8]) -> Vec<u8> {
     }
 }
 
-/// A header the settings' rule took but HTTP cannot carry is left out.
 pub(super) fn client(export: &Export, halt: &Halt, faults: &Arc<Faults>) -> Blocking {
     Blocking {
         url: export.url.clone(),
@@ -247,13 +243,11 @@ pub fn logger_provider(
     Ok(Loggers { provider, halt })
 }
 
-/// The exporter one set of log settings built.
 pub struct Loggers {
     pub provider: SdkLoggerProvider,
     pub halt: Halt,
 }
 
-/// The exporter one set of trace settings built, with its own resource.
 #[derive(Debug)]
 pub struct Leg {
     tail: Tail<BatchSpanProcessor>,
@@ -298,7 +292,7 @@ impl SpanProcessor for Relay {
         }
     }
 
-    /// Each leg carries the resource its settings name, set before it is in place.
+    // Each leg carries the resource its settings name, set before it is in place.
     fn set_resource(&mut self, _: &Resource) {}
 }
 
@@ -310,7 +304,6 @@ enum Trace {
     Kept,
 }
 
-/// A held trace is exported whatever the ratio if a span fails by or after its root ends.
 #[derive(Debug)]
 pub struct Tail<P> {
     next: P,

@@ -1,5 +1,3 @@
-//! [`Start`] is fixed at process start; the registry holds what changes while it runs.
-
 mod environment;
 pub mod registry;
 pub(crate) mod rule;
@@ -121,8 +119,6 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Touches no disk. Only test hooks read a stored setting from the environment, and then
-    /// only in place of its default.
     pub fn read(environment: Environment) -> Result<Accepted, Refused> {
         let mut problems = Vec::new();
         let unknown = unknown::find(&environment);
@@ -179,7 +175,6 @@ impl Settings {
         *generation
     }
 
-    /// The generation of the last change staged.
     pub(crate) fn generation(&self) -> u64 {
         *self.steer.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -222,7 +217,6 @@ impl Settings {
         &self.sealer
     }
 
-    /// For work that runs off the request, such as a read on the database's own threads.
     pub(crate) fn shared_sealer(&self) -> Arc<Sealer> {
         self.sealer.clone()
     }

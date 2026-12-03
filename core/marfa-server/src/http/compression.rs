@@ -1,5 +1,3 @@
-//! A JSON answer to a `GET` that carries `Authorization` is gzipped when the request accepts it.
-
 use axum::Router;
 use axum::extract::Request;
 use axum::http::{Method, Response, header};

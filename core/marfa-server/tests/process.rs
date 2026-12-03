@@ -1,5 +1,3 @@
-//! The real program: its exit, files, sockets and signals.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
@@ -231,7 +229,6 @@ fn a_second_server_on_the_same_files_and_socket_is_refused_for_the_database() {
     assert_eq!(status(&first.control(&request("GET", "/health", b""))), 200);
 }
 
-/// The programs an update swapped in, with the old server beside them, and its record.
 fn swapped(dir: &Path) -> PathBuf {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -338,7 +335,6 @@ fn a_server_names_its_release_beside_the_database_only_once_it_serves() {
     assert_eq!(mode & 0o077, 0, "{mode:o}");
 }
 
-/// A file half an upload left in the first server's staging folder.
 fn staged(dir: &Path) -> PathBuf {
     let staged = dir.join("blobs").join("tmp").join("arriving");
     std::fs::write(&staged, b"half an upload").unwrap();

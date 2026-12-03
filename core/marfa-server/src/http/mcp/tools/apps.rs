@@ -1,5 +1,3 @@
-//! `marfa_apps` and `marfa_narrow_app`: the apps the owner approved, and narrowing one.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};

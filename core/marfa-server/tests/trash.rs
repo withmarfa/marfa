@@ -1,5 +1,3 @@
-//! Emptying the bin: what the answer counts and what it reports as failed.
-
 use std::sync::Arc;
 
 use axum::Router;
@@ -358,7 +356,6 @@ async fn a_part_detached_while_its_host_is_purged_is_purged_and_counted_in_its_o
 }
 
 impl Instance {
-    /// An item's state, or `gone` once it is purged.
     async fn state_of(&self, id: &str) -> String {
         let read = self
             .call(Method::GET, &format!("/items/{id}?state=any"), None)

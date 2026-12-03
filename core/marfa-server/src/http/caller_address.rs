@@ -1,6 +1,3 @@
-//! Who a request says it came from, believed only as far as its listener
-//! trusts the network in front of it.
-
 use std::net::IpAddr;
 
 use axum::http::HeaderMap;

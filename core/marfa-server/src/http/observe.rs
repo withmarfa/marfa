@@ -1,6 +1,3 @@
-//! Every answer gets a request id, the `x-marfa-contract` header, a page for a browser in
-//! place of a refusal's body, and one record on stdout.
-
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -80,7 +77,6 @@ fn offer_page(response: &mut Response) {
 
 const CONTRACT_HEADER: &str = "x-marfa-contract";
 
-/// A request that names a contract names this server's own, as one whole number in plain digits, or is refused.
 fn judge_contract(app: &App, headers: &HeaderMap) -> Result<(), Refusal> {
     let mut named = headers.get_all(CONTRACT_HEADER).iter();
     match (named.next(), named.next()) {
@@ -93,7 +89,6 @@ fn judge_contract(app: &App, headers: &HeaderMap) -> Result<(), Refusal> {
     }
 }
 
-/// Whether `digits` are exactly the plain digits that write `number`.
 fn is_number(digits: &[u8], number: u32) -> bool {
     let mut rest = number;
     let mut at = digits.len();

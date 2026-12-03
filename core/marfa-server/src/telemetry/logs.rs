@@ -35,7 +35,6 @@ const SENT: [&str; 13] = [
     "panic_message",
 ];
 
-/// The one layer the process logs through; the provider behind it changes with the settings.
 #[derive(Clone, Default)]
 pub struct Logs {
     logger: Arc<ArcSwapOption<SdkLogger>>,

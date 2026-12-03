@@ -1,5 +1,3 @@
-//! Previews trash operations and executes them on single-use confirmations.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -85,7 +83,6 @@ pub fn definition() -> Definition {
     }
 }
 
-/// What the trash would take, with a token that confirms exactly it.
 async fn preview_body(
     app: &Arc<App>,
     caller: &Caller,

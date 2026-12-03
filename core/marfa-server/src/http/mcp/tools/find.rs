@@ -1,5 +1,3 @@
-//! `marfa_find`: short entries for the items, and the rows, a search or a listing names.
-
 use std::sync::Arc;
 
 use marfa_rules::search;
@@ -141,7 +139,6 @@ fn clip(text: &str) -> String {
     }
 }
 
-/// A short preview that never repeats the title.
 fn preview(item: &Value, title: &str, caption: Option<&str>) -> String {
     if let Some(body) = caption.filter(|body| !body.is_empty()) {
         return clip(body);

@@ -1,5 +1,3 @@
-//! `marfa_search_docs`: where to search Marfa's documentation, which the instance does not hold.
-
 use serde_json::{Map, Value, json};
 use url::Url;
 

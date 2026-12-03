@@ -1,5 +1,3 @@
-//! The doors under `/cloud`.
-
 use std::sync::Arc;
 
 use axum::extract::State;

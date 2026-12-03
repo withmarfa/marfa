@@ -1,6 +1,3 @@
-//! `marfa_update_server`: previews updating the server to the newest release found, then starts
-//! it on a single-use confirmation bound to that release.
-
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
