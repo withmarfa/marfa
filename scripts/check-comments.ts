@@ -101,13 +101,18 @@ export function checkFile(path: string, text: string, added: Added): Finding[] {
       inList = false;
       return;
     }
-    if (s.startsWith("```")) {
+    if (s.startsWith("```") || s.startsWith("~~~")) {
       endParagraph();
       inList = false;
       fence = !fence;
       return;
     }
     if (fence) return;
+    if (/^#{1,6}\s/.test(s)) {
+      endParagraph();
+      inList = false;
+      return;
+    }
     if (/^([-*+]|\d+[.)]|@\w+)(\s|$)/.test(s)) {
       endParagraph();
       inList = true;
@@ -299,10 +304,16 @@ export function run(env: NodeJS.ProcessEnv, argv: readonly string[]): number {
     );
     return 0;
   }
-  if (!hasCommit(base)) {
+  for (let attempt = 0; attempt < 2 && !hasCommit(base); attempt++) {
     tryGit(["fetch", "--quiet", "--no-tags", "--depth=1", "origin", base]);
   }
   if (!hasCommit(base)) {
+    if (env.GITHUB_EVENT_NAME === "push") {
+      console.log(
+        `::warning::check-comments: the base commit ${base} of this push is gone, as after a forced push, so no added line was checked.`,
+      );
+      return 0;
+    }
     console.error(
       `check-comments: the base commit ${base} is not available, so no added line was checked.`,
     );

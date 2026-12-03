@@ -30,7 +30,13 @@ function check(env: Record<string, string | undefined>, ...argv: string[]) {
   const result = spawnSync("node", [SCRIPT, ...argv], {
     cwd: repo,
     encoding: "utf8",
-    env: { ...process.env, BASE: undefined, HEAD: undefined, ...env },
+    env: {
+      ...process.env,
+      BASE: undefined,
+      HEAD: undefined,
+      GITHUB_EVENT_NAME: undefined,
+      ...env,
+    },
   });
   return { status: result.status, out: result.stdout + result.stderr };
 }
@@ -390,6 +396,14 @@ describe("a doc paragraph of more than four lines fails", () => {
       ),
     ).toBe("pass");
   });
+  it("passes a heading and four lines under it, and a tilde fence", () => {
+    expect(
+      change("a.rs", rust(["# Errors", "One.", "Two.", "Three.", "Four."])),
+    ).toBe("pass");
+    expect(change("a.rs", rust(["~~~", "a", "b", "c", "d", "e", "~~~"]))).toBe(
+      "pass",
+    );
+  });
   it("passes a fenced block of six lines", () => {
     const fenced = [
       "Example:",
@@ -516,6 +530,33 @@ describe("the run", () => {
     });
     expect(status).toBe(2);
     expect(out).toContain(`the base commit ${missing} is not available`);
+  });
+
+  it("passes a push whose base commit is gone, with a warning, and fails a pull request in that state", () => {
+    const missing = "0123456789abcdef0123456789abcdef01234567";
+    const head = git("rev-parse", "HEAD");
+    const push = check({
+      BASE: missing,
+      HEAD: head,
+      GITHUB_EVENT_NAME: "push",
+    });
+    expect(push.status).toBe(0);
+    expect(push.out).toContain(
+      `::warning::check-comments: the base commit ${missing}`,
+    );
+    expect(
+      check({ BASE: missing, HEAD: head, GITHUB_EVENT_NAME: "pull_request" })
+        .status,
+    ).toBe(2);
+  });
+
+  it("still fails a push whose diff it cannot read", () => {
+    const { status } = check({
+      BASE: git("rev-parse", "HEAD~1"),
+      HEAD: "0123456789abcdef0123456789abcdef01234567",
+      GITHUB_EVENT_NAME: "push",
+    });
+    expect(status).toBe(2);
   });
 
   it("checks nothing for a base of zeros or no base, and says so", () => {
