@@ -1,7 +1,4 @@
 //! A plugin connector's section and the owner's mapping of what each of its kinds brings.
-//!
-//! The server judges a mapping by these rules when it is saved, and the command line reads the
-//! same shape, so the two never disagree on what a mapping holds.
 
 use std::collections::BTreeMap;
 
@@ -29,7 +26,6 @@ pub struct Kind {
     pub name: String,
     pub own_type: String,
     pub direction: String,
-    /// The kind's entry where no mapping names it, its fields only where `default_mapping` names them.
     default: Entry,
     default_fields: bool,
 }
@@ -56,7 +52,6 @@ fn own_entry(own_type: &str) -> Entry {
     }
 }
 
-/// A kind's `default_mapping` over its own type at the feed, its faults named under `at`.
 pub(crate) fn read_default(
     value: Option<&Value>,
     own_type: &str,
@@ -73,7 +68,6 @@ pub(crate) fn read_default(
     }
 }
 
-/// The connector a bundle's `connector` object names, or none where it does not read as one.
 pub fn connector_of(bundle: &Map<String, Value>) -> Option<Connector> {
     let section = bundle.get("connector")?.as_object()?;
     let source = section.get("source")?.as_str()?;
@@ -171,7 +165,6 @@ fn problem(path: &str, message: impl Into<String>) -> Problem {
     }
 }
 
-/// Each field the target declares that the kind's own type also declares, taken from it.
 pub(crate) fn identity(
     own_type: &str,
     target_type: &str,
@@ -187,9 +180,7 @@ pub(crate) fn identity(
         .collect()
 }
 
-/// What a kind holds where no mapping names it: its `default_mapping` over the plugin's own type
-/// at the feed. Fields it does not name are those both types declare, which only `catalog` knows;
-/// without one they are left empty, as the reach and the tier never read them.
+/// What a kind holds where no mapping names it. Fields it does not name are those both types declare, which only `catalog` knows; without one they are left empty.
 pub fn default_entry(kind: &Kind, catalog: Option<&Catalog>) -> Entry {
     let mut entry = kind.default.clone();
     if !kind.default_fields {
@@ -200,7 +191,6 @@ pub fn default_entry(kind: &Kind, catalog: Option<&Catalog>) -> Entry {
     entry
 }
 
-/// One kind's entry, each member it leaves out taken from `base`, its faults named under `at`.
 fn read_entry(
     value: &Value,
     base: Entry,
@@ -334,8 +324,6 @@ fn read_named(
     Some(entry)
 }
 
-/// A mapping as `PUT` sends it: its `version` and an entry for every kind, a kind or member it
-/// leaves out taken from the default. Judged only for its shape.
 pub fn read_body(
     body: &Value,
     connector: &Connector,
@@ -400,7 +388,6 @@ pub fn read_body(
     }
 }
 
-/// A stored mapping's entries, by kind. `None` where it does not read.
 pub fn stored(value: &Value) -> Option<Kinds> {
     let held = value.as_object()?;
     let mut kinds = Kinds::new();
@@ -423,7 +410,6 @@ pub fn stored(value: &Value) -> Option<Kinds> {
 }
 
 /// The mapping in force: the stored entry of each kind the connector brings, else its default.
-/// The answer, the tier and the reach all read it here.
 pub fn in_force(stored: Option<&Kinds>, connector: &Connector, catalog: Option<&Catalog>) -> Kinds {
     connector
         .kinds
@@ -467,7 +453,6 @@ pub fn judge(
     problems
 }
 
-/// One kind's draft entry, read and judged as a save would, its faults named under `at`.
 pub fn read_draft(
     value: &Value,
     kind: &Kind,
@@ -497,7 +482,6 @@ pub fn read_draft(
     }
 }
 
-/// One enabled kind's entry, its faults named under `at`.
 pub(crate) fn judge_entry(
     own_type: &str,
     entry: &Entry,

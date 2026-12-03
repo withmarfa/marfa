@@ -15,7 +15,6 @@ pub const MAX_TABLES_PER_TYPE: usize = 32;
 pub const MAX_COLUMNS_PER_TABLE: usize = 64;
 /// Each searchable column is a column of the server's row index.
 pub const MAX_SEARCHABLE_COLUMNS: usize = 8;
-/// The kind of a column that holds an item's id.
 pub const ITEM_KIND: &str = "item";
 pub const OWN_TABLE_TYPE: &str = "core.table";
 pub const OWN_COLUMNS: &str = "columns";
@@ -23,7 +22,6 @@ pub const OWN_TABLE: &str = "table";
 /// How a column's values total: `count` is the rows that hold a value.
 pub const ADDS_UP: [&str; 5] = ["sum", "average", "min", "max", "count"];
 
-/// The kinds of column a table may name as its `order`.
 pub const ORDER_KINDS: [&str; 4] = ["datetime", "number", "integer", "string"];
 
 /// The kinds of column whose sort and totals use only values of the column's own kind.
@@ -60,7 +58,7 @@ fn name_issue(path: &str, name: &str, what: &str) -> Option<Issue> {
     })
 }
 
-/// Judges an item's own `columns`. `held` is the item's properties before the write: a column it keeps as held is not refused for `enum_values` that a type does not check. Name the item's own properties to take them as they are.
+/// `held` is the item's properties before the write: a column it keeps as held is not refused for `enum_values` that a type does not check.
 pub fn judge_item_columns(
     columns: Option<&Value>,
     held: Option<&Obj>,
@@ -77,7 +75,6 @@ pub fn judge_item_columns(
     Ok(normalize_table(&table))
 }
 
-/// Judges the columns of one table at `path`; `type_known` says which types an item column may name.
 pub(super) fn validate_columns(
     columns: Option<&Value>,
     path: &str,
@@ -121,7 +118,6 @@ pub(super) fn validate_columns(
     }
 }
 
-/// The columns a table's rows are searched by, in name order: text columns marked `searchable`.
 pub fn searchable_columns(columns: &Map<String, Value>) -> Vec<String> {
     let mut found: Vec<String> = columns
         .iter()
@@ -294,7 +290,6 @@ fn validate_constraints(
     }
 }
 
-/// A type's own tables as stored, judged against the ancestors and descendants of its `lineage`.
 pub(super) fn judge_tables(
     definition: &Obj,
     registry: &Registry,
@@ -319,7 +314,6 @@ pub(super) fn judge_tables(
     }
 }
 
-/// Each entry keyed by the id of the type it belongs to.
 type ByType<T> = Vec<(String, T)>;
 
 /// `base` with `set` added, each row without the tables it restates; rows only `base` holds stay as stored.
@@ -390,7 +384,6 @@ pub fn keeps_own_table(registry: &Registry, type_id: &str) -> bool {
     chain(registry, type_id).is_ok_and(|chain| reaches_own_table(&chain))
 }
 
-/// Its type chain's tables and, from `core.table` down, `table` from the item's `columns`.
 pub fn item_tables(
     registry: &Registry,
     type_id: &str,
@@ -540,7 +533,6 @@ fn held_kind(column: &Obj) -> Option<String> {
     kind(&normalize_field(column, None)).map(str::to_string)
 }
 
-/// The column a table keeps its rows in order by, with the column's kind.
 pub fn order_of(table: &Obj) -> Option<(String, String)> {
     let name = text(table, "order")?;
     let column = as_obj(table.get("columns"))?.get(name)?.as_object()?;
@@ -614,7 +606,6 @@ fn normalize_column(raw: &Obj) -> Obj {
     out
 }
 
-/// What a table is stored as: only what differs from the defaults.
 pub fn normalize_table(raw: &Obj) -> Obj {
     let mut out = Map::new();
     for key in ["label", "description"] {
@@ -639,7 +630,6 @@ pub fn normalize_table(raw: &Obj) -> Obj {
     out
 }
 
-/// A type's own tables, without any it restates exactly as an ancestor declares it.
 fn stored_tables(raw: Option<&Value>, inherited: &[(String, String, Obj)]) -> Obj {
     as_obj(raw)
         .into_iter()
@@ -667,7 +657,6 @@ fn labelled_table(name: &str, table: &Obj) -> Obj {
     table
 }
 
-/// Each table and column without a label reads by its name, `due_at` as `Due At`.
 pub fn with_table_labels(tables: &Obj) -> Obj {
     tables
         .iter()
@@ -679,7 +668,6 @@ pub fn with_table_labels(tables: &Obj) -> Obj {
         .collect()
 }
 
-/// The tables down a chain of definitions, root first, each as stored.
 pub fn chain_tables<'a>(chain: impl IntoIterator<Item = &'a Obj>) -> Obj {
     let mut tables = Obj::new();
     for row in chain {
@@ -707,7 +695,6 @@ pub(super) fn with_column_defaults(tables: &mut Obj) {
     }
 }
 
-/// Drops a label the stored table does not set and the submission gives as read.
 pub(super) fn without_read_labels(submitted: &mut Obj, stored: Option<&Obj>, read: Option<&Obj>) {
     for (name, table) in submitted.iter_mut() {
         let Value::Object(table) = table else {

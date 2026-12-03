@@ -19,7 +19,6 @@ pub enum SortField {
     OccurredAt,
     /// The later of an item's last write and its rows' last change.
     LastActivityAt,
-    /// The name after `properties.`: `a` to `z`, `0` to `9` and `_`.
     Property(String),
     /// When each row went to the bin, or its `updated_at` where it has no such time. No caller names it.
     TrashedAt,
@@ -93,14 +92,13 @@ impl FromStr for SortDirection {
     }
 }
 
-/// `text` as a `LIKE` pattern matches it, under `ESCAPE '\\'`.
 pub fn escape_like(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('%', "\\%")
         .replace('_', "\\_")
 }
 
-/// Numbers and booleans by value, then text, anything else null, which SQLite's own order gives. A text that reads as a datetime counts as the UTC instant it names and any other text as its bytes, so a property orders the same whichever type declares it (see [`crate::schema::text_key_sql`]). `source` is the column holding the JSON object; `path` is the SQL that gives the JSON path, and its name must have passed [`SortField::property`].
+/// Numbers and booleans by value, then text, anything else null. A text that reads as a datetime counts as its UTC instant, any other text as its bytes, so a property orders the same whichever type declares it (see [`crate::schema::text_key_sql`]). `path`'s name must have passed [`SortField::property`].
 pub fn property_sort_expression(source: &str, path: &str) -> String {
     scalar_sort_expression(source, path, text_key_sql)
 }
@@ -124,10 +122,9 @@ fn scalar_sort_expression(source: &str, path: &str, text: impl FnOnce(&str) -> S
 
 pub const EVERY_TYPE: &str = "*";
 
-/// The most entries a `type` list may name.
 pub const MAX_TYPE_ENTRIES: usize = 10;
 
-/// Trimmed, blank entries dropped and repeats removed before the list is counted, in the order given. A list left with no entry or too many is refused. Each entry must still pass [`list_entry`] and [`refuse_unknown_type`].
+/// Trimmed, blank entries dropped and repeats removed before the list is counted; a list left empty or too long is refused.
 pub fn type_entries(types: &[String]) -> Result<Vec<&str>> {
     let mut entries: Vec<&str> = Vec::new();
     for entry in types.iter().map(|entry| entry.trim()) {
@@ -148,7 +145,6 @@ pub fn type_entries(types: &[String]) -> Result<Vec<&str>> {
     Ok(entries)
 }
 
-/// `*` is refused, and a name outside the type grammar is refused as [`declared_type`] does.
 pub fn list_entry(entry: &str) -> Result<&str> {
     if entry == EVERY_TYPE {
         return Err(RuleError::validation(format!(
@@ -159,7 +155,6 @@ pub fn list_entry(entry: &str) -> Result<&str> {
     Ok(entry)
 }
 
-/// None for no filter or `*`; a name outside the type grammar is refused.
 pub fn declared_type(declared: Option<&str>) -> Result<Option<&str>> {
     let Some(declared) = declared.filter(|declared| *declared != EVERY_TYPE) else {
         return Ok(None);
@@ -172,7 +167,7 @@ pub fn declared_type(declared: Option<&str>) -> Result<Option<&str>> {
     Ok(Some(declared))
 }
 
-/// A concrete type the catalog does not hold is refused `unknown_type`. A wildcard is never refused, since what it names may be nothing. A name outside the grammar is left to [`declared_type`], which refuses it first. Only a type the catalog lacks is refused: the catalog is the whole registry, whatever the key reads.
+/// A concrete type the catalog does not hold is refused `unknown_type`; a wildcard never is. The catalog is the whole registry, whatever the key reads.
 pub fn refuse_unknown_type(catalog: &Catalog, declared: Option<&str>) -> Result<()> {
     let Some(declared) = declared else {
         return Ok(());
@@ -189,19 +184,14 @@ pub fn refuse_unknown_type(catalog: &Catalog, declared: Option<&str>) -> Result<
     ))
 }
 
-/// The states a query may name.
 pub const STATES: [&str; 2] = ["active", "archived"];
 
-/// Why a query's `state` list holds nothing a query can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateFault {
-    /// The list names no state, so the query would hold nothing.
     Empty,
-    /// The entry at this index is no state a query holds.
     Unknown(usize),
 }
 
-/// Whether a query's `state` list names at least one state and only `active` and `archived`.
 pub fn check_states(states: &[impl AsRef<str>]) -> std::result::Result<(), StateFault> {
     if states.is_empty() {
         return Err(StateFault::Empty);
@@ -215,7 +205,6 @@ pub fn check_states(states: &[impl AsRef<str>]) -> std::result::Result<(), State
     }
 }
 
-/// Refuses a `state` list that names no state, and one beside `all_states`.
 pub fn refuse_states(named: Option<usize>, all_states: bool) -> Result<()> {
     match named {
         Some(0) => Err(RuleError::validation(

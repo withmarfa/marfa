@@ -91,7 +91,6 @@ pub fn item_table_changes(before: &Obj, after: &Obj, keeps_own: bool) -> Vec<Str
     needs
 }
 
-/// The tables, columns and orders only a schema writer may remove, change or require.
 fn table_changes(stored: &Obj, next: &Obj) -> Vec<String> {
     let before = as_obj(stored.get("tables")).cloned().unwrap_or_default();
     let after = as_obj(next.get("tables")).cloned().unwrap_or_default();

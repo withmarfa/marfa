@@ -1,9 +1,7 @@
 //! The server releases a device core works with.
 
-/// The oldest server release this core works with, as the root's `version`
-/// writes it. A change that makes the core depend on a server change raises it.
-/// 0.0.110 is the first release that takes `from` on a transition; an older one
-/// refuses every transition a device queues.
+/// The oldest server release this core works with, as the root's `version` writes it.
+/// 0.0.110 is the first release that takes `from` on a transition; an older one refuses every transition a device queues.
 pub const OLDEST_SERVER: &str = "0.0.110";
 
 /// Whether the release a server names is older than [`OLDEST_SERVER`]. A name

@@ -81,7 +81,6 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// Whether `name` is a plugin name: lowercase words and numbers joined by hyphens, starting with a word.
 pub fn is_name(name: &str) -> bool {
     name.len() <= NAME_CAP
         && name.split('-').all(|word| {
@@ -96,7 +95,6 @@ pub fn is_name(name: &str) -> bool {
             .is_some_and(|byte| byte.is_ascii_lowercase())
 }
 
-/// The reserved root a plugin's type `id` sits under, if any.
 pub fn reserved_root(id: &str) -> Option<&'static str> {
     let root = id.split('.').next()?;
     RESERVED_ROOTS.iter().copied().find(|held| *held == root)
@@ -138,7 +136,6 @@ fn text_field(object: &Obj, key: &str, cap: usize, faults: &mut Vec<Problem>) {
     }
 }
 
-/// What is wrong with a plugin's identity fields, as `plugin.json` or a bundle holds them.
 fn identity_faults(object: &Obj) -> Vec<Problem> {
     let mut faults = Vec::new();
     match object.get("name") {
@@ -231,8 +228,7 @@ fn list_of_objects<'a>(object: &'a Obj, key: &str, faults: &mut Vec<Problem>) ->
     }
 }
 
-/// What is wrong with a bundle's shape, before any of its types is judged: its keys, format,
-/// identity, version, the shape of its lists, an id named twice and a type under a reserved root.
+/// What is wrong with a bundle's shape, before any of its types is judged.
 pub fn bundle_faults(bundle: &Obj) -> Vec<Problem> {
     let mut faults: Vec<Problem> = bundle
         .keys()
@@ -355,7 +351,6 @@ fn read_object(path: &str, content: &Result<Vec<u8>, String>) -> Result<Obj, Pro
     }
 }
 
-/// What a source folder holds, read but not judged.
 struct Source {
     manifest: Result<Obj, Problem>,
     types: Vec<TypeFile>,
@@ -427,7 +422,6 @@ fn read_source(files: &[SourceFile]) -> Source {
     }
 }
 
-/// Each edge type the folder holds that reads, by its id.
 fn own_edges(edge_types: &[(String, Result<Obj, Problem>)]) -> BTreeMap<&str, &Obj> {
     edge_types
         .iter()
@@ -499,7 +493,6 @@ fn edge_type_problem(path: &str, issues: EdgeIssues) -> Problem {
     }
 }
 
-/// Whether `id` names an edge type Marfa ships.
 pub fn is_shipped_edge(id: &str) -> bool {
     crate::builtin::shipped_edge_types().is_ok_and(|held| {
         held.iter()
@@ -590,8 +583,7 @@ pub fn check_source(files: &[SourceFile], registry: &Registry) -> Result<SourceV
     Ok(SourceVerdict { problems, types })
 }
 
-/// Each default mapping that install would refuse against `accepted`, which a mapping's shape
-/// alone does not show. A kind whose type the folder did not register is left to its own check.
+/// A kind whose type the folder did not register is left to its own check.
 fn default_mapping_faults(connector: &Obj, accepted: &Registry) -> Vec<Problem> {
     let (catalog, _) = Catalog::from_rows(accepted.rows().values());
     let mut held = connector.clone();
@@ -701,7 +693,6 @@ pub fn bundle_text(bundle: &Obj) -> String {
     text
 }
 
-/// A bundle's file name in a release.
 pub fn bundle_file_name(name: &str) -> String {
     format!("{name}{BUNDLE_SUFFIX}")
 }
@@ -847,7 +838,6 @@ fn group_of(field: &Value, key: &str, word: &str) -> Option<Value> {
         .and_then(|held| held.get("group").cloned())
 }
 
-/// Absent, empty or naming `*` takes every type.
 fn constraints(field: &Value) -> Option<Vec<String>> {
     let named: Vec<String> = field
         .get("type_constraints")
@@ -868,7 +858,6 @@ fn members(field: &Value, key: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Compares each member `before` holds with `after`, and refuses a member `after` adds as required.
 fn members_narrowings(
     path: &str,
     before: &Map<String, Value>,
@@ -973,9 +962,7 @@ fn field_narrowings(path: &str, before: &Value, after: &Value, out: &mut Vec<Nar
     );
 }
 
-/// What `next` changes in `stored` beyond adding: a removed field, status word, enum value,
-/// table or column, a word moved to another group, a field whose kind changes, a limit made
-/// tighter anywhere, or a field, member or column made or added as required.
+/// What `next` changes in `stored` beyond adding.
 pub fn narrowings(stored: &Obj, next: &Obj) -> Vec<Narrowing> {
     let mut out = Vec::new();
     if stored.get("parent") != next.get("parent") {
@@ -1040,8 +1027,7 @@ pub struct ChildClash {
     pub declared: String,
 }
 
-/// A bundle's definition with its fields in the shape a registration stores, before it is
-/// judged, so a clash below it can be named before the registration rules refuse it.
+/// A definition in the shape a registration stores, so a clash below it is named before the registration rules refuse it.
 pub fn provisional(definition: &Obj) -> Obj {
     let mut shaped = definition.clone();
     if let Some(Value::Object(fields)) = definition.get("fields") {
@@ -1060,7 +1046,6 @@ pub fn provisional(definition: &Obj) -> Obj {
     shaped
 }
 
-/// The nearest type at or above `from` whose own `field` declares the status word `word`.
 fn declaring(registry: &Registry, from: &str, field: &str, word: &str) -> Option<String> {
     let mut seen = BTreeSet::new();
     let mut cursor = Some(from);
@@ -1117,8 +1102,7 @@ fn clashes_in(registry: &Registry, child: &Obj, child_id: &str) -> Vec<ChildClas
     clashes
 }
 
-/// Each clash below the types in `changed` that `next`, the catalog with the bundle's types in
-/// it, holds and `before` did not.
+/// Each clash below `changed` that `next` holds and `before` did not.
 pub fn child_clashes(before: &Registry, next: &Registry, changed: &[&str]) -> Vec<ChildClash> {
     let mut clashes = Vec::new();
     let mut seen = BTreeSet::new();

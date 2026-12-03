@@ -6,10 +6,8 @@ use serde_json::{Map, Value};
 use crate::error::{Code, FieldError, RuleError, field_code};
 use crate::number;
 
-/// Fewest digits a whole number can have and still be beyond a float's exact range, 2^53.
 const MIN_DIGITS: usize = 16;
 
-/// The digits the float that `source` rounds to prints as, where it is finite.
 fn served_as(source: &str) -> Option<String> {
     source
         .parse::<f64>()
@@ -89,7 +87,6 @@ pub fn refuse_inexact_integers(text: &str) -> Result<(), RuleError> {
     }
 }
 
-/// The first such number is named, its path from inside the bag; `bag` of `None` covers the whole object.
 pub fn refuse_inexact_integers_in(text: &str, bag: Option<&str>) -> Result<(), RuleError> {
     let found = inexact_integers(text, bag.as_ref().map(std::slice::from_ref), true);
     if found.is_empty() {
@@ -98,7 +95,6 @@ pub fn refuse_inexact_integers_in(text: &str, bag: Option<&str>) -> Result<(), R
     Err(inexact_refusal(&found))
 }
 
-/// As [`refuse_inexact_integers_in`], for a bag nested at `bag`, a path of member names from the root.
 pub fn refuse_inexact_integers_under(text: &str, bag: &[&str]) -> Result<(), RuleError> {
     let found = inexact_integers(text, Some(bag), true);
     if found.is_empty() {
@@ -107,12 +103,10 @@ pub fn refuse_inexact_integers_under(text: &str, bag: &[&str]) -> Result<(), Rul
     Err(inexact_refusal(&found))
 }
 
-/// A path is named from inside the bag.
 pub fn inexact_entry(text: &str, list: &str, bag: &str) -> Option<(usize, RuleError)> {
     inexact_entry_under(text, &[], list, &[bag]).map(|(index, _, error)| (index, error))
 }
 
-/// As [`inexact_entry`], for a list nested at `root` and any of `bags`, naming the bag found.
 pub fn inexact_entry_under(
     text: &str,
     root: &[&str],

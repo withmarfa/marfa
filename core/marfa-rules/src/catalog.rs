@@ -262,7 +262,7 @@ impl EdgeType {
 
 const SHIPPED_ROOTS: [&str; 3] = ["core", "system", "marfa"];
 
-/// An app's device declares only `app.*`, the machinery an app keeps hidden for itself. This is a check at the client, not the boundary: the server decides what a credential may register.
+/// An app's device declares only `app.*`. A check at the client, not the boundary: the server decides what a credential may register.
 pub fn app_declaration(id: &str) -> Result<(), RuleError> {
     if id.starts_with("app.") {
         return Ok(());
@@ -287,7 +287,7 @@ pub fn refuse_declared_provenance(id: &str, row: &Map<String, Value>) -> Result<
     }
 }
 
-/// An object naming an identifier outside Marfa's, whose fields each have a type and whose parent this copy knows. Answers its id and the JSON it is kept as, with what a registration requires filled in.
+/// Answers a declaration's id and the JSON it is kept as, with what a registration requires filled in.
 pub fn declaration(
     definition: &Value,
     known: &dyn Fn(&str) -> bool,
@@ -453,10 +453,8 @@ pub fn refuse_wordless_status(types: &[Value]) -> Result<(), RuleError> {
     Ok(())
 }
 
-/// The groups every status word belongs to one of.
 pub const STATUS_GROUPS: [&str; 4] = ["not_started", "in_progress", "completed", "canceled"];
 
-/// A lowercase letter, then up to 63 lowercase letters, digits and underscores.
 pub fn api_name(text: &str) -> bool {
     let mut chars = text.chars();
     text.len() <= 64
@@ -524,7 +522,6 @@ pub fn status_declaration(kind: &str, definition: &Value) -> Option<String> {
     None
 }
 
-/// Refuses a `max_length` on a currency, `items_fields` on anything but an array of objects, no member in it, or a member that is not an object with a plain value's kind. A member is held to a field's checks: no status word list, no currency `max_length`, no `items_fields`.
 fn entries_declaration(kind: &str, definition: &Value) -> Result<Option<String>, RuleError> {
     let currency_length = |definition: &Value| {
         definition.get("format").and_then(Value::as_str) == Some("currency")
@@ -570,7 +567,7 @@ fn entries_declaration(kind: &str, definition: &Value) -> Result<Option<String>,
     Ok(None)
 }
 
-/// A string whose `format` is a kind of its own is that kind; an array of strings whose `format` is `url`, `email` or `date` is an array of that kind; each member of a list's entries is folded the same way. Every other format annotates the string and stays, as does a `thumbnail` format on an array, which is refused.
+/// Folds a `format` that names a kind of its own into that kind, for strings, arrays and list members.
 fn normalized(definition: &Value) -> Result<Value, RuleError> {
     let Some(row) = definition.as_object() else {
         return Ok(definition.clone());
@@ -609,7 +606,7 @@ fn normalized(definition: &Value) -> Result<Value, RuleError> {
     Ok(Value::Object(row))
 }
 
-/// Each field folded by [`normalized`]. A declared type is folded as it is read; a listed one already is.
+/// A declared type is folded as it is read; a listed one already is.
 pub fn normalized_type(definition: &Value) -> Result<Value, RuleError> {
     let mut row = definition.clone();
     if let Some(Value::Object(fields)) = row.get("fields") {
@@ -662,7 +659,6 @@ fn field(name: &str, definition: &Value, declared_by: &str) -> Result<TypeField,
     })
 }
 
-/// Every label filled: a field or entry member that names none takes the one its name makes.
 fn with_labels(name: &str, definition: &Value) -> Value {
     let mut definition = definition.clone();
     let Value::Object(fields) = &mut definition else {
@@ -685,9 +681,7 @@ fn fill_label(definition: &mut Map<String, Value>, name: &str) {
     }
 }
 
-/// One field's definition after a type in the chain declares it again: a
-/// `status` field declared again as `status` keeps the words above it and adds
-/// its new ones after them, and any other declaration replaces the one above.
+/// A `status` field declared again as `status` keeps the words above it and adds its own; any other declaration replaces the one above.
 pub fn merge_field_definition(inherited: Option<&Value>, own: &Value) -> Value {
     let (Some(Value::Object(above)), Value::Object(below)) = (inherited, own) else {
         return own.clone();
@@ -717,7 +711,6 @@ pub fn merge_field_definition(inherited: Option<&Value>, own: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// A declaration that names no label keeps the one above it, for the field and each entry member.
 fn with_labels_above(above: &Map<String, Value>, below: &Map<String, Value>) -> Map<String, Value> {
     let mut merged = below.clone();
     if !merged.contains_key("label")
@@ -859,8 +852,7 @@ pub fn resolve_item_type(
 pub struct Lineage {
     pub ancestors: Vec<String>,
     pub roles: Vec<String>,
-    /// Whether the walk reached the top of the chain: a parent the copy does
-    /// not hold, or a chain that loops, leaves what is above unknown.
+    /// False where a parent is not held or the chain loops, so what is above is unknown.
     pub whole: bool,
 }
 
@@ -1010,7 +1002,7 @@ impl Catalog {
         self.validate_merged(type_id, properties, complete, properties, &Map::new())
     }
 
-    /// `held` is the item before the write, empty for a new one. A value is judged only where `written`, the properties the write changes, sets it: a stored value its field no longer admits, a status word the type does not declare included, does not refuse a write that leaves it alone or sends it back unchanged. A required field is judged on the whole item.
+    /// `held` is the item before the write, empty for a new one. Only values `written` sets are judged; a required field is judged on the whole item.
     pub fn validate_merged(
         &self,
         type_id: &str,
@@ -1235,7 +1227,7 @@ impl Catalog {
             .collect()
     }
 
-    /// A `url` field, an array of `url` elements and a `url` list member hold the trimmed address. A value the field would refuse is left for validation to name.
+    /// A `url` field, an array of `url` elements and a `url` list member hold the trimmed address.
     pub fn coerced_properties(
         &self,
         type_id: &str,
@@ -1337,7 +1329,7 @@ impl Catalog {
             .collect()
     }
 
-    /// The fields the type declares come first, in the order a read of the type lists them (parent's before its own; a redeclared field keeps its first place), then the rest as given.
+    /// The fields the type declares come first, in the order a read of the type lists them, then the rest as given.
     pub fn in_answer_order(
         &self,
         type_id: &str,
@@ -1393,8 +1385,7 @@ impl Catalog {
             .filter(move |id| *id != root && self.matches(root, id))
     }
 
-    /// Types that reach `root` only through declared parentage, so a SQL
-    /// filter can name them alongside the `root.%` pattern.
+    /// Types that reach `root` only through declared parentage, so a SQL filter can name them beside `root.%`.
     pub fn declared_descendants(&self, root: &str) -> Vec<String> {
         let prefix = format!("{root}.");
         let mut ids: Vec<String> = self
@@ -1433,12 +1424,10 @@ impl Catalog {
         self.nearest(type_id, |entry| entry.icon.as_deref())
     }
 
-    /// Its hints' title field, or `title`.
     pub fn title_property(&self, type_id: &str) -> &str {
         self.title_field(type_id).unwrap_or(TITLE_PROPERTY)
     }
 
-    /// Its hints' body field, or `body`.
     pub fn body_property(&self, type_id: &str) -> &str {
         self.body_field(type_id).unwrap_or(BODY_PROPERTY)
     }
@@ -1461,7 +1450,6 @@ impl Catalog {
         )
     }
 
-    /// The name `display` gives, where the preview is not wanted.
     pub fn display_name(&self, type_id: &str, properties: &Map<String, Value>) -> Option<String> {
         crate::display::display_name(
             properties,
@@ -1505,8 +1493,7 @@ impl Catalog {
                 None => break,
             }
         }
-        // A nearer declaration replaces the definition and keeps the place
-        // the farther one gave the name.
+        // A nearer declaration replaces the definition and keeps the place the farther one gave the name.
         let mut resolved: Vec<(&String, &Value)> = Vec::new();
         for entry in chain.into_iter().rev() {
             for (name, definition) in &entry.definitions {

@@ -22,7 +22,6 @@ fn shipped_rows() -> Vec<Obj> {
     types.into_iter().map(|(_, row)| row).collect()
 }
 
-/// The shipped types as a server holds them once registered, with the types in `extra` as registered after them.
 fn registry_with(extra: &[Value]) -> Registry {
     let (types, _) = shipped_sources(&definitions()).unwrap_or_else(|e| panic!("{e}"));
     let held = register_types(&types).unwrap_or_else(|e| panic!("{}", e.join("\n")));

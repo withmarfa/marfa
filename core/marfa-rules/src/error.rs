@@ -11,13 +11,11 @@ pub enum Code {
     InvalidProperties,
     InvalidId,
     UnknownType,
-    /// The input is not one a caller may give.
     Invalid,
     Decoding,
 }
 
 impl Code {
-    /// The wire code, or a lowercase word for the two refusals without one.
     pub fn as_str(self) -> &'static str {
         match self {
             Code::ValidationError => "validation_error",

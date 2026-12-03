@@ -13,13 +13,11 @@ const DAY_MS: i64 = 86_400_000;
 /// Why a text did not read as a stored time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// It is not an RFC 3339 date-time as [`rfc3339`] reads one.
     Form,
     /// It is one, but its UTC year is outside 0000 to 9999.
     Range,
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date.
 pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -30,7 +28,6 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// The year, month and day of a count of days since 1970-01-01.
 pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -56,7 +53,6 @@ pub fn days_in_month(y: i64, m: i64) -> i64 {
     }
 }
 
-/// The UTC year, month and day of an instant.
 pub fn civil_date(ms: i64) -> (i64, i64, i64) {
     civil_from_days(ms.div_euclid(DAY_MS))
 }
@@ -81,7 +77,6 @@ pub fn year_text(year: i64) -> String {
     }
 }
 
-/// The UTC date of an instant as `YYYY-MM-DD`.
 pub fn date_text(ms: i64) -> String {
     let (year, month, day) = civil_date(ms);
     format!("{}-{month:02}-{day:02}", year_text(year))
@@ -92,7 +87,6 @@ pub fn epoch_ms(value: &str) -> Option<i64> {
     stored_ms(value).ok()
 }
 
-/// As [`epoch_ms`], saying why a text did not read.
 pub fn stored_ms(value: &str) -> core::result::Result<i64, Fault> {
     bound(value).or_else(|first| {
         let zoned = value
@@ -106,17 +100,15 @@ pub fn stored_ms(value: &str) -> core::result::Result<i64, Fault> {
     })
 }
 
-/// RFC 3339 as written: a date, `T`, a time with seconds, and a zone (`Z`, or `+` or `-` and `hh:mm`); `t` and `z` may be lowercase. The hour is 00 to 23 and the second 00 to 59, so a leap second is refused. A fraction longer than milliseconds is cut, not rounded. The UTC year must be 0000 to 9999. Answers `YYYY-MM-DDTHH:MM:SS.sssZ`.
+/// RFC 3339 as written, with `t` and `z` allowed in lowercase; a leap second is refused and a fraction longer than milliseconds is cut, not rounded. The UTC year must be 0000 to 9999. Answers `YYYY-MM-DDTHH:MM:SS.sssZ`.
 pub fn rfc3339(value: &str, field: &str) -> Result<String> {
     instant(value, field).map(written)
 }
 
-/// The UTC instant [`rfc3339`] reads, in milliseconds.
 pub fn instant(value: &str, field: &str) -> Result<i64> {
     read(value).map_err(|unread| fault(field, unread))
 }
 
-/// The UTC instant of an RFC 3339 date-time in milliseconds, or why it did not read.
 pub fn read(value: &str) -> core::result::Result<i64, Fault> {
     let ms = utc_ms(value.as_bytes()).ok_or(Fault::Form)?;
     (FIRST_MS..=LAST_MS)

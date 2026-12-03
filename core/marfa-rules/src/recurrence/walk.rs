@@ -115,7 +115,6 @@ fn list_has(list: &Option<Vec<i64>>, value: i64) -> bool {
     list.as_ref().is_none_or(|held| held.contains(&value))
 }
 
-/// `marked` holds the days a numbered BYDAY chose in the period.
 fn day_matches(rule: &Rule, day: i64, marked: Option<&[i64]>) -> bool {
     let (y, m, d) = civil_from_days(day);
     if !list_has(&rule.bymonth, m) {

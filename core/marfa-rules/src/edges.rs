@@ -40,7 +40,6 @@ pub trait Graph {
 
     fn outbound(&self, id: &str) -> Result<Vec<Link>, Self::Error>;
     fn inbound(&self, id: &str) -> Result<Vec<Link>, Self::Error>;
-    /// The id of an edge of the triple other than `except`.
     fn triple(
         &self,
         from: &str,
@@ -213,7 +212,6 @@ impl<G: Graph> Walk<'_, G> {
         Ok(true)
     }
 
-    /// One not joining now may join once more of its hosts are in.
     fn joining_parts(&mut self) -> Result<Vec<String>, G::Error> {
         let pending: Vec<String> = self
             .candidates
@@ -346,7 +344,6 @@ pub fn cascade_reach<G: Graph>(graph: &G, start: &str) -> Result<Vec<String>, G:
     Ok(reached)
 }
 
-/// None where the path does not lie inside a folder.
 pub fn depth_inside_folder(path: &str) -> Option<usize> {
     let bytes = path.as_bytes();
     let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';

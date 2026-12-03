@@ -5,7 +5,6 @@ use serde_json::{Map, Value};
 use crate::error::RuleError;
 use crate::integers;
 
-/// The most operations a batch holds.
 pub const MAX_OPERATIONS: usize = 1000;
 /// The most bytes a row's values hold, written as JSON.
 pub const MAX_ROW_BYTES: usize = 65_536;
@@ -59,7 +58,6 @@ impl Refused {
         }
     }
 
-    /// The message with the path it names, as a client reads it.
     pub fn sentence(&self) -> String {
         format!("{}: {}", self.path, self.message)
     }
@@ -106,7 +104,6 @@ fn expect_of(index: usize, value: Option<&Value>) -> Result<Option<Map<String, V
     }
 }
 
-/// A batch of at most `most` operations.
 pub fn operations(sent: Option<&Value>, most: usize) -> Result<Vec<Op>, Refused> {
     let Some(Value::Array(sent)) = sent else {
         return Err(Refused::batch("operations is a list of operations."));
@@ -114,7 +111,6 @@ pub fn operations(sent: Option<&Value>, most: usize) -> Result<Vec<Op>, Refused>
     batch(sent, most)
 }
 
-/// `operations`, for a list already read.
 pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
     if sent.is_empty() {
         return Err(Refused::batch("operations names at least one operation."));
@@ -174,7 +170,6 @@ pub fn refuse_inexact_text(text: &str, root: &[&str]) -> Result<(), Refused> {
     }
 }
 
-/// As [`refuse_inexact_text`], for the `values` of operation `index` already parsed.
 pub fn refuse_inexact_values(index: usize, values: &Map<String, Value>) -> Result<(), Refused> {
     integers::refuse_in_value(values).map_err(|error| inexact(index, "values", error))
 }
@@ -186,10 +181,9 @@ fn inexact(index: usize, bag: &str, error: RuleError) -> Refused {
     }
 }
 
-/// The most entries a `columns` list holds: the most columns a table declares.
 pub const MAX_CHOSEN_COLUMNS: usize = crate::schema::MAX_COLUMNS_PER_TABLE;
 
-/// The columns a read names, each once in the order first named, or the sentence that says what is wrong with the list.
+/// The columns a read names, each once in the order first named, or the sentence that says what is wrong.
 pub fn chosen_columns(
     named: &[String],
     declared: impl Fn(&str) -> bool,
@@ -220,7 +214,6 @@ pub fn chosen_columns(
     Ok(chosen)
 }
 
-/// A row's size: its values written as compact JSON.
 pub fn printed_len(values: &Map<String, Value>) -> usize {
     serde_json::to_string(values).map_or(0, |text| text.len())
 }

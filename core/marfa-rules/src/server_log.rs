@@ -7,7 +7,6 @@ pub mod upgraded {
     pub const MESSAGE: &str = "The database was upgraded";
     pub const SCHEMA_FROM: &str = "schema_from";
     pub const SCHEMA_TO: &str = "schema_to";
-    /// The release of the server that made the upgrade.
     pub const RELEASE: &str = "release";
     /// Left out when the database held no row, so no copy was made.
     pub const COPY: &str = "copy";
@@ -15,7 +14,6 @@ pub mod upgraded {
 
 /// The message of the line the server logs when it stops for a failure to start.
 pub const START_FAILED: &str = "Failed to start server";
-/// The field of that line that holds the failure's message.
 pub const ERROR: &str = "error";
 /// The field of that line that names the refusal, when the server stopped rather than change
 /// its database; the line has none for any other failure.
@@ -24,14 +22,11 @@ pub const REFUSED: &str = "refused";
 /// Why the server declined to upgrade a database, leaving it as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpgradeRefusal {
-    /// The copy kept before the upgrade could not be made.
     CopyNotMade,
-    /// The settings stored in the database could not be read to decide the copy.
     SettingsUnreadable,
 }
 
 impl UpgradeRefusal {
-    /// The word the server's line carries in its `refused` field.
     pub const fn name(self) -> &'static str {
         match self {
             UpgradeRefusal::CopyNotMade => "copy",
@@ -49,7 +44,6 @@ impl UpgradeRefusal {
     }
 }
 
-/// A refusal to upgrade the log reports, with the message the server gave for it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct RefusedUpgrade {
     pub refusal: UpgradeRefusal,

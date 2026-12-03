@@ -14,7 +14,6 @@ use crate::catalog::{STATUS_GROUPS, api_name};
 /// How a definition that names `enum_values` where they are not checked is judged.
 #[derive(Clone, Copy)]
 pub(super) enum Stray<'a> {
-    /// Refused: the definition is new.
     Refuse,
     /// Taken as it is: a restore holds what an older server accepted, and an element type no field type names.
     Take,
@@ -493,7 +492,6 @@ fn validate_items_fields(path: &str, fd: &Obj, stray: Stray<'_>, errors: &mut Ve
     }
 }
 
-/// A plain value of a kind a list entry's member may take.
 pub(super) fn validate_member(
     path: &str,
     definition: &Value,

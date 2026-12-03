@@ -32,7 +32,6 @@ pub fn catalog() -> Result<WireCatalog, RuleError> {
         .map_err(|error| RuleError::decoding(format!("the shipped catalog: {error}")))
 }
 
-/// The kinds a field may take.
 pub const FIELD_TYPES: [&str; 13] = [
     "string",
     "number",

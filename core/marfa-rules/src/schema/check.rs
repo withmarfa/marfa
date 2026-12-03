@@ -19,7 +19,6 @@ pub struct TypeFile {
     pub content: Result<Vec<u8>, String>,
 }
 
-/// A file diagnostic with a server or local code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub path: String,
@@ -33,7 +32,6 @@ pub struct FileVerdict {
     pub file: String,
     pub id: Option<String>,
     pub problems: Vec<Problem>,
-    /// Folder context for the server's answer.
     pub context: Option<String>,
 }
 
@@ -108,7 +106,6 @@ fn problem(path: &str, code: &'static str, message: impl Into<String>) -> Proble
     }
 }
 
-/// The line and column, counted as the JSON parser counts, of the byte at `offset`.
 fn place(bytes: &[u8], offset: usize) -> (usize, usize) {
     let before = &bytes[..offset.min(bytes.len())];
     let line = before.iter().filter(|byte| **byte == b'\n').count() + 1;
@@ -120,7 +117,6 @@ fn place(bytes: &[u8], offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// The body as the server reads one, or what it refuses it for.
 fn read(bytes: &[u8]) -> Result<Obj, Problem> {
     let refused = |message: &str| problem("", "validation_error", message);
     if bytes.is_empty() {
@@ -198,13 +194,10 @@ struct Entry {
     file: usize,
     id: String,
     body: Obj,
-    /// Refused by the folder's own checks, so never registered for a later type to name.
     misnamed: bool,
-    /// Refused for its guidance file before the registration rules judged it.
     unjudged: bool,
 }
 
-/// The types of the folder in an order that registers each after the types it names, and the ones left that wait on a loop.
 struct Order {
     ready: Vec<usize>,
     stuck: Vec<usize>,
@@ -233,7 +226,6 @@ fn order_of(entries: &[Entry], links: &[Vec<(usize, Link)>]) -> Order {
     Order { ready, stuck }
 }
 
-/// The loop of links among `stuck` that `start` is on, `start` first, or `None` where it only waits on one.
 fn loop_through(
     start: usize,
     links: &[Vec<(usize, Link)>],
@@ -266,10 +258,8 @@ fn loop_through(
     None
 }
 
-/// Which door a folder's types are judged as passing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Door {
-    /// `POST /types`.
     Register,
     /// Installing a plugin: its own reserved roots, and `common.*` taken.
     Install,
@@ -282,8 +272,7 @@ pub fn check_type_files(
     Ok(check_files(files, shipped, Door::Register)?.0)
 }
 
-/// Judges a plugin's `types/` folder as installing it would, against `registry`. Also returns
-/// `registry` with each type the folder registers, as the server holds them once installed.
+/// Judges a plugin's `types/` folder as installing it would, against `registry`; also returns `registry` with each type registered.
 pub fn check_plugin_type_files(
     files: &[TypeFile],
     registry: &Registry,
@@ -459,13 +448,11 @@ fn unjudged_guidance(sibling: Option<&str>) -> Option<String> {
     })
 }
 
-/// Whether a Markdown file is named as guidance for a type: its name before `.md` is a well-formed type id.
 fn names_a_type(name: &str) -> bool {
     let stem = &name[..name.len() - ".md".len()];
     grammar::type_id(stem).unwrap_or(false)
 }
 
-/// Joins the guidance in `file`, named `name`, to `body`, as a plugin's bundle carries it.
 pub fn joined_guidance(body: &mut Obj, name: &str, file: &TypeFile) -> Result<(), Problem> {
     with_guidance(body, name, file)
 }
@@ -533,7 +520,6 @@ fn context_of(
     (!sentences.is_empty()).then(|| sentences.join(" "))
 }
 
-/// One type as the server registers it, against the types that registered before it: what it would store, or what it would be refused for.
 fn judge(
     entry: &Entry,
     working: &Registry,

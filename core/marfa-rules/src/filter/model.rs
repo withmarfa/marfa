@@ -37,7 +37,6 @@ pub enum FilterField {
     System {
         name: SystemField,
     },
-    /// `properties.<name>`, read from the stored value whatever the type declares.
     Property {
         name: String,
     },
@@ -117,7 +116,6 @@ const OPERATORS: [FilterOperator; 10] = [
 ];
 
 impl FilterExpression {
-    /// Refused with `validation_error` where empty, too long, over 10 conditions, or a field and operator it does not take together.
     pub fn encode(&self) -> Result<String> {
         let mut parts = Vec::with_capacity(self.conditions.len());
         for condition in &self.conditions {
@@ -139,7 +137,6 @@ impl FilterExpression {
         Ok(text)
     }
 
-    /// Refused with `validation_error` and its message where the grammar refuses it.
     pub fn decode(text: &str) -> Result<FilterExpression> {
         let expression = parse(text)?;
         let conditions = expression
@@ -243,7 +240,6 @@ impl FilterCondition {
 }
 
 impl FilterField {
-    /// In the order the refusal message lists them.
     pub fn operators(&self) -> Vec<FilterOperator> {
         OPERATORS
             .into_iter()

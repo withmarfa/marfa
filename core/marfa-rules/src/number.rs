@@ -10,7 +10,6 @@ use serde_json::{Map, Value};
 const LARGEST_FIXED_POINT: i32 = 21;
 const SMALLEST_FIXED_POINT: i32 = -6;
 
-/// The shortest digits that read back as `value` (the even digit at a tie), and the decimal point's position relative to the first digit.
 fn digits_and_point(value: f64) -> (String, i32) {
     let mut buffer = ryu::Buffer::new();
     let text = buffer.format_finite(value);
@@ -24,7 +23,7 @@ fn digits_and_point(value: f64) -> (String, i32) {
     (significant.trim_end_matches('0').to_string(), point)
 }
 
-/// The shortest digits that read back as `value`, the even last digit at a tie. Fixed notation from 0.000001 up to below 1e21; outside it the digits, a point after the first and an exponent with its sign, such as `1e+21` and `1.5e-7`. Negative zero is `0`.
+/// The shortest digits that read back as `value`, the even last digit at a tie; outside fixed notation an exponent with its sign, such as `1e+21` and `1.5e-7`. Negative zero is `0`.
 pub fn text(value: f64) -> String {
     if value == 0.0 {
         return "0".to_string();
@@ -53,7 +52,6 @@ pub fn text(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-/// Whether two JSON values are equal, two numbers being equal when [`json`] writes them alike.
 pub fn same_value(left: &Value, right: &Value) -> bool {
     match (left, right) {
         // Two integers or two floats are written alike only when equal, so only a mixed pair is written out.
@@ -68,7 +66,6 @@ pub fn same_value(left: &Value, right: &Value) -> bool {
     }
 }
 
-/// [`same_value`] for two objects, in any order of names.
 pub fn same_object(left: &Map<String, Value>, right: &Map<String, Value>) -> bool {
     left.len() == right.len()
         && left
@@ -97,12 +94,10 @@ fn keep_form(next: &mut Value, held: &Value) {
     }
 }
 
-/// A JSON value with every number written as [`text`] writes it, and every object's names in the order they were written.
 pub fn json(value: &Value) -> String {
     render(value)
 }
 
-/// A JSON object, as [`json`] writes it.
 pub fn object(object: &Map<String, Value>) -> String {
     render(object)
 }
@@ -121,7 +116,6 @@ pub fn to_vec(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// A JSON value indented one `indent` per level as `serde_json` indents, every number written as [`text`] writes it.
 pub fn json_indented(value: &Value, indent: &str) -> String {
     let mut out = Vec::with_capacity(256);
     let formatter = Indented(PrettyFormatter::with_indent(indent.as_bytes()));

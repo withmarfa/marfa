@@ -51,7 +51,6 @@ pub fn label_or_default(schema: &Obj) -> String {
         .unwrap_or_else(|| label_from_id(text(schema, "id").unwrap_or_default()))
 }
 
-/// Its own, else its label's. Never inherited.
 pub fn plural_of(schema: &Obj) -> String {
     named(schema.get("plural"))
         .map(str::to_string)
@@ -106,7 +105,6 @@ pub fn canonical(schema: Obj) -> Obj {
     schema
 }
 
-/// The guidance each type above `id` carries, as (type, guidance), nearest first. A type that carries none is left out.
 pub fn ancestor_guidance(
     registry: &Registry,
     id: &str,

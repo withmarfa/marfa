@@ -1,7 +1,5 @@
-//! Marfa's pure rules: what a client and a server both judge, with no
-//! database, network, runtime or client code. A refusal is data: see
-//! [`RuleError`]. The one record on disk is the self-update's, which
-//! the server and `marfa server run` both keep ([`update_record`]).
+//! Marfa's pure rules: what a client and a server both judge, with no database, network, runtime or client code.
+//! A refusal is data: see [`RuleError`]. The one record on disk is the self-update's ([`update_record`]).
 
 #![forbid(unsafe_code)]
 

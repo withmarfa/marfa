@@ -9,7 +9,6 @@ use crate::time::{civil_from_days, days_from_civil};
 pub const DAY: i64 = 86_400;
 pub const LAST_YEAR: i64 = 9999;
 
-/// 0 for Monday through 6 for Sunday.
 pub fn weekday(day: i64) -> i64 {
     (day + 3).rem_euclid(7)
 }
@@ -18,7 +17,6 @@ pub fn week_start(day: i64, wkst: i64) -> i64 {
     day - (weekday(day) - wkst).rem_euclid(7)
 }
 
-/// The week number under `wkst`, and the weeks in that week's year.
 pub fn week_number(day: i64, wkst: i64) -> (i64, i64) {
     let start = week_start(day, wkst);
     let (week_year, _, _) = civil_from_days(start + 3);
@@ -31,16 +29,12 @@ pub fn ceil_div(a: i64, b: i64) -> i64 {
     -((-a).div_euclid(b))
 }
 
-/// Why a wall clock reading names no single instant in a zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clash {
-    /// A clock change skips the reading.
     Skipped,
-    /// A clock change shows the reading twice.
     Repeated,
 }
 
-/// A time zone read from the bundled IANA database.
 #[derive(Clone, Debug)]
 pub struct Zone {
     zone: TimeZone,
@@ -85,7 +79,6 @@ impl Zone {
         (wall - self.resolve(wall).0) * 1000
     }
 
-    /// The instant a reading names, or why it names none or two.
     pub fn instant_of_exact(&self, wall: i64) -> Result<i64, Clash> {
         match self.resolve(wall) {
             (offset, None) => Ok((wall - offset) * 1000),
@@ -127,7 +120,6 @@ impl Zone {
         (i64::from(offset.seconds()), clash)
     }
 
-    /// The day `ms` falls on, as a day number.
     pub fn day_of(&self, ms: i64) -> i64 {
         self.wall_of(ms).div_euclid(DAY)
     }

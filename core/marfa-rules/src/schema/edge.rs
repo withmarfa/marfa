@@ -33,7 +33,6 @@ pub enum EdgeIssues {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Judging<'a> {
     Register,
-    /// Carries the stored edge type for comparison.
     Evolve(&'a Obj),
     /// An archive can carry shapes accepted when it was made.
     Restore,
@@ -202,7 +201,6 @@ fn shipped_holder(name: &str, except: &str) -> Option<String> {
         })
 }
 
-/// `taken` answers who holds a name among the registered edge types.
 fn names_free(
     id: &str,
     reverse: Option<&str>,

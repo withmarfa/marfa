@@ -8,7 +8,6 @@ fn iso(ms: i64) -> String {
     format!("{}Z", &crate::time::written(ms)[..19])
 }
 
-/// A start, a rule, the end of the window and the occurrences expected in it.
 struct Case(
     &'static str,
     &'static str,
