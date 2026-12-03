@@ -526,49 +526,61 @@ impl Server {
             return json!({ "index": index, "outcome": "skipped", "id": id, "reason": "trashed" });
         }
         let replace = entry["properties_mode"] == json!("replace");
-        if let Some(read) = version {
+        let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
+            (Some(a), Some(b)) => same_value(a, b),
+            (a, b) => a == b,
+        };
+        let wanted_time = stored_time(entry);
+        // `versions/bulk-merge`: a stale write is judged against the version it read. A field
+        // collides when it is sent at another value than that and the item moved off it since
+        // (`versions/collision-same-value`); one sent back as read changes nothing
+        // (`versions/collision-echo`, `versions/collision-echo-kept`).
+        let (next, next_time) = if let Some(read) = version {
             // `versions/bulk-ancestor-none`: version 0 and a version no snapshot covers have no ancestor.
             let Some((base, base_time)) = item.history.get(&read) else {
                 return refuse(Some(&id), "ancestor_unavailable", Value::Null);
             };
-            let mut touched: Vec<&String> = properties.keys().collect();
-            if replace {
-                touched.extend(
-                    item.properties
-                        .keys()
-                        .filter(|key| !properties.contains_key(*key)),
-                );
-            }
-            for field in touched {
-                let wanted = properties.get(field);
-                let now = item.properties.get(field);
-                let same = |a: Option<&Value>, b: Option<&Value>| match (a, b) {
-                    (Some(a), Some(b)) => same_value(a, b),
-                    (a, b) => a == b,
-                };
-                if !same(wanted, now) && !same(now, base.get(field)) {
-                    return refuse(Some(&id), "version_conflict", Value::Null);
-                }
-            }
-            // `versions/bulk-merge`: the own time is judged as a property is.
-            if let Some(wanted) = stored_time(entry)
-                && wanted != item.occurred_at
-                && item.occurred_at != *base_time
-            {
+            let changes = |name: &String| !same(properties.get(name), base.get(name));
+            let moved = |name: &String| !same(item.properties.get(name), base.get(name));
+            let sent = properties.keys().filter(|name| changes(name));
+            // `versions/merge-replace-keeps-added`: a replace clears only what the writer read.
+            let cleared = base
+                .keys()
+                .filter(|name| replace && !properties.contains_key(*name))
+                .filter(|name| item.properties.contains_key(*name));
+            if sent.clone().chain(cleared.clone()).any(moved) {
                 return refuse(Some(&id), "version_conflict", Value::Null);
             }
-        }
+            // `versions/bulk-merge`: the own time is judged as a property is.
+            let time_sent = wanted_time.as_ref().filter(|wanted| *wanted != base_time);
+            if time_sent.is_some() && item.occurred_at != *base_time {
+                return refuse(Some(&id), "version_conflict", Value::Null);
+            }
+            let mut next = item.properties.clone();
+            for name in sent {
+                next.insert(name.clone(), properties[name].clone());
+            }
+            for name in cleared {
+                next.remove(name);
+            }
+            let next_time = time_sent.unwrap_or(&item.occurred_at).clone();
+            (next, next_time)
+        } else {
+            let mut next = if replace {
+                Map::new()
+            } else {
+                item.properties.clone()
+            };
+            next.extend(properties);
+            (
+                next,
+                wanted_time.unwrap_or_else(|| item.occurred_at.clone()),
+            )
+        };
         if !same_tags(&item.tags) {
             return refuse(Some(&id), "version_conflict", Value::Null);
         }
-        let mut next = if replace {
-            Map::new()
-        } else {
-            item.properties.clone()
-        };
-        next.extend(properties);
         let next_tags = tags.unwrap_or_else(|| item.tags.clone());
-        let next_time = stored_time(entry).unwrap_or_else(|| item.occurred_at.clone());
         if same_object(&next, &item.properties)
             && next_tags == item.tags
             && next_time == item.occurred_at

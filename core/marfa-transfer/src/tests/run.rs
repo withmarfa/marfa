@@ -2051,3 +2051,78 @@ fn an_own_time_set_after_the_preview_stays_when_the_file_keeps_the_time_it_read(
     assert_eq!(dune.occurred_at, "2026-11-01T00:00:00.000Z");
     assert!(report.complete(), "{report:?}");
 }
+
+#[test]
+fn an_own_time_set_after_the_preview_to_the_files_time_is_still_a_change_since_the_preview() {
+    let mut server = Server::new();
+    timed(&mut server, "111", "2026-10-03T09:30:00.000Z");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.retime("2026-12-01T00:00:00.000Z");
+            }
+        }),
+    );
+    let report = run(
+        plan(
+            "ISBN,Title,occurred_at\n111,Dune,2026-12-01T00:00:00Z\n",
+            books(),
+            shelf(),
+        )
+        .unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 1);
+    assert_eq!(
+        (
+            report.updated,
+            report.changed_since_preview.len(),
+            report.failed.len()
+        ),
+        (0, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(report.changed_since_preview[0].key.as_deref(), Some("111"));
+    let dune = book(&server, "111");
+    assert_eq!(
+        (dune.occurred_at.as_str(), dune.version),
+        ("2026-12-01T00:00:00.000Z", 2)
+    );
+    assert!(!report.complete(), "{report:?}");
+}
+
+#[test]
+fn a_property_set_after_the_preview_to_the_files_value_is_still_a_change_since_the_preview() {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &[], "active");
+    server.faults.insert(
+        2,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.edit("title", json!("Dune Messiah"));
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title\n111,Dune Messiah\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 1);
+    assert_eq!(
+        (
+            report.updated,
+            report.changed_since_preview.len(),
+            report.failed.len()
+        ),
+        (0, 1, 0),
+        "{report:?}"
+    );
+    assert_eq!(report.changed_since_preview[0].key.as_deref(), Some("111"));
+    let dune = book(&server, "111");
+    assert_eq!(dune.properties["title"], json!("Dune Messiah"));
+    assert_eq!(dune.version, 2);
+    assert!(!report.complete(), "{report:?}");
+}
