@@ -1086,9 +1086,7 @@ pub fn refused(
     }
 }
 
-/// `first` with the `data` of every page after it joined on, each read with
-/// the cursor the page before named. The answer keeps the last page's
-/// `next_cursor`, which is null once every page is read.
+/// `first` with the `data` of every page after it joined on.
 pub fn join_pages(
     first: Value,
     mut read_after: impl FnMut(&str) -> Result<Value, CliError>,
@@ -1102,7 +1100,7 @@ pub fn join_pages(
     {
         if seen.contains(&next) {
             return Err(CliError::Invalid(
-                "the server named a cursor it had named before, so paging stopped rather than go round again".into(),
+                "the listing named a cursor it had named before, so paging stopped rather than go round again".into(),
             ));
         }
         seen.push(next.clone());

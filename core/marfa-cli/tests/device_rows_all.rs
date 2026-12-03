@@ -1,6 +1,4 @@
-//! `marfa device rows list --all` follows `next_cursor` until every row the
-//! filter selects is read, from the server for a table the copy does not
-//! hold.
+//! `marfa device rows list --all` for a table the copy does not hold.
 
 #[allow(dead_code)]
 #[path = "../src/door.rs"]
@@ -27,9 +25,7 @@ fn row(number: u32) -> Value {
     })
 }
 
-/// A server holding seven rows that answers the rows of `lines` three at a
-/// time, each page naming where the next begins. It returns its address and
-/// the query of every rows request it served.
+/// Seven rows in `lines`, three a page; returns the address and each rows query served.
 fn serving_seven_rows() -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
