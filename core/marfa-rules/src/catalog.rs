@@ -1474,9 +1474,21 @@ impl Catalog {
             .map(|(id, entry)| (id.as_str(), entry.fields.as_slice()))
     }
 
-    /// Its own or inherited; the listing answers each type as declared, not resolved.
+    /// Its own or inherited, unless a nearer type declares the same name as another kind.
     pub fn thumbnail_field(&self, type_id: &str) -> Option<&str> {
-        self.nearest(type_id, |entry| entry.thumbnail_field.as_deref())
+        let mut nearer: Vec<&str> = Vec::new();
+        let mut current = type_id;
+        for _ in 0..MAX_PARENT_WALK {
+            let entry = self.entries.get(current)?;
+            if let Some(field) = entry.thumbnail_field.as_deref()
+                && !nearer.contains(&field)
+            {
+                return Some(field);
+            }
+            nearer.extend(entry.definitions.keys().map(String::as_str));
+            current = entry.parent.as_deref()?;
+        }
+        None
     }
 
     /// A type the catalog does not hold, or one whose parent it does not, resolves as far as the catalog reaches; an unknown type contributes its core properties alone.
@@ -1971,6 +1983,32 @@ mod tests {
             }
         );
         assert_eq!(catalog.indexing("acme.unknown"), Indexing::default());
+    }
+
+    #[test]
+    fn a_nearer_declaration_of_the_thumbnail_name_replaces_the_inherited_thumbnail() {
+        let types = held(serde_json::json!([
+            { "id": "acme.base", "fields": { "cover": { "type": "thumbnail" } } },
+            { "id": "acme.plain", "parent": "acme.base", "fields": { "note": { "type": "string" } } },
+            { "id": "acme.text", "parent": "acme.base", "fields": { "cover": { "type": "string" } } },
+            { "id": "acme.deeper", "parent": "acme.text", "fields": { "note": { "type": "string" } } },
+            { "id": "acme.again", "parent": "acme.text", "fields": { "cover": { "type": "thumbnail" } } }
+        ]));
+        let catalog = Catalog::from_wire(&types, None);
+        let held: Vec<Option<&str>> = [
+            "acme.base",
+            "acme.plain",
+            "acme.text",
+            "acme.deeper",
+            "acme.again",
+        ]
+        .iter()
+        .map(|id| catalog.thumbnail_field(id))
+        .collect();
+        assert_eq!(
+            held,
+            [Some("cover"), Some("cover"), None, None, Some("cover")]
+        );
     }
 
     #[test]

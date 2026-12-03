@@ -376,6 +376,47 @@ fn a_thumbnail_is_read_from_the_held_row_and_never_searched() {
 }
 
 #[test]
+fn a_subtype_that_declares_the_thumbnail_name_as_text_has_no_thumbnail() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(dir.path().join("core.sqlite"), None).unwrap();
+    let mut photo = store::testing::wire_type("acme.photo", None, Some("title"));
+    photo.rest.insert(
+        "fields".into(),
+        serde_json::json!({ "thumbnail": { "type": "thumbnail" } }),
+    );
+    let mut link = store::testing::wire_type("acme.photo.link", Some("acme.photo"), None);
+    link.rest.insert(
+        "fields".into(),
+        serde_json::json!({ "thumbnail": { "type": "string" } }),
+    );
+    {
+        let conn = core.conn().unwrap();
+        store::meta_set(&conn, store::META_EVENT_CURSOR, "10").unwrap();
+        store::meta_set(&conn, reach::FENCE, crate::scripted::FENCE).unwrap();
+        store::meta_set(&conn, store::META_INSTANCE_ID, crate::scripted::INSTANCE).unwrap();
+        store::meta_set(&conn, store::META_SLICE_TYPES, "[\"acme.photo\"]").unwrap();
+        store::meta_set(&conn, store::META_SLICE_TIER, "library").unwrap();
+        store::replace_types(&conn, &[photo, link]).unwrap();
+    }
+    let address = "https://example.com/cover.png";
+    let own = server_held_item(
+        &core,
+        "acme.photo",
+        serde_json::json!({ "title": "Own", "thumbnail": "data:image/png;base64,iVBORw0KGgo=" }),
+    );
+    assert!(
+        core.thumbnail(&own).unwrap().is_some(),
+        "the parent's own thumbnail was not read, so the answer for its subtype says nothing"
+    );
+    let link = server_held_item(
+        &core,
+        "acme.photo.link",
+        serde_json::json!({ "title": "Link", "thumbnail": address }),
+    );
+    assert_eq!(core.thumbnail(&link).unwrap(), None);
+}
+
+#[test]
 fn a_field_leaves_the_index_when_the_catalog_stops_declaring_it_a_string() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(dir.path().join("core.sqlite"), None).unwrap();
