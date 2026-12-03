@@ -2083,7 +2083,7 @@ marfa types move [OPTIONS] <FROM> <TO>
 | --- | --- |
 | `--dry-run` | Show what would move and change, and change nothing. |
 | `--properties <JSON>` | Properties to merge into every item as it moves, as a JSON object, such as a field the new type requires. |
-| `--confirm <CONFIRM>` | The value a dry run printed. Nothing moves if the items or settings that name the type have changed since, and only the settings the dry run showed are changed; any other is listed and left. A shown setting the move can't change by then is left too, with the reason, the others are changed, and the command exits with an error. |
+| `--confirm <CONFIRM>` | The value a dry run printed. Nothing moves if the items or settings that name the type have changed since, and only the settings the dry run showed are changed; any other is listed and left. A shown setting the move can't change by then is also left, with the reason; the others are changed, and the command exits with an error. |
 
 ## search
 

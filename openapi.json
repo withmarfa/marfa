@@ -1187,7 +1187,7 @@
             "items": {
               "$ref": "#/components/schemas/TypeSetting"
             },
-            "description": "On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed, without any Marfa tried to rewrite and left. Absent otherwise."
+            "description": "On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed, less any Marfa couldn't rewrite. Absent otherwise."
           },
           "settings_left": {
             "type": "array",

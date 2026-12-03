@@ -3747,7 +3747,7 @@ export interface components {
             errors?: components["schemas"]["BulkActionError"][];
             /** @description On a purge job, how many distinct blobs the purged items referenced, whether or not anything still references them. Absent otherwise. */
             blob_hashes_referenced?: number;
-            /** @description On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed, without any Marfa tried to rewrite and left. Absent otherwise. */
+            /** @description On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed, less any Marfa couldn't rewrite. Absent otherwise. */
             settings?: components["schemas"]["TypeSetting"][];
             /** @description On a type move sent with `confirm`, every setting naming the old type when the job finished that the dry run didn't list, and each listed one Marfa couldn't rewrite, which has `error`. Marfa left each as it was. Absent otherwise. */
             settings_left?: components["schemas"]["TypeSetting"][];
