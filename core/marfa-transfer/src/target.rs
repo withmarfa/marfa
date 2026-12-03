@@ -117,7 +117,6 @@ pub fn default_label(name: &str) -> String {
         .join(" ")
 }
 
-/// Lowercase letters and digits of a header, one underscore between runs of anything else.
 fn fold(text: &str) -> String {
     let mut out = String::new();
     for ch in text.chars().flat_map(char::to_lowercase) {
@@ -366,14 +365,12 @@ pub struct ColumnHint {
     pub layouts: Vec<String>,
 }
 
-/// What a new table is made from: its slots, where each header of the file goes, and the columns proposed as text that read as dates.
 pub(crate) struct Proposal {
     pub slots: Vec<Slot>,
     pub routes: Vec<Option<usize>>,
     pub hints: Vec<ColumnHint>,
 }
 
-/// The slots for a new table, with a column for each header: its name, and the kind its values fit.
 pub(crate) fn propose(
     sheet: &Sheet,
     options: &Options,

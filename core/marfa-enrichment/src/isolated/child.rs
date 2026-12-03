@@ -20,7 +20,6 @@ unsafe extern "C" {
     fn marfa_exit_when_new_fails(code: libc::c_int);
 }
 
-/// How often the watchdog looks for its parent.
 const WATCHDOG_TICK: Duration = Duration::from_millis(50);
 
 fn exit(code: i32) -> ! {
@@ -29,7 +28,6 @@ fn exit(code: i32) -> ! {
     unsafe { libc::_exit(code) }
 }
 
-/// The time limit in milliseconds, the memory limit, and the request.
 fn arguments_of(mut arguments: impl Iterator<Item = OsString>) -> Option<(u64, u64, Request)> {
     let time_ms = arguments.next()?.to_str()?.parse().ok()?;
     let memory = arguments.next()?.to_str()?.parse().ok()?;
@@ -129,7 +127,6 @@ fn start_watchdog(deadline: Instant, parent: libc::pid_t) {
     }
 }
 
-/// Writes the one answer and ends the process.
 fn answer(answer: &Answer) -> ! {
     let Ok(json) = serde_json::to_vec(answer) else {
         exit(EXIT_OVER_MEMORY);

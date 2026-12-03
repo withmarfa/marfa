@@ -13,28 +13,23 @@ use serde_json::{Map, Value};
 use crate::guard::guarded;
 use crate::{Core, Found, ItemState, JsonObject, Listing, MarfaError, SliceTier, Sort, Tier};
 
-/// What a folder holds and what a new file in it takes: the settings a
-/// `system.folder` carries.
+/// What a folder holds and what a new file in it takes: the settings a `system.folder` carries.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FolderSettings {
     #[uniffi(default = None)]
     pub title: Option<String>,
     pub query: FolderQuery,
     pub defaults: FolderDefaults,
-    /// Gitignore patterns for the paths a folder on disk takes; empty takes
-    /// every path.
+    /// Gitignore patterns for the paths a folder on disk takes; empty takes every path.
     #[uniffi(default = [])]
     pub include: Vec<String>,
-    /// Gitignore patterns for the paths it leaves alone; they win over
-    /// `include`.
+    /// Gitignore patterns for the paths it leaves alone; they win over `include`.
     #[uniffi(default = [])]
     pub ignore: Vec<String>,
-    /// Where an item of a type made elsewhere first appears, from type to
-    /// directory.
+    /// Where an item of a type made elsewhere first appears, from type to directory.
     pub first_placement: HashMap<String, String>,
     pub removal_threshold: RemovalThreshold,
-    /// Seconds between the passes of a watch that read every file, from 60
-    /// to 86400; `None` is 600.
+    /// Seconds between the passes of a watch that read every file, from 60 to 86400; `None` is 600.
     #[uniffi(default = None)]
     pub full_pass_interval_seconds: Option<u64>,
     pub addition_threshold: AdditionThreshold,
@@ -42,14 +37,13 @@ pub struct FolderSettings {
     pub outside_query: OutsideQuery,
 }
 
-/// What a folder does with a new file that its query would not hold. A file
-/// that already has an item is never affected.
+/// What a folder does with a new file that its query would not hold.
+/// A file that already has an item is never affected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum OutsideQuery {
     /// Make it an item and keep it in the folder, flagged unmatched.
     Send,
-    /// Leave it on the disk, not sent and with no item, until it matches the
-    /// query or the folder says `Send`.
+    /// Leave it on the disk, not sent and with no item, until it matches the query or the folder says `Send`.
     Hold,
 }
 
@@ -167,19 +161,14 @@ pub struct FolderRow {
 guarded! {
     #[uniffi::export]
     impl Core {
-        /// `None` where a whole copy does not hold it; part way through a
-        /// hydration, one that has not arrived is `MarfaError.HydrationIncomplete`.
-        /// A row that is not a folder, or one naming a setting no folder follows,
-        /// is `MarfaError.Invalid`.
+        /// `None` where a whole copy does not hold it; part way through a hydration, one that has not arrived is `MarfaError.HydrationIncomplete`.
+        /// A row that is not a folder, or one naming a setting no folder follows, is `MarfaError.Invalid`.
         pub fn folder(&self, id: String) -> Result<Option<FolderRow>, MarfaError> {
             self.inner.folder(&id)?.map(row).transpose()
         }
 
-        /// The listed items that match the folder's query. A
-        /// query the slice cannot answer whole is `MarfaError.Invalid`, never
-        /// answered in part; a folder the copy does not hold is
-        /// `MarfaError.NotFound` with the code `not_held`. While a hydration
-        /// fills the copy, the answer is marked partial.
+        /// The listed items that match the folder's query.
+        /// A query the slice cannot answer whole is `MarfaError.Invalid`, never answered in part; a folder the copy does not hold is `MarfaError.NotFound` with the code `not_held`. While a hydration fills the copy, the answer is marked partial.
         pub fn list_in_folder(
             &self,
             id: String,
@@ -212,10 +201,8 @@ guarded! {
             )?))
         }
 
-        /// Sent to the folder door at once and never queued: with no server
-        /// reachable it fails, and nothing waits to be sent. `settings.title` is
-        /// required. A repeat under the same `idempotency_key` is answered with
-        /// the first folder.
+        /// Sent to the folder door at once and never queued: with no server reachable it fails, and nothing waits to be sent.
+        /// `settings.title` is required. A repeat under the same `idempotency_key` is answered with the first folder.
         pub fn create_folder(
             &self,
             settings: FolderSettings,
@@ -228,10 +215,8 @@ guarded! {
                 .create_folder(&body, idempotency_key.as_deref())?)
         }
 
-        /// Sent as `create_folder` is, based on `version`. A setting changed
-        /// since `version` is `MarfaError.Server` with status 409 and the code
-        /// `version_conflict`; a revoked folder is `MarfaError.Validation` with
-        /// the code `invalid_transition`.
+        /// Sent as `create_folder` is, based on `version`.
+        /// A setting changed since `version` is `MarfaError.Server` with status 409 and the code `version_conflict`; a revoked folder is `MarfaError.Validation` with the code `invalid_transition`.
         pub fn change_folder(
             &self,
             id: String,
@@ -245,8 +230,7 @@ guarded! {
                 .change_folder(&id, &body, version, idempotency_key.as_deref())?)
         }
 
-        /// Final: a revoked folder changes no more, and a second revoke is
-        /// `MarfaError.Validation` with the code `invalid_transition`.
+        /// Final: a revoked folder changes no more, and a second revoke is `MarfaError.Validation` with the code `invalid_transition`.
         pub fn revoke_folder(
             &self,
             id: String,

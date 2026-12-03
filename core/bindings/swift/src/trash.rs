@@ -36,11 +36,10 @@ pub struct TrashTaken {
 /// A trash the server accepted.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TrashReport {
-    /// The copy shows the trash: every item it holds that the trash took,
-    /// listed or not, is in the bin, or as a later event left it.
+    /// The copy shows the trash: every item it holds that the trash took, listed or not, is in the bin, or as a later event left it.
     pub settled: bool,
-    /// Why the copy has not caught up yet, where `settled` is false. The
-    /// follow or the next catch-up brings it up to date.
+    /// Why the copy has not caught up yet, where `settled` is false.
+    /// The follow or the next catch-up brings it up to date.
     pub behind: Option<String>,
 }
 
@@ -120,11 +119,7 @@ guarded! {
         }
 
         /// Never queued: the digest binds the request to the previewed state.
-        /// A write still waiting for an item it names or lists in `takes`
-        /// throws `Validation` with the code `writes_waiting`, sending nothing,
-        /// and its `details` hold `writes`, each with the waiting write's `id`
-        /// and the `item` it waits for. A write to an item it holds throws
-        /// `Validation` with the code `item_being_removed` until it returns.
+        /// A write still waiting for an item it names or lists in `takes` throws `Validation` with the code `writes_waiting`, sending nothing, and its `details` hold `writes`, each with the waiting write's `id` and the `item` it waits for. A write to an item it holds throws `Validation` with the code `item_being_removed` until it returns.
         pub fn trash_items(&self, preview: TrashPreview) -> Result<TrashReport, MarfaError> {
             Ok(self.inner.trash_items(&preview.into())?.into())
         }

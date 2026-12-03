@@ -17,20 +17,15 @@ use std::sync::OnceLock;
 
 use crate::{Options, Reading, Refusal};
 
-/// The first argument of a child: what tells a start of the program from a reader.
 const CHILD_ARG: &str = "--marfa-enrichment-child";
 
 /// A child that hit its memory limit in C++ ends with this, through the shim's
 /// `new` handler.
 const EXIT_OVER_MEMORY: i32 = 71;
-/// A child's watchdog ended it at the deadline.
 const EXIT_DEADLINE: i32 = 72;
-/// A child found its parent gone.
 const EXIT_PARENT_GONE: i32 = 73;
-/// A child was started with arguments or a request it cannot read.
 const EXIT_BAD_REQUEST: i32 = 74;
 
-/// A child that could not confine itself ends with this before it reads the file.
 const EXIT_NOT_CONFINED: i32 = 75;
 
 /// Added to a signal's number, the exit code of a child on macOS that a signal would

@@ -67,19 +67,13 @@ mod native {
     /// misread more, while 300 took 40 % more memory for the same words.
     const RENDER_DPI: u32 = 200;
 
-    /// A page with fewer visible characters than this has too little text to
-    /// stand for the page when it also holds a picture.
     const ALMOST_NO_TEXT: usize = 50;
 
-    /// A picture, or a form that holds one, covering at least this share of the
-    /// page makes it a scan.
     const SCAN_SHARE: f32 = 0.25;
 
-    /// The most page objects looked at to decide whether a page is a picture.
     const OBJECTS_LOOKED_AT: usize = 4096;
 
-    /// Reads `bytes` into `sink`. Returns whether the time budget cut the
-    /// reading of a scanned page short.
+    /// Returns whether the time budget cut the reading of a scanned page short.
     pub(crate) fn read(
         bytes: &[u8],
         options: &Options,
@@ -123,8 +117,7 @@ mod native {
         Ok(cut_short)
     }
 
-    /// PDFium initializes once for the whole process, and its handle is shared by
-    /// every reading.
+    /// PDFium initializes once for the whole process, and its handle is shared by every reading.
     fn engine() -> Result<&'static Pdfium, Refusal> {
         static PDFIUM: OnceLock<Result<Pdfium, String>> = OnceLock::new();
         PDFIUM
@@ -170,8 +163,6 @@ mod native {
         visible == 0 && drawn
     }
 
-    /// Draws the page and reads it. A page too large for the pixel cap is drawn
-    /// smaller.
     fn ocr_page(
         page: &PdfPage,
         session: &mut Session,
@@ -199,8 +190,6 @@ mod native {
         Ok((read.text, read.cut_short))
     }
 
-    /// The pixel size of a page of `width` by `height` points drawn at
-    /// `RENDER_DPI`, reduced with its proportions to the pixel cap.
     fn target_size(width: f32, height: f32) -> (i32, i32) {
         let scale = f64::from(RENDER_DPI) / 72.0;
         let (mut w, mut h) = (f64::from(width) * scale, f64::from(height) * scale);
@@ -217,7 +206,6 @@ mod native {
         (w.max(1.0) as i32, h.max(1.0) as i32)
     }
 
-    /// Gray pixels from a four-byte-per-pixel bitmap whose rows may be padded.
     fn destride(buffer: &[u8], width: usize, height: usize) -> Option<image::GrayImage> {
         if width == 0 || height == 0 || !buffer.len().is_multiple_of(height) {
             return None;

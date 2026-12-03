@@ -99,7 +99,6 @@ impl Preview {
     }
 }
 
-/// What finds the row or item a record is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Key {
     /// The row or item id the file names.
@@ -118,7 +117,6 @@ impl Key {
     }
 }
 
-/// A record read, converted and judged on its own.
 #[derive(Debug, Clone)]
 pub(crate) struct Prepared {
     pub position: Position,
@@ -133,7 +131,6 @@ pub(crate) struct Prepared {
     pub reasons: Vec<Reason>,
 }
 
-/// A row or item that Marfa holds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Held {
     pub id: String,
@@ -156,7 +153,6 @@ pub(crate) enum Class {
     Refused(Vec<Reason>),
 }
 
-/// What Marfa holds that the import reads: what each key finds, and every id seen.
 #[derive(Debug, Default)]
 pub(crate) struct Existing {
     pub by_key: HashMap<String, Vec<Held>>,
@@ -260,7 +256,6 @@ fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
 }
 
 impl Import {
-    /// The source the items of this import are read and written under: bound to their type.
     pub(crate) fn source(&self) -> String {
         format!("import:{}/{}", self.type_id(), self.name)
     }
@@ -441,7 +436,6 @@ impl Import {
         }
     }
 
-    /// The text a held row or item is found by, the way a record's key is made.
     pub(crate) fn held_key(&self, held: &Held) -> Option<String> {
         match self.key? {
             Key::Id { .. } => Some(held.id.clone()),
@@ -454,7 +448,6 @@ impl Import {
         }
     }
 
-    /// A value as it is compared when it is a key: a time by its instant, anything else exactly.
     fn key_of(&self, slot: usize, value: &Value) -> String {
         let kind = self.slots[slot]
             .definition
@@ -654,7 +647,6 @@ impl Import {
             .map(|index| self.headers[index].clone())
     }
 
-    /// Judges values with Marfa's rules, adding a reason for each cell they refuse.
     fn judge_whole(&self, values: &Map<String, Value>, complete: bool, reasons: &mut Vec<Reason>) {
         let mut found = Vec::new();
         if let Err(error) = integers::refuse_in_value(values) {
@@ -809,7 +801,6 @@ impl Import {
         }
     }
 
-    /// The header of the column that goes to the id, where the file has one.
     fn id_header(&self) -> Option<String> {
         self.routes
             .iter()
@@ -817,7 +808,6 @@ impl Import {
             .map(|index| self.headers[index].clone())
     }
 
-    /// A record found by its key whose id cell names another record is refused: the file disagrees with itself about which record this is.
     fn other_id(&self, record: &Prepared, id: &str) -> Option<Class> {
         let named = record.file_id.as_deref()?;
         if matches!(self.key, Some(Key::Id { .. })) || named == id {
@@ -832,7 +822,6 @@ impl Import {
         }]))
     }
 
-    /// What a record does when nothing held is found by its key.
     fn unmatched(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
         let what = match (&self.target, self.key) {
             _ if fresh => None,
@@ -901,7 +890,6 @@ impl Import {
         }
     }
 
-    /// Whether a change is to an item's own time rather than to a property or a column of that name.
     pub(crate) fn is_own_time(&self, field: &str) -> bool {
         field == OCCURRED_AT && matches!(self.target, Target::Items { .. })
     }

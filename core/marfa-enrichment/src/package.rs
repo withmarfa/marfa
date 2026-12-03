@@ -16,7 +16,6 @@ use quick_xml::events::Event;
 /// to spend time.
 const MAX_ENTRIES: usize = 10_000;
 
-/// The bytes still allowed to inflate, across every part read.
 pub(crate) struct Budget {
     left: Cell<u64>,
 }
@@ -34,8 +33,7 @@ impl std::fmt::Display for OutOfBudget {
 
 impl std::error::Error for OutOfBudget {}
 
-/// Counts the bytes that actually come out of `inner`, whatever the zip said
-/// they would be.
+/// Counts the bytes that actually come out of `inner`, whatever the zip said they would be.
 pub(crate) struct Metered<'b, R> {
     inner: R,
     budget: &'b Budget,
@@ -54,7 +52,6 @@ impl<R: Read> Read for Metered<'_, R> {
     }
 }
 
-/// The refusal for an I/O error met while reading a part.
 pub(crate) fn from_io(error: &io::Error) -> Refusal {
     if error
         .get_ref()
@@ -144,8 +141,6 @@ impl<'a> Package<'a> {
         }))
     }
 
-    /// A part's bytes, or none when the package has no such part. Meant for
-    /// small parts: a relationships file, a manifest.
     pub(crate) fn read(&mut self, name: &str) -> Result<Option<Vec<u8>>, Refusal> {
         let Some(mut part) = self.open_part(name)? else {
             return Ok(None);
@@ -163,8 +158,6 @@ impl<'a> Package<'a> {
             .map(|part| Xml::new(BufReader::new(part))))
     }
 
-    /// The relationships a part declares, with each target resolved to a part
-    /// name in the package. An external target is left out.
     pub(crate) fn relationships(&mut self, part: &str) -> Result<Vec<Relationship>, Refusal> {
         let Some(mut xml) = self.xml(&relationships_name(part))? else {
             return Ok(Vec::new());
@@ -201,7 +194,6 @@ type OpenPart<'p, 'a> = Metered<'p, ZipFile<'p, Cursor<&'a [u8]>>>;
 
 type PartXml<'p, 'a> = Xml<BufReader<OpenPart<'p, 'a>>>;
 
-/// One relationship of a part.
 pub(crate) struct Relationship {
     pub(crate) id: String,
     /// The last segment of the relationship's type, such as `header`.
@@ -216,7 +208,6 @@ pub(crate) fn relationships_name(part: &str) -> String {
     }
 }
 
-/// The part name a relationship from `part` reaches by `target`.
 pub(crate) fn resolve(part: &str, target: &str) -> String {
     let mut path: Vec<&str> = if target.starts_with('/') {
         Vec::new()

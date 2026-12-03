@@ -25,7 +25,6 @@ const SKIPPED: &[&str] = &[
     "office:binary-data",
 ];
 
-/// Whether the document encrypts its content, which its manifest says.
 fn encrypted(package: &mut Package<'_>) -> Result<bool, Refusal> {
     let Some(mut xml) = package.xml("META-INF/manifest.xml")? else {
         return Ok(false);
@@ -187,9 +186,7 @@ impl<'s> Walker<'s> {
         }
     }
 
-    /// Writes a cell's stored value in place of its displayed text, as a
-    /// spreadsheet reader would: a number as a number and a date as a date.
-    /// True when the displayed text is to be left out.
+    /// Writes a cell's stored value in place of its displayed text, as a spreadsheet reader would. True when the displayed text is to be left out.
     fn read_value(&mut self, cell: &BytesStart<'_>) -> bool {
         let Some(kind) = attribute(cell, "value-type") else {
             return false;

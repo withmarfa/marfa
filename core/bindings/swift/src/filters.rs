@@ -4,8 +4,8 @@
 use crate::MarfaError;
 use crate::guard::guarded;
 
-/// The conditions of a filter and the one word that joins them. The grammar
-/// joins every condition with `AND` or every one with `OR`, never both.
+/// The conditions of a filter and the one word that joins them.
+/// The grammar joins every condition with `AND` or every one with `OR`, never both.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FilterExpression {
     pub join: FilterJoin,
@@ -43,8 +43,7 @@ pub enum FilterField {
     },
     Tags,
     StatusGroup,
-    /// Whether the item is a part of another, compared with `eq` or `neq`
-    /// and a boolean.
+    /// Whether the item is a part of another, compared with `eq` or `neq` and a boolean.
     Part,
     Edge {
         edge_type: String,
@@ -94,8 +93,7 @@ pub enum FilterValue {
 }
 
 guarded! {
-    /// The expression's text in the listing grammar, refused with the server's
-    /// `validation_error` where the server would refuse it.
+    /// The expression's text in the listing grammar, refused with the server's `validation_error` where the server would refuse it.
     pub fn encode_filter(expression: FilterExpression) -> Result<String, MarfaError> {
         Ok(marfa_core::FilterExpression::from(expression)
             .encode()
@@ -104,8 +102,7 @@ guarded! {
 }
 
 guarded! {
-    /// The expression a text in the listing grammar holds, refused with the
-    /// server's `validation_error` and message where the server refuses it.
+    /// The expression a text in the listing grammar holds, refused with the server's `validation_error` and message where the server refuses it.
     pub fn decode_filter(text: String) -> Result<FilterExpression, MarfaError> {
         Ok(marfa_core::FilterExpression::decode(&text)
             .map_err(marfa_core::CoreError::from)?

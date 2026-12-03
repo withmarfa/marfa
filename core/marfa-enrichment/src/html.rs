@@ -123,7 +123,6 @@ fn raw_kind(name: &str) -> Option<RawKind> {
     }
 }
 
-/// The stack of open elements, and the text collected from them.
 struct Page<'a> {
     sink: &'a mut Sink,
     xhtml: bool,
@@ -249,8 +248,6 @@ impl TokenSink for Tokens<'_> {
     }
 }
 
-/// Reads `bytes` as a page into `sink`. `xhtml` is for a page written as XML,
-/// whose self-closing tags close.
 pub(crate) fn read(bytes: &[u8], mime: &str, xhtml: bool, sink: &mut Sink) {
     let bytes = &bytes[..bytes.len().min(MAX_INPUT_BYTES)];
     let declared = decode::declared_charset(mime).or_else(|| decode::declared_in_markup(bytes));

@@ -10,8 +10,6 @@ const CHUNK: usize = 64 * 1024;
 /// Bytes looked at to tell UTF-8 from a legacy encoding.
 const SNIFF: usize = 1024 * 1024;
 
-/// The encoding a MIME type's `charset` parameter names, when it names one that
-/// decodes text.
 pub(crate) fn declared_charset(mime: &str) -> Option<&'static Encoding> {
     mime.split(';').skip(1).find_map(|parameter| {
         let (name, value) = parameter.split_once('=')?;
@@ -103,7 +101,6 @@ pub(crate) fn choose(
     }
 }
 
-/// Decodes `bytes` into `sink` as written, stopping once it is full.
 pub(crate) fn decode_into(bytes: &[u8], encoding: &'static Encoding, sink: &mut Sink) {
     let mut decoder = encoding.new_decoder_without_bom_handling();
     let mut chunks = bytes.chunks(CHUNK).peekable();

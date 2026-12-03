@@ -12,7 +12,6 @@ use libtest_mimic::{Arguments, Failed, Trial};
 use marfa_enrichment::{Options, Reading, Refusal, serve_child_if_asked};
 
 const TEXT: &str = "text/plain";
-/// Says that a run of this program is a scenario in a copy of it, not the tests.
 const SCENARIO: &str = "MARFA_ISOLATION_SCENARIO";
 const MIB: u64 = 1024 * 1024;
 
@@ -25,14 +24,12 @@ fn options() -> Options {
     }
 }
 
-/// A file open for reading only that holds `bytes`, and is already gone from disk.
 fn file_of(bytes: &[u8]) -> File {
     let mut named = tempfile::NamedTempFile::new().expect("a temporary file");
     named.write_all(bytes).expect("a write to it");
     File::open(named.path()).expect("the file, open for reading")
 }
 
-/// `marfa_enrichment::read` on a file that holds `bytes`.
 fn read(bytes: &[u8], mime: &str, options: &Options) -> Result<Reading, Refusal> {
     marfa_enrichment::read(&file_of(bytes), mime, options)
 }
@@ -61,7 +58,6 @@ fn zombies_and_children() -> i32 {
     unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) }
 }
 
-/// No child is left, running or ended, and the next file reads as it should.
 fn parent_is_whole() -> Result<(), Failed> {
     let left = zombies_and_children();
     check(left == -1, || format!("a child was left behind: {left}"))?;
@@ -164,7 +160,6 @@ fn reads_the_length_of_a_sound_and_a_video() -> Result<(), Failed> {
     parent_is_whole()
 }
 
-/// The reader is given the descriptor the caller holds, and shares its offset.
 fn the_callers_place_in_the_file_does_not_move() -> Result<(), Failed> {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
@@ -210,7 +205,6 @@ fn bad_media_is_malformed_and_the_next_file_reads() -> Result<(), Failed> {
     parent_is_whole()
 }
 
-/// A video with its index after the pictures and one with it first, with mebibytes between.
 fn a_large_video_is_read_without_holding_it() -> Result<(), Failed> {
     use std::io::{Seek as _, SeekFrom};
 
@@ -413,7 +407,6 @@ fn a_pdf_without_native_is_unsupported() -> Result<(), Failed> {
     )
 }
 
-/// Under load nothing grows: not descriptors, not threads, not children.
 fn two_hundred_reads_eight_at_a_time() -> Result<(), Failed> {
     const READS: usize = 200;
     const AT_ONCE: usize = 8;
@@ -470,7 +463,6 @@ fn two_hundred_reads_eight_at_a_time() -> Result<(), Failed> {
     check(zombies_and_children() == -1, || "a child was left".into())
 }
 
-/// Runs a copy of this program as `scenario`, which it does on its own file.
 fn in_a_copy(scenario: &str) -> Result<(), Failed> {
     let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
     let copy = folder.path().join("copy");
@@ -497,7 +489,6 @@ fn the_program_removed_from_disk() -> Result<(), Failed> {
     in_a_copy("removed")
 }
 
-/// Runs in the copy.
 fn replaced() {
     let me = std::env::current_exe().expect("this program's path");
     let replacement = me.with_extension("new");
@@ -518,7 +509,6 @@ fn replaced() {
     assert_eq!(zombies_and_children(), -1);
 }
 
-/// Runs in the copy.
 fn removed() {
     let me = std::env::current_exe().expect("this program's path");
     std::fs::remove_file(&me).expect("the removal");
@@ -583,7 +573,6 @@ fn the_program_exits_non_zero_on_a_refusal() -> Result<(), Failed> {
     check(misused.status.code() == Some(2), || format!("{misused:?}"))
 }
 
-/// Someone who starts a child by hand gets a process that stops, not one that waits.
 fn a_child_started_by_hand_reads_nothing() -> Result<(), Failed> {
     let run = run_read(&["--marfa-enrichment-child"]);
     check(run.status.code() == Some(74), || format!("{run:?}"))?;
@@ -622,8 +611,6 @@ mod native {
         })
     }
 
-    /// A PDF of one page drawn by `content`, using `resources`, with `extra` objects
-    /// numbered from 5.
     fn pdf(content: &str, resources: &str, extra: &[Vec<u8>]) -> Vec<u8> {
         let mut objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -674,7 +661,6 @@ mod native {
         })
     }
 
-    /// PDFium draws the page and Tesseract reads the drawing, all under the sandbox.
     pub(super) fn reads_a_scanned_pdf() -> Result<(), Failed> {
         let picture = image::load_from_memory(&fixture("sentence.png"))
             .map_err(|error| error.to_string())?
@@ -748,7 +734,6 @@ mod native {
         })
     }
 
-    /// A link in the folder to a file outside it is not a way out.
     pub(super) fn a_link_in_the_data_folder_does_not_leave_it() -> Result<(), Failed> {
         let outside = tempfile::tempdir().map_err(|error| error.to_string())?;
         let inside = tempfile::tempdir().map_err(|error| error.to_string())?;
@@ -763,7 +748,6 @@ mod native {
         check(ocr_refused(&outcome), || format!("{outcome:?}"))
     }
 
-    /// A picture whose text cannot be read keeps its size beside the refusal.
     fn ocr_refused(outcome: &Result<marfa_enrichment::Reading, Refusal>) -> bool {
         matches!(
             outcome,
@@ -851,7 +835,6 @@ mod faults {
         times_out_on_time("flood-stderr")
     }
 
-    /// With its watchdog stopped too, only the parent can end it.
     pub(super) fn a_stopped_child_times_out_on_time() -> Result<(), Failed> {
         times_out_on_time("stopped")
     }
@@ -1273,7 +1256,6 @@ mod faults {
         })
     }
 
-    /// Landlock has no rule for any of these.
     pub(super) fn a_child_cannot_change_what_a_file_says_of_itself() -> Result<(), Failed> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let path = folder.path().join("owner.db");
@@ -1328,14 +1310,10 @@ mod faults {
         check(text.starts_with("refused"), || text.clone())
     }
 
-    /// A parent that dies does not leave a reader running.
     pub(super) fn a_child_ends_when_its_parent_dies() -> Result<(), Failed> {
         ends_after_its_parent_dies(false)
     }
 
-    /// A stop and continue interrupts the watchdog's sleep, which the kernel then
-    /// resumes through `restart_syscall`. A filter that refuses that call leaves the
-    /// watchdog without a clock, and the reader with nothing to end it.
     pub(super) fn a_child_stopped_and_continued_still_ends_when_its_parent_dies()
     -> Result<(), Failed> {
         ends_after_its_parent_dies(true)

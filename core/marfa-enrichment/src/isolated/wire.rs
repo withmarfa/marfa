@@ -10,13 +10,10 @@ use crate::kind::Kind;
 use crate::media::checked_duration;
 use crate::{Dimensions, Limit, OcrOptions, Options, Reading, Refusal, Sandbox};
 
-/// The longest reason a child may give.
 pub(super) const MAX_REASON_BYTES: usize = 2048;
 
-/// The longest frame a child may write.
 pub(super) const MAX_FRAME_BYTES: usize = 64;
 
-/// The longest request a child is given, as one command-line argument.
 pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 /// What one reading is to do. The limits a child takes before it reads anything are
@@ -25,7 +22,6 @@ pub(super) const MAX_REQUEST_BYTES: usize = 64 * 1024;
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
     pub(super) mime: String,
-    /// How many bytes the file on stdin holds.
     pub(super) len: u64,
     pub(super) max_text_chars: u64,
     pub(super) max_inflated_bytes: u64,
@@ -84,7 +80,6 @@ impl Frame {
     }
 }
 
-/// The child's one document, after its frame.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub(super) enum Answer {
@@ -140,7 +135,6 @@ impl Refused {
         }
     }
 
-    /// The refusal this claims, in words fit for a log.
     fn believed(self) -> Result<Refusal, Refusal> {
         if self.reason.len() > MAX_REASON_BYTES {
             return Err(Refusal::Crashed(
@@ -166,7 +160,6 @@ impl Refused {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Asked {
     pub(super) kind: Kind,
-    /// Whether the reading runs OCR at all.
     pub(super) ocr: bool,
     pub(super) max_text_chars: usize,
 }

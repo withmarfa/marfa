@@ -5,7 +5,6 @@ const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const RELS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
-/// A relationships part with one relationship per `(id, kind, target)`.
 fn rels(items: &[(&str, &str, &str)]) -> String {
     let each: String = items
         .iter()

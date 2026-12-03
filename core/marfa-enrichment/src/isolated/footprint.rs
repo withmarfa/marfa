@@ -1,6 +1,5 @@
 //! How much memory a running child holds, by the kernel's own count.
 
-/// The child's private memory in bytes, or none when the system will not say.
 #[cfg(target_os = "macos")]
 pub(super) fn of(pid: libc::pid_t) -> Option<u64> {
     let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();

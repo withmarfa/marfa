@@ -8,8 +8,6 @@ use crate::Refusal;
 /// package in.
 const COMPOUND_FILE: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-/// Refuses a compound file that holds an encrypted package. Any other bytes
-/// pass, for the reader to judge.
 pub(crate) fn refuse_if_wrapped(bytes: &[u8]) -> Result<(), Refusal> {
     if !bytes.starts_with(&COMPOUND_FILE) {
         return Ok(());

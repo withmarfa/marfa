@@ -111,8 +111,6 @@ impl Rng {
 
 const INTERESTING: [u8; 8] = [0x00, 0x01, 0x7f, 0x80, 0xff, b'0', b'-', b'<'];
 
-/// A position, biased toward the start of the file, where headers, sizes and
-/// directories sit.
 fn position(rng: &mut Rng, length: usize) -> usize {
     if length == 0 {
         0
@@ -139,7 +137,6 @@ fn read_bytes(bytes: &[u8], mime: &str, options: &Options) -> Result<Reading, Re
     marfa_enrichment::read(&file.map_err(unavailable)?, mime, options)
 }
 
-/// One to eight stacked changes to the bytes.
 fn mutate_bytes(rng: &mut Rng, bytes: &mut Vec<u8>, other: &[u8]) {
     for _ in 0..=rng.below(8) {
         let length = bytes.len();

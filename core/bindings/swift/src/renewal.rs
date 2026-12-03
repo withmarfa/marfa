@@ -9,46 +9,34 @@ use marfa_core::CoreError;
 
 use crate::MarfaError;
 
-/// Why an app's `CredentialRenewer` could not renew, so the core can tell a
-/// sign-in that ended from one the network interrupted.
+/// Why an app's `CredentialRenewer` could not renew, so the core can tell a sign-in that ended from one the network interrupted.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
 pub enum RenewalError {
-    /// The server ended the sign-in, as a token endpoint's `invalid_grant`
-    /// or `invalid_client` says. Renewing again cannot help: the call that
-    /// asked throws `SignedOut`, and every later refusal throws it without
-    /// asking the renewer again, until the app signs in again and opens the
-    /// copy with the new credential.
+    /// The server ended the sign-in, as a token endpoint's `invalid_grant` or `invalid_client` says.
+    /// Renewing again cannot help: the call that asked throws `SignedOut`, and every later refusal throws it without asking the renewer again, until the app signs in again and opens the copy with the new credential.
     Ended { message: String },
-    /// The renewal could not finish now, as with no network or a token
-    /// endpoint that did not answer. Queued writes stay queued, the call
-    /// throws `Network`, and the next refusal asks the renewer again.
+    /// The renewal could not finish now, as with no network or a token endpoint that did not answer.
+    /// Queued writes stay queued, the call throws `Network`, and the next refusal asks the renewer again.
     Unavailable { message: String },
-    /// The renewal failed for `reason` without ending the sign-in. The call
-    /// throws `RenewalRefused` with `reason` and `message`, queued writes stay
-    /// queued, and the next refusal asks the renewer again.
+    /// The renewal failed for `reason` without ending the sign-in.
+    /// The call throws `RenewalRefused` with `reason` and `message`, queued writes stay queued, and the next refusal asks the renewer again.
     Refused {
         reason: RenewalFailure,
         message: String,
     },
-    /// A failure of the renewer's own that no `RenewalFailure` names. The
-    /// call throws `Invalid` with `message`, queued writes stay queued, and
-    /// the next refusal asks the renewer again.
+    /// A failure of the renewer's own that no `RenewalFailure` names.
+    /// The call throws `Invalid` with `message`, queued writes stay queued, and the next refusal asks the renewer again.
     Failed { message: String },
 }
 
-/// Why a renewal failed without ending the sign-in, as a closed set an app
-/// can word. `message` on the error is for logs.
+/// Why a renewal failed without ending the sign-in, as a closed set an app can word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RenewalFailure {
-    /// The server refused the renewal and the sign-in still stands, as a
-    /// token endpoint's `invalid_request`, `invalid_scope` or
-    /// `unauthorized_client` says.
+    /// The server refused the renewal and the sign-in still stands, as a token endpoint's `invalid_request`, `invalid_scope` or `unauthorized_client` says.
     Refused,
-    /// The token endpoint answered a redirect, which the renewer does not
-    /// follow.
+    /// The token endpoint answered a redirect, which the renewer does not follow.
     Redirected,
-    /// The renewer could not read the answer, or the server is not a sign-in
-    /// server.
+    /// The renewer could not read the answer, or the server is not a sign-in server.
     Unreadable,
 }
 
@@ -125,18 +113,15 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for RenewalError {
 #[uniffi::export(with_foreign)]
 pub trait CredentialRenewer: Send + Sync {
     /// `refused` is the access token the server refused, without `Bearer`.
-    /// Answer the token to send instead.
     fn renew(&self, refused: String) -> Result<String, RenewalError>;
 }
 
-/// One app renewer for every copy that sends one credential, so a sign-in
-/// that ended is ended for all of them.
+/// One app renewer for every copy that sends one credential, so a sign-in that ended is ended for all of them.
 pub(crate) struct Renewal {
     renewer: Arc<dyn CredentialRenewer>,
     origin: String,
     ended: AtomicBool,
-    /// The last token a renewal answered, so a folder opened later starts
-    /// with it rather than with one already refused.
+    /// The last token a renewal answered, so a folder opened later starts with it rather than with one already refused.
     latest: Mutex<Option<String>>,
     /// Held while the app renews. Each folder has a transport of its own,
     /// whose lock covers only that folder, and a second exchange of one
@@ -189,9 +174,7 @@ impl Renewal {
         Box::new(move |refused| renewal.renewed(refused))
     }
 
-    /// The core wraps each error as `RenewalFailed`, which keeps the queued
-    /// writes: one it takes as environmental leaves them for the next pass,
-    /// any other ends the pass.
+    /// The core wraps each error as `RenewalFailed`, which keeps the queued writes: one it takes as environmental leaves them for the next pass, any other ends the pass.
     fn renewed(&self, refused: &str) -> Result<String, CoreError> {
         let _one = self
             .asking
@@ -374,8 +357,7 @@ mod tests {
         assert_eq!(*renewer.1.lock().unwrap(), vec!["stale".to_string()]);
     }
 
-    /// Answers `fresh` to every call after a pause, so a second refusal
-    /// arrives while the first renewal is under way.
+    /// Answers `fresh` to every call after a pause, so a second refusal arrives while the first renewal is under way.
     struct Slow(Mutex<Vec<String>>);
 
     impl CredentialRenewer for Slow {

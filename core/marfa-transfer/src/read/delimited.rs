@@ -12,7 +12,6 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    /// The next record and the line it starts on, or none at the end.
     fn next_record(&mut self) -> Result<Option<(u64, Vec<String>)>, Refusal> {
         // Blank lines carry nothing.
         while let Some(&c) = self.chars.peek() {

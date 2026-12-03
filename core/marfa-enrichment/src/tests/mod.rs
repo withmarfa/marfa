@@ -34,13 +34,11 @@ pub(super) fn options() -> Options {
     }
 }
 
-/// A file of this crate's `fixtures` folder.
 pub(super) fn fixture(name: &str) -> Vec<u8> {
     let path = format!("{}/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
-/// `crate::read_here` on a file that holds `bytes`.
 pub(super) fn read_here(bytes: &[u8], mime: &str, options: &Options) -> Result<Reading, Refusal> {
     let mut file = tempfile::tempfile().unwrap();
     file.write_all(bytes).unwrap();
@@ -59,7 +57,6 @@ pub(super) fn refusal(bytes: &[u8], mime: &str, options: &Options) -> Refusal {
     read_here(bytes, mime, options).expect_err("the file should have been refused")
 }
 
-/// A zip of `parts`, each deflated.
 pub(super) fn zip(parts: &[(&str, &[u8])]) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

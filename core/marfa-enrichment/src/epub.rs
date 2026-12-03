@@ -25,7 +25,6 @@ pub(crate) fn read(package: &mut Package<'_>, sink: &mut Sink) -> Result<(), Ref
     Ok(())
 }
 
-/// The package file the container names.
 fn root_file(package: &mut Package<'_>) -> Result<Option<String>, Refusal> {
     let Some(mut xml) = package.xml(CONTAINER)? else {
         return Ok(None);
@@ -43,7 +42,6 @@ fn root_file(package: &mut Package<'_>) -> Result<Option<String>, Refusal> {
     }
 }
 
-/// The parts of the book's pages, in the order the spine gives.
 fn spine(package: &mut Package<'_>, package_file: &str) -> Result<Vec<String>, Refusal> {
     let Some(mut xml) = package.xml(package_file)? else {
         return Err(Refusal::Malformed("the book has no package file".into()));

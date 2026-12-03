@@ -6,11 +6,9 @@ use crate::{Core, MarfaError};
 /// What a count counts for each item.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum Counted {
-    /// The active items an edge of the type leaves each item for, such as
-    /// the children `parent-of` gives.
+    /// The active items an edge of the type leaves each item for, such as the children `parent-of` gives.
     Backref { edge_type: String },
-    /// The active items with an edge of the type to each item, such as the
-    /// members `in-collection` gives.
+    /// The active items with an edge of the type to each item, such as the members `in-collection` gives.
     Edge { edge_type: String },
     /// The rows each item holds in the table.
     Table { table: String },
@@ -30,8 +28,8 @@ pub struct StatusGroups {
 pub struct ItemCount {
     pub id: String,
     pub total: i64,
-    /// `nil` for a table's rows. An item with no status, or a status word
-    /// its type does not declare, is in `total` and in no group.
+    /// `nil` for a table's rows.
+    /// An item with no status, or a status word its type does not declare, is in `total` and in no group.
     pub status_groups: Option<StatusGroups>,
     /// `true` where the copy answered, `false` where the server did.
     pub held: bool,

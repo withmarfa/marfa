@@ -52,7 +52,6 @@ fn text_is_cut_to_a_number_of_characters_and_says_so() {
     );
 }
 
-/// Without the `native` feature the program has no PDF reader.
 #[cfg(not(feature = "native"))]
 #[test]
 fn a_pdf_is_unsupported_without_the_native_feature() {

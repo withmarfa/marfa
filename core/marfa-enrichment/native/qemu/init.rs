@@ -99,7 +99,6 @@ fn first_line(path: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Facts the report keeps about the machine the programs ran on.
 fn describe_machine() {
     say(&format!(
         "vm: {}",
@@ -151,7 +150,6 @@ fn collect(mut pipe: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, thread
     (kept, reader)
 }
 
-/// Runs one case and says how it ended.
 fn run(line: &str, wait: Duration) {
     let mut fields = line.split('\t');
     let (Some(uid), Some(gid), Some(name), Some(program)) = (
