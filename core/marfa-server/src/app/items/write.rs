@@ -179,7 +179,6 @@ pub enum Change {
         ids: Vec<String>,
         digest: Option<String>,
     },
-    /// Each distinct id once, with the version it was read at.
     TrashNamed {
         named: Vec<(String, Option<i64>)>,
     },

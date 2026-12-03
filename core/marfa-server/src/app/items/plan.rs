@@ -491,7 +491,7 @@ fn binned(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
     })
 }
 
-/// Walks no cascade and no parts, so what moves is what was named.
+// Walks no cascade and no parts, so what moves is what was named.
 fn binned_alone(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
     let named = asked
         .iter()

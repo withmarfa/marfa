@@ -194,14 +194,18 @@ describe("POST /items/trash-named", () => {
     const to = await note();
     const edge = await link(from, to, blocks);
 
-    for (const ids of [[free, from], [free, to], [from, to]]) {
+    for (const ids of [
+      [free, from],
+      [free, to],
+      [from, to],
+    ]) {
       const refused = await client.trashNamedItems(named(...ids));
       expect(refused.status).toBe(400);
       expect(refused.error?.error.code).toBe("edge_constraint_violation");
       expect(
-        (
-          refused.error?.error.details?.blocking_edges as { id: string }[]
-        ).map((blocking) => blocking.id),
+        (refused.error?.error.details?.blocking_edges as { id: string }[]).map(
+          (blocking) => blocking.id,
+        ),
       ).toEqual([edge]);
       await expectMatchesSchema(
         "POST",

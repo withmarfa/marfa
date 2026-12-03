@@ -794,7 +794,7 @@ impl Core {
         self.transition_locally(id, WriteKind::DeleteItem, ItemState::Trashed, None, "{}")
     }
 
-    /// As `delete_item`, but the server moves only this item: nothing a cascade or a part would take goes with it (`items/trash-named`). Needs a server of [`marfa_rules::release::OLDEST_SERVER`] or later, which the drain checks.
+    /// As `delete_item`, but the server moves only this item: nothing a cascade or a part would take goes with it.
     pub fn trash_named_item(&self, id: &str) -> Result<QueuedWrite> {
         self.transition_locally(id, WriteKind::TrashNamedItem, ItemState::Trashed, None, "{}")
     }
