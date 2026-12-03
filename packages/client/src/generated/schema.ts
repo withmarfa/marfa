@@ -41207,9 +41207,11 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: with `remove_data`, another sign-in of the same app still holds one of its namespaces, which `details.vendor` names. Nothing is revoked.
-             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.
-             *     - `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.
+             * @description - `conflict`: another sign-in of the app holds a namespace (`details.vendor`) that `remove_data` would empty.
+             *     - `type_in_use`: a folder, view, webhook or table column outside the app's namespaces names a type `remove_data` would delete.
+             *     - `type_has_subtypes`: a type outside them inherits from one.
+             *
+             *     Nothing is revoked.
              */
             409: {
                 headers: {
@@ -43866,10 +43868,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: with `remove_data`, another sign-in of the same app still holds one of its namespaces, which `details.vendor` names.
-             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
-             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
-             *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
+             * @description - `conflict`: another sign-in of the app holds a namespace (`details.vendor`) that `remove_data` would empty.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             *     - `type_in_use`: something outside the app's namespaces names a type `remove_data` would delete.
+             *     - `type_has_subtypes`: a type outside them inherits from one.
              *
              *     Nothing ends.
              */

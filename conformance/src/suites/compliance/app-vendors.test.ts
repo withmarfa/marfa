@@ -1845,8 +1845,16 @@ describe("an app signed in again, or on another computer", () => {
     const software = freshSoftware();
     const { vendor, first, item } = await claimed(software);
     const second = await signedIn(REGISTERS, software);
+    const made = await local.createKey({
+      label: "removing vendor data",
+      source: `removing-${randomUUID().slice(0, 8)}`,
+      permissions: ["grants.manage", "items.purge", "schema.write"],
+      type_permissions: { "app.*": "write" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    const owner = made.data!.key;
     const end = async (app: App, query: string) =>
-      answer(server.managementKey, `/grants/${await grantOf(app)}${query}`, {
+      answer(owner, `/grants/${await grantOf(app)}${query}`, {
         method: "DELETE",
       });
 
@@ -1859,10 +1867,10 @@ describe("an app signed in again, or on another computer", () => {
     expect(await reads(first.token, item)).toBe(true);
     expect(await reads(second.token, item)).toBe(true);
 
-    expect((await end(second.app, "")).status).toBe(204);
+    expect((await end(second.app, "")).status).toBe(200);
     const removed = await end(first.app, "?remove_data=true");
-    expect(removed.status, JSON.stringify(removed.body)).toBe(204);
-    const gone = await answer(server.managementKey, `/items/${item}`);
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    const gone = await answer(owner, `/items/${item}`);
     expect(gone.status, JSON.stringify(gone.body)).toBe(404);
   });
 });
