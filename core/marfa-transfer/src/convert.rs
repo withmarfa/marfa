@@ -431,7 +431,9 @@ impl Convert {
             ),
         })?;
         if !(0..=9999).contains(&time::civil_date(ms).0) {
-            return Err(format!("\"{shown}\" is outside the years 0000 to 9999 in UTC."));
+            return Err(format!(
+                "\"{shown}\" is outside the years 0000 to 9999 in UTC."
+            ));
         }
         Ok(Value::String(time::written(ms)))
     }
