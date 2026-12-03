@@ -15,13 +15,13 @@ pub enum ConfigCommand {
     /// settings. Needs `config.manage`.
     Get,
     /// Replace the instance configuration whole. A body that carries the
-    /// `enforcement_revision` `config get` answered, as that answer does, is
-    /// refused if it would change an `enforcement` changed since. Needs
+    /// `enforcement_revision` from `config get` is refused if it would change
+    /// `enforcement` and `enforcement` has changed since. Needs
     /// `config.manage`.
     Replace(WriteArgs),
     /// Change only the settings the body names; `null` removes one. With
-    /// `enforcement`, send the `enforcement_revision` `config get` answered,
-    /// so a change made since is refused, not undone. Needs `config.manage`.
+    /// `enforcement`, send the `enforcement_revision` from `config get`, so a
+    /// change made since is refused rather than undone. Needs `config.manage`.
     Update(WriteArgs),
     /// Change one setting by name. The value is sent as the setting's own
     /// kind: a number, `true` or `false`, a comma-separated list or text. A

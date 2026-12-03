@@ -29,8 +29,7 @@ impl Caller {
     }
 }
 
-// A stored value that does not read signs nothing in, so it writes nothing; it must not stop the
-// owner changing the rule.
+// A credential that does not read signs nothing in, so it is no writer and must not stop the write.
 fn readable(credential: Result<Option<Caller>>, id: &str) -> Result<Option<Caller>> {
     match credential {
         Err(refused) if refused.unread => {
