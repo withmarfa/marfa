@@ -16,8 +16,8 @@ export default defineConfig({
     projects: [
       "packages/*",
       {
-        // `ci/` holds tests over the repository's own CI configuration
-        // rather than over any package, so the glob above cannot reach it
+        // `ci/` holds tests over the repository's own CI configuration, and
+        // `scripts/` the tests of its scripts, rather than over any package, so the glob above cannot reach it
         // and it has no package.json to be discovered by. Named inline so
         // the whole project set is readable in one place. Not `.github/`:
         // a leading dot is skipped by the globber unless asked for, and a
@@ -29,7 +29,7 @@ export default defineConfig({
         // with the root block set to 20s.
         test: {
           name: "ci-config",
-          include: ["ci/**/*.test.ts"],
+          include: ["ci/**/*.test.ts", "scripts/*.test.ts"],
           ...sharedTestBudget,
         },
       },

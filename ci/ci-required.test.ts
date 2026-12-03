@@ -719,6 +719,11 @@ describe("what a change runs", () => {
     ],
     ["the classifier itself", ["scripts/ci-required.ts"], [...JOBS]],
     [
+      "the comment check and its test, which Quick checks runs on every change",
+      ["scripts/check-comments.ts", "scripts/check-comments.test.ts"],
+      ["quick-checks", "workspace", "lint"],
+    ],
+    [
       "a test of CI",
       ["ci/ci-required.test.ts"],
       ["quick-checks", "workspace", "lint"],
@@ -1504,7 +1509,7 @@ describe("each job reads its own answer", () => {
     ).toEqual({ GH_TOKEN: "${{ github.token }}" });
   });
 
-  it("Quick checks checks formatting, these rules, the vendor check and the contract's references for any change and the rest only for the workspace", () => {
+  it("Quick checks checks formatting, these rules, the vendor check, the contract's references and the comment check for any change and the rest only for the workspace", () => {
     const steps = workflow("ci.yml").jobs["quick-checks"]?.steps ?? [];
     const format = steps.findIndex((step) => step.run === "pnpm format:check");
     expect(format).toBeGreaterThan(0);
@@ -1520,13 +1525,22 @@ describe("each job reads its own answer", () => {
       'echo "MARFA_RELEASE_TAG=$tag" >> "$GITHUB_ENV"',
     );
     expect(steps[format + 2]).toEqual({
-      run: "pnpm vitest run ci/ci-required.test.ts ci/no-vendor-in-product.test.ts ci/released-migrations.test.ts",
+      run: "pnpm vitest run ci/ci-required.test.ts ci/no-vendor-in-product.test.ts ci/released-migrations.test.ts scripts/check-comments.test.ts",
     });
     expect(steps[format + 3]).toEqual({
       "working-directory": "conformance",
       run: "pnpm exec vitest run --project generators src/utils/spec-citations.test.ts",
     });
-    expect(steps.slice(format + 4)).toEqual([]);
+    expect(steps.slice(format + 4)).toEqual([
+      {
+        name: "Check the comments a change adds",
+        env: {
+          BASE: "${{ github.event.pull_request.base.sha || github.event.before }}",
+          HEAD: "${{ github.sha }}",
+        },
+        run: "node scripts/check-comments.ts",
+      },
+    ]);
     const draftSteps = (all: Workflow["jobs"]) =>
       Object.entries(all).flatMap(([id, job]) =>
         (job.steps ?? [])
