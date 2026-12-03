@@ -26,24 +26,18 @@ export function standInProof(
   claims: Record<string, string> = releaseClaims(version),
 ): string {
   return JSON.stringify({
-    attestations: [
-      {
-        bundle: {
-          claims,
-          statement: {
-            _type: "https://in-toto.io/Statement/v1",
-            predicateType: "https://slsa.dev/provenance/v1",
-            subject: Object.entries(files).map(([name, bytes]) => ({
-              name,
-              digest: { sha256: sha256(bytes) },
-            })),
-          },
-        },
-      },
-    ],
+    claims,
+    statement: {
+      _type: "https://in-toto.io/Statement/v1",
+      predicateType: "https://slsa.dev/provenance/v1",
+      subject: Object.entries(files).map(([name, bytes]) => ({
+        name,
+        digest: { sha256: sha256(bytes) },
+      })),
+    },
   });
 }
 
-export function proofPath(bytes: Buffer | string): string {
-  return `/repos/withmarfa/marfa/attestations/sha256:${sha256(bytes)}?per_page=100`;
+export function proofPath(version: string): string {
+  return `/withmarfa/marfa/releases/download/v${version}/marfa-${version}-checksums.txt.sigstore.json`;
 }

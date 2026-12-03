@@ -228,7 +228,7 @@ When the server is to replace its programs with a release's, the server MUST fir
 
 ### `updates/swap-proof-first`
 
-When the server is to replace its programs with a release's, the server MUST download the release's archive only after a proof of origin that GitHub holds for the downloaded checksum file has passed `updates/swap-proof-signed` and `updates/swap-proof-signer` and names that checksum file.
+When the server is to replace its programs with a release's, the server MUST download the release's archive only after the proof of origin the release publishes as `marfa-<version>-checksums.txt.sigstore.json` has passed `updates/swap-proof-signed` and `updates/swap-proof-signer` and names the downloaded checksum file, with its digest.
 
 **Reason:** the checksum file comes from the same release as the archive, so it shows that a download is whole and says nothing about who made it.
 
@@ -238,9 +238,9 @@ When the server is to replace its programs with a release's, the server MUST dow
 
 When the server judges a release's proof of origin, the server MUST accept it only as a Sigstore bundle whose signing certificate, signed time, transparency log entry and signature over its statement all verify against the Sigstore public-good trust root the server was built with.
 
-**Reason:** GitHub's answer is not proof by itself. The server fetches no trust root, so a new one arrives in a newer release, and an owner whose server is too old to know Sigstore's current keys installs the release with the install script.
+**Reason:** a file in a release is not proof by itself. The server fetches no trust root, so a new one arrives in a newer release, and an owner whose server is too old to know Sigstore's current keys installs the release with the install script.
 
-**Tests:** `compliance/updates-swap.test.ts › verifies the proof GitHub holds for a published release with Sigstore, and refuses a checksum file it does not cover`.
+**Tests:** `compliance/updates-swap.test.ts › verifies a published release's proof with Sigstore, and refuses a checksum file it does not cover`.
 
 ### `updates/swap-proof-signer`
 
@@ -258,23 +258,17 @@ When the server judges a release's proof of origin, the server MUST accept it on
 
 **Tests:** `compliance/updates-swap.test.ts › refuses a replaced archive though the replacement checksum file matches it`.
 
-### `updates/swap-proof-one`
-
-When GitHub answers more than one proof of origin, the server MUST accept the release if any one of them passes.
-
-**Tests:** `compliance/updates-swap.test.ts › refuses an update whose proof is not of Marfa's release workflow on the release's tag`.
-
 ### `updates/swap-proof-refused`
 
-If no proof of origin passes, or GitHub's answer about it cannot be fetched, does not read, is larger than 4 MiB or does not carry the bundle itself, then the server MUST NOT unpack or run anything of the release.
+If the release's proof of origin is missing, cannot be fetched, does not read as one bundle, is larger than 4 MiB or does not pass, then the server MUST NOT unpack or run anything of the release.
 
 **Tests:** `compliance/updates-swap.test.ts › refuses an update whose release has no proof of origin, before it downloads the archive`, `› refuses an update whose proof is not of Marfa's release workflow on the release's tag`, `› refuses a replaced archive though the replacement checksum file matches it`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
 
 ### `updates/swap-proof-host`
 
-When the server asks for a release's proof of origin, the server MUST ask only `https://api.github.com/repos/withmarfa/marfa/attestations/sha256:<digest>?per_page=100`, where `<digest>` is the downloaded checksum file's, and follow a redirect only to another address on `https://api.github.com`.
+When the server asks for a release's proof of origin, the server MUST ask only `https://github.com/withmarfa/marfa/releases/download/v<version>/marfa-<version>-checksums.txt.sigstore.json`, where `<version>` is the release's.
 
-**Reason:** the request carries nothing about the instance, and an update reaches no host it did not already reach.
+**Reason:** the request carries nothing about the instance, and the proof comes from the hosts the release's other files come from.
 
 **Tests:** `compliance/updates-swap.test.ts › swaps in a release that passes every check, keeping the old server and staging the new marfa, and ends to start it`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
 
@@ -294,11 +288,11 @@ When the server downloads a release's archive or checksum file, the server MUST 
 
 ### `updates/swap-redirect-host`
 
-When a download of a release's file is redirected, the server MUST follow the redirect only over HTTPS to `release-assets.githubusercontent.com`.
+When a download of a release's file, its proof of origin included, is redirected, the server MUST follow the redirect only over HTTPS to `release-assets.githubusercontent.com`.
 
 **Reason:** GitHub serves release files from that host, and from no other.
 
-**Tests:** `compliance/updates-swap.test.ts › follows a redirect of a release's file only on the address it asks, and asks no other host`.
+**Tests:** `compliance/updates-swap.test.ts › follows a redirect of a release's file only on the address it asks, and asks no other host`, `› leaves the programs as they were when the proof of origin cannot be fetched`.
 
 ### `updates/swap-staging-cleared`
 
