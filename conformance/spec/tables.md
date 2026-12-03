@@ -922,19 +922,19 @@ While a row holds a value that was written to a column of type `item` as the id 
 
 ### `tables/rows-item-unwritten`
 
-While a row holds in a column of type `item` a value that was not written to a column of type `item`, the server MUST withhold it under `tables/rows-item-withheld`, `tables/rows-event-withheld` and `tables/rows-withheld-reads` from a key that may not read every type.
+While a row holds in a column of type `item` a text value that was not written to a column of type `item`, the server MUST withhold it under `tables/rows-item-withheld`, `tables/rows-event-withheld` and `tables/rows-withheld-reads` from a key that may not read every type.
 
-**Reason:** a forced change from `string` to `item` leaves values the server holds no item for, and the text of one says nothing of whether it names an item or what type that item has. A key that reads every type could have read whatever the value names.
+**Reason:** a forced change from `string` to `item` leaves text the server holds no item for, and that text says nothing of whether it names an item or what type that item has. A number names no item, so the server shows it. A key that reads every type could have read whatever the value names.
 
 **Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`, `compliance/table-rows-events.test.ts › withholds a value left in a column forced from string to item from a stream that may not read every type`.
 
 ### `tables/rows-item-recorded`
 
-When `table-row-cleanup` has run after a forced change makes a column of type `item`, the server MUST treat each value that the column held before the change and that is the id of an item the server holds as written to a column of type `item`, as `tables/rows-item-origin` states.
+When `table-row-cleanup` has run after a row holds in a column of type `item` a text value that was not written to a column of type `item`, the server MUST treat each such value that is the id of an item the server holds as written to a column of type `item`, as `tables/rows-item-origin` states.
 
-**Reason:** a key that may read the item such a value names then reads the value, a key that may not still does not, and a grouping keys the row by the id. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
+**Reason:** a forced change from `string` to `item` leaves such values, and so does an undo or a restore that puts back a value no reference was kept for. A key that may read the item such a value names then reads the value, a key that may not still does not, and a grouping keys the row by the id. A value that is not the id of an item the server holds stays under `tables/rows-item-unwritten`.
 
-**Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`.
+**Tests:** `compliance/table-rows-lifecycle.test.ts › withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type`, `compliance/table-rows-lifecycle.test.ts › records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile`, `compliance/table-rows-lifecycle.test.ts › records the id an undo puts back into a column forced to item, so a key that reads the item sees it`.
 
 ### `tables/rows-withheld-write`
 

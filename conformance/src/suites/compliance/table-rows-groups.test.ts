@@ -647,7 +647,6 @@ describe("totals by group", () => {
     await forced(type, { ...spending, about: { type: "item" } });
     // table-row-cleanup records the id of the second row, and only when it has, the key groups by it.
     const management = getManagementClient();
-    const deadline = Date.now() + 90_000;
     for (;;) {
       const mine = counts((await grouped(item, by)).groups);
       expect(counts((await grouped(item, by, reader)).groups)).toEqual({
@@ -665,8 +664,11 @@ describe("totals by group", () => {
         await management.runHousekeeping("table-row-cleanup");
       }
       await new Promise((r) => setTimeout(r, 50));
-      expect(Date.now()).toBeLessThan(deadline);
     }
+    const finished = (await management.listHousekeeping()).data.data.find(
+      (row) => row.name === "table-row-cleanup",
+    );
+    expect(finished?.last_outcome).toBe("succeeded");
     await put(item, [{ about: hidden, amount: 4 }]);
     expect(counts((await grouped(item, by)).groups)).toEqual({
       [hidden]: 2,

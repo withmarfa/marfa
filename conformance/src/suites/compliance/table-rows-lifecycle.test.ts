@@ -689,7 +689,6 @@ describe("rows and the life of an item", () => {
     ): Promise<number> {
       const management = getManagementClient();
       const runs = new Map<string, number>();
-      const deadline = Date.now() + 90_000;
       for (;;) {
         const job = (await management.listHousekeeping()).data.data.find(
           (row) => row.name === "table-row-cleanup",
@@ -700,6 +699,7 @@ describe("rows and the life of an item", () => {
           !job.running_since &&
           job.last_result
         ) {
+          expect(job.last_outcome).toBe("succeeded");
           runs.set(
             job.last_started_at,
             (job.last_result as { recorded: number }).recorded,
@@ -710,7 +710,6 @@ describe("rows and the life of an item", () => {
           await management.runHousekeeping("table-row-cleanup");
         }
         await new Promise((r) => setTimeout(r, 50));
-        expect(Date.now()).toBeLessThan(deadline);
       }
       return [...runs.values()].reduce((sum, n) => sum + n, 0);
     }
@@ -833,6 +832,49 @@ describe("rows and the life of an item", () => {
       });
     });
 
+    it("records the id an undo puts back into a column forced to item, so a key that reads the item sees it", async () => {
+      const first = await plain("undone-first");
+      const second = await plain("undone-second");
+      const type = await register(typeId("undone"), columns("string"));
+      const item = (await itemOf(type)).id;
+      const [row] = (
+        await put(item, [{ amount: 1, about: first.item }])
+      ).results.map((result) => result.id);
+      const patched = await client.writeRows(item, "lines", {
+        operations: [{ op: "patch", id: row!, values: { about: second.item } }],
+      });
+      expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+      const reader = await narrowReader({
+        [type]: "read",
+        [first.type]: "read",
+        [second.type]: "read",
+      });
+      const aboutFor = async (who: MarfaClient) =>
+        (await who.getRow(item, "lines", row!)).data.values?.about;
+
+      const changedAt = new Date().toISOString();
+      await toItem(type);
+      await cleanedUntil(changedAt, async () => {
+        return (await aboutFor(reader)) === second.item;
+      });
+
+      const undoneAt = new Date().toISOString();
+      const undone = await client.undoBatch(item, "lines", patched.data.batch!);
+      expect(undone.status, JSON.stringify(undone.error)).toBe(200);
+      expect(await aboutFor(client)).toBe(first.item);
+      // The undo wrote text the server holds no reference for, and table-row-cleanup records it.
+      await cleanedUntil(undoneAt, async () => {
+        return (await aboutFor(reader)) === first.item;
+      });
+      const groups = await reader.rowGroups(item, "lines", {
+        group: [{ by: "values.about" }],
+      });
+      expect(groups.status, JSON.stringify(groups.error)).toBe(200);
+      expect(groups.data.groups.map((g) => [g.key, g.row_count])).toEqual([
+        [first.item, 1],
+      ]);
+    });
+
     it("records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile", async () => {
       const hidden = (await plain("unrecorded-big-hidden")).item;
       const type = await register(typeId("unrecorded-big"), columns("string"));
@@ -876,7 +918,8 @@ describe("rows and the life of an item", () => {
         await never();
         return (await owned()).some(([key]) => key === hidden);
       });
-      expect(recorded).toBeGreaterThan(0);
+      // The write that changed the type recorded at most one page; table-row-cleanup did the rest.
+      expect(recorded).toBeGreaterThanOrEqual(rows - 1_000);
       await never();
       expect(await owned()).toEqual([[hidden, rows]]);
     });
