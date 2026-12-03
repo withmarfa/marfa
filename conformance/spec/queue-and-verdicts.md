@@ -810,7 +810,7 @@ A device MUST hold, judge and move onto a later version a `trash_named_item` wri
 
 **Reason:** the two differ only in what the server moves with the item.
 
-**Tests:** `device/trash-named-live.test.ts › refuses a held trash of an item alone whose version moved, and keeps the item`, `› moves a waiting one onto the version this device's earlier edit was answered with`, `› sends again only as a named delete after a lost reply and under a replaced key`.
+**Tests:** `device/trash-named-live.test.ts › refuses a held trash of an item alone whose version moved, and keeps the item`, `› reports a block edge that refuses it, and keeps the item`, `› moves a waiting one onto the version this device's earlier edit was answered with`, `› sends again only as a named delete after a lost reply and under a replaced key`.
 
 ### `queue-and-verdicts/merge-null-leaves`
 
