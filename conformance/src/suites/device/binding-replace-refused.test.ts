@@ -4,11 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { startBindingHarness, type BindingHarness } from "./harness.js";
 
-/**
- * Replacing a store the writer refuses `wrong_schema`, through the binding,
- * the only device that offers it. The fixture's process plays another app
- * on the same store where one holds the writer role.
- */
+/** The fixture's process plays another app on the same store where one holds the writer role. */
 
 let harness: BindingHarness | undefined;
 
@@ -17,7 +13,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** The store file and its write-ahead log, each as a digest, or absent. */
 function files(store: string): Array<string | null> {
   return ["", "-wal"].map((suffix) =>
     existsSync(store + suffix)
@@ -37,7 +32,6 @@ function edit(store: string, sql: string): void {
   }
 }
 
-/** The file budget setting the store records, or null for the default. */
 function recordedBudget(store: string): string | null {
   const db = new DatabaseSync(store, { readOnly: true });
   try {
@@ -50,11 +44,7 @@ function recordedBudget(store: string): string | null {
   }
 }
 
-/**
- * A store holding one note, its create answered by the server where
- * `answered`, as a build with another queue would have left it: one column
- * of the queue under another name. The binding has let go of it.
- */
+/** A store a build with another queue would have left: one queue column under another name. */
 async function refusedStore(
   label: string,
   answered: boolean,
@@ -169,7 +159,6 @@ describe("replacing a store the writer refuses", () => {
   it("refuses to replace a refused store whose writes it cannot count", async () => {
     const { harness: started } = await refusedStore("replace-uncounted", true);
     const { device } = started;
-    // A queue whose shape hides its count: what the store holds is unknown.
     edit(
       device.store,
       "ALTER TABLE queue RENAME COLUMN verdict TO answer_kind",
@@ -193,7 +182,6 @@ describe("replacing a store the writer refuses", () => {
     const { device } = started;
     const before = files(device.store);
 
-    // Another app's writer, as the core takes the role.
     const holder = new DatabaseSync(`${device.store}.writer-lock`);
     try {
       holder.exec("BEGIN EXCLUSIVE");

@@ -30,14 +30,7 @@ import {
 } from "../../device/marfa-answers.js";
 import { BUILT_FOR, type Answer } from "../../device/scripted-server.js";
 
-/**
- * A held stream followed through the binding: the rules a caller can reach
- * only by what a binding takes and tells. The command takes no word about
- * what its caller was last told, tells its changes as lines of JSON rather
- * than typed values, and cannot run a second call on the working copy it
- * follows. The wait before a stream is asked for again is read from the
- * engine's manual clock, so no fixture waits for it.
- */
+/** The command takes no word of what its caller was last told, tells changes as lines of JSON and runs no second call on the copy it follows; the wait before a stream is asked for again is read from the engine's manual clock, so no fixture waits. */
 
 let harness: BindingHarness | undefined;
 
@@ -188,7 +181,6 @@ describe("the wait before a held stream is asked for again", () => {
     const followed = await bindingHarness("binding-backoff-cap");
     harness = followed;
     const { server, device, events } = followed;
-    // Every stream is refused, until the fixture lets one through.
     let named: Answer | undefined;
     events.set(() => named ?? BUSY);
     await device.clock.manual();
@@ -212,7 +204,6 @@ describe("the wait before a held stream is asked for again", () => {
       "the wait did not double from a second, or went past thirty seconds",
     ).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
 
-    // A server that names a longer wait is waited for as long as it names.
     named = {
       kind: "json",
       status: 429,
@@ -257,7 +248,6 @@ describe("what a follow through a binding tells", () => {
       });
       harness = followed;
       const { server, device, events } = followed;
-      // The first stream is refused, and the second carries one event.
       events.set(BUSY, {
         kind: "sse",
         hold: true,
@@ -301,11 +291,8 @@ describe("what a follow through a binding tells", () => {
       );
       expect(await lost.stop()).toBeNull();
 
-      // A caller last told the server was lost, with a write the server will
-      // not take from it.
       await queueNotes(device, "second");
-      // Asked from the event before 11, the last the copy took
-      // (`device/stream-asks-before-last`), the server names its head.
+      // Asked from the event before 11, the last the copy took.
       events.set(copyLiveReplay("11", []));
       const back = await device.follow({ toldUnreachable: true });
       await untilTold(
@@ -339,8 +326,6 @@ describe("what a follow through a binding tells", () => {
       ).toBeGreaterThan(at("serverReachable"));
       expect(kinds.filter((kind) => kind === "applied")).toHaveLength(1);
 
-      // An event the stream applied is the only change that names an event, a
-      // item or an edge.
       for (const change of told) {
         if (change.kind === "applied") {
           expect(change).toEqual({
@@ -474,7 +459,6 @@ describe("a drain a held stream starts when its server is back", () => {
 });
 
 describe("a follow that waits for a hydration", () => {
-  /** The generation of the copy, which expiring it moves. */
   function generation(store: string): unknown {
     const db = new DatabaseSync(store, { readOnly: true });
     try {
@@ -491,7 +475,6 @@ describe("a follow that waits for a hydration", () => {
   it("ends a follow copy_expired at once, sending nothing, when the hydration it waits for expires the copy", async () => {
     const followed = await bindingHarness("binding-expired-waiting", {
       hydrate: false,
-      // The log has aged past the head the hydration read.
       log: [
         copyHeadRead("10"),
         {

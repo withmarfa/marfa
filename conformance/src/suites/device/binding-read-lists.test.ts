@@ -2,11 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import type { BindingItem } from "../../device/binding-adapter.js";
 import { bindingHarness, type Followed } from "./binding.shared.js";
 
-/**
- * A type or state list holding no entry, through the binding. The command
- * line cannot send one: a flag repeated no times is a filter left unset, so
- * only an app's own call reaches this rule.
- */
+/** A flag repeated no times is a filter left unset, so the command line cannot send an empty list; only an app's own call reaches this rule. */
 
 let harness: Followed | undefined;
 

@@ -127,7 +127,6 @@ it("queues and sends an edit, tags and an extension for an archived item as for 
 });
 
 it("queues and sends the creation, change, move and removal of an edge with an archived item at either end, as for an active one", async () => {
-  // A one-to-one type, whose edge can move an end, since the end that stays holds only it.
   const movable = `mock.archived-move.${newRunId()}`;
   const registered = await client.registerEdgeType({
     label: "Test edge type",
@@ -180,7 +179,6 @@ it("queues and sends the creation, change, move and removal of an edge with an a
       )!;
       const answered = await device.drain();
       if (end === "from") {
-        // Moving the from item expires the copy (`queue-and-verdicts/edge-from-move-expires`).
         expect(answered.ok, label).toBe(false);
         if (!answered.ok)
           expect(answered.refusal.code, label).toBe("copy_expired");

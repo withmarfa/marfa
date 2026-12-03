@@ -8,15 +8,6 @@ import type { Outcome } from "../../device/protocol.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { fileOf, requireBinary } from "./harness.js";
 
-/**
- * "A file item a device writes from bytes it took in shows their length
- * before any server answers."
- *
- * Run against a real server and the real binary: a file attached and one
- * added with no server reachable show their size in the copy, and once the
- * queue drains the server holds the size it measured itself.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;

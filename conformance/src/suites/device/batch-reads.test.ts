@@ -12,11 +12,6 @@ import type { Outcome } from "../../device/protocol.js";
 import type { Answer } from "../../device/scripted-server.js";
 import { scriptHydration, startHarness, type Harness } from "./harness.js";
 
-/**
- * Reads of many items in one call, and the items changed since a cursor (the
- * device chapter's section "Reads of many items, and what changed").
- */
-
 let harness: Harness | undefined;
 let other: Harness | undefined;
 
@@ -42,13 +37,8 @@ function note(id: string, title: string, body: string): WireItemOptions {
   return { id, properties: { title, body } };
 }
 
-/** What the next catch-up replays, the log holding nothing after the head
- *  where unset. */
 let replayed: Answer | undefined;
 
-/** A whole copy of `A`, `B` and `C`, one note in the bin, `AB` from `A` to
- *  `B` and `BA` back. `rows` is the list the server serves, so a fixture
- *  changes it to stand for the server changing. */
 async function hydrated(
   label: string,
   rows: Array<{ item: WireItemOptions; tags?: string[] }> = [

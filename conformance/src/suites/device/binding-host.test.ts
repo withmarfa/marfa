@@ -2,8 +2,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { BindingHarness } from "./harness.js";
 import { bindingHarness, untilHeld } from "./binding.shared.js";
 
-/** The binding harness's own controls, not the device's behavior. */
-
 let harness: BindingHarness | undefined;
 
 afterEach(async () => {

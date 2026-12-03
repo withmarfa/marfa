@@ -22,11 +22,6 @@ import {
   sentTitles,
 } from "./folders.shared.js";
 
-/**
- * The record a watch keeps beside the machine's folder registry, which any
- * program on the machine reads.
- */
-
 interface Entry {
   dir: string;
   folder: string;
@@ -94,13 +89,10 @@ function tagged(tag: string): FolderSettings {
   };
 }
 
-/** Two folders on one machine and one server. */
 async function twoFolders(
   label: string,
   options: {
-    /** Answers that come before the folder doors', so the first write meets them. */
     before?: (server: ScriptedServer) => void;
-    /** More folders' settings the server holds, for folders the fixture adds. */
     others?: FolderSettings[];
   } = {},
 ): Promise<{
@@ -135,7 +127,6 @@ function recordPath(harness: FolderHarness): string {
   return join(dirname(harness.registry), "folder-watch.json");
 }
 
-/** The record as it is now, or undefined where there is none. */
 function record(harness: FolderHarness): WatchRecord | undefined {
   const path = recordPath(harness);
   if (!existsSync(path)) return undefined;
@@ -154,7 +145,6 @@ function entryOf(
   return processOf(harness, pid)?.folders.find((entry) => entry.dir === dir);
 }
 
-/** How a program reading the record decides that an entry is current. */
 function current(process: Process, now = Date.now()): boolean {
   const age = now - Date.parse(process.heartbeat_at);
   return (
@@ -164,7 +154,6 @@ function current(process: Process, now = Date.now()): boolean {
   );
 }
 
-/** Another process, holding the lock on the record's lock file. */
 async function lockHeld(harness: FolderHarness): Promise<ChildProcess> {
   mkdirSync(dirname(recordPath(harness)), { recursive: true });
   const holder = spawn(
@@ -225,8 +214,6 @@ describe("the record of folder watches", () => {
       () => expect(sentTitles(a), watch.stdout).toEqual(["Secret Title"]),
       WAIT,
     );
-    // What the record says of a folder is what the report to the server
-    // says of it, as it stands once the pass is over.
     await vi.waitFor(() => {
       const sent = reports(a).at(-1);
       expect(sent, "no report reached the server").toBeDefined();
@@ -241,8 +228,6 @@ describe("the record of folder watches", () => {
     // The witness: a pass was reported, so this was not two empty lists.
     expect(reports(a).length).toBeGreaterThan(0);
 
-    // What the process has used since it started, and the files its folders
-    // follow, once a pass has run and a folder has been counted.
     await vi.waitFor(() => {
       const usage = processOf(a, pid)?.usage;
       expect(usage, `${watch.stdout}${watch.stderr}`).toBeDefined();
@@ -353,7 +338,6 @@ describe("the record of folder watches", () => {
       files: { "Before.md": "---\ntitle: Before\n---\nhere before the add\n" },
     });
     made.push(waiting);
-    // Another process holds b, a watch of it alone.
     const alone = hold(b.folder.watch());
     await vi.waitFor(() => expect(alone.stderr).toContain("watching"), WAIT);
     const every = hold(a.folder.watchEvery());
@@ -363,7 +347,6 @@ describe("the record of folder watches", () => {
       const held = entryOf(a, every.pid(), b.dir);
       expect(held?.watching, every.stdout).toBe(false);
       expect(held?.reason).toBeTruthy();
-      // This process never read a report for it: nothing is claimed.
       expect(
         [
           held?.last_success_at,
@@ -380,7 +363,6 @@ describe("the record of folder watches", () => {
       expect(first?.reason).toBe("first_sync_waiting");
       expect(first?.first_sync_waiting).toBe(true);
     }, WAIT);
-    // Two processes, each with its own entry; neither replaced the other's.
     const file = record(a);
     expect(file?.processes.map((process) => process.pid).sort()).toEqual(
       [alone.pid(), every.pid()].sort(),
@@ -433,8 +415,6 @@ describe("the record of folder watches", () => {
       },
       { timeout: 4 * first.heartbeat_interval_seconds * 1000, interval: 100 },
     );
-    // Whatever else is written, no heartbeat comes later than its interval
-    // after the one before it.
     const beats: string[] = [];
     const until = Date.now() + 3.4 * first.heartbeat_interval_seconds * 1000;
     while (Date.now() < until) {
@@ -476,7 +456,6 @@ describe("the record of folder watches", () => {
       expect(entryOf(a, pid, a.dir)?.watching, watch.stderr).toBe(true);
     }, WAIT);
     expect(entryOf(a, pid, a.dir)?.folder).toBe(a.settings.id);
-    // Only the folder it holds.
     expect(processOf(a, pid)?.folders.map((entry) => entry.dir)).toEqual([
       a.dir,
     ]);
@@ -495,8 +474,6 @@ describe("the record of folder watches", () => {
       () => expect(entryOf(a, pid, a.dir)?.watching, doomed.stderr).toBe(true),
       WAIT,
     );
-    // Another watch, of the other folder, goes on beside it, writing the
-    // file as it does.
     const alone = hold(b.folder.watch());
     await vi.waitFor(
       () => expect(processOf(a, alone.pid()), alone.stderr).toBeDefined(),
@@ -505,7 +482,6 @@ describe("the record of folder watches", () => {
     await doomed.stop();
     expect(gone(pid)).toBe(true);
     const killed = processOf(a, pid) as Process;
-    // Nothing was written at the kill: it says it still watches.
     expect(killed.ended_at).toBeNull();
     expect(killed.folders.some((entry) => entry.watching)).toBe(true);
     const interval = killed.heartbeat_interval_seconds * 1000;
@@ -530,7 +506,6 @@ describe("the record of folder watches", () => {
         interval: 200,
       },
     );
-    // The watch that is still running is still current.
     expect(current(processOf(a, alone.pid()) as Process)).toBe(true);
   });
 
@@ -628,8 +603,6 @@ describe("the record of folder watches", () => {
       expect(said(), "said again unchanged").toHaveLength(1);
       expect(watch.running(), watch.stderr).toBe(true);
 
-      // A write of the record succeeds once the lock is let go, and a later
-      // hold of the lock for long is said again.
       holder.kill("SIGKILL");
       await vi.waitFor(
         () => expect(processOf(a, watch.pid()), watch.stdout).toBeDefined(),
@@ -682,7 +655,6 @@ describe("the record of folder watches", () => {
 
   it("says once that the record cannot be written, and the watch goes on and writes it once it can", async () => {
     const { a, b } = await twoFolders("record-unwritable");
-    // A directory where the file belongs: no write can land there.
     const blocked = recordPath(a);
     mkdirSync(blocked);
     put(a, "Goes on.md", "---\ntitle: Goes on\n---\nwithout the record\n");
@@ -715,7 +687,6 @@ describe("the record of folder watches", () => {
     every.interrupt();
     await every.exited();
 
-    // A watch of one folder says it for a person, once.
     rmSync(blocked, { force: true });
     mkdirSync(blocked);
     const alone = hold(a.folder.watchText());
@@ -742,8 +713,6 @@ describe("the record of folder watches", () => {
       }
     }, WAIT);
 
-    // A pause lets a running watch go: the command takes the folder, and the
-    // watch keeps it out until the pause ends.
     expect((await b.folder.pause()).ok).toBe(true);
     await vi.waitFor(() => {
       const entry = entryOf(b, first.pid(), b.dir);

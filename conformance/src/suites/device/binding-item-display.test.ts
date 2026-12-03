@@ -11,14 +11,6 @@ import {
 import type { BindingHarness } from "./harness.js";
 import { bindingHarness } from "./binding.shared.js";
 
-/**
- * A device names and previews an item from its held catalog and items, as the server
- * names it. The cases are the ones the server's names are held to in
- * `compliance/item-summaries.test.ts`, so the two cannot drift. Given an
- * item's id, it names a part with no title of its own after the host the copy
- * holds out of the bin (`device/item-name-part`).
- */
-
 interface SharedType {
   id: string;
   parent?: string;
@@ -159,14 +151,10 @@ describe("an item's name and preview on a device", () => {
     };
     expect(await named()).toEqual([
       ["Comment On Fix login bug", "LGTM Ship it"],
-      // A reply is named after its comment, which is named after its body.
       ["Comment On LGTM", "Agreed"],
-      // A host the copy does not hold names nothing.
       ["Seen it", null],
     ]);
 
-    // A rename of the host reaches the part's name, and a host in the bin
-    // leaves the part named by its body.
     own.events.set(
       copyReplay("11", [
         copyItemEvent(

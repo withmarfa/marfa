@@ -29,11 +29,6 @@ import { ownKeychain } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * A command that works a folder asks a running `folders watch` for it, and
- * the watch lets it go and takes it back.
- */
-
 const made: FolderHarness[] = [];
 const held: HeldCommand[] = [];
 const cleanups: Array<() => void> = [];
@@ -52,8 +47,6 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-/** Takes the folder at `dir` off its machine's registry, leaving its state,
- *  as a removal that only takes a folder off the list does. */
 function unlist(harness: FolderHarness): void {
   const listing = JSON.parse(readFileSync(harness.registry, "utf8")) as {
     folders: Array<{ dir: string }>;
@@ -72,8 +65,6 @@ function listedDirs(harness: FolderHarness): string[] {
   ).folders.map((entry) => entry.dir);
 }
 
-/** Keeps the command holding the folder until its original watcher is
- *  suspended, then establishes the other holder before the watcher resumes. */
 async function takenByAnother(
   harness: FolderHarness,
   holder: HeldCommand,
@@ -140,7 +131,6 @@ function tagged(
   };
 }
 
-/** A folder of its own, its writes answered by the item doors. */
 async function oneFolder(
   label: string,
   creating?: (answer: Answer, request: RecordedRequest) => Answer,
@@ -151,8 +141,6 @@ async function oneFolder(
   return harness;
 }
 
-/** Two folders on one machine and one server; `a` pauses a removal of more
- *  than two files. */
 async function twoFolders(label: string): Promise<{
   a: FolderHarness;
   b: FolderHarness;
@@ -177,9 +165,7 @@ async function twoFolders(label: string): Promise<{
   return { a, b, idOf };
 }
 
-/** The lines a watch printed as one JSON value each, for one folder where a
- *  watch of every folder names it. A watch of one folder prints each pass's
- *  report over several lines, which this passes over. */
+/** A watch of one folder prints each pass's report over several lines, which this passes over. */
 function lines(
   watch: HeldCommand,
   dir?: string,
@@ -200,15 +186,12 @@ function takenBack(line: Record<string, unknown>): boolean {
   return line.watching === true && line.taken_back === true;
 }
 
-/** What the watch said of letting go and taking back, in order. */
 function handovers(watch: HeldCommand, dir?: string): string[] {
   return lines(watch, dir).flatMap((line) =>
     handedOver(line) ? ["let go"] : takenBack(line) ? ["taken back"] : [],
   );
 }
 
-/** What the record of folder watches says of the folder at `dir`, in the
- *  entry of the process `pid`. */
 function recorded(
   harness: FolderHarness,
   pid: number,
@@ -283,7 +266,6 @@ describe("handing a folder to a command", () => {
       "Note 2.md",
       "Note 3.md",
     ]);
-    // Taken back, the watch sends what the folder changes next.
     put(a, "After the confirm.md", note("After the confirm"));
     await vi.waitFor(() => {
       expect(sentTitles(a)).toContain("After the confirm");
@@ -308,7 +290,6 @@ describe("handing a folder to a command", () => {
     await vi.waitFor(() => {
       expect(handovers(watch, a.dir)).toHaveLength(3);
     }, WAIT);
-    // The record other programs read shows why the folder is not watched.
     await vi.waitFor(() => {
       expect(recorded(a, watch.pid(), a.dir)).toEqual(
         expect.objectContaining({ watching: false, reason: "handed_over" }),
@@ -331,7 +312,6 @@ describe("handing a folder to a command", () => {
         "taken back",
       ]);
     }, WAIT);
-    // The other folder was never let go.
     expect(handovers(watch, b.dir)).toEqual([]);
     await vi.waitFor(() => {
       expect(recorded(a, watch.pid(), a.dir)).toEqual(
@@ -361,15 +341,12 @@ describe("handing a folder to a command", () => {
         expect(handovers(watch), `${name}: ${watch.stdout}`).toEqual(expected);
       }, WAIT);
     }
-    // Taken back, it keeps the folder in step.
     put(harness, "After.md", note("After"));
     await vi.waitFor(
       () => expect(sentTitles(harness)).toContain("After"),
       WAIT,
     );
 
-    // The record other programs read shows why the folder is not watched
-    // while a command holds it.
     const holding = withFault("hold-handed-folder=3000", () =>
       harness.folder.scan(),
     );
@@ -385,12 +362,10 @@ describe("handing a folder to a command", () => {
       );
     }, WAIT);
 
-    // A watch does not ask: a second one is refused at once.
     const another = hold(harness.folder.watch());
     await another.exited();
     expect(another.exitCode()).toBe(4);
     expect(another.stderr).toContain("reading_handle");
-    // Status reads the store, so it answers beside the watch.
     expect((await harness.folder.status()).ok).toBe(true);
 
     const removed = await harness.folder.remove();
@@ -427,11 +402,9 @@ describe("handing a folder to a command", () => {
     );
     expect(waited).toBeGreaterThanOrEqual(10_000);
     expect(waited).toBeLessThan(20_000);
-    // Refused before it changed anything: the store reads as it did.
     expect(after).toEqual(before);
     expect(handovers(watch)).toEqual([]);
 
-    // Resumed, the watch goes on, and lets the folder go when asked again.
     await vi.waitFor(
       () => expect(sentTitles(harness)).toContain("Waiting"),
       WAIT,
@@ -534,7 +507,6 @@ describe("handing a folder to a command", () => {
           ? await harness.folder.scan()
           : await harness.folder.push();
       expect(worked.ok, JSON.stringify(worked)).toBe(true);
-      // The push sent the write once more, and was told to wait longer.
       expect(attempts).toHaveLength(waits.length);
       await vi.waitFor(() => {
         expect(handovers(watch, every ? harness.dir : undefined)).toEqual([
@@ -645,10 +617,7 @@ describe("handing a folder to a command", () => {
   });
 
   it("keeps a folder off the list that the command took off it, ending its watch", async () => {
-    // A command that takes a folder off the list and leaves its state, as a
-    // removal does where the state is not the one the registry lists. Every
-    // command lists its folder again as it works, so the list is changed
-    // once the command has ended, while the watch is suspended.
+    // Every command lists its folder again as it works, so the list is changed once the command has ended, while the watch is suspended.
     async function letGoAndUnlist(
       harness: FolderHarness,
       watch: HeldCommand,
@@ -681,7 +650,6 @@ describe("handing a folder to a command", () => {
       "the watch listed again a folder the command took off the list",
     ).not.toContain(harness.dir);
 
-    // The watch of every folder drops it too.
     const other = await oneFolder("handover-unlisted-every");
     const every = hold(other.folder.watchEvery());
     await vi.waitFor(() => {
@@ -736,7 +704,6 @@ describe("handing a folder to a command", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 6_000));
     expect(heldLines(), "said again unchanged").toHaveLength(1);
-    // Once the other process lets go, the folder is watched again.
     another.interrupt();
     await another.exited();
     await vi.waitFor(() => {
@@ -786,7 +753,6 @@ describe("handing a folder to a command", () => {
 });
 
 describe("a folder whose lock file cannot be written", () => {
-  /** The refusal's envelope: its code, message and exit. */
   function envelope(raw: string): {
     error: { code: string; message: string };
     exit: number;
@@ -859,7 +825,6 @@ describe("a folder whose lock file cannot be written", () => {
       expect(said.error.code, refused.refusal.raw).toBe("store");
       expect(said.error.message, refused.refusal.raw).toContain(request);
       expect(said.exit, refused.refusal.raw).toBe(4);
-      // The watch was never asked, so it never let the folder go.
       expect(handovers(watch)).toEqual(["let go", "taken back"]);
     } finally {
       chmodSync(request, 0o600);
@@ -879,7 +844,6 @@ describe("a folder whose lock file cannot be written", () => {
   }, 60_000);
 });
 
-/** Where there are keychain files to give the binary a credential of its own. */
 describe("a watch's credential", ON_MACOS, () => {
   it("takes a folder back with the credential it began with, though the keychain cannot be read meanwhile", async () => {
     const harness = await oneFolder("handover-keychain");

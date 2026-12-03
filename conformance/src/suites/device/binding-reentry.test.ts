@@ -35,7 +35,6 @@ describe("a listener on the engine dispatcher", () => {
       { timeout: 10_000, interval: 10 },
     );
     await device.probeReentry("stop");
-    // Outside the dispatcher the same operations can finish.
     harness.events.set(copyReplay("11", []));
     const caught = await device.catchUp();
     expect(caught.ok, JSON.stringify(caught)).toBe(true);

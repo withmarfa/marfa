@@ -2,11 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SCRIPTED_INSTANCE, refusal } from "../../device/marfa-answers.js";
 import { hydratedHarness, type Harness } from "./harness.js";
 
-/**
- * A folder's settings change through a working copy against a scripted
- * server, for what the real server cannot be made to answer: another
- * instance at the copy's address.
- */
+/** A scripted server, for what the real server cannot be made to answer: another instance at the copy's address. */
 
 let harness: Harness | undefined;
 

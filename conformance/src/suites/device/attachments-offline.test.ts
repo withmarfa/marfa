@@ -33,15 +33,6 @@ import {
   type Harness,
 } from "./harness.js";
 
-/**
- * "Files attached to an item a device holds stay on the device."
- *
- * A file item that is the source of an `attached-to` edge whose target the
- * copy holds is an attachment. Its bytes are fetched when a caller asks for
- * the attachments, never trimmed while it stays one, and not counted against
- * the file budget.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -53,7 +44,6 @@ afterEach(async () => {
 const TB = 1_000_000_000_000;
 const MIB = 1024 * 1024;
 
-/** Bytes that differ from every other seed's. */
 function bytesOf(seed: number, size: number): Buffer {
   const bytes = Buffer.alloc(size);
   for (let at = 0; at < size; at += 1) {
@@ -84,7 +74,6 @@ function attachedEdge(file: string, target: string): Record<string, unknown> {
   });
 }
 
-/** A file item naming `bytes`, attached to each of `to`. */
 function file(
   id: string,
   bytes: Buffer,
@@ -110,13 +99,11 @@ function file(
   };
 }
 
-/** A device hydrated with the notes and files given, whose bytes the server serves. */
 async function hydratedWith(
   label: string,
   notes: string[],
   files: Array<{ item: WireItemOptions }>,
   served: Buffer[],
-  /** What catch-ups after the hydration are answered, in order. */
   events: Answer[] = [],
 ): Promise<Harness> {
   const made = await startHarness(label);
@@ -151,10 +138,7 @@ async function attachmentsOf(device: CliDevice): Promise<Attachments> {
   return attachments;
 }
 
-/**
- * The bytes' first link stops after 3,000 bytes, and every later link serves
- * the range asked for. Answers the `Range` header of each ask of a link.
- */
+/** The first link stops after 3,000 bytes and every later link serves the range asked, answering each `Range` header. */
 function cutOnce(
   { server }: Harness,
   bytes: Buffer,
@@ -190,7 +174,6 @@ function cutOnce(
   return asked;
 }
 
-/** The asks of the link door for the bytes. */
 function linkAsks({ server }: Harness, bytes: Buffer): number {
   const door = `/blobs/${hashOf(bytes)}/url`;
   return server.requests.filter((request) => request.pathname === door).length;
@@ -240,8 +223,7 @@ describe("an attachment of an item the copy holds", () => {
     expect(existsSync(heldAt(device, loose))).toBe(false);
     expect((await device.blob(hashOf(loose))).ok).toBe(true);
 
-    // A trim hands back the loose file's 200 bytes and none of the
-    // attachment's, so only those count as free for the default budget.
+    // A trim frees the loose file's 200 bytes and none of the attachment's.
     const nearlyFull = await withFault(
       `volume=${String(TB)}:${String(TB / 20 + 300 * MIB)}`,
       () => cacheOf(device),
@@ -262,7 +244,6 @@ describe("an attachment of an item the copy holds", () => {
     expect(existsSync(heldAt(device, loose))).toBe(false);
     expect(readFileSync(heldAt(device, photo))).toEqual(photo);
 
-    // Held whole, so asked again it fetches nothing.
     expect(await fetchKept(device)).toMatchObject({ fetched: 0 });
     expect(linkAsks(harness, photo)).toBe(1);
   });
@@ -290,8 +271,6 @@ describe("an attachment of an item the copy holds", () => {
       not_held: 0,
     });
 
-    // Fetched when read, the file attached to nothing the copy holds is
-    // cached as any other, and a budget of nothing takes it.
     expect((await device.blob(hashOf(away))).ok).toBe(true);
     expect(await budget(device, "0")).toBe(80);
     expect(existsSync(heldAt(device, away))).toBe(false);
@@ -685,8 +664,6 @@ describe("the attachments of a copy", () => {
     const filling = await device.status();
     expect(filling.ok && filling.value.hydration).toBe("in_progress");
     expect(filling.ok && filling.value.file_cache.attachments).toBeNull();
-    // The items that made the photo an attachment have not arrived again,
-    // and its bytes stay; the budget still holds for the rest.
     expect(await budget(device, "0")).toBe(40);
     expect(readFileSync(heldAt(device, photo))).toEqual(photo);
     expect(existsSync(heldAt(device, loose))).toBe(false);
@@ -698,7 +675,6 @@ describe("the attachments of a copy", () => {
     expect(await budget(device, "0")).toBe(40);
     expect(readFileSync(heldAt(device, photo))).toEqual(photo);
 
-    // A stale copy still holds its items, so its attachments stay.
     aged = true;
     expect((await device.catchUp()).ok).toBe(false);
     const stale = await device.status();

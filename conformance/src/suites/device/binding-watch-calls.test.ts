@@ -31,14 +31,7 @@ import {
   untilTold,
 } from "./binding.shared.js";
 
-/**
- * What a watch does around the calls its caller makes on the same working
- * copy: a hydration or a catch-up that takes its stream and gives it back, a
- * drain the caller starts, and a watch that failed. Each needs a call on a
- * copy a watch is running on, which the command, one call at a time in a
- * process of its own, cannot make. The wait before a stream is asked for
- * again is read from the engine's manual clock.
- */
+/** Each needs a call on a copy a watch is running on, which the command, one call at a time in a process of its own, cannot make; the wait before a stream is asked for again is read from the engine's manual clock. */
 
 let harness: BindingHarness | undefined;
 
@@ -53,7 +46,6 @@ function ids(listener: Subscription): string[] {
   );
 }
 
-/** The cursor each stream the engine asked for was opened from. */
 function openedFrom(
   server: BindingHarness["server"],
 ): Array<string | undefined> {
@@ -317,8 +309,7 @@ describe("a hydration or a catch-up called on a copy that is watched", () => {
       ).toBe(false);
 
       await untilOpened(feed, 2);
-      // From the event before 11, the last the copy took
-      // (`device/stream-asks-before-last`).
+      // From the event before 11, the last the copy took.
       expect(
         openedFrom(server).at(-1),
         "the watch did not hold its stream again from the cursor the call left",
@@ -345,7 +336,6 @@ describe("a drain its caller starts, on a copy that is watched", () => {
     await untilTold(listener, ["serverUnreachable"], "the outage was not told");
     expect(await nextWait(device)).toBe(1_000);
 
-    // A drain that answers no write reaches no one.
     const empty = await device.drain();
     expect(empty.ok && empty.value.answered, JSON.stringify(empty)).toBe(0);
     await quietly();
@@ -380,7 +370,6 @@ describe("a watch that failed", () => {
     harness = started;
     const { device, server, events } = started;
     await device.clock.manual();
-    // The stream is asked for on a contract this device cannot read.
     server.contract = String(Number(BUILT_FOR) + 1);
     const listener = await device.watch();
     await untilTold(listener, ["watchFailed"], "the failure was not told");

@@ -76,7 +76,7 @@ const tight = {
   query: { types: ["core.note"] },
   removal_threshold: { files: 2, fraction: 0.25 },
 };
-/** Past the rename grace, which a confirm waits out too (`folder-files/delete-grace`). */
+/** Past the rename grace, which a confirm waits out too. */
 const pastTheGrace = () => new Promise((resolve) => setTimeout(resolve, 6_000));
 
 async function departing(
@@ -331,12 +331,7 @@ it.each([
   },
 );
 
-/**
- * A look at the folder once the rename grace (`folder-files/delete-grace`) of
- * the files the last look found missing has passed on the engine's clock,
- * which decides their deletions, and the send of what that queued. The
- * grace is moved past, not waited out.
- */
+/** A look at the folder once the rename grace of the files the last look found missing has passed on the engine's clock, which decides their deletions, and the send of what that queued. The grace is moved past, not waited out. */
 async function lookPastTheGrace(made: BindingFolderHarness) {
   await made.device.clock.advance(5_000);
   const scan = await made.bound.testScan();
@@ -841,7 +836,6 @@ it("keeps the item of a paused removal's file that returned under a name another
     );
   const paused = await harness.folder.scan();
   expect(paused.ok && paused.value.paused).toBe(3);
-  // `Note 3.md` holds the name, so the returned file is held, not read.
   renameSync(join(away, "Note 0.md"), join(harness.dir, "note 3.md"));
   await pastTheGrace();
   const confirmed = await harness.folder.confirm();
@@ -950,11 +944,9 @@ it("flags a pull's item with the file that carries it, as no download", async ()
   expect([carried?.path, carried?.flag]).toEqual(["Note 0.md", "carried"]);
   expect(carried?.reason).toContain("Note 0.bin");
   expect(pulled.ok && pulled.value.unwritten, JSON.stringify(pulled)).toBe(0);
-  // The first pull wrote the note's file; this one writes no second one.
   expect(existsSync(join(harness.dir, "Note 0.md"))).toBe(false);
 });
 
-/** The item writes a harness's device queued, as kind and item. */
 async function itemWrites(made: FolderHarness) {
   const queued = await made.folder.device().queue();
   return queued.ok
@@ -1051,7 +1043,6 @@ it("holds a new file at the path of a file the folder does not send while that f
   const swept = await harness.folder.scan();
   expect(swept.ok && swept.value.trashed, JSON.stringify(swept)).toEqual([]);
   expect(await itemWrites(harness)).toEqual([]);
-  // Deleted while it waits, the new file leaves nothing to send or fetch.
   rmSync(join(harness.dir, "Note 0.md"));
   for (const pass of ["first", "second"]) {
     const scanned = await harness.folder.scan();
@@ -1131,7 +1122,6 @@ it("holds a new file at the path of a file the folder does not send while that f
   );
   expect(waits?.reason).toContain("Note 0.bin carries");
   expect(await itemWrites(harness)).toEqual([]);
-  // Followed by its new identity once renamed again.
   renameSync(join(harness.dir, "Note 0.bin"), join(harness.dir, "Note 0.dat"));
   const renamed = await harness.folder.scan();
   expect(renamed.ok && renamed.value.missing, JSON.stringify(renamed)).toBe(0);
@@ -1233,7 +1223,6 @@ it("takes a new file at the path of a file the folder does not send as that file
   ).toEqual([]);
 });
 
-/** The requests a harness's server heard with this method, under `/items`. */
 function itemRequests(made: FolderHarness, method: string) {
   return made.server.requests.filter(
     (request) =>
@@ -1241,7 +1230,6 @@ function itemRequests(made: FolderHarness, method: string) {
   );
 }
 
-/** Writes a new note, as a sentinel, and waits for the watch to send it. */
 async function sentinel(made: FolderHarness, name: string) {
   const before = itemRequests(made, "POST").length;
   writeFileSync(join(made.dir, name), `---\ntitle: ${name}\n---\nbody\n`);
@@ -1295,7 +1283,6 @@ it("trashes no item a watch's quick passes meet while a file the folder does not
       { timeout: 30_000, interval: 200 },
     );
     expect(deleted()).toEqual([row(1).item.id, row(2).item.id]);
-    // Once no file carries it, its item goes too.
     rmSync(join(harness.dir, "Note 0.bin"));
     await vi.waitFor(
       () => {
@@ -1960,7 +1947,6 @@ it("keeps first sync confirmed after a failed landing and after adding the folde
   expect(recovered.ok && recovered.value.written).toBe(1);
 });
 
-/** A note's body that embeds its file, and one that leaves it attached only. */
 const restoredBodies = [
   ["embedded", "![](file.bin)\n"],
   ["attached", "the file is attached, not shown\n"],
@@ -2095,8 +2081,6 @@ it.each(["ignore", "dot directory"])(
 );
 
 describe("exFAT volumes", ON_MACOS, () => {
-  /** Moves the harness's folder onto an exFAT volume of its own, and runs
-   *  `check` there, detaching the volume after. */
   async function onExfat(
     made: FolderHarness,
     check: (dir: string) => Promise<void>,

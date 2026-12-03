@@ -14,12 +14,6 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary, requireModule } from "./harness.js";
 
-/**
- * A working copy reads a folder's settings, answers its query, and writes its
- * settings through the folder door (the device chapter's section "Folders, read
- * and written from a copy"), against the real server and the real binary.
- */
-
 const FOLDER_TYPE = "system.folder";
 
 let client: MarfaClient;

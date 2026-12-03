@@ -56,7 +56,6 @@ type Asked =
   | "removeUnmatched"
   | "discardKept";
 
-/** Starts the binding call `method` names on the harness's folder. */
 function asked(harness: BindingFolderHarness, method: Asked): Call<unknown> {
   const { bound } = harness;
   switch (method) {

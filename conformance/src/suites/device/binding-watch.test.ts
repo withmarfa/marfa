@@ -17,17 +17,7 @@ import {
   type Followed,
 } from "./binding.shared.js";
 
-/**
- * The watch an app's listeners share, driven through the binding: the rules
- * that need two listeners on one working copy, a listener that is slow or
- * faults, or a store opened to read. The command runs one listener, so none
- * of them can be reached through it (`watch.test.ts` holds those that can).
- *
- * The stream a watch holds is one the fixture speaks on as it goes
- * (`StreamFeed`), so a change is told after a listener has joined, not at a
- * time the fixture guesses. The wait before a stream is asked for again is
- * read from the engine's manual clock.
- */
+/** The command runs one listener, so a second listener, a slow or faulting one and a store opened to read are reached only through the binding; the stream is spoken on as the fixture goes (`StreamFeed`), and the wait before one is asked for again is read from the engine's manual clock. */
 
 let harness: BindingHarness | undefined;
 
@@ -36,14 +26,12 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** The ids an `applied` change named, in the order told. */
 function ids(listener: Subscription): string[] {
   return listener.changes.flatMap((change) =>
     change.kind === "applied" ? [change.itemId ?? ""] : [],
   );
 }
 
-/** Waits until `listener` has been told `count` events the stream applied. */
 async function untilApplied(
   listener: Subscription,
   count: number,
@@ -57,7 +45,6 @@ async function untilApplied(
   );
 }
 
-/** A copy whose first stream is held and spoken on through `feed`. */
 async function watched(
   label: string,
 ): Promise<Followed & { feed: StreamFeed }> {
@@ -176,7 +163,6 @@ describe("listeners that share one watch", () => {
     const started = await bindingHarness("binding-watch-join-failed");
     harness = started;
     const { device, server } = started;
-    // The stream is asked for on a contract this device cannot read.
     server.contract = String(Number(BUILT_FOR) + 1);
 
     const early = await device.watch();
@@ -210,7 +196,6 @@ describe("a listener that stops, or faults", () => {
     await untilApplied(leaving, 1, "the stream was not had");
 
     expect(await leaving.stop()).toBeNull();
-    // Stopped again: it is told once.
     expect(await leaving.stop()).toBeNull();
     feed.push(noteMade("n2", "12"));
     await untilApplied(staying, 2, "the watch stopped for the others");
@@ -322,7 +307,6 @@ describe("a listener that stops, or faults", () => {
 });
 
 describe("a watch of a store opened to read", () => {
-  /** A store a writer holds, and the reading handle that watches it. */
   async function reading(label: string) {
     const started = await startBindingHarness(label);
     harness = started;
@@ -354,7 +338,6 @@ describe("a watch of a store opened to read", () => {
     for (const listener of [first, second]) {
       await untilTold(listener, ["watchFailed"], "the failure was not told");
     }
-    // Reads go on failing, and the failure is not told again.
     await pollReader(reader);
     await pollReader(reader);
     expect(first.kinds, "a failure was told more than once").toEqual([

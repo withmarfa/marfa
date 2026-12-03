@@ -47,7 +47,6 @@ function receiveArmed(waits: { askedMs: number }[]): boolean {
   );
 }
 
-/** The folder's receive is armed after its preceding pass has left the hold. */
 async function advanceWatch(
   own: BindingFolderHarness,
   elapsed: number,
@@ -221,7 +220,6 @@ describe("placement retries on the folder clock", () => {
   );
 });
 
-/** A pending local move based on an edge another device has since moved. */
 async function movedApart(
   label: string,
   remote = true,

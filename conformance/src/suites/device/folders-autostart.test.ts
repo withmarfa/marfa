@@ -26,14 +26,7 @@ import { put, scriptFolderWrites, sentTitles } from "./folders.shared.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Folder syncing from login. No fixture installs a real login agent or
- * touches the person's launchd or systemd: `MARFA_AUTOSTART_ROOT` names a
- * directory that stands in for the home directory, and the `launchctl` or
- * `systemctl` in its `bin` is a fake that keeps its state in a file there,
- * and starts the watch the agent describes as the real one would, so the
- * agent the command writes is run for real.
- */
+/** `MARFA_AUTOSTART_ROOT` names a directory standing in for the home directory, and the `launchctl` or `systemctl` in its `bin` is a fake that keeps its state in a file there, so no fixture touches the person's launchd or systemd and the agent the command writes is run for real. */
 
 const LABEL = "so.marfa.folder-watch";
 const UNIT = "marfa-folder-watch.service";
@@ -56,19 +49,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup();
 });
 
-/**
- * Stands in for `launchctl` and `systemctl --user`. It answers the verbs
- * the command uses as the real tools do, including their refusals of a load
- * twice and an unload of nothing, and starts the watch with the agent's own
- * arguments and environment, adding only what a login session gives every
- * process: `HOME`, `PATH`, `TMPDIR`, and the run's keychain file in place of
- * the person's keychain. CommonJS, which every Node runs from a file with no
- * extension.
- *
- * A file named `broken` in the stand-in home makes every call fail, as with
- * no user bus; one named `fail-once` makes the next call of the verb it
- * holds fail, once.
- */
+/** Stands in for `launchctl` and `systemctl --user`, answering the verbs as the real tools do, refusals included. CommonJS, since Node runs a file with no extension that way. A file named `broken` in the stand-in home makes every call fail; one named `fail-once` fails the next call of the verb it holds, once. */
 const FAKE_MANAGER = String.raw`#!/usr/bin/env node
 const { readFileSync, writeFileSync, existsSync, openSync, closeSync } = require("node:fs");
 const { spawn, execFileSync } = require("node:child_process");
@@ -230,7 +211,6 @@ interface ManagerState {
   output?: { stdout: string; stderr: string } | null;
 }
 
-/** A stand-in home with its fake service manager. */
 function standIn(label: string): string {
   const root = tempFolder(`marfa-autostart-${label}-`);
   roots.push(root);
@@ -261,7 +241,6 @@ function alive(pid: number): boolean {
 
 const macOS = process.platform === "darwin";
 
-/** Where the command writes the agent below a stand-in home. */
 function agentFile(root: string): string {
   return macOS
     ? join(root, "Library", "LaunchAgents", `${LABEL}.plist`)
@@ -274,7 +253,6 @@ interface Ran {
   stderr: string;
 }
 
-/** `folders autostart <verb>` against a stand-in home. */
 function autostart(
   root: string,
   verb: "on" | "off" | "status",
@@ -358,7 +336,6 @@ interface Status {
   credential: string[];
 }
 
-/** What the agent runs, read from the file as its service manager reads it. */
 function agentRuns(root: string): {
   argv: string[];
   env: Record<string, string>;
@@ -375,7 +352,6 @@ function agentRuns(root: string): {
     };
     return { argv: agent.ProgramArguments, env: agent.EnvironmentVariables };
   }
-  // The fake reads the unit as systemd does and records what it started.
   const state = managerState(root);
   return { argv: state.started ?? [], env: state.environment ?? {} };
 }
@@ -409,11 +385,8 @@ describe("folder syncing from login", () => {
       "OTEL_EXPORTER_OTLP_HEADERS",
     ]);
     expect(report.telemetry_file).toBe(file);
-    // Names only, in the report and in what it printed.
     expect(first.stdout + first.stderr).not.toContain(secret);
     expect(first.stdout + first.stderr).not.toContain("phc_fixture");
-    // The values are in the file, which is the person's alone, and the
-    // world-readable agent holds the file's path and none of them.
     expect(statSync(file).mode & 0o077).toBe(0);
     const held = readFileSync(file, "utf8");
     expect(held).toContain(
@@ -433,8 +406,6 @@ describe("folder syncing from login", () => {
       MARFA_TELEMETRY_FILE: file,
     });
 
-    // Run again with another setting set: the file follows, and the watch is
-    // started again to read it.
     const pid = managerState(root).pid;
     const second = parsed<Switched>(
       autostart(root, "on", {
@@ -453,7 +424,6 @@ describe("folder syncing from login", () => {
     expect(statSync(file).mode & 0o077).toBe(0);
     expect(managerState(root).pid).not.toBe(pid);
 
-    // Run again unchanged: nothing is done.
     const same = parsed<Switched>(
       autostart(root, "on", {
         registry,
@@ -462,8 +432,6 @@ describe("folder syncing from login", () => {
     );
     expect(same.changed).toBe(false);
 
-    // A file with the right text but a loose mode is made private again, and
-    // the watch is started again; so is one that became a link.
     const sameEnv = { OTEL_SDK_DISABLED: "true", OTEL_SERVICE_NAME: "fixture" };
     chmodSync(file, 0o644);
     const loosePid = managerState(root).pid;
@@ -485,8 +453,6 @@ describe("folder syncing from login", () => {
     expect(lstatSync(file).isSymbolicLink()).toBe(false);
     rmSync(target);
 
-    // Run again with none set: the file goes, the agent names none, and the
-    // command says it carried none.
     const none = autostart(root, "on", { registry });
     const bare = parsed<Switched>(none);
     expect(bare.telemetry).toEqual([]);
@@ -496,7 +462,6 @@ describe("folder syncing from login", () => {
     const text = autostart(root, "on", { registry, json: false });
     expect(text.stdout).toContain("it carries no telemetry settings");
 
-    // Off removes a file that holds settings.
     parsed<Switched>(autostart(root, "on", { registry, env: settings }));
     expect(existsSync(file)).toBe(true);
     parsed<Switched>(autostart(root, "off", { registry }));
@@ -530,7 +495,6 @@ describe("folder syncing from login", () => {
     });
     expect(report.launchd_log).toBe(macOS ? launchdLog : undefined);
     expect(existsSync(agentFile(root))).toBe(true);
-    // Written only below the stand-in home, never writable by others.
     expect(statSync(agentFile(root)).mode & 0o022).toBe(0);
 
     const written = readFileSync(agentFile(root), "utf8");
@@ -604,7 +568,6 @@ describe("folder syncing from login", () => {
       log,
     ]);
     expect(runs.env).toEqual({ MARFA_FOLDER_REGISTRY: registry });
-    // The command's own credential and server were set, and none reached the file.
     for (const carried of [
       secret,
       "MARFA_API_KEY",
@@ -619,7 +582,6 @@ describe("folder syncing from login", () => {
     // The witness: what the command resolved does reach the file.
     expect(written).toContain(registry);
 
-    // The agent's watch runs, and writes its output to the log.
     const pid = managerState(root).pid;
     expect(pid).not.toBeNull();
     await vi.waitFor(() => {
@@ -639,7 +601,6 @@ describe("folder syncing from login", () => {
       const registry = registryOf(root);
       const log = join(dirname(registry), "folder-watch.log");
       const launchdLog = join(dirname(registry), "folder-watch.launchd.log");
-      // A directory where the log should be: the watch cannot open it.
       mkdirSync(log, { recursive: true });
       parsed<Switched>(autostart(root, "on", { registry }));
       expect(statSync(launchdLog).mode & 0o077).toBe(0);
@@ -738,7 +699,6 @@ describe("folder syncing from login", () => {
 
     const status = parsed<Status>(autostart(root, "status", { registry }));
     expect(status).toMatchObject({ installed: true, outdated: true });
-    // Still read as the agent it is, not as a file marfa did not write.
     expect(status.binary).toMatchObject({ path: requireBinary() });
     expect(status.log).toBe(join(dirname(registry), "folder-watch.log"));
     const said = autostart(root, "status", { registry, json: false }).stdout;
@@ -747,8 +707,6 @@ describe("folder syncing from login", () => {
     );
 
     if (macOS) {
-      // An agent from before launchd was given a file for the output has none
-      // to report, and says so, as one that has the file reports it.
       expect(status.launchd_log).toBe(
         join(dirname(registry), "folder-watch.launchd.log"),
       );
@@ -775,8 +733,6 @@ describe("folder syncing from login", () => {
       parsed<Status>(autostart(root, "status", { registry })).outdated,
     ).toBe(false);
 
-    // An agent whose watch does not end for a new build is one to replace,
-    // and is still read as the agent it is.
     const unflagged = current.replace(
       macOS
         ? "\t\t<string>--exit-on-new-build</string>\n"
@@ -851,7 +807,6 @@ describe("folder syncing from login", () => {
     const text = autostart(root, "status", { registry, json: false });
     expect(text.stdout).toContain(`it runs ${other}, which is not this marfa`);
 
-    // A binary removed, as an upgrade that moved it does.
     stopAgent(root);
     rmSync(other);
     const gone = parsed<Status>(autostart(root, "status", { registry }));
@@ -945,7 +900,6 @@ describe("folder syncing from login", () => {
     // The login session's keychain is one the watch cannot read: a file that
     // is not there, in a directory the credential locks beside it can use.
     const NO_KEYCHAIN = join(root, "none.keychain-db");
-    // Folders deleted long ago, still listed.
     const gone = [1, 2, 3].map((n) => join(root, `run-${n}`, "notes"));
     const listing = JSON.parse(readFileSync(registry, "utf8")) as {
       folders: Array<Record<string, unknown>>;
@@ -995,7 +949,6 @@ describe("folder syncing from login", () => {
       exists: true,
       this_binary: true,
     });
-    // What the running watch has used since it started, as its record says.
     expect(Object.keys(status!.record!.usage ?? {}).sort()).toEqual([
       "cpu_millis",
       "files",
@@ -1029,7 +982,6 @@ describe("folder syncing from login", () => {
     expect(text.stdout).toContain(
       `${harness.dir}: not watched (${reason}): the watch has no credential it can use for this folder's server`,
     );
-    // The folders that cannot be found are said in one line, with what to do.
     for (const dir of gone) {
       expect(
         status!.record?.folders.find((folder) => folder.dir === dir)?.reason,
@@ -1043,13 +995,11 @@ describe("folder syncing from login", () => {
     ).toEqual([
       "3 listed folder(s) cannot be found, so they are not watched; `marfa folders list` shows them, and `marfa folders remove DIR` takes one off the list",
     ]);
-    // The log says the same as the record.
     expect(
       readFileSync(join(dirname(registry), "folder-watch.log"), "utf8"),
     ).toContain(harness.dir);
   });
 
-  /** A key file below the stand-in home, readable by its owner alone. */
   function keyFile(root: string, url: string, key: string, mode = 0o600) {
     const path = join(root, "keys", "watch.env");
     mkdirSync(dirname(path), { recursive: true });
@@ -1092,8 +1042,6 @@ describe("folder syncing from login", () => {
     expect(written).toContain(path);
     const status = parsed<Status>(autostart(root, "status", { registry }));
     expect(status.key_file).toBe(path);
-    // Turned on again as it was, nothing changes; without the option, the
-    // keychain is used again and the agent is replaced.
     expect(
       parsed<Switched>(
         autostart(root, "on", { registry, args: ["--key-file", path] }),
@@ -1127,7 +1075,6 @@ describe("folder syncing from login", () => {
       expect(ran.stderr).not.toContain(secret);
       if (switched) expect(existsSync(agentFile(root))).toBe(false);
     };
-    // Each file is refused by `autostart on` and by `folders watch`.
     const refused = (path: string, reason: string) => {
       refuse(
         autostart(root, "on", { registry, args: ["--key-file", path] }),
@@ -1210,7 +1157,6 @@ describe("folder syncing from login", () => {
     );
     chmodSync(inside, 0o600);
     refused(inside, "lies inside the folder");
-    // `folders watch --key-file` refuses the same files, and ends.
     const watched = spawnSync(
       requireBinary(),
       ["--json", "folders", "watch", "--key-file", open, "--for-seconds", "1"],
@@ -1308,14 +1254,12 @@ describe("folder syncing from login", () => {
         autostart(root, "status", { registry: harness.registry }),
       ).record?.folders.find((folder) => folder.dir === harness.dir)?.reason;
     await vi.waitFor(() => expect(reason()).toBe("missing"), WAIT);
-    // Rotated, and unsafe: the folder is held back with the reason.
     keyFile(root, harness.server.url, second, 0o644);
     renameSync(`${harness.dir}-away`, harness.dir);
     await vi.waitFor(() => expect(reason()).toBe("invalid"), {
       ...WAIT,
       timeout: 90_000,
     });
-    // Safe again: the folder is taken up with the rotated key.
     chmodSync(path, 0o600);
     await vi.waitFor(
       () => {
@@ -1514,11 +1458,9 @@ describe("folder syncing from login", () => {
             resolve({ status, stderr });
           });
         });
-      // Nothing installed: the service manager is never asked.
       const bare = standIn("keep-bare");
       expect((await keep(bare)).status).toBe(0);
       expect(managerState(bare).calls).toEqual([]);
-      // Installed and running: the watch is started again, as a new process.
       const root = standIn("keep-installed");
       parsed<Switched>(autostart(root, "on", { registry: harness.registry }));
       const before = managerState(root).pid!;
@@ -1535,7 +1477,6 @@ describe("folder syncing from login", () => {
         ),
       ).toHaveLength(1);
       expect(ran.stderr).toContain("restarted");
-      // A credential for a server no listed folder follows cannot help.
       const foreign = await keep(root, other.server.url);
       expect(foreign.status, foreign.stderr).toBe(0);
       expect(
@@ -1543,7 +1484,6 @@ describe("folder syncing from login", () => {
           /kickstart -k|restart/.test(call),
         ),
       ).toHaveLength(1);
-      // A folder that has followed no server yet follows the one kept.
       const fresh = await folderHarness("autostart-keep-fresh", {
         hydrate: false,
         confirm: false,
@@ -1561,7 +1501,6 @@ describe("folder syncing from login", () => {
           /kickstart -k|restart/.test(call),
         ),
       ).toHaveLength(1);
-      // An agent with a key file never reads the keychain.
       const keyed = standIn("keep-key-file");
       const path = join(keyed, "keys", "watch.env");
       mkdirSync(dirname(path), { recursive: true });
@@ -1626,17 +1565,7 @@ describe("the watch run by a service manager", () => {
     },
   );
 
-  // The scheduler gives utility quality of service a priority of 20 and the
-  // default class 31, which `ps -M` lists for each thread. The command's own
-  // threads beside the watch, three as the binary is built now, stay at the
-  // default.
-  //
-  // GitHub's hosted Macs clamp every process at utility, launchd's own jobs
-  // included, so every thread reads 20 and a thread that is not set requests
-  // utility too: nothing outside the process can tell a lowered thread there.
-  // A sibling started the way the harness starts the watch shows whether this
-  // machine can, and the core's own tests, which read each thread's class
-  // from inside, hold the rule where it cannot.
+  // The scheduler gives utility quality of service a priority of 20 and the default class 31, which `ps -M` lists for each thread. GitHub's hosted Macs clamp every process at utility, launchd's own jobs included, so nothing outside the process can tell a lowered thread there; a sibling started as the harness starts the watch shows whether this machine can, and the core's own tests hold the rule where it cannot.
   it(
     "runs the threads of a folder watch, and the threads they start, at utility quality of service",
     ON_MACOS,
@@ -1693,7 +1622,6 @@ describe("the watch run by a service manager", () => {
     async () => {
       const harness = await folderHarness("autostart-term-telemetry");
       made.push(harness);
-      // A collector nothing answers at: the trace is tried and given up.
       const watch = harness.folder.watchEvery({
         OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:9",
         OTEL_SDK_DISABLED: "false",
@@ -1783,7 +1711,6 @@ describe("the watch run by a service manager", () => {
     async () => {
       const harness = await folderHarness("autostart-stop-in-pass");
       made.push(harness);
-      // The server takes the create and never answers, so the pass stays under way.
       scriptFolderWrites(harness, { creating: () => ({ kind: "stall" }) });
       const log = logIn("stop-in-pass");
       const watch = harness.folder
@@ -1860,7 +1787,6 @@ describe("the watch run by a service manager", () => {
     expect(readFileSync(`${log}.1`, "utf8")).toBe(full);
     expect(readFileSync(log, "utf8")).not.toContain("x".repeat(64));
     expect(statSync(log).mode & 0o077).toBe(0);
-    // The watch prints nowhere else.
     expect(watch.stdout).toBe("");
     expect(watch.stderr).toBe("");
   });
@@ -1893,11 +1819,9 @@ describe("the watch run by a service manager", () => {
   });
 });
 
-/** Why the priority test cannot run on a machine that clamps every process. */
 const CLAMPED =
   "this machine starts every process at utility or lower, so no thread can be shown lowered";
 
-/** The scheduling priority `ps -M` lists for each thread of a process. */
 function threadPriorities(pid: number): string[] {
   return execFileSync("ps", ["-M", "-p", String(pid), "-o", "pri"], {
     encoding: "utf8",
@@ -1906,7 +1830,6 @@ function threadPriorities(pid: number): string[] {
     .flatMap((line) => line.match(/(\d+)T\s*$/)?.[1] ?? []);
 }
 
-/** A log path in a directory of the test's own. */
 function logIn(label: string): string {
   const dir = tempFolder(`marfa-autostart-${label}-`);
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -1917,18 +1840,15 @@ function readLog(path: string): string {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 }
 
-/** The last line of `text`, which is not the empty one a final newline leaves. */
 function lastLine(text: string): string {
   return text.trimEnd().split("\n").at(-1) ?? "";
 }
 
-/** Ends the agent's watch as a crash would, leaving the agent installed. */
 function stopAgent(root: string): void {
   const pid = managerState(root).pid;
   if (pid !== null && alive(pid)) process.kill(pid, "SIGKILL");
 }
 
-/** Keeps `key` for `origin`, as `keys keep` would. */
 function keepKey(keychain: string, origin: string, key: string): void {
   execFileSync("security", [
     "add-generic-password",

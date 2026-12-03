@@ -4,11 +4,6 @@ import { join } from "node:path";
 import type { FolderSettings } from "../../device/cli-adapter.js";
 import { folderHarness, type FolderHarness } from "./harness.js";
 
-/**
- * A folder holds the tags and property names its files carry to the bounds
- * the server holds them to, and one file that breaks them stops nothing else.
- */
-
 const ROW = "01a00000-0000-7000-8000-00000000000b";
 let folder: FolderHarness | undefined;
 
@@ -20,7 +15,6 @@ afterEach(async () => {
 const note = (name: string, extra: string, body = "a body\n") =>
   `---\ntype: core.note\ntitle: ${name}\n${extra}---\n${body}`;
 
-/** A tag the server refuses, beside why. */
 const BAD_TAGS: Array<[string, string]> = [
   ["a".repeat(129), "over 128 characters"],
   ["..", "two dots, which a URL path cannot name as a segment"],
@@ -82,12 +76,10 @@ describe("a folder's file naming a tag or a property the server refuses", () => 
     for (const [name, text] of files)
       expect(readFileSync(join(f.dir, name), "utf8"), name).toBe(text);
 
-    // Scanned again, they are named again and nothing else is made.
     const again = await f.folder.scan();
     expect(again.ok && again.value.created).toBe(0);
     expect(again.ok && again.value.flagged.length).toBe(3);
 
-    // A corrected file is taken at the next scan.
     writeFileSync(
       join(f.dir, "b-bad-tag-0.md"),
       note("bad tag 0", "tags:\n  - fine\n"),
@@ -217,7 +209,6 @@ describe("a folder's file whose tags would leave its item more than 100", () => 
       ["add_tag", "swapped"],
     ]);
 
-    // Dropping the added tags takes the edit.
     edit("held.md", (text) => text.replace(lines(named("added", 50)), ""));
     const taken = await f.folder.scan();
     expect(taken.ok && taken.value.flagged).toEqual([]);

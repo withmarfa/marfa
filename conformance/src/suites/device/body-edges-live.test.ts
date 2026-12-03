@@ -22,9 +22,6 @@ import {
 import { requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-// The links and embeds in a body written through a working copy, against the
-// run's server.
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -68,7 +65,6 @@ function named(label: string): string {
   return `${label} ${ctx.runId}`;
 }
 
-/** A note the device creates and queues, its id tracked for cleanup. */
 async function note(
   on: CliDevice,
   title: string,
@@ -81,7 +77,6 @@ async function note(
   return { id: write.item_id!, write };
 }
 
-/** A note only the server holds until the device catches up. */
 async function remoteNote(title: string): Promise<string> {
   const made = await client.createItem({
     type: "core.note",
@@ -99,7 +94,6 @@ async function setBody(on: CliDevice, id: string, body: string) {
   );
 }
 
-/** Writes the body through the server, as another device does. */
 async function writtenElsewhere(id: string, body: string) {
   const stored = await client.getItem(id);
   expect(stored.ok, JSON.stringify(stored.error)).toBe(true);
@@ -110,7 +104,6 @@ async function writtenElsewhere(id: string, body: string) {
   expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
 }
 
-/** Makes the edge a link makes, through the server, as another device does. */
 async function linkedElsewhere(source: string, target: string) {
   const made = await client.createEdge({
     from_id: source,
@@ -126,7 +119,6 @@ async function drained(on: CliDevice) {
   return report;
 }
 
-/** The writes still to be sent, oldest first. */
 async function unsent(on: CliDevice): Promise<QueuedWrite[]> {
   return value(await on.queue()).filter((write) => write.verdict === null);
 }
@@ -443,7 +435,6 @@ describe("links", () => {
     expect(stored.ok).toBe(true);
     expect(stored.data.item.properties.body).toBe(body);
     expect(await referencesFrom(host.id)).toEqual([]);
-    // A drain before the item exists changes nothing.
     await drained(device);
     expect(await referencesFrom(host.id)).toEqual([]);
     const arrived = await remoteNote(named("Nobody yet"));
@@ -826,8 +817,6 @@ describe("links", () => {
     expect(targets(value(await device.bodyLinks(host.id)).links)).toEqual([
       { state: "missing" },
     ]);
-    // Another device makes the item, links the body to it and renames it,
-    // all heard in one catch-up.
     const plan = await remoteNote(title);
     await linkedElsewhere(host.id, plan);
     const stored = await client.getItem(plan);
@@ -1171,7 +1160,6 @@ describe("embeds", () => {
       [path, { state: "item", id: escapedFile.item_id! }],
       [cell, { state: "item", id: sizedFile.item_id! }],
     ]);
-    // A table inside a callout is a table.
     const quoted = await note(
       device,
       named("Callout embed host"),
@@ -1188,8 +1176,6 @@ describe("embeds", () => {
       "an escaped pipe outside a table cell was read as a bar",
     ).toEqual([]);
     expect(value(await device.bodyLinks(plain.id)).embeds).toEqual([]);
-    // A backslash before anything but punctuation stays in the path, so it
-    // does not name the file the backslash would join.
     const other = await note(
       device,
       named("Other backslash host"),
@@ -1235,7 +1221,6 @@ describe("embeds", () => {
         `${label} stayed in the path`,
       ).toEqual([bareFile.item_id!]);
     }
-    // The mark ends the path wherever it is, so what follows it names nothing.
     const cut = await note(
       device,
       named("Cut at escaped mark host"),
@@ -1283,7 +1268,6 @@ describe("embeds", () => {
     expect(await attachedTo(host.id)).toEqual([...files].sort());
     expect(await referencesFrom(host.id)).toEqual([...files].sort());
 
-    // Taking an embed out takes its reference, and the file stays attached.
     await setBody(device, host.id, texts[1]!);
     expect(
       (await unsent(device))
@@ -1399,8 +1383,6 @@ describe("between writers", () => {
   });
 
   it("adds each embed's reference once on each copy, keeps the attachment an earlier embed made, and settles two copies' references as one", async () => {
-    // As the earlier rule left it: the embed made the file's attached-to
-    // edge alone.
     const dir = scratch();
     const name = `earlier-${ctx.runId}.png`;
     writeFileSync(join(dir, name), `earlier ${ctx.runId}`);
@@ -1440,7 +1422,6 @@ describe("between writers", () => {
       "reading the body again took the attachment away",
     ).toEqual([file]);
 
-    // Once: the next drain reads no body again.
     await drained(first);
     expect(await unsent(first)).toEqual([]);
   });

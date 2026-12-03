@@ -621,7 +621,6 @@ describe("settings and folder reporting", () => {
     expect(sent).toEqual([]);
   });
 
-  /** A folder of notes whose watch runs, with a bookmark the server holds. */
   async function watchedBeforeBookmarks(label: string) {
     harness = await folderHarness(label, {
       events: [copyLiveReplay("1", [])],

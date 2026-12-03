@@ -36,12 +36,7 @@ const SUCCESSION = "01a00000-0000-7000-8000-0000000000e1";
 const PARENT = "01a00000-0000-7000-8000-0000000000e2";
 const LINK = "01a00000-0000-7000-8000-0000000000e3";
 
-/**
- * A move of a target, which the server answers without changing its read
- * reach (`reach/keeps-edge-writes`), so the copy reads the moved edge back. A move of
- * a source expires the copy once answered; `edge-move-live.test.ts` holds
- * that against the real server.
- */
+/** A move of a target leaves the server's read reach as it was, so the copy reads the moved edge back. A move of a source expires the copy once answered; `edge-move-live.test.ts` holds that against the real server. */
 const succession: WireEdgeOptions = {
   id: SUCCESSION,
   from_id: NEWER,
@@ -98,7 +93,6 @@ function value<T>(outcome: Outcome<T>): T {
   return outcome.value;
 }
 
-/** Refused as the server refuses: the `validation` class, carrying its code. */
 function refusedAs(outcome: Outcome<unknown>, code: string, what: string) {
   expect(outcome.ok, `${what} was queued`).toBe(false);
   if (outcome.ok) return;
@@ -108,7 +102,6 @@ function refusedAs(outcome: Outcome<unknown>, code: string, what: string) {
   ).toEqual(["validation", code]);
 }
 
-/** The ids of the edges of `type` the copy holds to `item`. */
 async function drawnTo(
   device: DeviceUnderTest,
   item: string,
@@ -119,7 +112,6 @@ async function drawnTo(
     .map((edge) => edge.id);
 }
 
-/** The succession's door and its certified read, answering it as it stands. */
 function scriptSuccession(
   harnessUnderTest: Harness,
   current: () => WireEdgeOptions,
@@ -477,7 +469,6 @@ function childEdge(at: number, source: string, version = 1): WireEdgeOptions {
   };
 }
 
-/** A copy holding a parent with a child under it for each of `CHILDREN`, and a second parent to move them to. */
 async function reparentable(label: string): Promise<Harness> {
   const started = await startHarness(label);
   scriptHydration(started.server, {
@@ -507,7 +498,6 @@ async function reparentable(label: string): Promise<Harness> {
   return started;
 }
 
-/** How many times the device asked for a copy stream to hydrate from. */
 function hydrations(started: Harness): number {
   return started.server.requests.filter(
     (request) =>
@@ -518,7 +508,6 @@ function hydrations(started: Harness): number {
   ).length;
 }
 
-/** The writes sent to an edge's door, and the reads of it made under the copy's reach. */
 function edgeCalls(started: Harness, edge: string) {
   const asked = started.server.requests.filter(
     (request) => request.pathname === `/edges/${edge}`,
@@ -541,8 +530,7 @@ describe("a drain that sends moves of an edge's from item", () => {
       server.answer("PATCH", `/edges/${id}`, () =>
         writeAnswers.edge(childEdge(at, PARENT_B, 2), 200),
       );
-      // The read of the edge a move was answered with is made under the reach
-      // the move changed (`reach/moves-edge-from`), and refused.
+      // The read of the edge a move was answered with is made under the reach the move changed, and refused.
       server.answer(
         "GET",
         `/edges/${id}`,

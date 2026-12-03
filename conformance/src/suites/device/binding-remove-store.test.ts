@@ -23,12 +23,7 @@ import {
 } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Removing a store with the confirmation of the writes the person was shown
- * and agreed to lose, through the binding, the only device that offers it.
- * The fixture's process plays another app on the same store where one holds
- * the writer role.
- */
+/** The fixture's process plays another app on the same store where one holds the writer role. */
 
 let harness: BindingHarness | undefined;
 let other: BindingDevice | undefined;
@@ -40,10 +35,8 @@ afterEach(async () => {
   other = undefined;
 });
 
-/** The names a store is made of, beside the store file itself. */
 const SUFFIXES = ["", "-wal", "-shm", "-journal", ".blobs", ".writer-lock"];
 
-/** Each name of the store that is there, with its bytes as a digest. */
 function held(store: string): Record<string, string> {
   const found: Record<string, string> = {};
   for (const suffix of SUFFIXES) {
@@ -66,10 +59,7 @@ function held(store: string): Record<string, string> {
   return found;
 }
 
-/**
- * What `held` finds but the shared-memory index, which SQLite may make to
- * read a write-ahead log (`device/remove-store-kept`).
- */
+/** What `held` finds but the shared-memory index, which SQLite may make to read a write-ahead log. */
 function kept(store: string): Record<string, string> {
   const { "-shm": _index, ...rest } = held(store);
   return rest;
@@ -96,11 +86,6 @@ function edit(store: string, sql: string): void {
   }
 }
 
-/**
- * A store holding one note, its create not taken by the server, and one
- * file of fetched bytes. The binding has let go of it. `written` is the id
- * of the create, and `shown` the confirmation `readUnsent` gave with it.
- */
 async function storeWithOneUnsent(
   label: string,
 ): Promise<BindingHarness & { written: string[]; shown: string }> {
@@ -124,7 +109,6 @@ async function storeWithOneUnsent(
   return { ...started, written, shown: listed.confirmation };
 }
 
-/** What `readUnsent` shows for the device's store, or at `path`. */
 async function unsent(device: BindingDevice, path?: string) {
   const read = await device.readUnsent(path);
   expect(read.ok, JSON.stringify(read)).toBe(true);
@@ -132,7 +116,6 @@ async function unsent(device: BindingDevice, path?: string) {
   return read.value;
 }
 
-/** The confirmation of no writes, as a path with no store gives it. */
 async function nothing(device: BindingDevice): Promise<string> {
   const empty = await unsent(
     device,
@@ -160,7 +143,6 @@ describe("removing a store", () => {
   it("removes a store holding exactly the unsent writes it showed, with its log, fetched bytes and lock", async () => {
     const { device, shown } = await storeWithOneUnsent("remove-store");
     const dir = dirname(device.store);
-    // Not the store's own names, so they stay.
     const neighbors = [
       "core.db",
       `${basename(device.store)}.refused-1`,
@@ -178,7 +160,6 @@ describe("removing a store", () => {
     for (const neighbor of neighbors) {
       expect(readFileSync(join(dir, neighbor), "utf8")).toBe("kept");
     }
-    // The path is free for a new store, which holds nothing.
     const opened = await device.tryOpen();
     expect(opened.handle).toBe("writer");
   });
@@ -187,7 +168,6 @@ describe("removing a store", () => {
     const { device, shown } = await storeWithOneUnsent("remove-held");
     const before = kept(device.store);
 
-    // Another app's writer, as the core takes the role.
     const holder = new DatabaseSync(`${device.store}.writer-lock`);
     try {
       holder.exec("BEGIN EXCLUSIVE");
@@ -299,7 +279,6 @@ describe("removing a store", () => {
   it("refuses to remove a store whose unsent writes it cannot read", async () => {
     const { device, shown } = await storeWithOneUnsent("remove-uncounted");
     const none = await nothing(device);
-    // A queue whose shape hides its writes: what the store holds is unknown.
     edit(
       device.store,
       "ALTER TABLE queue RENAME COLUMN verdict TO answer_kind",
@@ -444,12 +423,10 @@ describe("removing a store", () => {
     harness = started;
     const { device } = started;
     await device.forget();
-    // A store holding nothing unsent goes with the confirmation of nothing.
     const empty = await unsent(device);
     expect(empty.writes).toEqual([]);
     expect((await device.removeStore(empty.confirmation)).ok).toBe(true);
     expect(held(device.store)).toEqual({});
-    // What a removal stopped part way leaves: the fetched bytes and the lock.
     const blobs = `${device.store}.blobs`;
     mkdirSync(blobs);
     writeFileSync(join(blobs, "fetched"), "bytes");
@@ -474,7 +451,6 @@ describe("removing a store", () => {
     const removed = await device.removeStore(listed.confirmation);
     expect(removed.ok, JSON.stringify(removed)).toBe(true);
     expect(held(device.store)).toEqual({});
-    // Removed again: there is nothing left, and nothing to refuse.
     expect((await device.removeStore(listed.confirmation)).ok).toBe(true);
     expect(held(device.store)).toEqual({});
   });
@@ -487,7 +463,6 @@ describe("removing a store", () => {
     const bytes = join(elsewhere, "bytes");
     mkdirSync(bytes);
     writeFileSync(join(bytes, "fetched"), "kept");
-    // Links inside the folder of fetched bytes, to a file and to a folder.
     symlinkSync(outside, join(`${device.store}.blobs`, "link"));
     symlinkSync(bytes, join(`${device.store}.blobs`, "folder"));
 
@@ -497,7 +472,6 @@ describe("removing a store", () => {
     expect(readFileSync(outside, "utf8")).toBe("kept");
     expect(readFileSync(join(bytes, "fetched"), "utf8")).toBe("kept");
 
-    // The store's own names as links, to a file and to a folder elsewhere.
     symlinkSync(outside, `${device.store}-wal`);
     symlinkSync(bytes, `${device.store}.blobs`);
     expect(isLink(`${device.store}.blobs`)).toBe(true);

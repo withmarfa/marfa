@@ -36,7 +36,6 @@ async function prepared(
   label: string,
   files: Record<string, string> = {},
   more: FolderSettings = {},
-  /** The settings of another folder on the same machine and server. */
   peerSettings?: FolderSettings,
 ) {
   const edges = new EdgeDoor();
@@ -77,7 +76,6 @@ async function prepared(
   return { ...harness, served: rows, peer };
 }
 
-/** The other folder's key, so the events door can tell its requests apart. */
 const PEER_KEY = `${KEY}-peer`;
 
 /** The clock stays fixed from the first pass's start through its completion. */
@@ -127,10 +125,7 @@ async function untilPassStart(device: BindingFolderHarness["device"]) {
   );
 }
 
-/**
- * Waits until a pass stands at its pull. A pass that ends first never reaches
- * it, and the wait says so at once.
- */
+/** A pass that ends first never reaches its pull, and the wait says so at once. */
 async function untilPull(
   device: BindingFolderHarness["device"],
   watch: Awaited<ReturnType<typeof startFirstPass>>,
@@ -148,7 +143,6 @@ async function untilPull(
   expect(stood, "the pass ended without reaching its pull").toBe("pull");
 }
 
-/** Stops between passes before receiving another filesystem notification. */
 async function nextTurn(harness: BindingFolderHarness) {
   const { device } = harness;
   await device.hooks.hold("folder-watch-turn");
@@ -157,7 +151,6 @@ async function nextTurn(harness: BindingFolderHarness) {
   await device.hooks.hold("folder-pass-ended");
 }
 
-/** Runs one more pass, past the rename grace, and holds it at its end. */
 async function nextPass(harness: BindingFolderHarness) {
   const { device } = harness;
   await nextTurn(harness);
@@ -303,8 +296,6 @@ describe("folder clock and scan boundaries", () => {
     const listed = readFileSync(harness.registry);
     const watch = await bound.watch();
     await folderTold(watch, "watching");
-    // Let the first full pass end, then the file go while another folder the
-    // file may have moved to cannot be told.
     const run = async (ms: number, step = 1_000) => {
       for (let left = ms; left > 0; left -= step) {
         await advanceWithWatch(device, Math.min(step, left));
@@ -328,7 +319,6 @@ describe("folder clock and scan boundaries", () => {
     const held = await bound.held();
     expect(held.ok && held.value.map((file) => file.path)).toEqual(["note.md"]);
 
-    // Readable again, and past a full pass, the watch still sends no delete.
     writeFileSync(harness.registry, listed);
     await run(11 * 60_000, 30_000);
     expect(
@@ -340,7 +330,6 @@ describe("folder clock and scan boundaries", () => {
       "note.md",
     ]);
 
-    // The watch lets the folder go to the call at its next look, on the clock.
     let trashed: Awaited<ReturnType<typeof bound.trashHeld>> | undefined;
     void bound.trashHeld(["note.md"]).then((answer) => {
       trashed = answer;
@@ -369,7 +358,6 @@ describe("folder clock and scan boundaries", () => {
       "binding-arriving-look",
       { "note.txt": "original\n" },
       {},
-      // Hydrated and never pulled, it holds the item and writes no file of it.
       { query: { types: ["core.note"] } },
     );
     const { bound, device } = harness;
@@ -436,7 +424,6 @@ describe("folder clock and scan boundaries", () => {
       expect(await harness.device.hooks.reached("folder-full-scan")).toBe(1);
       await nextTurn(harness);
     }
-    // Two minutes on, each watch hears one write on its own clock.
     for (const harness of both) {
       await harness.device.clock.advance(120_000);
       writeFileSync(join(harness.dir, "wake.md"), "two minutes on\n");
@@ -544,7 +531,6 @@ describe("folder clock and scan boundaries", () => {
     writeFileSync(join(dir, "new.md"), "---\ntitle: New\n---\nwords\n");
     await device.hooks.hold("folder-pass-pull");
     const watch = await startFirstPass(harness);
-    // The pass has scanned the note and sent its create.
     await untilPull(device, watch);
     expect(served.size).toBe(1);
     renameSync(join(dir, "new.md"), join(dir, "moved.md"));

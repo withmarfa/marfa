@@ -7,17 +7,6 @@ import {
 import type { DeviceUnderTest, Item } from "../../device/protocol.js";
 import { scriptHydration, startHarness, type Harness } from "./harness.js";
 
-/**
- * The bin as the copy holds it: an item the slice takes stays in the copy when
- * it goes to the bin, by the device's own delete or by an event, and a local
- * list naming the bin answers those items with the server away, newest binned
- * first. The copy stamps when its own delete binned an item, clears it on
- * restore, and holds the server's time once the server's item arrives
- * (`device/bin-local-order`, `device/bin-local-stamp`,
- * `device/bin-local-restore`, `device/bin-local-server-time`). A purge takes
- * the item out, however late the copy hears of it.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -42,7 +31,6 @@ async function ids(
   return listed.ok ? listed.value.map((item) => item.id) : [];
 }
 
-/** Every item the copy holds, in every state, with its state. */
 async function held(
   device: DeviceUnderTest,
 ): Promise<Array<{ id: string; state: string }>> {
@@ -207,7 +195,6 @@ describe("an item the copy holds goes to the bin", () => {
   });
 });
 
-/** Every item the copy holds, in every state, by id. */
 async function rows(device: DeviceUnderTest): Promise<Map<string, Item>> {
   const listed = await device.list({ allStates: true });
   expect(listed.ok, JSON.stringify(listed)).toBe(true);

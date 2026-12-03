@@ -21,12 +21,6 @@ import {
 import { newRunId } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 
-/**
- * What a device counts (`device.md`, "Counting on a device"): the same data
- * counted by the server's `POST /items/counts` and by a working copy that
- * holds it, against a fresh server and the real binary.
- */
-
 const WORDS = [
   { value: "todo", group: "not_started" },
   { value: "doing", group: "in_progress" },
@@ -64,6 +58,7 @@ let proxy: CountsProxy | undefined;
 const ids: Record<string, string> = {};
 
 beforeAll(async () => {
+  // A server of its own: a count covers the instance's whole history, which no key isolates.
   server = await bootFreshServer("device-counts");
   owner = new MarfaClient({
     baseUrl: server.apiUrl,
@@ -145,7 +140,6 @@ beforeAll(async () => {
   expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
   expect((await owner.deleteItem(ids.trashed)).ok).toBe(true);
   expect((await owner.transitionItem(ids.archived, "archived")).ok).toBe(true);
-  // A grandchild, so the anchor under the parent has a child of its own.
   ids.grandchild = await item(taskType, { stage: "done" });
   await link("parent-of", ids.todo, ids.grandchild);
 
@@ -158,18 +152,15 @@ beforeAll(async () => {
     await link("in-collection", ids[role], ids.collection);
   }
 
-  // A parent the key that reads the task type does not read, and a child of it.
   ids.secretParent = await item(secretType, { title: "secret parent" });
   ids.orphan = await item(taskType, { stage: "todo" });
   await link("parent-of", ids.secretParent, ids.orphan);
-  // An anchor of a type the key cannot read, and one a source filter hides, each linked to.
   ids.secretAnchor = await item(secretType, { title: "unreadable anchor" });
   ids.pointer = await item(taskType, { stage: "todo" });
   await link("references", ids.pointer, ids.secretAnchor);
   ids.hiddenAnchor = await item(taskType, { stage: "done" }, hiddenWriter);
   ids.pointerToHidden = await item(taskType, { stage: "doing" });
   await link("references", ids.pointerToHidden, ids.hiddenAnchor);
-  // Anchors with two linkers, one of a type a narrow copy leaves out.
   ids.secretAnchorTwo = await item(secretType, { title: "second anchor" });
   ids.hiddenAnchorTwo = await item(taskType, { stage: "done" }, hiddenWriter);
   for (const anchor of [ids.secretAnchorTwo, ids.hiddenAnchorTwo]) {
@@ -180,7 +171,6 @@ beforeAll(async () => {
       await link("references", await item(type, properties), anchor);
     }
   }
-  // A task placed in a folder, an edge to an item no slice holds.
   const folder = await owner.createFolder({ title: "counted folder" });
   expect(folder.status, JSON.stringify(folder.error)).toBe(201);
   ids.placed = await item(taskType, { stage: "todo" });
@@ -191,7 +181,6 @@ beforeAll(async () => {
     properties: { path: "counted.md" },
   });
   expect(placed.status, JSON.stringify(placed.error)).toBe(201);
-  // A parent outside a copy of the task type, whose children are tasks.
   ids.outsideParent = await item(memoType, { title: "outside parent" });
   for (const [role, stage] of [
     ["outsideTodo", "todo"],
@@ -200,7 +189,6 @@ beforeAll(async () => {
     ids[role] = await item(taskType, { stage });
     await link("parent-of", ids.outsideParent, ids[role]);
   }
-  // A parent with a child a source filter hides.
   ids.sourceParent = await item(taskType, { title: "source parent" });
   ids.shownChild = await item(taskType, { stage: "doing" });
   ids.hiddenChild = await item(taskType, { stage: "done" }, hiddenWriter);
@@ -270,7 +258,6 @@ async function rows(host: string, count: number) {
 
 type Counted = { backref: string } | { edge: string } | { table: string };
 
-/** `POST /items/counts`, as the server answers it. */
 async function served(
   asked: string[],
   counted: Counted,
@@ -311,7 +298,6 @@ async function hydrated(
   return device;
 }
 
-/** A minted key's client. */
 function clientOf(key: string): MarfaClient {
   return new MarfaClient({ baseUrl: server.apiUrl, apiKey: key });
 }
@@ -322,18 +308,12 @@ type ServedCount = {
   status_groups?: Record<string, number>;
 };
 
-/**
- * Passes everything on, rewriting each answer to `POST /items/counts` as
- * `answer` says and the root's `instance_id` to `instance` when set.
- */
 class CountsProxy {
   answer:
     | { counts: (counts: ServedCount[]) => ServedCount[] }
     | { status: number; code: string } = { counts: (counts) => counts };
   instance: string | undefined;
-  /** The `POST /items/counts` requests passed on. */
   counted = 0;
-  /** The `X-Marfa-Instance-Id` of each `POST /items/counts` passed on. */
   named: (string | undefined)[] = [];
 
   private constructor(
@@ -501,7 +481,6 @@ describe("a device counts as the server does", () => {
     expect(local.counts.map(({ held: _held, ...rest }) => rest)).toEqual(
       await served(asked, { edge: "references" }, clientOf(reader)),
     );
-    // With two linkers and one of them not held, the copy refuses where the server counts 2.
     const two = [ids.secretAnchorTwo];
     const narrow = await hydrated(
       "edge-anchor-narrow",
@@ -539,7 +518,6 @@ describe("a device counts as the server does", () => {
     expect(local.counts.map(({ held: _held, ...rest }) => rest)).toEqual(
       await served(asked, { edge: "references" }, clientOf(shownOnly)),
     );
-    // With two linkers and one of them not held, the copy refuses where the server counts 2.
     const two = [ids.hiddenAnchorTwo];
     const narrow = await hydrated(
       "edge-anchor-source-narrow",
@@ -743,7 +721,6 @@ describe("a device counts as the server does", () => {
     const needs = await closed.counts([ids.served], { table: "lines" });
     expect(needs.ok).toBe(false);
     if (!needs.ok) expect(needs.refusal.code).toBe("no_server");
-    // A host the copy holds no table of is the server's to count: 0 with it, none without.
     expect(
       value(await device.counts([UNKNOWN_ID], { table: "lines" })).counts[0],
     ).toMatchObject({ total: 0, held: false });
@@ -958,7 +935,6 @@ describe("a device counts as the server does", () => {
     for (const [what, counted, id, types] of cases) {
       const store = newStore(`counts-same-address-${what}-${String(counter)}`);
       value(await copyOf(what, server.apiUrl, store).hydrate(types, "library"));
-      // The copy follows its instance to the proxy's address, and records it as its own.
       const device = copyOf(what, proxy.url, store);
       const ask = () =>
         device.counts(
@@ -1032,7 +1008,6 @@ describe("a device refuses a count its copy cannot answer as the server does", (
         JSON.stringify(counted),
       );
     }
-    // Whichever the id: an id no item holds is refused too, where the held type answers 0.
     refusedNotAnswerable(
       await device.counts([UNKNOWN_ID], { backref: "in-collection" }),
       "a count of an id no item holds",
@@ -1050,7 +1025,6 @@ describe("a device refuses a count its copy cannot answer as the server does", (
 
   it("refuses a count of links that reaches an item the copy does not hold, carrying no server code", async () => {
     const slice = await hydrated("gap", [taskType], ["parent-of"]);
-    // The parent's children of other types are outside the slice.
     refusedNotAnswerable(
       await slice.counts([ids.parent], { backref: "parent-of" }),
       "a count that reaches the memo and the undeclared-word children",

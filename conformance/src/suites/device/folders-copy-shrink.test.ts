@@ -38,15 +38,6 @@ import {
   sentUpdates,
 } from "./folders.shared.js";
 
-/**
- * "A folder's working copy holds only the items its folder shows."
- *
- * A folder whose query names a filter hydrates its copy narrowed on the
- * server, keeps it narrowed through catch-up by judging each event on the
- * device, and shrinks a copy that held more without touching anything the
- * person has not yet sent.
- */
-
 let harness: FolderHarness | undefined;
 
 afterEach(async () => {
@@ -90,7 +81,6 @@ async function heldIds(folder: FolderHarness): Promise<string[]> {
   return held.map((item) => item.id).sort();
 }
 
-/** The listings of `core.note` the device asked for, by their keys. */
 function noteListings(
   folder: FolderHarness,
   pathname = "/items",
@@ -120,8 +110,6 @@ function noteListings(
   );
 }
 
-/** Every file of the folder outside `.marfa`, by path, with its bytes and
- *  modification time. */
 function filesOf(dir: string): Record<string, string> {
   const files: Record<string, string> = {};
   const walk = (at: string): void => {
@@ -139,7 +127,6 @@ function filesOf(dir: string): Record<string, string> {
   return files;
 }
 
-/** The tables a hydration never touches, dumped whole. */
 function keptTables(dir: string): Record<string, string> {
   const store = join(dir, ".marfa", "core.sqlite");
   const dump: Record<string, string> = {};
@@ -231,7 +218,6 @@ describe("a folder's copy narrowed by its query", () => {
     const held = await heldIds(harness);
     expect(held).toEqual([id(1), id(2)]);
 
-    // A filter the scripted server cannot read, so it refuses the listing.
     settings = {
       query: { types: ["core.note"], filter: 'occurred_at gt "2026-01-01"' },
     };
@@ -247,8 +233,6 @@ describe("a folder's copy narrowed by its query", () => {
   });
 });
 
-/** Stands for another device changing the folder's settings: the server
- *  holds them and the copy stream carries the change. */
 function moveSettings(
   folder: FolderHarness,
   log: SseFrame[],
@@ -260,21 +244,11 @@ function moveSettings(
   log.push(copyItemEvent(at, "item.updated", folderItem(folder.settings)));
 }
 
-/**
- * An un-narrowed folder of notes, some tagged `a`, holding unsent
- * work: an edit of a note the coming query shows and of one it does not, a
- * new file, a file deleted and journalled, a refused tag write, a write
- * that left a conflicted copy, a file whose front matter it cannot read and
- * two files whose removal a pull paused. Its settings then move to a query of
- * the notes tagged `a`, which the copy has caught up with but not yet
- * hydrated.
- */
 async function unsentWork(
   label: string,
   options: {
     pageSize?: number;
     drop?: (offset: number) => boolean;
-    /** The query the settings move to, the notes tagged `a` unless named. */
     to?: FolderSettings["query"];
     edges?: Record<string, WireEdgeOptions[]>;
   } = {},
@@ -327,8 +301,6 @@ async function unsentWork(
   value(await device.catchUp());
   expect(value(await harness.folder.pull()).paused).toBe(2);
 
-  // A refused write, which stays in the queue with its verdict, and a write
-  // another device's edit conflicts with, which leaves a conflicted copy.
   value(await device.addTag(id(5), "refused"));
   door!.update(id(9), { properties: { body: "theirs\n" }, version: 1 });
   value(
@@ -384,8 +356,6 @@ async function unsentWork(
   };
 }
 
-/** What each file of the folder waits on, by path, and the removals it
- *  holds paused. */
 async function waits(folder: FolderHarness): Promise<Record<string, unknown>> {
   const status = value(await folder.folder.status());
   return {
@@ -394,8 +364,6 @@ async function waits(folder: FolderHarness): Promise<Record<string, unknown>> {
   };
 }
 
-/** A push after the shrink, once the rename grace has passed, sends every
- *  write the scan queued and the deletion it journaled. */
 async function sendsEverything(folder: FolderHarness): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 6_000));
   const pushed = value(await folder.folder.push());
@@ -550,9 +518,7 @@ describe("shrinking a copy that holds more than its query shows", () => {
 });
 
 describe("a narrowed copy kept by catch-up", () => {
-  /** A folder of the notes tagged `a`, with a held stream a fixture adds
-   *  events to, not yet pulled: an item bound to a file is pinned, and stays
-   *  whatever its query says. */
+  /** An item bound to a file is pinned, and stays whatever the query says. */
   async function narrowed(
     label: string,
     rows: ReturnType<typeof note>[],
@@ -669,7 +635,6 @@ describe("a narrowed copy kept by catch-up", () => {
     expect(held).toContain(id(1));
   });
 
-  /** An `item.trashed` frame, which carries no metadata. */
   function binned(at: string, row: ReturnType<typeof note>): SseFrame {
     return {
       id: at,
@@ -682,7 +647,6 @@ describe("a narrowed copy kept by catch-up", () => {
     };
   }
 
-  /** Whether the device read the item by id, on either door. */
   function readById(folder: FolderHarness, n: number): boolean {
     return folder.server.requests.some(
       (request) =>
@@ -701,8 +665,6 @@ describe("a narrowed copy kept by catch-up", () => {
   }
 
   it("reads by id an item an event without its tags names, and holds it with the tags it read", async () => {
-    // Archived items a copy of active notes leaves out, which a bin it holds
-    // can bring in.
     const log = await narrowed(
       "copy-query-unknown-tags",
       [
@@ -834,15 +796,12 @@ describe("a narrowed copy kept by catch-up", () => {
     expect(held).not.toContain(id(3));
     expect(held).toContain(id(2));
 
-    // Answered, the write names the target no more.
     value(await device.drain());
     expect(await heldIds(harness!)).toEqual([id(1)]);
   });
 
   it("keeps the to item of an answered edge write that another waiting write still names", async () => {
     const edges = new EdgeDoor();
-    // The edge to the second note meets a server failing now, so its write
-    // still waits once the drain is done.
     edges.placing = (edge) =>
       edge.to_id === id(2)
         ? refusal(503, "service_unavailable", "Unavailable")
@@ -907,7 +866,6 @@ describe("a narrowed copy kept by catch-up", () => {
 
   it("lets go of the to item of an edge write withdrawn after an event took it out of the query", async () => {
     const edges = new EdgeDoor();
-    // A blocked write, which only a withdraw takes out of the queue.
     edges.placing = () => refusal(409, "version_conflict", "The edge moved on");
     const log = await narrowed(
       "copy-query-edge-withdrawn",
@@ -983,9 +941,6 @@ describe("a folder's copy narrowed beneath an item", () => {
     to_id: id(target),
   });
 
-  /** A folder of the notes beneath `id(1)`, with a held stream a fixture
-   *  adds events to and the `parent-of` edges the server holds, which a
-   *  fixture changes as it moves a branch. */
   async function beneath(
     label: string,
     rows: ReturnType<typeof note>[],
@@ -1048,7 +1003,6 @@ describe("a folder's copy narrowed beneath an item", () => {
       states: ["active", "archived"],
       beneath: id(1),
     });
-    // An edge between two items the copy does not hold is held all the same.
     expect(
       value(await harness!.folder.device().edgesFrom(id(4))).map(
         (edge) => edge.to_id,
@@ -1304,9 +1258,7 @@ describe("a saved view read from a narrowed copy", () => {
 });
 
 describe("a file naming an item a narrowed copy leaves out", () => {
-  /** A file carrying the id of note 3, which the server holds tagged `b`,
-   *  as a file restored from a backup or copied from another Mac carries
-   *  it, pushed by a folder of notes narrowed by `filter`. */
+  /** A file carrying the id of note 3, as a file restored from a backup or copied from another Mac does. */
   async function pushedOutside(label: string, filter?: string) {
     harness = await folderHarness(label, {
       settings: {
@@ -1411,8 +1363,6 @@ describe("a file naming an item a narrowed copy leaves out", () => {
 });
 
 describe("giving a shrunk copy's freed pages back to the disk", () => {
-  /** The store's pages, the free ones among them, and the bytes of its file
-   *  and of its log, as the disk holds them. */
   function pagesOf(dir: string): {
     pages: number;
     free: number;

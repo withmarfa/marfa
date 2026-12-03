@@ -41,17 +41,6 @@ import {
 } from "../../device/scripted-server.js";
 import type { Change, FollowReport } from "../../device/protocol.js";
 
-/**
- * "Events apply in log order, gated by version", and "a stale cursor means
- * re-import, not reconnect".
- *
- * Catch-up is the only thing between a copy and the truth once the snapshot
- * is taken, and every failure here is silent. A cursor that moves too far
- * skips items nothing will fetch again; a cursor that does not move replays
- * forever; an aged-out cursor answered by reconnecting leaves a copy missing
- * exactly the writes that aged out.
- */
-
 let harness: Harness | undefined;
 
 afterEach(async () => {
@@ -65,14 +54,12 @@ function lastEventIds(harnessUnderTest: Harness): string[] {
     .map((request) => request.headers["last-event-id"] ?? "(none)");
 }
 
-/** An event frame whose data ends part way, which no JSON reader takes. */
 function cutShortEvent(id: string): { raw: string } {
   return {
     raw: `id: ${id}\nevent: item.created\ndata: {"event_type":"item.created","item":{"id"\n\n`,
   };
 }
 
-/** An event frame the stream ends in before the frame is finished. */
 function endedMidEvent(id: string): { raw: string } {
   return {
     raw: `id: ${id}\nevent: item.created\ndata: {"event_type":"item.created","item":{"id"`,
@@ -124,10 +111,7 @@ describe("catch-up replays from the cursor", () => {
     harness = await startHarness("late-lower-id");
     const { server, device } = harness;
     scriptHydration(server, { head: "10" });
-    // The real server delivers ids in order (`events/ids-ascending`); this one
-    // hands a lower id after a higher one, which a cursor kept as a high-water
-    // mark would step over for good. The rule is that the cursor is what was
-    // applied, whatever arrived.
+    // The real server delivers ids in order; this one hands a lower id after a higher one, which a cursor kept as a high-water mark would step over.
     server.copyAnswer(
       "GET",
       "/events",
@@ -158,8 +142,7 @@ describe("catch-up replays from the cursor", () => {
     ).toBe("11");
     await device.catchUp();
 
-    // The second replay asks from the event before 11, the last it took
-    // (`device/stream-asks-before-last`).
+    // The second replay asks from the event before 11, the last it took.
     expect(
       lastEventIds(harness),
       "the second replay resumed from the highest id seen rather than the last one applied, so every event between the two is skipped with nothing left to fetch it",
@@ -167,8 +150,7 @@ describe("catch-up replays from the cursor", () => {
   });
 
   it("resumes from zero after hydrating an empty instance, and applies the first event", async () => {
-    // An instance nothing has written to yet: the log's head is 0, and the
-    // first event it ever writes is 1 (`device/cursor-zero`).
+    // An instance nothing has written to yet: the log's head is 0 and its first event is 1.
     harness = await startHarness("catch-up-from-zero");
     const { server, device } = harness;
     scriptHydration(server, { head: "0" });
@@ -214,11 +196,7 @@ describe("catch-up replays from the cursor", () => {
       "GET",
       "/events",
       copyReplay("12", [
-        // Archived at version 3, then an event from before the transition
-        // arrives behind it: the version cannot tell them apart, since a
-        // transition leaves it where it was, and the time each was written
-        // can. A follow and a drain on one core meet this shape when the
-        // drain writes an item it read ahead of the stream.
+        // An event from before the transition arrives behind an archive at version 3: a transition leaves the version where it was, so only the time each was written tells them apart.
         copyItemEvent(
           "11",
           "item.created",
@@ -264,9 +242,7 @@ describe("catch-up replays from the cursor", () => {
       "GET",
       "/events",
       copyReplay("13", [
-        // Version 3 lands, then version 2 arrives behind it: a shape the
-        // real server does not produce, since it delivers ids in order,
-        // and one the device still takes by the version, not by arrival.
+        // Version 3 lands, then version 2 arrives behind it, and the device still takes it by the version, not by arrival.
         copyItemEvent(
           "11",
           "item.created",
@@ -285,8 +261,7 @@ describe("catch-up replays from the cursor", () => {
             properties: { title: "row", body: "the older body" },
           }),
         ),
-        // A third item, so the count assertions below are about the skip
-        // rather than about a stream that carried one event.
+        // A third item, so the count assertions are about the skip and not a stream that carried one event.
         copyItemEvent(
           "13",
           "item.created",
@@ -319,9 +294,7 @@ describe("catch-up replays from the cursor", () => {
       ).toBe("the newer body");
     }
 
-    // Skipping is a success, not a failure: the cursor moves past the event
-    // so the next catch-up resumes after it. A cursor left behind would
-    // fetch the same stale event forever.
+    // Skipping is a success: the cursor moves past the event, and one left behind would fetch the same stale event forever.
     expect(
       caught.value.cursor,
       "the cursor stopped at the stale event, so every later catch-up replays it and never reaches the head",
@@ -399,8 +372,7 @@ describe("catch-up replays from the cursor", () => {
           "item.created",
           wireItem({ id: "row", version: 1 }),
         ),
-        // A tag write moves `updated_at` and not the version, so this frame
-        // carries the version the device already holds.
+        // A tag write moves `updated_at` and not the version, so this frame carries the version the device already holds.
         copyItemEvent(
           "12",
           "metadata.changed",
@@ -450,8 +422,6 @@ describe("catch-up replays from the cursor", () => {
       "GET",
       "/events",
       copyReplay("11", [
-        // Another device changed the body. This one has a title edit queued
-        // and unanswered.
         copyItemEvent(
           "11",
           "item.updated",
@@ -572,9 +542,6 @@ describe("catch-up replays from the cursor", () => {
       head: "10",
       items: { "core.note": [{ item: hydrated }] },
     });
-    // The server holds a later version and will not resolve this edit
-    // itself, so the edit is blocked `conflict_unresolved` and stays in the
-    // queue for a release.
     const snapshot = {
       id: "row",
       version: 2,
@@ -662,9 +629,7 @@ describe("catch-up replays from the cursor", () => {
     server.copyAnswer(
       "GET",
       "/events",
-      // Two events and then the stream ends: the connection a laptop loses
-      // when it sleeps. The second is older than the item it names, so it
-      // changes nothing and is not reported.
+      // Two events then the stream ends, as when a laptop sleeps; the second is older than the item it names, so it changes nothing and is not reported.
       (request) => {
         resumedFrom.push(request.headers["last-event-id"]);
         return {
@@ -693,7 +658,6 @@ describe("catch-up replays from the cursor", () => {
           ],
         };
       },
-      // A connection dropped before it answered.
       (request) => {
         resumedFrom.push(request.headers["last-event-id"]);
         return { kind: "drop" };
@@ -723,8 +687,7 @@ describe("catch-up replays from the cursor", () => {
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
     const follow = device.holdFollow(10);
     try {
-      // As it arrives: the change is told while the stream is still held,
-      // not when the follow ends.
+      // The change is told while the stream is still held, not when the follow ends.
       await vi.waitFor(
         () => {
           expect(
@@ -755,8 +718,7 @@ describe("catch-up replays from the cursor", () => {
       ["item.updated", "row", "11"],
       ["item.created", "arrived", "13"],
     ]);
-    // Each stream after the first asks from the event before 12, the last
-    // the copy took (`device/stream-asks-before-last`).
+    // Each stream after the first asks from the event before 12, the last the copy took.
     expect(
       resumedFrom,
       "the stream was opened again from somewhere other than the last event applied, so an event in between is lost or applied twice",
@@ -787,8 +749,6 @@ describe("catch-up replays from the cursor", () => {
         ],
       },
     });
-    // The same event the catch-up fixture applies beneath a waiting write,
-    // here on the path a held stream takes.
     server.copyAnswer(
       "GET",
       "/events",
@@ -924,7 +884,6 @@ describe("catch-up replays from the cursor", () => {
           "item.created",
           wireItem({ id: "other-tier", tier: "feed" }),
         ),
-        // An item the copy holds, moved out of the slice's tier.
         copyItemEvent(
           "14",
           "item.updated",
@@ -969,8 +928,6 @@ describe("catch-up replays from the cursor", () => {
     const { server, device } = harness;
     scriptHydration(server, { head: "10" });
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
-    // Had at once, then a failing server and a dropped connection, then a
-    // stream held open.
     server.copyAnswer(
       "GET",
       "/events",
@@ -998,11 +955,6 @@ describe("catch-up replays from the cursor", () => {
     expect(lost?.reason, "the caller was not told why").toContain("503");
   });
 
-  /**
-   * Takes every create, answering with the item it was sent, and answers a
-   * read of each item it took. The answers `ahead` makes from the taking
-   * answer go first, one per create.
-   */
   function takeCreates(
     server: Harness["server"],
     ahead: (
@@ -1437,8 +1389,6 @@ describe("catch-up replays from the cursor", () => {
     harness = await startHarness("follow-backoff");
     const { server, device } = harness;
     scriptHydration(server, { head: "10" });
-    // A server that ends every stream the moment it opens, and later one
-    // that fails and then refuses.
     let next: Answer[] = [];
     const opened: number[] = [];
     server.copyAnswer("GET", "/events", () => {
@@ -1478,7 +1428,6 @@ describe("catch-up replays from the cursor", () => {
       });
     }
 
-    // A server failing is asked again, and the report says so.
     next = [
       refusal(503, "unavailable", "busy"),
       { kind: "sse", frames: [connected] },
@@ -1498,7 +1447,6 @@ describe("catch-up replays from the cursor", () => {
       ).toContain("503");
     }
 
-    // An answer that no retry changes ends the follow and says so.
     next = [
       refusal(503, "unavailable", "busy"),
       refusal(405, "method_not_allowed", "not here"),
@@ -1570,8 +1518,7 @@ describe("catch-up replays from the cursor", () => {
       release();
       await follow.stop();
     }
-    // The second stream asks from the event before 11, the last the copy
-    // took (`device/stream-asks-before-last`).
+    // The second stream asks from the event before 11, the last the copy took.
     expect(lastEventIds(harness)).toEqual(["(none)", "10", "10", "10"]);
     const held = await device.get("arrived");
     expect(held.ok && held.value).toMatchObject({ id: "arrived", version: 1 });
@@ -1975,8 +1922,6 @@ describe("catch-up replays from the cursor", () => {
     server.copyAnswer(
       "GET",
       "/events",
-      // The head is 20 and the stream carries two events and then ends, which
-      // is what a dropped connection looks like from the reading end.
       copyIncompleteReplay("20", [
         copyItemEvent("11", "item.created", wireItem({ id: "a" })),
         copyItemEvent("12", "item.created", wireItem({ id: "b" })),
@@ -1991,8 +1936,7 @@ describe("catch-up replays from the cursor", () => {
     expect(status.ok ? status.value.event_cursor : null).toBe("12");
 
     await device.catchUp();
-    // From the event before 12, the last it took
-    // (`device/stream-asks-before-last`).
+    // From the event before 12, the last it took.
     expect(
       lastEventIds(harness),
       "the next catch-up resumed from somewhere other than the last event applied, so a stream that ends early loses everything between",
@@ -2032,8 +1976,7 @@ describe("catch-up replays from the cursor", () => {
     ).toBe(14);
 
     const resumed = await device.catchUp();
-    // The last event it took is 14, skipped, so it asks from the one before
-    // (`device/stream-asks-before-last`).
+    // The last event it took is 14, skipped, so it asks from the one before.
     expect(
       lastEventIds(harness).at(-1),
       "the next catch-up resumed from somewhere other than the event before the last one the device took",
@@ -2158,9 +2101,7 @@ describe("catch-up ends on the replay's marker", () => {
       again.ok ? [again.value.applied, again.value.cursor] : again,
       "the next catch-up did not resume from the marker's cursor",
     ).toEqual([0, "14"]);
-    // 11 is the last event it took, so the next stream asks from the event
-    // before it (`device/stream-asks-before-last`) and takes nothing up to
-    // the marker's cursor again.
+    // 11 is the last event it took, so the next stream asks from the event before it.
     expect(
       lastEventIds(harness),
       "the next catch-up did not ask from the event before the last one it took",
@@ -2200,7 +2141,6 @@ describe("catch-up ends on the replay's marker", () => {
     const { server, device } = harness;
     scriptHydration(server, { head: "10" });
     server.copyAnswer("GET", "/events", {
-      // A malformed marker cannot certify completion or keep a readable copy.
       kind: "sse",
       hold: true,
       frames: [connected, copyStreamLive(null)],
@@ -2363,9 +2303,6 @@ describe("catch-up keeps the copy to its slice", () => {
     harness = await startHarness("entering-by-retype");
     const { server, device } = harness;
     scriptHydration(server, { head: "10", items: { "core.note": [] } });
-    // An item the copy never held, now of a type the slice declares: a retype
-    // into the slice. Its frame carries its tags; its edges are its own and
-    // no frame carries them.
     const entered = wireItem({ id: "entered", version: 3 });
     server.copyAnswer(
       "GET",
@@ -2411,8 +2348,6 @@ describe("catch-up keeps the copy to its slice", () => {
     harness = await startHarness("entering-by-tier");
     const { server, device } = harness;
     scriptHydration(server, { head: "10", items: { "core.note": [] } });
-    // A note the copy never held because it was in the feed, now moved to
-    // the library the slice holds.
     const moved = wireItem({ id: "moved", tier: "library", version: 2 });
     server.copyAnswer(
       "GET",
@@ -3694,7 +3629,6 @@ describe("catch-up keeps the copy to its slice", () => {
     expect(created.ok, JSON.stringify(created)).toBe(true);
     if (!created.ok) return;
     const local = created.value.item_id ?? "";
-    // The pin's read, then the read back after the refusal.
     server.copyAnswer(
       "GET",
       `/items/${local}`,
@@ -4371,7 +4305,6 @@ describe("a cursor the log no longer holds", () => {
       "the device subscribed again after being told its cursor had aged out, which replays from a point the log cannot serve and quietly returns nothing",
     ).toBe(1);
 
-    // And the remedy is a hydration, which the device can still perform.
     const again = await device.hydrate(["core.note"], "library");
     expect(
       again.ok,
@@ -4456,9 +4389,6 @@ describe("a cursor the log no longer holds", () => {
     const queuedExpired = await device.queue();
     expect(queuedExpired).toEqual(queuedBefore);
 
-    // The copy still holds what it held, so it answers, and says the answer
-    // may be out of date: a person keeps their data in reach while the copy
-    // refills, and an app can tell them what they see may have changed.
     const after = await device.listAnswer();
     expect(
       after.ok,
@@ -4475,12 +4405,7 @@ describe("a cursor the log no longer holds", () => {
     expect(found.ok, JSON.stringify(found)).toBe(true);
     expect(found.ok && found.value.completeness).toBe("stale");
 
-    // What the report says about a store in this state. `stale` and not
-    // `never`, which is a copy that holds nothing, nor `complete`, which is
-    // a copy that can still be kept current, nor `expired`, which is a copy
-    // whose reads are refused: this one holds its slice and its items,
-    // answers from them, and can no longer follow the server. A caller
-    // deciding whether to keep answering from it reads the word.
+    // `stale` and not `never` (holds nothing), `complete` (can still follow) or `expired` (reads refused): this copy holds its slice and items but can no longer follow the server.
     const reported = await device.status();
     expect(
       reported.ok,
@@ -4491,12 +4416,7 @@ describe("a cursor the log no longer holds", () => {
         reported.value.hydration,
         "an aged-out store did not report itself as stale, so a caller weighing whether the copy in hand is worth anything is told the wrong thing about it",
       ).toBe("stale");
-      // The witness for the word. `stale` is only worth having on a
-      // store that has something in it: with the slice and the items gone,
-      // it would describe an empty store and promise items that are not there.
-      // The items, not only the declaration — the declaration survives a
-      // store with nothing in it, and what the word promises a caller is
-      // that the copy in hand is still worth something.
+      // The witness for the word: `stale` is worth having only on a store with items in it, since the declaration survives a store with nothing in it.
       expect(
         reported.value.slice_types,
         "the report says the slice is empty as well, so `stale` is a guess rather than a reading of what the store holds",
@@ -4511,8 +4431,6 @@ describe("a cursor the log no longer holds", () => {
       ).toBeNull();
     }
 
-    // And a hydration fills the same copy again rather than clearing it
-    // first, so the person's items stay in reach the whole time.
     const refilled = await device.hydrate(["core.note"], "library");
     expect(refilled.ok, JSON.stringify(refilled)).toBe(true);
     expect(
@@ -4541,13 +4459,6 @@ describe("a cursor the log no longer holds", () => {
   });
 });
 
-/**
- * A server restored from a backup holds a log that ends behind the copy's
- * cursor, and another instance started at the same address holds another
- * log altogether. Either way the copy holds items the server does not, and
- * misses items it does; a catch-up that ended cleanly would leave it
- * reporting itself current for good.
- */
 describe("a server that is not the one the copy followed", () => {
   const OTHER_INSTANCE = "00000000-0000-7000-8000-0000000000ff";
 
@@ -4605,8 +4516,6 @@ describe("a server that is not the one the copy followed", () => {
       head: "10",
       items: { "core.note": [{ item: { id: "first" } }] },
     });
-    // What the real server answers a cursor past its head: the head it
-    // holds, then the terminal frame.
     server.copyAnswer("GET", "/events", {
       kind: "sse",
       frames: [connected, copyStreamCursor("7"), cursorAhead("10", "7")],
@@ -4705,8 +4614,6 @@ describe("a server that is not the one the copy followed", () => {
     const caught = await device.catchUp();
     expect(caught.ok, JSON.stringify(caught)).toBe(true);
 
-    // A log that has run past the copy's cursor, whose copy marker names
-    // another instance though the root still names the copy's own.
     marked = OTHER_INSTANCE;
     server.copyAnswer("GET", "/events", () => replayFromInstance("40"));
     const waiting = await queued(harness);
@@ -4717,7 +4624,6 @@ describe("a server that is not the one the copy followed", () => {
       waiting,
     );
 
-    // A fresh instance at the same address, whose root names it.
     instance = OTHER_INSTANCE;
     server.copyAnswer("GET", "/events", () => replayFromInstance("40"));
     expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);
@@ -4732,7 +4638,6 @@ describe("a server that is not the one the copy followed", () => {
         .length,
     ).toBeGreaterThan(ownEvents);
 
-    // A follow meets another instance and ends as the catch-up did.
     instance = SCRIPTED_INSTANCE;
     const asked = server.requests.filter(
       (request) => request.pathname === "/events",
@@ -5152,8 +5057,7 @@ describe("what a held stream takes and tells", () => {
           .filter((change) => !change.event.startsWith("server."))
           .map((change) => change.cursor),
     ).toEqual(["11", "12"]);
-    // Opened again from the event before 11, the last it took
-    // (`device/stream-asks-before-last`).
+    // Opened again from the event before 11, the last it took.
     expect(lastEventIds(harness).slice(2, 4)).toEqual(["10", "10"]);
   });
 

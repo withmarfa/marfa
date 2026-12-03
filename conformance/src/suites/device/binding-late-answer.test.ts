@@ -17,13 +17,7 @@ import {
 } from "../../device/marfa-answers.js";
 import { BUILT_FOR } from "../../device/scripted-server.js";
 
-/**
- * An answer that arrives after the call it was for has gone on without it.
- * The command ends a call before another can begin, because it holds the
- * working copy for as long as the call runs; a binding runs the next call on
- * the copy while the first still waits on the server, which is where an
- * answer can come late.
- */
+/** The command holds the copy for a call's whole run; a binding runs the next call while the first waits on the server, which is where an answer comes late. */
 
 let harness: BindingHarness | undefined;
 
@@ -69,8 +63,6 @@ describe("an answer that comes late", () => {
       expect(asked, "the drain did not ask which instance it is").toBe(1);
     });
 
-    // The server is now another instance, and a hydration begins to replace
-    // the copy from it.
     instance.now = "instance-after";
     events.set(
       servedBy("instance-after", copyHeadRead("10")),
@@ -86,7 +78,6 @@ describe("an answer that comes late", () => {
       "the hydration had not begun to replace the copy",
     ).toEqual(["in_progress", "instance-after"]);
 
-    // The answer comes now.
     lateRoot();
     const late = await drain;
     expect(
@@ -142,7 +133,6 @@ describe("the answer to a write a stopped drain left in flight", () => {
       "a stopped drain waited on the write it had in flight",
     ).toBe("canceled");
 
-    // The server answers now, with the drain gone.
     release();
     await untilReached(device, "answer-dropped");
     const left = await device.queue();

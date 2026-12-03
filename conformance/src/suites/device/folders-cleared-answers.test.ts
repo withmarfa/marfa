@@ -12,12 +12,6 @@ import {
   sentEdgeWrites,
 } from "./folders.shared.js";
 
-/**
- * A folder takes the writes the server answered out of its queue once it has
- * recorded what it needs from them, so a folder that has sent many edits
- * holds no more than the writes still to be answered and those it keeps.
- */
-
 let harness: FolderHarness | undefined;
 
 afterEach(async () => {
@@ -88,7 +82,6 @@ describe("a folder's answered writes", () => {
       ["update_item", editedId, "accepted"],
     ]);
 
-    // A push with nothing to send clears the last push's answer too.
     const quiet = await harness.folder.push();
     expect(quiet.ok, JSON.stringify(quiet)).toBe(true);
     const after = await harness.folder.device().queue();
@@ -113,7 +106,6 @@ describe("a folder's answered writes", () => {
 });
 
 describe("a folder's refused edge creates", () => {
-  /** A folder of two notes, its first naming nothing yet. */
   async function twoNotes(label: string) {
     const edges = new EdgeDoor();
     harness = await folderHarness(label, { events: [edges.stream()] });
@@ -158,7 +150,6 @@ describe("a folder's refused edge creates", () => {
     expect(await refused(made)).toHaveLength(1);
     expect((await statusOf(made, "Source.md")).flag).toBe("refused");
 
-    // The file stops naming it, so no file shows the refusal.
     edit(made, "Source.md", `about: "[[${target}]]"\n`, "");
     expect((await made.folder.push()).ok).toBe(true);
     expect((await statusOf(made, "Source.md")).flag).toBeUndefined();
@@ -168,7 +159,6 @@ describe("a folder's refused edge creates", () => {
       "the witness: it stays while the copy does not hold the edge",
     ).toHaveLength(1);
 
-    // Another machine makes the edge, which the next push reads.
     edges.placing = undefined;
     edges.create({
       id: "01a00000-0000-7000-8000-0000000e0001",

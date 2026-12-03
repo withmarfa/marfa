@@ -16,7 +16,6 @@ afterEach(async () => {
   await server.stop();
 });
 
-/** The settings that name the receiver as an OTLP collector and nothing else. */
 function otlpOnly(): Record<string, string> {
   const { OTEL_SDK_DISABLED, OTEL_EXPORTER_OTLP_ENDPOINT } = sinks.env();
   return {
@@ -25,7 +24,6 @@ function otlpOnly(): Record<string, string> {
   };
 }
 
-/** The settings that name the receiver as a PostHog project and nothing else. */
 function postHogOnly(): Record<string, string> {
   const { OTEL_SDK_DISABLED, MARFA_POSTHOG_HOST, MARFA_POSTHOG_PROJECT_TOKEN } =
     sinks.env();
@@ -40,13 +38,11 @@ function cli(env: Record<string, string>): Cli {
   return new Cli(requireBinary(), server.url, KEY).withEnv(env);
 }
 
-/** A command that fails: a 404 for an item the server does not hold. */
 const failing = () => {
   server.answer("GET", "/items/gone", refusal(404, "not_found", "none"));
   return ["--json", "items", "get", "gone"];
 };
 
-/** Everything the receiver was sent, whatever it was sent as. */
 function received(): number {
   return (
     sinks.traces.length +

@@ -8,13 +8,7 @@ import type { BindingDevice } from "../../device/binding-adapter.js";
 import type { BindingHarness } from "./harness.js";
 import { bindingHarness, untilHeld } from "./binding.shared.js";
 
-/**
- * A read of the catalog while a refresh replaces it. The refresh is held
- * inside its transaction by the engine's own hold point, and the catalog is
- * read by a reading handle in a process of its own, as an app's helper reads
- * the store its app writes. The command cannot hold the writer there, so it
- * cannot read at that moment.
- */
+/** The refresh is held inside its transaction by the engine's own hold point, and a reading handle in a process of its own reads the catalog, since the command cannot hold the writer there. */
 
 let harness: BindingHarness | undefined;
 
@@ -23,7 +17,6 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** The ids of the item types a handle reads, and the catalog version it reads them at. */
 async function catalogOf(
   device: BindingDevice,
 ): Promise<{ types: string[]; version: number | undefined }> {
@@ -65,7 +58,6 @@ describe("reading the catalog while a refresh replaces it", () => {
     const refreshing = device.catchUp();
     await untilHeld(device, "catalog-replacing");
 
-    // The refresh has written the types it holds and not the rest.
     const during = await catalogOf(reader);
     expect(
       during,
