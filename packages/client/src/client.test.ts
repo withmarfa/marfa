@@ -12,13 +12,9 @@ import {
 interface Answer {
   status?: number;
   body?: string | null;
-  /** The contract header's value, or `null` to send none. */
   contract?: string | null;
 }
 
-/** A server that answers every request with an empty page, stamped with
- *  this client's contract unless told otherwise, recording what it was
- *  asked. */
 function stubServer(answer: (path: string) => Answer = () => ({})) {
   const seen: {
     url: string;
@@ -47,8 +43,6 @@ function stubServer(answer: (path: string) => Answer = () => ({})) {
   return { seen, redirects, fetch };
 }
 
-/** A server that stores whatever it is sent, recording the bytes and the
- *  `Content-Type` exactly as they reached `fetch`. */
 function recordingServer() {
   const sent: { contentType: string | null; bytes: Uint8Array }[] = [];
   const fetch = async (input: string | URL | Request, init?: RequestInit) => {
@@ -87,8 +81,6 @@ describe("the contract check", () => {
   });
 
   it("refuses a success that names no contract", async () => {
-    // A page from something that is not the server, answered 200: a
-    // captive portal, a misrouted proxy.
     const server = stubServer(() => ({
       contract: null,
       body: "<html>sign in to the network</html>",
@@ -168,7 +160,6 @@ describe("the contract check", () => {
   });
 
   it("reads an answer on its own contract, sending only the call, with the bearer", async () => {
-    // The witness: the same client against the contract it was generated for.
     const server = stubServer();
     const client = make(server, "https://marfa.example/");
     const first = await client.GET("/edge-types");
@@ -208,7 +199,6 @@ describe("the contract check", () => {
       null,
       null,
     ]);
-    // The witness: another door names it.
     await client.GET("/edge-types");
     expect(server.seen.map((request) => request.contract)).toEqual([
       null,
@@ -241,8 +231,6 @@ describe("what a caller's own code sees", () => {
     await expect(client.GET("/edge-types")).rejects.toBeInstanceOf(
       ContractMismatchError,
     );
-    // The request was seen without the bearer, which the server did get;
-    // the answer on another contract never reached the middleware.
     expect(seen).toEqual([{ authorization: null, read: false }]);
     expect(server.seen[0]?.authorization).toBe("Bearer k");
   });
@@ -285,7 +273,6 @@ describe("where the credential goes", () => {
     const client = make(server);
     for (const elsewhere of [
       "https://elsewhere.example",
-      // A host that begins with this one's name is another host.
       "https://marfa.example.elsewhere.example",
     ]) {
       await expect(
@@ -293,7 +280,6 @@ describe("where the credential goes", () => {
       ).rejects.toThrow(/refuses to send/);
     }
     expect(server.seen).toEqual([]);
-    // The witness: the same client does send under its own base URL.
     await client.GET("/edge-types");
     expect(server.seen.map((r) => r.url)).toEqual(["/edge-types"]);
   });
@@ -318,8 +304,6 @@ describe("where the credential goes", () => {
     const server = stubServer();
     expect(() => make(server, "https://marfa.example/?x=1")).toThrow(TypeError);
     expect(() => make(server, "https://marfa.example/#top")).toThrow(TypeError);
-    // An empty query or fragment parses to none, and would still end the
-    // path every call is appended to.
     expect(() => make(server, "https://marfa.example/?")).toThrow(TypeError);
     expect(() => make(server, "https://marfa.example/#")).toThrow(TypeError);
     expect(() => make(server, "ftp://marfa.example")).toThrow(TypeError);
@@ -337,7 +321,6 @@ describe("where the credential goes", () => {
       `=${secret}`,
       "",
     ];
-    // The witness: the platform's own refusal of the first quotes it whole.
     expect(() => new Headers({ Authorization: `Bearer ${injected}` })).toThrow(
       secret,
     );
@@ -397,14 +380,12 @@ describe("where the credential goes", () => {
       ).rejects.toThrow(/names no resource/);
     }
     expect(server.seen).toEqual([]);
-    // The witness: an ordinary identifier on the same door is sent.
     await client.GET("/items/{id}", { params: { path: { id: "i" } } });
     expect(server.seen.map((r) => r.url)).toEqual(["/items/i"]);
   });
 
   it("types its calls from the document", () => {
     const client = make(stubServer());
-    // Checked by the compiler when the package typechecks.
     const typed = () => {
       // @ts-expect-error: no such path in the document
       void client.GET("/nowhere");
@@ -422,7 +403,6 @@ describe("an item's tables", () => {
 
   it("types the five table operations from the document", () => {
     const client = make(stubServer());
-    // Checked by the compiler when the package typechecks.
     const typed = () => {
       void client.GET("/items/{id}/tables", item);
       void client.GET("/items/{id}/tables/{table}/rows", {
@@ -492,7 +472,6 @@ describe("an item's tables", () => {
 });
 
 describe("a body of bytes", () => {
-  // A PNG signature and three more bytes: not text, and not JSON.
   const png = [
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x7f,
   ];
@@ -561,7 +540,6 @@ describe("a body of bytes", () => {
     const server = recordingServer();
     const archive = new TextEncoder().encode("manifest.json");
     await make(server).POST("/restore", { body: archive });
-    // The same door reached through `request`, method in lower case.
     await make(server).request("post", "/restore", {
       body: archive,
     });
@@ -572,8 +550,6 @@ describe("a body of bytes", () => {
   });
 
   it("still sends a JSON body as JSON", async () => {
-    // The witness that the bytes above were not simply left alone because
-    // nothing is serialized: an object body is encoded as before.
     const server = recordingServer();
     const item = { type: "task", properties: { title: "a" } };
     await make(server).POST("/items", { body: item });

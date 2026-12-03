@@ -12,16 +12,10 @@ import type { paths } from "./generated/schema.js";
 export type { components, operations, paths } from "./generated/schema.js";
 export { CONTRACT_VERSION };
 
-/**
- * The header every answer carries its contract version in, and every request
- * this client sends names its own in, but a read of `/` and of `/health`.
- */
+/** The header that carries the contract version, on every request but `/` and `/health` and on every answer. */
 export const CONTRACT_HEADER = "X-Marfa-Contract";
 
-/**
- * An answer came from a server on another contract, or named none. Its body
- * may be shaped in ways this client cannot read, so it is not handed on.
- */
+/** An answer came from a server on another contract, or named none. */
 export class ContractMismatchError extends Error {
   constructor(
     /** The header as it arrived, or `null` when the answer carried none. */
@@ -53,15 +47,10 @@ export interface ClientOptions {
 
 export type MarfaClient = Client<paths>;
 
-/** RFC 6750's `b64token`: what may follow `Bearer ` in the header. */
+// RFC 6750 `b64token`
 const BEARER = /^[A-Za-z0-9\-._~+/]+=*$/;
 
-/**
- * Refuse a credential no bearer can carry, here rather than inside `fetch`,
- * whose refusal quotes the whole header value and so puts the secret in an
- * error an app may show or log. This message names where the fault is and
- * never what the credential holds.
- */
+// Checked here because fetch's own refusal quotes the whole header value, secret included.
 function checkCredential(credential: string): void {
   if (BEARER.test(credential)) return;
   if (credential === "") {
@@ -76,24 +65,16 @@ function checkCredential(credential: string): void {
 }
 
 /**
- * A typed client for one instance. Every request but a read of `/` and of
- * `/health` names the contract version this client was generated for, so a
- * server on another one refuses it before acting. Every answer is checked
- * for that version, and one that names another, or a success that names none,
- * is refused with {@link ContractMismatchError} rather than read. An error
- * answer with no header is handed on as it came, since a proxy in front of
- * the server answers without one and its status is still the truth. The
- * credential is sent only under the configured `baseUrl`, and never after a
- * redirect.
- *
- * Both are done where the request leaves and the answer arrives, inside the
- * client's own `fetch`, so middleware a caller adds with `use` sees a request
- * without the credential and an answer already checked.
+ * A typed client for one instance. Requests name the contract version this
+ * client was generated for. An answer that names another version, or a
+ * success that names none, throws {@link ContractMismatchError}. An error
+ * answer with no header is returned as it came. The credential goes only to
+ * URLs under `baseUrl` and is never sent after a redirect. Middleware added
+ * with `use` sees requests without the credential and answers already checked.
  */
 export function createClient(options: ClientOptions): MarfaClient {
   const fetcher = options.fetch ?? globalThis.fetch;
-  // Checked on the text as given: an empty query or fragment parses to none,
-  // and would still end the path the calls are appended to.
+  // Tested on the text: an empty query or fragment parses to none.
   if (/[?#]/.test(options.baseUrl)) {
     throw new TypeError(
       "baseUrl names where the instance is served, with no query or fragment",
@@ -104,12 +85,10 @@ export function createClient(options: ClientOptions): MarfaClient {
     throw new TypeError(`baseUrl must be http or https, not ${base.protocol}`);
   }
   const baseUrl = base.href.replace(/\/+$/, "");
-  // Held, so a caller changing its options later sends nothing unchecked.
+  // Copied so that a later change to `options` cannot send an unchecked value.
   const credential = options.credential;
   checkCredential(credential);
-  // Normalized as a request's own URL is, and ending in a slash, so the
-  // comparison below is between two spellings of the same thing and a host
-  // that merely begins with this one is not under it.
+  // The trailing slash stops a host that only begins with this one matching.
   const root = new URL(`${baseUrl}/`).href;
   const expected = String(CONTRACT_VERSION);
 
@@ -117,14 +96,10 @@ export function createClient(options: ClientOptions): MarfaClient {
     const served = response.headers.get(CONTRACT_HEADER);
     if (served === expected) return response;
     if (served === null && !response.ok) return response;
-    // Released rather than left for the collector, which would hold the
-    // connection until it ran.
     await response.body?.cancel();
     throw new ContractMismatchError(served, response.status);
   };
 
-  // A read of the root or of `/health` says which contract a server speaks,
-  // so it names none of its own.
   const describesServer = (request: Request): boolean => {
     if (request.method !== "GET") return false;
     const path = request.url.slice(root.length).split(/[?#]/, 1)[0];
@@ -132,15 +107,11 @@ export function createClient(options: ClientOptions): MarfaClient {
   };
 
   const send = async (request: Request): Promise<Response> => {
-    // A per-request `baseUrl`, or a caller's middleware rewriting the URL,
-    // would otherwise carry the credential to another server.
     if (!request.url.startsWith(root)) {
       throw new Error(
         `This client is for ${baseUrl}; it refuses to send ${request.url}.`,
       );
     }
-    // A redirect is refused, so the credential never leaves the URL it was
-    // sent to.
     const headers = new Headers(request.headers);
     headers.set("Authorization", `Bearer ${credential}`);
     if (describesServer(request)) headers.delete(CONTRACT_HEADER);
@@ -152,8 +123,7 @@ export function createClient(options: ClientOptions): MarfaClient {
 
   const gate: Middleware = {
     onRequest({ params }) {
-      // A path segment of `.` or `..` survives encoding and is resolved
-      // away, sending the call to another route than the one named.
+      // `.` and `..` survive encoding and are resolved away by URL parsing.
       for (const value of Object.values(params.path ?? {})) {
         if (value === "." || value === "..") {
           throw new Error(
@@ -163,16 +133,13 @@ export function createClient(options: ClientOptions): MarfaClient {
       }
       return undefined;
     },
-    // A caller can hand one request a `fetch` of its own, which does not
-    // pass through `send`; its answer is still held here.
+    // A per-request `fetch` bypasses `send`, so its answer is checked here too.
     onResponse({ response }) {
       return hold(response);
     },
   };
-  // openapi-fetch would JSON-encode bytes into the text of an object, and
-  // the server would store that text as the upload. Every other body is
-  // left to it, with the headers its declaration omits but it reads to
-  // choose a form encoding over JSON.
+  // openapi-fetch would JSON-encode bytes; the headers are passed on because
+  // it reads them to choose a form encoding.
   const serialize = defaultBodySerializer as (
     body: unknown,
     headers?: Headers,
@@ -201,21 +168,13 @@ interface Init {
   headers?: HeadersOptions;
 }
 
-/**
- * Give a call that sends bytes the `Content-Type` its door declares, where
- * the caller named none, rather than the `application/json` openapi-fetch
- * sets on every body: the server stores a blob under the type it was sent
- * with, and refuses an archive sent as anything but its own. A Blob's own
- * type, where it has one, is the more exact name for its bytes.
- *
- * Done around each call because the serializer can change the body but not
- * the headers, and the middleware sees the headers but no longer the body.
- */
+// Replaces the `application/json` openapi-fetch sets on every body. It wraps
+// each call because a serializer cannot change headers and middleware no
+// longer sees the body.
 function labelBytes(client: MarfaClient): void {
   const label = (method: string, path: string, init?: Init) => {
     const body = init?.body;
     if (!init || !isBytes(body)) return init;
-    // A Blob's type is "" when it was made without one.
     const own = body instanceof Blob ? body.type : "";
     const type =
       own !== ""
@@ -224,8 +183,7 @@ function labelBytes(client: MarfaClient): void {
     return {
       ...init,
       headers: mergeHeaders({ "Content-Type": type }, init.headers),
-      // fetch refuses a streamed body unless told it is sent in one
-      // direction, before any answer is read.
+      // fetch refuses a streamed body without `duplex`.
       ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
     };
   };
@@ -249,17 +207,15 @@ function labelBytes(client: MarfaClient): void {
   }
 }
 
-/** One page of a list or a search, as every such door answers. */
+/** One page of a list or a search. */
 export interface Page<T> {
   data: T[];
   next_cursor: string | null;
 }
 
 /**
- * Every row of a list, page by page, following `next_cursor` until it is
- * `null`. A page can be short, or empty, with a cursor still to follow, so
- * the walk never stops on a short page. A cursor already followed is
- * refused, since following it again would never end.
+ * Every row of a list, following `next_cursor` until it is `null`. A short or
+ * empty page does not end the walk. Throws on a cursor already followed.
  */
 export async function* pages<T>(
   fetchPage: (cursor: string | undefined) => Promise<Page<T>>,
@@ -268,8 +224,6 @@ export async function* pages<T>(
   const followed = new Set<string>();
   for (;;) {
     const page = await fetchPage(cursor);
-    // Checked before a row is handed on: a page with no cursor to read is
-    // not one whose rows can be trusted to be the next ones.
     if (page.next_cursor !== null && typeof page.next_cursor !== "string") {
       throw new Error(
         "A page answered no next_cursor, so the walk cannot continue.",

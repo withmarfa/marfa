@@ -1,13 +1,5 @@
-/**
- * Write the client's types from the document, and the media type each door
- * that takes raw bytes declares for them.
- *
- * openapi-typescript types a `format: binary` schema as `string`, which is
- * what a caller would then send, and a string is not bytes. A request body
- * of that format is typed as the bytes `fetch` sends as they are instead, so
- * no caller needs a cast to upload. An answer of that format keeps the
- * generator's type: what it reads as comes from the call's `parseAs`.
- */
+// openapi-typescript types `format: binary` as `string`, so a request body of
+// that format is retyped as the bytes `fetch` sends as they are.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import openapiTS, { astToString, COMMENT_HEADER } from "openapi-typescript";
@@ -23,8 +15,6 @@ const BYTES = ts.factory.createUnionTypeNode(
   ),
 );
 
-// CI empties the folder before generating into it, to catch a file no
-// generator writes.
 mkdirSync(fileURLToPath(new URL("../src/generated/", import.meta.url)), {
   recursive: true,
 });
