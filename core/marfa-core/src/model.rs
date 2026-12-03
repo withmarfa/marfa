@@ -169,6 +169,8 @@ pub struct Item {
     pub capture_longitude: Option<f64>,
     /// When the item went to the bin, or a `system.*` item was revoked; absent outside that state, and for a row an archive restored to the bin without the time.
     pub trashed_at: Option<String>,
+    /// When the item was last brought back from the bin. Feed expiry leaves such an item alone for good.
+    pub restored_at: Option<String>,
     /// Advice for showing the item: a write to it is sent as any other is (`items/read-only-writable`).
     #[serde(default)]
     pub read_only: bool,
@@ -193,6 +195,7 @@ impl Item {
             capture_latitude: item.capture_latitude,
             capture_longitude: item.capture_longitude,
             trashed_at: item.trashed_at,
+            restored_at: item.restored_at,
             read_only: item.read_only,
             tags,
         })
@@ -205,6 +208,7 @@ impl Item {
             }
         } else if self.state == ItemState::Trashed {
             self.trashed_at = None;
+            self.restored_at = Some(at.to_string());
         }
         self.state = state;
     }
@@ -226,6 +230,7 @@ impl Item {
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
             trashed_at: self.trashed_at.clone(),
+            restored_at: self.restored_at.clone(),
             read_only: self.read_only,
             edges: None,
         }
@@ -767,6 +772,7 @@ impl Draft {
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
             trashed_at: (self.state == Some(ItemState::Trashed)).then(crate::store::now_iso),
+            restored_at: None,
             read_only: false,
             edges: None,
         }

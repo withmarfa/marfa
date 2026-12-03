@@ -17,8 +17,8 @@
 //!   `schema_version` as `i64`; `source`; `source_id` as an optional text;
 //!   `occurred_at`, `created_at` and `updated_at`; `tags` as a `u32` count and
 //!   that many texts; `capture_latitude` and `capture_longitude` as optional
-//!   `f64`; `trashed_at` as an optional text; `read_only` as one byte (0
-//!   false, 1 true); `title`, `body` and `unreadable_properties` as optional
+//!   `f64`; `trashed_at` and `restored_at` as optional texts; `read_only`
+//!   as one byte (0 false, 1 true); `title`, `body` and `unreadable_properties` as optional
 //!   texts.
 //! - A text: a `u32` length in bytes, then its UTF-8.
 //! - An optional: one byte, 0 for none or 1 followed by the value.
@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 /// The layout's version.
 /// A change to the layout, or to `Item` or `JsonValue`, changes it, and the Swift package refuses a buffer of another version.
-pub(crate) const FORMAT: u32 = 3;
+pub(crate) const FORMAT: u32 = 4;
 
 pub(crate) fn pack(rows: &[(Item, Shown)]) -> Vec<u8> {
     let mut packer = Packer(Vec::with_capacity(8 + rows.len() * 256));
@@ -120,6 +120,7 @@ impl Packer {
         self.optional_f64(item.capture_latitude);
         self.optional_f64(item.capture_longitude);
         self.optional_text(item.trashed_at.as_deref());
+        self.optional_text(item.restored_at.as_deref());
         self.byte(u8::from(item.read_only));
         self.optional_text(shown.title.as_deref());
         self.optional_text(shown.body.as_deref());
@@ -253,6 +254,7 @@ impl Reader<'_> {
             capture_latitude: self.optional(Self::f64),
             capture_longitude: self.optional(Self::f64),
             trashed_at: self.optional(Self::text),
+            restored_at: self.optional(Self::text),
             read_only: match self.byte() {
                 0 => false,
                 1 => true,
@@ -341,6 +343,7 @@ mod tests {
             capture_latitude: Some(51.5),
             capture_longitude: Some(-0.12),
             trashed_at: Some("2026-01-04T00:00:00Z".into()),
+            restored_at: Some("2026-01-05T00:00:00Z".into()),
             read_only: true,
         };
         let shown = Shown {
@@ -364,6 +367,7 @@ mod tests {
             capture_latitude: None,
             capture_longitude: None,
             trashed_at: None,
+            restored_at: None,
             read_only: false,
             ..item
         };

@@ -106,6 +106,7 @@ pub struct Item {
     /// When the item went to the bin; none outside it, and for a row an archive restored to the bin without the time.
     #[uniffi(default = None)]
     pub trashed_at: Option<String>,
+    pub restored_at: Option<String>,
     /// Whether a connector holds the item read only, as the server last answered it, so an app can show it as not editable.
     /// A write to it is still taken and sent.
     #[uniffi(default = false)]
@@ -1979,6 +1980,7 @@ fn item(item: marfa_core::Item, shown: marfa_core::Shown) -> Item {
         capture_latitude: item.capture_latitude,
         capture_longitude: item.capture_longitude,
         trashed_at: item.trashed_at,
+        restored_at: item.restored_at,
         read_only: item.read_only,
         title: shown.title,
         body: shown.body,

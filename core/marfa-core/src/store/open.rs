@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -22,6 +22,7 @@ pub(super) const UPGRADES: &[&str] = &[
     HOLDS_WAIT_ON,
     MADE_FOR_AND_ORDER,
     CLAIM_ANCHOR,
+    ITEM_RESTORED_AT,
 ];
 
 const JOURNAL_BY_ITEM: &str = "
@@ -126,8 +127,10 @@ ALTER TABLE queue ADD COLUMN unanswered_sent_at INTEGER;
 ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
+const ITEM_RESTORED_AT: &str = "ALTER TABLE items ADD COLUMN restored_at TEXT;";
+
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if found == SCHEMA_VERSION {
+    if found == SCHEMA_VERSION || found == 15 {
         Some((&[], ""))
     } else if found == 14 {
         Some((&["unanswered_sent_at", "claim_anchor"], ""))

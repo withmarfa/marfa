@@ -80,6 +80,7 @@ pub struct Item {
     pub capture_longitude: Option<f64>,
     /// When it went to the bin; absent outside it.
     pub trashed_at: Option<String>,
+    pub restored_at: Option<String>,
     /// Whether a connector holds it read only, as the server last answered.
     pub read_only: bool,
 }
@@ -1452,6 +1453,7 @@ fn item(item: marfa_core::Item) -> Item {
         capture_latitude: item.capture_latitude,
         capture_longitude: item.capture_longitude,
         trashed_at: item.trashed_at,
+        restored_at: item.restored_at,
         read_only: item.read_only,
     }
 }

@@ -35,7 +35,18 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+pub fn as_schema_15(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE items DROP COLUMN restored_at;
+             PRAGMA user_version = 15;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_14(path: &std::path::Path) {
+    as_schema_15(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(
@@ -133,6 +144,7 @@ pub fn wire_item(id: &str, type_: &str, state: &str, occurred_at: &str, props: V
         capture_latitude: None,
         capture_longitude: None,
         trashed_at: (state == "trashed").then(|| occurred_at.into()),
+        restored_at: None,
         read_only: false,
         edges: None,
     }

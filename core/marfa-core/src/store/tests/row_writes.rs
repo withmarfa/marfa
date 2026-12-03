@@ -52,6 +52,7 @@ fn every_column_lands_in_its_own_field() {
         capture_latitude: Some(51.5),
         capture_longitude: Some(-0.25),
         trashed_at: Some("2032-04-04T04:04:04Z".into()),
+        restored_at: Some("2032-05-05T05:05:05Z".into()),
         read_only: true,
         edges: None,
     };
