@@ -19,15 +19,6 @@ import {
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import type { SseEvent } from "../../utils/sse.js";
 
-/**
- * A change to a credential the server cannot carry out or account for: a
- * browser sign-out, a key's mint, update and revoke, a consent and a grant's
- * withdrawal. The fault is the server's `fail:session-lookup` and
- * `fail:session-delete`, which fail a sign-out's session lookup or delete
- * once, or, where the change is one the audit log must account for, its
- * `fail:audit` and `fail:commit` faults, which fail the change's audit entry
- * or its commit once.
- */
 let server: FreshServer;
 let origin: string;
 
@@ -48,7 +39,6 @@ function signOut(cookie: string): Promise<Response> {
   });
 }
 
-/** Whether the session still counts on a sign-in page's door. */
 async function signedIn(cookie: string): Promise<boolean> {
   const response = await fetch(`${server.apiUrl}/owner/passkeys`, {
     headers: { cookie },
@@ -58,18 +48,13 @@ async function signedIn(cookie: string): Promise<boolean> {
   return response.status === 200;
 }
 
-/** Whether an answer tells the browser to drop its session cookie. */
 function clearsSession(response: Response): boolean {
   return response.headers
     .getSetCookie()
     .some((c) => /marfa_session=;|marfa_session=.*max-age=0/i.test(c));
 }
 
-/**
- * Runs `during` with the fault set, which fails once, and checks that it
- * acted: a fault aimed at an action no write recorded would let a change
- * through and pass for a refusal that never came.
- */
+// Fails once, and checks the fault acted: one aimed at an action no write recorded would pass for a refusal that never came.
 async function failing<T>(fault: string, during: () => Promise<T>): Promise<T> {
   await server.setFault(fault);
   try {
@@ -167,7 +152,6 @@ describe("a key change", () => {
 
 const NOTES = "core.note:read";
 
-/** The grants `GET /grants` lists, by client. */
 async function grantFor(clientId: string): Promise<string | undefined> {
   const response = await fetch(`${server.apiUrl}/grants`, {
     headers: { authorization: `Bearer ${server.managementKey}` },
@@ -179,7 +163,6 @@ async function grantFor(clientId: string): Promise<string | undefined> {
   return body.data.find((g) => g.client_id === clientId)?.id;
 }
 
-/** A person's decision on the consent screen, answered as it came. */
 function accept(cookie: string, consent: URL): Promise<Response> {
   return fetch(`${server.apiUrl}/auth/consent`, {
     method: "POST",
@@ -197,7 +180,6 @@ function accept(cookie: string, consent: URL): Promise<Response> {
   });
 }
 
-/** Whether a frame announces a grant's projection for `clientId`. */
 function announcesGrant(event: SseEvent, clientId: string): boolean {
   const item = (
     event.data as {
@@ -210,7 +192,6 @@ function announcesGrant(event: SseEvent, clientId: string): boolean {
   );
 }
 
-/** A note written as the stream's sentinel, and its id. */
 async function sentinel(): Promise<string> {
   const response = await fetch(`${server.apiUrl}/items`, {
     method: "POST",
@@ -350,7 +331,6 @@ describe("a grant's withdrawal", () => {
   });
 });
 
-/** Whether an answer sets any cookie at all. */
 function setsCookie(response: Response): boolean {
   return response.headers.getSetCookie().length > 0;
 }

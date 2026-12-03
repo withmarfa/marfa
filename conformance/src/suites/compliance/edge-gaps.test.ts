@@ -1,8 +1,3 @@
-/**
- * Answers of `POST /edges` and `GET /items/{id}/backrefs` that no other
- * fixture pins.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";

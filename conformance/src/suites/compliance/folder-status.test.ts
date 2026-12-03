@@ -247,7 +247,6 @@ describe("folder sync reports", () => {
     const created = rows.map((row) => row.created_at);
     expect(created, "newest first").toEqual([...created].sort().reverse());
 
-    // The same order by single-item pages, which a Set would not show.
     const paged: string[] = [];
     let cursor: string | null = null;
     do {
@@ -844,7 +843,6 @@ describe("folder sync reports", () => {
       expect(seventeenth.accepted).toBe(true);
       expect(await reported(id, reporter.id)).toEqual(range(1, 16));
 
-      // A held copy reported again takes the place of no other.
       await clock.advance(1_000);
       const again = await put(
         id,
@@ -854,7 +852,6 @@ describe("folder sync reports", () => {
       expect(again.accepted).toBe(true);
       expect(await reported(id, reporter.id)).toEqual(range(1, 16));
 
-      // Copy 1 is now the newest, so the next new copy replaces copy 2.
       await clock.advance(1_000);
       await put(id, { ...report, folder_store_id: copy(17) }, reporter.key);
       expect(await reported(id, reporter.id)).toEqual([
@@ -862,8 +859,7 @@ describe("folder sync reports", () => {
         ...range(3, 17),
       ]);
 
-      // Another sign-in on this folder, and this sign-in on another folder,
-      // count separately.
+      // Another sign-in on this folder, and this sign-in on another folder, count separately.
       for (let n = 0; n < 16; n++) {
         await put(id, { ...report, folder_store_id: copy(n) }, neighbor.key);
         await put(
@@ -920,7 +916,6 @@ describe("folder sync reports", () => {
       expect(r.status, `${method} ${path}`).toBe(401);
       expect(await r.json()).toMatchObject({ error: { code: "unauthorized" } });
     }
-    // The key can still read status and change settings.
     expect((await get(id)).sign_ins).toHaveLength(1);
     expect(
       (await call("PATCH", `/folders/${id}`, { version: 1, title: "Renamed" }))
@@ -941,7 +936,6 @@ describe("folder sync reports", () => {
     await put(id, report, token.access_token!);
     const before = (await get(id)).sign_ins[0]!;
     expect(before.sign_in.kind).toBe("app");
-    // The access token lives an hour. The grant it came from stands.
     await clock.advance(2 * HOUR_MS);
     expect((await get(id)).sign_ins[0]!.current).toBe(true);
     expect(

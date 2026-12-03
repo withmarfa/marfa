@@ -18,16 +18,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 
-/**
- * What a connector keeps on the instance, which no housekeeping job bounds.
- * A source's state document stays until the connector or an owner clears it,
- * and an agreement stays as long as its item does: it goes when the item is
- * purged, by `trash-purge`, as it would by hand.
- *
- * The clock moves a year past every retention, and each job the instance
- * lists runs. The witness that the jobs delete what they are set to is the
- * item in the bin, which `trash-purge` purges, with the agreement it had.
- */
+// The clock moves a year past every retention and each job runs; the binned item that `trash-purge` purges is the witness that the jobs delete.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -53,7 +44,6 @@ describe("housekeeping and what a connector keeps", () => {
     return created.data.item.id;
   }
 
-  /** The connector's registration, with the hold taken. */
   async function register(
     process: string,
   ): Promise<{ client: MarfaClient; id: string; keyId: string }> {
@@ -104,7 +94,6 @@ describe("housekeeping and what a connector keeps", () => {
         [kept, binned].sort(),
       );
 
-      // A year and more past every retention, with every job run.
       await clock.advance(400 * DAY_MS);
       const listed = Object.keys(await jobs(server));
       expect(listed).toContain("trash-purge");
@@ -114,8 +103,6 @@ describe("housekeeping and what a connector keeps", () => {
         expect(run.outcome, `${name}: ${String(run.error)}`).toBe("succeeded");
       }
 
-      // The state is as it was, the agreement of the item that stands stays,
-      // and the one of the item purged went with it.
       const read = await first.client.getConnectorState(first.id);
       expect(read.status, JSON.stringify(read.error)).toBe(200);
       expect(read.data.state).toEqual(state);

@@ -62,8 +62,7 @@ describe("custom edge-type registration", () => {
     expect(r.ok).toBe(true);
     await expectMatchesSchema("GET", "/edge-types", 200, r.data);
     const ids = r.data.data.map((t) => t.id);
-    // A copy of the registry rather than a read of it, because nothing
-    // under `src/suites/` may import a workspace package.
+    // A copy of the registry: nothing under `src/suites/` may import a workspace package.
     const SHIPPED = [
       "about",
       "parent-of",
@@ -80,15 +79,7 @@ describe("custom edge-type registration", () => {
     for (const shipped of SHIPPED) {
       expect(ids).toContain(shipped);
     }
-    // And no other. `toContain` per name cannot see a shipped type nobody
-    // listed here, so the list could fall behind the registry with nothing
-    // red — and a type absent from this list is a type absent from every
-    // fixture that reads it.
-    //
-    // Told apart by the namespace rather than by the run: a shipped edge
-    // type is a bare kebab name, and a registered one is dotted
-    // (`mock.listed.<run>`), so this holds the shipped set without having
-    // to know which other cases in the run have registered what.
+    // A registered edge type is dotted (`mock.listed.<run>`) and a shipped one is a bare kebab name, so no other run's types matter here.
     expect(
       ids.filter((id) => !SHIPPED.includes(id) && !id.includes(".")),
     ).toEqual([]);
@@ -122,21 +113,6 @@ describe("custom edge-type registration", () => {
   });
 
   it("refuses to delete an edge type while edges of it exist, and orphans them on force", async () => {
-    // The two registries answer one question one way. `DELETE
-    // /types/{id}` refuses `409 type_in_use` while items of the type
-    // exist and takes `?force=true`; this door does the same for edges,
-    // so a caller does not have to learn which registry it is talking to
-    // before it can predict the answer.
-    //
-    // **Force orphans rather than cascades.** The edges stay and keep
-    // naming a type the instance no longer holds, which is untidy and
-    // recoverable; deleting items nobody asked to delete is neither.
-    //
-    // Its own code rather than `type_in_use`, matching the
-    // `edge_type_not_found` that sits beside `type_not_found`:
-    // the doors agree in shape and differ in vocabulary, because an edge
-    // type is not a type and a caller branching on the code should be
-    // able to tell which registry refused it.
     const etId = `mock.dangling.${ctx.runId}`;
     const reg = await client.registerEdgeType({
       label: "Test edge type",
@@ -167,14 +143,9 @@ describe("custom edge-type registration", () => {
     expect(refused.error?.error.code).toBe("edge_type_in_use");
     expect(refused.error?.error.details).toMatchObject({ edge_type: etId });
 
-    // The refusal changed nothing: the registration is still there, so a
-    // caller that fixes the edges can try again.
     const stillListed = await client.listEdgeTypes();
     expect(stillListed.data.data.map((t) => t.id)).toContain(etId);
 
-    // `force` is the way through, and it orphans rather than cascades:
-    // the edges are the caller's to deal with, and deleting items nobody
-    // asked to delete is the worse of the two surprises.
     const forced = await client.deleteEdgeType(etId, true);
     expect(forced.ok, JSON.stringify(forced.error)).toBe(true);
     expect(forced.status).toBe(200);
@@ -219,8 +190,6 @@ describe("custom edge-type registration", () => {
     const forced = await client.deleteEdgeType(etId, true);
     expect(forced.status, JSON.stringify(forced.error)).toBe(200);
 
-    // Every edge type the catalog still holds but `references`, and the
-    // namespace the deleted one was in.
     const edgeMap: Record<string, string> = { "mock.*": "read" };
     for (const { id } of (await client.listEdgeTypes()).data.data) {
       if (id !== "references" && !id.startsWith("mock.")) edgeMap[id] = "read";
@@ -240,7 +209,6 @@ describe("custom edge-type registration", () => {
       apiKey: minted.data.key,
     });
 
-    // GET /edges/{id} reads the orphan and not the edge type the map leaves out.
     expect((await reader.getEdge(orphan)).status).toBe(200);
     expect((await reader.getEdge(unread)).status).toBe(404);
 
@@ -291,11 +259,7 @@ describe("custom edge-type registration", () => {
   });
 
   it("refuses a delete to a key without schema.write, and declares the refusal", async () => {
-    // The door gates on `schema.write`, so holding the wrong credential is
-    // the one refusal a caller can arrange, and the document has to declare
-    // it. `expectMatchesSchema` is the half that reddens if the declaration
-    // goes: it throws when the served document declares no such status for
-    // the door.
+    // `expectMatchesSchema` throws when the served document declares no such status for the door, so the declaration is held.
     const etId = `mock.no-schema-write.${ctx.runId}`;
     const reg = await client.registerEdgeType({
       label: "Test edge type",
@@ -382,13 +346,10 @@ describe("custom edge-type registration", () => {
       expect(await listed()).not.toContain(id);
     }
 
-    // The scoped key deletes the edge type its own map reaches.
     expect((await scoped.deleteEdgeType(own)).status).toBe(200);
   });
 
   it("a key without metadata.edge_types:write cannot register an edge type", async () => {
-    // A credential that writes every type: the registration door asks for the
-    // metadata map, and content reach says nothing about the registry.
     const noSchemaResp = await client.createKey({
       label: "edge-types-no-schema",
       source: `${ctx.source}-no-schema`,
@@ -505,7 +466,6 @@ describe("custom edge-type registration", () => {
       required_scope: "edge.user.*:write",
     });
 
-    // A root a registered type sits under is one an app can be granted whole.
     const root = `held${ctx.runId.replace(/[^a-z0-9]/gi, "").toLowerCase()}`;
     const held = await client.registerType({
       id: `${root}.thing`,
@@ -523,7 +483,6 @@ describe("custom edge-type registration", () => {
       required_scope: `edge.${root}.*:write`,
     });
 
-    // A root nothing is registered under has none, so the refusal names none.
     const unheard = await scoped.registerEdgeType({
       label: "Test edge type",
       id: `unheard${root}.relates`,
@@ -672,8 +631,6 @@ describe("custom edge-type registration", () => {
     trackEdge(ctx, placed.data.edge.id);
     expect(placed.data.edge.properties).toEqual({ path: "kept.md", form });
 
-    // An update naming only the path keeps the form; one naming a form
-    // replaces it.
     const moved = await client.updateEdge(placed.data.edge.id, {
       version: placed.data.edge.version,
       properties: { path: "moved.md" },
@@ -755,7 +712,6 @@ describe("custom edge-type registration", () => {
     expect(note.status).toBe(201);
     trackItem(ctx, note.data.item.id);
 
-    // Without read on the folder's type, the folder answers as missing.
     const blindMinted = await client.createKey({
       label: "blind-placer",
       source: `${ctx.source}-blind-placer`,
@@ -792,7 +748,6 @@ describe("custom edge-type registration", () => {
     trackEdge(ctx, edge.data.edge.id);
     expect(edge.data.edge.properties).toEqual({ path: "Notes/placed.md" });
 
-    // The same key writes nothing of the folder item itself.
     const refusals = [
       await placer.createItem({
         type: "system.folder",
@@ -809,7 +764,6 @@ describe("custom edge-type registration", () => {
       expect(r.error?.error.code).toBe("type_not_permitted");
     }
 
-    // And the target is held to a folder.
     const other = await client.createItem(createNote({ source: ctx.source }));
     expect(other.status).toBe(201);
     trackItem(ctx, other.data.item.id);
@@ -893,7 +847,6 @@ describe("custom edge-type registration", () => {
     expect(upserted.status).toBe(200);
     expect(upserted.data.results[0]?.error?.code).toBe("invalid_properties");
 
-    // An inline edge carries no properties, so no inline door writes one.
     const inline = [
       await client.rawRequest("/items", {
         method: "POST",
@@ -964,9 +917,7 @@ describe("custom edge-type registration", () => {
     trackEdge(ctx, placed.data.edge.id);
     const { id, version } = placed.data.edge;
 
-    // A move is judged on the properties as they would stand: the stored
-    // path survives a merge that names another property, and is replaced by
-    // one that names the path.
+    // A move is judged on the merged properties: another property keeps the stored path, the path replaces it.
     for (const [properties, path] of [
       [{ weight: 1 }, "properties.weight"],
       [{ path: "../a.md" }, "properties.path"],
@@ -980,8 +931,6 @@ describe("custom edge-type registration", () => {
     expect(unchanged.data.edge.properties).toEqual({ path: "kept.md" });
     expect(unchanged.data.edge.version).toBe(version);
 
-    // A bulk entry for a triple an edge holds merges, and one for a new
-    // triple creates, so each is judged on its own properties.
     const entry = (src: string, properties?: Record<string, unknown>) => ({
       from_id: src,
       to_id: folderId,
@@ -1024,7 +973,6 @@ describe("custom edge-type registration", () => {
     const after = await client.listItemEdges(fresh, { edge_type: "in-folder" });
     expect(after.data.data).toEqual([]);
 
-    // An inline edge carries no properties, so the path is what it lacks.
     const inline = [
       await client.rawRequest("/items", {
         method: "POST",
@@ -1323,13 +1271,10 @@ describe("custom edge-type registration", () => {
         .filter((t) => !t.id.includes("."))
         .map((t) => [t.id, t.written_from]),
     );
-    // A child names its parent; everything else is written from its from
-    // end, an attachment included, which names what it was made for.
     expect(writtenFrom["parent-of"]).toBe("to");
     expect(writtenFrom["attached-to"]).toBe("from");
     expect(writtenFrom["comments-on"]).toBe("from");
     expect(writtenFrom["references"]).toBe("from");
-    // No file writes the placement of a file, so the edge names no end.
     expect(writtenFrom["in-folder"]).toBe("none");
   });
 
@@ -1354,8 +1299,6 @@ describe("custom edge-type registration", () => {
   });
 
   it("refuses a reverse name another edge type already uses as a name", async () => {
-    // A folder reads a frontmatter key as the edge type it names, so a name
-    // held twice would say two things at once.
     const first = `mock.reverse-held.${ctx.runId}`;
     const held = `mock.held-by.${ctx.runId}`;
     const r = await client.registerEdgeType({
@@ -1368,15 +1311,10 @@ describe("custom edge-type registration", () => {
     trackEdgeType(ctx, first);
 
     const cases: Array<{ id: string; reverse_name?: string }> = [
-      // A reverse name that is a shipped edge type's id.
       { id: `mock.rev-id.${ctx.runId}`, reverse_name: "about" },
-      // A reverse name a shipped edge type already declares.
       { id: `mock.rev-shipped.${ctx.runId}`, reverse_name: "child-of" },
-      // A reverse name a registered edge type already declares.
       { id: `mock.rev-registered.${ctx.runId}`, reverse_name: held },
-      // An id that a registered edge type declares as its reverse name.
       { id: held },
-      // A reverse name that is the type's own id.
       {
         id: `mock.rev-self.${ctx.runId}`,
         reverse_name: `mock.rev-self.${ctx.runId}`,
@@ -1407,7 +1345,6 @@ describe("custom edge-type registration", () => {
     trackEdgeType(ctx, etId);
     expect(r.data.written_from).toBe("to");
 
-    // The default is the from end, and says so.
     const plainId = `mock.written-default.${ctx.runId}`;
     const plain = await client.registerEdgeType({
       label: "Test edge type",
@@ -1418,7 +1355,6 @@ describe("custom edge-type registration", () => {
     trackEdgeType(ctx, plainId);
     expect(plain.data.written_from).toBe("from");
 
-    // An edge no file writes names no end, and needs no name to write it under.
     const noneId = `mock.written-none.${ctx.runId}`;
     const none = await client.registerEdgeType({
       label: "Test edge type",
@@ -1441,8 +1377,6 @@ describe("custom edge-type registration", () => {
     });
     expect(bogus.status).toBe(400);
 
-    // The to end's file can only write an edge under a name read from that
-    // end, so a type written there must declare one.
     const nameless = await client.registerEdgeType({
       label: "Test edge type",
       id: `mock.written-nameless.${ctx.runId}`,
@@ -1682,9 +1616,6 @@ describe("custom edge-type registration", () => {
     expect(c.ok).toBe(true);
     trackItem(ctx, c.data.item.id);
 
-    // The shipped registration is what answers for the name, and its
-    // many-to-many cardinality is the observable: a custom `about` cannot
-    // exist to shadow it, which the collision test above pins.
     const registry = await client.listEdgeTypes();
     expect(registry.ok).toBe(true);
     const about = registry.data.data.find((t) => t.id === "about");
@@ -1995,9 +1926,6 @@ describe("explicit edge-type constraint evolution", () => {
     expect((await row())?.label).toBe("Held connection");
     expect((await row())?.reverse_label).toBe("Held by");
 
-    // Naming no reverse label keeps the stored one. A reverse label equal
-    // to the label makes the type two-way, and it then stays as it was set
-    // when the label changes alone.
     const kept = await evolve({ label: "Linked", reverse_label: undefined });
     expect(kept.status).toBe(200);
     expect((await row())?.label).toBe("Linked");
@@ -2141,7 +2069,6 @@ it("preserves an admitted addition when constraint evolutions compete", async ()
   const held = (await client.listEdgeTypes()).data.data.find(
     (one) => one.id === definition.id,
   );
-  // The winning request's addition is the one held, and the other's is not.
   expect([...(held?.from_type_constraints ?? [])].sort()).toEqual(
     ["core.note", added[winner]!].sort(),
   );

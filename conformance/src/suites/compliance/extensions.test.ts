@@ -234,14 +234,11 @@ describe("metadata extensions", () => {
     expect(removed.status).toBe(200);
     expect(extensionsOf(removed.data)).toEqual({});
 
-    // Left out of the answers, and left alone on the item.
     const kept = await client.getItemExtension(id, unseen);
     expect(kept.data.document).toEqual({ secret: 2 });
   });
 
   it("refuses a key without reach on the namespace", async () => {
-    // Write on the item's type and no extension map, so the namespace is
-    // the only gate left to refuse it.
     const keyResp = await client.createKey({
       label: "extensions-narrow",
       source: `${ctx.source}-extensions-narrow`,
@@ -270,8 +267,6 @@ describe("metadata extensions", () => {
     let namespace: string;
     let minter: { id: string; client: MarfaClient };
 
-    /** Every namespace door, and the readings that carry extensions, as
-     *  `holder` is answered them for `namespace`. */
     async function expectRefused(holder: MarfaClient): Promise<void> {
       for (const r of [
         await holder.getItemExtension(itemId, namespace),
@@ -446,7 +441,6 @@ describe("metadata extensions", () => {
     expect(folder.status).toBe(201);
     trackFolder(ctx, folder.data.item.id);
 
-    // Write on one type and on the namespace, and nothing else.
     const keyResp = await client.createKey({
       label: "extensions-note-writer",
       source: `${ctx.source}-extensions-note-writer`,
@@ -478,7 +472,6 @@ describe("metadata extensions", () => {
       const before = await client.getItem(target.id);
       expect(before.ok).toBe(true);
 
-      // What the item doors answer this key for the same item.
       const itemRead = await writer.getItem(target.id);
       expect(itemRead.status).toBe(404);
       expect(itemRead.error?.error.code).toBe("item_not_found");
@@ -504,14 +497,12 @@ describe("metadata extensions", () => {
         expect(r.error?.error.code).toBe(itemWrite.error?.error.code);
       }
 
-      // A refusal after the write would still have moved the item.
       const after = await client.getItem(target.id);
       expect(after.data.item.updated_at).toBe(before.data.item.updated_at);
       const held = await client.listItemExtensions(target.id);
       expect(extensionsOf(held.data)).not.toHaveProperty(ns);
     }
 
-    // The read doors admit a key that may read the folder's type.
     const readerResp = await client.createKey({
       label: "extensions-folder-reader",
       source: `${ctx.source}-extensions-folder-reader`,
@@ -543,7 +534,6 @@ describe("metadata extensions", () => {
       true,
     );
 
-    // Write on the namespace, read on the type: only the type can refuse.
     const keyResp = await client.createKey({
       label: "extensions-note-reader",
       source: `${ctx.source}-extensions-note-reader`,
@@ -669,7 +659,6 @@ describe("an extension namespace's revision", () => {
     );
     expect(revisionOf(listed.data, "rev")).toBe(first);
 
-    // The same document written again keeps its revision, on any item.
     const again = await client.setItemExtension(id, "rev", { a: 1 });
     expect(revisionOf(again.data, "rev")).toBe(first);
     const elsewhere = await client.setItemExtension(other, "rev", { a: 1 });
@@ -691,7 +680,6 @@ describe("an extension namespace's revision", () => {
     const id = await seed();
     await client.setItemExtension(id, "app", { mine: "read" });
     const read = await client.getItemExtension(id, "app");
-    // Another writer changes the namespace after the reader read it.
     const between = await client.setItemExtension(id, "app", {
       theirs: "between",
     });
@@ -728,7 +716,6 @@ describe("an extension namespace's revision", () => {
     const id = await seed();
     await client.setItemExtension(id, "app", { mine: "read" });
     const read = await client.getItemExtension(id, "app");
-    // A change to another namespace and to the item's content does not stop it.
     await client.setItemExtension(id, "other-app", { theirs: 1 });
     const version = (await client.getItem(id)).data.item.version;
     const moved = await client.updateItem(id, {
@@ -759,7 +746,6 @@ describe("an extension namespace's revision", () => {
     );
     expect(created.status, JSON.stringify(created.error)).toBe(200);
 
-    // A second reader read the namespace absent too, before the create.
     const late = await client.setItemExtension(
       id,
       "app",
@@ -808,7 +794,6 @@ describe("an extension namespace's revision", () => {
     const gone = await client.getItemExtension(id, "app");
     expect(gone.data.document).toBeNull();
 
-    // A namespace deleted since it was read is refused, with no document.
     const again = await client.deleteItemExtension(id, "app", now);
     expect(again.status).toBe(409);
     expect(again.error).toMatchObject({

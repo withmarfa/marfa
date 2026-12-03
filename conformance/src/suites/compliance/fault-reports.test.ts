@@ -13,28 +13,7 @@ import {
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
 
-/**
- * What the server reports of an unhandled fault that failed a database
- * statement, in the places a fixture can read: its log, the log record and the span's exception event it exports, and the
- * exception it sends to error tracking. Each carries `Database operation
- * failed` and the SQLite result code, and none of the statement, the driver's
- * own message or the values the write was given.
- *
- * **A fault the fixture makes, on a server of its own.** The target fails the
- * statement that stores a write's audit entry, as `internal-error.test.ts`
- * does, and the telemetry settings name a receiver the fixture runs. The failure
- * carries the statement and the values it was bound to, as a real one does,
- * so a report that held them back is the report's doing.
- *
- * **Where the telemetry goes.** The server exports its log record, its
- * spans and its exceptions over HTTP, so the receiver the fixture runs is
- * also the collector for all three: the OTLP endpoint takes the log records
- * and spans, and the PostHog host takes the exception sent to error tracking.
- *
- * **Faults met out of a request's reach.** A fault met after a response
- * began, or by work no request waits on, is held in
- * `fault-reports-detached.test.ts`.
- */
+// A server of its own, with telemetry settings naming a receiver the fixture runs: its OTLP endpoint takes logs and spans, its PostHog host the exception.
 let server: FreshServer | undefined;
 let sinks: FaultSinks | undefined;
 
@@ -48,17 +27,14 @@ afterAll(async () => {
   await sinks?.close();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** What the failed statement and the driver would have put in a report. */
 const STATEMENT = "Failed query";
 const DRIVER_MESSAGE = "disk I/O error";
 const CODE = "SQLITE_IOERR";
 
-/** Holds a report to the rule: the fixed failure and its code, and nothing of the statement. */
 function expectFixedFailure(reported: string): void {
   expectFixed(reported, CODE, [STATEMENT, "params", DRIVER_MESSAGE, keyId]);
 }
 
-/** Everything the server logged so far. */
 function serverLog(): Promise<string> {
   return server!.output();
 }
@@ -85,10 +61,8 @@ interface Fault {
 }
 
 let fault: Promise<Fault> | undefined;
-/** The key that wrote the fixture's notes, which the failed statement is bound to. */
 let keyId = "";
 
-/** One fault for the file, which each report below reads. */
 function faulted(): Promise<Fault> {
   fault ??= (async () => {
     const marker = `marker-${Date.now().toString(36)}`;
@@ -134,9 +108,7 @@ describe("an unhandled fault in which a statement failed", () => {
     expect(line.method).toBe("POST");
     expect(line.path).toBe("/items");
     expectFixedFailure(String(line.error));
-    // Nowhere in the fault's line, whichever field carries it.
     expectFixedFailure(JSON.stringify(line));
-    // Nowhere in the log.
     const log = await serverLog();
     expect(log).not.toContain(marker);
     expect(log).not.toContain(STATEMENT);
@@ -162,7 +134,6 @@ describe("an unhandled fault in which a statement failed", () => {
 
       expectFixedFailure(String(record.attributes.error));
       expectFixedFailure(JSON.stringify(record));
-      // Whichever attribute of whichever record carries it.
       expect(JSON.stringify(sinks!.logRecords)).not.toContain(marker);
       expect(JSON.stringify(sinks!.logRecords)).not.toContain(STATEMENT);
       expect(JSON.stringify(sinks!.logRecords)).not.toContain(DRIVER_MESSAGE);
@@ -249,7 +220,6 @@ describe("an unhandled fault in which a statement failed", () => {
 const HEARTBEAT_BUDGET_MS = 45_000;
 
 describe("a warning about an event stream that cannot be read", () => {
-  /** The warnings in the server's log, as its JSON lines. */
   async function warnings(): Promise<Record<string, unknown>[]> {
     return (await serverLog())
       .split("\n")
@@ -258,7 +228,6 @@ describe("a warning about an event stream that cannot be read", () => {
       .filter((line) => line.level === "warn");
   }
 
-  /** Waits for the warnings a fault adds, and holds each to the rule. */
   async function newWarnings(
     what: string,
     before: number,
@@ -296,7 +265,6 @@ describe("a warning about an event stream that cannot be read", () => {
     });
   }
 
-  /** What a stream sent until it ended, which a stream that failed does on its own. */
   async function readToEnd(
     reader: ReadableStreamDefaultReader<Uint8Array>,
   ): Promise<string> {
@@ -321,7 +289,6 @@ describe("a warning about an event stream that cannot be read", () => {
       expect(new TextDecoder().decode(first.value)).toContain("stream_cursor");
       await reader.cancel();
 
-      // The head of the log cannot be read.
       let before = (await warnings()).length;
       await server!.setFault("fail:stream-head");
       const headStream = await readToEnd(
@@ -331,7 +298,6 @@ describe("a warning about an event stream that cannot be read", () => {
       expect(headStream).toContain('"reason":"read_failed"');
       await newWarnings("the head's warning", before);
 
-      // A catch-up fails after the head was read.
       before = (await warnings()).length;
       await server!.setFault("fail:stream-replay");
       const catchUp = await readToEnd(
@@ -340,7 +306,6 @@ describe("a warning about an event stream that cannot be read", () => {
       expect(catchUp).toContain('"reason":"read_failed"');
       await newWarnings("the catch-up's warning", before);
 
-      // The credential cannot be read again at the stream's next heartbeat.
       const current = await fetch(`${server!.apiUrl}/keys/current`, {
         headers: { Authorization: `Bearer ${server!.workingKey}` },
       });

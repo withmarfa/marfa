@@ -1,11 +1,3 @@
-/**
- * Conformance for POST /edges/bulk.
- *
- * Scope is deliberately narrow: the wire shape of the endpoint — per-edge
- * outcomes, the upsert and create_only modes, atomic rollback, and the
- * per-edge permission gate.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { BulkEdgeResponse, TestContext } from "../../client/types.js";
@@ -35,8 +27,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Create a fresh from/to item pair. Returns their server ids
- *  and tracks both for suite cleanup. */
 async function makePair(): Promise<{ fromId: string; toId: string }> {
   const s = await client.createItem(createNote({ source: ctx.source }));
   expect(s.ok).toBe(true);
@@ -97,9 +87,6 @@ describe("edges.bulk", () => {
     expect(first.data.counts.created).toBe(1);
     const originalId = first.data.results[0]!.id!;
 
-    // The second write omits `b`, changes `a` and names `nested` with one
-    // key fewer. A replace would drop `b`; a merge keeps it. A deep merge
-    // would keep `nested.y`; a shallow one takes `nested` whole.
     const second = await client.bulkEdges({
       edges: [
         {
@@ -140,7 +127,6 @@ describe("edges.bulk", () => {
     });
     expect(first.ok).toBe(true);
     expect(first.data.counts.created).toBe(1);
-    // A reason belongs to a skip: the entry that was written carries none.
     expect(first.data.results[0]).not.toHaveProperty("reason");
 
     const second = await client.bulkEdges({
@@ -227,7 +213,6 @@ describe("edges.bulk", () => {
     expect(res.status).toBe(400);
     expect(res.error?.error.code).toBe("bulk_atomic_rollback");
 
-    // The first edge must not have been persisted — rollback verified.
     const listRes = await client.listItemEdges(a.fromId, {
       edge_type: "about",
     });
@@ -325,7 +310,6 @@ describe("edges.bulk", () => {
       edge_type: "about",
     });
 
-    // The page's own key: a misspelled `atomic` is not the default.
     const envelope = await client.rawRequest<unknown>("/edges/bulk", {
       method: "POST",
       body: { atomc: false, edges: [about(a)] },
@@ -335,7 +319,6 @@ describe("edges.bulk", () => {
     expect(named(envelope.error?.error.details)).toContain("atomc");
     expect(await edgesOf(a.fromId)).toEqual([]);
 
-    // An entry's keys under `atomic`: the page rolls back on that entry.
     const atomic = await client.rawRequest<unknown>("/edges/bulk", {
       method: "POST",
       body: { edges: [about(a), { ...about(b), weight: 5, data: {} }] },
@@ -443,11 +426,6 @@ describe("edges.bulk", () => {
   });
 
   it("gates bulk edges per type and edge permission", async () => {
-    // A key may bulk-write edges it holds permission for. POST /edges/bulk
-    // authorizes per edge: write on the source item's type plus write on the
-    // edge type, and write on the target's type for an edge type that
-    // cascades on delete (compliance/edge-cascade-to.test.ts). A key with
-    // both write maps succeeds.
     const okKey = await client.createKey({
       label: "edges-bulk-writer",
       source: `${ctx.source}-writer`,
@@ -465,9 +443,6 @@ describe("edges.bulk", () => {
     expect(ok.ok).toBe(true);
     expect(ok.data.counts.created).toBe(1);
 
-    // A key holding type write but no edge write is denied at the
-    // per-edge gate. In atomic mode the batch rolls back with the inner
-    // edge_type_not_permitted.
     const deniedKey = await client.createKey({
       label: "edges-bulk-denied",
       source: `${ctx.source}-denied`,
@@ -485,14 +460,10 @@ describe("edges.bulk", () => {
       edges: [{ from_id: b.fromId, to_id: b.toId, edge_type: "about" }],
     });
     expect(rejected.ok).toBe(false);
-    // `403`, as on the item door beside it: the batch was refused for a
-    // permission the caller does not hold, and a `400` files that under
-    // "fix the request".
     expect(rejected.status).toBe(403);
     expect(rejected.error?.error.code).toBe("bulk_atomic_rollback");
     expect(rejected.error?.error.details?.code).toBe("edge_type_not_permitted");
 
-    // Still a rollback: nothing of the page landed.
     const listed = await client.listItemEdges(b.fromId, {
       edge_type: "about",
     });
@@ -501,10 +472,6 @@ describe("edges.bulk", () => {
   });
 
   it("refuses a reused edge id here as the single door does, and says what differs", async () => {
-    // The code a caller gets for one mistake must not depend on how many
-    // edges it batched, and neither must what the refusal tells it: a
-    // per-entry error that carried only a code and a message left an
-    // `id_reused` entry naming the mistake and not what to do about it.
     const first = await makePair();
     const second = await makePair();
     const id = uuidv7();
@@ -535,7 +502,6 @@ describe("edges.bulk", () => {
     expect(entry.error?.code).toBe("id_reused");
     expect(entry.error?.details?.differs).toEqual(["from_id", "to_id"]);
 
-    // Under the default `atomic` the page rolls back at the refusal's 409.
     const rolledBack = await client.bulkEdges({
       edges: [
         {
@@ -588,8 +554,6 @@ describe("edges.bulk", () => {
       properties: { n: 2 },
     };
 
-    // Not acknowledged as the single door acknowledges a repeat: the entry is
-    // matched by its triple and judged as a bulk entry is.
     const skipped = await client.bulkEdges({
       edges: [entry],
       mode: "create_only",

@@ -1,16 +1,4 @@
-/**
- * A malformed image never ends the process.
- *
- * The enrichment sweep reads an image file item's bytes with OCR. An image
- * whose bytes are not an image is the ordinary case of a broken upload, and
- * the sweep's answer to it is a failure recorded for that item: the server
- * goes on answering, the item goes on reading with no size made up from
- * its bytes, and the next sweep meets the same bytes the same way.
- *
- * Enrichment is off on the run's own server, so this boots one of its own
- * with enrichment and OCR on and a local language model, so recognition
- * does not depend on a download during a sweep.
- */
+// Boots its own server with enrichment and OCR on and a local language model, so recognition does not depend on a download during a sweep.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -61,7 +49,6 @@ afterAll(async () => {
   if (tessdata) rmSync(tessdata, { recursive: true, force: true });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A PNG's signature, then bytes that are no image and no PNG header. */
 function malformedPng(): Buffer {
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -69,7 +56,6 @@ function malformedPng(): Buffer {
   ]);
 }
 
-/** An image file item for `bytes`, answering its id. */
 async function imageItem(bytes: Buffer, title: string): Promise<string> {
   const upload = await client.uploadBlob(bytes, "image/png");
   expect(upload.status).toBe(201);
@@ -100,8 +86,7 @@ describe("a malformed image", () => {
     const real = await imageItem(realBytes, "a real image");
     const broken = await imageItem(malformedPng(), "not an image");
 
-    // The fourth sweep must leave this item's exhausted attempts alone,
-    // regardless of what other items the sweep processes.
+    // The fourth sweep must leave this item's exhausted attempts alone, whatever else the sweep processes.
     for (const [i, failed] of [1, 1, 1, 0].entries()) {
       // A fresh control makes the final sweep observable even though the
       // malformed item's attempts have run out.

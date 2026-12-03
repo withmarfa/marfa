@@ -7,18 +7,12 @@ import {
 } from "../../utils/fresh-server.js";
 import { movedClock } from "../../utils/moved-clock.js";
 
-/**
- * These cases need their own server: an in-flight claim needs a held write
- * and the clock moved; an oversized answer needs a request cap above
- * the shared server's; a changed contract needs a restart onto another version.
- */
+// Own server: an in-flight claim needs a held write and a moved clock, an oversized answer a request cap above the shared one's, a changed contract a restart.
 let server: FreshServer | undefined;
 let clock: ReturnType<typeof movedClock>;
 
-/** The request cap this file's server takes, above the 1 MiB it defaults to. */
 const REQUEST_CAP_BYTES = 4 * 1024 * 1024;
 
-/** The retention bound on a stored answer, in bytes. */
 const RETENTION_BOUND_BYTES = 1_048_576;
 
 beforeAll(async () => {
@@ -56,7 +50,6 @@ async function liveItems(): Promise<number> {
   return body.active ?? 0;
 }
 
-/** A type of twelve text fields, so that a body can pass 1 MiB under the per-field cap. */
 const WIDE_FIELDS = 12;
 const WIDE_TYPE = "idempotency.wide";
 
@@ -110,7 +103,6 @@ describe("an Idempotency-Key repeated after its first answer was too large to ke
     };
     expect(body.error.code).toBe("idempotency_result_not_retained");
     expect(body.error.details).toEqual({ original_status: 201 });
-    // The refusal is the whole answer: the write is not repeated.
     expect(await liveItems()).toBe(before + 1);
   });
 
@@ -158,7 +150,6 @@ describe("an Idempotency-Key repeated while its first request is still being ser
       expect(replayed.headers.get("Idempotency-Replayed")).toBe("true");
       expect(await liveItems()).toBe(before + 1);
 
-      // The first request holds its claim while its write waits.
       const key = `in-flight-claim-${randomUUID()}`;
       await server!.setFault("hold:write=item.create@1");
       const first = send("POST", "/items", request, { "Idempotency-Key": key });

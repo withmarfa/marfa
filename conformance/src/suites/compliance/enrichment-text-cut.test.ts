@@ -1,7 +1,4 @@
-/**
- * Extracted text is cut to a character limit, so this boots its own server:
- * enrichment is off on the shared one, and the limit is a setting.
- */
+// Boots its own server: enrichment is off on the shared one, and the limit is a setting.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {

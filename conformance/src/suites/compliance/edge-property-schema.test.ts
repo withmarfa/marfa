@@ -1,11 +1,3 @@
-/**
- * Conformance for an edge type's `property_schema`: every door that writes an
- * edge holds the properties the edge would stand with to it.
- *
- * The edge type under test declares one property of each kind a write can
- * break: `label` is required, `weight` has a type and `status` has an enum.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -63,14 +55,12 @@ async function note(): Promise<string> {
   return r.data.item.id;
 }
 
-/** The properties a refusal names, from `details.errors`. */
 function named(error: { details?: unknown } | undefined): string[] {
   const details = error?.details as
     { errors?: { field: string }[] } | undefined;
   return (details?.errors ?? []).map((e) => e.field).sort();
 }
 
-/** The three ways a write breaks the schema, each naming one property. */
 const BROKEN: [string, Record<string, unknown>, string][] = [
   ["a value of the wrong type", { label: "a", weight: "heavy" }, "weight"],
   ["a value outside the enum", { label: "a", status: "stuck" }, "status"],
@@ -267,7 +257,6 @@ describe("PATCH /edges/{id}", () => {
       weight: 1,
     });
 
-    // A patch that names another property leaves the required one standing.
     const ok = await client.updateEdge(id, {
       version,
       properties: { weight: 2 },
@@ -289,8 +278,6 @@ describe("PATCH /edges/{id}", () => {
   });
 
   it("leaves an edge stored before its type declared a schema as it is until the edge is next written", async () => {
-    // Registered without a schema, force deleted, and registered again with
-    // one: the edge stays, holding properties the new schema refuses.
     const id = `mock.propschema.late.${ctx.runId}`;
     const first = await client.registerEdgeType({
       label: "Test edge type",
@@ -317,12 +304,10 @@ describe("PATCH /edges/{id}", () => {
     });
     expect(second.status, JSON.stringify(second.error)).toBe(201);
 
-    // Registration judged nothing, and reads answer the edge as stored.
     const read = await client.getEdge(edge.id);
     expect(read.status).toBe(200);
     expect(read.data.edge).toEqual(edge);
 
-    // The next write meets the schema, and the edge it leaves must fit.
     const refused = await client.updateEdge(edge.id, {
       version: edge.version,
       properties: { status: "open" },
@@ -364,17 +349,13 @@ describe("POST /edges/bulk", () => {
     const r = await client.bulkEdges({
       atomic: false,
       edges: [
-        // New triples: a wrong type, an enum miss, a missing required property.
         entry(fresh, { label: "a", weight: "heavy" }),
         entry(fresh, { label: "a", status: "stuck" }),
         entry(fresh, { weight: 1 }),
         entry(fresh),
-        // The held triple, merged: a wrong type, an enum miss, a null that
-        // leaves the required property missing.
         entry(source, { weight: "heavy" }),
         entry(source, { status: "stuck" }),
         entry(source, { label: null }),
-        // And one that fits.
         entry(fresh, { label: "fits", extra: 1 }),
       ],
     });
@@ -437,8 +418,6 @@ describe("POST /edges/bulk", () => {
 
 describe("edges written inline with an item", () => {
   it("refuses an item write whose inline edge lacks a required property, and writes nothing of it", async () => {
-    // An inline edge carries no properties, so only what the schema requires
-    // can break.
     const edgeType = await register();
     const target = await note();
 
@@ -872,7 +851,6 @@ describe("null and format", () => {
         evolve_constraints: true,
       } as never);
 
-    // An integer with a url format normalizes to the stored property too, but a registration refuses it.
     const refused = await evolve({ type: "integer", format: "url" }, [
       "core.note",
       "core.task",

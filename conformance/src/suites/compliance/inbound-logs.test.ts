@@ -15,12 +15,7 @@ import {
 } from "../../utils/inbound-sender.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * A receiving address is a credential, so it is written to the server's log
- * only as `/inbound/****` and its last four characters, and nothing a sender
- * put in a receipt is written at all. The log is the file the fixture's own
- * server writes in its state directory.
- */
+// The log is the file the fixture's own server writes in its state directory.
 
 const MAX_BYTES = 64;
 
@@ -40,8 +35,7 @@ afterAll(async () => {
 
 const readLog = () => serverOutput(server.stateDir);
 
-/** A value no other text in the log could be: unlike a fixed word, it cannot
- *  be there for another reason. */
+// A value no other text in the log could be, so it cannot be there for another reason.
 const sentinel = (kind: string) => `${kind}-${randomBytes(9).toString("hex")}`;
 
 async function registration(label: string) {
@@ -163,8 +157,7 @@ describe("the server's log", () => {
       expect(log).toContain(`"path":"/inbound/****${address.slice(-4)}"`);
     }
     expect(log).toContain(`"path":"/connectors/${roomy.id}/endpoints"`);
-    // Every receipt above has its line: the spelling the router does not
-    // serve has none that names the route.
+    // Every receipt above has its line: the spelling the router does not serve has none that names the route.
     expect(log.match(/"route":"\/inbound\/\{token\}"/g)).toHaveLength(8);
 
     for (const address of [

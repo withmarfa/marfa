@@ -13,11 +13,7 @@ import {
   runJob,
 } from "../../utils/moved-clock.js";
 
-/**
- * The jobs the server lists, and the one job that ends and removes the
- * credentials that have run their course. Each case boots a server of its
- * own, so its listing and its runs are the only ones.
- */
+// Each case boots a server of its own, so its listing and runs are the only ones.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -34,7 +30,6 @@ const ALWAYS_LISTED = [
   "version-thinning",
 ];
 
-/** The jobs a server of this contract does not run. */
 const NOT_RUN = [
   "auth-session-cleanup",
   "dcr-client-cleanup",

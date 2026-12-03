@@ -9,12 +9,6 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * An `app.*` item is hidden from every read that leaves out `system.*`, and
- * its app still writes it through the item doors. Each absence is held beside
- * a `user.*` item written the same way, which the same read finds.
- */
-
 const HIDDEN = "app.acme.setting";
 const SHOWN = "user.hidden_witness";
 const WORD = "zanzibar";

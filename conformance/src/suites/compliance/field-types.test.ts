@@ -22,8 +22,6 @@ function nextId(): string {
   return `user.grammar-${ctx.runId}-${String(++sequence)}`;
 }
 
-/** What a refusal's `details.errors` names: the member itself, or a path
- *  beneath it such as the position of one bad entry in a list. */
 function names(
   errors: { field: string }[] | undefined,
   member: string,
@@ -36,8 +34,6 @@ function names(
 }
 
 describe("a field's definition", () => {
-  // Each item is a body the grammar refuses, the member the refusal names, and
-  // the body with that one thing mended, which registers.
   const REFUSED: {
     what: string;
     bad: Body;
@@ -357,7 +353,6 @@ describe("a datetime or a date field", () => {
       expect(refusedField(refused), moment).toContain("moment");
     }
 
-    // The date field takes a calendar date and nothing more.
     const day = await create({ day: "2026-01-01" });
     expect(day.status, JSON.stringify(day.error)).toBe(201);
     expect(day.data.item.properties.day).toBe("2026-01-01");
@@ -470,7 +465,6 @@ describe("an array field", () => {
     )?.errors?.map((e) => e.field);
   }
 
-  // Each item is a value the field refuses, with the position it names.
   const REFUSED: [string, Record<string, unknown>, string][] = [
     ["a string array with a number", { names: ["a", 42] }, "names.1"],
     ["a string array with an object", { names: [{ x: 1 }] }, "names.0"],
@@ -656,7 +650,6 @@ describe("an array field", () => {
     expect(overDefault.error?.error.code).toBe("invalid_properties");
     expect(fields(overDefault)).toContain("names");
 
-    // An update that grows the array past its bound is refused and leaves the item as it was.
     const version = atCap.data.item.version;
     const grown = await client.updateItem(atCap.data.item.id, {
       version,
@@ -688,7 +681,6 @@ describe("an array field", () => {
     });
     trackItem(ctx, String(bulk.data.results[0]?.id));
 
-    // A create naming the natural key of a live item is an update.
     const again = await create({ names: ["a", 2] }, typeId, `${key}-a`);
     expect(again.status).toBe(400);
     expect(again.error?.error.code).toBe("invalid_properties");

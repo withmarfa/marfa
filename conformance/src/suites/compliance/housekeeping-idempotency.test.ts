@@ -17,13 +17,7 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * How long the server keeps the answer to a write sent with an
- * `Idempotency-Key`: as long as the event log, which `event_log_retention_days`
- * sets. The age of an answer is a clock a fixture cannot wait out, so the case
- * moves the server's clock through the target interface and runs
- * `event-log-cleanup` by hand.
- */
+// The age of an answer is a clock a fixture cannot wait out, so the case moves the server's clock and runs `event-log-cleanup` by hand.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -46,7 +40,6 @@ describe("housekeeping and the answers kept under an Idempotency-Key", () => {
     expect(set.status, JSON.stringify(set.error)).toBe(200);
   }
 
-  /** A note created under a key, with the item's id and whether the answer was a replay. */
   async function create(
     key: string,
   ): Promise<{ status: number; id: string; replayed: boolean }> {
@@ -84,13 +77,11 @@ describe("housekeeping and the answers kept under an Idempotency-Key", () => {
       expect(first.status).toBe(201);
       expect(first.replayed).toBe(false);
 
-      // Inside the window, after a clean-up has run: the first answer again.
       await clock.advance(47 * HOUR_MS);
       await cleanUp();
       const inside = await create(key);
       expect(inside).toEqual({ status: 201, id: first.id, replayed: true });
 
-      // Past the window: the answer is gone, and the key makes a second item.
       await clock.advance(2 * HOUR_MS);
       await cleanUp();
       const past = await create(key);

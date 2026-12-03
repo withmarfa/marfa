@@ -23,26 +23,11 @@ import {
   update,
 } from "../../utils/version-history.js";
 
-/**
- * How the `version-thinning` job takes the policy: from the instance
- * defaults for each field no type in the chain declares, from the instance
- * defaults for an item whose type is gone, and from the type as it stands
- * when a version is removed. A type that declares some of the windows leaves
- * the others to the defaults, so the windows an item thins by can stand out
- * of order.
- *
- * The instance defaults are the server's settings, set here to values
- * unlike the built-in ones, so a job that read any other value thins an item
- * differently. Each case writes the same history under a type declaring a
- * field and under one that leaves it to the defaults, moves the server's
- * clock, and runs the job: the type that declares the field is the witness
- * that the history would have been kept.
- */
+// The instance defaults differ from the built-in ones, so a job reading any other value thins differently; the type declaring a field is the witness.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A day, the window of a day, a week or so: one value each, the daily no
- *  smaller than the recent and the weekly no smaller than the daily. */
+// The daily window is no smaller than the recent one, and the weekly no smaller than the daily.
 const DEFAULTS = {
   ...QUIET_SCHEDULE,
   MARFA_VERSION_RECENT_DAYS: "1",
@@ -50,7 +35,6 @@ const DEFAULTS = {
   MARFA_VERSION_WEEKLY_SNAPSHOT_DAYS: "20",
 };
 
-/** Moves the clock to the first noon UTC an hour or more on. */
 async function toNoon(clock: ReturnType<typeof movedClock>): Promise<void> {
   const soon = new Date(clock.now() + 60 * 60_000);
   let noon = Date.UTC(
@@ -63,8 +47,6 @@ async function toNoon(clock: ReturnType<typeof movedClock>): Promise<void> {
   await clock.advance(noon - clock.now());
 }
 
-/** Moves the clock out of the minute before a UTC midnight, so the writes of
- *  a case that wants one date all carry it. */
 async function awayFromMidnight(
   clock: ReturnType<typeof movedClock>,
 ): Promise<void> {
@@ -132,7 +114,6 @@ describe("version thinning by the instance defaults", () => {
       const left = await item(writer, bare);
       const other = await item(writer, partial);
       const kept = await item(writer, declaring);
-      // Two snapshots on the Monday, one on the Tuesday.
       const all = [left, other, kept];
       for (const id of all) await update(writer, id, 2);
       await clock.advance(DAY_MS);
@@ -186,7 +167,6 @@ describe("version thinning by the instance defaults", () => {
     "thins an item whose type is no longer registered by the instance defaults",
     async () => {
       await awayFromMidnight(clock);
-      // A policy that keeps everything for ten years.
       const keeping = { recent_days: 3650 };
       const gone = await register(writer, keeping);
       const registered = await register(writer, keeping);
@@ -246,11 +226,9 @@ describe("version thinning by the instance defaults", () => {
       }
       await thin(server);
 
-      // The default weekly window of twenty days removes the oldest, and the
-      // daily window removes the earlier of the two on one day.
+      // The default weekly window of twenty days removes the oldest; the daily window keeps the later of two on one day.
       expect(await history(writer, ids[0])).toEqual([2, 4, 5]);
-      // A weekly window of 0 keeps the oldest, past every window, and the
-      // daily window of two days still keeps only the latest of a day.
+      // A weekly window of 0 keeps the oldest, past every window; the daily window of two days keeps the latest of a day.
       expect(await history(writer, ids[1])).toEqual([1, 2, 4, 5]);
       expect(await history(writer, ids[2])).toEqual([2, 3, 4, 5]);
     },
@@ -261,12 +239,9 @@ describe("version thinning by the instance defaults", () => {
     "keeps every snapshot inside a recent_days a type declares alone, though it is longer than the weekly window",
     async () => {
       const bare = await register(writer);
-      // The type names a recent window of thirty days, longer than the
-      // default weekly window of twenty.
       const declaring = await register(writer, { recent_days: 30 });
       const ids = [await item(writer, bare), await item(writer, declaring)];
 
-      // Three snapshots on one day, and one more as the run nears.
       await toNoon(clock);
       for (const id of ids) await update(writer, id, 3);
       await clock.advance(25 * DAY_MS);
@@ -274,9 +249,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(1_000);
       await thin(server);
 
-      // The first three are twenty-five days old, past the default weekly
-      // window and inside the declared recent window: the type keeps all
-      // four, and the defaults keep only the newest.
+      // Twenty-five days old: past the default weekly window, inside the declared recent one, so the type keeps all four.
       expect(await history(writer, ids[0])).toEqual([4]);
       expect(await history(writer, ids[1])).toEqual([1, 2, 3, 4]);
     },
@@ -305,7 +278,6 @@ describe("version thinning by the default for most versions", () => {
 
         await thin(server);
 
-        // The cap drops the oldest.
         expect(await history(writer, left)).toEqual([3, 4]);
         expect(await history(writer, other)).toEqual([3, 4]);
         expect(await history(writer, kept)).toEqual([1, 2, 3, 4]);

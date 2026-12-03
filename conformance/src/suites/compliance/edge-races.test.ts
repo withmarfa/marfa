@@ -1,8 +1,3 @@
-/**
- * Concurrent edge requests over HTTP. Each test asserts the set of outcomes
- * the contract allows and never one interleaving of them.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";

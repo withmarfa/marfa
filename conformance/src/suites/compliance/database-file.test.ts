@@ -41,8 +41,6 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 const NOTE = "core.note";
 
-/** Writes `count` notes and answers their ids. A fresh server's working key
- *  writes under the label it was booted with. */
 async function writeNotes(
   server: FreshServer,
   source: string,
@@ -66,8 +64,7 @@ async function writeNotes(
   return ids;
 }
 
-/** The ids of every item the database file holds, read from a copy of it
- *  with no log beside it, so what the file alone holds is all that is read. */
+// Read from a copy with no log beside it, so only what the file alone holds is read.
 function itemIdsInFileAlone(sqlitePath: string): Set<string> {
   const copy = tempFolder("marfa-file-alone-");
   try {
@@ -92,11 +89,7 @@ function logBytes(sqlitePath: string): number {
   return existsSync(log) ? statSync(log).size : 0;
 }
 
-/**
- * A process that holds a read transaction on the database until it is killed,
- * so the log cannot be moved past the point that transaction reads. Killed
- * rather than closed: closing the last connection would move the log itself.
- */
+// Killed rather than closed: closing the last connection would move the log itself.
 class HeldReader {
   private constructor(private readonly child: ChildProcess) {}
 
@@ -223,7 +216,6 @@ describe("stopping the instance on SIGTERM or SIGINT leaves its writes in the da
         ).toBe(true);
         expect(stopped.code, signal).toBe(0);
 
-        // Applied by the start that followed, with the reader gone.
         const client = new MarfaClient({
           baseUrl: server.apiUrl,
           apiKey: server.workingKey,
@@ -238,9 +230,7 @@ describe("stopping the instance on SIGTERM or SIGINT leaves its writes in the da
   );
 });
 
-/** The salt in the log's header. A checkpoint that has moved the whole log
- *  into the database file makes the next write start the log over under a
- *  new one, so a change of salt shows that the log's early writes are gone. */
+// A checkpoint that moved the whole log into the file restarts the log under a new salt, so a changed salt shows the early writes are gone.
 function logSalt(sqlitePath: string): string {
   const log = `${sqlitePath}-wal`;
   if (!existsSync(log)) return "";
@@ -260,14 +250,11 @@ interface Written {
   bytes: Uint8Array;
 }
 
-/** The size of the text each note carries beyond its blob, so that the log
- *  outgrows its automatic checkpoint within a few dozen writes. */
+// Padding makes the log outgrow its automatic checkpoint within a few dozen writes.
 const NOTE_PADDING_BYTES = 60_000;
 
-/** Writes a note naming a fresh blob, again and again, until stopped. */
 function writeUntilStopped(client: MarfaClient): {
   acknowledged: Written[];
-  /** The bytes of padding the acknowledged notes carry. */
   written: () => number;
   stop: () => Promise<void>;
 } {
@@ -333,7 +320,6 @@ describe("copying the data directory one file after another while the instance w
     }
   }
 
-  /** Boots a server on `image` and reads it back as the original's client. */
   async function bootImage(image: string): Promise<MarfaClient | undefined> {
     try {
       await bootServer({ state: image });
@@ -358,8 +344,6 @@ describe("copying the data directory one file after another while the instance w
         return writer.acknowledged.length >= 10;
       });
 
-      /** The database file, then the log, then the blobs, each copied after
-       *  `between` has let the writer run on. */
       async function copyOneAfterAnother(
         between: (copied: string) => Promise<void>,
       ): Promise<{ image: string; before: Written[]; after: Written[] }> {
@@ -387,9 +371,6 @@ describe("copying the data directory one file after another while the instance w
         return { image, before, after: writer.acknowledged.slice() };
       }
 
-      /** What a copy cannot answer of what it must, and a blob a copied item
-       *  names that the copy does not serve. `undefined` for a copy that
-       *  does not start. */
       async function readBack(copy: {
         image: string;
         before: Written[];
@@ -563,17 +544,14 @@ describe("a completed claim after credential rows disappear", () => {
   );
 });
 
-/** The exit status of a database this build did not write, which a
- *  supervisor reads as "starting again will meet the same file". */
+// The exit status of a database this build did not write, which a supervisor reads as "starting again will meet the same file".
 const REFUSED_DATABASE_STATUS = 78;
 
 type Database = Parameters<Parameters<typeof withInstanceDatabase>[1]>[0];
 
 describe("starting on a database this build did not write", () => {
   let donor: FreshServer;
-  /** A database of this build, stopped and with rows in it. */
   let image: string;
-  /** The same database after one more start and stop. */
   let imageAfterAStart: string;
   const kept: string[] = [];
 
@@ -599,8 +577,6 @@ describe("starting on a database this build did not write", () => {
     }
   });
 
-  /** Runs `check` on a boot refused on a copy of the donor's database that
-   *  `change` has altered, and removes its state. */
   async function expectRefusal(
     change: (db: Database) => void,
     check: (refused: RefusedBoot) => void,
@@ -720,11 +696,7 @@ describe("starting on a database this build did not write", () => {
   );
 });
 
-/** Every row of every table this build keeps removed (the tables SQLite keeps
- *  for a virtual table excepted), then `drop` taken out: the file a start
- *  leaves when it stops partway through making its tables. A delete can fire
- *  a trigger that writes a counter row, so a second pass clears what the
- *  first one left. */
+// A delete can fire a trigger that writes a counter row, so a second pass clears what the first left.
 function emptyThenDrop(db: Database, drop: readonly string[]): void {
   db.exec("PRAGMA foreign_keys = OFF");
   const tables = db
@@ -742,7 +714,6 @@ function emptyThenDrop(db: Database, drop: readonly string[]): void {
   for (const table of drop) db.exec(`DROP TABLE \`${table}\``);
 }
 
-/** Every table the database holds, by name. */
 function tablesIn(db: Database): string[] {
   return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -853,8 +824,6 @@ describe("starting on a database that holds some of the server's tables and no r
     FRESH_SERVER_TIMEOUT_MS,
   );
 
-  /** Boots on the donor's database changed by `change`, expects it refused,
-   *  and checks the refusal names `message`. */
   async function expectUnfinishedRefused(
     change: (db: Database) => void,
     message: RegExp,

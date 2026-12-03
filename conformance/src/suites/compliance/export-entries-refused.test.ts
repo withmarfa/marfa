@@ -6,14 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * An archive export of an item a restore would refuse. A replacement of a type
- * is allowed to leave the items already stored under it as they were, and one
- * that makes a type an event leaves an item whose rule no calendar read can
- * unfold: the way to make such an item through the HTTP API alone. The shape of
- * a type is no such way, because a restore does not hold an item to it
- * (`archive/restore-items-shape-free`).
- */
+// A restore does not hold an item to its type's shape (`archive/restore-items-shape-free`), so the item is made by replacing a type with an event type.
 let server: FreshServer | undefined;
 let working: MarfaClient;
 let owner: MarfaClient;

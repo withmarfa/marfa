@@ -96,7 +96,6 @@ describe("an edges list that replaces an item's edges of a type", () => {
     expect(await targetsOf(id)).toEqual([kept, listed].sort());
     expect((await client.getEdge(second.data.edge.id)).status).toBe(404);
 
-    // The same list through POST /items, landing on the item by its natural key.
     const again = await other.createEdge({
       from_id: id,
       to_id: added,

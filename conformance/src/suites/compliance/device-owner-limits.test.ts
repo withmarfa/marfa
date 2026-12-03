@@ -95,7 +95,6 @@ async function location(response: Response): Promise<string> {
   return response.headers.get("location") ?? "";
 }
 
-/** The IDs of the owner's live browser sessions, through the local command. */
 async function browsers(): Promise<string[]> {
   const listed = await controlRequest(server.controlSocket, "/owner/sign-ins");
   expect(listed.status).toBe(200);
@@ -233,7 +232,6 @@ describe("the owner device lookup lane", () => {
       );
       await response.body?.cancel();
     }
-    // Concurrent distinct addresses and sessions cannot each see attempts left.
     const burst = await Promise.all(
       Array.from({ length: 8 }, (_, i) =>
         enter(
@@ -255,7 +253,6 @@ describe("the owner device lookup lane", () => {
       origin,
     );
     expect(refused.searchParams.get("error")).toBe("too_many_attempts");
-    // The owner lane's wait is what is left of its fifteen minutes.
     const wait = Number(refused.searchParams.get("retry_after_seconds"));
     expect(wait).toBeGreaterThan(0);
     expect(wait).toBeLessThanOrEqual(15 * 60);

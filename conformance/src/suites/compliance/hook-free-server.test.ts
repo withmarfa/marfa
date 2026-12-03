@@ -71,7 +71,6 @@ function folder(prefix: string): string {
   return made;
 }
 
-/** A `socket` of `null` leaves the server on its default, beside the database. */
 function start(
   data: string,
   settings: Record<string, string> = {},
@@ -127,7 +126,6 @@ async function within<T>(ms: number, what: string, waiting: Promise<T>) {
   }
 }
 
-/** Resolves once the server says it listens, and fails if it exits first. */
 async function listening(run: Run): Promise<void> {
   const polled = (async () => {
     for (;;) {
@@ -143,13 +141,11 @@ async function listening(run: Run): Promise<void> {
   await within(STARTED_BUDGET_MS, "the server listened", polled);
 }
 
-/** Stops a server this file started, by the pid it holds. */
 async function stop(run: Run): Promise<void> {
   if (run.child.exitCode === null) run.child.kill("SIGTERM");
   await within(EXIT_BUDGET_MS, "the server stopped", run.exit);
 }
 
-/** One read over the server's private socket, with the headers it came with. */
 function readOverSocket(socket: string, path: string) {
   return new Promise<{
     status: number;
@@ -428,7 +424,6 @@ describe("the environment names a server does not read", () => {
     expect(grace).toContain("blob_cleanup_grace_seconds");
     expect(grace).toContain("a stored setting");
     expect(grace).toContain("PATCH /config");
-    // A server that ignores seed names never offers one as the correction.
     expect(grace).not.toContain("MARFA_BLOB_CLEANUP_GRACE_SECONDS");
     const [blobs] = warned(output, "MARFA_BLOB_PATHH");
     expect(warned(output, "MARFA_BLOB_PATHH")).toHaveLength(1);
@@ -568,7 +563,6 @@ describe("the secrets of a server that was not configured by hand", () => {
     await stop(second);
     expect(lines(data)).toEqual({ key_salt: salt, auth_secret: auth });
 
-    // The database is there and the file is not: not a first start.
     rmSync(secretsOf(data));
     const refused = start(data);
     const code = await within(
@@ -587,7 +581,6 @@ describe("the secrets of a server that was not configured by hand", () => {
     await stop(restored);
   });
 
-  /** The names of an archive's entries and all its text, line files unzipped. */
   function readable(archive: Uint8Array): { names: string[]; text: string } {
     const entries = listEntries(archive);
     return {
@@ -602,7 +595,6 @@ describe("the secrets of a server that was not configured by hand", () => {
     };
   }
 
-  /** An export of a running server, taken with a key the private socket mints. */
   async function exportsOf(run: Run): Promise<{
     archive: Uint8Array;
     lines: string;
@@ -808,7 +800,6 @@ describe("the files a server keeps", () => {
     const record = resolve(data, "marfa.db.release");
     writeFileSync(record, "0.0.1\n");
     chmodSync(record, 0o644);
-    // A start that refuses leaves what an earlier release named.
     const refused = start(data, { MARFA_PORT: "soon" });
     expect(await refusal(refused), refused.output()).not.toBe(0);
     expect(readFileSync(record, "utf8")).toBe("0.0.1\n");

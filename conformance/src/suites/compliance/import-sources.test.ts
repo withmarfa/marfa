@@ -18,12 +18,6 @@ import {
 } from "../../utils/fresh-server.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 
-/**
- * An `import:<type>/<name>` source belongs to no credential: any key or app
- * that may write the type may name one, so two machines importing one export
- * land on one item without a claim (`items/source-import`).
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -59,7 +53,6 @@ async function keyWith(
   };
 }
 
-/** An import source of `type`, unique to one run of one test. */
 const importSource = (type = "core.note"): string =>
   `import:${type}/${ctx.runId.toLowerCase()}.${randomUUID().slice(0, 8)}`;
 
@@ -440,8 +433,7 @@ describe("an import source on a server of its own", () => {
     const other = await freshKey("import-other");
     const held = "import:core.note/held";
     const oldSpelling = "import:x";
-    // No door takes an import claim now, so the claims stand in for a key
-    // that made them before the prefix was reserved.
+    // Arranged in the stored file: no door takes an import claim.
     withInstanceDatabase(server.sqlitePath, (db) => {
       const insert = db.prepare(
         "INSERT INTO api_key_sources (key_id, source, position) VALUES (?, ?, ?)",

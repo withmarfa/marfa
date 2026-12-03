@@ -16,12 +16,7 @@ import {
   type OpenBody,
 } from "../../utils/inbound-sender.js";
 
-/**
- * Where one receipt meets two refusals, which of the two the sender is told.
- * Each pair has its witnesses: the request with only the first fault, and
- * the request with only the second, so that the answer names an order
- * rather than a refusal that never reaches the later check.
- */
+// Each pair has its witnesses: the request with only the first fault, and the request with only the second.
 
 const MAX_BYTES = 1000;
 const IN_FLIGHT_BYTES = 4096;
@@ -68,7 +63,6 @@ interface Registration {
   id: string;
 }
 
-/** A registration with no delivery yet, so its backlog is empty. */
 async function registration(
   on: { server: FreshServer } = { server },
 ): Promise<Registration> {
@@ -100,8 +94,6 @@ describe("a receipt that meets two refusals", () => {
     expect(retired.status).toBe(404);
     expect(codeOf(retired)).toBe("not_found");
 
-    // An address nothing holds is told 404 for a declared length that a live
-    // address is told 413 for.
     const other = await registration();
     const live = await endpoint(other);
     const declared = await answerToUnfinished(
@@ -169,8 +161,7 @@ describe("a receipt that meets two refusals", () => {
     expect(overBytes.status).toBe(413);
     expect(codeOf(overBytes)).toBe("request_too_large");
 
-    // What a registration retains: two deliveries, both handled, so that
-    // nothing is unhandled and only the retained count is full.
+    // Two deliveries, both handled, so nothing is unhandled and only the retained count is full.
     const kept = await registration(on);
     const full = await kept.client.createInboundEndpoint(kept.id);
     expect(full.status).toBe(201);

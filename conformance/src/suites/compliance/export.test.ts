@@ -44,7 +44,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** Item lines only, for the filter cases; the edge line is read raw below. */
 function parseNdjson(
   raw: string,
 ): Array<{ item: MarfaItem; metadata: MarfaMetadata }> {
@@ -61,11 +60,7 @@ function parseNdjson(
     );
 }
 
-/**
- * Every filter case seeds an item the filter must return and an item it must
- * exclude, and asserts both, because a loop over an empty export passes
- * whatever the filter did.
- */
+// Every filter case asserts the item it must return and the item it must exclude: a loop over an empty export passes whatever the filter did.
 describe("export", () => {
   it("filters by type", async () => {
     const n = await client.createItem(createNote({ source: ctx.source }));
@@ -220,11 +215,6 @@ describe("export", () => {
   });
 
   it("carries only the kinds of relationship the credential may read", async () => {
-    // An export is a copy of what the credential may read, and its items
-    // already are: they go through the same type map every listing does.
-    // Its edges did not — every kind of relationship among those items
-    // came out whatever the edge map said, which is the disclosure
-    // `GET /edges` closed, reached through a copy instead of a page.
     const seenKind = `mock.export.seen.${ctx.runId}`;
     const unseenKind = `mock.export.unseen.${ctx.runId}`;
     for (const id of [seenKind, unseenKind]) {
@@ -281,13 +271,9 @@ describe("export", () => {
         .map((line) => JSON.parse(line) as { edge?: MarfaEdge })
         .flatMap((line) => (line.edge ? [line.edge.id] : []));
 
-    // Both endpoints are the same two readable items in both items, so
-    // what the export leaves out can only be the kind of relationship.
     const narrowResp = await client.createKey({
       label: "export-edge-scope-narrow",
-      // Its own source, not the writer's: a key's own source belongs to one
-      // key, and what this key exports is chosen by the `source` filter
-      // rather than by the source it writes under.
+      // Its own source: what this key exports is chosen by the `source` filter, not by the source it writes under.
       source: `${source}-reader`,
       permissions: [],
       type_permissions: { "*": "read" },
@@ -310,10 +296,6 @@ describe("export", () => {
       "the export carried a kind of relationship this credential may not read",
     ).not.toContain(hidden.data.edge.id);
 
-    // The archive format of the same door, under the same query schema.
-    // One format honoring the gate while the other did not would be the
-    // disclosure moved rather than closed, and the archive is the copy a
-    // restore writes back.
     const narrowArchive = await new MarfaClient({
       baseUrl: apiUrl,
       apiKey: narrowResp.data.key,
@@ -397,15 +379,7 @@ describe("export", () => {
   });
 
   it("refuses a format outside the two it offers", async () => {
-    // `format` was `z.string()` under a description offering `ndjson` or
-    // `archive`, an enumeration a reader takes as closed. `?format=bogus`
-    // answered 200 with NDJSON and recorded `format: "bogus"` in the audit
-    // item: a caller who asked for an archive and mistyped it got a stream
-    // named like a success. The reasoning is the door's own, twelve lines
-    // from where it refuses an undeclared query key.
-    //
-    // The control is the second half. A refusal of everything would pass the
-    // first assertion, so both accepted values are exercised beside it.
+    // `?format=bogus` must be refused, not answered as NDJSON; both accepted values are exercised beside it as the control.
     const bogus = await client.rawRequest("/export?format=bogus");
     expect(bogus.status).toBe(400);
     expect(bogus.error?.error.code).toBe("validation_error");
@@ -429,12 +403,7 @@ describe("export", () => {
   });
 
   it("refuses a bound that is not an instant, on both output formats", async () => {
-    // The streaming format flushes its 200 and its headers before the first
-    // page is fetched, so a bound the store refuses has to be refused before
-    // the response begins, or the caller is handed an empty body with a
-    // success status. The control is the
-    // third assertion — a readable bound must still stream something, or
-    // this case would pass against a door that refused every export.
+    // The stream sends its 200 before the first page is fetched, so a bad bound must be refused first; a readable bound is the control.
     const stream = await client.exportItems({ occurred_after: "banana" });
     expect(stream.status).toBe(400);
     expect(stream.error?.error.code).toBe("validation_error");
@@ -454,7 +423,6 @@ describe("export", () => {
   });
 });
 
-/** The parsed lines of one line file of an archive, which it must carry. */
 function archiveLines<T = Record<string, unknown>>(
   archive: Uint8Array,
   name: LineFile,
@@ -473,7 +441,6 @@ function archiveItemIds(archive: Uint8Array): string[] {
   );
 }
 
-/** A key of its own under a source of its own, so an item count can be exact. */
 async function writerOfItsOwn(label: string): Promise<{
   writer: MarfaClient;
   source: string;
@@ -509,7 +476,6 @@ async function noteIn(
 }
 
 describe("the states an export carries", () => {
-  /** An active item, an archived one and a trashed one, under a source of its own. */
   async function oneOfEachState() {
     const { writer, source } = await writerOfItsOwn(
       `states-${String(Math.random()).slice(2, 8)}`,
@@ -675,8 +641,6 @@ describe("the archive's contents", () => {
   });
 
   it("holds nothing in an archive but its manifest, line files and blobs, and carries no webhook", async () => {
-    // A key, a webhook, a configuration and a tombstone all exist, so what
-    // the archive does not carry is a choice it made.
     const { writer, source } = await writerOfItsOwn("scope");
     const receiver = await startReceiver();
     try {
@@ -764,8 +728,6 @@ describe("the archive's contents", () => {
     expect(types.data.next_cursor).toBeNull();
     expect(edgeTypes.data.next_cursor).toBeNull();
 
-    // A selection that holds no item of the registered type, under a key that
-    // reads one type only.
     const narrow = await client.createKey({
       label: "export-types-narrow",
       source: `${ctx.source}-types-narrow`,
@@ -794,9 +756,7 @@ describe("the archive's contents", () => {
       );
       expect(carriedTypes).toContain(typeId);
       expect(carriedEdgeTypes).toContain(edgeTypeId);
-      // The build ships its own `core.` and `system.` types on every boot, so
-      // what the archive carries is what was registered beside them, and the shipped
-      // edge types likewise.
+      // The build ships `core.` and `system.` types on every boot, so only what was registered beside them is compared.
       for (const registered of types.data.data.filter(
         (t) => !/^(core|system)\./.test(t.id),
       )) {
@@ -815,12 +775,7 @@ describe("the archive's contents", () => {
 });
 
 describe("an archive is the selection as it stood when its headers arrived", () => {
-  /**
-   * Requests an archive of `source`, runs `afterHeaders` once the response has
-   * begun and before any of its body is read, then reads the body. The server
-   * answers only once it has read the whole selection, so what `afterHeaders`
-   * writes comes after the selection and cannot be in it.
-   */
+  // The server answers only once it has read the whole selection, so what `afterHeaders` writes comes after the selection and cannot be in it.
   async function archiveWrittenToAfterHeaders(
     source: string,
     afterHeaders: () => Promise<void>,

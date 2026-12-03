@@ -1,8 +1,4 @@
-/**
- * What a file item holds from reading its bytes follows the bytes it names, so
- * this boots a server of its own with enrichment on and OCR off, which leaves
- * the text, the size and the length as the only things the sweep reads.
- */
+// Boots a server of its own with enrichment on and OCR off, which leaves the text, the size and the length as the only things the sweep reads.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,7 +11,6 @@ import {
 } from "../../utils/fresh-server.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 
-/** The source the fresh server's working key writes under. */
 const SOURCE = "enrichment-new-bytes";
 
 let server: FreshServer;
@@ -69,7 +64,6 @@ async function properties(id: string): Promise<Record<string, unknown>> {
   return read.data.item.properties;
 }
 
-/** A plain-text file the sweep has read, and the text of other bytes to move it to. */
 async function readText(): Promise<{
   id: string;
   version: number;

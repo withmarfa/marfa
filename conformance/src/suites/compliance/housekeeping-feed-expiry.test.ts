@@ -18,17 +18,7 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * How the `feed-expiry` job moves feed items to the bin by their type's
- * `retention_policy`.
- *
- * Nothing a request does ages an item, so each case writes through the doors,
- * moves the server's clock and runs the job. A case that asserts an item was
- * kept has a witness beside it in the same case: an item of the same kind
- * that the job does move, or the same item moved once the one condition that
- * keeps it is removed. The clock only moves forward, so the cases share one
- * server, each registers types of its own, and each reads only its own items.
- */
+// Nothing a request does ages an item, so each case moves the clock and runs the job. The clock only moves forward, so the cases share one server.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -78,7 +68,6 @@ async function add(
   return created.data.item.id;
 }
 
-/** The state of each item of `type`, the bin and the archive included. */
 async function statesOf(type: string): Promise<Record<string, string>> {
   const states: Record<string, string> = {};
   let cursor: string | undefined;
@@ -107,7 +96,6 @@ async function expire(): Promise<{ moved: number; held: number }> {
   return run.result as { moved: number; held: number };
 }
 
-/** A minute short of `days`, and the two minutes that carry it past. */
 async function justBefore(days: number): Promise<void> {
   await clock.advance(days * DAY_MS - 60_000);
 }
@@ -186,7 +174,6 @@ describe("the feed-expiry job", () => {
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     await expire();
     expect(await stateOf(type, id)).toBe("trashed");
-    // Recoverable, as any item in the bin is.
     expect((await writer.restoreItem(id)).status).toBe(200);
   });
 
@@ -384,7 +371,6 @@ describe("the feed-expiry job", () => {
 
     await clock.advance(5 * DAY_MS);
     await expire();
-    // The type is gone, so the item is read by its id.
     const kept = await writer.getItem(id);
     expect(kept.status, JSON.stringify(kept.error)).toBe(200);
     expect(kept.data.item.state).toBe("active");
@@ -517,7 +503,6 @@ describe("what the move to the bin takes with it", () => {
     await parentOf(type, parent, child);
 
     await clock.advance(5 * DAY_MS);
-    // Both are counted, the child the parent's cascade took as well.
     expect((await expire()).moved).toBe(2);
     const states = await statesOf(type);
     expect(states[parent]).toBe("trashed");
@@ -592,7 +577,6 @@ describe("what the move to the bin takes with it", () => {
 
 describe("the event log's retention", () => {
   it("is the event log's own, whatever window a type names", async () => {
-    // A window of a day is far inside the event log's default of thirty.
     const type = await register({ feed_days: 1 });
     const cursor = await cursorNow();
     const id = await add(type);
@@ -602,7 +586,6 @@ describe("the event log's retention", () => {
 
     const cleanup = await runJob(server, "event-log-cleanup");
     expect(cleanup.outcome, String(cleanup.error)).toBe("succeeded");
-    // The item's creation, three days old, is still in the log.
     const events = await readFrom(cursor, (seen) =>
       seen.some((e) => e.event === "item.trashed" && itemOf(e) === id),
     );
@@ -627,7 +610,6 @@ describe("the event log's retention", () => {
 const itemOf = (e: SseEvent): string | undefined =>
   (e.data as { item?: { id?: string } }).item?.id;
 
-/** The id of the newest event, established by writing one. */
 async function cursorNow(): Promise<string> {
   const marker = await writer.createItem({
     type: "core.note",

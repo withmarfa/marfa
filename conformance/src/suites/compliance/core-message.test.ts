@@ -4,18 +4,6 @@ import type { TestContext } from "../../client/types.js";
 import { createTestContext, cleanup, trackItem } from "../../utils/setup.js";
 import { createMessage } from "../../generators/items.js";
 
-/**
- * `core.message` is the light, cross-platform message type: a body, a sender,
- * and an optional recipient list, with threading expressed as edges rather
- * than as properties. Anything richer — attachments, reactions, read state —
- * belongs to an app namespace, so the coverage here is deliberately narrow.
- *
- * Only `from` is required: a message can be only a photo or a file, so `body`
- * is optional. `from` is easy to overlook because a message reads like a note
- * with an author attached, so the required-field assertions cover it
- * independently.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 
@@ -52,9 +40,6 @@ describe("core.message", () => {
   });
 
   it("accepts participant identifiers in any format", async () => {
-    // The type documents `from` and `to` as format-agnostic. A phone number, a
-    // handle, and an email must all be accepted verbatim — the server does not
-    // normalize them, so a client that round-trips one gets back what it sent.
     const r = await client.createItem({
       type: "core.message",
       source: ctx.source,
@@ -109,18 +94,12 @@ describe("core.message", () => {
   });
 
   it("declares body as its display body field", async () => {
-    // `display_hints` is what lets a generic client render an unfamiliar type
-    // without special-casing it, so the hint is part of the contract rather
-    // than documentation.
     const t = await client.getType("core.message");
     expect(t.ok).toBe(true);
     expect(t.data.display_hints?.body_field).toBe("body");
   });
 
   it("declares from, and not body, as required in the registry", async () => {
-    // The registry is the authority the create-time validation above is
-    // checked against; asserting both sides catches a schema that drifts from
-    // the behavior without either alone failing.
     const t = await client.getType("core.message");
     expect(t.ok).toBe(true);
     expect(t.data.fields.body.required).toBeUndefined();

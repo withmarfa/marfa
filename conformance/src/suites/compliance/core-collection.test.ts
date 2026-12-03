@@ -77,8 +77,6 @@ describe("core.collection", () => {
       trackItem(ctx, item.data.item.id);
       members.push(item.data.item.id);
     }
-    // An album is a container, so it cannot be a member; the note and the
-    // task can.
     const [note, task, album] = members;
     for (const source of [note, task]) {
       const edge = await client.createEdge({

@@ -16,23 +16,14 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * What the schedule does across a restart and what a run that does not finish
- * leaves behind. A restart is the target interface's `restart`; a run held
- * open and a shortened deadline are its faults.
- */
-
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** A job that does nothing of consequence on a fresh instance, and whose
- *  first run is a minute after boot, so the scheduler leaves it to the case. */
+// A job whose first run is a minute after boot, so the scheduler leaves it to the case.
 const PROBE = "bulk-action-gc";
 const OTHER_PROBE = "blob-integrity";
 
 const HELD = (name: string) => `hold:housekeeping:${name}`;
 
-/** Starts a run the fixture does not wait on: the answer, if it comes, is
- *  the job's record. */
 function startRun(server: FreshServer, name: string): Promise<Response> {
   return fetch(`${server.apiUrl}/housekeeping/${name}/run`, {
     method: "POST",
@@ -57,7 +48,6 @@ describe("the schedule across a restart", () => {
           let compared = 0;
           for (const [name, row] of Object.entries(before)) {
             const now = after[name];
-            // A job that ran in between has a schedule of its own.
             if (
               now === undefined ||
               now.last_finished_at !== row.last_finished_at
@@ -181,7 +171,6 @@ describe("a run that outlives its deadline", () => {
         expect(refused.status).toBe(409);
         expect(refused.error?.error.code).toBe("housekeeping_job_running");
 
-        // Past it, the job runs again, although the first run is held still.
         const ended = await first;
         expect(ended.status).toBe(200);
         expect(((await ended.json()) as { outcome: string }).outcome).toBe(
@@ -250,19 +239,17 @@ describe("a run that outlives its deadline", () => {
           last_outcome: "failed",
           last_result: null,
         });
-        // Held at its start: the sweep has not run.
         expect(await binned(doomed)).toBe(true);
 
-        // Let the run go. It finishes its sweep and purges the item.
         await server.clearFault();
         const deadline = Date.now() + 20_000;
         while ((await binned(doomed)) && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         expect(await binned(doomed), "the run never finished").toBe(false);
+        // Nothing it finished with is the job's record; the pause lets a wrongly written one appear.
         await new Promise((resolve) => setTimeout(resolve, 500));
 
-        // Nothing it finished with is the job's record.
         expect((await jobs(server))["trash-purge"]).toEqual(recorded);
 
         // The witness: a run that finishes in time records what it did.

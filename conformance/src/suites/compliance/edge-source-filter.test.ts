@@ -16,7 +16,6 @@ let ctx: TestContext;
 let apiUrl: string;
 let edgeType: string;
 
-/** Writers, each under a source of its own, and the readers that look at what they wrote. */
 let shownWriter: MarfaClient;
 let alsoShownWriter: MarfaClient;
 let hiddenWriter: MarfaClient;
@@ -114,7 +113,6 @@ type Listing = (
   opts?: { limit?: number; cursor?: string },
 ) => ReturnType<MarfaClient["listEdges"]>;
 
-/** The ids of one whole listing, in order, however many pages it takes. */
 async function walk(
   list: Listing,
   reader: MarfaClient,
@@ -135,7 +133,6 @@ async function walk(
 
 const sorted = (ids: string[]): string[] => [...ids].sort();
 
-/** Every edge of this file, by type. */
 const allEdges: Listing = (reader, opts) =>
   reader.listEdges({ edge_type: edgeType, ...opts });
 
@@ -191,8 +188,6 @@ describe("the source filter on the edge listings", () => {
     expect((await walk(itemEdges(anchorShown), filtered)).ids).toEqual([
       fromShown,
     ]);
-    // The anchor itself reads by id, which the filter does not narrow, and
-    // the edges it holds are all ones the filter leaves out.
     expect((await filtered.getItem(anchorHidden)).status).toBe(200);
     expect((await walk(itemEdges(anchorHidden), filtered)).ids).toEqual([]);
   });
@@ -220,7 +215,6 @@ describe("the source filter on the edge listings", () => {
       sorted([shownToShown, hiddenToShown]),
     );
 
-    // The target's own source does not enter into it, in either direction.
     expect((await walk(backrefs(targetHidden), filtered)).ids).toEqual([
       shownToHidden,
     ]);
@@ -408,8 +402,6 @@ describe("the source filter on the edges an item read carries", () => {
     expect(
       about((await filtered.getItemIncluding(shown, [])).data.item.edges),
     ).toEqual([shownEdge]);
-    // The item is read by id, which the filter does not narrow, and carries
-    // none of the edges a listing of its edges leaves out.
     const read = await filtered.getItemIncluding(hidden, []);
     expect(read.status).toBe(200);
     expect(about(read.data.item.edges)).toEqual([]);
@@ -462,7 +454,6 @@ describe("the source filter on the edges an item read carries", () => {
     expect(about(found.data.data.find((i) => i.id === shown)?.edges)).toEqual([
       shownEdge,
     ]);
-    // Read by id, so the item the filter hides is answered, without its edges.
     expect(
       found.data.data.find((i) => i.id === hidden),
       "a lookup by id leaves out an item the filter hides",
@@ -502,8 +493,6 @@ describe("the source filter on the edges an item read carries", () => {
       sources: [`${ctx.source}-admits-own`],
     });
     expect(await create(admitsOwn)).toHaveLength(1);
-    // `filtered` admits only another source, so the item it creates is hidden
-    // from it, and so are the edges the item holds.
     expect(await create(filtered)).toEqual([]);
   });
 
@@ -605,7 +594,6 @@ describe("the source filter on the edges an item read carries", () => {
 });
 
 describe("the source filter on backref filter terms", () => {
-  /** The ids a door answers for one `backref` term, scoped to this file's notes. */
   type Door = (reader: MarfaClient, term: string) => Promise<string[]>;
 
   const scoped = (term: string): string =>
@@ -679,7 +667,6 @@ describe("the source filter on backref filter terms", () => {
     ],
   ];
 
-  /** `GET /items/stats` answers a count, so it is asked for one. */
   async function counted(reader: MarfaClient, term: string): Promise<number> {
     const r = await reader.rawRequest<Record<string, number>>(
       `/items/stats?by=type&type=core.note&filter=${scoped(term)}`,
@@ -696,7 +683,6 @@ describe("the source filter on backref filter terms", () => {
     await edge(hiddenWriter, hiddenPointer, pointedByHidden);
     await edge(shownWriter, shownPointer, pointedByShown);
 
-    // The single door the terms have to agree with.
     const backrefs = await filtered.listItemBackrefs(pointedByHidden, {
       edge_type: edgeType,
     });

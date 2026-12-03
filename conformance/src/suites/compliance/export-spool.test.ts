@@ -9,18 +9,7 @@ import {
 import { clientsFor } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What an archive export leaves on the server's disk, on a server of the
- * fixture's own: the export keeps what it has read in a folder under the disk
- * store, and nothing may stay there once the response is over, however it
- * ended.
- *
- * Each case holds an export open before it ends it. The archive carries a blob
- * of bytes that cannot be compressed, larger than the buffers between the
- * server and a client that is not reading, so the response is still being
- * written when the case looks at the folder, and a folder found empty then
- * would mean the export keeps nothing on disk rather than that it cleaned up.
- */
+// Each case holds an export open before it ends it, so an empty folder shows cleanup and not an export that keeps nothing on disk.
 let server: FreshServer | undefined;
 let working: MarfaClient;
 
@@ -41,12 +30,10 @@ afterAll(async () => {
   await server?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** What the export holds in the spool under the disk store. */
 function spooled(): Promise<string[]> {
   return server!.scratch();
 }
 
-/** An export whose headers have arrived and whose body nobody is reading. */
 async function heldOpen(): Promise<{
   response: Response;
   controller: AbortController;

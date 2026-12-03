@@ -25,23 +25,10 @@ import { createNote } from "../../generators/items.js";
 import { pageDoors, servedDocument } from "../../utils/openapi.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
-/**
- * A page that holds the last item answers a null cursor, even when the items
- * fill it exactly. Every door that takes a cursor is seeded with exactly
- * `LIMIT` items and read at `LIMIT`. A door that decided "more follows" from a
- * full page rather than from an item past it would hand back a cursor to an
- * empty page here, and nowhere else, because every other fixture seeds more
- * items than it reads.
- *
- * Each door is also read one short of its items first. That page must carry
- * a cursor, and following it must reach the last item: the witness that the
- * seed is what the door reads, so the null below is about the boundary and
- * not about a door that never answers a cursor.
- */
+// Every door holds exactly `LIMIT` items and is read at `LIMIT`; read one short first, it is the witness that the seed is what the door reads.
 
 const LIMIT = 3;
 
-/** The shared target's private local socket, for the doors only it reads. */
 function socket(): string {
   const path = process.env.MARFA_CONTROL_SOCKET;
   expect(path, "MARFA_CONTROL_SOCKET is required").toBeTruthy();
@@ -80,7 +67,6 @@ afterAll(async () => {
   await cleanup(ctx);
 });
 
-/** One registration for the doors that list a connector's rows: one per key. */
 async function connector(): Promise<RegisteredConnector> {
   registered ??= await connectorFor(ctx, "full-last-page", {
     keyChanges: { type_permissions: { "*": "write" } },
@@ -174,7 +160,6 @@ async function trashSummaryPage(): Promise<Read> {
   };
 }
 
-/** Seeds exactly `LIMIT` items behind a door and returns how to read them. */
 const seeds: Record<string, () => Promise<Read>> = {
   "GET /folders": async () => {
     const server = await bootFreshServer("full-last-page-folders");

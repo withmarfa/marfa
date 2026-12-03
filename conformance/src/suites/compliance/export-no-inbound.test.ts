@@ -17,10 +17,6 @@ import {
 } from "../../utils/setup.js";
 import { connectorFor } from "../../utils/registered-connector.js";
 
-/**
- * What an archive leaves out of a connector's inbound side: the endpoint, its
- * address and the deliveries it received.
- */
 let ctx: TestContext;
 let apiUrl: string;
 
@@ -63,8 +59,6 @@ describe("an archive of a source whose connector holds an inbound endpoint", () 
     expect(held.data.data).toHaveLength(1);
     const deliveryId = held.data.data[0]!.id;
 
-    // A key that holds every permission, so it is the archive's choice that
-    // leaves the inbound side out.
     const minted = await getOwnerClient().createKey({
       label: "export-no-inbound",
       source: `${ctx.source}-everything`,

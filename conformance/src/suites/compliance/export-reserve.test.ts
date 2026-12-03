@@ -8,14 +8,7 @@ import {
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * An archive export held to the reserve of free space the instance keeps, on
- * a server of the fixture's own. The export writes what it has read into the
- * disk store's `tmp` folder before its first byte, so those files count
- * against the reserve. The fixture gives the disk store's volume the room it
- * chooses through the target interface's `free` fault (`conformance/TARGET-INTERFACE.md`,
- * "Faults").
- */
+// A server of its own: the export spools what it has read into the disk store's `tmp` folder before its first byte, and that counts against the reserve.
 const MiB = 1024 * 1024;
 const RESERVE = MiB;
 

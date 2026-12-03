@@ -9,18 +9,7 @@ import { operatorOf } from "../../utils/moved-clock.js";
 import { DISK_ONLY, ownObjectStore } from "../../utils/own-blob-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
-/**
- * Which jobs `GET /housekeeping` lists. Thirteen are listed on every instance.
- * Four are listed only where something switches them on: the heartbeat by
- * the receiver the environment names, the orphan sweep by `blob_cleanup_enabled`,
- * the release check by `update_check_enabled` and the backup by a place to put
- * backups and `backup_interval_seconds`.
- *
- * Each case boots a server of its own, because the receiver and the stores
- * are the server's. The stored settings are changed through `/config` on
- * a server that lists every job, which is the witness that a job left out
- * was listed before.
- */
+// Each case boots a server of its own, because the receiver and the stores are the server's; the one listing every job is the witness.
 
 const EVERY_INSTANCE = [
   "attention-check",
@@ -94,8 +83,6 @@ describe("the jobs the listing holds", () => {
       const on = await listed("housekeeping-listing-on", everything);
       expect(on.names).toEqual(all);
 
-      // The stored settings are changed with no restart, and the listing
-      // follows each.
       const operator = operatorOf(on.server);
       const nameOf = async (): Promise<string[]> =>
         (await operator.listHousekeeping()).data.data
@@ -119,21 +106,18 @@ describe("the jobs the listing holds", () => {
         expect(await nameOf(), setting).toEqual(all);
       }
 
-      // No receiver: no heartbeat.
       const { MARFA_HEARTBEAT_URL: _receiver, ...withoutReceiver } = everything;
       expect(
         (await listed("housekeeping-listing-no-receiver", withoutReceiver))
           .names,
       ).toEqual(without("heartbeat"));
 
-      // No place to put a backup, with an interval above 0: no backup.
       const nowhere = await listed("housekeeping-listing-nowhere", {
         ...DISK_ONLY,
         ...RECEIVER,
       });
       expect(nowhere.names).toEqual(without("backup"));
 
-      // A backup folder is a place to put one, where there is no object store.
       const folderOnly = await listed("housekeeping-listing-folder", {
         ...DISK_ONLY,
         MARFA_BACKUP_PATH: folder,

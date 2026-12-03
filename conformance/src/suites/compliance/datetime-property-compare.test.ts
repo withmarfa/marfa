@@ -17,8 +17,6 @@ const named = new Map<string, string>();
 let plainType = "";
 const plainIds = new Map<string, string>();
 
-// Text that is shaped like a date or a datetime and is not one: no zone, a
-// month and day that do not exist, a space for the T. It keys as itself.
 const plain = [
   "2026-01-01T05:00:00",
   "2026-13-45",
@@ -100,7 +98,6 @@ afterAll(async () => {
 const id = (name: string): string => named.get(name) as string;
 const tied = (...names: string[]): string[] => names.map(id).sort();
 
-/** Every item by the instant its property names, equal instants by id. */
 function order(direction: "asc" | "desc"): string[] {
   const middle = tied("noon-utc", "offset", "fine");
   const early = [
@@ -123,7 +120,6 @@ function order(direction: "asc" | "desc"): string[] {
   ];
 }
 
-/** The listing order restricted to `names`. */
 function among(direction: "asc" | "desc", names: string[]): string[] {
   const wanted = new Set(tied(...names));
   return order(direction).filter((one) => wanted.has(one));
@@ -214,7 +210,6 @@ async function ids(type: string, filter: string): Promise<string[]> {
   return result.data.data.map((row) => row.id).sort();
 }
 
-/** Made by the tests that need them: the others list every item of the source. */
 async function plainItems(): Promise<void> {
   if (plainType) return;
   const type = `user.plain-${ctx.runId}`;
@@ -283,14 +278,7 @@ describe("a datetime property", () => {
     expect(
       await searched("desc", 3, 'properties.when gt "2026-01-01T05:00:00Z"'),
     ).toEqual(
-      among("desc", [
-        "rounded",
-        "last",
-        "beyond",
-        "furthest",
-        // Text that is no datetime compares with a datetime bound by bytes.
-        "text-word",
-      ]),
+      among("desc", ["rounded", "last", "beyond", "furthest", "text-word"]),
     );
     expect(
       await searched("asc", 100, 'properties.when lt "2026-01-01T04:00:00Z"'),

@@ -6,13 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * `offline_access` on a device: which clients a device approval answers a
- * refresh token, and which a registration naming no scope is registered for
- * it. Each case is approved by the owner, which an instance has one of, so
- * this file boots a server of its own, apart from `device-grant.test.ts`,
- * whose approvals would otherwise spend the per-address lookup limit.
- */
+// Boots a server of its own, apart from `device-grant.test.ts`, whose approvals would spend the per-address lookup limit.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {

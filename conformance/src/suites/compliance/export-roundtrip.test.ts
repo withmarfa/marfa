@@ -1,15 +1,3 @@
-/**
- * The round trip that matters: export a slice of the dataset, hard-purge it,
- * restore the archive, and get the same content back — items under their
- * original ids, tags, extensions, and the edges between them. The sibling
- * restore-archive suite proves the archive format is accepted; this one proves
- * a restore actually reconstructs what an export claims to carry, which is
- * the property a backup exists for.
- *
- * Scoped to this file's credential-stamped `source` throughout, so other
- * files' items never enter the archive.
- */
-
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
@@ -23,7 +11,6 @@ import {
 import { createNote } from "../../generators/items.js";
 
 let client: MarfaClient;
-/** The local command's client, for the restore half alone. */
 let owner: MarfaClient;
 let ctx: TestContext;
 
@@ -71,7 +58,6 @@ describe("export → purge → restore round trip", () => {
     expect(archive.ok).toBe(true);
     expect(archive.data.byteLength).toBeGreaterThan(0);
 
-    // Purge is a hard delete of a trashed item, so trash first.
     const trashed = await client.deleteItem(itemId);
     expect(trashed.ok).toBe(true);
     const purged = await client.purgeItem(itemId);
@@ -83,8 +69,6 @@ describe("export → purge → restore round trip", () => {
     expect(restored.ok).toBe(true);
     expect(restored.data.imported).toBeGreaterThanOrEqual(1);
 
-    // The original id resolves again — restore preserved it — and the
-    // metadata came back with the item rather than being dropped.
     const back = await client.getItem(itemId);
     expect(back.ok).toBe(true);
     expect(back.data.item).toEqual(archivedItem.data.item);
@@ -128,8 +112,7 @@ describe("export → purge → restore round trip", () => {
     const archive = await client.exportArchive({ source: ctx.source });
     expect(archive.ok).toBe(true);
 
-    // Purging both endpoints drops the edge with them; the restore has
-    // to bring back all three or the archive did not carry the graph.
+    // Purging both endpoints drops the edge too; the restore must bring back all three.
     for (const id of [a.data.item.id, b.data.item.id]) {
       const trashed = await client.deleteItem(id);
       expect(trashed.ok).toBe(true);
@@ -229,7 +212,6 @@ describe("export → purge → restore round trip", () => {
     const inbound = await client.listItemBackrefs(binned);
     expect(inbound.data.data.map((e) => e.id)).toEqual([edges[0]!.id]);
 
-    // Out of the bin, the item has the edges it held there.
     expect((await client.restoreItem(binned)).ok).toBe(true);
     for (const edge of edges) {
       const read = await client.getEdge(edge.id);

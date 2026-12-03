@@ -10,25 +10,7 @@ import {
 import { expectFixedFailure, until } from "../../utils/fault-sinks.js";
 import { movedClock, DAY_MS } from "../../utils/moved-clock.js";
 
-/**
- * What the server logs of a fault that failed a database statement where no
- * answer can carry it: after a response began, and in work no request waits
- * on. Each carries `Database operation failed` and the SQLite result code,
- * and none of the statement, the driver's own message or the values the
- * statement was bound to.
- *
- * `fault-reports.test.ts` holds the faults that end a request with a `500`.
- * These two have no arrangement in the stored file that does not depend on
- * timing, so the target fails them: `fail:export-read` fails a page of an
- * export's read once its response has begun, and `fail:housekeeping:<job>`
- * fails the first statement of a run the scheduler started on its own.
- *
- * **The witness for what is absent.** The failed statement is the real one,
- * so the query layer's message for it can carry the statement's text and the
- * values it was bound to. The fixture binds a value no other text holds, and
- * shows below that the same request, with no fault, is logged without it, so
- * its absence from the fault's report is the report's doing.
- */
+// The target fails these (`fail:export-read`, `fail:housekeeping:<job>`): no stored file makes them fail without depending on timing.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -40,14 +22,12 @@ afterAll(async () => {
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 const CODE = "SQLITE_IOERR";
-/** What the failed statement and the driver would have put in a report. */
 const FORBIDDEN = ["Failed query", "params", "disk I/O error"];
 
 function serverLog(): Promise<string> {
   return server!.output();
 }
 
-/** The log's JSON lines. */
 async function logged(): Promise<Record<string, unknown>[]> {
   return (await serverLog())
     .split("\n")
@@ -63,8 +43,6 @@ describe("a fault that ends a response body after the response began", () => {
   it("logs a database failure after the response began with its SQLite code, and none of the statement, the driver's message or the values", async () => {
     // A filter value that only the statement holds: it is bound to the read.
     const sentinel = `source-${randomBytes(9).toString("hex")}`;
-    // Enough items for the export to read several pages, so a later page is
-    // read once the response has begun.
     const minted = await controlRequest(server!.controlSocket, "/keys", {
       method: "POST",
       body: {
@@ -79,6 +57,7 @@ describe("a fault that ends a response body after the response began", () => {
       baseUrl: server!.apiUrl,
       apiKey: minted.body.key as string,
     });
+    // Enough items for the export to read several pages, so a later page is read once the response has begun.
     for (const first of [0, 500]) {
       const written = await writing.bulkItems({
         atomic: false,
@@ -108,7 +87,6 @@ describe("a fault that ends a response body after the response began", () => {
 
     await server!.setFault("fail:export-read=2");
     const response = await exportOf();
-    // The response has begun: its status is out, and the failure ends the body.
     expect(response.status).toBe(200);
     await expect(response.text()).rejects.toThrow();
     const acted = (await server!.faults()).find(

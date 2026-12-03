@@ -30,17 +30,7 @@ import {
   unreadBlobs,
 } from "../../utils/store-faults.js";
 
-/**
- * What an archive export does with a blob it should carry and cannot read,
- * and what a restore answers of an archive that lacks a blob it names.
- *
- * **Why a server of its own.** A blob's file is removed from, or altered on,
- * the server's disk, and the archive carries every blob the working key may
- * read. On a server of its own, nothing another file uploads reaches the
- * archive, and no object store holds a second copy unless the fixture
- * attaches one. The tests read in order on the disk-only server: each leaves
- * the blobs the next archive names.
- */
+// A server of its own, so no other file's upload reaches the archive. The tests run in order: each leaves the blobs the next archive names.
 
 interface Manifest {
   blob_count: number;
@@ -226,8 +216,6 @@ describe("an archive export on an instance with one disk store", () => {
     const hash = await upload(working, content);
     await noteNaming(working, hash);
     const id = uuidv7();
-    // An archive that names the blob and does not carry it, so the restore
-    // asks the disk whether the instance holds it.
     const lacking = itemsArchive(
       [
         {
@@ -269,7 +257,6 @@ describe("an archive export on an instance with one disk store", () => {
       await server!.clearFault("damage:blob-unreadable");
     }
 
-    // The same archive restores once the disk answers, and the blob is held.
     const again = await owner.restoreArchive(lacking);
     expect(again.status, JSON.stringify(again.error)).toBe(200);
     expect(again.data.blobs_missing).toEqual([]);
@@ -278,7 +265,6 @@ describe("an archive export on an instance with one disk store", () => {
   it("names as not carried in a later archive a file's blob that a restore answered missing", async () => {
     const owner = ownerOf(server!);
     const absent = blobHash(new Uint8Array(randomBytes(64)));
-    // A run of hex in a note's text that no upload made, which is no blob.
     const noted = blobHash(new Uint8Array(randomBytes(64)));
     const file = uuidv7();
     const note = uuidv7();
@@ -325,7 +311,6 @@ describe("an archive export on an instance with one disk store", () => {
     expect(Object.keys(missing)).not.toContain(noted);
     expect(Object.keys(carriedFiles(res.data))).not.toContain(absent);
 
-    // The archive that names it with no type or size restores as well.
     const again = await owner.restoreArchive(res.data);
     expect(again.status, JSON.stringify(again.error)).toBe(200);
     expect(again.data.blobs_missing).toContain(absent);
@@ -341,8 +326,6 @@ describe("an archive export on an instance with one disk store", () => {
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.blobs_missing).toEqual(named);
 
-    // Once the bytes are uploaded again the instance holds them, and the
-    // same archive no longer answers them as missing.
     expect((await working.downloadBlob(lost)).status).toBe(404);
     expect(await upload(working, lostBytes)).toBe(lost);
     const again = await owner.restoreArchive(archive);
@@ -388,8 +371,6 @@ describe("an archive export on an instance with one disk store", () => {
     });
   });
 
-  /** Exports with `fault` set, which cuts the response, and answers that the
-   *  archive after it lists the blobs the archive before it did. */
   async function cutBy(fault: string, label: string) {
     const hash = await upload(working, bytesOf(label, 120));
     await noteNaming(working, hash);
@@ -537,7 +518,6 @@ describe("an archive export on an instance with an object store", () => {
       ],
     );
 
-    // The disk cannot be read for the blob; the object store answers for it.
     await unreadBlobs(server!, [hash]);
     try {
       const restored = await owner.restoreArchive(lacking);

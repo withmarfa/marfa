@@ -5,21 +5,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 
-/**
- * A failed database statement reported where a client can read the report:
- * the health answer, a housekeeping run's record and a bulk action's errors
- * carry `Database operation failed` and the SQLite result code, and none of
- * the statement, the driver's own message or the values it was bound to.
- *
- * **A fault the fixture makes, on a server of its own.** No request reaches a
- * failed statement, so the target fails one: the probe write of the health
- * answer, the first statement of a housekeeping run and the first statement
- * of a bulk action's row, as `internal-error.test.ts` does for a write.
- *
- * **What a fixture shows of the values.** The witness that the report could
- * have carried one is the value the failing write was given, read back over
- * HTTP from the rows the same write stored before the fault.
- */
+// A server of its own, because no request reaches a failed statement: the target fails one. A value read back from rows stored before the fault is the witness.
 let server: FreshServer | undefined;
 
 beforeAll(async () => {
@@ -44,7 +30,6 @@ function operator(path: string, init: RequestInit = {}): Promise<Response> {
   });
 }
 
-/** What a failed statement makes a report say, and nothing of the statement or the driver's message. */
 function expectFixedFailure(reported: string | null | undefined): void {
   expect(reported).toBe("Database operation failed (SQLITE_IOERR)");
 }
@@ -204,8 +189,6 @@ describe("a bulk action whose writes fail", () => {
       errored: number;
       result: { errors: { id: string; code: string; message: string }[] };
     };
-    // The fault ends the chunk at its first item, which is reported, and the
-    // job goes on to write the other.
     expect(failed).toMatchObject({ succeeded: 1, errored: 1 });
     expect(failed.result.errors).toHaveLength(1);
     expect(ids).toContain(failed.result.errors[0]?.id);

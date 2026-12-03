@@ -9,23 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
 
-/**
- * What an upload and a restore do when the volume cannot keep the instance's
- * reserve of free space (the `blobs/upload-reserve` and
- * `blobs/restore-reserve` rules, and `errors/storage-reserve-details`).
- *
- * **One server, booted twice on the same state.** A reserve larger than the
- * volume's free space is how a fixture makes the volume short without filling
- * one: the server is booted with the largest reserve the setting takes, 2^40
- * bytes, so every body is one it cannot keep room beside. The same server is then booted again with no
- * reserve, and each request that was refused is sent again and lands. That
- * is the witness for the refusals: the bytes and the items were producible,
- * so their absence in between is the refusal's doing and not an upload or a
- * restore that cannot work on this server.
- *
- * A body that outgrows the room as it arrives, and a volume that is full, are
- * in `disk-space-faults.test.ts`, which uses `free` and `fail:blob-write`.
- */
+// One server booted twice on one state: a 2^40-byte reserve makes the volume short, and the boot with none lands each refused request.
 const HUGE_RESERVE = 2 ** 40;
 
 let server: FreshServer;
@@ -43,7 +27,6 @@ afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-/** The server again on the same state, under no reserve. The keys stay. */
 async function withoutReserve(): Promise<void> {
   await server.restart({ env: { MARFA_DISK_RESERVE_BYTES: "0" } });
   ({ operator: management, working } = clientsFor(server));

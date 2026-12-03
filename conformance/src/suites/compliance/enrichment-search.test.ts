@@ -1,7 +1,4 @@
-/**
- * The text the enrichment sweep extracts is found by search, so this boots its
- * own server: enrichment is off on the shared one.
- */
+// Boots its own server: enrichment is off on the shared one.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
@@ -92,8 +89,6 @@ describe("search over extracted file text", () => {
       "a quietude of note on this page",
     );
 
-    // Enrichment has not run: the file answers by the fields it has and not
-    // by words its bytes hold.
     expect(await found("ledger")).toEqual([hit]);
     expect(await found("zorblaxian")).toEqual([]);
 
@@ -123,7 +118,6 @@ describe("search over extracted file text", () => {
        <!-- commentonlyword --></body></html>`,
       "text/html; charset=utf-8",
     );
-    // A page the tokenizer must recover from, typed as an old page.
     const broken = await webPage(
       "broken report",
       "<div><p>unclosed <b>marmalade <script>var s = 1;",
@@ -205,14 +199,9 @@ describe("search over extracted file text", () => {
       parent: "core.file",
       fields: { extracted_text: { type: "string", searchable: false } },
     });
-    // A type inheriting a file type cannot give the field another
-    // `searchable` than core.file gives it (`types/child-shape`), so the file
-    // types always find the text they extract.
     expect(child.status).toBe(400);
     expect(child.error?.error.code).toBe("inheritance_violation");
 
-    // The field's name is no reason to match it: where a type declares it
-    // unsearchable, the same text is left unmatched.
     for (const [id, searchable] of [
       ["acme.loud-scan", true],
       ["acme.quiet-scan", false],

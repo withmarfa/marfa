@@ -18,12 +18,6 @@ import { createBookmark, createNote } from "../../generators/items.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 
-/**
- * Moving an edge's end (`edges/move-announced` and `items/idempotency-operations`) is judged as the create of the edge it
- * becomes would be, announced as one change, and replayed from its record
- * under an `Idempotency-Key` like every other write to an edge.
- */
-
 let client: MarfaClient;
 let ctx: TestContext;
 let apiUrl: string;
@@ -44,7 +38,6 @@ async function makeItem(
   label: string,
   as: MarfaClient = client,
 ): Promise<string> {
-  // A scoped key writes under its own source.
   const r = await as.createItem(
     createNote({
       ...(as === client ? { source: ctx.source } : {}),
@@ -75,7 +68,6 @@ async function makeEdge(
   return r.data.edge;
 }
 
-/** The edge as the server holds it now. */
 async function stored(id: string): Promise<MarfaEdge> {
   const r = await client.getEdge(id);
   expect(r.ok, JSON.stringify(r.error)).toBe(true);
@@ -199,8 +191,6 @@ describe("moving an edge's end", () => {
     const upper = await makeEdge(top, middle, "parent-of");
     await makeEdge(middle, bottom, "parent-of");
 
-    // The middle moved under its own child: bottom parent-of middle, while
-    // middle parent-of bottom stands.
     const deep = await client.updateEdge(upper.id, {
       from_id: bottom,
       version: upper.version,
@@ -217,8 +207,7 @@ describe("moving an edge's end", () => {
     });
     expect(await stored(upper.id)).toEqual(upper);
 
-    // A move onto its own source closes a loop on every type, not only the
-    // ones a walk is run for.
+    // A move onto its own source closes a loop on every type, not only the ones a walk is run for.
     for (const edgeType of ["in-thread", "supersedes"]) {
       const source = await makeItem(`cycle-${edgeType}-source`);
       const held = await makeEdge(
@@ -523,7 +512,6 @@ describe("moving an edge's end", () => {
     expect(await stored(about.id)).toEqual(about);
 
     const parent = await makeEdge(a, c, "parent-of");
-    // The child's end holds one parent-of, the parent's many.
     const childMoved = await client.updateEdge(parent.id, {
       to_id: d,
       version: parent.version,

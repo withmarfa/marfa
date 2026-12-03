@@ -35,7 +35,6 @@ interface Holder {
   source: string;
 }
 
-/** A key of this run's own, under a source of its own. */
 async function keyHolding(
   typePermissions: Record<string, string>,
 ): Promise<Holder> {
@@ -57,7 +56,6 @@ async function keyHolding(
 
 let sent = 0;
 
-/** Bytes of this run's own, uploaded by `by`. */
 async function uploadAs(
   by: MarfaClient,
   words: string,
@@ -78,7 +76,6 @@ function fileProperties(
   return { blob_ref: hash, mime_type: "text/plain", title };
 }
 
-/** Each reading door's status and error code for one credential. */
 async function readingDoors(
   reader: MarfaClient,
   hash: string,
@@ -109,7 +106,6 @@ const SERVED = {
   copies: [200, undefined],
 };
 
-/** Every item the source holds, in any state, tracked for cleanup. */
 async function rowsOf(source: string): Promise<Record<string, unknown>[]> {
   const rows = await client.listItems({ source, state: "any", limit: 200 });
   expect(rows.ok, JSON.stringify(rows.error)).toBe(true);
@@ -141,7 +137,6 @@ describe("a file whose bytes its writer never proved", () => {
     expect(await readingDoors(uploader.client, hash)).toEqual(UNKNOWN);
     expect(await readingDoors(writer.client, hash)).toEqual(UNKNOWN);
 
-    // The way forward the refusal names: the writer sends the bytes itself.
     const again = await writer.client.uploadBlob(bytes, "text/plain");
     expect(again.status, JSON.stringify(again.error)).toBe(201);
     expect(again.data.hash).toBe(hash);
@@ -172,7 +167,6 @@ describe("a file whose bytes its writer never proved", () => {
     const refused = await create();
     expect(refused.status, JSON.stringify(refused.data)).toBe(404);
     expect(refused.error?.error.code).toBe("blob_not_found");
-    // Sent again before the upload, the request is judged afresh.
     const before = await create();
     expect(before.status).toBe(404);
     expect(before.headers.get("Idempotency-Replayed")).toBeNull();
@@ -186,7 +180,6 @@ describe("a file whose bytes its writer never proved", () => {
     ).toBe(201);
     expect(taken.headers.get("Idempotency-Replayed")).toBeNull();
     trackItem(ctx, taken.data.item.id);
-    // Kept once taken: the next repeat is the replay of the create.
     const replayed = await create();
     expect(replayed.status).toBe(201);
     expect(replayed.headers.get("Idempotency-Replayed")).toBe("true");
@@ -235,7 +228,6 @@ describe("a file whose bytes its writer never proved", () => {
     trackItem(ctx, note.data.item.id);
     const other = await uploadAs(knower.client, "the knower's own bytes");
 
-    // A digest in a title is text, so the write is taken.
     const titled = await knower.client.createItem({
       type: "core.file",
       properties: fileProperties(other.hash, `see ${hash}`),
@@ -323,11 +315,6 @@ describe("a file whose bytes its writer never proved", () => {
   });
 });
 
-/**
- * A door that writes a file's properties, given a writer: it prepares the item
- * that writer needs, and answers the write naming a digest as the refusal's
- * code, or undefined where the door took it.
- */
 type Door = (
   writer: MarfaClient,
 ) => Promise<(hash: string) => Promise<string | undefined>>;
@@ -339,7 +326,6 @@ function nextKey(): string {
   return `file-proof-${String(prepared)}-${ctx.runId}`;
 }
 
-/** A single request's verdict: undefined when taken, its code when refused. */
 function verdictOf(res: {
   ok: boolean;
   status: number;
@@ -364,7 +350,6 @@ async function fileOf(
   return { id: res.data.item.id, version: res.data.item.version };
 }
 
-/** A file moved on from version 1, so a write based on 1 is stale. */
 async function movedOn(
   writer: MarfaClient,
   first: Record<string, unknown>,
@@ -381,12 +366,6 @@ async function movedOn(
 
 const PENDING = { blob_ref: "not yet sent", mime_type: "text/plain" };
 
-/**
- * Holds one door to the refusal: a writer that neither sent the bytes nor can
- * read them names the digest as a file's `blob_ref` through the door and is
- * refused with nothing written, and the writer that sent them names it through
- * the same door and is taken, so the refusal is the proof's and not the door's.
- */
 async function expectDoorRefuses(door: Door): Promise<void> {
   const writes = { "core.file": "write", "core.note": "write" };
   const sender = await keyHolding(writes);

@@ -14,13 +14,6 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
-/**
- * A write that wrote a conflicted copy, sent again after the record of its
- * answer is gone. The record rides the event log's retention, so the fixture
- * shortens the retention, moves the server's clock past it and runs the
- * sweep; the repeat is then executed, not answered.
- */
-
 const HOUR_MS = 60 * 60 * 1000;
 
 let server: FreshServer;

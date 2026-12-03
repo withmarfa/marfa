@@ -20,7 +20,6 @@ const SECRET = "object_store_secret_access_key";
 const CHALLENGE =
   'Bearer error="insufficient_user_authentication", max_age="900"';
 
-/** Each setting that says where files and backups go, with a value it can take. */
 const DESTINATION: readonly (readonly [string, string | boolean])[] = [
   ["backup_path", folder],
   ["object_store_bucket", "a-bucket"],

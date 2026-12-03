@@ -24,13 +24,7 @@ import {
   startFaultSinks,
 } from "../../utils/fault-sinks.js";
 
-/**
- * While `allow_private_addresses` is off, the heartbeat, the PostHog host
- * and the object store reach only public addresses, as webhooks do, and only
- * an owner, or an app whose owner signed in just now, turns it on. Every receiver here, and the run's
- * object store, listens on loopback; a receiver named `localhost` is a name
- * that leads there, which only a lookup can judge.
- */
+// Every receiver and the run's object store listen on loopback; a receiver named `localhost` leads there by name, which only a lookup can judge.
 const SWITCH = "allow_private_addresses";
 
 function socketOf(server: FreshServer): MarfaClient {
@@ -55,10 +49,8 @@ function byName(url: string): string {
   return named.toString();
 }
 
-/** An address the server judges public, where the resolver fault scripts one. */
 const PUBLIC_ADDRESS = "93.184.216.34";
 
-/** `url` asked of loopback under its own host, which no lookup then needs to find. */
 function getAtLoopback(url: URL): Promise<{ status: number; body: Buffer }> {
   const lookup: RequestOptions["lookup"] = (_host, options, done) => {
     if (options.all) {
@@ -105,8 +97,6 @@ describe("where the server may send", () => {
         expect(turned[SWITCH]).toBe(true);
         const same = await operator.patchConfig({ [SWITCH]: true });
         expect(same.status, JSON.stringify(same.error)).toBe(200);
-        // A private destination stored while the switch is on does not turn
-        // the key's refusal into a judgment of the settings.
         await setFrom(socketOf(server), {
           object_store_endpoint: "http://127.0.0.1:9",
         });
@@ -132,8 +122,6 @@ describe("where the server may send", () => {
       try {
         const socket = socketOf(server);
         const keys = ["heartbeat_url", "posthog_host", "object_store_endpoint"];
-        // The PostHog host is https and set with its token, so the switch is
-        // the one rule it can break.
         const scheme = (key: string) =>
           key === "posthog_host" ? "https" : "http";
         const alongside = (key: string, value: unknown) =>
@@ -196,8 +184,6 @@ describe("where the server may send", () => {
           "otel_exporter_otlp_logs_endpoint",
           "otel_exporter_otlp_metrics_endpoint",
         ];
-        // A signal's endpoint is set beside the base, so the switch is the one
-        // rule it can break.
         const base = (key: string) =>
           key === "otel_exporter_otlp_endpoint"
             ? {}

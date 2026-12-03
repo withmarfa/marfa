@@ -24,7 +24,6 @@ const nextId = () => `user.rules-${ctx.runId}-${String(++sequence)}`;
 const errorsOf = (response: { error?: { error: { details?: unknown } } }) =>
   (response.error?.error.details as { errors?: Errors } | undefined)?.errors;
 
-/** A list of contacts: a required email, a free label and a rank from 1 to 5. */
 const CONTACTS: FieldDefinition = {
   type: "array",
   items_type: "object",
@@ -330,8 +329,6 @@ describe("a value in a field with a range, a currency or entries", () => {
       )?.errors?.map((e) => e.field),
     ).toContain("score");
 
-    // A type that gains a range or a format leaves the values stored before
-    // it, and a write meets them only where it changes them.
     const id = nextId();
     expect(
       (
@@ -359,7 +356,6 @@ describe("a value in a field with a range, a currency or entries", () => {
     expect(fresh.status).toBe(400);
     expect(fieldsOf(fresh)?.sort()).toEqual(["code", "n"]);
 
-    // An edit that leaves the values, or sends them back unchanged, is taken.
     const left = await client.updateItem(old.data.item.id, {
       version: old.data.item.version,
       properties: { other: "x" },
@@ -371,7 +367,6 @@ describe("a value in a field with a range, a currency or entries", () => {
     });
     expect(sentBack.status, JSON.stringify(sentBack.error)).toBe(200);
 
-    // The same write changing a held value to another the field refuses is refused.
     const changed = await client.updateItem(old.data.item.id, {
       version: sentBack.data.item.version,
       properties: { n: 8, code: "usd", other: "z" },
@@ -543,7 +538,6 @@ describe("a value in a field with a range, a currency or entries", () => {
     expect(fresh.status).toBe(400);
     expect(fieldsOf(fresh)).toContain("list.0.anything");
 
-    // An edit that leaves the entries, or sends them back unchanged, is taken.
     const left = await client.updateItem(old.data.item.id, {
       version: old.data.item.version,
       properties: { other: "x" },
@@ -555,7 +549,6 @@ describe("a value in a field with a range, a currency or entries", () => {
     });
     expect(sentBack.status, JSON.stringify(sentBack.error)).toBe(200);
 
-    // The same write changing the list, entry still undeclared, is refused.
     const changed = await client.updateItem(old.data.item.id, {
       version: sentBack.data.item.version,
       properties: { list: [{ anything: 2 }], other: "z" },
@@ -729,8 +722,6 @@ describe("a conflicted copy is judged as a create of its type", () => {
     return items.data.data.map((item) => item.id).sort();
   };
 
-  /** An item whose `field` a first writer has moved on, then a second
-   *  writer's stale body for it. */
   const collide = async (field: string, first: unknown, late: unknown) => {
     const created = await client.createItem({
       type: typeId,
@@ -943,7 +934,6 @@ describe("a child and a claim of compatibility", () => {
     const child = (fields: Fields, suffix: string) =>
       client.registerType({ id: `${parent}.${suffix}`, parent, fields });
 
-    // Narrowing a range, and adding one where the parent has none, are taken.
     const tighter = await child(
       {
         score: { type: "integer", minimum: 2, maximum: 5 },

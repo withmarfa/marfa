@@ -24,15 +24,7 @@ import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import { waitFor } from "../../utils/wait.js";
 
-/**
- * What the retention jobs expire, and what they leave when the retention is
- * 0. The age of a record is a clock a fixture cannot wait out, so each case
- * writes its records, moves the server's clock forward through the target
- * interface, and runs the jobs with the operator's key.
- *
- * Four kinds of record answer to a retention: audit entries, the trash, the
- * event log, and inbound deliveries.
- */
+// The age of a record is a clock a fixture cannot wait out, so each case writes, moves the server's clock and runs the jobs.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -43,20 +35,13 @@ const SWEEPS = [
   "inbound-delivery-cleanup",
 ] as const;
 
-/** Written to a server, with the handles to find each kind of record again. */
 interface Records {
   server: FreshServer;
-  /** The id of the key whose creation the audit log records. */
   auditedKey: string;
-  /** A note put in the bin. */
   binned: string;
-  /** The notes whose creation the event log records, oldest first. */
   notes: string[];
-  /** The events' ids, as the stream announces them. */
   eventIds: bigint[];
-  /** The connector whose inbound deliveries are kept, and the two it holds. */
   connector: string;
-  /** The connector's own client, which lists what its endpoint received. */
   senderKey: string;
   deliveries: { handled: string; pending: string };
 }
@@ -64,7 +49,6 @@ interface Records {
 const itemOf = (e: SseEvent): string | undefined =>
   (e.data as { item?: { id?: string } }).item?.id;
 
-/** The log's events from `cursor`, up to the one for `last`, or the refusal. */
 async function eventsFrom(
   { server, notes }: Records,
   cursor: string,
@@ -90,10 +74,6 @@ async function eventsFrom(
   );
 }
 
-/**
- * A server of its own, every retention set to `days`, and one record of each
- * kind written under it.
- */
 async function written(
   label: string,
   days: number,
@@ -170,7 +150,6 @@ async function written(
   return records;
 }
 
-/** What each kind of record is, as the API shows it now. */
 async function kept(
   records: Records,
   signal: AbortSignal,
@@ -201,7 +180,6 @@ async function kept(
 
 async function listDeliveries(records: Records): Promise<string[]> {
   const { server } = records;
-  // The connector's own key lists its deliveries.
   const client = new MarfaClient({
     baseUrl: server.apiUrl,
     apiKey: records.senderKey,
@@ -232,7 +210,6 @@ describe("a retention of 0", () => {
         deliveries: both,
       });
 
-      // Ten years, and then the jobs.
       await clock.advance(3650 * DAY_MS);
       for (const name of SWEEPS) {
         const run = await runJob(records.server, name);
@@ -273,9 +250,7 @@ describe("a positive retention", () => {
         deliveries: both,
       });
 
-      // Two days on, past a retention of a day.
       await clock.advance(2 * DAY_MS);
-      // Newer than the retention: written after the clock moved.
       const writer = writerOf(records.server);
       const newerKey = await writer.createKey({
         label: "retention-newer",
@@ -305,7 +280,6 @@ describe("a positive retention", () => {
         events: "too old",
         deliveries: [],
       });
-      // What was written after the clock moved is inside every window.
       const newerAudit = await operatorOf(records.server).listAudit({
         resource_id: newerKey.data.id,
       });
@@ -461,9 +435,7 @@ describe("trash-purge and the parts a host's trash took", () => {
       // enough to purge.
       expect(await binned()).toEqual([host, taken, reply, alone].sort());
 
-      // Past the retention for the host and its parts. A late part goes to
-      // the bin with its host now, so the retention has not passed for it,
-      // nor for the part trashed on its own, put back and trashed again.
+      // A late part goes to the bin with its host, so its retention has not passed; nor has that of the part trashed, restored and trashed again.
       await movedClock(server).advance(2 * DAY_MS);
       const late = await note("late");
       await link(late, host);
