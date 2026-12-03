@@ -69,7 +69,7 @@ impl Holder {
 pub struct Binding {
     pub vendor: String,
     pub holder: Holder,
-    /// `None` binds the vendor to the holder's client ID alone.
+    // None binds the vendor to the holder's client ID alone.
     pub software_id: Option<String>,
     pub claimed_at: String,
 }

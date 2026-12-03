@@ -42,7 +42,6 @@ pub struct Request<'a> {
     pub named: &'a ScopeSet,
     pub held: &'a ScopeSet,
     pub choosable: &'a [&'a str],
-    // The vendors the client holds once approved, which the page names.
     pub vendors: &'a [String],
 }
 

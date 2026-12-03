@@ -70,11 +70,11 @@ The server MUST NOT let an app's `content:read`, `content:write`, `*:read` or `*
 
 ### `keys-and-oauth/app-vendor-holders`
 
-The server MUST treat an OAuth client as holding a vendor only where the vendor was given to it (`types/app-vendor-bound`, `keys-and-oauth/app-vendor-move`, `archive/restore-app-vendor`) or shared with it by the owner's approval (`keys-and-oauth/app-vendor-same-app`).
+While a vendor is bound to a `software_id`, the server MUST NOT treat a client that registered that `software_id` as holding the vendor before the vendor is given to the client (`types/app-vendor-bound`, `keys-and-oauth/app-vendor-move`, `archive/restore-app-vendor`) or the owner's approval shares it with the client (`keys-and-oauth/app-vendor-same-app`).
 
 **Reason:** anyone can register a client that declares another app's `software_id`, so declaring it gives nothing.
 
-**Tests:** `compliance/app-vendors.test.ts › gives a client of the same software_id nothing before the owner approves it on a page that named the vendor`, `› shares no vendor with a client of another software_id or of none, and refuses it a type there`.
+**Tests:** `compliance/app-vendors.test.ts › gives a client of the same software_id nothing before the owner approves it on a page that named the vendor`.
 
 ### `keys-and-oauth/app-vendor-same-app`
 

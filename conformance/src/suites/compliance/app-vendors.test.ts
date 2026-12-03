@@ -307,7 +307,6 @@ function registerSibling(softwareId: string): Promise<App> {
   });
 }
 
-/** Where an authorization request lands, and the verifier its code needs. */
 async function asked(app: App, extra: Record<string, string> = {}) {
   const proof = pkce();
   const landed = await sentTo(
@@ -1619,49 +1618,6 @@ describe("archive times", () => {
   });
 });
 
-// Last in the file: moving the clock ends every sign-in the tests above hold.
-describe("an expired key at the vendor doors", () => {
-  it("names when the key expired at both vendor doors, as GET /keys/current does", async () => {
-    const hour = 60 * 60 * 1000;
-    const made = await local.createKey({
-      label: "expiring vendor manager",
-      source: `expiring-${randomUUID().slice(0, 8)}`,
-      permissions: ["grants.manage"],
-      type_permissions: {},
-      expires_at: new Date(
-        Date.now() + server.clockOffsetMs + hour,
-      ).toISOString(),
-    });
-    expect(made.ok, JSON.stringify(made.error)).toBe(true);
-    const key = made.data!.key;
-    const vendor = freshVendor();
-    // The witness: before it expires, the key lists vendors.
-    expect((await answer(key, "/app-vendors")).status).toBe(200);
-
-    await server.advanceClock(2 * hour);
-    const expired = { expired_at: made.data!.expires_at };
-    const current = await answer(key, "/keys/current");
-    expect(current.status).toBe(401);
-    expect((current.body.error as { details?: unknown }).details).toEqual(
-      expired,
-    );
-    for (const [path, init] of [
-      ["/app-vendors", {}],
-      [`/app-vendors/${vendor}`, { method: "PUT", body: { client_id: "x" } }],
-    ] as const) {
-      const got = await answer(key, path, init);
-      expect(got.status, path).toBe(401);
-      expect(
-        (got.body.error as { code: string; details?: unknown }).code,
-        path,
-      ).toBe("unauthorized");
-      expect((got.body.error as { details?: unknown }).details, path).toEqual(
-        expired,
-      );
-    }
-  });
-});
-
 describe("an app signed in again, or on another computer", () => {
   async function claimed(softwareId?: string) {
     const vendor = freshVendor();
@@ -1908,5 +1864,48 @@ describe("an app signed in again, or on another computer", () => {
     expect(removed.status, JSON.stringify(removed.body)).toBe(204);
     const gone = await answer(server.managementKey, `/items/${item}`);
     expect(gone.status, JSON.stringify(gone.body)).toBe(404);
+  });
+});
+
+// Last in the file: moving the clock ends every sign-in the tests above hold.
+describe("an expired key at the vendor doors", () => {
+  it("names when the key expired at both vendor doors, as GET /keys/current does", async () => {
+    const hour = 60 * 60 * 1000;
+    const made = await local.createKey({
+      label: "expiring vendor manager",
+      source: `expiring-${randomUUID().slice(0, 8)}`,
+      permissions: ["grants.manage"],
+      type_permissions: {},
+      expires_at: new Date(
+        Date.now() + server.clockOffsetMs + hour,
+      ).toISOString(),
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    const key = made.data!.key;
+    const vendor = freshVendor();
+    // The witness: before it expires, the key lists vendors.
+    expect((await answer(key, "/app-vendors")).status).toBe(200);
+
+    await server.advanceClock(2 * hour);
+    const expired = { expired_at: made.data!.expires_at };
+    const current = await answer(key, "/keys/current");
+    expect(current.status).toBe(401);
+    expect((current.body.error as { details?: unknown }).details).toEqual(
+      expired,
+    );
+    for (const [path, init] of [
+      ["/app-vendors", {}],
+      [`/app-vendors/${vendor}`, { method: "PUT", body: { client_id: "x" } }],
+    ] as const) {
+      const got = await answer(key, path, init);
+      expect(got.status, path).toBe(401);
+      expect(
+        (got.body.error as { code: string; details?: unknown }).code,
+        path,
+      ).toBe("unauthorized");
+      expect((got.body.error as { details?: unknown }).details, path).toEqual(
+        expired,
+      );
+    }
   });
 });
