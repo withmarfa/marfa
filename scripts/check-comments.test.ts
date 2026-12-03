@@ -560,6 +560,48 @@ describe("clap help text is not a comment", () => {
       ]),
     ).toBe("a.rs:5");
   });
+  it("reads a derive in cfg_attr, and a comment between the attributes and the item", () => {
+    expect(
+      change("a.rs", [
+        ...five(),
+        '#[cfg_attr(feature = "cli", derive(Parser))]',
+        "pub struct A {}",
+        ...five(),
+        "#[derive(Args)]",
+        "// Not a doc comment.",
+        "pub struct B;",
+      ]),
+    ).toBe("pass");
+  });
+  it("is not led astray by a brace in a character literal", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Args)]",
+        "pub struct A {",
+        "    #[arg(default_value_t = '{')]",
+        "    open: char,",
+        "    #[arg(default_value_t = '\"')]",
+        "    quote: char,",
+        "}",
+        ...five(),
+        "pub struct After {}",
+      ]),
+    ).toBe("a.rs:8");
+  });
+  it("does not take a line ending in a bracket for the end of an attribute", () => {
+    expect(
+      change("a.rs", [
+        "#[derive(Parser)]",
+        "pub struct Cli {}",
+        "// See [the docs]",
+        ...five(),
+        "pub struct Plain {}",
+        "#![allow(unused)]",
+        ...five(),
+        "pub struct Other {}",
+      ]),
+    ).toBe("a.rs:4 a.rs:11");
+  });
   it("still fails a TODO and an issue number inside a clap item", () => {
     expect(
       change("a.rs", [

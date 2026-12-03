@@ -69,12 +69,30 @@ function banned(text: string): string | undefined {
 }
 
 const CLAP_DERIVE =
-  /^#\[derive\(.*\b(Parser|Args|Subcommand|ValueEnum)\b.*\)\]/;
+  /^#\[(?:cfg_attr\(.*?,\s*)?derive\(.*\b(Parser|Args|Subcommand|ValueEnum)\b.*\)\]/;
 const ITEM = /^(pub(\([^)]*\))?\s+)?(struct|enum)\s/;
 
-// Code with its strings and trailing comment removed, so that only real braces remain.
+// Code with its character literals and strings removed, so that only real brackets remain.
+function literalFree(text: string): string {
+  return text
+    .replace(/'(?:\\u\{[0-9a-fA-F_]+\}|\\x[0-9a-fA-F]{2}|\\.|[^'\\])'/g, "''")
+    .replace(/"(?:[^"\\]|\\.)*"/g, '""');
+}
+
+// The code of a line with its trailing comment removed too.
 function bare(line: string): string {
-  return line.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/\/\/.*$/, "");
+  return literalFree(line).replace(/\/\/.*$/, "");
+}
+
+// Whether the text is one attribute: its first `[` is closed by its last character and by nothing earlier.
+function isOneAttribute(text: string): boolean {
+  const code = literalFree(text);
+  let depth = 0;
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] === "[") depth++;
+    else if (code[i] === "]" && --depth === 0) return i === code.length - 1;
+  }
+  return false;
 }
 
 // The lines of the doc comments on a Rust item that derives a clap trait, and inside its braces.
@@ -88,6 +106,7 @@ function clapDocLines(lines: readonly string[]): Set<number> {
     for (let j = i - 1; j >= 0; j--) {
       const s = (lines[j] ?? "").trimStart();
       if (isDoc(s)) above.push(j + 1);
+      else if (s.startsWith("//")) continue;
       else if (s.startsWith("#[")) derives ||= CLAP_DERIVE.test(s);
       else if (s.endsWith("]")) {
         // The end of an attribute that spans lines: read up to the line that opens it.
@@ -96,7 +115,7 @@ function clapDocLines(lines: readonly string[]): Set<number> {
           j--;
           text = `${(lines[j] ?? "").trim()} ${text}`;
         }
-        if (!text.startsWith("#[")) break;
+        if (!text.startsWith("#[") || !isOneAttribute(text)) break;
         derives ||= CLAP_DERIVE.test(text);
       } else break;
     }
