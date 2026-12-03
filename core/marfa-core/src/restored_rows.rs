@@ -1311,7 +1311,7 @@ mod tests {
                 json!([
                     put("behind", 2),
                     put("gone", 3),
-                    { "op": "delete", "id": "removed" },
+                    { "op": "delete", "id": "removed", "version": 1 },
                 ])
             )]
         );

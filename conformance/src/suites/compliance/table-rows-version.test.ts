@@ -91,9 +91,7 @@ describe("a row's version", () => {
     expect(made.results[0]).not.toHaveProperty("previous_version");
 
     expect((await held(item, row)).version).toBe(version);
-    const chosen = await client.getRow(item, "lines", row, {
-      columns: "amount",
-    });
+    const chosen = await client.getRow(item, "lines", row, "amount");
     expect(chosen.ok && chosen.data.version).toBe(version);
     const page = await client.listRows(item, "lines", { columns: "memo" });
     expect(page.ok && page.data.data[0]!.version).toBe(version);

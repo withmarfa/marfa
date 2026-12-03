@@ -658,12 +658,7 @@ fn split(core: &Core, writes: &[&QueuedWrite], refused: &Answer, at: usize) -> R
     }
     let (owner, local) = owner;
     let mut envelope: Value = serde_json::from_str(&refused.body)?;
-    renumber(
-        &mut envelope,
-        at,
-        local,
-        operations_of(writes[owner]).len(),
-    );
+    renumber(&mut envelope, at, local, operations_of(writes[owner]).len());
     let envelope = envelope.to_string();
     let code = if refused.code.is_empty() {
         "unknown".to_string()

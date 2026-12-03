@@ -48,7 +48,7 @@ pub fn read_definition() -> Definition {
                 "direction": { "type": "string", "enum": ["asc", "desc"] },
                 "columns": { "type": "array", "minItems": 1, "maxItems": MAX_CHOSEN_COLUMNS,
                     "items": { "type": "string", "minLength": 1 },
-                    "description": "Return only these columns of each row, such as [\"memo\", \"amount\"]. Every column when left out. id and updated_at always come." },
+                    "description": "Return only these columns of each row, such as [\"memo\", \"amount\"]. Every column when left out. id, updated_at and version always come." },
                 "totals": { "type": "boolean",
                     "description": "Also return row_count and each adding column's total over the rows the filter selects." },
                 "group": { "type": "array", "minItems": 1, "maxItems": 2,

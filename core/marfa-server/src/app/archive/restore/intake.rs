@@ -13,8 +13,7 @@ use super::untar::{NotTar, Part, Reader};
 use crate::app::access::Levers;
 use crate::app::archive::{
     BLOBS, EDGES, ENTRIES, FILES, FORMAT, INSTANCE, ITEMS, MANIFEST, ROW_VERSIONS_SINCE, ROWS,
-    VERSION, VERSIONS,
-    checks,
+    VERSION, VERSIONS, checks,
 };
 use crate::app::blobs::Hash;
 use crate::app::blobs::restore::{Arriving, Named, Sealed, Spool};

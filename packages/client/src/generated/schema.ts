@@ -18784,8 +18784,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't hold a value an operation's `expect` names, or has another version than a `delete` names. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value. For `version`, `details.rows` gives each such delete's `operation` and the row's `id` and `version` now.
-             *     - `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.
+             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` now.
+             *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
              */
             409: {
                 headers: {
@@ -18899,7 +18899,7 @@ export interface operations {
     getTableRow: {
         parameters: {
             query?: {
-                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back. */
+                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id`, `updated_at` and `version` always come back. */
                 columns?: string;
             };
             header?: never;

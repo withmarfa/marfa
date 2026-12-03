@@ -69,6 +69,7 @@ fn row(at: usize) -> Value {
         "id": format!("019a5b1e-7c41-7d2e-9f3a-{at:012}"),
         "values": {"a": "x"},
         "updated_at": "2026-01-01T00:00:00Z",
+        "version": 1,
     })
 }
 

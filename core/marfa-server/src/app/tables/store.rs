@@ -181,7 +181,13 @@ pub(super) fn put(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
         key_of(row.order, "?6", "?5")
     ))?
     .execute(params![
-        row.table, row.id, row.at, row.batch, row.refs, row.body, row.version
+        row.table,
+        row.id,
+        row.at,
+        row.batch,
+        row.refs,
+        row.body,
+        row.version
     ])?;
     Ok(())
 }
@@ -528,7 +534,13 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
         key_of(row.order, "?6", "?5")
     ))?
     .execute(params![
-        row.table, row.id, row.at, row.batch, row.refs, row.body, row.version
+        row.table,
+        row.id,
+        row.at,
+        row.batch,
+        row.refs,
+        row.body,
+        row.version
     ])?;
     Ok(())
 }

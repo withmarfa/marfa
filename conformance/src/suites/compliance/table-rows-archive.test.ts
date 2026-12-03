@@ -448,9 +448,7 @@ describe("rows in an archive", () => {
           }),
         );
         const highest = Math.max(
-          ...archiveLines<RowLine>(archive, "rows").map(
-            (line) => line.version,
-          ),
+          ...archiveLines<RowLine>(archive, "rows").map((line) => line.version),
         );
         expect(written.results[0]!.version).toBeGreaterThan(ahead + highest);
       } finally {

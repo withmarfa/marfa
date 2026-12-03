@@ -82,7 +82,7 @@ function expectRefusedAt(res: ApiResponse<unknown>, label: string): void {
 }
 
 describe("choosing the columns of a row read", () => {
-  it("answers only the columns named, a row's id and updated_at always, and every column when none is named", async () => {
+  it("answers only the columns named, a row's id, updated_at and version always, and every column when none is named", async () => {
     const { item } = await ledger();
     const [both, onlyAmount] = await put(item, [
       { amount: 3, memo: "tea" },
@@ -98,15 +98,22 @@ describe("choosing the columns of a row read", () => {
     expect(byId.get(both!)?.values).toEqual({ memo: "tea" });
     expect(byId.get(onlyAmount!)?.values).toEqual({});
     for (const row of page.data.data) {
-      expect(Object.keys(row).sort()).toEqual(["id", "updated_at", "values"]);
+      expect(Object.keys(row).sort()).toEqual([
+        "id",
+        "updated_at",
+        "values",
+        "version",
+      ]);
     }
     expect(byId.get(both!)?.updated_at).toBe(whole.updated_at);
+    expect(byId.get(both!)?.version).toBe(whole.version);
 
     const row = await client.getRow(item, "lines", both!, "amount");
     expect(row.status, JSON.stringify(row.error)).toBe(200);
     expect(row.data.values).toEqual({ amount: 3 });
     expect(row.data.id).toBe(both);
     expect(row.data.updated_at).toBe(whole.updated_at);
+    expect(row.data.version).toBe(whole.version);
 
     const all = await client.listRows(item, "lines", {
       columns: "amount,memo,about",

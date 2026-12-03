@@ -1252,11 +1252,11 @@ When `POST /restore` writes the rows of a table that names an `order`, the serve
 
 ### `tables/rows-columns`
 
-When `GET /items/{id}/tables/{table}/rows` or `GET /items/{id}/tables/{table}/rows/{row}` names `columns` as a comma-separated list of the table's columns, the server MUST answer each row with `values` holding only the named columns the row holds a value for, and `id` and `updated_at` as it answers them without `columns`.
+When `GET /items/{id}/tables/{table}/rows` or `GET /items/{id}/tables/{table}/rows/{row}` names `columns` as a comma-separated list of the table's columns, the server MUST answer each row with `values` holding only the named columns the row holds a value for, and `id`, `updated_at` and `version` as it answers them without `columns`.
 
 **Reason:** a row may hold up to 64 KiB of values, and a list that shows one column of each need not carry the rest.
 
-**Tests:** `compliance/table-rows-columns.test.ts › answers only the columns named, a row's id and updated_at always, and every column when none is named`, `cli/tables.test.ts › reads only the columns named with --columns, for a page and for a row, and refuses a column the table does not declare`.
+**Tests:** `compliance/table-rows-columns.test.ts › answers only the columns named, a row's id, updated_at and version always, and every column when none is named`, `cli/tables.test.ts › reads only the columns named with --columns, for a page and for a row, and refuses a column the table does not declare`.
 
 ### `tables/rows-columns-repeated`
 

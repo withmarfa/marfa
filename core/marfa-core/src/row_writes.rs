@@ -580,7 +580,12 @@ fn advance(mut row: Option<Held>, ops: &[Op], id: &str, made: Option<Made>) -> O
 }
 
 fn lay_one(row: Option<Held>, laid: &Laid, id: &str) -> Option<Held> {
-    advance(apply(row, &laid.ops, id, &laid.at), &laid.ops, id, laid.made)
+    advance(
+        apply(row, &laid.ops, id, &laid.at),
+        &laid.ops,
+        id,
+        laid.made,
+    )
 }
 
 fn apply(row: Option<Held>, ops: &[Op], id: &str, at: &str) -> Option<Held> {
@@ -722,9 +727,7 @@ fn lay(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> {
             server
         }
     };
-    let shown = laid
-        .iter()
-        .fold(under, |row, laid| lay_one(row, laid, id));
+    let shown = laid.iter().fold(under, |row, laid| lay_one(row, laid, id));
     hold(conn, item, table, id, shown.as_ref())
 }
 
@@ -793,9 +796,7 @@ pub(crate) fn laid_on(
     at: Option<&str>,
 ) -> Result<Option<RowText>> {
     let row = row
-        .map(|(body, withheld, updated_at)| {
-            read_held(&body, withheld.as_deref(), updated_at, None)
-        })
+        .map(|(body, withheld, updated_at)| read_held(&body, withheld.as_deref(), updated_at, None))
         .transpose()?;
     let at = at
         .map(str::to_string)
@@ -1488,8 +1489,7 @@ fn carry_to_deletes(
             }
         }
         if moved {
-            let payload =
-                json!({ "operations": ops.iter().map(Op::printed).collect::<Vec<_>>() });
+            let payload = json!({ "operations": ops.iter().map(Op::printed).collect::<Vec<_>>() });
             conn.execute_cached(
                 "UPDATE queue SET payload = ?2 WHERE id = ?1",
                 params![write, number::json(&payload)],

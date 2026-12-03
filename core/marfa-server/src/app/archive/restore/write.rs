@@ -487,8 +487,7 @@ impl Commit {
         let versioned = self.archive.version >= ROW_VERSIONS_SINCE;
         for (row, line) in lines(&self.archive.spools[LineFile::Rows.slot()])?.enumerate() {
             let line = line?;
-            let key =
-                checks::row(&line, row + 1, versioned).map_err(|refused| refused.refusal)?;
+            let key = checks::row(&line, row + 1, versioned).map_err(|refused| refused.refusal)?;
             let holds = bits(&key.item_id).is_some_and(|id| items.written.contains_key(&id));
             restoring.row(&line, key, holds, versioned)?;
         }

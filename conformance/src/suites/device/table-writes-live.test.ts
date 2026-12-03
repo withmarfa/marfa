@@ -1870,7 +1870,7 @@ describe("how a drain sends row writes", () => {
     ]);
     const answers = answered.map((one) => JSON.parse(one.answer!) as Written);
     expect(new Set(answers.map((one) => one.batch)).size).toBe(1);
-    expect(answers.map((one) => one.results)).toEqual([
+    expect(answers.map((one) => one.results)).toMatchObject([
       [{ id: first, outcome: "created" }],
       [
         { id: first, outcome: "patched" },
