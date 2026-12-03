@@ -2909,6 +2909,7 @@
   "occurred_at",
   "properties",
   "read_only",
+  "restored_at",
   "schema_version",
   "source",
   "source_id",

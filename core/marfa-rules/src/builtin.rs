@@ -89,7 +89,7 @@ pub const RESERVED_TYPE_ROOTS: [&str; 23] = [
 ];
 
 /// The first-class names of an item, which no field may take: a row would carry two values under one key.
-pub const RESERVED_FIELD_NAMES: [&str; 21] = [
+pub const RESERVED_FIELD_NAMES: [&str; 22] = [
     "id",
     "type",
     "state",
@@ -107,6 +107,7 @@ pub const RESERVED_FIELD_NAMES: [&str; 21] = [
     "capture_latitude",
     "capture_longitude",
     "trashed_at",
+    "restored_at",
     "trashed_by_cascade",
     "trashed_with",
     "last_activity_at",
