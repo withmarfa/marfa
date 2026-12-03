@@ -431,7 +431,7 @@ mod tests {
     /// The bytes the Swift package's `PackedListing.agreed` holds.
     #[test]
     fn the_layout_of_a_plain_item_is_the_one_the_swift_package_reads() {
-        let mut expected = vec![3, 0, 0, 0, 1, 0, 0, 0];
+        let mut expected = vec![4, 0, 0, 0, 1, 0, 0, 0];
         text(&mut expected, "id");
         text(&mut expected, "core.note");
         expected.extend([1, 0, 0, 0, 1, 0, 0, 0, b'k', 3, 1, 0, 0, 0, 0, 0, 0, 0]);
@@ -442,14 +442,14 @@ mod tests {
         expected.push(0);
         times(&mut expected);
         expected.extend([0, 0, 0, 0]);
-        expected.extend([0, 0, 0, 0, 0, 0, 0]);
+        expected.extend([0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(pack(&[plain()]), expected);
     }
 
     /// The bytes the Swift package's `PackedListing.fullBytes` holds: every value tag, every optional present, `f64`s, tags, and the state and tier codes the plain item leaves out.
     #[test]
     fn the_layout_of_a_full_item_is_the_one_the_swift_package_reads() {
-        let mut expected = vec![3, 0, 0, 0, 1, 0, 0, 0];
+        let mut expected = vec![4, 0, 0, 0, 1, 0, 0, 0];
         text(&mut expected, "a");
         text(&mut expected, "core.note");
         expected.extend([8, 0, 0, 0]);
@@ -488,6 +488,8 @@ mod tests {
         expected.extend((-0.12f64).to_bits().to_le_bytes());
         expected.push(1);
         text(&mut expected, "2026-01-04T00:00:00Z");
+        expected.push(1);
+        text(&mut expected, "2026-01-05T00:00:00Z");
         expected.push(1);
         expected.push(1);
         text(&mut expected, "Title");
