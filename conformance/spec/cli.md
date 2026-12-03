@@ -3552,6 +3552,14 @@ If the CLI sends every record of a write whose answer was lost again after readi
 
 **Tests:** `cli/rows-transfer.test.ts › sends a write again under the same key and body when its answer was lost and the read shows none of it saved`.
 
+### `cli/transfer-lost-answer-other-field`
+
+If the answer to a write that changed an item is lost, the read that settles it shows the file's value in each field the write changed, and another writer has changed a field the write did not, then the CLI MUST report the item as updated.
+
+**Reason:** the import judges what it saved only by the fields it wrote, so another writer's change to a field it left alone does not make it report a saved item as left alone.
+
+**Tests:** `cli/items-transfer.test.ts › reports an item as updated when its answer was lost and another writer then changed a field the import did not change`.
+
 ### `cli/transfer-refused-failed`
 
 If Marfa answers a write of an import with 403, then the CLI MUST report each record of that write as failed and none as unsettled.

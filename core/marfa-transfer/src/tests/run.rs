@@ -1855,3 +1855,70 @@ fn a_write_whose_answer_was_lost_and_lands_after_the_read_is_one_write_and_its_b
     assert_eq!(report.undo.row_batches, ["batch-1"], "{report:?}");
     assert!(report.complete(), "{report:?}");
 }
+
+#[test]
+fn a_changed_item_written_with_an_unknown_outcome_is_saved_though_another_writer_changed_a_field_the_import_did_not()
+ {
+    let mut server = Server::new();
+    let id = shelved(&mut server, "111", "Dune", &[], "active");
+    server.items.get_mut(&id).unwrap().edit("pages", json!(412));
+    // The write lands but is reported unknown; before the read that settles it, another writer changes a field the file holds and the import left alone.
+    server.faults.insert(2, Fault::UnknownWritten);
+    server.faults.insert(
+        3,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.edit("pages", json!(9));
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title,Pages\n111,Dune Messiah,412\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 1);
+    assert_eq!(server.posts().len(), 1, "{report:?}");
+    assert_eq!(server.requests[2].path, "/items/bulk-get");
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (1, 0),
+        "{report:?}"
+    );
+    assert!(report.complete(), "{report:?}");
+    let dune = book(&server, "111");
+    assert_eq!(dune.properties["title"], json!("Dune Messiah"));
+    assert_eq!(dune.properties["pages"], json!(9));
+    assert_eq!(report.undo.changed_items.len(), 1, "{report:?}");
+}
+
+#[test]
+fn a_changed_item_not_written_with_an_unknown_outcome_is_still_reported_changed_when_another_writer_changed_what_the_import_would_change()
+ {
+    let mut server = Server::new();
+    shelved(&mut server, "111", "Dune", &[], "active");
+    server.faults.insert(2, Fault::UnknownNotWritten);
+    server.faults.insert(
+        3,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.edit("title", json!("Dune, 1965"));
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title\n111,Dune Messiah\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    accounted(&report, 1);
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (0, 1),
+        "{report:?}"
+    );
+    assert_eq!(
+        book(&server, "111").properties["title"],
+        json!("Dune, 1965")
+    );
+}

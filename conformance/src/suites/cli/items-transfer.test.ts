@@ -372,6 +372,72 @@ describe("items import under a key and a name", () => {
     expect(after.metadata?.tags.sort()).toEqual(["added-meanwhile", "old"]);
   });
 
+  it("reports an item as updated when its answer was lost and another writer then changed a field the import did not change", async () => {
+    const name = unique("lost-answer");
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    const made = await importing(c.cli, [
+      ...options,
+      write("lost.csv", "ID,Title,Author\n1,Dune,Frank Herbert\n"),
+    ]);
+    expect(made.run.report).toMatchObject({ created: 1 });
+    const [dune] = await held(sourceOf(name));
+    let dropped = 0;
+    let edited = false;
+    const proxy = await front({
+      after: async (method, path) => {
+        // The server saves the write and the answer is dropped, so a read settles it.
+        if (method === "POST" && path === "/items/bulk" && dropped === 0) {
+          dropped += 1;
+          return true;
+        }
+      },
+      before: async (method, path) => {
+        if (method === "POST" && path === "/items/bulk-get" && !edited) {
+          edited = true;
+          const now = await c.cli.json<ItemEnvelope>([
+            "items",
+            "get",
+            dune!.id,
+          ]);
+          await c.cli.json([
+            "items",
+            "update",
+            dune!.id,
+            "--version",
+            String(now.item.version),
+            "--prop",
+            "author=F. Herbert",
+          ]);
+        }
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      ...options,
+      write("lost.csv", "ID,Title,Author\n1,Dune Messiah,Frank Herbert\n"),
+    ]);
+    expect(dropped).toBe(1);
+    expect(edited).toBe(true);
+    expect(code).toBe(0);
+    expect(run.report).toMatchObject({
+      updated: 1,
+      complete: true,
+      changed_since_preview: [],
+    });
+    const after = await c.cli.json<ItemEnvelope>(["items", "get", dune!.id]);
+    expect(after.item.properties).toMatchObject({
+      title: "Dune Messiah",
+      author: "F. Herbert",
+    });
+  });
+
   it("leaves an item another writer made for a key after the preview as it is, and reports the file's record as changed since the preview", async () => {
     const name = unique("taken");
     const options = [

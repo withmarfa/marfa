@@ -1453,6 +1453,7 @@ impl Machine {
         self.read_next(Reader::new(source), ReadFor::Settle(batch))
     }
 
+    /// Whether a record that made an item is what the file says, in every value it holds.
     fn matches_file(&self, index: usize, now: &Held) -> bool {
         let record = &self.import.records[index];
         let values_match = record.values.iter().all(|(field, file)| {
@@ -1468,12 +1469,21 @@ impl Machine {
         values_match && tags_match
     }
 
+    /// Whether the item holds, for every field a change names, what the file says.
+    fn saved(&self, changes: &[Change], now: &Held) -> bool {
+        self.holds(changes, now, |change| &change.file)
+    }
+
+    /// Whether the item holds, for every field a change names, what the preview read.
     fn still_as_read(&self, changes: &[Change], now: &Held) -> bool {
+        self.holds(changes, now, |change| &change.current)
+    }
+
+    fn holds(&self, changes: &[Change], now: &Held, wanted: fn(&Change) -> &Value) -> bool {
         changes.iter().all(|change| {
             if change.field == "tags" {
                 let mut a = now.tags.clone();
-                let mut b: Vec<String> = change
-                    .current
+                let mut b: Vec<String> = wanted(change)
                     .as_array()
                     .map(|tags| {
                         tags.iter()
@@ -1487,7 +1497,7 @@ impl Machine {
                 return a == b;
             }
             let current = now.values.get(&change.field).unwrap_or(&Value::Null);
-            self.import.same(&change.field, current, &change.current)
+            self.import.same(&change.field, current, wanted(change))
         })
     }
 
@@ -1504,7 +1514,7 @@ impl Machine {
             let fate = match (&self.classes[index], now) {
                 (Class::New, Some(now)) if self.matches_file(index, now) => Some(Fate::Created),
                 (Class::New, Some(_)) => Some(Fate::Changed(TAKEN)),
-                (Class::Changed(..), Some(now)) if self.matches_file(index, now) => {
+                (Class::Changed(_, changes), Some(now)) if self.saved(changes, now) => {
                     Some(Fate::Updated)
                 }
                 (Class::Changed(_, changes), Some(now)) if self.still_as_read(changes, now) => None,
