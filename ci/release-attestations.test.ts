@@ -27,6 +27,7 @@ interface Step {
   if?: string;
   uses?: string;
   run?: string;
+  env?: Record<string, string>;
   with?: Record<string, unknown>;
 }
 interface Job {
@@ -114,9 +115,13 @@ describe("the archives and the checksum file", () => {
     const download = steps[at("Check the release's archives")]?.run ?? "";
     expect(download).toContain("--pattern 'marfa-*'");
     expect(download).toContain('--dir "$RUNNER_TEMP/held"');
-    expect(step?.with?.["subject-path"]).toBe(
-      "${{ runner.temp }}/held/marfa-*",
-    );
+    expect(
+      String(step?.with?.["subject-path"]).trim().split("\n"),
+      "the proof file a re-run's download holds is no subject",
+    ).toEqual([
+      "${{ runner.temp }}/held/marfa-*.tar.gz",
+      "${{ runner.temp }}/held/marfa-*-checksums.txt",
+    ]);
   });
 
   it("attests after the checksums have vouched for them and before anything is tagged or published to npm", () => {
@@ -125,6 +130,133 @@ describe("the archives and the checksum file", () => {
     );
     expect(at("Attest the archives")).toBeLessThan(at("Tag the server image"));
     expect(at("Attest the archives")).toBeLessThan(at("Publish @withmarfa/"));
+  });
+});
+
+describe("the proof the release publishes", () => {
+  const NAME = "Publish the proof of the release's files";
+  const PROOF = "marfa-0.1.0-checksums.txt.sigstore.json";
+  const FILES = [
+    "marfa-0.1.0-darwin-arm64.tar.gz",
+    "marfa-0.1.0-linux-x86_64.tar.gz",
+    "marfa-0.1.0-checksums.txt",
+  ];
+
+  function publishProof(options: { held?: string; verifies?: boolean } = {}) {
+    const directory = mkdtempSync(join(tmpdir(), "marfa-attest-proof-"));
+    try {
+      const release = join(directory, "release");
+      const held = join(directory, "temp", "held");
+      for (const folder of ["bin", "release", "temp", "temp/held"]) {
+        mkdirSync(join(directory, folder));
+      }
+      for (const file of FILES) {
+        writeFileSync(join(held, file), "x");
+        writeFileSync(join(release, file), "x");
+      }
+      if (options.held !== undefined) {
+        writeFileSync(join(release, PROOF), options.held);
+        writeFileSync(join(held, PROOF), options.held);
+      }
+      writeFileSync(join(directory, "attestation.json"), "this run's proof\n");
+      writeFileSync(join(directory, "calls"), "");
+      writeFileSync(
+        join(directory, "bin", "gh"),
+        `#!/bin/sh
+case "$1 $2" in
+  "release view") ls '${release}' ;;
+  "release upload") cp "$4" '${release}/' ;;
+  "release download") cp '${release}'/"$7" "$5/" ;;
+  "attestation verify")
+    echo "$(basename "$3") proof=$(cat "$5") $6 $7 $8 $9 \${10} \${11} \${12} \${13} \${14} \${15}" >> '${join(directory, "calls")}'
+    exit ${options.verifies === false ? "1" : "0"} ;;
+  *) exit 64 ;;
+esac
+`,
+      );
+      chmodSync(join(directory, "bin", "gh"), 0o755);
+      const ran = spawnSync(
+        "bash",
+        [
+          "-e",
+          "-c",
+          `PATH="${join(directory, "bin")}:$PATH"\n${steps[at(NAME)]?.run ?? "exit 1"}`,
+        ],
+        {
+          cwd: directory,
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH ?? "",
+            RUNNER_TEMP: join(directory, "temp"),
+            BUNDLE: join(directory, "attestation.json"),
+            GITHUB_REPOSITORY: "example/marfa",
+            VERSION: "0.1.0",
+          },
+        },
+      );
+      const published = readdirSync(release).includes(PROOF)
+        ? readFileSync(join(release, PROOF), "utf8")
+        : undefined;
+      return {
+        status: ran.status,
+        said: `${ran.stdout}${ran.stderr}`,
+        published,
+        verified: readFileSync(join(directory, "calls"), "utf8")
+          .split("\n")
+          .filter((line) => line !== ""),
+      };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+
+  it("takes the bundle of the step that attested the files, after it and before anything is tagged or published to npm", () => {
+    const step = steps[at(NAME)];
+    const attest = steps[at("Attest the archives")];
+    expect(attest?.id).toBe("attest-files");
+    expect(step?.env?.BUNDLE).toBe(
+      "${{ steps.attest-files.outputs.bundle-path }}",
+    );
+    expect(step?.if).toBeUndefined();
+    expect(at(NAME)).toBeGreaterThan(at("Attest the archives"));
+    expect(at(NAME)).toBeLessThan(at("Tag the server image"));
+    expect(at(NAME)).toBeLessThan(at("Publish @withmarfa/"));
+    expect(at(NAME)).toBeLessThan(at("Make the GitHub release public"));
+  });
+
+  it("adds the bundle to the release under the checksum file's name, and holds every file to it on the release's tag", () => {
+    const run = publishProof();
+    expect(run.status, run.said).toBe(0);
+    expect(run.published).toBe("this run's proof\n");
+    expect(run.verified.map((line) => line.split(" ")[0]).sort()).toEqual(
+      [...FILES].sort(),
+    );
+    for (const line of run.verified) {
+      expect(line).toContain("proof=this run's proof ");
+      expect(line).toContain("--repo example/marfa");
+      expect(line).toContain(
+        "--cert-identity https://github.com/example/marfa/.github/workflows/release.yml@refs/tags/v0.1.0",
+      );
+      expect(line).toContain(
+        "--cert-oidc-issuer https://token.actions.githubusercontent.com",
+      );
+      expect(line).toContain("--source-ref refs/tags/v0.1.0");
+      expect(line).toContain("--deny-self-hosted-runners");
+    }
+  });
+
+  it("keeps the proof a draft already holds, and holds the files to that one", () => {
+    const run = publishProof({ held: "an earlier run's proof" });
+    expect(run.status, run.said).toBe(0);
+    expect(run.published).toBe("an earlier run's proof");
+    for (const line of run.verified) {
+      expect(line).toContain("proof=an earlier run's proof ");
+    }
+    expect(run.verified).toHaveLength(FILES.length);
+  });
+
+  it("stops the release where the proof does not hold", () => {
+    expect(publishProof({ verifies: false }).status).not.toBe(0);
   });
 });
 

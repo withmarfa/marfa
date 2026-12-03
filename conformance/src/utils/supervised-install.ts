@@ -237,7 +237,7 @@ async function github(root: string, newServer: string, newMarfa: string) {
           assets: [asset(name, archive.length), asset(sums, checksums.length)],
         }),
       );
-    } else if (path === proofPath(checksums)) {
+    } else if (path === proofPath(NEW_RELEASE)) {
       send(
         response,
         200,

@@ -13,13 +13,9 @@ use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::transport::DefaultConnector;
 use url::Url;
 
-use super::origin;
 use super::release::DOWNLOADS;
 use crate::app::faults::{Faults, ReleaseFeed, ReleaseProof};
 use crate::app::outbound::{self, Asker, Pinned, Reach};
-
-/// GitHub's API, where the release check and a release's proof of origin are asked.
-const API: &str = "https://api.github.com";
 
 /// GitHub's address for the latest release.
 pub const LATEST: &str = "https://api.github.com/repos/withmarfa/marfa/releases/latest";
@@ -125,12 +121,6 @@ impl Feed {
         }
     }
 
-    pub fn api(&self) -> String {
-        self.stand_in
-            .as_ref()
-            .map_or_else(|| API.to_string(), url::Origin::ascii_serialization)
-    }
-
     pub fn release_proof(&self) -> ReleaseProof {
         self.faults.release_proof()
     }
@@ -186,7 +176,6 @@ impl Feed {
         &self,
         start: &Url,
         accept: &str,
-        api_version: Option<&str>,
         time: Duration,
         hosts: &Hosts,
     ) -> Result<Response<ureq::Body>, Failed> {
@@ -216,13 +205,10 @@ impl Feed {
                 DefaultConnector::default(),
                 Pinned(self.resolved(&url)?),
             );
-            let mut request = agent
+            let request = agent
                 .get(url.as_str())
                 .header(header::ACCEPT, accept)
                 .header(header::ACCEPT_ENCODING, "identity");
-            if let Some(version) = api_version {
-                request = request.header("x-github-api-version", version);
-            }
             let response = request.call().map_err(|error| match error {
                 ureq::Error::Timeout(_) => Failed::TimedOut,
                 ureq::Error::BadUri(_)
@@ -261,29 +247,7 @@ impl Feed {
         time: Duration,
         hosts: &Hosts,
     ) -> Result<Vec<u8>, Failed> {
-        self.read(url, None, limit, time, hosts)
-    }
-
-    pub fn proof(
-        &self,
-        url: &Url,
-        limit: u64,
-        time: Duration,
-        hosts: &Hosts,
-    ) -> Result<Vec<u8>, Failed> {
-        self.read(url, Some(origin::API_VERSION), limit, time, hosts)
-    }
-
-    fn read(
-        &self,
-        url: &Url,
-        api_version: Option<&str>,
-        limit: u64,
-        time: Duration,
-        hosts: &Hosts,
-    ) -> Result<Vec<u8>, Failed> {
-        let mut response =
-            self.open(url, "application/vnd.github+json", api_version, time, hosts)?;
+        let mut response = self.open(url, "application/vnd.github+json", time, hosts)?;
         if Feed::declared(&response).is_some_and(|length| length > limit) {
             return Err(Failed::TooLarge);
         }
@@ -302,8 +266,7 @@ impl Feed {
 
     /// Removes the file if the download fails.
     pub fn file(&self, url: &Url, to: &Path, limit: u64, time: Duration) -> Result<String, Failed> {
-        let mut response =
-            self.open(url, "application/octet-stream", None, time, &RELEASE_HOSTS)?;
+        let mut response = self.open(url, "application/octet-stream", time, &RELEASE_HOSTS)?;
         if Feed::declared(&response).is_some_and(|length| length > limit) {
             return Err(Failed::TooLarge);
         }

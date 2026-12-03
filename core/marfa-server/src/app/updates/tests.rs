@@ -100,7 +100,7 @@ fn proof(version: &str, sums: &[u8], archive: (&str, &[u8])) -> Vec<u8> {
     );
     let subject =
         |name: &str, bytes: &[u8]| json!({"name": name, "digest": {"sha256": hex_of(bytes)}});
-    json!({"attestations": [{"bundle": {
+    json!({
         "claims": {
             "identity": run,
             "issuer": "https://token.actions.githubusercontent.com",
@@ -121,16 +121,9 @@ fn proof(version: &str, sums: &[u8], archive: (&str, &[u8])) -> Vec<u8> {
                 subject(archive.0, archive.1),
             ],
         },
-    }}]})
+    })
     .to_string()
     .into_bytes()
-}
-
-fn proof_path(sums: &[u8]) -> String {
-    format!(
-        "/repos/withmarfa/marfa/attestations/sha256:{}?per_page=100",
-        hex_of(sums)
-    )
 }
 
 fn raw_archive(entries: &[(&str, tar::EntryType, &str, &str)]) -> Vec<u8> {
@@ -172,6 +165,8 @@ struct Case {
 }
 
 const SUMS: &str = "/withmarfa/marfa/releases/download/v0.0.75/marfa-0.0.75-checksums.txt";
+const PROOF: &str =
+    "/withmarfa/marfa/releases/download/v0.0.75/marfa-0.0.75-checksums.txt.sigstore.json";
 
 fn archive_path() -> String {
     format!(
@@ -247,7 +242,7 @@ impl Case {
 
     fn checksums(&self, sums: Vec<u8>, name: &str, packed: &[u8]) {
         self.stand
-            .serve(&proof_path(&sums), proof("0.0.75", &sums, (name, packed)));
+            .serve(PROOF, proof("0.0.75", &sums, (name, packed)));
         self.stand.serve(SUMS, sums);
     }
 
