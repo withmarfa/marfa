@@ -621,6 +621,80 @@ describe("items import of an item's own time", () => {
     ]);
     expect((await itemOf(id)).occurred_at).toBe("2026-03-15T09:30:00.000Z");
   });
+
+  /** An import held at its write until another writer sets the item's own time. */
+  async function importingWhileRetimed(
+    name: string,
+    id: string,
+    first: string,
+    csv: string,
+  ) {
+    let retimed = false;
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method === "POST" && path === "/items/bulk" && !retimed) {
+          retimed = true;
+          const held = await itemOf(id);
+          await c.cli.json([
+            "items",
+            "update",
+            id,
+            "--version",
+            String(held.version),
+            "--occurred-at",
+            "2026-05-01T00:00:00Z",
+          ]);
+        }
+      },
+    });
+    const out = await importing(c.cli.at(proxy), [
+      ...options(name),
+      write("meanwhile.csv", csv),
+    ]);
+    expect(retimed).toBe(true);
+    expect((await itemOf(id)).occurred_at).not.toBe(first);
+    return out;
+  }
+
+  it("keeps an own time set after the preview, and reports the item as changed since the preview when the file sets another time", async () => {
+    const name = unique("time-meanwhile");
+    const first = "2026-03-14T09:30:00.000Z";
+    const id = await made(name, `ID,Title,occurred_at\n1,Dune,${first}\n`);
+    const { code, run } = await importingWhileRetimed(
+      name,
+      id,
+      first,
+      "ID,Title,occurred_at\n1,Dune,2026-06-01T00:00:00Z\n",
+    );
+    expect(code).toBe(1);
+    expect(run.report).toMatchObject({
+      updated: 0,
+      complete: false,
+      changed_since_preview: [{ key: "1" }],
+    });
+    expect((await itemOf(id)).occurred_at).toBe("2026-05-01T00:00:00.000Z");
+  });
+
+  it("keeps an own time set after the preview and still writes the file's other fields when the file leaves the time as the preview read it", async () => {
+    const name = unique("time-meanwhile-same");
+    const first = "2026-03-14T09:30:00.000Z";
+    const id = await made(name, `ID,Title,occurred_at\n1,Dune,${first}\n`);
+    const { code, run } = await importingWhileRetimed(
+      name,
+      id,
+      first,
+      `ID,Title,occurred_at\n1,Dune Messiah,${first}\n`,
+    );
+    expect(code).toBe(0);
+    expect(run.report).toMatchObject({
+      updated: 1,
+      complete: true,
+      changed_since_preview: [],
+    });
+    const after = await itemOf(id);
+    expect(after.properties.title).toBe("Dune Messiah");
+    expect(after.occurred_at).toBe("2026-05-01T00:00:00.000Z");
+  });
 });
 
 describe("items export", () => {

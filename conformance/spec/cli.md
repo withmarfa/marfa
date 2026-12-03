@@ -3462,7 +3462,13 @@ Where `--date-format` names a layout for the `occurred_at` column, the CLI MUST 
 
 ### `cli/transfer-time-unclear`
 
-If a cell for `occurred_at` is not a date or a date and time in a form the CLI reads, then the CLI MUST refuse that record and name the column.
+If a cell for `occurred_at` is not a date or a date and time in a form the CLI reads, then the CLI MUST refuse that record.
+
+**Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
+
+### `cli/transfer-time-unclear-column`
+
+If a cell for `occurred_at` is not a date or a date and time in a form the CLI reads, then the CLI MUST name the column in the refusal of that record.
 
 **Tests:** `cli/items-transfer.test.ts › reads a date alone under --date-format and the zone, and refuses an occurred_at that reads no way`.
 
@@ -3496,9 +3502,47 @@ If the file's `occurred_at` for an item is the instant the item holds, however i
 
 ### `cli/transfer-time-differs-changed`
 
-If the file's `occurred_at` for an item is another instant than the item holds, then the CLI MUST count the item as changed and write the file's instant.
+If the file's `occurred_at` for an item is another instant than the item holds, then the CLI MUST count the item as changed.
 
 **Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
+### `cli/transfer-time-differs-written`
+
+If the file's `occurred_at` for an item is another instant than the item holds, then the CLI MUST write the file's instant.
+
+**Tests:** `cli/items-transfer.test.ts › compares an item's own time as an instant, so one written another way is unchanged and a different one is changed`.
+
+### `cli/transfer-time-stale`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is another instant than the preview read, then the CLI MUST leave the item's own time as the other writer set it.
+
+**Reason:** the write names the version the preview read, and a stale write that changes a field another writer changed since is refused (`versions/bulk-merge`), so the file never overwrites a newer time.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview, and reports the item as changed since the preview when the file sets another time`.
+
+### `cli/transfer-time-stale-reported`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is another instant than the preview read, then the CLI MUST report the item as changed since the preview.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview, and reports the item as changed since the preview when the file sets another time`.
+
+### `cli/transfer-time-stale-exit`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is another instant than the preview read, then the CLI MUST exit 1.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview, and reports the item as changed since the preview when the file sets another time`.
+
+### `cli/transfer-time-same-kept`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is the instant the preview read, then the CLI MUST keep the time the other writer set.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview and still writes the file's other fields when the file leaves the time as the preview read it`.
+
+### `cli/transfer-time-same-fields`
+
+If another writer sets an item's own time after the preview and the file's `occurred_at` for the item is the instant the preview read, then the CLI MUST write the file's other fields for the item.
+
+**Tests:** `cli/items-transfer.test.ts › keeps an own time set after the preview and still writes the file's other fields when the file leaves the time as the preview read it`.
 
 ### `cli/transfer-key-taken`
 
