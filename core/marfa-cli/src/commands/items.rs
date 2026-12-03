@@ -273,8 +273,9 @@ pub enum ItemsCommand {
     /// since the preview, the item is left as it is and reported. A column
     /// headed `occurred_at`, or sent there with `--map`, sets the item's own
     /// time. It is read as a `datetime` field is, with `--date-format` and
-    /// `--time-zone`; a date alone is midnight in the named zone. A blank cell
-    /// leaves the time as it is, with or without `--blanks clear`.
+    /// `--time-zone`, except that a date alone is midnight in the zone
+    /// `--time-zone` names and is refused without one. A blank cell leaves the
+    /// time as it is, with or without `--blanks clear`.
     Import(transfer::ItemsImportArgs),
     /// Write the items of one type, the items a filter selects or the items
     /// of a saved view to a file, as CSV, TSV, JSON or JSON Lines, which
