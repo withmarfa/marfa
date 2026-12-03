@@ -873,6 +873,31 @@ fn an_unclear_own_time_is_refused_with_its_column() {
 }
 
 #[test]
+fn an_own_time_outside_the_years_zero_to_9999_in_utc_says_so_and_a_malformed_one_does_not() {
+    for cell in [
+        "9999-12-31T23:30:00-01:00",
+        "9999-12-31T23:59-01:00",
+        "0000-01-01T00:30:00+01:00",
+    ] {
+        let why = own_time(
+            &format!("ISBN,occurred_at\n111,{cell}\n"),
+            time_options(None, None),
+        )
+        .unwrap_err();
+        assert!(
+            why.contains("outside the years 0000 to 9999"),
+            "{cell}: {why}"
+        );
+    }
+    let why = own_time(
+        "ISBN,occurred_at\n111,2026-10-03T25:00:00Z\n",
+        time_options(None, None),
+    )
+    .unwrap_err();
+    assert!(!why.contains("outside the years"), "{why}");
+}
+
+#[test]
 fn a_blank_own_time_leaves_the_time_as_it_is_whether_blanks_skip_or_clear() {
     for clear in [false, true] {
         let import = plan(

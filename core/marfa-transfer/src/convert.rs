@@ -377,9 +377,12 @@ impl Convert {
         }
         let value = self.datetime(cell, layout)?;
         let source = value.as_str().unwrap_or_default();
-        time::epoch_ms(source)
+        time::stored_ms(source)
             .map(time::written)
-            .ok_or_else(|| format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format."))
+            .map_err(|unread| match unread {
+                time::Fault::Range => format!("\"{source}\" is outside the years 0000 to 9999."),
+                time::Fault::Form => format!("\"{source}\" is not a date and time written as YYYY-MM-DDTHH:MM:SS with an offset such as Z or +01:00. To read another layout, name its date format."),
+            })
     }
 
     fn datetime(&self, cell: &Cell, layout: Option<&Layout>) -> Result<Value, String> {

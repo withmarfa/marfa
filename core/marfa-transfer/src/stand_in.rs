@@ -26,8 +26,8 @@ pub struct Item {
     pub state: String,
     /// The item's own time, in UTC.
     pub occurred_at: String,
-    /// The properties each version held, which a stale write is merged against.
-    history: BTreeMap<u64, Map<String, Value>>,
+    /// The properties and own time each version held, which a stale write is merged against.
+    history: BTreeMap<u64, (Map<String, Value>, String)>,
 }
 
 impl Item {
@@ -45,7 +45,7 @@ impl Item {
             type_id: type_id.into(),
             source: source.map(str::to_string),
             source_id: source_id.map(str::to_string),
-            history: BTreeMap::from([(version, properties.clone())]),
+            history: BTreeMap::from([(version, (properties.clone(), CREATED.into()))]),
             properties,
             tags,
             version,
@@ -56,14 +56,28 @@ impl Item {
 
     pub fn occurring(mut self, at: &str) -> Item {
         self.occurred_at = at.into();
+        let version = self.version;
+        self.history
+            .insert(version, (self.properties.clone(), at.into()));
         self
+    }
+
+    /// Another writer changes the own time: the item moves to its next version.
+    pub fn retime(&mut self, at: &str) {
+        self.occurred_at = at.into();
+        self.version += 1;
+        self.history
+            .insert(self.version, (self.properties.clone(), at.into()));
     }
 
     /// Another writer changes one property: the item moves to its next version.
     pub fn edit(&mut self, field: &str, value: Value) {
         self.properties.insert(field.into(), value);
         self.version += 1;
-        self.history.insert(self.version, self.properties.clone());
+        self.history.insert(
+            self.version,
+            (self.properties.clone(), self.occurred_at.clone()),
+        );
     }
 }
 
@@ -514,7 +528,7 @@ impl Server {
         let replace = entry["properties_mode"] == json!("replace");
         if let Some(read) = version {
             // `versions/bulk-ancestor-none`: version 0 and a version no snapshot covers have no ancestor.
-            let Some(base) = item.history.get(&read) else {
+            let Some((base, base_time)) = item.history.get(&read) else {
                 return refuse(Some(&id), "ancestor_unavailable", Value::Null);
             };
             let mut touched: Vec<&String> = properties.keys().collect();
@@ -535,6 +549,13 @@ impl Server {
                 if !same(wanted, now) && !same(now, base.get(field)) {
                     return refuse(Some(&id), "version_conflict", Value::Null);
                 }
+            }
+            // `versions/bulk-merge`: the own time is judged as a property is.
+            if let Some(wanted) = stored_time(entry)
+                && wanted != item.occurred_at
+                && item.occurred_at != *base_time
+            {
+                return refuse(Some(&id), "version_conflict", Value::Null);
             }
         }
         if !same_tags(&item.tags) {
@@ -559,7 +580,10 @@ impl Server {
             item.tags = next_tags;
             item.occurred_at = next_time;
             item.version += 1;
-            item.history.insert(item.version, item.properties.clone());
+            item.history.insert(
+                item.version,
+                (item.properties.clone(), item.occurred_at.clone()),
+            );
         }
         json!({ "index": index, "outcome": "updated", "id": id })
     }

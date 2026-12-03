@@ -89,13 +89,20 @@ pub fn date_text(ms: i64) -> String {
 
 /// Milliseconds since the epoch of a stored time: what [`normalize_bound`] reads, or a `datetime` value written without seconds.
 pub fn epoch_ms(value: &str) -> Option<i64> {
-    bound(value).ok().or_else(|| {
+    stored_ms(value).ok()
+}
+
+/// As [`epoch_ms`], saying why a text did not read.
+pub fn stored_ms(value: &str) -> core::result::Result<i64, Fault> {
+    bound(value).or_else(|first| {
         let zoned = value
             .as_bytes()
             .get(16)
             .is_some_and(|b| matches!(b, b'Z' | b'z' | b'+' | b'-'));
-        let minutes = value.get(..16).filter(|_| zoned)?;
-        read(&format!("{minutes}:00{}", &value[16..])).ok()
+        let Some(minutes) = value.get(..16).filter(|_| zoned) else {
+            return Err(first);
+        };
+        read(&format!("{minutes}:00{}", &value[16..]))
     })
 }
 
