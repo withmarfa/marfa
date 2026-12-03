@@ -1327,6 +1327,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let tx = self.unit.tx();
         refuse_uncreatable(&put)?;
         let source = self.put_gates(&put)?;
+        self.refuse_unlisted_source(&put.type_id, &source)?;
         if let Some(tags) = &put.tags {
             validation::tag_count(0, tags.len()).map_err(ruled)?;
         }
@@ -1360,9 +1361,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     fn put_gates(&self, put: &Put) -> Result<String> {
         let named = put.source.as_deref().unwrap_or(self.caller().own_source());
         self.gate().type_gate_under(&put.type_id, Some(named))?;
-        let source = self.source_of(&put.type_id, put.source.as_deref())?;
-        self.refuse_unlisted_source(&put.type_id, &source)?;
-        Ok(source)
+        self.source_of(&put.type_id, put.source.as_deref())
     }
 
     fn on_natural_key(&self, row: Item, put: Put, source: &str) -> Result<Done> {
@@ -1594,6 +1593,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if edges_first {
             self.judge_edges(row, writing)?;
         }
+        let resulting = writing.destination.as_deref().unwrap_or(&row.type_id);
+        self.refuse_unlisted_source(resulting, &row.source)?;
         let tx = self.unit.tx();
         let rules = &self.catalog.rules;
         if let Some(destination) = writing.destination.as_deref()
@@ -1629,7 +1630,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 .with_detail("source_id", source_id));
             }
         }
-        let resulting = writing.destination.as_deref().unwrap_or(&row.type_id);
         if let Some(properties) = &writing.properties {
             refuse_undeclared(self.caller(), &self.catalog, resulting, properties, None)?;
         }
@@ -2344,10 +2344,12 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             _ => None,
         };
         if put.create_only {
+            self.refuse_unlisted_source(&put.type_id, &source)?;
             return self.entry_once(put, &source, by_key, by_id);
         }
         let named_by_id = by_id.is_some();
         let Some(row) = by_key.or(by_id) else {
+            self.refuse_unlisted_source(&put.type_id, &source)?;
             return self.new_entry(put, &source);
         };
         if !self.caller().may_read_item(&row.type_id, &row.source) {
@@ -2447,7 +2449,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         } else {
             refuse_other_type(&row, &put.type_id, named_by_id)?;
         }
-        self.refuse_unlisted_source(&put.type_id, &row.source)?;
         let writing = Writing {
             properties: put.properties,
             replace,

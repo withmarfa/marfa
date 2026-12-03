@@ -272,11 +272,27 @@ When the server asks a type's source allow-list (`types/source-allowlist`) of a 
 
 ### `items/source-allow-list-item`
 
-If a `POST /items/bulk` entry would change an item it resolves by its `id` or its natural key, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
+If a `POST /items/bulk` entry that names no `mode: create_only` resolves an item by its `id` or its natural key, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
 
-**Reason:** an entry that resolves an item by its `id` writes the item under the source the item holds, not the one the entry names, so the list is asked of that source too.
+**Reason:** an entry that resolves an item by its `id` writes the item under the source the item holds, not the one the entry names, so the list is asked of that source and of no other. `PATCH /items/{id}` (`items/source-allow-list-patch`) and a job that updates items (`items/source-allow-list-job`) ask it of the same source.
 
-**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when a bulk entry updates the item by its id`.
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when a bulk entry updates the item by its id`, `› asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it`, `› asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does`, `› asks it of the type a PATCH, a bulk entry and a type move leave the item with`.
+
+### `items/source-allow-list-patch`
+
+If `PATCH /items/{id}` writes an item, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST refuse it `403 forbidden` with `details.type`, `details.source` and `details.allowed`.
+
+**Reason:** an item's source never moves after its create (`items/source-fixed`), so the source the write resolves to is the one the item holds, whichever credential sends it.
+
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it`, `› asks it of the source an item holds when a bulk entry updates it by its natural key, as PATCH does`, `› asks it of the type a PATCH, a bulk entry and a type move leave the item with`.
+
+### `items/source-allow-list-job`
+
+If a job of `POST /items/bulk-actions` that updates properties, tiers or occurrence times, or the job of `POST /types/{id}/move`, reaches an item, and the source allow-list (`types/source-allowlist`) that names the type the item has after the write does not name the item's source, then the server MUST report the item in the job's `errors` with `code` `forbidden` and `details.type`, `details.source` and `details.allowed`.
+
+**Reason:** a job changes each item it reaches under the source the item holds, as a single update does (`items/source-allow-list-patch`).
+
+**Tests:** `compliance/schema-enforcement.test.ts › asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it`, `› asks it of the type a PATCH, a bulk entry and a type move leave the item with`.
 
 ### `items/source-fixed`
 
