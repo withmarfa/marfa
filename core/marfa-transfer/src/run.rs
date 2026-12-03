@@ -1453,7 +1453,7 @@ impl Machine {
         self.read_next(Reader::new(source), ReadFor::Settle(batch))
     }
 
-    /// Whether a record that made an item is what the file says, in every value it holds.
+    /// Whether the item or row a new record made holds every value the file gives it.
     fn matches_file(&self, index: usize, now: &Held) -> bool {
         let record = &self.import.records[index];
         let values_match = record.values.iter().all(|(field, file)| {
