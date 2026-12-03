@@ -47,6 +47,10 @@
       "description": "Preview image",
       "format": "url"
     },
+    "thumbnail": {
+      "type": "thumbnail",
+      "description": "A small preview, supplied by whoever saved it."
+    },
     "language": {
       "type": "string",
       "description": "BCP 47 language code",

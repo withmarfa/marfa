@@ -47,6 +47,10 @@
      "label": "Image URL",
      "description": "Preview image"
     },
+    "thumbnail": {
+     "type": "thumbnail",
+     "description": "A small preview, supplied by whoever saved it."
+    },
     "language": {
      "type": "string",
      "description": "BCP 47 language code",
@@ -243,6 +247,10 @@
      "label": "Image URL",
      "description": "Logo or brand image"
     },
+    "thumbnail": {
+     "type": "thumbnail",
+     "description": "A small preview, supplied by whoever saved it."
+    },
     "legal_name": {
      "type": "string",
      "description": "Official registered name"
@@ -358,6 +366,10 @@
      "type": "url",
      "label": "Image URL",
      "description": "Logo or brand image"
+    },
+    "thumbnail": {
+     "type": "thumbnail",
+     "description": "A small preview, supplied by whoever saved it."
     },
     "legal_name": {
      "type": "string",
@@ -515,6 +527,10 @@
      "type": "url",
      "label": "Image URL",
      "description": "Logo or brand image"
+    },
+    "thumbnail": {
+     "type": "thumbnail",
+     "description": "A small preview, supplied by whoever saved it."
     },
     "legal_name": {
      "type": "string",
