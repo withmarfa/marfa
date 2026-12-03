@@ -118,7 +118,6 @@ impl Mapped {
         self.held = Some(held);
     }
 
-    // The owner's item is one whose source no connector holds.
     fn opens(&self, type_id: &str, source: &str) -> bool {
         self.shared.iter().any(|held| held == type_id)
             && self

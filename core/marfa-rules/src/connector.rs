@@ -640,7 +640,7 @@ pub fn judge(
     problems
 }
 
-// The key's type map alone decides a connector's own types, so the choice could not close them.
+// The key's type map alone decides a connector's own types, so the choice could neither open nor close them.
 fn judge_owner_items(connector: &Connector, entry: &Entry, at: &str, problems: &mut Vec<Problem>) {
     if entry.owner_items == Some(true) && connector.owns(&entry.target_type) {
         problems.push(problem(
