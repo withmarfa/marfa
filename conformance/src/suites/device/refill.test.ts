@@ -431,6 +431,7 @@ describe("a copy whose cursor aged out", () => {
       "the broken-off refill did not take the newer item, so nothing below shows it going",
     ).toBe(5);
 
+    // The server is restored from a backup whose log ends at 2, before the head the refill started from, holding `a` at an earlier version.
     head.now = "2";
     rows["core.note"] = [
       { item: { id: "a", version: 2 } },
@@ -770,6 +771,7 @@ describe("a stale copy before its refill reads a page", () => {
     const held = await h.device.get("a");
     expect(held.ok && held.value.version).toBe(5);
 
+    // The server is restored from a backup whose log ends at 2, before the cursor 10 the copy held, holding `a` at an earlier version.
     head.now = "2";
     rows["core.note"] = [
       { item: { id: "a", version: 2 } },

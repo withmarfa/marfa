@@ -415,7 +415,7 @@ describe("the working copy holds one slice", () => {
     harness = await startHarness("thumbnail-late-type");
     const { server, device } = harness;
     scriptHydration(server, { head: "10" });
-    // The type is registered after the device's catalog was read: the hydration and the first stream read it without the type, and every read after with it.
+    // The type is registered after the device's catalog was read: the hydration and the first stream read it without the type, and every read after with it. Queued behind the hydration's own catalog answer, which the hydration takes.
     const late = wireType("core.note.snapshot", {
       parent: "core.note",
       titleField: "title",
@@ -2455,6 +2455,7 @@ describe("the working copy belongs to one server", () => {
       properties: { title: "held open", body: "held open" },
     });
     expect(queued.ok).toBe(true);
+    // A command that holds the store: a drain whose write the server accepts and never answers.
     harness.server.answer("POST", "/items", { kind: "stall" });
     const writer = harness.device.hold(["drain"]);
 
