@@ -2027,18 +2027,33 @@ fn run_on(args: DeviceArgs, named: &Named, json: bool) -> Result<Exit, CliError>
         DeviceCommand::Rows { command } => {
             let core = store.open_with_server(named)?;
             let answer = match command {
-                DeviceRowsCommand::List(args) => core.table_rows(
-                    &args.item,
-                    &args.table,
-                    &marfa_core::RowsAsked {
-                        limit: args.page.limit.map(i64::from),
-                        cursor: args.page.cursor.clone(),
-                        filter: args.filter.clone(),
-                        sort: args.sort.clone(),
-                        direction: args.direction.map(|direction| direction.as_str().to_string()),
-                        columns: crate::commands::rows::named_columns(args.columns.as_deref()),
-                    },
-                )?,
+                DeviceRowsCommand::List(args) => {
+                    let page = |cursor: Option<String>| {
+                        core.table_rows(
+                            &args.item,
+                            &args.table,
+                            &marfa_core::RowsAsked {
+                                limit: args.page.limit.map(i64::from),
+                                cursor,
+                                filter: args.filter.clone(),
+                                sort: args.sort.clone(),
+                                direction: args
+                                    .direction
+                                    .map(|direction| direction.as_str().to_string()),
+                                columns: crate::commands::rows::named_columns(
+                                    args.columns.as_deref(),
+                                ),
+                            },
+                        )
+                        .map_err(CliError::from)
+                    };
+                    let first = page(args.page.cursor.clone())?;
+                    if args.page.all {
+                        crate::remote::join_pages(first, |cursor| page(Some(cursor.to_string())))?
+                    } else {
+                        first
+                    }
+                }
                 DeviceRowsCommand::Get {
                     item,
                     table,

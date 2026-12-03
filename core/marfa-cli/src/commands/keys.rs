@@ -26,7 +26,8 @@ pub enum KeysCommand {
     /// when the app sign-in that made it is disconnected or narrowed. An
     /// app's access token passed with `--key` or `MARFA_API_KEY` makes an
     /// app's key. With `keys.manage`, `--claim` can name any source but one
-    /// starting `oauth:` or `restored:`.
+    /// starting `oauth:`, `restored:`, `connector-host:` or `import:`, which
+    /// the server keeps for itself.
     Create(KeyCreateArgs),
     /// List key metadata. Needs `keys.manage`, `keys.mint` (the keys within
     /// the caller's reach) or local authority.
@@ -864,6 +865,30 @@ mod profile_permission_tests {
                 ),
                 other => panic!("{wrong} gave {other:?}"),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod claim_help_tests {
+    use clap::Subcommand;
+
+    use super::KeysCommand;
+
+    #[test]
+    fn the_help_of_keys_create_names_every_prefix_the_server_reserves() {
+        let keys = KeysCommand::augment_subcommands(clap::Command::new("keys"));
+        let help = keys
+            .find_subcommand("create")
+            .and_then(|create| create.get_long_about())
+            .expect("keys create has a long help")
+            .to_string();
+        let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        for prefix in marfa_rules::plugin_connector::RESERVED_SOURCE_PREFIXES {
+            assert!(
+                words.contains(&format!("`{prefix}`")),
+                "{prefix} in {words}"
+            );
         }
     }
 }

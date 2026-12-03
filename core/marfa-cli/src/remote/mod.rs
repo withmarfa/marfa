@@ -826,38 +826,15 @@ impl Remote {
 
     /// A listing; with `all`, every page's `data` joined into the first page's answer.
     pub fn pages(&self, request: &Request, all: bool) -> Result<Value, CliError> {
-        let mut joined = self.json(request)?;
+        let first = self.json(request)?;
         if !all {
-            return Ok(joined);
+            return Ok(first);
         }
-        let mut seen: Vec<String> = Vec::new();
-        while let Some(next) = joined
-            .get("next_cursor")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-        {
-            if seen.contains(&next) {
-                return Err(CliError::Invalid(
-                    "the server named a cursor it had named before, so paging stopped rather than go round again".into(),
-                ));
-            }
-            seen.push(next.clone());
+        join_pages(first, |cursor| {
             let mut following = request.clone();
             following.query.retain(|(name, _)| name != "cursor");
-            let page = self.json(&following.query("cursor", next))?;
-            let (Some(Value::Array(rows)), Some(map)) =
-                (joined.get_mut("data"), page.as_object().cloned())
-            else {
-                return Err(CliError::Invalid(
-                    "this listing has no `data` to join, so --all cannot page it".into(),
-                ));
-            };
-            if let Some(Value::Array(more)) = map.get("data") {
-                rows.extend(more.iter().cloned());
-            }
-            joined["next_cursor"] = map.get("next_cursor").cloned().unwrap_or(Value::Null);
-        }
-        Ok(joined)
+            self.json(&following.query("cursor", cursor.to_string()))
+        })
     }
 
     /// `contract` is taken from the header, never the body: a body claiming
@@ -1107,6 +1084,40 @@ pub fn refused(
         details,
         request_id,
     }
+}
+
+/// `first` with the `data` of every page after it joined on.
+pub fn join_pages(
+    first: Value,
+    mut read_after: impl FnMut(&str) -> Result<Value, CliError>,
+) -> Result<Value, CliError> {
+    let mut joined = first;
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(next) = joined
+        .get("next_cursor")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    {
+        if seen.contains(&next) {
+            return Err(CliError::Invalid(
+                "the listing named a cursor it had named before, so paging stopped rather than go round again".into(),
+            ));
+        }
+        seen.push(next.clone());
+        let page = read_after(&next)?;
+        let (Some(Value::Array(rows)), Some(map)) =
+            (joined.get_mut("data"), page.as_object().cloned())
+        else {
+            return Err(CliError::Invalid(
+                "this listing has no `data` to join, so --all cannot page it".into(),
+            ));
+        };
+        if let Some(Value::Array(more)) = map.get("data") {
+            rows.extend(more.iter().cloned());
+        }
+        joined["next_cursor"] = map.get("next_cursor").cloned().unwrap_or(Value::Null);
+    }
+    Ok(joined)
 }
 
 #[cfg(test)]

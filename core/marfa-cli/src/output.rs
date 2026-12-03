@@ -1142,6 +1142,16 @@ fn record_columns(record: &Value) -> Cols {
             ],
         );
     }
+    if record.get("cardinality").is_some() && record.get("from_type_constraints").is_some() {
+        return Cols::new(
+            &["id", "title", "count"],
+            vec![
+                owned("id"),
+                owned("label"),
+                record.get("count").map(scalar_text).unwrap_or_default(),
+            ],
+        );
+    }
     if record.get("key_id").is_some() && record.get("last_run").is_some() {
         let run = record.get("last_run").filter(|run| !run.is_null());
         let outcome = run.map_or("never run", |run| field(run, "outcome"));
@@ -2169,6 +2179,50 @@ pub(crate) mod tests {
     fn an_edge_names_both_ends_where_no_item_is_the_point_of_view() {
         let text = describe(&json!({"edge": edge("e1", "a", "b"), "acknowledged": false})).unwrap();
         assert_eq!(text, "e1  references  2026-01-01T00:00:00Z  a -> b");
+    }
+
+    fn edge_type(id: &str, label: &str, count: Option<u64>) -> serde_json::Value {
+        let mut found = json!({
+            "id": id,
+            "label": label,
+            "reverse_label": label,
+            "description": "An edge type.",
+            "cardinality": "many-to-many",
+            "from_type_constraints": ["*"],
+            "to_type_constraints": ["*"],
+            "cascade_on_delete": "orphan",
+            "written_from": "from",
+            "property_schema": {},
+            "shipped": true,
+        });
+        if let Some(count) = count {
+            found["count"] = json!(count);
+        }
+        found
+    }
+
+    #[test]
+    fn edge_types_show_each_count_when_the_answer_carries_one() {
+        let counted = describe(&json!({
+            "data": [
+                edge_type("about", "About", Some(12)),
+                edge_type("parent-of", "Children", Some(0)),
+            ],
+            "next_cursor": null,
+        }))
+        .unwrap();
+        assert_eq!(
+            counted,
+            "id         title     count\n\
+             about      About     12\n\
+             parent-of  Children  0"
+        );
+        let plain = describe(&json!({
+            "data": [edge_type("about", "About", None)],
+            "next_cursor": null,
+        }))
+        .unwrap();
+        assert_eq!(plain, "id     title\nabout  About");
     }
 
     #[test]
