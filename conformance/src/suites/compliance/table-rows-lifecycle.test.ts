@@ -22,6 +22,7 @@ import {
 import { everythingClient } from "../../utils/own-blob-server.js";
 import {
   createTestContext,
+  getManagementClient,
   getOwnerClient,
   trackItem,
   trackKey,
@@ -654,6 +655,231 @@ describe("rows and the life of an item", () => {
       expect(read.values).toEqual({ amount: 1 });
       expect(read.withheld).toEqual(["about"]);
     }
+  });
+
+  describe("a column forced from string to item", () => {
+    const columns = (about: string) => ({
+      lines: {
+        columns: { amount: { type: "number" }, about: { type: about } },
+      },
+    });
+
+    async function toItem(type: string) {
+      const res = await client.replaceType(
+        type,
+        {
+          id: type,
+          fields: { title: { type: "string" } },
+          tables: columns("item"),
+        },
+        true,
+      );
+      expect(res.status, JSON.stringify(res.error)).toBe(200);
+    }
+
+    async function plain(label: string) {
+      const type = await register(typeId(label), {});
+      return { type, item: (await itemOf(type, label)).id };
+    }
+
+    /** Runs table-row-cleanup until `settled` holds, and counts what its runs recorded since `since`. */
+    async function cleanedUntil(
+      since: string,
+      settled: () => Promise<boolean>,
+    ): Promise<number> {
+      const management = getManagementClient();
+      const runs = new Map<string, number>();
+      const deadline = Date.now() + 90_000;
+      for (;;) {
+        const job = (await management.listHousekeeping()).data.data.find(
+          (row) => row.name === "table-row-cleanup",
+        );
+        if (
+          job?.last_started_at &&
+          job.last_started_at > since &&
+          !job.running_since &&
+          job.last_result
+        ) {
+          runs.set(
+            job.last_started_at,
+            (job.last_result as { recorded: number }).recorded,
+          );
+        }
+        if (!job?.running_since && (await settled())) break;
+        if (!job?.running_since) {
+          await management.runHousekeeping("table-row-cleanup");
+        }
+        await new Promise((r) => setTimeout(r, 50));
+        expect(Date.now()).toBeLessThan(deadline);
+      }
+      return [...runs.values()].reduce((sum, n) => sum + n, 0);
+    }
+
+    it("withholds an item id written while the column was a string from a key that may not read the item, before and after the server records it, and shows it to a key that reads every type", async () => {
+      const hidden = (await plain("unrecorded-hidden")).item;
+      const shared = await plain("unrecorded-shared");
+      const type = await register(typeId("unrecorded"), columns("string"));
+      const item = (await itemOf(type)).id;
+      const [a, b, c] = (
+        await put(item, [
+          { amount: 1, about: hidden },
+          { amount: 2, about: shared.item },
+          { amount: 3, about: "plain text" },
+        ])
+      ).results.map((result) => result.id);
+      const reader = await narrowReader({
+        [type]: "read",
+        [shared.type]: "read",
+      });
+      const writer = await narrowReader({
+        [type]: "write",
+        [shared.type]: "read",
+      });
+
+      // The witness: while the column is a string, every key reads every value.
+      expect((await reader.getRow(item, "lines", a!)).data.values).toEqual({
+        amount: 1,
+        about: hidden,
+      });
+
+      const changedAt = new Date().toISOString();
+      await toItem(type);
+
+      const rowOf = async (who: MarfaClient, id: string) =>
+        (await who.getRow(item, "lines", id)).data;
+      const filtered = async (who: MarfaClient, about: string) =>
+        (
+          await who.listRows(item, "lines", {
+            filter: `values.about eq "${about}"`,
+          })
+        ).data.data.map((row) => row.id);
+      const groups = async (who: MarfaClient) => {
+        const res = await who.rowGroups(item, "lines", {
+          group: [{ by: "values.about" }],
+        });
+        expect(res.status, JSON.stringify(res.error)).toBe(200);
+        return res.data;
+      };
+      const never = async () => {
+        for (const [id, amount] of [
+          [a!, 1],
+          [c!, 3],
+        ] as const) {
+          const read = await rowOf(reader, id);
+          expect(read.values).toEqual({ amount });
+          expect(read.withheld).toEqual(["about"]);
+        }
+        expect(
+          JSON.stringify((await reader.listRows(item, "lines")).data),
+        ).not.toContain(hidden);
+        expect(await filtered(reader, hidden)).toEqual([]);
+        expect(await filtered(reader, "plain text")).toEqual([]);
+        const matched = await reader.rowTotals(
+          item,
+          "lines",
+          `values.about eq "${hidden}"`,
+        );
+        expect(matched.status, JSON.stringify(matched.error)).toBe(200);
+        expect(matched.data.row_count).toBe(0);
+        expect(JSON.stringify(await groups(reader))).not.toContain(hidden);
+        const refused = await writer.writeRows(item, "lines", {
+          operations: [{ op: "patch", id: a!, values: { about: shared.item } }],
+        });
+        expect(refused.status, JSON.stringify(refused.error)).toBe(403);
+        expect(refused.error?.error).toMatchObject({
+          code: "forbidden",
+          details: { operation: 0, column: "about" },
+        });
+        const owned = await rowOf(client, a!);
+        expect(owned.values).toEqual({ amount: 1, about: hidden });
+        expect(owned).not.toHaveProperty("withheld");
+        expect(await filtered(client, hidden)).toEqual([a]);
+        expect(await filtered(client, "plain text")).toEqual([c]);
+      };
+      // Whether table-row-cleanup has recorded the values yet or not, the key never sees them.
+      await never();
+      await cleanedUntil(changedAt, async () => {
+        await never();
+        return (await rowOf(reader, b!)).values?.about === shared.item;
+      });
+      await never();
+      expect((await rowOf(reader, b!)).values).toEqual({
+        amount: 2,
+        about: shared.item,
+      });
+      const exported = async (who: MarfaClient) => {
+        const res = await who.exportArchive({});
+        expect(res.status).toBe(200);
+        return archiveLines<{ item_id: string; id: string; refs?: string[] }>(
+          res.data,
+          "rows",
+        ).filter((line) => line.item_id === item);
+      };
+      const carried = await exported(reader);
+      expect(carried.map((line) => line.id).sort()).toEqual([a, b, c].sort());
+      expect(JSON.stringify(carried)).not.toContain(hidden);
+      expect(JSON.stringify(carried)).not.toContain("plain text");
+      expect(JSON.stringify(await exported(client))).toContain("plain text");
+      const counted = (seen: { key: unknown; row_count: number }[]) =>
+        Object.fromEntries(seen.map((g) => [String(g.key), g.row_count]));
+      expect(counted((await groups(reader)).groups)).toEqual({
+        [shared.item]: 1,
+        null: 2,
+      });
+      expect(counted((await groups(client)).groups)).toEqual({
+        [hidden]: 1,
+        [shared.item]: 1,
+        null: 1,
+      });
+    });
+
+    it("records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile", async () => {
+      const hidden = (await plain("unrecorded-big-hidden")).item;
+      const type = await register(typeId("unrecorded-big"), columns("string"));
+      const item = (await itemOf(type)).id;
+      const rows = 2_500;
+      const ids: string[] = [];
+      for (let from = 0; from < rows; from += 1_000) {
+        const written = await put(
+          item,
+          Array.from({ length: Math.min(1_000, rows - from) }, (_, n) => ({
+            amount: from + n,
+            about: hidden,
+          })),
+        );
+        ids.push(...written.results.map((result) => result.id));
+      }
+      const reader = await narrowReader({ [type]: "read" });
+      const changedAt = new Date().toISOString();
+      await toItem(type);
+
+      const never = async () => {
+        for (const id of [ids[0]!, ids[rows - 1]!]) {
+          const read = (await reader.getRow(item, "lines", id)).data;
+          expect(read.values).not.toHaveProperty("about");
+          expect(read.withheld).toEqual(["about"]);
+        }
+        const listed = await reader.listRows(item, "lines", {
+          filter: `values.about eq "${hidden}"`,
+        });
+        expect(listed.data.data).toEqual([]);
+      };
+      await never();
+      const owned = async () => {
+        const res = await client.rowGroups(item, "lines", {
+          group: [{ by: "values.about" }],
+        });
+        expect(res.status, JSON.stringify(res.error)).toBe(200);
+        return res.data.groups.map((g) => [g.key, g.row_count]);
+      };
+      const recorded = await cleanedUntil(changedAt, async () => {
+        await never();
+        return (await owned()).some(([key]) => key === hidden);
+      });
+      expect(recorded).toBeGreaterThan(0);
+      await never();
+      expect(await owned()).toEqual([[hidden, rows]]);
+    });
   });
 
   it("refuses to delete a type a column constrains to unless forced", async () => {
