@@ -138,7 +138,7 @@ fn encoded(credential_id: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(credential_id)
 }
 
-/// webauthn-rs asks for a discardable key and misreports an excluded credential; both are fixed here.
+/// webauthn-rs 0.6.2 asks for a non-resident key, so the options are rewritten here, excluded credentials too; do not replace this with the library's own.
 fn ask_for_a_resident_key(options: &mut Value, excluded: Vec<String>) {
     options["authenticatorSelection"]["residentKey"] = json!("required");
     options["authenticatorSelection"]["requireResidentKey"] = json!(true);
@@ -277,7 +277,6 @@ pub struct Assertion {
     pub response: Value,
 }
 
-/// `passkey` is set only where the owner's credential was named, the case worth an audit entry.
 struct Unproven {
     refusal: Refusal,
     passkey: Option<(String, &'static str)>,
@@ -512,7 +511,6 @@ pub async fn confirm(
     .settled()
 }
 
-/// Whether the owner holds a passkey that signs in at the sign-in address.
 pub async fn signs_in_here(app: &App) -> Result<bool> {
     let party = match Party::now(app) {
         Ok(party) => party,
@@ -542,13 +540,11 @@ pub async fn rename(app: &App, caller: &Caller, id: String, name: &str) -> Resul
     .await
 }
 
-/// The passkey with its credential ID, as the caller may remove it.
 pub(crate) fn held(tx: &Transaction<'_>, caller: &Caller, id: &str) -> Result<(Listed, String)> {
     caller.require_passkeys()?;
     store::by_id(tx, id)?.ok_or_else(not_found)
 }
 
-/// `DELETE /owner/passkeys/{id}` in the caller's transaction.
 pub(crate) fn remove_in(unit: &Unit<'_, '_>, id: &str) -> Result<()> {
     unit.caller.require_passkeys()?;
     unit.caller.require_recent(&unit.at)?;
@@ -564,7 +560,6 @@ pub async fn remove(app: &App, caller: &Caller, id: String) -> Result<()> {
         .await
 }
 
-/// The owner's passkey page, which a browser signs in to first.
 pub const PAGE: &str = "/auth/owner/passkeys";
 
 /// Where the owner signs in at `origin` and then adds a passkey. It carries no credential.

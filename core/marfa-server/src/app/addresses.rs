@@ -9,8 +9,6 @@ use crate::settings::registry::{ADDRESSES, SIGN_IN_ADDRESS};
 use crate::settings::start::Fixed;
 use crate::settings::{Settings, Snapshot};
 
-/// One origin, normalized: lowercase host, IDN in its ASCII form, no default
-/// port and no trailing slash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
     scheme: &'static str,
@@ -103,7 +101,6 @@ impl fmt::Display for Address {
     }
 }
 
-/// Keeps the first of any origins that normalize to the same one.
 pub fn parse_list(text: &str) -> Result<Vec<Address>, String> {
     let texts: Vec<String> = serde_json::from_str(text)
         .map_err(|_| "must be a JSON array of origins such as https://marfa.example")?;

@@ -1,5 +1,3 @@
-//! Connector hosts, their one-time links, and the record of each plugin's connector.
-
 use std::net::IpAddr;
 
 use marfa_rules::plugin_connector;
@@ -32,11 +30,9 @@ const SEEN: &str = "connector_host.seen";
 const SANDBOX_REPORTED: &str = "connector_host.sandbox";
 const SANDBOX_WARNING: &str = "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied.";
 
-/// A plugin's connector as the instance records it.
 #[derive(Clone, Debug)]
 pub struct Record {
     pub plugin: String,
-    /// This install of the connector; a reinstall gets another.
     pub id: Option<String>,
     pub source: String,
     pub host_id: Option<String>,
@@ -133,7 +129,6 @@ pub(crate) fn record(tx: &Transaction<'_>, plugin: &str) -> Result<Option<Record
         .optional()?)
 }
 
-/// The plugin connector whose host minted the key `key_id`.
 pub(crate) fn record_of_key(tx: &Transaction<'_>, key_id: &str) -> Result<Option<Record>> {
     Ok(tx
         .prepare_cached(
@@ -153,7 +148,6 @@ pub(crate) fn records(tx: &Transaction<'_>) -> Result<Vec<Record>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The plugin whose connector holds `source`.
 pub(crate) fn plugin_holding(tx: &Transaction<'_>, source: &str) -> Result<Option<String>> {
     Ok(tx
         .prepare_cached("SELECT plugin FROM plugin_connectors WHERE source = ?1")?
@@ -161,7 +155,6 @@ pub(crate) fn plugin_holding(tx: &Transaction<'_>, source: &str) -> Result<Optio
         .optional()?)
 }
 
-/// Refuses a source another plugin's connector or a live key holds.
 pub(crate) fn require_source_free(tx: &Transaction<'_>, source: &str, at: &str) -> Result<()> {
     if let Some(plugin) = plugin_holding(tx, source)? {
         return Err(source_held_by_plugin(source, &plugin));
@@ -172,7 +165,6 @@ pub(crate) fn require_source_free(tx: &Transaction<'_>, source: &str, at: &str) 
     Ok(())
 }
 
-/// Records a plugin's connector with no host and no key.
 pub(crate) fn add(tx: &Transaction<'_>, plugin: &str, source: &str, at: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO plugin_connectors (plugin, source, id, created_at, updated_at) \
@@ -182,7 +174,6 @@ pub(crate) fn add(tx: &Transaction<'_>, plugin: &str, source: &str, at: &str) ->
     Ok(())
 }
 
-/// The host a plugin's connector is assigned to.
 pub(crate) fn host_of(tx: &Transaction<'_>, plugin: &str) -> Result<Option<String>> {
     Ok(record(tx, plugin)?.and_then(|record| record.host_id))
 }
@@ -194,7 +185,6 @@ fn live(tx: &Transaction<'_>, key_id: Option<&str>, at: &str) -> Result<bool> {
     }
 }
 
-/// Revokes the key a host minted for the connector, if it still stands, and forgets it.
 fn end_connector_key(unit: &Unit<'_, '_>, record: &Record) -> Result<Option<String>> {
     let ended = match record.key_id.as_deref() {
         Some(id) if keys::unrevoked_by_id(unit.tx(), id)?.is_some() => {
@@ -211,13 +201,11 @@ fn end_connector_key(unit: &Unit<'_, '_>, record: &Record) -> Result<Option<Stri
     Ok(ended)
 }
 
-/// What removing a plugin did to its connector, for the answer.
 pub(crate) struct Removed {
     pub removed: Value,
     pub kept: Value,
 }
 
-/// Stops a plugin's connector in the caller's write: its key, its registrations and its record.
 pub(crate) fn remove_for_plugin(unit: &Unit<'_, '_>, plugin: &str) -> Result<Option<Removed>> {
     let Some(record) = record(unit.tx(), plugin)? else {
         return Ok(None);
@@ -316,7 +304,6 @@ fn presented(tx: &Transaction<'_>, host: &Host, at: &str) -> Result<Value> {
     }))
 }
 
-/// A one-time link's code and the digest the server keeps of it.
 pub struct LinkCode {
     plain: String,
     hash: String,
@@ -358,7 +345,6 @@ fn linked_answer(
     }))
 }
 
-/// A host's name as stored: text of 1 to 100 characters once trimmed.
 pub fn checked_name(value: Option<&Value>) -> Result<String> {
     let name = value
         .and_then(Value::as_str)
@@ -472,7 +458,6 @@ pub async fn remove(app: &App, caller: &Caller, id: String) -> Result<Value> {
     .await
 }
 
-/// Counts a try at redeeming a link from `address`, refusing one past the limit.
 pub fn hold_redeem(app: &App, address: Option<IpAddr>) -> Result<()> {
     hold_to(
         app,
@@ -560,7 +545,6 @@ pub async fn redeem(app: &App, code: Option<Value>) -> Result<Value> {
     .await
 }
 
-/// The host whose own key the caller bears.
 pub(crate) fn own_host(caller: &Caller) -> Result<String> {
     caller.host_id().map(str::to_string).ok_or_else(hosts_only)
 }
@@ -776,7 +760,6 @@ pub async fn assign(
     .await
 }
 
-/// Records each restored plugin's connector with no host and no key.
 pub(crate) fn restore(
     tx: &Transaction<'_>,
     connectors: &[(String, String)],

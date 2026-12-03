@@ -1,5 +1,3 @@
-//! Jobs that keep every attached store whole: replicate, integrity and orphans.
-
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::sync::Arc;
@@ -22,7 +20,6 @@ use crate::settings::registry::{
     BLOB_CLEANUP_ENABLED, BLOB_CLEANUP_GRACE_SECONDS, DISK_RESERVE_BYTES,
 };
 
-/// The most leftover deletions of purged blobs one sweep retries.
 const LEFTOVERS: u64 = 500;
 
 pub fn sweeps(app: &App) -> bool {
@@ -43,8 +40,6 @@ impl App {
         self.finish_deletion(store, hash).await
     }
 
-    /// Retries queued deletions, the fewest tried first, and asks nothing more of a store
-    /// that leaves one unfinished.
     async fn retry_deletions(
         &self,
         run: &Run,
@@ -85,13 +80,8 @@ impl App {
 }
 
 enum Copy {
-    Made {
-        from: String,
-        object: String,
-    },
-    /// Why no copy was made, where a store said.
+    Made { from: String, object: String },
     Skipped(Option<String>),
-    /// Every store that records a copy answered, and none gave bytes that hash to the blob.
     Unreadable,
     TargetSilent,
 }
@@ -220,7 +210,6 @@ async fn copy_to(
     })
 }
 
-/// Confirmation needs both the object's writer and the bucket's marker.
 async fn written_by_target(app: &App, target: &Store, blob: &super::Blob, object: &str) -> bool {
     if matches!(target, Store::Disk(_) | Store::Folder(_)) {
         return true;
@@ -237,18 +226,13 @@ async fn written_by_target(app: &App, target: &Store, blob: &super::Blob, object
     }
 }
 
-/// What one blob's replication to one store came to.
 pub enum Replicated {
     Copied,
-    /// The store already held a written copy, or the blob is busy with other work.
     Passed,
-    /// No copy was made, for the reason given where a store said.
     Failed(Option<String>),
-    /// No store could give bytes that hash to the blob.
     Unreadable,
 }
 
-/// Copies one blob to `target` under its lock, recording the copy, unless `target` holds one.
 pub async fn replicate_one(
     app: &App,
     target: &Store,
@@ -342,7 +326,6 @@ pub async fn replicate_one(
     Ok(Replicated::Copied)
 }
 
-/// Why the object store failed, in words that name no address or key; the log has the rest.
 pub(crate) fn object_store_said(error: &io::Error) -> &'static str {
     if let Some(refused) = Refused::in_chain(error) {
         return refused.reason();
@@ -357,14 +340,12 @@ pub(crate) fn object_store_said(error: &io::Error) -> &'static str {
     }
 }
 
-/// What a store was doing when it failed.
 #[derive(Clone, Copy)]
 enum Act {
     Read,
     Write,
 }
 
-/// Why a store failed, in words that name no address or key; the server's log has the rest.
 fn told(store: &Store, act: Act, error: &io::Error) -> String {
     match store {
         Store::S3(_) => object_store_said(error).into(),
@@ -372,8 +353,6 @@ fn told(store: &Store, act: Act, error: &io::Error) -> String {
     }
 }
 
-/// What a folder's failed read or write means and what to do, then the system's own words. An
-/// error the server worded itself already says it.
 fn folder_said(act: Act, error: &io::Error) -> String {
     if error.raw_os_error().is_none() {
         return error.to_string();
@@ -402,7 +381,6 @@ fn folder_said(act: Act, error: &io::Error) -> String {
 
 const OBJECT_STORE: &str = "The object store";
 
-/// How a failure to copy to `store` is told.
 fn refusal_to_copy(store: &Store, why: Option<&str>) -> String {
     let place = match store {
         Store::Disk(_) => "The blob folder",
@@ -419,20 +397,16 @@ fn told_at(place: &str, why: Option<&str>) -> String {
     )
 }
 
-/// How a run tells the object store's failure to copy when the address rules refused it.
 pub(crate) fn refused_by_address(refused: Refused) -> String {
     told_at(OBJECT_STORE, Some(refused.reason()))
 }
 
-/// Whether `said`, a run's word on a store under `refused`, was written from a refusal by the
-/// address rules.
 pub(crate) fn said_by_address(said: &str) -> bool {
     [Refused::Bucket, Refused::Credentials]
         .into_iter()
         .any(|refused| said == refused_by_address(refused))
 }
 
-/// Keep a failed settle visible even when file copying succeeds.
 pub async fn replicate(app: Arc<App>, run: Run) -> Result<Report> {
     let unsettled = match app.settle_stores(super::Retry::Settle).await {
         Ok(()) => None,
@@ -528,13 +502,10 @@ enum Checked {
     /// Struck only once the store answers with its own marker after.
     Missing,
     Silent,
-    /// Present at the blob's size without the store's id: kept, and the store asked no more.
     Unnamed,
-    /// Kept by the store in an archived class: neither struck nor deleted, and noted as archived.
     Archived,
 }
 
-/// Only a store that answers can show a copy missing or altered.
 async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
     let blobs = &app.blobs;
     match store {
@@ -591,8 +562,6 @@ async fn check(app: &App, store: &Store, copy: &rows::ToCheck) -> Checked {
     }
 }
 
-/// Finishes queued deletions, then checks the copies never checked and the least recently
-/// checked, striking each one found missing or altered.
 pub async fn integrity(app: Arc<App>, run: Run) -> Result<Report> {
     let tuning = &app.settings.start.tuning;
     let (batch, batch_bytes) = (
@@ -783,7 +752,6 @@ fn past_grace(tx: &rusqlite::Transaction<'_>, app: &App) -> Result<Vec<Hash>> {
     }
 }
 
-/// Purges only what an earlier run reported at least the grace ago and nothing names now.
 pub async fn orphans(app: Arc<App>, run: Run) -> Result<Report> {
     if (app.blobs.trouble().is_some() || !app.blobs.settled())
         && let Err(refused) = app.settle_stores(super::Retry::Trouble).await

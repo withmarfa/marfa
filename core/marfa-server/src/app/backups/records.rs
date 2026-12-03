@@ -1,5 +1,3 @@
-//! What the database records of backups, and the holds that keep the files a backup names.
-
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -14,25 +12,20 @@ use crate::app::clock::Stamp;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::db::Write;
 
-/// What the database records of backups.
 #[derive(Debug, Default)]
 pub(super) struct State {
     pub(super) changes: i64,
     pub(super) backed_up: Option<i64>,
-    /// The archive version of the last backup put.
     pub(super) backed_up_version: Option<i64>,
     pub(super) last_backup: Option<String>,
     pub(super) last_backup_at: Option<String>,
     pub(super) failures: i64,
     pub(super) last_error: Option<String>,
     pub(super) last_failed_at: Option<String>,
-    /// Whether the last failure was the destination not answering.
     pub(super) last_error_in_store: bool,
-    /// The files the last run's backup was put without, as JSON.
     pub(super) lost: Option<String>,
 }
 
-/// The change count a backup taken in this snapshot holds.
 pub fn changes(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx
         .prepare_cached("SELECT changes FROM backup_state WHERE id = 1")?
@@ -65,7 +58,6 @@ pub(super) fn state(tx: &Transaction<'_>) -> Result<State> {
     Ok(found.unwrap_or_default())
 }
 
-/// Records the backup put; one put without the files in `lost` counts as a failed run.
 pub(super) fn record_put(
     tx: &Transaction<'_>,
     store: &str,
@@ -101,7 +93,6 @@ pub(super) fn record_put(
     Ok(())
 }
 
-/// Records a failed run; `in_store` is whether the destination did not answer.
 pub(super) fn record_failure(
     tx: &Transaction<'_>,
     error: &str,
@@ -118,8 +109,6 @@ pub(super) fn record_failure(
     Ok(())
 }
 
-/// Records which of the store's backups were found archived by the last look: those named in
-/// `archived`, and no other.
 pub(super) fn note_archived(tx: &Transaction<'_>, store: &str, archived: &[String]) -> Result<()> {
     tx.prepare_cached("DELETE FROM archived_manifests WHERE store_id = ?1")?
         .execute([store])?;
@@ -132,7 +121,6 @@ pub(super) fn note_archived(tx: &Transaction<'_>, store: &str, archived: &[Strin
     Ok(())
 }
 
-/// The names of the store's backups last found archived.
 pub(super) fn archived_backups(tx: &Transaction<'_>, store: &str) -> Result<Vec<String>> {
     let mut statement =
         tx.prepare_cached("SELECT name FROM archived_manifests WHERE store_id = ?1 ORDER BY name")?;
@@ -142,7 +130,6 @@ pub(super) fn archived_backups(tx: &Transaction<'_>, store: &str) -> Result<Vec<
     Ok(names)
 }
 
-/// Files the backup names with no recorded copy in its store; `None` if it is not recorded.
 pub(super) fn files_waiting(tx: &Transaction<'_>, store: &str, name: &str) -> Result<Option<u64>> {
     let seq: Option<i64> = tx
         .prepare_cached("SELECT seq FROM backups WHERE store_id = ?1 AND name = ?2")?
@@ -170,7 +157,6 @@ pub(super) fn refuse(tx: &Transaction<'_>, store: &str, name: &str) -> Result<()
     Ok(())
 }
 
-/// The backups of `store` refused after they were put.
 pub(super) fn refused(tx: &Transaction<'_>, store: &str) -> Result<HashSet<String>> {
     Ok(tx
         .prepare_cached("SELECT name FROM backups WHERE store_id = ?1 AND refused = 1")?
@@ -178,7 +164,6 @@ pub(super) fn refused(tx: &Transaction<'_>, store: &str) -> Result<HashSet<Strin
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Forgets refused backup `name` once its manifest is deleted, with the holds only it covered.
 pub(super) fn forget_refused(tx: &Transaction<'_>, store: &str, name: &str) -> Result<()> {
     tx.prepare_cached("DELETE FROM backups WHERE store_id = ?1 AND name = ?2 AND refused = 1")?
         .execute(params![store, name])?;
@@ -193,7 +178,6 @@ fn open_files(tx: &Transaction<'_>, store: &str) -> Result<HashSet<String>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Records the backup `name` about to be put in `store`, refusing a name already recorded.
 pub(super) fn begin(tx: &Transaction<'_>, store: &str, name: &str) -> Result<i64> {
     let taken = tx
         .prepare_cached("SELECT 1 FROM backups WHERE store_id = ?1 AND name = ?2")?
@@ -250,7 +234,6 @@ fn open(
     Ok(())
 }
 
-/// Ends the run of each file the newest backup before `seq` named and backup `seq` does not.
 fn close(tx: &Transaction<'_>, store: &str, seq: i64, hashes: &[String]) -> Result<()> {
     let mut closing = tx.prepare_cached(
         "UPDATE backup_files SET last_seq = ?3 \
@@ -262,7 +245,6 @@ fn close(tx: &Transaction<'_>, store: &str, seq: i64, hashes: &[String]) -> Resu
     Ok(())
 }
 
-/// Of the files a backup names, those to open, and of those open now, those to close.
 fn plan(open_now: &HashSet<String>, files: Vec<String>) -> (Vec<String>, Vec<String>) {
     let named: HashSet<String> = files.into_iter().collect();
     let closing = open_now.difference(&named).cloned().collect();
@@ -273,7 +255,6 @@ fn plan(open_now: &HashSet<String>, files: Vec<String>) -> (Vec<String>, Vec<Str
     (opening, closing)
 }
 
-/// How many files one write of a hold looks up and opens.
 const HOLD_PAGE: usize = 5_000;
 
 /// Records backup `name` and holds its files a page per write; a file open now is held already.
@@ -314,10 +295,8 @@ pub(super) async fn hold(
     Ok(())
 }
 
-/// How many listings in a row must omit a backup thinning would delete before it is gone.
 pub(super) const OMISSIONS: i64 = 3;
 
-/// A backup as the database records it.
 struct Recorded {
     seq: i64,
     name: String,
@@ -326,7 +305,6 @@ struct Recorded {
     omissions: i64,
 }
 
-/// The name of the newest backup recorded in `store` that was not refused.
 pub(super) fn newest_backup(tx: &Transaction<'_>, store: &str) -> Result<Option<String>> {
     Ok(tx
         .prepare_cached(
@@ -347,7 +325,6 @@ pub(super) fn last_thinned(tx: &Transaction<'_>, store: &str, now: Stamp) -> Res
         .map(|taken| taken.min(now)))
 }
 
-/// Forgets an omitted backup only where thinning at `at` deletes it, and none without `at`.
 pub(super) fn reconcile(
     tx: &Transaction<'_>,
     store: &str,
@@ -409,7 +386,6 @@ pub(super) fn reconcile(
     drop_uncovered(tx, store)
 }
 
-/// Forgets the backups recorded in `store` and their holds; answers how many backups.
 pub(super) fn forget_backups(tx: &Transaction<'_>, store: &str) -> Result<usize> {
     let put = tx
         .prepare_cached("DELETE FROM backups WHERE store_id = ?1")?
@@ -425,7 +401,6 @@ pub(super) fn forget_backups(tx: &Transaction<'_>, store: &str) -> Result<usize>
     Ok(put + found::forget_store(tx, store)?)
 }
 
-/// Deletes each hold of `store` no recorded backup covers; an open one needs only the newest.
 fn drop_uncovered(tx: &Transaction<'_>, store: &str) -> Result<()> {
     tx.prepare_cached(
         "DELETE FROM backup_files WHERE store_id = ?1 AND CASE WHEN last_seq IS NULL \
@@ -437,8 +412,6 @@ fn drop_uncovered(tx: &Transaction<'_>, store: &str) -> Result<()> {
     Ok(())
 }
 
-/// Settles the backups of `store` by its listing at `now`, as if no manifest in `withdrawn` were
-/// there.
 pub(super) fn settle(
     tx: &Transaction<'_>,
     store: &str,
@@ -451,7 +424,6 @@ pub(super) fn settle(
     reconcile(tx, store, &listed, &HashSet::new(), at)
 }
 
-/// Of `hashes`, those a backup of `store` that this instance keeps or found may name.
 pub fn held(tx: &Transaction<'_>, store: &str, hashes: &[Hash]) -> Result<HashSet<Hash>> {
     let mut statement = tx.prepare_cached(
         "SELECT 1 FROM backup_files f JOIN backups b ON b.store_id = f.store_id \
@@ -469,7 +441,6 @@ pub fn held(tx: &Transaction<'_>, store: &str, hashes: &[Hash]) -> Result<HashSe
     Ok(held)
 }
 
-/// Every file a backup of `store` that this instance keeps or found names.
 pub(super) fn named_in(tx: &Transaction<'_>, store: &str) -> Result<BTreeSet<String>> {
     let mut named: BTreeSet<String> = tx
         .prepare_cached(
@@ -483,7 +454,6 @@ pub(super) fn named_in(tx: &Transaction<'_>, store: &str) -> Result<BTreeSet<Str
     Ok(named)
 }
 
-/// What the failure record says of a backup put without the files in `lost`.
 fn lost_message(name: &str, lost: &[String]) -> Option<String> {
     if lost.is_empty() {
         return None;
@@ -522,7 +492,6 @@ pub(in crate::app::backups) mod tests {
         Hash::parse(&format!("sha256:{index:064x}")).unwrap()
     }
 
-    /// `hours` after the first backup.
     fn at(hours: i64) -> Stamp {
         Stamp::read("2026-11-01T00:00:00.000Z")
             .unwrap()
@@ -534,7 +503,6 @@ pub(in crate::app::backups) mod tests {
         name_of(at(hours))
     }
 
-    /// Registers each blob with a copy in `BUCKET`.
     fn registered(tx: &Transaction<'_>, hashes: &[&Hash]) {
         tx.execute(
             "INSERT OR IGNORE INTO stores (id, kind, locator, attached_at) \
@@ -573,7 +541,6 @@ pub(in crate::app::backups) mod tests {
             .collect()
     }
 
-    /// What `hold` writes against the snapshot `in_store`, stopping before the opens if told.
     fn attempt(
         tx: &Transaction<'_>,
         store: &str,
@@ -597,7 +564,6 @@ pub(in crate::app::backups) mod tests {
         )
     }
 
-    /// What `hold` writes, the copies of the snapshot being those in `BUCKET` now.
     fn hold(tx: &Transaction<'_>, store: &str, name: &str, named: &[String]) -> Result<()> {
         let in_store = super::blobs::held_in(tx, store, named.iter().cloned())?;
         attempt(tx, store, name, named, &in_store, false)
@@ -607,7 +573,6 @@ pub(in crate::app::backups) mod tests {
         listed.iter().map(|name| name.to_string()).collect()
     }
 
-    /// One backup at the start of each day in `days` after the first backup.
     fn daily(days: std::ops::RangeInclusive<i64>) -> Vec<String> {
         days.map(|day| named(day * 24)).collect()
     }

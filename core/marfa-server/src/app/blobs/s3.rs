@@ -60,7 +60,6 @@ impl ObjectStoreSettings {
         format!("s3://{}/{}", self.bucket, self.prefix)
     }
 
-    /// Why the store cannot be reached by virtual host, where it is addressed so.
     pub fn unaddressable(&self) -> Option<Unaddressable> {
         match (&self.endpoint, self.path_style) {
             (Some(endpoint), false) => virtual_host(&self.bucket, endpoint).err(),
@@ -68,8 +67,6 @@ impl ObjectStoreSettings {
         }
     }
 
-    /// The store `settings` name, where they name a bucket. Where a bucket is named or its row
-    /// does not read, the answer is every store setting that does not read, and no store is taken.
     pub fn of(settings: &Snapshot) -> Result<Option<ObjectStoreSettings>, Vec<&'static str>> {
         let unreadable = settings.unreadable();
         let bucket = settings.get(OBJECT_STORE_BUCKET);
@@ -111,14 +108,11 @@ impl ObjectStoreSettings {
     }
 }
 
-/// The most bytes sent in one request; a larger blob goes up in parts of this size.
 const PART: usize = 8 * 1024 * 1024;
 const PARTS_IN_FLIGHT: usize = 2;
 const ABORT_DEADLINE: Duration = Duration::from_secs(15);
 const MARKER: &str = ".marfa-store";
-/// The folder under the prefix that holds the blobs' objects and the marker.
 pub const BLOBS: &str = "blobs";
-/// The object metadata that names the store which wrote an object.
 const WRITER: &str = "marfa-store";
 
 #[derive(Debug)]
@@ -130,7 +124,6 @@ pub struct S3 {
     guarded: Arc<Guarded>,
 }
 
-/// An ETag as a listing and an upload's answer both give it, without the quotes some stores add.
 fn etag(raw: &str) -> String {
     raw.trim_start_matches("W/").trim_matches('"').to_string()
 }
@@ -143,7 +136,6 @@ fn is_missing(error: &object_store::Error) -> bool {
     matches!(error, object_store::Error::NotFound { .. })
 }
 
-/// Whether the store was never reached or did not answer in time, as against answering.
 fn is_silent(error: &object_store::Error) -> bool {
     let mut cause = std::error::Error::source(error);
     while let Some(error) = cause {
@@ -155,10 +147,8 @@ fn is_silent(error: &object_store::Error) -> bool {
     false
 }
 
-/// The error codes an object store answers for one object while it answers other requests.
 const OBJECT_CODES: [&str; 1] = ["InvalidObjectState"];
 
-/// How `object_store` writes a `403` answer ahead of its body.
 const FORBIDDEN: &str = "non-2xx status code: 403 Forbidden:";
 
 /// Whether the store's answer to a read names the one object, not the store: a `403` whose body's
@@ -287,20 +277,15 @@ impl Parts {
     }
 }
 
-/// What a store answered when asked for its marker.
 #[derive(Debug)]
 pub enum Marker {
     Id(String),
     None,
-    /// No connection, or no answer in time.
     Silent(io::Error),
-    /// An answer that names no store: a refusal, an error or a marker that does not read.
     Refused(io::Error),
-    /// The marker object is archived, so no read answers until it is restored.
     Archived,
 }
 
-/// The bytes of one blob as an object store takes them back, naming the store that wrote them.
 fn attributes(mime_type: &str, hash: &Hash, store_id: &str) -> Attributes {
     let mut attributes = Attributes::new();
     attributes.insert(
@@ -315,21 +300,15 @@ fn attributes(mime_type: &str, hash: &Hash, store_id: &str) -> Attributes {
     attributes
 }
 
-/// Why the settings cannot put the bucket before the store's host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unaddressable {
-    /// The bucket is not lowercase labels of a host name.
     Bucket,
-    /// The endpoint's host is an IP address.
     Address,
-    /// The endpoint's host has an empty label or one longer than a label may be.
     Host,
-    /// The bucket and the endpoint's host are longer together than a host name may be.
     Long,
 }
 
 impl Unaddressable {
-    /// The setting at fault.
     pub fn key(self) -> &'static str {
         match self {
             Unaddressable::Bucket => OBJECT_STORE_BUCKET.entry.key,
@@ -339,7 +318,6 @@ impl Unaddressable {
         }
     }
 
-    /// Why, naming the settings and none of their values.
     pub fn reason(self) -> &'static str {
         match self {
             Unaddressable::Bucket => {
@@ -419,7 +397,7 @@ impl S3 {
         };
         let connect_timeout = Duration::from_secs(5);
         let mut builder = AmazonS3Builder::new()
-            // The client signs the path as written, and SigV4 signs a colon escaped.
+            // object_store 0.14.2 signs the path as written, and SigV4 signs a colon escaped; do not drop the replace.
             .with_bucket_name(settings.bucket.replace(':', "%3A"))
             .with_region(&settings.region)
             .with_retry(retry)
@@ -460,7 +438,6 @@ impl S3 {
         Ok(builder)
     }
 
-    /// The configured store, before its marker says which store it is.
     pub fn new(settings: &ObjectStoreSettings, id: String, faults: &Arc<Faults>) -> io::Result<S3> {
         let guarded = Arc::<Guarded>::default();
         Ok(S3 {
@@ -474,17 +451,14 @@ impl S3 {
         })
     }
 
-    /// The same store and client under the id its marker gave, so what the client met carries over.
     pub fn named(self, id: String) -> S3 {
         S3 { id, ..self }
     }
 
-    /// The kind of request the address rules refused the last time it was made.
     pub fn refused(&self) -> Option<Refused> {
         self.guarded.refused()
     }
 
-    /// Why the store cannot be used while the address rules refuse it, in the owner's words.
     pub fn refusal(&self) -> Option<String> {
         self.refused().map(|refused| {
             format!(
@@ -499,7 +473,6 @@ impl S3 {
         self.blob_path(MARKER)
     }
 
-    /// The store id the marker object holds.
     pub async fn marker(&self) -> Marker {
         let found = match self.client.get(&self.marker_path()).await {
             Ok(found) => found.bytes().await,
@@ -525,12 +498,10 @@ impl S3 {
         }
     }
 
-    /// Where the marker object is, as the store's key.
     pub fn marker_key(&self) -> String {
         self.marker_path().to_string()
     }
 
-    /// Writes this store's id as the marker object.
     pub async fn mark(&self) -> io::Result<()> {
         self.client
             .put(
@@ -542,7 +513,6 @@ impl S3 {
             .map_err(failed)
     }
 
-    /// A missing marker distinguishes an unavailable bucket from a missing copy.
     pub async fn is_itself(&self) -> io::Result<()> {
         match self.marker().await {
             Marker::Id(id) if id == self.id => Ok(()),
@@ -561,12 +531,10 @@ impl S3 {
         &self.locator
     }
 
-    /// A blob's object, named as the copy record names it.
     fn blob_path(&self, object: &str) -> Path {
         Path::from(format!("{}/{BLOBS}/{object}", self.prefix))
     }
 
-    /// A whole object, named by its key under the prefix.
     fn path_of(&self, key: &str) -> Path {
         Path::from(format!("{}/{key}", self.prefix))
     }
@@ -585,7 +553,6 @@ impl S3 {
         }
     }
 
-    /// What the store answers for a blob's object, and whether the object names this store.
     pub async fn answer_for(&self, object: &str) -> io::Result<Answer> {
         let options = GetOptions {
             head: true,
@@ -611,7 +578,6 @@ impl S3 {
         }
     }
 
-    /// Every object the store holds for the blob, by name under the blobs' folder, with its size.
     pub async fn objects_of(&self, hash: &Hash) -> io::Result<Vec<(String, u64)>> {
         let root = Path::from(format!("{}/{BLOBS}", self.prefix));
         let under = self.blob_path(hash.hex());
@@ -669,8 +635,6 @@ impl S3 {
             .map(|_| ())
     }
 
-    /// Appears whole or not at all; fails once it outlasts `limit`. Answers the size and the
-    /// ETag the store gave the object, when it gave one.
     pub async fn put_whole(
         &self,
         key: &str,
@@ -686,7 +650,6 @@ impl S3 {
             .await
     }
 
-    /// A body above one part goes multipart, aborted on failure or at `deadline`.
     async fn place(
         &self,
         location: Path,
@@ -760,8 +723,6 @@ impl S3 {
         }
     }
 
-    /// The objects directly under `folder`, by name within it, with their sizes, ETags and
-    /// classes.
     pub async fn list_in(
         &self,
         folder: &str,
@@ -792,7 +753,7 @@ impl S3 {
                     .is_none()
                     .then_some((name, meta.size, tag, class))
             }));
-            // Some stores end a listing with an empty token.
+            // object_store 0.14.2 returns the continuation token as given, and some stores end a listing with an empty one.
             let Some(next) = page.page_token.filter(|next| !next.is_empty()) else {
                 return Ok(found);
             };
@@ -805,8 +766,6 @@ impl S3 {
         }
     }
 
-    /// Whether the object at `key` is in an archive tier or an archived class, as a `HEAD` of it
-    /// says; `None` where the store holds none.
     pub async fn in_archive_tier(&self, key: &str) -> io::Result<Option<bool>> {
         let options = GetOptions {
             head: true,
@@ -819,7 +778,6 @@ impl S3 {
         }
     }
 
-    /// Every object at any depth under `folder`, by the path segments within it, with its size.
     pub async fn list_under(&self, folder: &str) -> io::Result<Vec<(Vec<String>, u64)>> {
         let under = self.path_of(folder);
         self.client
@@ -837,8 +795,6 @@ impl S3 {
             .map_err(failed)
     }
 
-    /// The whole object at `key`, its size and the ETag of the bytes it answers, or `None` where
-    /// the store holds none.
     pub async fn get_whole(
         &self,
         key: &str,
@@ -858,12 +814,10 @@ impl S3 {
         }
     }
 
-    /// Deletes a blob's object.
     pub async fn delete(&self, object: &str) -> io::Result<()> {
         self.remove(&self.blob_path(object)).await
     }
 
-    /// Deletes the whole object at `key`.
     pub async fn delete_whole(&self, key: &str) -> io::Result<()> {
         self.remove(&self.path_of(key)).await
     }
@@ -876,8 +830,6 @@ impl S3 {
         }
     }
 
-    /// A link the store serves itself, signed with the store's own clock, made within `limit`
-    /// with the wait for credentials included.
     pub async fn link(&self, object: &str, ttl: Duration, limit: Duration) -> io::Result<String> {
         let path = self.blob_path(object);
         let signed = self.client.signed_url(http::Method::GET, &path, ttl);
@@ -906,8 +858,6 @@ mod tests {
 
     use super::*;
 
-    /// Answers every request `404`, as a store with no marker does, and keeps the address each
-    /// was sent to.
     #[derive(Clone, Debug, Default)]
     struct Recorded(Arc<Mutex<Vec<String>>>);
 
@@ -981,7 +931,6 @@ mod tests {
         }
     }
 
-    /// The address the marker is asked for at.
     async fn marker_address(settings: &ObjectStoreSettings) -> String {
         let recorded = Recorded::default();
         let client = S3::builder(settings, &Arc::default(), &Arc::default())
@@ -1185,7 +1134,6 @@ mod tests {
         assert!(link.path().starts_with("/files/"), "{link}");
     }
 
-    /// The `Host` of each request a loopback listener is sent, answered `404`.
     async fn hosts_asked() -> (u16, Arc<Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1238,8 +1186,6 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), [format!("marfa.store.test:{port}")]);
     }
 
-    /// Credentials that never arrive, as from an instance metadata endpoint that stopped
-    /// answering.
     #[derive(Debug)]
     struct Unanswered;
 

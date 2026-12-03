@@ -16,10 +16,8 @@ use crate::app::query::Ask;
 use crate::app::refusal::Result;
 use crate::db::io_refusal;
 
-/// The most items one credential check selects.
 const PAGE: i64 = 100;
 
-/// One page: its lines, where the next begins, and whether the credential now reads all of it.
 struct Page {
     text: String,
     seqs: Vec<i64>,
@@ -128,7 +126,6 @@ impl App {
     }
 }
 
-/// Waits for room for one page; `None` where the client left or stopped reading.
 async fn room<'a>(app: &App, sender: &'a Sender) -> Option<mpsc::Permit<'a, Bytes>> {
     match tokio::time::timeout(app.blob_read_idle(), sender.chunks.reserve()).await {
         Ok(Ok(permit)) => Some(permit),

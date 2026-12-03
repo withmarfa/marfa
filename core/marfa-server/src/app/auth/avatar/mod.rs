@@ -1,5 +1,3 @@
-//! The owner's avatar: bytes in the blob store, and the one row that names them.
-
 mod kind;
 
 use std::collections::BTreeMap;
@@ -142,7 +140,6 @@ impl App {
         .await
     }
 
-    /// The owner's avatar and the blob that holds it, read as one.
     pub async fn owner_avatar(&self) -> Result<Option<(Avatar, Found)>> {
         self.db
             .read(move |tx| {

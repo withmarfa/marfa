@@ -145,7 +145,6 @@ impl Grants {
         self.permissions.contains(&permission)
     }
 
-    /// The first map entry or permission `wanted` holds beyond these, its sources aside.
     pub fn first_scope_beyond(&self, wanted: &Grants) -> Option<String> {
         [
             Axis::Extension,
@@ -165,7 +164,6 @@ impl Grants {
         })
     }
 
-    /// What `wanted` holds beyond these, where a key holding `own` holds that source too.
     pub fn first_beyond(&self, own: &str, wanted: &Grants) -> Option<Beyond> {
         self.first_scope_beyond(wanted)
             .map(Beyond::Scope)
@@ -185,7 +183,6 @@ fn first_source(wanted: &Grants, granted: impl Fn(&str) -> bool) -> Option<Beyon
         .map(|source| Beyond::Source(source.clone()))
 }
 
-/// Why a key may only be narrowed, worded for a change that widens it.
 fn narrows_only(beyond: Beyond, why: &str) -> Refusal {
     match beyond {
         Beyond::Scope(scope) => Refusal::new(
@@ -231,7 +228,6 @@ fn requires(permission: Permission) -> Refusal {
 #[derive(Debug)]
 pub struct Change<'a> {
     pub grants: &'a Grants,
-    /// The maps the key would store, read as its maker's rule reads them.
     pub stored: &'a Grants,
     pub life: Option<Option<&'a str>>,
     pub levers: Option<Option<&'a Levers>>,
@@ -307,7 +303,6 @@ impl Caller {
         }
     }
 
-    /// A restore stores settings only for a caller that may change them at `/config`.
     pub fn require_settings_restore(&self, settings: &[String]) -> Result<()> {
         if settings.is_empty() || self.holds(Permission::ConfigManage) {
             return Ok(());
@@ -323,8 +318,6 @@ impl Caller {
         .with_detail("settings", settings.to_vec()))
     }
 
-    /// A restore records a plugin's connector, stores its settings or restores its mapping only
-    /// for a caller that may install, set or save them.
     pub fn require_connector_restore(
         &self,
         plugins: &[String],
@@ -382,7 +375,6 @@ impl Caller {
         }
     }
 
-    /// An app's sign-in, or a key an app made or no record names a maker for.
     pub fn app_made(&self) -> bool {
         match self {
             Caller::App { .. } => true,
@@ -425,7 +417,6 @@ impl Caller {
         }
     }
 
-    /// For adding a passkey, which only the owner's own browser does.
     pub fn require_owner(&self) -> Result<()> {
         if matches!(self, Caller::Local(_) | Caller::Owner(_)) {
             Ok(())
@@ -434,7 +425,6 @@ impl Caller {
         }
     }
 
-    /// The owner's passkeys and password, which the passkey page manages as well as any holder of `sign_ins.manage`.
     pub fn require_passkeys(&self) -> Result<()> {
         match self {
             Caller::Owner(_) => Ok(()),
@@ -477,7 +467,6 @@ impl Caller {
         }
     }
 
-    /// What a key this caller mints by default stores: the caller's own stored maps.
     pub fn stored_set(&self) -> Grants {
         match self {
             Caller::Key(key) | Caller::App { key, .. } => {
@@ -528,7 +517,6 @@ impl Caller {
         }
     }
 
-    /// The caller's own source or one it claims.
     pub fn holds_source(&self, source: &str) -> bool {
         match self {
             Caller::Local(_) | Caller::Server => true,
@@ -539,12 +527,10 @@ impl Caller {
         }
     }
 
-    /// A key or an app, which may choose an import source no credential holds for a write.
     pub fn names_imports(&self) -> bool {
         matches!(self, Caller::Key(_) | Caller::App { .. })
     }
 
-    /// Whoever reaches every key may hand any of them any source the server does not keep for itself.
     pub fn may_grant(&self, source: &str) -> bool {
         self.holds_source(source) || (self.manages_keys() && !sources::reserved(source))
     }
@@ -566,7 +552,6 @@ impl Caller {
         }
     }
 
-    /// `keys.manage` narrows any key and lengthens its life within the caller's; `keys.mint` widens one within the caller.
     pub fn check_update(&self, target: &Key, change: &Change<'_>) -> Result<()> {
         if change.levers.is_some() {
             self.require(Permission::ConfigManage)?;
@@ -638,7 +623,6 @@ impl Caller {
         }
     }
 
-    /// The credential an audit entry names; the server's own writes name none.
     pub fn audit_id(&self) -> Option<String> {
         match self {
             Caller::Local(_) => Some("local:process".to_string()),

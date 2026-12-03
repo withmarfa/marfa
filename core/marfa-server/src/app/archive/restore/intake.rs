@@ -33,7 +33,6 @@ fn damaged_schema(message: impl Into<String>) -> Refusal {
     Refusal::new(Code::InvalidSchema, message.into())
 }
 
-/// The 128 bits of an id in its lowercase hyphenated form; the row checks refuse every other.
 pub(super) fn bits(id: &str) -> Option<u128> {
     uuid::Uuid::parse_str(id)
         .ok()
@@ -54,12 +53,10 @@ fn too_long(file: LineFile, row: usize, cap: usize) -> Refusal {
     .with_detail("line", row)
 }
 
-/// Snapshot ids, each kept as its 128 bits.
 #[derive(Default)]
 pub struct Ids(HashSet<u128>);
 
 impl Ids {
-    /// Whether `id` was not held before.
     fn insert(&mut self, id: &str) -> bool {
         bits(id).is_none_or(|held| self.0.insert(held))
     }
@@ -68,7 +65,6 @@ impl Ids {
         bits(id).is_some_and(|held| self.0.contains(&held))
     }
 
-    /// Each id, in its lowercase hyphenated form.
     pub fn each(&self) -> impl Iterator<Item = String> + '_ {
         self.0
             .iter()
@@ -76,12 +72,10 @@ impl Ids {
     }
 }
 
-/// What a `files.ndjson.gz` line says of a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Carried,
     NotCarried,
-    /// No store gave the file whole when the backup was taken.
     Lost,
 }
 
@@ -92,25 +86,18 @@ pub struct Listed {
     pub state: State,
 }
 
-/// What the manifest counts, and each file `files.ndjson.gz` names, by hash.
 #[derive(Debug, Default)]
 pub struct Manifest {
     pub files: BTreeMap<String, Listed>,
-    /// The lines it counts in each line file but `instance.ndjson.gz`, in the order of `COUNTED`.
     pub counts: [u64; COUNTED.len()],
-    /// The lines it counts of each kind in `instance.ndjson.gz`, in the order of `KINDS`.
     pub instance_counts: [u64; KINDS.len()],
-    /// The `blobs/` entries it says the archive carries.
     pub blob_count: u64,
-    /// The instance that wrote it, where the manifest names one in its canonical form.
     pub instance_id: Option<String>,
-    /// The stored values the writer left out because they did not read.
     pub unreadable: Vec<String>,
     pub version: u64,
 }
 
 impl Manifest {
-    /// The files the instance that wrote the archive held and had not lost.
     pub fn held_files(&self) -> HashSet<String> {
         self.files
             .iter()
@@ -124,7 +111,6 @@ impl Manifest {
     }
 }
 
-/// The manifest field that counts the lines of each line file but `instance.ndjson.gz`.
 const COUNTED: [(&str, &str); 5] = [
     ("file_count", FILES),
     ("item_count", ITEMS),
@@ -138,16 +124,12 @@ const COUNTED: [(&str, &str); 5] = [
 pub struct Registrations {
     pub types: Vec<types::write::Archived>,
     pub edge_types: Vec<Obj>,
-    /// Each type's icon, or `None` for one outside the pinned sets.
     pub icons: Vec<(String, Option<String>)>,
     pub sources: Vec<sources::Archived>,
     pub plugins: Vec<plugins::Archived>,
     pub settings: Vec<(String, String)>,
-    /// The secrets the archive's instance had set, by name.
     pub secrets: Vec<String>,
-    /// The instance's enforcement levers, each setting by name.
     pub enforcement: Option<Map<String, Value>>,
-    /// Names of settings this instance does not have, which the restore leaves out.
     pub dropped_settings: Vec<String>,
     pub states: Vec<(String, Map<String, Value>)>,
     pub vendors: Vec<crate::app::vendors::Binding>,
@@ -156,7 +138,6 @@ pub struct Registrations {
 }
 
 impl Registrations {
-    /// Each plugin whose mapping the archive carries.
     pub fn mapped(&self) -> Vec<String> {
         self.mappings
             .iter()
@@ -165,24 +146,18 @@ impl Registrations {
     }
 }
 
-/// A body read to its end and checked, ready for the restore's write.
 pub struct Received {
     pub manifest: Manifest,
     pub registrations: Registrations,
-    /// The line files, in the order of `LineFile`.
     pub spools: [crate::app::blobs::Scratch; LINE_FILES.len()],
     pub snapshots: Ids,
-    /// The type of each item a cascade mark names, by the item's id.
     pub mark_types: HashMap<String, String>,
     pub carried: Vec<(Sealed, String)>,
-    /// Each entry the restore did not read, by name, in the order the archive holds them.
     pub skipped: Vec<String>,
-    /// Each kind of `instance.ndjson.gz` line the restore skipped, in the order first read.
     pub unknown_kinds: Vec<String>,
 }
 
 impl Received {
-    /// The blobs the manifest names that no entry carried with bytes hashing to the name.
     pub fn absent(&self) -> Vec<Named> {
         let carried: HashSet<&str> = self
             .carried
@@ -214,7 +189,6 @@ pub enum LineFile {
     Rows,
 }
 
-/// The line files, in the order the archive holds them after its manifest.
 pub const LINE_FILES: [LineFile; 6] = [
     LineFile::Files,
     LineFile::Instance,
@@ -241,35 +215,29 @@ impl LineFile {
     }
 }
 
-/// What the line checks keep of an item the archive holds.
 struct HeldItem {
     type_index: u32,
     line: usize,
     version: i64,
 }
 
-/// What the line checks carry from one line to the next and from file to file.
 struct Rows {
     committed: Arc<Catalog>,
     cap: usize,
-    /// The most one line may hold.
     line_cap: usize,
     catalog: Option<Catalog>,
     registrations: Registrations,
     files: BTreeMap<String, Listed>,
     icon_types: HashSet<String>,
     items_held: HashMap<u128, HeldItem>,
-    /// Each item a `trashed_with` names.
     marked_with: HashSet<u128>,
     type_ids: HashSet<String>,
     edge_type_ids: HashSet<String>,
     setting_keys: HashSet<String>,
     type_names: Vec<String>,
     snapshots: Ids,
-    /// The lines read of each line file, in the order of `LineFile`.
     read: [usize; LINE_FILES.len()],
     kinds: [u64; KINDS.len()],
-    /// Each kind of `instance.ndjson.gz` line this build does not know, in the order first read.
     unknown_kinds: Vec<String>,
     kinds_seen: HashSet<String>,
     /// The place of the last row line read, which the next must come after.
@@ -281,7 +249,6 @@ struct Rows {
     connector_setting_names: HashSet<(String, String)>,
 }
 
-/// Each kind of `instance.ndjson.gz` line, with the manifest field that counts it.
 const KINDS: [(&str, &str); 12] = [
     ("type", "type_count"),
     ("edge_type", "edge_type_count"),
@@ -297,13 +264,10 @@ const KINDS: [(&str, &str); 12] = [
     ("connector_mapping", "connector_mapping_count"),
 ];
 
-/// The kinds a version 1 archive's manifest does not count, which it holds none of.
 const SINCE_VERSION_2: [&str; 2] = ["plugin", "app_vendor"];
 
-/// The kinds a version 1 or 2 archive's manifest does not count, which it holds none of.
 const SINCE_VERSION_3: [&str; 2] = ["connector_setting", "connector_mapping"];
 
-/// The key beside a line's kind that says who registered it.
 const PROVENANCE: &str = "provenance";
 
 /// Where an archived type came from. Version 1 names a registered type `user`.
@@ -852,7 +816,6 @@ impl Rows {
         Ok(())
     }
 
-    /// The type of each item a cascade mark names that the archive holds.
     fn mark_types(&self) -> HashMap<String, String> {
         self.marked_with
             .iter()
@@ -932,7 +895,6 @@ fn mended(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// What row a line holds, by kind and id, where its text reads once mended.
 fn named_by(file: LineFile, text: &[u8]) -> Option<(&'static str, String)> {
     let line: Value = serde_json::from_slice(&mended(text)).ok()?;
     let named = |pointer: &str| {
@@ -953,7 +915,6 @@ fn named_by(file: LineFile, text: &[u8]) -> Option<(&'static str, String)> {
     }
 }
 
-/// Splits decompressed bytes into lines and checks each as it completes.
 struct Splitter {
     file: LineFile,
     rows: Rows,
@@ -1016,7 +977,6 @@ enum Entry {
     },
 }
 
-/// The body read so far.
 pub struct Intake {
     spool: Spool,
     tar: Reader,
@@ -1046,7 +1006,6 @@ fn not_gzip(file: LineFile) -> Refusal {
 }
 
 impl Intake {
-    /// `cap` limits properties; `line_cap` limits each complete archive line.
     pub fn new(
         spool: Spool,
         committed: Arc<Catalog>,
@@ -1282,7 +1241,6 @@ impl Intake {
         }
     }
 
-    /// Checks the body read whole, and answers what the restore writes.
     pub fn finish(mut self) -> Result<Received> {
         if !self.started {
             return Err(invalid("The body is empty; send an archive.").with_detail("field", "body"));
@@ -1386,7 +1344,6 @@ fn served_type(mime: &str) -> String {
     }
 }
 
-/// Reads and checks the manifest: an archive of a version this build reads, and its counts.
 fn manifest(bytes: &[u8]) -> Result<Manifest> {
     if let Some(pointer) = marfa_rules::json_text::ill_formed_at(bytes) {
         return Err(invalid(format!(

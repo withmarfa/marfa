@@ -78,7 +78,6 @@ impl Map {
             .unwrap_or(Level::None)
     }
 
-    /// The level an entry naming `name` or one of its roots gives it, `*` aside.
     fn by_name(&self, name: &str) -> Option<Level> {
         if let Some(level) = self.exact(name) {
             return Some(level);
@@ -92,12 +91,10 @@ impl Map {
         }
     }
 
-    /// Whether `write` on `name` comes from an entry other than a bare `*`.
     pub fn writes_by_name(&self, name: &str) -> bool {
         self.by_name(name) == Some(Level::Write)
     }
 
-    /// Whether every type holds `at`, one registered later included.
     pub(super) fn holds_every_name(&self, at: Level) -> bool {
         self.exact("*").is_some_and(|level| level >= at)
             && self.patterns().all(|(_, level)| level >= at)
@@ -139,7 +136,6 @@ impl Map {
         json!(read)
     }
 
-    /// The default, then each named entry that reads differently from it.
     fn read_exceptions(&self, axis: Axis) -> Value {
         let default = self.reads(axis, "*");
         let mut named: Vec<&String> = self.0.keys().filter(|name| *name != "*").collect();
@@ -169,7 +165,6 @@ impl Map {
         self.exact("*").unwrap_or(Level::None)
     }
 
-    /// The most the map grants any name outside `app`.
     fn outside_apps(&self) -> Level {
         self.patterns()
             .filter(|(name, _)| !is_app(name))
@@ -178,8 +173,6 @@ impl Map {
             .unwrap_or(Level::None)
     }
 
-    /// An app's sign-in: `app.*` only where its grant names it, and each of `own` at least at the
-    /// most it holds outside `app`.
     pub(super) fn for_sign_in(&mut self, own: &[String]) {
         let most = self.outside_apps();
         self.0
@@ -192,7 +185,6 @@ impl Map {
         }
     }
 
-    /// A key no owner made: nothing under `app` that the map does not name there.
     pub(super) fn naming_apps(&self) -> Map {
         let mut named = self.clone();
         named
@@ -202,7 +194,6 @@ impl Map {
         named
     }
 
-    /// Only `vendors` under `app`, at any level.
     pub(super) fn only_vendors(vendors: &[String]) -> Map {
         let mut entries = serde_json::Map::new();
         entries.insert("app.*".into(), Level::None.word().into());
@@ -212,7 +203,6 @@ impl Map {
         Map(entries)
     }
 
-    /// Each name under `app` at the lower of the two maps; every other name as `self` has it.
     pub(super) fn within_apps(&self, ceiling: &Map) -> Map {
         let mut held = self.clone();
         for name in self
@@ -227,7 +217,6 @@ impl Map {
         held
     }
 
-    /// No name under any of `vendors`, whatever entry would reach it.
     pub(super) fn without_vendors(&self, vendors: &[String]) -> Map {
         let mut kept = self.clone();
         kept.0.retain(|name, _| {
@@ -250,7 +239,6 @@ impl Map {
     }
 }
 
-/// A name under the `app` root, each app's own machinery.
 fn is_app(name: &str) -> bool {
     name.strip_prefix("app")
         .is_some_and(|rest| rest.starts_with('.'))

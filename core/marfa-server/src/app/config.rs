@@ -30,7 +30,6 @@ const CONFIRMATION: &str = "confirm_sign_in_address_change";
 const SKIP_CHECK: &str = "skip_sign_in_address_check";
 /// Names the secrets that are set; a body may send it back, and it sets nothing.
 const SECRETS_SET: &str = "secrets_set";
-/// Where the instance's files and backups go.
 const DESTINATION: [&Entry; 6] = [
     BACKUP_PATH.entry,
     OBJECT_STORE_BUCKET.entry,
@@ -39,15 +38,11 @@ const DESTINATION: [&Entry; 6] = [
     OBJECT_STORE_PATH_STYLE.entry,
     OBJECT_STORE_PREFIX.entry,
 ];
-/// The settings a stored secret was given for.
 const SIGNED_FOR: [&Entry; 2] = [OBJECT_STORE_ENDPOINT.entry, OBJECT_STORE_BUCKET.entry];
 
-/// How a write treats what its body leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// The body is the whole configuration: what it leaves out is removed.
     Put,
-    /// The body changes what it names, and a `null` removes.
     Patch,
 }
 
@@ -57,7 +52,6 @@ enum Ask<T> {
     Clear,
 }
 
-/// The fields a `/config` body may name.
 pub fn fields() -> Vec<&'static str> {
     let mut names = vec![
         "instance_id",
@@ -71,10 +65,8 @@ pub fn fields() -> Vec<&'static str> {
     names
 }
 
-/// The fields an address check may name.
 pub const CHECK_FIELDS: [&str; 2] = ["sign_in_address", "addresses"];
 
-/// What a body asks for, once its shape has been judged. A secret it sets is sealed already.
 #[derive(Debug)]
 pub struct Request {
     mode: Mode,
@@ -84,24 +76,17 @@ pub struct Request {
     settings: Vec<(&'static Entry, Ask<String>)>,
     name: Option<Ask<String>>,
     enforcement: Option<Ask<Levers>>,
-    /// A put-back of the sign-in address, which no body names.
     put_back: Option<PutBack>,
 }
 
-/// Puts the sign-in address back as a link ends, choosing on the stored rows.
 #[derive(Debug)]
 struct PutBack {
-    /// The sign-in address in force before the link moved it; none is the default.
     previous: Option<addresses::Address>,
-    /// The default sign-in address.
     own: addresses::Address,
-    /// The link's address, which the write removes from `addresses`.
     drops: addresses::Address,
 }
 
 impl PutBack {
-    /// The previous address if `addresses` still allows it, else the first address left in it,
-    /// an `https` one first.
     fn target(&self, listed: Vec<addresses::Address>) -> Option<addresses::Address> {
         let left: Vec<_> = listed
             .into_iter()
@@ -159,8 +144,6 @@ fn checked_name(text: &str) -> std::result::Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-/// A lever refusal carries its paths already; a missing member is answered
-/// whole, by the path of the member.
 fn lever_errors(refusal: Refusal) -> Result<Vec<(String, String)>> {
     if refusal.code == Code::MissingRequiredField {
         return Err(refusal);
@@ -183,8 +166,7 @@ fn lever_errors(refusal: Refusal) -> Result<Vec<(String, String)>> {
 }
 
 impl Request {
-    /// Names every field it cannot accept: unknown names first, then each field's shape. A
-    /// refusal never repeats a secret's value.
+    /// A refusal never repeats a secret's value.
     pub fn from_body(
         mode: Mode,
         body: &Map<String, Value>,
@@ -287,7 +269,6 @@ impl Request {
         }
     }
 
-    /// Moves the sign-in address to `to`.
     pub fn sign_in_move(
         to: &addresses::Address,
         confirmed: bool,
@@ -299,8 +280,6 @@ impl Request {
         Request::from_body(Mode::Patch, &body, &fields(), sealer)
     }
 
-    /// Removes `drops` from `addresses` and puts the sign-in address back: to `previous` (none
-    /// is the default, `own`) while `addresses` allows it, otherwise to an address left in it.
     pub fn sign_in_put_back(
         previous: Option<addresses::Address>,
         own: addresses::Address,
@@ -319,7 +298,6 @@ impl Request {
         Ok(request)
     }
 
-    /// Refuses a body that names another instance than this one.
     pub fn check_identity(&self, app: &App) -> Result<()> {
         match &self.instance_id {
             Some(id) if *id != app.instance_id => Err(invalid(vec![(
@@ -334,7 +312,6 @@ impl Request {
         self.settings.iter().any(|(entry, _)| entry.key == key)
     }
 
-    /// The backup folder the body sets.
     fn backup_path(&self) -> Option<&str> {
         self.settings.iter().find_map(|(entry, ask)| match ask {
             Ask::Set(text) if entry.key == BACKUP_PATH.entry.key => Some(text.as_str()),
@@ -353,17 +330,12 @@ impl Request {
 
 type Rows = BTreeMap<String, String>;
 
-/// The change a request makes to the table, judged and not yet written.
 struct Plan {
-    /// Each setting's row to write: its text, or none to remove it.
     ops: Vec<(String, Option<String>)>,
     name: Option<Option<String>>,
     touched: Vec<&'static str>,
-    /// The body changes the row of `addresses` without naming it.
     rewrites_addresses: bool,
-    /// The body removes the row of `enforcement` without naming it.
     drops_levers: bool,
-    /// The store moves, so the secret given for the old one is removed.
     drops_secret: bool,
     before: Rows,
     after: Rows,
@@ -380,7 +352,6 @@ fn pairs(rows: &Rows) -> Vec<(String, String)> {
 }
 
 impl Plan {
-    /// Refuses a change that rewrites a stored `addresses` row that does not read.
     fn of(request: &Request, before: Rows) -> Result<Plan> {
         let stored_list = |text: &str| {
             addresses::parse_list(text).map_err(|_| {
@@ -555,7 +526,6 @@ impl Plan {
         ))
     }
 
-    /// Refuses a change that breaks a rule across settings.
     fn judge(&self, app: &App) -> Result<()> {
         self.refuse_unread_rows(app)?;
         judge_together(
@@ -583,12 +553,10 @@ impl Plan {
             .any(|entry| self.before.get(entry.key) != self.after.get(entry.key))
     }
 
-    /// Whether the change needs a recent sign-in beyond moving the sign-in address.
     fn needs_step_up(&self, app: &App) -> bool {
         self.private_addresses_change(app) || self.destination_change()
     }
 
-    /// The fields the write changes, for the audit record.
     fn audited(&self, request: &Request) -> Vec<&'static str> {
         let mut fields = request.field_names();
         if self.drops_secret {
@@ -618,8 +586,6 @@ impl Plan {
         }
     }
 
-    /// What the change does to the addresses, and whether it needs a person to
-    /// confirm it. This is the one place that decides.
     fn addresses_at(&self, app: &App, tx: &Transaction<'_>) -> Result<Moved> {
         let before = app.addresses_in(Arc::new(app.settings.candidate(&pairs(&self.before))));
         let after = app.addresses_in(Arc::new(app.settings.candidate(&pairs(&self.after))));
@@ -653,7 +619,6 @@ fn levers_of(rows: &Rows) -> Option<Levers> {
     Levers::from_row(rows.get(ENFORCEMENT_ROW)?)
 }
 
-/// The text of the instance's levers, where it does not read.
 fn unread_levers(rows: &Rows) -> Option<&str> {
     rows.get(ENFORCEMENT_ROW)
         .map(String::as_str)
@@ -681,8 +646,6 @@ pub fn standing(tx: &Transaction<'_>, own: Option<&Levers>) -> Result<Standing> 
     })
 }
 
-/// Refuses settings `after` that break a rule across settings naming one of `touched`, judged
-/// against the settings `before` they replace.
 pub fn judge_together(
     app: &App,
     before: &[(String, String)],
@@ -707,7 +670,6 @@ pub fn judge_together(
     )
 }
 
-/// The configuration as `/config` answers it: each field that has been set.
 fn document(app: &App, rows: &Rows, name: Option<String>) -> Value {
     let snapshot = app.settings.candidate(&pairs(rows));
     let mut body = Map::new();
@@ -776,26 +738,19 @@ fn confirmation_needed(moved: &Moved) -> Refusal {
     .with_detail("consequences", moved.consequences_json())
 }
 
-/// Who stands behind a change of the configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Authority {
-    /// The caller, who must hold what the change needs and confirm a move of the sign-in address.
     Caller,
-    /// The server, carrying out a move a caller who could make it confirmed earlier.
     Confirmed,
-    /// The server, putting back the sign-in address that a link's address replaced.
     Restored,
 }
 
-/// What a write did to the sign-in address, for a part that keeps track of it.
 pub struct SignInChange {
     pub before: addresses::Address,
     pub after: addresses::Address,
-    /// The sign-in address stored before the write, if one was; never a default.
     pub stored_before: Option<addresses::Address>,
 }
 
-/// Refuses as the write would, then checks the backup folder and the new sign-in address.
 async fn check_sign_in(
     app: &Arc<App>,
     caller: &Caller,
@@ -861,7 +816,6 @@ pub async fn update(app: &Arc<App>, caller: &Caller, request: Request) -> Result
     Ok(answer)
 }
 
-/// Writes the change as `update` does, with `also` in the same write.
 pub async fn update_with<T, F>(
     app: &Arc<App>,
     caller: &Caller,
@@ -938,8 +892,6 @@ where
     .await
 }
 
-/// Where a put-back would move the sign-in address on the stored rows, or none if
-/// `addresses` does not read.
 pub fn put_back_target(
     tx: &Transaction<'_>,
     previous: Option<addresses::Address>,
@@ -964,16 +916,13 @@ pub fn put_back_target(
     Ok(Some(put_back.target(listed).unwrap_or(put_back.own)))
 }
 
-/// What a start did with the sign-in address `MARFA_CLAIM_ADDRESS` declares.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Adopted {
     Stored,
     AlreadyStored,
-    /// An owner decides the address, so the setting is ignored.
     Owned,
 }
 
-/// Stores `address` as the sign-in address while the instance has no owner.
 pub async fn adopt_sign_in_address(
     app: &Arc<App>,
     address: &addresses::Address,
@@ -1016,7 +965,6 @@ pub async fn adopt_sign_in_address(
     .await
 }
 
-/// What a change of address would do, written to nowhere.
 pub async fn check(app: &Arc<App>, caller: &Caller, request: Request) -> Result<Value> {
     let checking = app.clone();
     let moved = app

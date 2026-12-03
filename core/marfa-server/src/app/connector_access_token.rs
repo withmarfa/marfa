@@ -22,15 +22,10 @@ use crate::settings::sealed::{Sealer, Secret};
 pub const REFRESHED: &str = "connector.token_refreshed";
 pub const REFRESH_FAILED: &str = "connector.token_refresh_failed";
 
-/// A held token is answered again only while it has more than this left.
 const REUSE_MARGIN_MS: i64 = 5 * 60 * 1000;
-/// The `expires_in` a refresh answer may give, in seconds: no shorter than the answer promises, no
-/// longer than a day.
 const LIFE_SECONDS: std::ops::RangeInclusive<f64> = 300.0..=86_400.0;
-/// How long after a failed request the server does not ask the provider again.
 const BACKOFF_MS: i64 = 30 * 1000;
 
-/// What a provider says when it refuses the sign-in itself, which only the owner can mend.
 const OWNER_WORDS: [&str; 3] = ["invalid_grant", "invalid_client", "unauthorized_client"];
 
 fn no_plugin_connector() -> Refusal {
@@ -66,8 +61,6 @@ fn unavailable(reason: &str, seconds: i64) -> Refusal {
     .with_detail("retry_after_seconds", seconds)
 }
 
-/// The sign-in as one value: a change to its install, client ID, client secret or refresh token
-/// makes another.
 #[derive(Clone, PartialEq, Eq)]
 struct Standing([u8; 32]);
 
@@ -128,7 +121,6 @@ impl Entry {
     }
 }
 
-/// The access tokens held, one slot for each plugin. Nothing here reaches the database.
 #[derive(Default)]
 pub struct AccessTokens {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
@@ -140,7 +132,6 @@ impl AccessTokens {
         entries.entry(plugin.to_string()).or_default().clone()
     }
 
-    /// Drops what is held for a plugin whose connector is gone.
     pub fn forget(&self, plugin: &str) {
         self.entries
             .lock()
@@ -149,10 +140,8 @@ impl AccessTokens {
     }
 }
 
-/// The sign-in a refresh is made from, read from one committed state.
 struct Signed {
     plugin: String,
-    /// The registration asked about.
     registration: String,
     install: String,
     token_setting: String,
@@ -174,8 +163,6 @@ impl Signed {
     }
 }
 
-/// The sign-in as it stands in `tx`, or `None` where the plugin, its connector or a part of the
-/// sign-in is gone.
 fn standing_now(
     tx: &Transaction<'_>,
     plugin: &str,
@@ -298,7 +285,6 @@ fn rotation(reply: &std::result::Result<Reply, Failure>, used: &str) -> Option<S
 
 enum Judged {
     Granted(Granted),
-    /// The provider refused the sign-in with this word.
     Refused(&'static str),
     Failed(Failure),
 }
@@ -338,8 +324,6 @@ fn seconds_left(until_ms: i64, now_ms: i64) -> i64 {
     ((until_ms - now_ms) + 999) / 1000
 }
 
-/// Answers the connector's access token: the one held while it has more than five minutes left,
-/// else a new one from the provider, which concurrent callers share.
 pub async fn get(app: &Arc<App>, caller: &Caller, registration: String) -> Result<Value> {
     let first = read(app, caller, &registration).await?;
     let entry = app.access_tokens.entry(&first.plugin);
@@ -386,14 +370,9 @@ pub async fn get(app: &Arc<App>, caller: &Caller, registration: String) -> Resul
     .map_err(|_| Refusal::internal("a connector's access token refresh did not finish"))?
 }
 
-/// What the write that settles a refresh found.
 struct Settled {
-    /// The sign-in as the write left it, where it is the one the refresh began with.
     standing: Option<Standing>,
-    /// Why the caller is answered nothing, where it no longer stands.
     ended: Option<Refusal>,
-    /// An access token the caller cannot be given: five minutes or less of life left, or a
-    /// rotated refresh token the setting would not take.
     unusable: bool,
 }
 
@@ -416,7 +395,6 @@ fn stands(
     Ok(())
 }
 
-/// What a refusal of `stands` means: the caller is answered it. Any other fault is the write's.
 fn ended(outcome: Result<()>) -> Result<Option<Refusal>> {
     match outcome {
         Ok(()) => Ok(None),
@@ -425,7 +403,6 @@ fn ended(outcome: Result<()>) -> Result<Option<Refusal>> {
     }
 }
 
-/// Counted from `began_ms`, when the refresh was sent.
 fn life_left_ms(began_ms: i64, life_ms: i64, now_ms: i64) -> i64 {
     began_ms + life_ms - now_ms
 }
@@ -574,7 +551,6 @@ async fn refresh(
     }
 }
 
-/// Holds off the provider for a short wait after a failure, and answers it.
 fn backoff(app: &App, entry: &Entry, standing: Standing, failure: &Failure) -> Refusal {
     let reason = failure.word();
     entry.slot().backoff = Some(Backoff {

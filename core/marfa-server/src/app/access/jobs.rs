@@ -8,7 +8,6 @@ use crate::app::refusal::{Code, Refusal, Result};
 const FOLDER_TYPE: &str = "system.folder";
 const VIEW_TYPE: &str = "system.view";
 
-/// Which of a type move's settings a credential may name and change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting<'a> {
     Folder,
@@ -65,7 +64,6 @@ impl Caller {
         }
     }
 
-    /// As the setting's own door would decide it.
     pub fn may_change_setting(&self, setting: Setting<'_>) -> bool {
         match setting {
             Setting::Folder => self.level_on(Axis::Type, FOLDER_TYPE) >= Level::Write,
@@ -86,7 +84,6 @@ impl Caller {
         self.holds(Permission::GrantsManage)
     }
 
-    /// Whether a stream or a webhook sends this credential what needs the owner's eye.
     pub fn reads_attention(&self) -> bool {
         self.holds(Permission::InstanceRead)
     }

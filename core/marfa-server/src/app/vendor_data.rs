@@ -1,5 +1,3 @@
-//! What an app keeps under its `app.<vendor>` namespaces: the owner lists it and removes it.
-
 use arc_swap::ArcSwap;
 use rusqlite::Transaction;
 use serde_json::{Value, json};
@@ -13,11 +11,9 @@ use super::unit::Unit;
 use super::vendors::{self, Holder};
 use super::{App, instance, items, keys, types, webhooks};
 
-/// The most items one removal takes, as one purge of chosen items does.
 pub const MOST_REMOVED: usize = 1_000;
 const REMOVED: &str = "app_data.delete";
 
-/// What one removal took, and how many items of the vendors it left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Removal {
     pub items: usize,
@@ -33,7 +29,6 @@ impl Removal {
     }
 }
 
-/// The holder's grant and every key it made, which own the webhooks that go with its types.
 fn makers_of(tx: &Transaction<'_>, holder: &Holder) -> Result<Vec<Maker>> {
     let Holder::App(client) = holder else {
         return Ok(Vec::new());
@@ -50,7 +45,6 @@ fn makers_of(tx: &Transaction<'_>, holder: &Holder) -> Result<Vec<Maker>> {
     Ok(makers)
 }
 
-/// How the command line removes a vendor's data in pages.
 pub const PAGED_CLI: &str = "`marfa apps vendors data delete <vendor> --confirm PURGE`";
 
 pub(crate) fn over_cap(vendors: &str, total: usize, paged: &str) -> Refusal {
@@ -63,7 +57,6 @@ pub(crate) fn over_cap(vendors: &str, total: usize, paged: &str) -> Refusal {
     .with_detail("cap", MOST_REMOVED)
 }
 
-/// The types a vendor's items hold, registered or not, and the types registered under it.
 #[derive(Clone, Debug)]
 struct Set {
     all: Vec<String>,
@@ -79,7 +72,6 @@ fn set_of(tx: &Transaction<'_>, vendor: &str) -> Result<Set> {
     Ok(Set { all, registered })
 }
 
-/// The vendor's set, refused unless the caller's type map reaches it as the act needs.
 fn reached_set(tx: &Transaction<'_>, caller: &Caller, vendor: &str, removing: bool) -> Result<Set> {
     let set = set_of(tx, vendor)?;
     caller.require_vendor_types(vendor, &set.all, removing, !set.registered.is_empty())?;
@@ -94,7 +86,6 @@ fn item_total(tx: &Transaction<'_>, types: &[String]) -> Result<usize> {
     Ok(usize::try_from(total).unwrap_or(usize::MAX))
 }
 
-/// Removes a page of the vendors' items, then their types as one set, freeing columns among them.
 fn remove_sets(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -145,7 +136,6 @@ fn remove_sets(
     Ok(total)
 }
 
-/// One page of the vendor's removal in the caller's write, judged at the vendor's own door.
 pub(crate) fn remove_in(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -156,7 +146,6 @@ pub(crate) fn remove_in(
     remove_sets(unit, cache, &holder, &[(vendor.to_string(), set)])
 }
 
-/// Each vendor the app holds with its set, refused as removing them with the app would be.
 fn client_sets(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -172,7 +161,6 @@ fn client_sets(
     Ok((holder, sets))
 }
 
-/// Removes every vendor the app holds in the caller's write, all of it or nothing.
 pub(crate) fn remove_of_client(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -212,12 +200,10 @@ fn counts_json(types: &[String], counts: &[(String, String, i64)]) -> Vec<Value>
         .collect()
 }
 
-/// What a vendor holds, as a preview shows it and its confirmation binds it.
 #[derive(Clone, Debug)]
 pub struct Held {
     pub vendor: String,
     pub client_id: Option<String>,
-    /// Each type with its items counted by state.
     pub types: Vec<Value>,
     pub items: usize,
     /// Covers the registered types, the counts and the versions of the items one removal takes.
@@ -254,14 +240,12 @@ fn held_of_set(tx: &Transaction<'_>, vendor: &str, holder: &Holder, set: &Set) -
     })
 }
 
-/// What the vendor holds now, as the caller may read it at the vendor's own door.
 pub(crate) fn held(tx: &Transaction<'_>, caller: &Caller, vendor: &str) -> Result<Held> {
     let holder = caller.require_vendor_data(tx, vendor, false)?;
     let set = reached_set(tx, caller, vendor, false)?;
     held_of_set(tx, vendor, &holder, &set)
 }
 
-/// How many items the vendor holds now, or `None` once the caller may no longer list them.
 pub(crate) fn remaining_for(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -277,7 +261,6 @@ pub(crate) fn remaining_for(
     }
 }
 
-/// What every vendor the app holds keeps, refused as ending it with its data would be.
 pub(crate) fn held_of_client(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -289,7 +272,6 @@ pub(crate) fn held_of_client(
         .collect()
 }
 
-/// A vendor's preview, with the refusal a removal by the caller would meet, if any.
 pub async fn preview(app: &App, caller: &Caller, vendor: String) -> Result<(Held, Result<()>)> {
     let caller = caller.clone();
     let at = app.clock.stamp();
@@ -312,7 +294,6 @@ fn holder_id(holder: &Holder) -> Option<String> {
     }
 }
 
-/// The vendor's types with their items counted by state, and a page of its items.
 pub async fn listed(
     app: &App,
     caller: &Caller,
@@ -336,7 +317,6 @@ pub async fn listed(
     .await
 }
 
-/// Removes up to [`MOST_REMOVED`] of the vendor's items, and its types in the call that empties it.
 pub async fn remove(app: &App, caller: &Caller, vendor: String) -> Result<Value> {
     let cache = app.catalog_handle();
     let named = vendor.clone();

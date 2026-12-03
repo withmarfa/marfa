@@ -1,5 +1,3 @@
-//! What `/health` says of backups, and why the destination takes no copies.
-
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -17,17 +15,11 @@ use crate::app::faults::HOLD_DISK_PROBE;
 use crate::app::housekeeping;
 use crate::settings::registry::BACKUP_INTERVAL_SECONDS;
 
-/// What a look at the backup folder found.
 #[derive(Debug, PartialEq, Eq)]
 enum Look {
-    /// The folder holds this store's marker, taken from its claim where one waited.
     There,
-    /// The folder, or its marker, is not there.
     Gone,
-    /// Another Marfa server holds the folder while this store's claim waits, as the words say.
     Held(String),
-    /// Earlier work of this server holds the folder while this store's claim waits, as the words
-    /// say.
     Waits(String),
 }
 
@@ -52,30 +44,20 @@ fn look_at(folder: &Folder) -> Look {
     }
 }
 
-/// How the destination fails to take the copies that wait for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StoreFault {
-    /// The disk of the backup folder is not there.
     FolderGone,
-    /// Another Marfa server holds the backup folder while this store's adopt claim waits.
     FolderHeld,
-    /// Earlier work of this server holds the backup folder while this store's adopt claim waits.
     FolderWaits,
-    /// A look at the backup folder did not answer in time.
     FolderSilent,
-    /// The last run of `blob-replicate` copied nothing because the destination refused.
     Refused,
-    /// The destination the settings name could not be taken into use.
     Unusable,
 }
 
-/// The `backups` part of the health report, and what the attention list reads besides it.
 pub struct BackupHealth {
     pub report: Value,
     pub fault: Option<StoreFault>,
-    /// A destination is set and `backup_interval_seconds` is 0, whatever else it is doing.
     pub turned_off: bool,
-    /// The last backup run failed because the destination did not answer.
     pub run_in_store: bool,
 }
 
@@ -86,9 +68,7 @@ fn refused_by(result: &Value, destination: &str, refusal_set: bool) -> Option<St
     (refusal_set || !said_by_address(said)).then(|| said.to_string())
 }
 
-/// Why the destination takes no copies, from a look at the folder (`None` when the destination
-/// is not a folder, and `Some(None)` when the look did not answer) or from what replication
-/// found. A failure copying to another store is not the destination's.
+/// A failure copying to another store is not the destination's.
 fn store_trouble(
     destination: &Destination,
     look: Option<Option<Look>>,
@@ -115,7 +95,6 @@ fn store_trouble(
 }
 
 impl App {
-    /// What a look at the folder finds, or `None` when it has not answered.
     async fn folder_there(&self, folder: &Arc<Folder>) -> Option<Look> {
         let looking = self.backups.looking.clone();
         if looking.swap(true, Ordering::AcqRel) {
@@ -135,7 +114,6 @@ impl App {
         answered
     }
 
-    /// What `/health` says of backups: whether they run, how the last went, and the store's state.
     pub async fn backup_health(&self) -> BackupHealth {
         let mut health = serde_json::Map::new();
         // While a follow is still running, the store in use is reported until it ends.

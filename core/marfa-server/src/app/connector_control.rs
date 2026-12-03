@@ -1,5 +1,3 @@
-//! What the owner asks of a plugin's connector. The server stores it; the connector acts on it.
-
 use marfa_rules::connector::{self, Connector};
 use marfa_rules::schema::Problem;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -17,9 +15,7 @@ use super::plugins;
 use super::refusal::{Code, Refusal, Result};
 
 pub const PREVIEW_LIFE_MS: i64 = 10 * 60 * 1000;
-/// The most previews a plugin holds, whatever their status.
 pub const PREVIEW_CAP: i64 = 20;
-/// The longest `result` a connector may answer, in bytes written as JSON.
 pub const RESULT_CAP: usize = 65_536;
 pub const ERROR_CAP: usize = 500;
 pub const PAUSED: &str = "connector.pause";
@@ -84,14 +80,10 @@ fn problem(path: &str, message: &str) -> Problem {
     }
 }
 
-/// Who a door takes.
 #[derive(Clone, Copy)]
 enum Door {
-    /// `connectors.manage`.
     Owner,
-    /// `connectors.manage`, or the plugin's connector key.
     Reader,
-    /// The plugin's connector key, or local authority.
     Connector,
 }
 
@@ -103,7 +95,6 @@ struct Held {
     run_requested_at: Option<String>,
 }
 
-/// The plugin's connector and what the owner chose for it, as the caller may learn of them.
 fn held(tx: &Transaction<'_>, caller: &Caller, name: &str, door: Door) -> Result<Held> {
     let installed = plugins::find(tx, name)?;
     let connector = installed
@@ -132,7 +123,6 @@ fn held(tx: &Transaction<'_>, caller: &Caller, name: &str, door: Door) -> Result
     })
 }
 
-/// Whether the owner paused the plugin's connector, and when they last asked it to run.
 pub(crate) fn chosen(tx: &Transaction<'_>, plugin: &str) -> Result<(bool, Option<String>)> {
     let (paused, asked): (i64, Option<String>) = tx
         .prepare_cached("SELECT paused, run_requested_at FROM plugin_connectors WHERE plugin = ?1")?
@@ -188,7 +178,6 @@ pub async fn read(app: &App, caller: &Caller, name: String) -> Result<Value> {
     .await
 }
 
-/// Pauses or resumes the plugin's connector. A pause drops the run the owner asked for.
 pub async fn pause(app: &App, caller: &Caller, name: String, paused: bool) -> Result<Value> {
     let action = if paused { PAUSED } else { RESUMED };
     app.write(caller, action, move |unit| {
@@ -226,7 +215,7 @@ pub async fn run(app: &App, caller: &Caller, name: String) -> Result<Value> {
     .await
 }
 
-/// Clears the plugin's run request when the run names that same instant.
+/// Clears the plugin's run request only when the run names that same instant.
 pub(crate) fn run_reported(tx: &Transaction<'_>, source: &str, acted_on: &str) -> Result<()> {
     let Some(plugin) = connector_hosts::plugin_holding(tx, source)? else {
         return Ok(());
@@ -307,7 +296,6 @@ impl Preview {
 }
 
 impl Preview {
-    /// The kind's target type in the draft or the mapping in force; `None` for a dropped kind.
     fn target(&self, tx: &Transaction<'_>, held: &Held) -> Result<Option<String>> {
         let unread =
             || Refusal::unread(&format!("the mapping of preview {} does not read", self.id));
@@ -322,7 +310,6 @@ impl Preview {
     }
 }
 
-/// The plugin's preview `id`, while it has not expired.
 fn live_preview(tx: &Transaction<'_>, plugin: &str, id: &str, at: &str) -> Result<Preview> {
     tx.prepare_cached(&format!(
         "SELECT {PREVIEW_COLUMNS} FROM connector_previews \
@@ -333,7 +320,6 @@ fn live_preview(tx: &Transaction<'_>, plugin: &str, id: &str, at: &str) -> Resul
     .ok_or_else(|| preview_not_found(id))
 }
 
-/// What a preview request asks for: its kind, the item, and the draft as a save would store it.
 struct Asked {
     kind: String,
     item_id: Option<String>,
@@ -481,8 +467,6 @@ pub fn remove_expired_previews(tx: &Transaction<'_>, cutoff: Stamp, limit: i64) 
     Ok(i64::try_from(removed).unwrap_or(i64::MAX))
 }
 
-/// Removes the plugin's oldest answered preview when it holds `PREVIEW_CAP`, or refuses when all
-/// of them wait on the connector. Expired previews are already gone.
 fn make_room(tx: &Transaction<'_>, plugin: &str) -> Result<()> {
     let held: i64 = tx
         .prepare_cached("SELECT count(*) FROM connector_previews WHERE plugin = ?1")?
@@ -507,7 +491,6 @@ fn make_room(tx: &Transaction<'_>, plugin: &str) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a status a listing does not take.
 pub fn checked_status(status: Option<String>) -> Result<Option<String>> {
     match status {
         Some(status) if !STATUSES.contains(&status.as_str()) => {
@@ -551,7 +534,6 @@ pub async fn read_preview(app: &App, caller: &Caller, name: String, id: String) 
 
 const RESULT_MEMBERS: [&str; 4] = ["type", "properties", "title", "source_item"];
 
-/// What is wrong with a rendered `result` for a kind landing on `target`.
 fn result_faults(result: &Map<String, Value>, target: Option<&str>) -> Vec<Problem> {
     let mut problems: Vec<Problem> = result
         .keys()
@@ -595,7 +577,6 @@ fn result_faults(result: &Map<String, Value>, target: Option<&str>) -> Vec<Probl
     problems
 }
 
-/// The connector's answer: a `result` for a kind landing on `target`, or an `error` message.
 fn answer_of(body: &Value, target: Option<&str>) -> Result<(Option<String>, Option<String>)> {
     let what = "The answer cannot be kept";
     let Some(held) = body.as_object() else {
@@ -687,7 +668,6 @@ pub async fn answer_preview(
     .await
 }
 
-/// Each connector a host lists also says whether it is paused and whether a run was asked of it.
 pub(crate) fn for_host(tx: &Transaction<'_>, plugin: &str) -> Result<Map<String, Value>> {
     let (paused, asked) = chosen(tx, plugin)?;
     let mut members = Map::new();

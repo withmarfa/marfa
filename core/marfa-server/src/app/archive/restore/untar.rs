@@ -2,16 +2,11 @@
 
 use super::super::tar::BLOCK;
 
-/// What a part of the body held.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Part<'a> {
-    Begins {
-        name: String,
-        size: u64,
-    },
+    Begins { name: String, size: u64 },
     Bytes(&'a [u8]),
     Ends,
-    /// The two zero blocks that close the archive.
     Closed,
 }
 
@@ -85,12 +80,10 @@ impl Reader {
         matches!(self.state, State::Closed)
     }
 
-    /// Whether the bytes so far end between entries.
     pub fn between(&self) -> bool {
         matches!(self.state, State::Header | State::Closed) && self.header.is_empty()
     }
 
-    /// Reads `bytes`, telling `each` what they hold, in order.
     pub fn feed<E>(
         &mut self,
         mut bytes: &[u8],
@@ -176,7 +169,6 @@ impl Reader {
     }
 }
 
-/// `None` for a block that is no tar header.
 fn parse(block: &[u8]) -> Option<(String, u64, bool)> {
     let held = octal(&block[148..156])?;
     let sum: u64 = block

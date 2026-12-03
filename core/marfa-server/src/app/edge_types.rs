@@ -95,7 +95,6 @@ fn require_new_name(caller: &Caller, catalog: &Catalog, name: &str) -> Result<()
     })
 }
 
-/// Every edge type, the shipped ones and the registered ones.
 pub fn all(catalog: &Catalog) -> Result<Vec<Obj>> {
     let held = builtin::shipped_edge_types()
         .map_err(|error| Refusal::internal(&format!("the shipped edge types: {error}")))?;
@@ -107,7 +106,6 @@ pub fn all(catalog: &Catalog) -> Result<Vec<Obj>> {
         .collect())
 }
 
-/// Where `counted`, each edge type the caller reads carries the `count` of its edges.
 pub async fn list(app: &App, caller: &Caller, counted: bool) -> Result<Vec<Value>> {
     reading(app, caller, move |read| {
         let held = all(&read.catalog)?;
@@ -130,7 +128,6 @@ pub async fn list(app: &App, caller: &Caller, counted: bool) -> Result<Vec<Value
     .await
 }
 
-/// The answer says whether a type was created.
 pub async fn register(app: &App, caller: &Caller, body: Obj) -> Result<(bool, Value)> {
     request_shape(&body).map_err(refusal_of)?;
     let id = text_of(&body, "id").unwrap_or_default().to_string();
@@ -298,7 +295,6 @@ pub async fn delete(app: &App, caller: &Caller, id: String, force: bool) -> Resu
     Ok(())
 }
 
-/// What a restore does with an archive's edge types, judged on the catalog its write holds.
 pub struct Restoring {
     fresh: Vec<Obj>,
     pub skipped: usize,
@@ -392,7 +388,6 @@ pub fn write_restored(unit: &Unit<'_, '_>, plan: Restoring) -> Result<()> {
     instance::raise_reach(unit.tx())
 }
 
-/// Both names of each edge type a bundle names, and the reverse name the instance holds under its id.
 pub fn require_install_names(
     caller: &Caller,
     catalog: &Catalog,
@@ -410,7 +405,6 @@ pub fn require_install_names(
     Ok(())
 }
 
-/// A stored bundle's edge types judged as installing judges a definition, against each other's names.
 pub fn judge_bundle(definitions: &[Obj]) -> Result<()> {
     let mut named: Vec<(String, String)> = Vec::new();
     for body in definitions {

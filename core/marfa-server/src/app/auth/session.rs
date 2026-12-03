@@ -17,8 +17,6 @@ const TOKEN_BYTES: usize = 32;
 /// A week and a minute, since a use is recorded at most once a minute.
 const IDLE_MS: i64 = (7 * 24 * 3600 + 60) * 1000;
 const USE_EVERY_MS: i64 = 60 * 1000;
-/// How long after signing in the owner's sign-in counts as recent, for a browser session and
-/// an app's sign-in alike.
 pub const RECENT_SECONDS: i64 = 15 * 60;
 pub(crate) const ENDED: &str = "auth.sign_in.ended";
 /// Bookkeeping, named so a fault can reach it. It leaves no audit entry.
@@ -28,7 +26,6 @@ const USE: Write = Write {
     sync: true,
 };
 
-/// Whether a sign-in made at `signed_in` still counts as recent at `now`.
 pub fn recent(signed_in: Stamp, now: Stamp) -> bool {
     (0..=RECENT_SECONDS * 1_000).contains(&(now.ms() - signed_in.ms()))
 }
@@ -41,7 +38,6 @@ pub struct Session {
     pub last_used_at: Stamp,
     pub expires_at: Stamp,
     pub user_agent: Option<String>,
-    /// What the instance's levers hold it to, once a transaction has read them.
     pub standing: Standing,
 }
 
@@ -50,13 +46,11 @@ impl Session {
         recent(self.created_at, now)
     }
 
-    /// What a sign-in is called where it wrote something.
     pub fn name(&self) -> String {
         names::browser_name(self.user_agent.as_deref())
     }
 }
 
-/// A session just made, with the one copy of its token.
 #[derive(Debug)]
 pub struct Opened {
     pub session: Session,
@@ -77,7 +71,6 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Session> {
 
 const COLUMNS: &str = "id, owner_id, created_at, last_used_at, expires_at, user_agent";
 
-/// Only the owner's session counts, and only while it lasts.
 fn live(tx: &Transaction<'_>, found: Option<Session>, now: Stamp) -> Result<Option<Session>> {
     let owner = instance::owner_id(tx)?;
     Ok(found.filter(|session| {
@@ -96,8 +89,6 @@ pub fn live_by_id(tx: &Transaction<'_>, id: &str, now: Stamp) -> Result<Option<S
     live(tx, found, now)
 }
 
-/// A live session of the owner with the address it signed in from and its token's digest,
-/// which never changes while the session lasts.
 pub(super) fn live_held_by_id(
     tx: &Transaction<'_>,
     id: &str,
@@ -116,7 +107,6 @@ pub(super) fn live_held_by_id(
     Ok(live(tx, Some(session), now)?.map(|session| (session, client_ip, digest)))
 }
 
-/// Every live session of the owner, each with the address it signed in from.
 pub(super) fn all_live(tx: &Transaction<'_>, now: Stamp) -> Result<Vec<(Session, Option<String>)>> {
     let Some(owner) = instance::owner_id(tx)? else {
         return Ok(Vec::new());
@@ -143,7 +133,6 @@ fn live_by_digest(tx: &Transaction<'_>, digest: &str, now: Stamp) -> Result<Opti
     live(tx, found, now)
 }
 
-/// How many browsers hold a session that still opens at `now`.
 pub fn live_count(tx: &Transaction<'_>, now: Stamp) -> Result<i64> {
     let Some(owner) = instance::owner_id(tx)? else {
         return Ok(0);
@@ -198,7 +187,6 @@ pub(super) fn open(tx: &Transaction<'_>, now: Stamp, new: New<'_>) -> Result<Ope
     Ok(Opened { session, token })
 }
 
-/// A session a request came in on, and whether this request recorded its use.
 #[derive(Debug)]
 pub struct Seen {
     pub session: Session,
@@ -242,7 +230,6 @@ fn leaves_use_unwritten(refusal: &Refusal) -> bool {
     ) || refusal.database_code() == Some("SQLITE_READONLY")
 }
 
-/// The live session a cookie's token names.
 pub async fn find(app: &App, token: &str) -> Result<Option<Session>> {
     if !looks_like_a_token(token) {
         return Ok(None);
@@ -254,8 +241,6 @@ pub async fn find(app: &App, token: &str) -> Result<Option<Session>> {
         .await
 }
 
-/// Records a use of `session` if the last is a minute old. Nothing comes back
-/// if it ended meanwhile.
 pub async fn seen(app: &App, session: Session) -> Result<Option<Seen>> {
     if !use_due(&session, app.clock.instant()) {
         return Ok(Some(Seen {
@@ -315,7 +300,6 @@ pub(super) fn ended(
     )
 }
 
-/// Ends a session a confirmation has just replaced, moving its device code checks to the new one.
 pub(super) fn end_replaced(
     tx: &Transaction<'_>,
     at: &str,
@@ -356,7 +340,6 @@ pub(super) fn end_all(
     super::owner::renew_credentials(tx, owner_id)
 }
 
-/// Ends every session of the owner, where there is one, and every device cookie.
 pub(crate) fn end_every(tx: &Transaction<'_>, at: &str, actor: &Caller) -> Result<()> {
     match super::owner::read(tx)? {
         Some(owner) => end_all(tx, at, actor, &Visit::default(), &owner.id, None),
@@ -370,7 +353,6 @@ pub const UNREAD: Unread<'static> = Unread {
     scope: "1",
 };
 
-/// Removes up to `batch` sessions past their end, which no cookie opens any more.
 pub fn remove_expired(tx: &Transaction<'_>, now: Stamp, batch: i64) -> Result<i64> {
     let count = tx.execute(
         &format!(

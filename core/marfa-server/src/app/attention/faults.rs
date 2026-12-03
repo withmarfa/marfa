@@ -7,9 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::app::housekeeping::DAY_MS;
 use crate::telemetry::Kind;
 
-/// Places a fault is kept under; one more fault place is counted by the overflow entry.
 pub const MAX_PLACES: usize = 64;
-/// A fault place is forgotten this long after it last failed.
 pub const KEPT_MS: i64 = DAY_MS;
 pub const OVERFLOW: &str = "other";
 
@@ -63,7 +61,6 @@ fn named(kind: Kind) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub reference: String,
-    /// What failed and where, or `None` for the overflow entry.
     what: Option<(Kind, String)>,
     pub count: u64,
     pub first_ms: i64,
@@ -113,7 +110,6 @@ impl Faults {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Counts a fault, and answers its entry when this occurrence made the entry new.
     pub fn record(&self, kind: Kind, place: &Place<'_>, now_ms: i64) -> Option<Entry> {
         let place = place.text();
         let reference = format!("{}:{place}", word(kind));
@@ -150,7 +146,6 @@ impl Faults {
         }
     }
 
-    /// The entries that stand at `now_ms`, oldest first.
     pub fn standing(&self, now_ms: i64) -> Vec<Entry> {
         let mut held = self.held();
         held.prune(now_ms);
@@ -160,7 +155,6 @@ impl Faults {
         entries
     }
 
-    /// The references that stand at `now_ms`.
     pub fn references(&self, now_ms: i64) -> HashSet<String> {
         self.standing(now_ms)
             .into_iter()

@@ -1,5 +1,3 @@
-//! Blobs: content-addressed bytes, kept in every attached store.
-
 pub mod carry;
 mod digests;
 pub mod disk;
@@ -72,7 +70,6 @@ pub struct Blob {
     pub size_bytes: u64,
 }
 
-/// `recorded` counts copies in detached stores too.
 #[derive(Debug)]
 pub struct Found {
     pub blob: Blob,
@@ -81,7 +78,6 @@ pub struct Found {
 }
 
 impl Found {
-    /// The object a store holds the blob in, where the copy record names a copy there.
     fn object_in(&self, store: &Store) -> Option<&str> {
         self.held
             .iter()
@@ -90,7 +86,6 @@ impl Found {
     }
 }
 
-/// A copy from another store is spooled in `tmp` and removed on `close`.
 pub struct Opened {
     file: File,
     spool: Option<Staged>,
@@ -101,7 +96,6 @@ impl Opened {
         &self.file
     }
 
-    /// Ends the read, removing a spooled copy. It blocks.
     pub fn close(self) {
         if let Some(spool) = self.spool {
             spool.discard();
@@ -114,21 +108,17 @@ pub struct Link {
     pub ttl_seconds: u64,
 }
 
-/// The store beside the disk that backups and file copies go to, as one attachment holds it.
 pub enum Kept {
     Bucket { s3: Arc<S3>, prefix: String },
     Folder(Arc<Folder>),
 }
 
-/// What the destination settings ask the store beside the disk to be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wanted {
     Disk,
     Bucket(ObjectStoreSettings),
     Folder(PathBuf),
-    /// A stored setting naming the store that does not read: none is taken until it is set again.
     Unreadable(Vec<&'static str>),
-    /// A store addressed by virtual host whose settings cannot make its host: none is taken.
     Unaddressable(Unaddressable),
 }
 
@@ -153,7 +143,6 @@ impl Wanted {
         }
     }
 
-    /// The kind of backup destination this names, where it names one.
     pub(crate) fn destination_kind(&self) -> Option<&'static str> {
         match self {
             Wanted::Disk => None,
@@ -164,32 +153,25 @@ impl Wanted {
     }
 }
 
-/// What the store beside the disk is to be: what the settings name, the instance whose files a
-/// backup folder holds, and the folders it must be outside of.
 pub struct Beside<'a> {
     pub wanted: Wanted,
     pub instance: &'a str,
     pub kept: Vec<(&'static str, PathBuf)>,
 }
 
-/// One attachment keeps a store, its prefix, and its failure consistent.
 pub struct Attached {
     wanted: Wanted,
     s3: Option<Arc<S3>>,
     folder: Option<Arc<Folder>>,
-    /// Why the store `wanted` names is not attached, in the owner's words.
     trouble: Option<String>,
-    /// The follows asked for before this store was tried.
     asks: u64,
 }
 
 impl Attached {
-    /// Why the store the settings name is not attached, in the owner's words.
     pub fn trouble(&self) -> Option<&str> {
         self.trouble.as_deref()
     }
 
-    /// The store backups and file copies go to, where one is attached.
     pub fn kept(&self) -> Option<Kept> {
         match (&self.s3, &self.folder, &self.wanted) {
             (Some(s3), _, Wanted::Bucket(settings)) => Some(Kept::Bucket {
@@ -201,20 +183,16 @@ impl Attached {
         }
     }
 
-    /// Whether this is the store `wanted` names, and could be used.
     pub(crate) fn is(&self, wanted: &Wanted) -> bool {
         self.wanted == *wanted && self.trouble.is_none()
     }
 
-    /// Lets another server take the backup folder this attachment opened, once what writes there
-    /// ends. Answers the locks that hold it until then.
     fn let_go(&self) -> Vec<Weak<disk::Area>> {
         self.folder
             .as_ref()
             .map_or_else(Vec::new, |folder| folder.let_go())
     }
 
-    /// What the stores record names attached beside the disk: each store's id, kind and locator.
     fn recorded(&self) -> Vec<(String, &'static str, String)> {
         let folder = self.folder.iter().map(|folder| {
             let files = folder.files();
@@ -254,22 +232,15 @@ impl Attached {
 pub struct Blobs {
     disk: Arc<Disk>,
     attached: ArcSwap<Attached>,
-    /// Whether the start took the blob folder, which it leaves alone while it may be unmounted.
     folder_opened: bool,
-    /// One change of store at a time.
     following: tokio::sync::Mutex<()>,
-    /// A follow is asked for and has not yet read the settings.
     asked: AtomicBool,
-    /// The follows asked for since the start.
     asks: AtomicU64,
     /// The stores record may not name the store in use. Changed only under `following`.
     record_doubted: AtomicBool,
-    /// Reloads of the settings that failed since the last one that published.
     settings_doubted: AtomicU64,
     instance: String,
-    /// The folders a backup folder must be outside of, each with what it is.
     kept: Vec<(&'static str, PathBuf)>,
-    /// The backup folders let go while something still writes in them.
     lent: Arc<disk::Lent>,
     gate: Arc<Gate>,
     faults: Arc<Faults>,
@@ -395,7 +366,6 @@ async fn object_store(
     }
 }
 
-/// How long a backup folder is given to be looked at and taken.
 const FOLDER_DEADLINE: Duration = Duration::from_secs(30);
 
 fn does_not_read(keys: &[&str]) -> Failure {
@@ -540,7 +510,6 @@ fn store_rows(disk: &Disk, attached: &Attached) -> StoreRows {
     .collect()
 }
 
-/// Records `rows` as the stores in use, and every other store as detached.
 fn write_stores(tx: &rusqlite::Transaction<'_>, rows: &StoreRows, at: &str) -> Result<()> {
     for (id, kind, locator) in rows {
         rows::attach(tx, id, kind, locator, at)?;
@@ -549,11 +518,8 @@ fn write_stores(tx: &rusqlite::Transaction<'_>, rows: &StoreRows, at: &str) -> R
     rows::detach_others(tx, &kept, at)
 }
 
-/// What a record of the stores in use did.
 enum Recorded {
-    /// Recorded while the settings were at this generation.
     At(u64),
-    /// The committed settings name another store, so nothing was written.
     Superseded,
 }
 
@@ -632,43 +598,35 @@ impl Blobs {
         })
     }
 
-    /// Whether the start took the blob folder as the disk store.
     pub fn folder_opened(&self) -> bool {
         self.folder_opened
     }
 
-    /// Whether the blob folder is there and holds this store's marker. It blocks.
     pub fn folder_reachable(&self) -> bool {
         self.disk.reachable()
     }
 
-    /// What keeps the blob folder from taking a file now, where something does. It blocks.
     pub fn folder_unwritable(&self) -> Option<String> {
         self.disk.unwritable().map(|unwritable| unwritable.why)
     }
 
-    /// Why the blob folder's locks may not keep out a server on another machine.
     pub fn folder_shared(&self) -> Option<String> {
         self.disk.shared()
     }
 
-    /// Runs `run` on the blob folder's descriptor, where the store holds it.
     pub fn with_folder<T>(&self, run: impl FnOnce(&File) -> T) -> Option<T> {
         self.disk.with_dir(run)
     }
 
-    /// Whether the store in use is the usable one `wanted` names.
     pub fn follows(&self, wanted: &Wanted) -> bool {
         self.attached.load().is(wanted)
     }
 
-    /// Whether no record failure or failed settings reload remains unresolved.
     pub fn settled(&self) -> bool {
         !self.record_doubted.load(Ordering::SeqCst)
             && self.settings_doubted.load(Ordering::SeqCst) == 0
     }
 
-    /// Marks the live settings as not known, after a change whose reload did not publish.
     pub fn doubt_settings(&self) {
         self.settings_doubted.fetch_add(1, Ordering::SeqCst);
     }
@@ -688,7 +646,6 @@ impl Blobs {
         self.attached.load_full()
     }
 
-    /// The attachment in use, if it is of the store `wanted` names.
     pub(crate) fn stores_in_use(&self, wanted: &Wanted) -> Result<Arc<Attached>> {
         let attached = self.attachment();
         if attached.wanted != *wanted {
@@ -697,22 +654,18 @@ impl Blobs {
         Ok(attached)
     }
 
-    /// Why the store the settings name is not in use, in the owner's words.
     pub fn trouble(&self) -> Option<String> {
         self.attachment().trouble().map(str::to_string)
     }
 
-    /// How long a store is given to answer.
     pub fn check(&self) -> Duration {
         self.faults.store_check_deadline().unwrap_or(CHECK_DEADLINE)
     }
 
-    /// The object store, where one is in use.
     pub fn s3(&self) -> Option<Arc<S3>> {
         self.attached.load().s3.clone()
     }
 
-    /// The object store in use while the address rules refuse it.
     pub fn refused(&self) -> Option<Arc<S3>> {
         self.s3().filter(|s3| s3.refused().is_some())
     }
@@ -726,17 +679,14 @@ impl Blobs {
         s3.refused().is_some().then_some(s3)
     }
 
-    /// The backup folder, where one is in use.
     pub fn folder(&self) -> Option<Arc<Folder>> {
         self.attached.load().folder.clone()
     }
 
-    /// The store backups and file copies go to, where one is in use.
     pub fn kept(&self) -> Option<Kept> {
         self.attached.load().kept()
     }
 
-    /// Lets another server open the blob folder and the backup folder's files area.
     pub fn let_go(&self) {
         self.disk.let_go();
         if let Some(folder) = &self.folder() {
@@ -744,8 +694,6 @@ impl Blobs {
         }
     }
 
-    /// Records the backup folder's files area as the store `id`, forgetting the store `old` and
-    /// every copy it records; answers how many copies it forgot.
     pub fn replace_folder_store(
         tx: &rusqlite::Transaction<'_>,
         old: &str,
@@ -758,18 +706,14 @@ impl Blobs {
         Ok(forgotten)
     }
 
-    /// How many copies the copy record records in `store`.
     pub fn copies_in(tx: &rusqlite::Transaction<'_>, store: &str) -> Result<i64> {
         rows::copies_in(tx, store)
     }
 
-    /// How many deletions of bytes wait in `store`, and how many blobs failed to copy to it.
     pub fn leftovers_in(tx: &rusqlite::Transaction<'_>, store: &str) -> Result<(i64, i64)> {
         rows::leftovers_in(tx, store)
     }
 
-    /// How many of `hashes` are recorded blobs that nothing keeps, so a purge takes them once
-    /// nothing else holds them.
     pub fn unkept_among<'a>(
         tx: &rusqlite::Transaction<'_>,
         hashes: impl IntoIterator<Item = &'a str>,
@@ -777,7 +721,6 @@ impl Blobs {
         rows::unkept_among(tx, hashes)
     }
 
-    /// The attached folder store the record names.
     pub fn attached_folder(tx: &rusqlite::Transaction<'_>) -> Result<Option<String>> {
         rows::attached_folder(tx)
     }
@@ -800,7 +743,6 @@ impl Blobs {
         ))
     }
 
-    /// The store backups name their files in: the object store or the backup folder.
     pub fn backup_store_id(&self) -> Option<String> {
         let attached = self.attached.load();
         match (&attached.s3, &attached.folder) {
@@ -810,13 +752,11 @@ impl Blobs {
         }
     }
 
-    /// Whether a blob is copied to another store than the disk.
     pub fn replicates(&self) -> bool {
         let attached = self.attached.load();
         attached.s3.is_some() || attached.folder.is_some()
     }
 
-    /// What a blob fault makes `store` read of `hash`; only the disk store is ever faulted.
     pub(crate) fn lie_for(&self, store: &Store, hash: &Hash) -> Option<Lie> {
         match store {
             Store::Disk(_) => self.faults.lie(hash.as_str()),
@@ -824,7 +764,6 @@ impl Blobs {
         }
     }
 
-    /// The attached stores, the disk first.
     fn attached(&self) -> Vec<Store> {
         let attached = self.attached.load();
         std::iter::once(Store::Disk(self.disk.clone()))
@@ -873,7 +812,6 @@ impl Blobs {
         }
     }
 
-    /// Opens a window of a blob's bytes, which the store must begin to answer in time.
     async fn open_bytes(
         &self,
         store: &Store,
@@ -914,7 +852,6 @@ impl Blobs {
         }
     }
 
-    /// Opens the disk store's copy as a file, which the store must begin to answer in time.
     async fn open_file(&self, disk: &Arc<Disk>, hash: &Hash) -> std::result::Result<File, Failed> {
         let opened = async {
             self.faults.hold(HOLD_BLOB_READ, None).await;
@@ -979,7 +916,6 @@ impl Blobs {
         store::within(limit, spooled).await.map_err(Failed::Io)
     }
 
-    /// Fails as a read would, but reads no bytes.
     async fn answers_for(
         &self,
         store: &Store,
@@ -1014,7 +950,6 @@ impl Blobs {
         }
     }
 
-    /// Whether the store holds any bytes of the blob, and whether any are intact.
     async fn holding(&self, store: &Store, hash: &Hash) -> (bool, bool) {
         let asked = async {
             match store {
@@ -1056,7 +991,6 @@ impl Blobs {
         }
     }
 
-    /// Whether the store answers with its own marker.
     async fn is_itself(&self, store: &Store) -> bool {
         let s3 = match store {
             Store::Disk(_) => return true,
@@ -1210,11 +1144,9 @@ fn insufficient() -> Refusal {
     )
 }
 
-/// What a backup or export is told when the blob folder cannot take its working files.
 pub const WORKING_FILES_REFUSED: &str =
     "The blob folder cannot take working files now; try again later.";
 
-/// `507` for a write that met a volume with no room.
 pub fn out_of_room(error: &io::Error) -> Option<Refusal> {
     matches!(
         error.kind(),
@@ -1232,7 +1164,6 @@ fn unwritable(error: io::Error) -> Refusal {
     unavailable()
 }
 
-/// `unwritable` for a working file, which says the blob folder is what refused.
 fn no_working_file(error: io::Error) -> Refusal {
     if let Some(refusal) = out_of_room(&error) {
         return refusal;
@@ -1256,7 +1187,6 @@ fn failed(refused: Refusal) -> Failed {
     Failed::Io(io::Error::other(refused))
 }
 
-/// The database's refusal a failure carries, as `failed` keeps it.
 fn refusal_in(failure: &Failed) -> Option<Refusal> {
     match failure {
         Failed::Io(error) => error.get_ref()?.downcast_ref::<Refusal>().cloned(),
@@ -1278,7 +1208,6 @@ pub struct Recording {
 }
 
 impl Recording {
-    /// Records the blob and its copy, and the uploader's proof where there is one.
     pub fn record(
         &self,
         tx: &rusqlite::Transaction<'_>,
@@ -1329,13 +1258,10 @@ impl Intake {
     }
 }
 
-/// Whether a follow tries again to take a store the settings name that could not be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Retry {
     Trouble,
-    /// Tries a troubled store again only if a follow was asked for after it was last tried.
     Changed,
-    /// Only brings the store in use and its record to the committed settings.
     Settle,
 }
 
@@ -1351,8 +1277,6 @@ impl App {
         }
     }
 
-    /// Reads the live settings again if a reload failed, then follows the committed settings.
-    /// Fails while a reload has not published since the last one that failed.
     pub async fn settle_stores(self: &Arc<App>, retry: Retry) -> Result<()> {
         let doubted = self.blobs.settings_doubted.load(Ordering::SeqCst);
         if doubted > 0 && stored::reload(self).await {
@@ -1374,13 +1298,11 @@ impl App {
         Ok(())
     }
 
-    /// The store the committed settings name beside the disk.
     async fn named_store(self: &Arc<App>) -> Result<Wanted> {
         let rows = self.db.read(stored::rows).await?;
         Ok(Wanted::of(&self.settings.candidate(&rows)))
     }
 
-    /// Records `attached` as the stores in use, unless the committed settings name another.
     async fn record_stores(self: &Arc<App>, attached: &Attached) -> Result<Recorded> {
         self.faults.hold(HOLD_STORES_RECORD, None).await;
         let (app, wanted) = (self.clone(), attached.wanted.clone());
@@ -1417,8 +1339,6 @@ impl App {
         self.settle_folder(folder).await
     }
 
-    /// Settles what an adopt that did not finish left in the backup folder against the record:
-    /// its claim is promoted where the record names its store, and removed where it does not.
     pub(crate) async fn settle_folder(&self, folder: &Arc<Folder>) -> Result<()> {
         let deadline = self.blobs.check();
         let late = || {
@@ -1553,7 +1473,6 @@ impl App {
         }
     }
 
-    /// Follows the committed settings on a task of its own, and waits for it.
     pub async fn follow_stores(self: &Arc<App>, retry: Retry) -> Result<()> {
         let app = self.clone();
         joined(tokio::spawn(async move { app.follow(retry).await }).await)?
@@ -1767,7 +1686,6 @@ impl App {
         Ok(())
     }
 
-    /// A blob held in the store, by a caller's right to read it where one is given.
     pub(crate) fn found_in(
         tx: &rusqlite::Transaction<'_>,
         caller: Option<&Caller>,
@@ -1790,17 +1708,14 @@ impl App {
         })
     }
 
-    /// The type the blob was uploaded as.
     pub(crate) fn blob_type(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<Option<String>> {
         Ok(rows::find(tx, hash)?.map(|blob| blob.mime_type))
     }
 
-    /// Whether an attached store records a copy of the blob.
     pub(crate) fn copy_recorded(tx: &rusqlite::Transaction<'_>, hash: &Hash) -> Result<bool> {
         Ok(!rows::holders(tx, hash)?.is_empty())
     }
 
-    /// For the test hooks: what each store holds, past every blob fault.
     pub async fn inspect_stores(&self, hash: Option<&str>) -> Result<serde_json::Value> {
         let hash = hash.map(Hash::parse).transpose()?;
         let mut stores = Vec::new();
@@ -1861,7 +1776,6 @@ impl App {
         Err(unavailable())
     }
 
-    /// Answers as `bytes_of` would, without reading the bytes.
     pub async fn check_bytes(&self, found: &Found) -> Result<()> {
         if !found.recorded {
             return Err(not_found());
@@ -1888,7 +1802,6 @@ impl App {
         Err(unavailable())
     }
 
-    /// `None` when no attached store holds a copy.
     pub async fn open_held(&self, hash: &Hash) -> Result<Option<(Opened, Blob)>> {
         let looked = hash.clone();
         let found = self
@@ -1941,7 +1854,6 @@ impl App {
         Err(unavailable())
     }
 
-    /// The object store's own link while it holds a copy, else the instance's.
     pub async fn mint_link(&self, caller: &Caller, hash: &Hash, ttl: u64) -> Result<Link> {
         let found = self.find_blob(caller, hash).await?;
         if let Some(s3) = &self.blobs.s3()
@@ -1998,7 +1910,6 @@ impl App {
             .await
     }
 
-    /// Every store, and the fewest live copies of a blob the instance keeps.
     pub async fn blob_stores(&self, caller: &Caller) -> Result<(Vec<StoreRecord>, u64)> {
         caller.require(Permission::InstanceRead)?;
         let mut stores = self.db.read(rows::stores).await?;
@@ -2048,8 +1959,6 @@ mod tests {
             .unwrap()
     }
 
-    /// A backup folder in use, held by a backup that outlasts the store, and the folder named
-    /// again later: the files area at `area` and the lock the backup holds.
     async fn held_by_a_backup(
         db: &Db,
         lent: &Arc<disk::Lent>,
@@ -2134,7 +2043,6 @@ mod tests {
         assert!(folder.hold().is_ok());
     }
 
-    /// A name the region rule refuses, for settings no write could make.
     fn refused_region() -> String {
         let alphabet = b"aenstx01-_";
         let mut names = vec![String::new()];

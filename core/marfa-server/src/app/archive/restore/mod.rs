@@ -30,7 +30,6 @@ use crate::settings::registry;
 use intake::{Intake, Received, Registrations};
 use write::{Archive, Commit};
 
-/// What an archive never holds, each with the kind a client reads and what the owner does.
 pub const NOT_RESTORED: [(&str, &str); 9] = [
     (
         "sign_in",
@@ -63,14 +62,12 @@ pub const NOT_RESTORED: [(&str, &str); 9] = [
     ),
     ("logs", "The audit log and the event log are not restored."),
 ];
-/// What the writer of an archive could not read and so left out, each with what the owner does.
 const UNREADABLE: [(&str, &str); 1] = [(
     "enforcement",
     "The instance that wrote this archive could not read its enforcement settings, so the archive does not hold them. Set strict mode, the source allowlist and the source filter on this instance.",
 )];
 const QUEUED: usize = 8;
 
-/// The secrets telemetry sends with, which an archive names without their values.
 const TELEMETRY_SECRETS: [&str; 10] = [
     registry::OTEL_EXPORTER_OTLP_ENDPOINT.entry.key,
     registry::OTEL_EXPORTER_OTLP_TRACES_ENDPOINT.entry.key,
@@ -84,7 +81,6 @@ const TELEMETRY_SECRETS: [&str; 10] = [
     registry::POSTHOG_PROJECT_TOKEN.entry.key,
 ];
 
-/// The note naming the telemetry secrets a restore left to set again.
 fn telemetry_note(secrets_to_set: &Value) -> Option<Value> {
     let keys: Vec<&str> = secrets_to_set
         .as_array()?
@@ -225,7 +221,6 @@ pub(crate) fn files_missing(
     }
 }
 
-/// A restore's body arriving: its parts go to a blocking thread that reads them in order.
 pub struct Receiving {
     parts: Option<mpsc::Sender<Bytes>>,
     reading: JoinHandle<Result<Received>>,
@@ -250,13 +245,11 @@ impl Receiving {
         }
     }
 
-    /// Gives up on the body, and answers once its spool is gone.
     pub async fn abandon(mut self) {
         self.parts = None;
         let _ = (&mut self.reading).await;
     }
 
-    /// Ends the body and answers what was read.
     pub async fn finish(mut self) -> Result<Received> {
         self.parts = None;
         (&mut self.reading)
@@ -319,15 +312,10 @@ fn judge(
     Ok((before, types_plan, edges_plan))
 }
 
-/// What a restore reads of the archive before it places a file.
 struct Known {
-    /// The files the archive names that no entry carried.
     absent: Vec<Named>,
-    /// The files a whole restore must find: those the archive's instance held.
     needed: HashSet<String>,
-    /// The instance that wrote the archive, when it is not this one.
     previous: Option<String>,
-    /// What the instance that wrote the archive could not read.
     unreadable: Vec<String>,
 }
 
@@ -355,7 +343,6 @@ impl Known {
 }
 
 impl App {
-    /// Refuses a declared size the volume has no room for.
     pub async fn begin_restore(&self, declared: Option<u64>) -> Result<Receiving> {
         self.restore_room(declared.unwrap_or(0)).await?;
         let cache = self.catalog_handle();
@@ -379,7 +366,6 @@ impl App {
         })
     }
 
-    /// A whole restore requires every file the archive records as held.
     pub async fn restore(
         self: &Arc<App>,
         caller: &Caller,
@@ -443,8 +429,6 @@ impl App {
         Ok(())
     }
 
-    /// Places the archive's files, refusing a whole restore that lacks a file the archive records
-    /// as held.
     async fn place_files(
         &self,
         carried: Vec<(Sealed, String)>,
@@ -471,8 +455,6 @@ impl App {
         Ok(placed)
     }
 
-    /// What a restore does once its write has committed: the settings and catalog it changed take
-    /// effect, and the answer lists what the archive does not restore.
     async fn finish_restore(
         self: &Arc<App>,
         mut answer: Value,

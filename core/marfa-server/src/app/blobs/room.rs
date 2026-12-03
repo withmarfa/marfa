@@ -1,5 +1,3 @@
-//! The disk reserve: the free space a write must leave on a volume, and what a refusal says of it.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,7 +11,6 @@ use super::App;
 const KIB: u64 = 1024;
 const SETTING: &str = "disk_reserve_bytes";
 
-/// A byte count in the largest binary unit that holds it, such as `128 MiB`, or in bytes below 1 KiB.
 pub fn bytes_in_words(bytes: u64) -> String {
     let units = ["KiB", "MiB", "GiB", "TiB"];
     let Some(mut unit) = (bytes >= KIB).then_some(0) else {
@@ -32,19 +29,16 @@ pub fn bytes_in_words(bytes: u64) -> String {
     }
 }
 
-/// What a volume holds, and what a write asks of it, as far as a refusal for the reserve says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Shortfall {
     pub volume: Volume,
     pub available: u64,
     pub size: Option<u64>,
     pub reserve: u64,
-    /// What the write needs, or 0 where it is not known yet.
     pub incoming: u64,
 }
 
 impl Shortfall {
-    /// Whether the reserve is at least the whole volume, so that no write can leave it free.
     pub fn unfit(&self) -> bool {
         self.size.is_some_and(|size| self.reserve >= size)
     }
@@ -57,7 +51,6 @@ impl Shortfall {
         }
     }
 
-    /// The refusal's reason, as one clause that names the reserve and the setting that changes it.
     pub fn reason(&self) -> String {
         let reserve = bytes_in_words(self.reserve);
         if let (true, Some(size)) = (self.unfit(), self.size) {
@@ -82,7 +75,6 @@ impl Shortfall {
         )
     }
 
-    /// `507` for an upload, naming the reserve.
     pub fn refusal(&self) -> Refusal {
         let reason = self.reason();
         let mut text = reason.clone();
@@ -95,7 +87,6 @@ impl Shortfall {
     }
 }
 
-/// How much `incoming` more bytes on `root`'s volume would fall short of `reserve`, if they would.
 pub fn shortfall(
     faults: &Faults,
     which: Volume,
@@ -176,12 +167,10 @@ pub async fn folder_shortfall(
     }
 }
 
-/// Refuses a body that would leave less free on the blob volume than the reserve.
 pub fn room(faults: &Faults, root: &Path, reserve: u64, incoming: u64) -> Result<()> {
     room_on(faults, Volume::Blobs, root, reserve, incoming)
 }
 
-/// Refuses a body that would leave less free on `root`'s volume than the reserve.
 pub fn room_on(
     faults: &Faults,
     which: Volume,
@@ -195,7 +184,6 @@ pub fn room_on(
     }
 }
 
-/// The reserve a file the server writes on the disk store's volume must leave free there.
 #[derive(Clone)]
 pub struct Room {
     faults: Arc<Faults>,
@@ -212,7 +200,6 @@ impl Room {
         }
     }
 
-    /// Refuses where the volume already has less free than the reserve. It blocks.
     pub fn check(&self) -> Result<()> {
         room(&self.faults, &self.root, self.reserve, 0)
     }

@@ -1,5 +1,3 @@
-//! The per-line checks a restore makes, which an export makes too.
-
 use std::borrow::Cow;
 
 use marfa_rules::catalog::Naming;
@@ -16,7 +14,6 @@ const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const TIERS: [&str; 2] = ["library", "feed"];
 const STATES: [&str; 4] = ["active", "archived", "trashed", "revoked"];
 
-/// Which kind of line a refusal is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Item,
@@ -34,21 +31,17 @@ impl Kind {
     }
 }
 
-/// A line a restore would refuse or skip: the item or edge, the field, and what the restore answers.
 #[derive(Debug)]
 pub struct Refused {
     pub kind: Kind,
     pub id: Option<String>,
     pub type_id: Option<String>,
     pub field: Option<String>,
-    /// The refusal a restore answers, or for a line it skips, the reason under `code`.
     pub refusal: Refusal,
-    /// Where a restore skips the line rather than refusing the archive, the reason it counts.
     pub skip: Option<String>,
 }
 
 impl Refused {
-    /// The item or edge as an export's refusal names it in `details.entry`.
     pub fn entry(&self) -> Value {
         json!({
             "kind": self.kind.word(),
@@ -60,7 +53,6 @@ impl Refused {
     }
 }
 
-/// The line being judged, which each refusal names.
 struct At<'a> {
     kind: Kind,
     id: Option<&'a str>,
@@ -107,7 +99,6 @@ impl At<'_> {
         self.refused(Some(field), Refusal::validation(message))
     }
 
-    /// A line a restore skips rather than refuses, for `reason`.
     fn skipped(&self, field: Option<&str>, reason: &str, what: &str) -> Box<Refused> {
         let message = format!(
             "A restore would skip {what} on line {} of the archive.",
@@ -165,7 +156,6 @@ fn printable(text: &str) -> bool {
     (1..=200).contains(&count) && !text.chars().any(crate::app::sources::hidden)
 }
 
-/// Where a writer is not `null` or a writer as a version names one, the field that is wrong.
 fn writer_fault(value: &Value) -> Option<&'static str> {
     let writer = match value {
         Value::Null => return None,
@@ -221,7 +211,6 @@ fn state_held(type_id: &str, state: &str) -> bool {
     STATES.contains(&state) && !(system && state == "trashed") && !(!system && state == "revoked")
 }
 
-/// The fields every item line carries.
 const ITEM_FIELDS: [&str; 8] = [
     "id",
     "version",
@@ -233,7 +222,6 @@ const ITEM_FIELDS: [&str; 8] = [
     "properties",
 ];
 
-/// Judges an `items.ndjson.gz` line as a restore would; `cap` is the bulk body limit.
 pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(), Box<Refused>> {
     let unnamed = At {
         kind: Kind::Item,
@@ -343,8 +331,6 @@ pub fn item(catalog: &Catalog, cap: usize, line: &Value, row: usize) -> Result<(
     shape(catalog, &at, type_id, properties)
 }
 
-/// An item's `trashed_by_cascade` and `trashed_with`, as an export writes them: only on an item in
-/// the bin that a cascade took, the second naming another item.
 fn cascade_marks(
     at: &At<'_>,
     item: &Map<String, Value>,
@@ -414,7 +400,6 @@ fn shape(
     })
 }
 
-/// A `versions.ndjson.gz` line: one earlier version of an item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VersionKey {
     pub item_id: String,
@@ -485,7 +470,6 @@ pub fn version(cap: usize, line: &Value, row: usize) -> Result<VersionKey, Box<R
     })
 }
 
-/// The line that holds an item, an edge or a version, longer than the `cap` a restore reads.
 pub fn too_long(
     kind: Kind,
     id: &str,
@@ -511,7 +495,6 @@ pub fn too_long(
     }
 }
 
-/// A row line's place in the order `rows.ndjson.gz` holds: its item, its table and its id.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RowKey {
     pub item_id: String,
@@ -523,7 +506,6 @@ fn is_id(text: &str) -> bool {
     marfa_rules::validation::id("id", text).is_ok()
 }
 
-/// Judges a `rows.ndjson.gz` line as a restore would, and answers its place in the file.
 pub fn row(line: &Value, row: usize) -> Result<RowKey, Box<Refused>> {
     let unnamed = At {
         kind: Kind::Row,
@@ -602,12 +584,10 @@ pub fn row(line: &Value, row: usize) -> Result<RowKey, Box<Refused>> {
     })
 }
 
-/// An edge's end, as a restore finds it once the archive's items are written.
 pub struct End<'a> {
     pub type_id: &'a str,
 }
 
-/// Judges an `edges.ndjson.gz` line as a restore would, finding its ends through `ends`.
 pub fn edge<'a>(
     catalog: &Catalog,
     cap: usize,

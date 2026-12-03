@@ -51,11 +51,8 @@ pub use records::{changes, held};
 use stock::Stock;
 use wording::counted;
 
-/// The folder under the object store's prefix that holds a folder of backups per instance.
 pub const FOLDER: &str = backup_folder::BACKUPS;
-/// The folder under the object store's prefix that holds a folder of parts per instance.
 pub const PARTS: &str = backup_folder::PARTS;
-/// How many manifests a listing reads at once to size the backups it lists.
 const MANIFEST_READS: usize = 8;
 const REPLICATION: &str = "blob-replicate";
 
@@ -63,9 +60,7 @@ const REPLICATION: &str = "blob-replicate";
 pub struct Backups {
     /// Serializes backup writes, folder adoption, and restore reads of backup parts.
     running: Mutex<()>,
-    /// Set while a restore holds `running` to read a backup.
     restoring: AtomicBool,
-    /// Set while an adopt of the backup folder holds `running`.
     adopting: AtomicBool,
     /// Set while a look at the backup folder is in flight, which a mount that hangs holds.
     looking: Arc<AtomicBool>,
@@ -82,7 +77,6 @@ impl Backups {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// What holds `running`, when something does.
     fn holder(&self) -> Holder {
         if self.restoring.load(Ordering::Acquire) {
             Holder::Restore
@@ -94,7 +88,6 @@ impl Backups {
     }
 }
 
-/// What holds `Backups::running`.
 #[derive(Clone, Copy)]
 enum Holder {
     Backup,
@@ -102,7 +95,6 @@ enum Holder {
     Restore,
 }
 
-/// Clears the flag of `Backups` that it sets, however the work that holds `running` ends.
 struct Flagged<'a>(&'a AtomicBool);
 
 impl<'a> Flagged<'a> {
@@ -118,7 +110,6 @@ impl Drop for Flagged<'_> {
     }
 }
 
-/// Settles earlier attempts by the store's listing, refusing to go on while it does not answer.
 async fn settle_attempts(app: &Arc<App>, destination: &Destination) -> Result<()> {
     let store = destination.id().to_string();
     let looked = store.clone();
@@ -186,26 +177,20 @@ fn listed(instance: &str, name: &str, created_at: Stamp, size: u64) -> Value {
     })
 }
 
-/// What a backup run did.
 enum Outcome {
     Put {
         instance: String,
         name: String,
         taken: Stamp,
         size: u64,
-        /// The bytes of the parts it stored, which the destination did not already hold.
         sent: u64,
         removed: usize,
         unremoved: usize,
-        /// The parts no backup named any more that it deleted.
         parts_removed: usize,
-        /// The files the backup names that no store could give.
         lost: Vec<String>,
-        /// How many files it names that the destination did not yet hold once it was put.
         waiting: u64,
     },
     Unchanged,
-    /// Another backup, an adopt, or a restore reading a backup holds `running`.
     Running {
         holder: Holder,
     },
@@ -351,8 +336,6 @@ impl App {
         Destination::required(&attached)
     }
 
-    /// The backups where this instance keeps them, of every instance that put them there, newest
-    /// first.
     pub async fn list_backups(self: &Arc<App>, caller: &Caller) -> Result<Vec<Value>> {
         caller.require(Permission::BackupsManage)?;
         let destination = self.destination().await?;
@@ -388,14 +371,11 @@ impl App {
             .await)
     }
 
-    /// The names of this instance's backups in `destination` that were refused after they were
-    /// put, whose manifests may still be there.
     async fn refused_in(&self, destination: &Destination) -> Result<HashSet<String>> {
         let store = destination.id();
         self.db.read(move |tx| refused(tx, &store)).await
     }
 
-    /// Puts a backup now, whether or not anything has changed since the last.
     pub async fn run_backup(self: &Arc<App>, caller: &Caller) -> Result<Value> {
         caller.require(Permission::BackupsManage)?;
         let (app, asker) = (self.clone(), caller.clone());
@@ -408,7 +388,6 @@ impl App {
         }
     }
 }
-/// Why the caller who asked for a backup no longer holds `backups.manage` in `tx`, if they do not.
 fn gone(tx: &Transaction<'_>, asker: &Caller, at: &str) -> Result<Option<Refusal>> {
     match asker
         .current(tx, at)
@@ -422,7 +401,6 @@ fn gone(tx: &Transaction<'_>, asker: &Caller, at: &str) -> Result<Option<Refusal
     }
 }
 
-/// As `gone`, on the state committed now.
 async fn gone_now(app: &App, asker: &Caller) -> Result<Option<Refusal>> {
     let (asker, at) = (asker.clone(), app.clock.stamp());
     app.db.read(move |tx| gone(tx, &asker, &at)).await
@@ -450,7 +428,6 @@ async fn withdraw(app: &Arc<App>, destination: &Destination, name: &str) {
     }
 }
 
-/// Marks backup `name`, whose manifest may yet land, refused if its asker no longer stands.
 async fn refuse_if_gone(app: &App, store: String, name: String, asker: Caller) {
     let at = app.clock.stamp();
     let marked = app
@@ -494,8 +471,6 @@ async fn nothing_to_add(app: &App, held: &State) -> Result<bool> {
     Ok(true)
 }
 
-/// Puts a backup where backups go. A run that is not `forced`, which a scheduled one is not, puts
-/// none where nothing a backup holds changed since the last one put and `nothing_to_add` holds.
 async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<Outcome> {
     let destination = app.destination().await?;
     let Ok(_running) = app.backups.running.try_lock() else {
@@ -605,7 +580,6 @@ async fn back_up(app: &Arc<App>, forced: bool, asker: Option<Caller>) -> Result<
     }
 }
 
-/// Brings replication forward, so the copies a backup leaves to the store are made soon.
 async fn bring_replication_forward(app: &Arc<App>) {
     let at = app.clock.stamp();
     let brought = app
@@ -985,17 +959,14 @@ async fn prune(
     deleted
 }
 
-/// What a backup put; `lost` names the files no store could give.
 struct Put {
     at: Stamp,
     name: String,
     size: u64,
-    /// The bytes of the parts it stored, which the destination did not already hold.
     sent: u64,
     changes: i64,
     lost: Vec<String>,
     manifest: Manifest,
-    /// What the destination holds of the parts, as the backup left it.
     stock: Stock,
 }
 
@@ -1299,7 +1270,6 @@ mod tests {
         assert_eq!(omissions().await.unwrap(), None);
     }
 
-    /// A server whose backups go to a folder, on a paused clock.
     #[cfg(feature = "test-hooks")]
     async fn backing_up_to_a_folder() -> (tempfile::TempDir, tempfile::TempDir, Arc<App>) {
         let (dir, folder) = (
@@ -1344,8 +1314,6 @@ mod tests {
         );
     }
 
-    /// Puts a backup, then leaves a later one refused with its manifest in the folder, as a
-    /// refused backup whose delete failed is left. Answers the kept name and the refused one.
     #[cfg(feature = "test-hooks")]
     async fn refused_but_not_deleted(app: &Arc<App>, folder: &std::path::Path) -> (String, String) {
         let kept = match back_up(app, true, None).await.unwrap() {

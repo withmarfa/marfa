@@ -58,15 +58,12 @@ impl Failed {
     }
 }
 
-/// What the address check found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Checked {
     Asked(Result<(), Failed>),
-    /// The address is not public, and the caller could not make the move.
     NotAsked,
 }
 
-/// The address check's own answer.
 pub fn to_json(checked: Checked) -> Value {
     match checked {
         Checked::Asked(Ok(())) => json!({ "passed": true }),
@@ -75,16 +72,13 @@ pub fn to_json(checked: Checked) -> Value {
     }
 }
 
-/// Where the address leads, held with one of the slots for asking.
 struct Asking {
     url: Url,
     pinned: Vec<SocketAddr>,
-    /// Whether a failure may name its reason: not at a private address unless those are allowed.
     told: bool,
     _held: SemaphorePermit<'static>,
 }
 
-/// For a write that moves the sign-in address, which only a caller who may make the move sends.
 pub async fn check(app: &App, address: &Address) -> Result<(), Failed> {
     sent(app, prepared(app, address).await?).await
 }

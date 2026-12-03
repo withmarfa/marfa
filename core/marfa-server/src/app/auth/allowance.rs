@@ -1,5 +1,3 @@
-//! Audit allowances for requests that need no credential.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -14,7 +12,6 @@ pub const WINDOW_MS: i64 = 15 * 60_000;
 const STORED_PER_WINDOW: usize = 10;
 const MAX_RETRY_WAIT_MS: i64 = 60_000;
 
-/// Records of requests the server stores whether or not it records them.
 #[derive(Clone, Copy, Debug)]
 pub struct Stored {
     action: &'static str,
@@ -60,7 +57,6 @@ pub fn record_or_count(
     }
 }
 
-/// A door whose refusals by a limit are recorded at most once in fifteen minutes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Door(&'static str);
 
@@ -115,7 +111,6 @@ impl RefusalRecords {
     }
 }
 
-/// The first retry is at once, and each failure after doubles the wait, up to a minute.
 fn retry_wait_ms(failures: u32) -> i64 {
     match failures {
         0 | 1 => 0,
@@ -123,7 +118,6 @@ fn retry_wait_ms(failures: u32) -> i64 {
     }
 }
 
-/// Adds `unrecorded_before` to a refusal's details when its door left any out.
 pub fn with_unrecorded_before(mut details: Value, left_out: u64) -> Value {
     if let (Some(fields), true) = (details.as_object_mut(), left_out > 0) {
         fields.insert("unrecorded_before".to_string(), Value::from(left_out));

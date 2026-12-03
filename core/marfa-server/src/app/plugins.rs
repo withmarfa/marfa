@@ -18,9 +18,7 @@ pub struct Installed {
     pub name: String,
     pub version: String,
     pub manifest: Obj,
-    /// Every edge type any installed version brought.
     pub edge_types: Vec<String>,
-    /// The SHA-256 of the bundle's bytes as `POST /plugins` received them.
     pub fingerprint: String,
     pub installed_at: String,
     pub installed_by: Option<Value>,
@@ -44,7 +42,6 @@ fn not_found(name: &str) -> Refusal {
     .with_detail("name", name)
 }
 
-/// The plugin installed under `name`.
 pub(crate) fn installed(tx: &Transaction<'_>, name: &str) -> Result<Option<Installed>> {
     row(tx, name)
 }
@@ -120,7 +117,6 @@ fn read_row(
     })
 }
 
-/// A list of distinct edge type ids, as the `edge_types` of a record holds it.
 fn edge_type_names(value: &Value) -> Option<Vec<String>> {
     let mut names: Vec<String> = Vec::new();
     for held in value.as_array()? {
@@ -161,7 +157,6 @@ fn types_from(catalog: &Catalog, name: &str) -> Vec<String> {
     ids
 }
 
-/// The edge types any version of the plugin brought that the instance still holds.
 fn edge_types_held(installed: &Installed, catalog: &Catalog) -> Vec<String> {
     installed
         .edge_types
@@ -209,7 +204,6 @@ fn paths_of(faults: &[Problem]) -> String {
     named.join(", ")
 }
 
-/// A later version keeps its connector and the connector's source.
 fn require_same_connector(held: &Installed, bundle: &Obj) -> Result<()> {
     let Some(before) = connector_of(&held.manifest) else {
         return Ok(());
@@ -537,7 +531,6 @@ pub async fn remove(app: &App, caller: &Caller, name: String) -> Result<Value> {
 pub struct Archived {
     pub name: String,
     line: Installed,
-    /// Its line in `instance.ndjson.gz`.
     row: usize,
 }
 
@@ -559,7 +552,6 @@ pub fn archive_lines(tx: &Transaction<'_>) -> Result<Vec<Value>> {
         .collect())
 }
 
-/// A sign-in as `provenance.created_by` and `installed_by` name it.
 pub fn is_actor(value: &Value) -> bool {
     let Some(actor) = value.as_object() else {
         return false;
@@ -673,7 +665,6 @@ pub fn judge_restored(
     Ok(())
 }
 
-/// Each archived plugin with a connector that a restore would record, with its connector section.
 pub(crate) fn connectors_restoring<'a>(
     tx: &Transaction<'_>,
     archived: &'a [Archived],
@@ -689,9 +680,6 @@ pub(crate) fn connectors_restoring<'a>(
     Ok(found)
 }
 
-/// Restores each archived plugin the instance does not hold, refusing one whose connector holds a
-/// `default_mapping` installing would refuse, judged on the types as restored. Answers the name
-/// of each plugin it recorded, and how many it found recorded already.
 pub fn restore(
     tx: &Transaction<'_>,
     archived: &[Archived],

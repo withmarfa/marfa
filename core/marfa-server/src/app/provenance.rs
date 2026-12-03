@@ -1,5 +1,3 @@
-//! Where a request came from, carried to the audit entries its writes make.
-
 use std::future::Future;
 
 use serde_json::{Map, Value};
@@ -18,7 +16,6 @@ pub fn current() -> Origin {
     ORIGIN.try_with(Clone::clone).unwrap_or_default()
 }
 
-/// Whether the current task serves a request.
 pub fn in_request() -> bool {
     ORIGIN.try_with(|_| ()).is_ok()
 }
@@ -38,7 +35,6 @@ pub fn carried<F: Future>(work: F) -> impl Future<Output = F::Output> {
     }
 }
 
-/// As `carried`, for work on a blocking thread.
 pub fn carried_blocking<R>(work: impl FnOnce() -> R) -> impl FnOnce() -> R {
     let origin = ORIGIN.try_with(Clone::clone).ok();
     move || match origin {

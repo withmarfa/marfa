@@ -71,7 +71,6 @@ fn mac(key: &[u8]) -> Result<Hmac<Sha256>> {
         .map_err(|_| Refusal::internal("the passkey challenge key was refused"))
 }
 
-/// What seals and opens challenge cookies, derived once from the instance's secret.
 pub struct Sealer(Vec<u8>);
 
 impl Sealer {
@@ -150,7 +149,6 @@ impl Sealer {
         })
     }
 
-    /// `None` for a cookie not this instance's, not for `purpose`, ended or answered before.
     pub fn take(
         &self,
         tx: &Transaction<'_>,

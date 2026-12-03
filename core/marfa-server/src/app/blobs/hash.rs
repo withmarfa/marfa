@@ -3,7 +3,6 @@ use crate::app::refusal::{Refusal, Result};
 const PREFIX: &str = "sha256:";
 const HEX_LEN: usize = 64;
 
-/// A blob's name: `sha256:` and the 64 lowercase hex characters of a digest.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Hash(String);
 

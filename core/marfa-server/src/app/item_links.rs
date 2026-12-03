@@ -1,6 +1,3 @@
-//! The two addresses an answered item carries, read once for a response.
-
-/// The sign-in origin and the instance id a response stamps onto every item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Links {
     origin: String,
@@ -15,12 +12,10 @@ impl Links {
         }
     }
 
-    /// The item's page: the sign-in origin, `/i/`, then the item's id.
     pub fn web_url(&self, id: &str) -> String {
         format!("{}/i/{id}", self.origin)
     }
 
-    /// `marfa://`, the instance's id, then the item's id.
     pub fn app_url(&self, id: &str) -> String {
         format!("marfa://{}/{id}", self.instance_id)
     }

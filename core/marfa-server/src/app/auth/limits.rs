@@ -1,6 +1,3 @@
-//! The lanes an attempt at a sign-in door is counted in. Each is a fixed window on the one
-//! limiter.
-
 use std::net::IpAddr;
 
 use super::device::Known;
@@ -63,18 +60,13 @@ pub(super) fn account_key(username: &str) -> String {
         .collect()
 }
 
-/// Who sends a password, as far as the server can tell before it judges it.
 #[derive(Clone, Copy, Debug)]
 pub enum Sender<'a> {
-    /// A browser the server signed in before.
     Known(&'a Known),
-    /// A caller that already holds the owner's credential, from a browser the server does not know.
     Credential,
-    /// Anyone else; `owners_username` when the username named is the owner's.
     Stranger { owners_username: bool },
 }
 
-/// The lanes one password attempt is counted in.
 #[derive(Clone, Debug)]
 pub struct PasswordLanes {
     /// Spent, these refuse the attempt before its password is judged.
@@ -178,7 +170,6 @@ pub fn document_lanes(address: Option<IpAddr>) -> [Lane; 2] {
     ]
 }
 
-/// The fetches of authorization requests that carry the owner's live browser session.
 pub fn owner_document_lanes() -> [Lane; 1] {
     [Lane::pinned(DOCUMENT_OWNER, ALL.to_string(), 10, MINUTE_MS)]
 }
@@ -191,7 +182,6 @@ pub fn passkey_challenge_lanes(address: Option<IpAddr>) -> [Lane; 1] {
     [Lane::new(PASSKEY_ADDRESS, bucket(address), 30, MINUTE_MS)]
 }
 
-/// The tries at redeeming a connector host's one-time link, a door that takes no credential.
 pub fn connector_link_lanes(address: Option<IpAddr>) -> [Lane; 1] {
     [Lane::new(
         CONNECTOR_LINK_ADDRESS,
@@ -219,18 +209,15 @@ pub fn device_code_lanes(address: Option<IpAddr>) -> [Lane; 1] {
     )]
 }
 
-/// The milliseconds to wait when the attempt is refused.
 pub fn admit(app: &App, lanes: &[Lane]) -> Option<i64> {
     app.limiter.admit(app.clock.now_ms(), lanes)
 }
 
-/// Takes back an attempt `admit` counted at `admitted_ms`.
 pub fn give_back(app: &App, admitted_ms: i64, lanes: &[Lane]) {
     app.limiter
         .give_back(admitted_ms, app.clock.now_ms(), lanes);
 }
 
-/// For the doors a switch can turn the limiter off for.
 pub fn hold_to(app: &App, lanes: [Lane; 1], message: &'static str) -> Result<()> {
     if !app.settings.live().get(RATE_LIMIT_ENABLED) {
         return Ok(());
@@ -245,7 +232,6 @@ pub fn clear_for_new_password(limiter: &Limiter) {
     }
 }
 
-/// A recovery is made at the machine, so it lifts every password sign-in limit.
 pub fn clear_for_recovery(limiter: &Limiter) {
     for family in PASSWORD_FAMILIES {
         limiter.forget(family, |_| true);
@@ -546,7 +532,6 @@ mod tests {
         }
     }
 
-    /// Every address without a known device spends the hour they share, at any username.
     fn fill_shared_hour(limiter: &Limiter) {
         for n in 0..10 {
             let address = format!("203.0.113.{n}").parse().ok();

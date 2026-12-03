@@ -16,10 +16,8 @@ use crate::app::clock::Stamp;
 use crate::app::refusal::Result;
 use crate::db::Write;
 
-/// How many files one write of a found backup's holds records.
 const PAGE: usize = 5_000;
 
-/// A found backup as the database records it.
 struct Found {
     seq: i64,
     name: String,
@@ -43,14 +41,12 @@ fn found(tx: &Transaction<'_>, store: &str) -> Result<Vec<Found>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Whether the server found a backup named `name` in `store`.
 pub fn recorded(tx: &Transaction<'_>, store: &str, name: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT 1 FROM found_backups WHERE store_id = ?1 AND name = ?2")?
         .exists(params![store, name])?)
 }
 
-/// Whether a backup of `store` the server found names `hash`.
 pub fn names(tx: &Transaction<'_>, store: &str, hash: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached(
@@ -60,8 +56,7 @@ pub fn names(tx: &Transaction<'_>, store: &str, hash: &str) -> Result<bool> {
         .exists(params![store, hash])?)
 }
 
-/// The parts each backup of `store` the server found names, by its name. The parts are recorded
-/// with the backup in one write, so a found backup holds them all from the start.
+/// The parts are recorded with the backup in one write, so a found backup holds them all from the start.
 pub(super) fn parts_held(
     tx: &Transaction<'_>,
     store: &str,
@@ -77,7 +72,6 @@ pub(super) fn parts_held(
     Ok(held)
 }
 
-/// The backups found in `store`, by sequence and name.
 pub(super) fn named_in(tx: &Transaction<'_>, store: &str) -> Result<Vec<(i64, String)>> {
     Ok(tx
         .prepare_cached("SELECT seq, name FROM found_backups WHERE store_id = ?1 ORDER BY seq")?
@@ -85,7 +79,6 @@ pub(super) fn named_in(tx: &Transaction<'_>, store: &str) -> Result<Vec<(i64, St
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Every file a backup the server found in `store` names.
 pub(super) fn files_in(tx: &Transaction<'_>, store: &str) -> Result<Vec<String>> {
     Ok(tx
         .prepare_cached(
@@ -96,7 +89,6 @@ pub(super) fn files_in(tx: &Transaction<'_>, store: &str) -> Result<Vec<String>>
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Forgets every backup the server found in `store`, answering how many.
 pub(super) fn forget_store(tx: &Transaction<'_>, store: &str) -> Result<usize> {
     for table in ["found_backup_files", "found_backup_parts"] {
         tx.prepare_cached(&format!(
@@ -119,8 +111,6 @@ fn forget(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     Ok(())
 }
 
-/// Counts each found backup the listing omits, forgetting one omitted as `reconcile` forgets a
-/// backup the server put, judged at `at`.
 pub(super) fn settle(
     tx: &Transaction<'_>,
     store: &str,
@@ -147,7 +137,6 @@ pub(super) fn settle(
     Ok(())
 }
 
-/// Records the found backup `name` with the parts its manifest names.
 fn begin(tx: &Transaction<'_>, store: &str, name: &str, parts: &[String]) -> Result<i64> {
     tx.prepare_cached(
         "INSERT INTO found_backups (store_id, name) VALUES (?1, ?2) \
@@ -247,10 +236,7 @@ async fn read(app: &App, destination: &Destination, name: &str) -> Result<()> {
         .await
 }
 
-/// Records each backup `listed` in this instance's folder that the database records neither as
-/// put nor as found, with the files it names, and settles the found ones the listing omits at the
-/// thinning `taken`, or else at the last thinning. Only once this has succeeded do the found
-/// backups hold every file they name.
+/// Found backups hold every file they name only once this has succeeded.
 pub(super) async fn survey(
     app: &App,
     destination: &Destination,
@@ -296,7 +282,6 @@ pub(super) async fn survey(
         .await
 }
 
-/// Lists this instance's folder and surveys it.
 pub async fn survey_folder(app: &App) -> Result<()> {
     let Some(destination) = Destination::of(&app.blobs.attachment()) else {
         return Ok(());

@@ -61,7 +61,6 @@ pub struct Entry<'a> {
     pub action: &'a str,
     pub resource_type: &'a str,
     pub resource_id: Option<&'a str>,
-    /// `None` is recorded as an empty object, which is what an entry with nothing more to say answers.
     pub details: Option<Value>,
 }
 
@@ -98,7 +97,7 @@ pub fn record_from(
     Ok(())
 }
 
-/// Uses the same time and ID ordering as the audit listing.
+/// Same time and ID ordering as the audit listing.
 pub fn newest_after(
     tx: &Transaction<'_>,
     action: &str,
@@ -117,7 +116,6 @@ pub fn newest_after(
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// Adds one to the record's `details.unrecorded_after`.
 pub fn count_unrecorded_after(tx: &Transaction<'_>, id: &str) -> Result<()> {
     tx.execute(
         "UPDATE audit_log SET details = json_set(details, '$.unrecorded_after', \

@@ -24,9 +24,7 @@ const OWN_FIELDS: [&str; 9] = [
     "tags",
     "source",
 ];
-/// A sort names these and no other own field; a group does not name `last_activity_at`.
 const SORT_ONLY: [&str; 1] = ["last_activity_at"];
-/// A group names these and a sort does not.
 const GROUP_ONLY: [&str; 1] = ["status_group"];
 const DATE_FIELDS: [&str; 3] = ["created_at", "updated_at", "occurred_at"];
 const DATE_BUCKETS: [&str; 4] = ["day", "week", "month", "year"];
@@ -153,8 +151,6 @@ fn check_types(value: &Value, catalog: &Catalog, every_type: bool) -> Result<()>
     Ok(())
 }
 
-/// A folder's query may list `*` and name `beneath` by the path of a file in
-/// the folder, which a view's may not.
 pub(crate) fn check_query(value: &Value, catalog: &Catalog, folder: bool) -> Result<()> {
     let Some(query) = value.as_object() else {
         return Err(at("query", "query must be an object."));
@@ -270,7 +266,6 @@ fn check_scalars(group: &Map<String, Value>, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// The values a closed grouping's `order` and `hidden` may hold.
 #[derive(Clone, Copy)]
 enum Closed {
     StatusGroup,

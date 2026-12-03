@@ -1,5 +1,3 @@
-//! Which OAuth client each `app.<vendor>` namespace belongs to.
-
 use marfa_rules::time;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -39,7 +37,6 @@ fn from_types() -> String {
     )
 }
 
-/// For a restore an app sends: every vendor with types under it is the owner's to give.
 fn held_from_types() -> String {
     format!(
         "INSERT OR IGNORE INTO app_vendors (vendor, client_id, claimed_at) \
@@ -47,7 +44,6 @@ fn held_from_types() -> String {
     )
 }
 
-/// Who holds a vendor: an app's OAuth client, or the owner until they give it to an app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
     App(String),
@@ -83,7 +79,6 @@ impl Binding {
         })
     }
 
-    /// An archive line's body, or the field that does not read and why.
     pub fn archived(body: &Value) -> std::result::Result<Binding, (&'static str, &'static str)> {
         let vendor = body
             .get("vendor")
@@ -121,7 +116,6 @@ fn leap_second(at: &str) -> bool {
         && at.get(16..19) == Some(":60")
 }
 
-/// `app.<vendor>` for an `app.<vendor>.<name>` id.
 pub fn vendor_of(id: &str) -> Option<&str> {
     let mut parts = id.splitn(3, '.');
     match (parts.next(), parts.next(), parts.next()) {
@@ -134,7 +128,6 @@ pub fn vendor_of(id: &str) -> Option<&str> {
     }
 }
 
-/// Whether `name` is an `app.<vendor>` namespace a type id could sit under.
 pub fn is_vendor(name: &str) -> bool {
     vendor_of(&format!("{name}.x")) == Some(name)
         && marfa_rules::grammar::type_id(&format!("{name}.x")).unwrap_or(false)
@@ -197,7 +190,6 @@ pub fn list(tx: &Connection) -> Result<Vec<Binding>> {
     Ok(rows)
 }
 
-/// Claims `vendor` for `client_id` unless it is held; answers whether it did.
 pub fn claim(tx: &Connection, vendor: &str, client_id: &str, at: &str) -> Result<bool> {
     restore(
         tx,
@@ -209,7 +201,6 @@ pub fn claim(tx: &Connection, vendor: &str, client_id: &str, at: &str) -> Result
     )
 }
 
-/// Writes `binding` unless its vendor is held; answers whether it did.
 pub fn restore(tx: &Connection, binding: &Binding) -> Result<bool> {
     let added = tx.execute(
         "INSERT OR IGNORE INTO app_vendors (vendor, client_id, claimed_at) VALUES (?1, ?2, ?3)",
@@ -222,7 +213,6 @@ pub fn restore(tx: &Connection, binding: &Binding) -> Result<bool> {
     Ok(added > 0)
 }
 
-/// Holds `vendor` for the owner unless someone holds it already.
 pub fn hold(tx: &Connection, vendor: &str, at: &str) -> Result<bool> {
     restore(
         tx,
@@ -244,8 +234,6 @@ pub fn set(tx: &Connection, vendor: &str, client_id: &str, at: &str) -> Result<(
     Ok(())
 }
 
-/// Records each vendor no one holds that has types: for the one known app that made them all,
-/// else for the owner, or for the owner whenever `for_owner`.
 pub fn claim_from_types(tx: &Connection, for_owner: bool) -> Result<usize> {
     let sql = if for_owner {
         held_from_types()
@@ -265,7 +253,6 @@ pub fn check_vendor(vendor: &str) -> Result<()> {
     )
 }
 
-/// A binding with the name its app registered, where the app registered one.
 fn listed_with_name(tx: &Connection, binding: &Binding) -> Result<Value> {
     let name = match binding.holder.client_id() {
         Some(client) => store::client(tx, client)?.and_then(|client| {
@@ -292,7 +279,6 @@ pub async fn listed(app: &App, caller: &Caller) -> Result<Vec<Value>> {
         .await
 }
 
-/// Gives `vendor` to `client_id`, which reaches it from then on in place of the client that held it.
 pub async fn give(app: &App, caller: &Caller, vendor: String, client_id: String) -> Result<Value> {
     app.write(caller, "app_vendor.move", move |unit| {
         unit.caller.require_vendor_move()?;

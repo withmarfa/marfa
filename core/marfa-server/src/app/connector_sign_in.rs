@@ -1,5 +1,3 @@
-//! A plugin connector's sign-in with its provider, made in the owner's browser.
-
 use std::io::Read;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -37,7 +35,6 @@ pub const CALLBACK_PATH: &str = "/connect/oauth/callback";
 
 const LIFE_MS: i64 = 10 * 60 * 1000;
 const EXCHANGE_BOUND: Duration = Duration::from_secs(15);
-/// How long a sign-in stays pending after a callback claims it, for the token request to end.
 const CLAIM_GRACE_MS: i64 = 60 * 1000;
 const RETURN_TO_CAP: usize = 2048;
 const STATE_CAP: usize = 512;
@@ -100,7 +97,6 @@ impl Failure {
         }
     }
 
-    /// A stored word, or `None` where it is no word this server records.
     fn read(word: &str) -> Option<Failure> {
         if let Some(status) = word.strip_prefix("status_") {
             return status
@@ -205,7 +201,6 @@ fn sealed_as(id: &str) -> String {
     format!("connector-sign-in:{id}")
 }
 
-/// Counts a callback from `address`, refusing one past the limit.
 pub fn hold_callback(app: &App, address: Option<std::net::IpAddr>) -> Result<()> {
     hold_to(
         app,
@@ -219,13 +214,10 @@ pub fn require_manager(caller: &Caller) -> Result<()> {
     caller.require(Permission::ConnectorsManage)
 }
 
-/// Where the callback sends the browser, as far as can be judged before the write.
 #[derive(Debug)]
 pub enum ReturnTo {
     None,
-    /// A path on this server, as the browser will be sent there.
     Here(String),
-    /// Text that names no path here, which only the calling app's own registration can allow.
     ForApp(String),
 }
 
@@ -249,7 +241,6 @@ fn return_to_refused(origin: &str, app: bool) -> Refusal {
     )
 }
 
-/// `return_to` judged by its text and the kind of caller, or a refusal naming it.
 pub fn judged_return_to(
     app: &App,
     caller: &Caller,
@@ -309,7 +300,6 @@ fn authorization_url(
     Ok(url.into())
 }
 
-/// The connector's `sign_in`, refused where it declares none.
 fn declared(connector: &ForSignIn, plugin: &str) -> Result<marfa_rules::plugin_connector::SignIn> {
     connector
         .sign_in
@@ -490,7 +480,6 @@ pub async fn status(app: &App, caller: &Caller, plugin: String) -> Result<Value>
     .await
 }
 
-/// Why the provider refused the sign-in the server holds, and when, until a sign-in finishes.
 pub(super) fn refusal(tx: &Transaction<'_>, plugin: &str) -> Result<Option<(String, String)>> {
     Ok(tx
         .prepare_cached(
@@ -500,7 +489,6 @@ pub(super) fn refusal(tx: &Transaction<'_>, plugin: &str) -> Result<Option<(Stri
         .optional()?)
 }
 
-/// Marks the plugin's sign-in as refused by the provider with `word`, until a sign-in finishes.
 pub(super) fn mark_refused(tx: &Transaction<'_>, plugin: &str, word: &str, at: &str) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO connector_sign_in_refusals (plugin, reason, refused_at) VALUES (?1, ?2, ?3) \
@@ -511,7 +499,6 @@ pub(super) fn mark_refused(tx: &Transaction<'_>, plugin: &str, word: &str, at: &
     Ok(())
 }
 
-/// Each plugin whose sign-in the provider refused, with the outcome word, until a sign-in finishes.
 pub(crate) async fn refused(app: &App) -> Result<Vec<(String, String)>> {
     app.db
         .read(|tx| {
@@ -527,14 +514,10 @@ pub(crate) async fn refused(app: &App) -> Result<Vec<(String, String)>> {
 /// How the callback answers the owner's browser. None of them carries what the provider sent.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Finished {
-    /// To the sign-in's `return_to`, with `signed_in`.
     Back(String),
     SignedIn,
-    /// The state names no pending sign-in.
     NotFinished,
-    /// The browser came back without a code, or the sign-in no longer holds.
     Ended(Failure),
-    /// The token request failed.
     ProviderFailed(Failure),
 }
 
@@ -689,7 +672,6 @@ fn claim(
     })))
 }
 
-/// The answer's body, read with no more than its cap.
 fn capped_body(
     response: &mut ureq::http::Response<ureq::Body>,
 ) -> std::result::Result<Vec<u8>, Failure> {
@@ -709,10 +691,8 @@ fn capped_body(
     Ok(bytes)
 }
 
-/// What a provider's token address answered: its status, and its body as a JSON object.
 pub(super) struct Reply {
     pub status: u16,
-    /// The failure that kept the body from reading, which only an answer of `200` reports.
     body: std::result::Result<Map<String, Value>, Failure>,
 }
 
@@ -730,7 +710,6 @@ impl Reply {
         }
     }
 
-    /// The object a `200` answer holds, or the word for why there is none.
     pub fn object(self) -> std::result::Result<Map<String, Value>, Failure> {
         if self.status != 200 {
             return Err(self.refusal());
@@ -738,7 +717,6 @@ impl Reply {
         self.body
     }
 
-    /// A field of the object a `200` answer holds, where the body read.
     pub fn field(&self, name: &str) -> Option<&Value> {
         if self.status != 200 {
             return None;
@@ -758,7 +736,6 @@ impl Reply {
     }
 }
 
-/// The refresh token a `200` answer names, or the word for why there is none.
 fn refresh_token_of(reply: Reply) -> std::result::Result<String, Failure> {
     match reply.object()?.get("refresh_token") {
         None => Err(Failure::NoRefreshToken),
@@ -801,7 +778,6 @@ fn post_form(
     Ok(Reply::read(response))
 }
 
-/// A token request to the provider's token address, the only request a sign-in or a refresh sends.
 pub(super) async fn ask_token_address(
     app: &App,
     token: Option<&str>,

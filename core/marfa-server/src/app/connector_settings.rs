@@ -17,7 +17,6 @@ use super::refusal::{Code, Refusal, Result};
 use crate::settings::sealed::{Sealer, Secret};
 
 pub const CHANGED: &str = "connector.settings_change";
-/// What a restore stores for a secret the archive names: no value this or any key opens.
 const SET_AGAIN: &str = "set-again";
 
 fn plugin_not_found(name: &str) -> Refusal {
@@ -48,7 +47,6 @@ fn sealed_as(install: &str, setting: &str) -> String {
     format!("connector:{install}:{setting}")
 }
 
-/// A plugin's connector with the settings its installed version declares and the rows set.
 struct Held {
     plugin: String,
     install: String,
@@ -133,7 +131,6 @@ impl Held {
         })
     }
 
-    /// Each required setting with no value the server can read and no default.
     fn missing(&self, sealer: &Sealer) -> Result<Vec<String>> {
         let mut missing = Vec::new();
         for setting in &self.declared {
@@ -145,7 +142,7 @@ impl Held {
         Ok(missing)
     }
 
-    /// As the owner and the apps they approve are answered: never a secret's value.
+    /// Never a secret's value.
     fn for_owner(&self, sealer: &Sealer) -> Result<Value> {
         let mut settings = Vec::new();
         for setting in &self.declared {
@@ -179,7 +176,6 @@ impl Held {
         }))
     }
 
-    /// As the connector's own key is answered: every secret it can open, opened.
     fn for_connector(&self, sealer: &Sealer) -> Result<Value> {
         let mut settings = Vec::new();
         for setting in &self.declared {
@@ -236,7 +232,6 @@ fn refused(errors: Vec<Value>) -> Refusal {
         .with_detail("errors", errors)
 }
 
-/// A plugin's connector as its sign-in reads it: its install, its `sign_in` and its settings.
 pub(crate) struct ForSignIn {
     pub install: String,
     pub sign_in: Option<plugin_connector::SignIn>,
@@ -264,7 +259,6 @@ pub(crate) fn for_sign_in(tx: &Transaction<'_>, plugin: &str) -> Result<ForSignI
 }
 
 impl ForSignIn {
-    /// The text set for `name`, where the server can read it.
     pub(crate) fn text(&self, name: &str, sealer: &Sealer) -> Result<Option<String>> {
         let Some(setting) = self.held.declared.iter().find(|held| held.name == name) else {
             return Ok(None);
@@ -282,7 +276,6 @@ impl ForSignIn {
         Ok(value.as_str().map(str::to_string))
     }
 
-    /// Seals `text` into the secret setting `name`, where the setting takes it.
     pub(crate) fn store_secret(
         &self,
         tx: &Transaction<'_>,
@@ -403,7 +396,6 @@ pub async fn own(app: &App, caller: &Caller, registration: String) -> Result<Val
     .await
 }
 
-/// Keeps a value only where its setting keeps its kind, secrecy and choice.
 pub(crate) fn follow_update(
     tx: &Transaction<'_>,
     plugin: &str,
@@ -434,7 +426,6 @@ pub(crate) fn follow_update(
     Ok(())
 }
 
-/// The `connector_setting` lines of an archive: each value set, and each secret named alone.
 pub(crate) fn archive_lines(tx: &Transaction<'_>) -> Result<Vec<Value>> {
     let mut lines = Vec::new();
     for record in connector_hosts::records(tx)? {
@@ -464,7 +455,6 @@ pub(crate) fn archive_lines(tx: &Transaction<'_>) -> Result<Vec<Value>> {
 pub struct Archived {
     pub plugin: String,
     pub name: String,
-    /// `None` for a secret, which the archive names without its value.
     pub value: Option<Value>,
 }
 
@@ -492,7 +482,6 @@ pub fn archived(body: &Value) -> std::result::Result<Archived, &'static str> {
     })
 }
 
-/// The plugins with a connector and the `plugin/setting` names a restore would store.
 pub(crate) fn restoring(
     tx: &Transaction<'_>,
     archived: &[Archived],
@@ -569,7 +558,6 @@ pub(crate) fn restore(
     Ok(to_set)
 }
 
-/// Secrets the server cannot open; a connector that does not read is skipped and logged.
 pub(crate) async fn unreadable(app: &Arc<App>) -> Result<Vec<(String, String)>> {
     let sealer = app.settings.shared_sealer();
     app.db

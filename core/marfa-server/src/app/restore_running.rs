@@ -1,5 +1,3 @@
-//! What a write is told while a restore holds the writer.
-
 use super::refusal::{Code, Refusal};
 
 pub const REASON: &str = "restore_running";

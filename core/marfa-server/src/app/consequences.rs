@@ -20,7 +20,6 @@ impl Consequence {
     }
 }
 
-/// Counts against the host of the new sign-in address.
 type Counter = fn(&Transaction<'_>, &str, i64) -> Result<i64>;
 
 struct Registered {
@@ -61,7 +60,6 @@ const SIGN_IN_CHANGED: &[Registered] = &[
 
 pub const ADDRESS_REMOVED: &str = "address_removed";
 
-/// What the owner does once the sign-in address has moved to `sign_in`.
 pub fn next_steps(sign_in: &Address) -> Vec<Value> {
     let origin = sign_in.origin();
     vec![
@@ -99,7 +97,6 @@ pub fn of_change(
     Ok(found)
 }
 
-/// What moving the sign-in address to a host not yet known does.
 pub fn of_move_to_unknown_host(tx: &Transaction<'_>, now_ms: i64) -> Result<Vec<Consequence>> {
     of_sign_in_move(tx, "", now_ms)
 }

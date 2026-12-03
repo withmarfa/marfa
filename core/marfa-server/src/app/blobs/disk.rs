@@ -19,7 +19,6 @@ use crate::folder_lock::{self, DirLocked, Held, Standing};
 use crate::server_lock::Untaken;
 
 pub const MARKER: &str = ".marfa-store";
-/// A store an adopt claimed the folder for, which becomes the marker once the record names it.
 pub const PENDING: &str = ".marfa-store.pending";
 pub(super) const TMP: &str = "tmp";
 
@@ -28,19 +27,14 @@ pub struct Disk {
     id: String,
     root: PathBuf,
     place: Place,
-    /// The folder as the store locked it; `None` until a folder the start did not find is
-    /// taken back, and once the store lets it go.
     held: Mutex<Option<Arc<Area>>>,
     returning: Returning,
 }
 
-/// A folder the store took, with what it opened inside it.
 #[derive(Debug)]
 pub struct Area {
     folder: Arc<Held>,
-    /// The store whose marker the folder held when it was taken.
     id: String,
-    /// Where the folder was taken.
     root: PathBuf,
     /// The folder's device and inode when its lock was taken, so that it can be told from
     /// another folder without a look at the descriptor held, which a disk that went away may
@@ -51,11 +45,9 @@ pub struct Area {
     /// under it and it is never lent again.
     gone: AtomicBool,
     tmp: Mutex<Option<Arc<File>>>,
-    /// Why a returned blob folder takes no write yet, while it could not be made private.
     unfit: Mutex<Option<String>>,
 }
 
-/// The device and inode of the folder `dir`.
 fn identity(dir: &File) -> Option<(u64, u64)> {
     let found = rustix::fs::fstat(dir).ok()?;
     Some((found.st_dev as u64, found.st_ino as u64))
@@ -79,8 +71,6 @@ impl Area {
         self.folder.dir()
     }
 
-    /// Whether the folder `dir` is the one this lock was taken on, by what was saved when it
-    /// was taken.
     fn is_at(&self, dir: &File) -> bool {
         self.identity.is_some() && self.identity == identity(dir)
     }
@@ -89,8 +79,6 @@ impl Area {
         self.gone.load(Ordering::Acquire)
     }
 
-    /// Whether the folder at `root` is still the one this lock was taken on. A folder found
-    /// removed or its disk gone stays so, and is not looked at again.
     fn standing(&self, root: &Path) -> Standing {
         if self.is_gone() {
             return Standing::Moved { gone: true };
@@ -102,13 +90,8 @@ impl Area {
         found
     }
 
-    /// Refused unless the folder at `root` is still the one this lock was taken on, by its
-    /// device and inode, and holds this store's marker. Where the folder is locked, it also
-    /// holds the lock file this lock was taken with, or made it again under the lock on a local
-    /// disk; an unlocked folder has no lock file to check. On a local disk the look can answer
-    /// that the lock file is there after it was removed, since it is made again. It proves that
-    /// the folder at the path is that folder, not that a network share still honors the lock. A
-    /// folder found gone is refused from then on. It blocks.
+    /// Refused unless the folder at `root` is still the one the lock was taken on, by device and inode, and holds this store's marker.
+    /// It proves the folder at the path is that folder, not that a network share still honors the lock. It blocks.
     pub fn kept(&self, root: &Path) -> io::Result<()> {
         match self.standing(root) {
             Standing::Kept => self.marked(root),
@@ -122,7 +105,6 @@ impl Area {
         }
     }
 
-    /// Refused unless the folder holds this store's marker, read through the lock's descriptor.
     fn marked(&self, root: &Path) -> io::Result<()> {
         match read_in(self.dir(), MARKER)? {
             Some(found) if found.trim() == self.id => Ok(()),
@@ -188,17 +170,12 @@ thread_local! {
         std::cell::RefCell::new(None);
 }
 
-/// Runs `run` once, on this thread, after a returned blob folder is locked and before it is made
-/// private.
 #[cfg(test)]
 fn between_lock_and_mode(run: impl FnOnce() + 'static) {
     BETWEEN_LOCK_AND_MODE.set(Some(Box::new(run)));
 }
 
-/// The files areas whose store was let go for a change of settings while work under way still
-/// held their lock. A store opened on the same folder again shares the lock of a healthy one,
-/// which the folder would otherwise refuse it. An area found gone stays listed so that a store
-/// opened on its folder waits for the work that holds it, but it is never shared.
+/// The files areas whose store was let go for a change of settings while work under way still held their lock. A store opened on the same folder shares the lock of a healthy one, and waits for the work that holds a gone one.
 #[derive(Debug, Default)]
 pub struct Lent(Mutex<Vec<Weak<Area>>>);
 
@@ -222,7 +199,6 @@ impl Lent {
             .collect()
     }
 
-    /// The areas work still holds that were taken at `root`.
     fn at(&self, root: &Path) -> Vec<Weak<Area>> {
         self.alive()
             .iter()
@@ -232,21 +208,17 @@ impl Lent {
     }
 }
 
-/// A folder the start did not find, taken once it is back, before the first write to it.
 #[derive(Debug, Default)]
 struct Returning {
     awaited: AtomicBool,
     refused: AtomicBool,
     let_go: AtomicBool,
-    /// The locks on a folder that went away, or that the folder named again was taken under. The
-    /// folder is not taken again while work under way still holds one.
     gone: Mutex<Vec<Weak<Area>>>,
     /// Kept apart from `Disk::held`, which the runtime waits on, since taking a lock does I/O.
     taking: Mutex<()>,
 }
 
 impl Returning {
-    /// Notes that work may still hold the lock of `area`, whose folder went away.
     fn note(&self, area: &Arc<Area>) {
         let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         gone.retain(|held| held.strong_count() > 0);
@@ -256,8 +228,6 @@ impl Returning {
         }
     }
 
-    /// The locks work under way still holds that the store waits for before it takes the folder
-    /// again.
     fn held(&self) -> Vec<Weak<Area>> {
         let mut gone = self.gone.lock().unwrap_or_else(PoisonError::into_inner);
         gone.retain(|held| held.strong_count() > 0);
@@ -265,16 +235,12 @@ impl Returning {
     }
 }
 
-/// Why a store takes no write: work that began in an earlier folder of the store, or of the one
-/// it replaced, still holds that folder's lock, or something else.
 #[derive(Debug)]
 pub struct Unwritable {
     pub waits: bool,
     pub why: String,
 }
 
-/// The reason a store waits for earlier work of this server, which [`waits`] and
-/// [`Disk::unwritable`] tell from another server's lock.
 #[derive(Debug)]
 struct Waits(String);
 
@@ -286,12 +252,10 @@ impl std::fmt::Display for Waits {
 
 impl std::error::Error for Waits {}
 
-/// Whether `error` is a store's refusal while it waits for earlier work to end.
 pub fn waits(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|inner| inner.is::<Waits>())
 }
 
-/// Which folder a disk store is, for what the server says of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Blobs,
@@ -313,7 +277,6 @@ fn refused(place: Place, root: &Path, what: &str, error: io::Error) -> Failure {
     Failure::start(format!("{} {what}: {error}", place.named(root)))
 }
 
-/// Why a folder could not be locked, in the server's words.
 fn untaken(place: Place, root: &Path, untaken: Untaken) -> Failure {
     let named = place.named(root);
     Failure::start(match untaken {
@@ -350,16 +313,12 @@ fn lost(root: &Path, why: &str) -> String {
     )
 }
 
-/// What the start took of the blob folder before it opened the database.
 #[derive(Debug)]
 pub enum Taken {
-    /// The folder, locked; it has no marker yet, so it has no lock file either.
     Dir(DirLocked),
-    /// The marked folder with its lock file.
     Whole(Held),
 }
 
-/// Locks the blob folder `dir` the start opened, and its lock file where it is `marked`.
 pub fn take_blob_folder(dir: File, root: &Path) -> Result<Taken, Failure> {
     let locked = folder_lock::lock_dir(dir).map_err(|(why, _)| untaken(Place::Blobs, root, why))?;
     let marked = matches!(marker_in(locked.dir(), root, Place::Blobs), Ok(Some(_)));
@@ -402,7 +361,6 @@ fn take(root: &Path, place: Place) -> Result<Held, Failure> {
     }
 }
 
-/// What a folder holds before the server takes it as its disk store.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Found {
     Marked,
@@ -410,8 +368,6 @@ pub enum Found {
     Missing,
 }
 
-/// A claim an adopt made on a files area: locked, with `tmp` made and the new store's id
-/// waiting beside the marker it becomes.
 #[derive(Debug)]
 pub struct Claim {
     area: Arc<Area>,
@@ -424,18 +380,15 @@ impl Claim {
         &self.id
     }
 
-    /// Why the files area is not locked against another server, where it could not be.
     pub fn unlocked(&self) -> Option<&str> {
         self.area.folder.unlocked_why()
     }
 
-    /// Whether the folder at the files area's path is still the one this claim holds. It blocks.
     pub fn held(&self) -> bool {
         folder_lock::open_dir(&self.root).is_ok_and(|dir| self.area.is_at(&dir))
     }
 
-    /// Removes the pending marker where it still holds this claim; one already gone, or now
-    /// another's, is left. It blocks.
+    /// Removes the pending marker only where it still holds this claim; one already gone, or now another's, is left.
     pub fn undo(&self) -> io::Result<()> {
         if read_in(self.area.dir(), PENDING)?.is_none_or(|found| found.trim() != self.id) {
             return Ok(());
@@ -447,8 +400,6 @@ impl Claim {
         self.area.dir().sync_all()
     }
 
-    /// Whether the folder still holds this claim: in its pending marker, or already in its
-    /// marker where the rename landed and the sync after it failed. It blocks.
     pub fn waits(&self) -> bool {
         let dir = self.area.dir();
         [PENDING, MARKER].into_iter().any(|name| {
@@ -483,7 +434,6 @@ impl Claim {
     }
 }
 
-/// A folder an adopt is about to claim: the one this store holds, or newly locked.
 enum Holding {
     Own(Arc<Area>),
     Locked(Held),
@@ -497,7 +447,6 @@ impl Holding {
         }
     }
 
-    /// The area of the store `id`, which the folder holds or is claimed for.
     fn into_area(self, id: &str, root: &Path) -> Arc<Area> {
         match self {
             // Work begun for another store keeps its own area, so that it is not taken for this
@@ -510,7 +459,6 @@ impl Holding {
 }
 
 impl Disk {
-    /// Looks at the folder without changing it.
     pub fn probe(root: &Path, place: Place) -> Result<Found, Failure> {
         if !root.is_dir() {
             return Ok(Found::Missing);
@@ -569,15 +517,8 @@ impl Disk {
         })
     }
 
-    /// The store of the files area `root` through the lock work under way still holds on it
-    /// since its store was let go for a change of settings. A lock still holding the folder at
-    /// `root` is shared, under a new area for the store the marker names where the folder was
-    /// adopted since. One found gone is not: the store waits for the work that holds it, as
-    /// for any folder that went away, and so does a folder with the same marker at the path of
-    /// one found gone whose device number differs. A lent folder that is another folder now, or
-    /// lost its lock file, gives nothing. Only the lock whose saved device and inode match the
-    /// folder is looked at; the others are read only for whether they were found gone. Nothing
-    /// is changed: that work may be writing in `tmp`. It blocks.
+    /// Shares the lock work under way still holds on the folder at `root` since its store was let go; one found gone is not shared, and the store waits for the work that holds it.
+    /// A lent folder that is another folder now, or lost its lock file, gives nothing. Nothing is changed: that work may be writing in `tmp`. It blocks.
     pub fn shared_from(root: &Path, lent: &Lent) -> Option<Disk> {
         let dir = folder_lock::open_dir(root).ok()?;
         let id = marker_in(&dir, root, Place::BackupFiles).ok()??;
@@ -624,8 +565,6 @@ impl Disk {
         }
     }
 
-    /// A store the server recorded at `root` whose folder is not there now; nothing is touched
-    /// until a folder holding its marker is back, which the first write then locks.
     pub fn unmounted(id: String, root: PathBuf, place: Place) -> Disk {
         let disk = Disk {
             id,
@@ -638,23 +577,18 @@ impl Disk {
         disk
     }
 
-    /// As [`Disk::unmounted`], for a folder named again: it waits for the work `lent` holds that
-    /// began in the folder at `root`.
     pub fn unmounted_beside(id: String, root: PathBuf, place: Place, lent: &Lent) -> Disk {
         let disk = Disk::unmounted(id, root, place);
         disk.wait_for(lent.at(&disk.root));
         disk
     }
 
-    /// The locks work may still hold: the folder's, and those of a folder found gone or of a
-    /// store this one replaced.
     pub fn locks(&self) -> Vec<Weak<Area>> {
         let mut locks = self.returning.held();
         locks.extend(self.area().as_ref().map(Arc::downgrade));
         locks
     }
 
-    /// Before the folder is taken again, waits for the work that holds `areas`.
     pub fn wait_for(&self, areas: Vec<Weak<Area>>) {
         let mut gone = self
             .returning
@@ -668,8 +602,6 @@ impl Disk {
         }
     }
 
-    /// The id the marker in the backup folder's files area `root` holds, where it holds one. It
-    /// blocks.
     pub fn marked(root: &Path) -> Result<Option<String>, Failure> {
         read_marker(root, Place::BackupFiles)
     }
@@ -681,9 +613,7 @@ impl Disk {
             .clone()
     }
 
-    /// The folder at `root` as this store holds it, or newly locked. The store's own lock is
-    /// looked at first, since a disk that replaced the one it was taken on can have the same
-    /// device and inode. It blocks.
+    /// The store's own lock is looked at first, since a disk that replaced the one it was taken on can have the same device and inode. It blocks.
     fn hold_at(&self, root: &Path) -> io::Result<Holding> {
         if let Some(area) = self.area()
             && area.standing(root) == (Standing::Moved { gone: true })
@@ -718,10 +648,8 @@ impl Disk {
         Ok(Holding::Locked(folder))
     }
 
-    /// Claims the backup folder's files area `root`, which must exist and hold no other store's
-    /// marker, for the store `id`, under its locks: this store's own where it holds the folder.
-    /// An area that takes no locks must hold no other claim either. The id waits as a pending
-    /// marker until [`Claim::promote`]. It blocks.
+    /// Claims the files area `root` for the store `id`, under its locks. An area that takes no locks must hold no other claim either.
+    /// The id waits as a pending marker until [`Claim::promote`]. It blocks.
     pub fn claim(&self, root: &Path, id: &str) -> io::Result<Claim> {
         let area = self.hold_at(root)?.into_area(id, root);
         match read_in(area.dir(), MARKER)? {
@@ -761,8 +689,6 @@ impl Disk {
         })
     }
 
-    /// The store id of another adopt's claim pending in the files area `root`, where its file
-    /// system takes no locks, so [`Disk::claim`] refuses it. Nothing is made. It blocks.
     pub fn claimed_unlocked(root: &Path) -> io::Result<Option<String>> {
         let dir = match folder_lock::open_dir(root) {
             Ok(dir) => dir,
@@ -778,9 +704,7 @@ impl Disk {
         }
     }
 
-    /// The claim an adopt left pending in the files area `root`, where it holds no marker. A
-    /// files area that is not there fails as not found, since a claim in it is unread. It
-    /// blocks.
+    /// A files area that is not there fails as not found, since a claim in it is unread.
     pub fn pending(&self, root: &Path) -> io::Result<Option<Claim>> {
         if !root.is_dir() {
             return Err(io::Error::new(
@@ -813,9 +737,6 @@ impl Disk {
         &self.id
     }
 
-    /// Lets another server open the folder once the work under way that holds its lock ends.
-    /// Answers the locks that work holds: the folder's, and those of a folder found gone, for a
-    /// store opened on the folder before then to share or to wait for.
     pub fn let_go(&self) -> Vec<Weak<Area>> {
         self.returning.let_go.store(true, Ordering::Release);
         self.returning.awaited.store(false, Ordering::Release);
@@ -830,7 +751,6 @@ impl Disk {
     }
 
     /// The folder's lock, kept while the answer is, even once the store lets the folder go.
-    /// Refused where the store takes no write. It blocks.
     pub fn hold(&self) -> io::Result<Arc<Area>> {
         self.writable()
     }
@@ -839,24 +759,20 @@ impl Disk {
         &self.root
     }
 
-    /// Why the folder is not locked against another server, where it could not be.
     pub fn unlocked(&self) -> Option<String> {
         self.area()
             .and_then(|area| area.folder.unlocked_why().map(str::to_string))
     }
 
-    /// Why the folder's locks may not keep out a server on another machine.
     pub fn shared(&self) -> Option<String> {
         self.area()
             .and_then(|area| area.folder.shared().map(str::to_string))
     }
 
-    /// What the server mended in the folder's locking since it took it.
     pub fn lock_note(&self) -> Option<String> {
         self.area().and_then(|area| area.folder.note())
     }
 
-    /// Runs `run` on the folder's descriptor, where the store holds it.
     pub fn with_dir<T>(&self, run: impl FnOnce(&File) -> T) -> Option<T> {
         self.area().map(|area| run(area.dir()))
     }
@@ -872,16 +788,11 @@ impl Disk {
         fs::read_to_string(self.root.join(MARKER)).is_ok_and(|text| text.trim() == self.id)
     }
 
-    /// Whether the files area is reachable, after it takes as its marker the pending marker of
-    /// this store, which an adopt recorded and ended before it was made the marker. It blocks.
     pub fn reached(&self) -> bool {
         self.reach().is_ok()
     }
 
-    /// Reaches the files area as [`Disk::reached`] does. Fails with why the area could not take
-    /// this store's pending marker where it holds one, and with `None` otherwise. The failure is
-    /// of kind `ResourceBusy` where another server holds the folder's lock, or earlier work of
-    /// this server does. It blocks.
+    /// The failure is of kind `ResourceBusy` where another server holds the folder's lock, or earlier work of this server does.
     pub fn reach(&self) -> Result<(), Option<io::Error>> {
         if self.reachable() {
             return Ok(());
@@ -899,8 +810,6 @@ impl Disk {
         io::Error::other("the disk store's folder or marker is missing")
     }
 
-    /// What keeps the store from taking a write now, where something does. A folder that came
-    /// back is taken by the look. It blocks.
     pub fn unwritable(&self) -> Option<Unwritable> {
         self.writable().err().map(|error| Unwritable {
             waits: waits(&error),
@@ -908,9 +817,7 @@ impl Disk {
         })
     }
 
-    /// The folder the store writes in: the one it locked, still at its path and holding this
-    /// store's marker. A folder that returned after the start, or after the one held was
-    /// removed or its disk went away, is taken back here. It blocks.
+    /// A folder that returned after the start, or after the one held was removed or its disk went away, is taken back here.
     fn writable(&self) -> io::Result<Arc<Area>> {
         if self.returning.let_go.load(Ordering::Acquire) {
             return Err(io::Error::other("the store has let its folder go"));
@@ -953,8 +860,6 @@ impl Disk {
         Ok(area)
     }
 
-    /// Lets `area`, whose folder went away, go from this store and notes that work may still
-    /// hold its lock, which the store waits for before it takes the folder again.
     fn gone(&self, area: &Arc<Area>) {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         if held.as_ref().is_some_and(|now| Arc::ptr_eq(now, area)) {
@@ -964,7 +869,6 @@ impl Disk {
         }
     }
 
-    /// The refusal while earlier work of this server still holds the folder's lock.
     fn waiting(&self) -> io::Error {
         let why = format!(
             "work that began in {} earlier has not ended, so the server waits for it \
@@ -989,10 +893,7 @@ impl Disk {
         error
     }
 
-    /// Takes a folder that came back holding this store's marker: locked, and for the blob
-    /// folder made private, through one descriptor. A files area holding only this store's
-    /// pending marker takes it as its marker under the lock; nothing is written in any other
-    /// folder without the marker. It blocks.
+    /// Nothing is written in any folder without the marker.
     fn take_back(&self) -> io::Result<Arc<Area>> {
         let returning = &self.returning;
         let _one_at_a_time = returning
@@ -1080,14 +981,12 @@ impl Disk {
         Ok(area)
     }
 
-    /// The folder to stage in, and its `tmp`.
     fn staging(&self) -> io::Result<(Arc<Area>, Arc<File>)> {
         let area = self.writable()?;
         let tmp = area.tmp()?;
         Ok((area, tmp))
     }
 
-    /// A file of its own for an upload that is arriving.
     pub fn stage(&self) -> io::Result<Staged> {
         let (area, tmp) = self.staging()?;
         let name = Uuid::now_v7().to_string();
@@ -1103,7 +1002,6 @@ impl Disk {
         })
     }
 
-    /// A file of the server's own in `tmp`, which a start empties. It blocks.
     pub fn scratch(&self) -> io::Result<Scratch> {
         let (area, tmp) = self.staging()?;
         let name = Uuid::now_v7().to_string();
@@ -1144,7 +1042,6 @@ impl Disk {
         File::open(self.path_of(hash))
     }
 
-    /// The size of the file a blob would be in, or `None` where there is none.
     pub fn size_of(&self, hash: &Hash) -> io::Result<Option<u64>> {
         if !self.reachable() {
             return Err(Disk::unreachable());
@@ -1156,8 +1053,6 @@ impl Disk {
         }
     }
 
-    /// Reads a blob's file through and answers its size and what it hashes to, with its first
-    /// byte changed when `changed` says so.
     pub fn rehash(&self, hash: &Hash, changed: bool) -> io::Result<Option<(u64, Hash)>> {
         self.rehash_opened(hash, changed, |path| File::open(path))
     }
@@ -1230,7 +1125,6 @@ impl Disk {
         Ok(cleared)
     }
 
-    /// The name and size of each file in `tmp`. It blocks.
     pub fn spool(&self) -> io::Result<Vec<(String, u64)>> {
         let entries = match fs::read_dir(self.root.join(TMP)) {
             Ok(entries) => entries,
@@ -1252,7 +1146,6 @@ impl Disk {
         Ok(files)
     }
 
-    /// Removes a blob's file. One that is not there is already gone.
     pub fn delete(&self, hash: &Hash) -> io::Result<()> {
         let area = self.writable()?;
         let hex = hash.hex();
@@ -1279,7 +1172,6 @@ fn open_at(dir: impl AsFd, name: &str, flags: OFlags) -> rustix::io::Result<File
     .map(File::from)
 }
 
-/// The folder `name` inside `dir`, made where it is not there, and whether it was made.
 fn open_or_make(dir: &File, name: &str) -> io::Result<(File, bool)> {
     match open_at(dir, name, OFlags::DIRECTORY) {
         Ok(found) => return Ok((found, false)),
@@ -1322,7 +1214,6 @@ thread_local! {
     static ROOM: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-/// Runs `run` as if the disk had room for only `bytes` more on this thread.
 #[cfg(test)]
 fn with_room<T>(bytes: usize, run: impl FnOnce() -> T) -> T {
     ROOM.set(Some(bytes));
@@ -1331,7 +1222,6 @@ fn with_room<T>(bytes: usize, run: impl FnOnce() -> T) -> T {
     ran
 }
 
-/// Writes `text` as the file `name` in `dir`, synced with the folder that names it.
 fn write_in(dir: &File, name: &str, text: &str) -> io::Result<()> {
     let mut file = File::from(rustix::fs::openat(
         dir,
@@ -1352,7 +1242,6 @@ fn write_in(dir: &File, name: &str, text: &str) -> io::Result<()> {
     dir.sync_all()
 }
 
-/// The names in the folder `dir`.
 fn names_in(dir: &File) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for entry in rustix::fs::Dir::read_from(dir)? {
@@ -1365,7 +1254,6 @@ fn names_in(dir: &File) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// Removes everything in `dir`.
 fn empty(dir: &File) -> io::Result<()> {
     for name in names_in(dir)? {
         match rustix::fs::unlinkat(dir, name.as_str(), AtFlags::empty()) {
@@ -1383,7 +1271,6 @@ fn empty(dir: &File) -> io::Result<()> {
     Ok(())
 }
 
-/// Empties the folder's `tmp`, where it has one.
 fn empty_tmp(dir: &File) -> io::Result<()> {
     let tmp = match open_at(dir, TMP, OFlags::DIRECTORY) {
         Ok(tmp) => tmp,
@@ -1394,7 +1281,6 @@ fn empty_tmp(dir: &File) -> io::Result<()> {
     tmp.sync_all()
 }
 
-/// The store id in `text`, the marker's contents.
 fn parsed(text: &str, root: &Path) -> Result<Option<String>, Failure> {
     if text.trim().is_empty() {
         return Ok(None);
@@ -1417,7 +1303,6 @@ fn read_marker(root: &Path, place: Place) -> Result<Option<String>, Failure> {
     }
 }
 
-/// The marker in the folder `dir`, which is at `root`.
 fn marker_in(dir: &File, root: &Path, place: Place) -> Result<Option<String>, Failure> {
     match read_in(dir, MARKER) {
         Ok(Some(text)) => parsed(&text, root),
@@ -1426,7 +1311,6 @@ fn marker_in(dir: &File, root: &Path, place: Place) -> Result<Option<String>, Fa
     }
 }
 
-/// Goes when this does, unless it was moved into place.
 #[derive(Debug)]
 pub struct Staged {
     /// Held so the folder stays locked until the upload ends.
@@ -1444,7 +1328,6 @@ impl Staged {
         self.size
     }
 
-    /// Writes and hashes `bytes`. It blocks.
     pub fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         let Some(file) = self.file.as_mut() else {
             return Err(io::Error::other("a staged file was closed"));
@@ -1455,12 +1338,10 @@ impl Staged {
         Ok(())
     }
 
-    /// Opens the file for reading. It blocks.
     pub fn reopen(&self) -> io::Result<File> {
         Ok(open_at(&*self.tmp, &self.name, OFlags::empty())?)
     }
 
-    /// Syncs the file and names it by what it holds. It blocks.
     pub fn seal(&mut self) -> io::Result<Hash> {
         let Some(file) = self.file.take() else {
             return Err(io::Error::other("a staged file was closed"));
@@ -1469,7 +1350,6 @@ impl Staged {
         Ok(Hash::from_digest(&self.hasher.clone().finalize()))
     }
 
-    /// What removes the file, where it was not moved into place by then.
     pub fn unspool(&self) -> Unspool {
         Unspool {
             tmp: self.tmp.clone(),
@@ -1489,8 +1369,6 @@ impl Staged {
     }
 }
 
-/// Removes a staged file from the folder it was staged in; one already placed or removed is not
-/// there.
 #[derive(Debug)]
 pub struct Unspool {
     tmp: Arc<File>,
@@ -1498,7 +1376,6 @@ pub struct Unspool {
 }
 
 impl Unspool {
-    /// It blocks.
     pub fn run(self) {
         let _ = rustix::fs::unlinkat(&*self.tmp, self.name.as_str(), AtFlags::empty());
     }
@@ -1515,8 +1392,6 @@ impl Unspool {
 }
 
 impl Drop for Staged {
-    /// The way out for an upload that was cancelled while it held the file, wherever it was
-    /// dropped.
     fn drop(&mut self) {
         if !self.published {
             self.unspool().soon();
@@ -1524,7 +1399,6 @@ impl Drop for Staged {
     }
 }
 
-/// A file in `tmp` the server writes and reads back. It goes when this does.
 #[derive(Debug)]
 pub struct Scratch {
     _area: Option<Arc<Area>>,
@@ -1581,8 +1455,6 @@ mod tests {
 
     const NO_LOCKS: [i32; 3] = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::ENOLCK];
 
-    /// A files area a backup holds, which then reads as removed, as a share that dropped does,
-    /// and is found so, and is back at its path.
     fn gone_and_back_while_held() -> (TempDir, Disk, Arc<Area>) {
         let parent = TempDir::new().unwrap();
         let root = parent.path().join("files");
@@ -1772,8 +1644,6 @@ mod tests {
         drop(held);
     }
 
-    /// The folder `disk` held, moved away and found gone, and another folder holding the same
-    /// marker now at its path: a disk that came back with another device number.
     fn gone_and_replaced_by_a_copy(parent: &Path, disk: &Disk, root: &Path) -> PathBuf {
         let away = parent.join("away");
         fs::rename(root, &away).unwrap();
@@ -1976,7 +1846,6 @@ mod tests {
         drop(server);
     }
 
-    /// A disk image mounted at a path of the test's own, detached when this is dropped.
     #[cfg(target_os = "macos")]
     struct Mounted(PathBuf);
 
@@ -2088,8 +1957,6 @@ mod tests {
         drop(held);
     }
 
-    /// A files area lent to a second store and found gone by it, then back at its path while the
-    /// first backup still holds its lock.
     #[test]
     fn a_folder_lent_shared_found_gone_and_back_is_never_lent_again() {
         let parent = TempDir::new().unwrap();
@@ -2325,7 +2192,6 @@ mod tests {
         }
     }
 
-    /// Each entry under `root` with its mode, so a test can tell that nothing changed.
     fn entries(root: &Path) -> Vec<(PathBuf, u32)> {
         use std::os::unix::fs::MetadataExt as _;
         let mut found = Vec::new();
@@ -2453,7 +2319,6 @@ mod tests {
         );
     }
 
-    /// A folder holding an upload in progress in `tmp`.
     fn half_written(root: &Path) -> PathBuf {
         let half = root.join(TMP).join("half");
         fs::create_dir_all(root.join(TMP)).unwrap();
@@ -2650,7 +2515,6 @@ mod tests {
         assert!(disk.delete(&hash).is_err());
     }
 
-    /// The id of a marked blob folder no running store holds.
     fn left_marked(root: &Path) -> String {
         Disk::open(root, Place::Blobs, None)
             .unwrap()

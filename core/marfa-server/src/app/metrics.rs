@@ -1,5 +1,3 @@
-//! What the instance holds and what its process costs, counted in one read snapshot per request.
-
 use std::path::{Path, PathBuf};
 
 use rusqlite::Transaction;

@@ -1,5 +1,3 @@
-//! The only SQL of the blob tables.
-
 use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::types::ValueRef;
@@ -12,7 +10,6 @@ use super::references::Row;
 use crate::app::clock::{Unread, readable};
 use crate::app::refusal::{Refusal, Result};
 
-/// What the read rule asks of a row that lends a blob.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lender {
     Item {
@@ -28,7 +25,6 @@ pub enum Lender {
     },
 }
 
-/// A recorded copy: its store, its object there (empty on disk) and whether this server wrote it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
     pub store_id: String,
@@ -52,7 +48,6 @@ pub struct StoreRecord {
     pub locator: String,
     pub attached_at: String,
     pub detached_at: Option<String>,
-    /// Why the store cannot be used while it is in use, from the store itself.
     pub error: Option<String>,
 }
 
@@ -98,7 +93,6 @@ pub fn find(tx: &Transaction<'_>, hash: &Hash) -> Result<Option<Blob>> {
     .transpose()
 }
 
-/// Each distinct lender costs at most four seeks, regardless of duplicate references.
 pub fn lenders<'a, 'c>(tx: &'a Transaction<'c>, hash: &'a Hash) -> Lenders<'a, 'c> {
     Lenders {
         tx,
@@ -127,7 +121,6 @@ const LENDER_AFTER: [&str; 4] = [
 pub struct Lenders<'a, 'c> {
     tx: &'a Transaction<'c>,
     hash: &'a Hash,
-    /// The last answer read, or `None` once the walk has ended.
     after: Option<[String; 4]>,
     /// Only the first query has a bound before any answer is read.
     deepest: usize,
@@ -192,7 +185,6 @@ fn keyed(row: Row<'_>) -> (&'static str, i64, &str, i64) {
     }
 }
 
-/// Each digest the row names, and whether it lends.
 pub fn references(tx: &Transaction<'_>, row: Row<'_>) -> Result<BTreeMap<String, bool>> {
     let (kind, seq, namespace, version) = keyed(row);
     let mut statement = tx.prepare_cached(
@@ -205,7 +197,6 @@ pub fn references(tx: &Transaction<'_>, row: Row<'_>) -> Result<BTreeMap<String,
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
-/// The item type and edge type the read rule asks of a written row.
 fn types(tx: &Transaction<'_>, row: Row<'_>) -> Result<(String, String)> {
     let found = match row {
         Row::Item(seq) | Row::Extension(seq, _) => tx
@@ -224,7 +215,6 @@ fn types(tx: &Transaction<'_>, row: Row<'_>) -> Result<(String, String)> {
     found.ok_or_else(|| Refusal::internal("a reference names a row that is not written"))
 }
 
-/// A reference added takes its blob off the orphan report.
 pub fn reference(tx: &Transaction<'_>, row: Row<'_>, hash: &str, lends: bool) -> Result<()> {
     let (kind, seq, namespace, version) = keyed(row);
     let (item_type, edge_type) = types(tx, row)?;
@@ -261,7 +251,6 @@ pub fn forget(tx: &Transaction<'_>, row: Row<'_>) -> Result<()> {
     Ok(())
 }
 
-/// The item, each of its namespaces and each of its versions.
 pub fn forget_item(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     tx.prepare_cached(
         "DELETE FROM blob_references WHERE kind IN ('item', 'extension', 'version') AND seq = ?1",
@@ -270,7 +259,6 @@ pub fn forget_item(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     Ok(())
 }
 
-/// The version an item leaves behind names what the item named, and lends nothing.
 pub fn keep_version(tx: &Transaction<'_>, seq: i64) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO blob_references \
@@ -291,8 +279,6 @@ pub fn proved(tx: &Transaction<'_>, hash: &str, holder: &str) -> Result<bool> {
         .query_row(params![hash, holder], |row| row.get(0))?)
 }
 
-/// Records what an upload landed: the blob if it is new, the copy if none is recorded, and
-/// the uploader's proof. A recorded blob keeps its type and a recorded copy its times.
 pub fn record_upload(
     tx: &Transaction<'_>,
     blob: &Blob,
@@ -325,7 +311,6 @@ pub fn record_upload(
     find(tx, &blob.hash)?.ok_or_else(|| unread("blob"))
 }
 
-/// Records a blob whose only copy is an object a store already holds, which `record_copy` names.
 pub fn record_found(tx: &Transaction<'_>, blob: &Blob, at: &str) -> Result<()> {
     let size = i64::try_from(blob.size_bytes).map_err(|_| unread("blob size"))?;
     tx.execute(
@@ -384,7 +369,6 @@ fn size_of(size: i64) -> Result<u64> {
     u64::try_from(size).map_err(|_| unread("blob size"))
 }
 
-/// A store found at start is attached, keeping the `attached_at` of its first attachment.
 pub fn attach(tx: &Transaction<'_>, id: &str, kind: &str, locator: &str, at: &str) -> Result<()> {
     tx.execute(
         "INSERT INTO stores (id, kind, locator, attached_at) VALUES (?1, ?2, ?3, ?4) \
@@ -400,7 +384,6 @@ pub fn copies_in(tx: &Transaction<'_>, store: &str) -> Result<i64> {
         .query_row([store], |row| row.get(0))?)
 }
 
-/// How many deletions of bytes wait in `store`, and how many blobs failed to copy to it.
 pub fn leftovers_in(tx: &Transaction<'_>, store: &str) -> Result<(i64, i64)> {
     Ok(tx
         .prepare_cached(
@@ -410,7 +393,6 @@ pub fn leftovers_in(tx: &Transaction<'_>, store: &str) -> Result<(i64, i64)> {
         .query_row([store], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
-/// How many of `hashes` are recorded blobs that nothing keeps.
 pub fn unkept_among<'a>(
     tx: &Transaction<'_>,
     hashes: impl IntoIterator<Item = &'a str>,
@@ -428,8 +410,6 @@ pub fn unkept_among<'a>(
     Ok(unkept)
 }
 
-/// Detaches the store `id` and forgets every copy, failure and deletion it records, answering
-/// how many copies it forgot.
 pub fn forget_store(tx: &Transaction<'_>, id: &str, at: &str) -> Result<usize> {
     let copies = tx.execute("DELETE FROM blob_copies WHERE store_id = ?1", [id])?;
     tx.execute("DELETE FROM blob_copy_failures WHERE store_id = ?1", [id])?;
@@ -444,7 +424,6 @@ pub fn forget_store(tx: &Transaction<'_>, id: &str, at: &str) -> Result<usize> {
     Ok(copies)
 }
 
-/// Every store the configuration no longer names is detached, from now.
 pub fn detach_others(tx: &Transaction<'_>, kept: &[&str], at: &str) -> Result<()> {
     let kept = serde_json::to_string(kept).map_err(|_| unread("store id"))?;
     tx.execute(
@@ -455,7 +434,6 @@ pub fn detach_others(tx: &Transaction<'_>, kept: &[&str], at: &str) -> Result<()
     Ok(())
 }
 
-/// The attached disk store recorded at this folder that holds a copy, where one does.
 pub fn disk_with_copies_at(tx: &Transaction<'_>, locator: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -469,7 +447,6 @@ pub fn disk_with_copies_at(tx: &Transaction<'_>, locator: &str) -> Result<Option
         .optional()?)
 }
 
-/// The object store recorded at this locator: an attached one first, then the latest attached.
 pub fn object_store_at(tx: &Transaction<'_>, locator: &str) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -494,7 +471,6 @@ pub fn folder_at(tx: &Transaction<'_>, locator: &str) -> Result<Option<String>> 
         .optional()?)
 }
 
-/// The backup folder's store the record names attached, where one is.
 pub fn attached_folder(tx: &Transaction<'_>) -> Result<Option<String>> {
     Ok(tx
         .query_row(
@@ -506,7 +482,6 @@ pub fn attached_folder(tx: &Transaction<'_>) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Whether the copy record names a copy in the object store with this id, attached or not.
 pub fn object_store_kept_copies(tx: &Transaction<'_>, id: &str) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM stores s JOIN blob_copies c ON c.store_id = s.id \
@@ -516,14 +491,12 @@ pub fn object_store_kept_copies(tx: &Transaction<'_>, id: &str) -> Result<bool> 
     )?)
 }
 
-/// Whether the registry holds a blob of this hash, written as `sha256:<hex>`.
 pub fn registered(tx: &Transaction<'_>, hash: &str) -> Result<bool> {
     Ok(tx
         .prepare_cached("SELECT 1 FROM blobs WHERE hash = ?1")?
         .exists([hash])?)
 }
 
-/// The hashes `store_id` holds a recorded copy of, among `hashes`.
 pub fn held_in(
     tx: &Transaction<'_>,
     store_id: &str,
@@ -540,7 +513,6 @@ pub fn held_in(
     Ok(held)
 }
 
-/// The copies the copy record names in attached stores.
 pub fn holders(tx: &Transaction<'_>, hash: &Hash) -> Result<Vec<Held>> {
     let mut statement = tx.prepare_cached(
         "SELECT c.store_id, s.kind, c.object, c.written FROM blob_copies c \
@@ -568,7 +540,6 @@ pub fn holders(tx: &Transaction<'_>, hash: &Hash) -> Result<Vec<Held>> {
     Ok(found)
 }
 
-/// Each object comes with whether a recorded copy names it.
 pub fn deletion(tx: &Transaction<'_>, hash: &Hash, store_id: &str) -> Result<Vec<(String, bool)>> {
     let mut statement = tx.prepare_cached(
         "SELECT s.kind, p.object, EXISTS (SELECT 1 FROM blob_copies c \
@@ -629,7 +600,6 @@ pub fn deletion_failed(
     Ok(())
 }
 
-/// Counts a replication run that did not copy the blob into the store.
 pub fn copy_failed(tx: &Transaction<'_>, hash: &Hash, store_id: &str) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO blob_copy_failures (hash, store_id, failures) \
@@ -640,14 +610,10 @@ pub fn copy_failed(tx: &Transaction<'_>, hash: &Hash, store_id: &str) -> Result<
     Ok(())
 }
 
-/// What `record_copy` did with an object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Recorded {
-    /// The object is the store's copy now.
     Copy,
-    /// A copy recorded meanwhile makes the object surplus, and it stays queued for deletion.
     Surplus,
-    /// The blob has left the registry.
     Gone,
 }
 
@@ -682,8 +648,7 @@ pub fn record_copy(
     Ok(Recorded::Copy)
 }
 
-/// Takes a copy out of the copy record and, where the server wrote its bytes, queues their
-/// deletion, in one step.
+/// Removes the copy and queues the deletion of what the server wrote, in one step.
 pub fn remove_copy(
     tx: &Transaction<'_>,
     hash: &Hash,
@@ -709,7 +674,6 @@ pub fn remove_copy(
     }
 }
 
-/// The objects in `store_id` for `hash` the server wrote and queued for deletion.
 pub fn queued_objects(
     tx: &Transaction<'_>,
     hash: &Hash,
@@ -733,7 +697,6 @@ pub fn queued(tx: &Transaction<'_>, hash: &Hash, store_id: &str, object: &str) -
         .exists(params![hash.as_str(), store_id, object])?)
 }
 
-/// A blob of which an attached store holds no copy this server wrote, while some store holds one.
 #[derive(Debug)]
 pub struct Missing {
     pub blob: Blob,
@@ -780,7 +743,6 @@ pub fn missing_count(tx: &Transaction<'_>) -> Result<u64> {
     size_of(count)
 }
 
-/// Deletions waiting in attached stores, the fewest tried and the longest queued first.
 pub fn pending_deletions(
     tx: &Transaction<'_>,
     limit: u64,
@@ -805,7 +767,6 @@ pub fn pending_deletions(
     Ok(found)
 }
 
-/// A copy to check, with the size its blob is recorded at.
 #[derive(Debug)]
 pub struct ToCheck {
     pub hash: Hash,
@@ -814,8 +775,6 @@ pub struct ToCheck {
     pub object: String,
 }
 
-/// Copies in attached stores, never checked first and then the least recently checked, across
-/// every store but those left out.
 pub fn to_check(tx: &Transaction<'_>, left_out: &[String], limit: u64) -> Result<Vec<ToCheck>> {
     let left_out = serde_json::to_string(left_out).map_err(|_| unread("store id"))?;
     let mut statement = tx.prepare_cached(
@@ -871,7 +830,6 @@ pub fn archived(
     Ok(noted > 0)
 }
 
-/// How many copies the store `store_id` keeps archived, as of their last check.
 pub fn archived_count(tx: &Transaction<'_>, store_id: &str) -> Result<u64> {
     let count: i64 = tx
         .prepare_cached(
@@ -898,7 +856,6 @@ pub fn verified(
     Ok(stamped > 0)
 }
 
-/// Whether something keeps the blob `{hash}` names: a row's reference or an open job's properties.
 fn kept(hash: &str) -> String {
     format!(
         "(EXISTS (SELECT 1 FROM blob_references r WHERE r.hash = {hash}) \
@@ -906,7 +863,6 @@ fn kept(hash: &str) -> String {
     )
 }
 
-/// An open job's properties keep each digest they name until the job ends.
 pub fn hold_for_job(tx: &Transaction<'_>, job_id: &str, hash: &str) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO blob_job_holds (hash, job_id) VALUES (?1, ?2) \
@@ -924,8 +880,6 @@ pub fn release_job(tx: &Transaction<'_>, job_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Adds every blob nothing keeps to the report, keeping the time of an earlier report, and
-/// takes off any that something keeps now. Answers the report's size.
 pub fn report_orphans(tx: &Transaction<'_>, at: &str) -> Result<u64> {
     tx.execute(
         &format!(
@@ -956,7 +910,6 @@ pub const UNREAD_ORPHANS: Unread<'static> = Unread {
     scope: "1",
 };
 
-/// Blobs reported at or before `cutoff` that the index says nothing keeps.
 pub fn purge_candidates(tx: &Transaction<'_>, cutoff: &str) -> Result<Vec<Hash>> {
     let mut statement = tx.prepare_cached(&format!(
         "SELECT o.hash FROM blob_orphans o WHERE {} AND o.reported_at <= ?1 \
@@ -978,7 +931,6 @@ pub fn unreport(tx: &Transaction<'_>, hash: &Hash) -> Result<()> {
     Ok(())
 }
 
-/// The rows whose stored properties a digest can stand in, and the column that holds them.
 const NAMING: [(&str, &str); 4] = [
     ("items", "properties"),
     ("item_extensions", "data"),
@@ -986,8 +938,7 @@ const NAMING: [(&str, &str); 4] = [
     ("item_versions", "properties"),
 ];
 
-/// Of `candidates` (the hex of each), those a stored row names, read from the rows themselves
-/// in one pass rather than from the index.
+/// Read from the rows themselves, not the index.
 pub fn named(tx: &Transaction<'_>, candidates: &HashSet<String>) -> Result<HashSet<String>> {
     let windows: HashSet<&[u8]> = candidates.iter().map(|hex| hex.as_bytes()).collect();
     let mut found = HashSet::new();

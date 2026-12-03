@@ -1,5 +1,3 @@
-//! The owner's mapping of a plugin connector's kinds, and the rewrites the owner asks of it.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -60,7 +58,6 @@ fn stale(version: i64) -> Refusal {
     .with_detail("version", version)
 }
 
-/// The installed plugin and its connector, as the caller may learn of them.
 fn connector_for(
     tx: &Transaction<'_>,
     caller: &Caller,
@@ -112,7 +109,6 @@ fn saved(tx: &Transaction<'_>, plugin: &str) -> Result<Option<Saved>> {
     .transpose()
 }
 
-/// The types each kind was mapped onto before, by kind.
 fn former_targets(tx: &Transaction<'_>, plugin: &str) -> Result<BTreeMap<String, Vec<String>>> {
     let mut statement = tx.prepare_cached(
         "SELECT kind, type_id FROM connector_former_targets WHERE plugin = ?1 \
@@ -129,7 +125,6 @@ fn former_targets(tx: &Transaction<'_>, plugin: &str) -> Result<BTreeMap<String,
     Ok(former)
 }
 
-/// The types a rewrite moves a kind's items from: its own type and its former targets.
 fn moves_from(
     connector: &Connector,
     kinds: &Kinds,
@@ -149,7 +144,6 @@ fn moves_from(
         .collect()
 }
 
-/// The kinds each open rewrite names, oldest first. A request that does not read names none.
 fn rewrite_kinds_of(tx: &Transaction<'_>, plugin: &str) -> Result<Vec<Option<Vec<String>>>> {
     let mut statement = tx
         .prepare_cached("SELECT kinds FROM connector_rewrites WHERE plugin = ?1 ORDER BY number")?;
@@ -161,7 +155,6 @@ fn rewrite_kinds_of(tx: &Transaction<'_>, plugin: &str) -> Result<Vec<Option<Vec
     Ok(held)
 }
 
-/// The rewrites asked of the plugin's connector that it has not cleared, oldest first.
 fn rewrites_of(
     tx: &Transaction<'_>,
     plugin: &str,
@@ -228,7 +221,6 @@ fn answered(
     }))
 }
 
-/// The saved mapping's version, 0 with none saved, and how many rewrites wait on the connector.
 pub(crate) fn standing(tx: &Transaction<'_>, plugin: &str) -> Result<(i64, i64)> {
     let version: Option<i64> = tx
         .prepare_cached("SELECT version FROM connector_mappings WHERE plugin = ?1")?
@@ -240,7 +232,6 @@ pub(crate) fn standing(tx: &Transaction<'_>, plugin: &str) -> Result<(i64, i64)>
     Ok((version.unwrap_or(0), rewrites))
 }
 
-/// The `target_type` of `kind` in the mapping in force, or `None` for a kind the connector lacks.
 pub(crate) fn target_of(
     tx: &Transaction<'_>,
     plugin: &str,
@@ -254,8 +245,6 @@ pub(crate) fn target_of(
 
 static REPORTED: Mutex<BTreeSet<(String, &'static str)>> = Mutex::new(BTreeSet::new());
 
-/// Logs once per plugin that its connector or mapping does not read, so its key reaches nothing
-/// through the mapping.
 fn unread(plugin: &str, what: &'static str) {
     let first = REPORTED
         .lock()
@@ -321,7 +310,6 @@ fn is_system(type_id: &str) -> bool {
     type_id.split('.').next() == Some("system")
 }
 
-/// Records the target a save moves each kind off, unless it is one of the connector's own types.
 fn record_former_targets(
     tx: &Transaction<'_>,
     plugin: &str,
@@ -512,7 +500,6 @@ pub async fn rewrite(app: &App, caller: &Caller, name: String, body: Value) -> R
     .await
 }
 
-/// The number of the rewrite a `rewrite/done` body says the connector carried out.
 fn done_number(body: &Value) -> Result<i64> {
     let problem = |path: &str, message: &str| Problem {
         path: path.to_string(),
@@ -634,7 +621,6 @@ pub struct Archived {
     kinds: Value,
     former: BTreeMap<String, Vec<String>>,
     rewrites: Vec<ArchivedRewrite>,
-    /// Its line in `instance.ndjson.gz`.
     line: usize,
 }
 
@@ -645,7 +631,6 @@ struct ArchivedRewrite {
     requested_at: String,
 }
 
-/// An archived mapping line. From archive version 4 it carries `former_targets` and `rewrites`.
 pub fn archived(body: &Value, line: usize, archive: u64) -> std::result::Result<Archived, String> {
     let held = body.as_object().ok_or("is not an object")?;
     let plugin = held
@@ -787,8 +772,6 @@ fn refused_line(line: &Archived, message: String) -> Refusal {
         .with_detail("plugin", line.plugin.as_str())
 }
 
-/// Stores each archived mapping whose plugin the instance holds and has none saved for, judged as
-/// a save judges it, against the types as restored and the restoring caller's write.
 pub fn restore(
     tx: &Transaction<'_>,
     archived: &[Archived],

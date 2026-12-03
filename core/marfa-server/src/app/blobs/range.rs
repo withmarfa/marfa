@@ -1,13 +1,7 @@
-//! The one byte range a read honors.
-
-/// What a read answers for the `Range` it was sent.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Slice {
-    /// The whole blob: no range, or one the server does not read.
     Whole,
-    /// Bytes `first` through `last`, both inside the blob.
     Part { first: u64, last: u64 },
-    /// A range that starts at or past the end, or ends before it starts.
     Unsatisfiable,
 }
 

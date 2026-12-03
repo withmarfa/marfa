@@ -1,13 +1,9 @@
-//! The one rate limiter, in memory: fixed windows, each opened by its first attempt.
-
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Most windows a family holds beside its pinned ones; the families together bound the table.
 const ROOM: usize = 8_192;
 const PRUNE_EVERY_MS: i64 = 1_000;
 
-/// The families of lanes a credential is counted in.
 pub const REQUESTS: &str = "requests";
 pub const KEY_OPERATIONS: &str = "key-operations";
 pub const FILE_FETCHES: &str = "file-fetches";
@@ -41,7 +37,6 @@ impl Lane {
         }
     }
 
-    /// One credential's allowance in the window the instance sets.
     pub fn credential(family: &'static str, handle: &str, limit: u64, window_ms: u64) -> Lane {
         Lane::new(
             family,
@@ -52,7 +47,6 @@ impl Lane {
     }
 }
 
-/// What `Retry-After` and `retry_after_seconds` hold: whole seconds, rounded up, from one to a day.
 pub fn retry_seconds(wait_ms: i64) -> i64 {
     wait_ms
         .saturating_add(999)
@@ -67,7 +61,6 @@ struct Window {
     ends_ms: i64,
 }
 
-/// `keys` and `by_end` share each key's one allocation.
 #[derive(Debug, Default)]
 struct Family {
     pinned: HashMap<String, Window>,
@@ -90,7 +83,6 @@ impl Family {
         Some(key)
     }
 
-    /// A key once pinned stays pinned while its window lasts.
     fn record(&mut self, lane: &Lane, window: Window) {
         if let Some(held) = self.pinned.get_mut(&lane.key) {
             *held = window;
@@ -173,7 +165,6 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    /// Counts up to the first refusing lane; a refusal is the ms to the latest spent lane.
     pub fn admit(&self, now_ms: i64, lanes: &[Lane]) -> Option<i64> {
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         windows.prune(now_ms);
@@ -207,7 +198,6 @@ impl Limiter {
         }
     }
 
-    /// The ms to the latest end among `lanes` that are spent, counting nothing.
     pub fn spent(&self, now_ms: i64, lanes: &[Lane]) -> Option<i64> {
         let windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         lanes
@@ -223,8 +213,6 @@ impl Limiter {
         windows.live(lane, now_ms).map_or(0, |window| window.count)
     }
 
-    /// Takes one attempt back from each lane whose window was already open at `admitted_ms`,
-    /// leaving every window's end where it was.
     pub fn give_back(&self, admitted_ms: i64, now_ms: i64, lanes: &[Lane]) {
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         for lane in lanes {
@@ -239,7 +227,6 @@ impl Limiter {
         }
     }
 
-    /// Drops every window of `family` whose key `matches`.
     pub fn forget(&self, family: &'static str, matches: impl Fn(&str) -> bool) {
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(held) = windows.families.get_mut(family) {

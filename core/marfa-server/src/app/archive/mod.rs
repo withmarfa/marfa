@@ -36,9 +36,7 @@ pub use spool::Sealed;
 use spool::{Lines, Spooled};
 
 pub const VERSION: u64 = 5;
-/// What a manifest names itself, so a reader knows the archive for one before reading its version.
 pub const FORMAT: &str = "marfa-archive";
-/// The most a manifest, or one line of a line file, may hold.
 pub const LINE_CAP: usize = 64 * 1024 * 1024;
 /// The entries an archive holds, in the order it holds them, before its `blobs/` entries.
 pub const ENTRIES: [&str; 7] = [MANIFEST, FILES, INSTANCE, ITEMS, VERSIONS, EDGES, ROWS];
@@ -54,7 +52,6 @@ const PAGE: i64 = 500;
 const EDGE_PAGE: i64 = 1000;
 /// A page takes items while their stored size is under this, and always at least one.
 const PAGE_BYTES: usize = 256 * 1024;
-/// What an item's line takes beyond its stored properties and extensions.
 const LINE_BYTES: usize = 1024;
 const QUEUED: usize = 4;
 
@@ -64,7 +61,6 @@ pub struct Body {
     finished: Option<oneshot::Receiver<()>>,
 }
 
-/// The sending task's end of a `Body`.
 struct Sender {
     chunks: mpsc::Sender<Bytes>,
     finished: oneshot::Sender<()>,
@@ -105,23 +101,17 @@ impl Body {
     }
 }
 
-/// What the items of one segment need of the credential that sends them.
 #[derive(Clone, Debug, Default)]
 struct ItemNeed {
-    /// Each row's type and source.
     rows: BTreeSet<(String, String)>,
     namespaces: BTreeSet<String>,
-    /// The types of the snapshots carried, and of the rows a cascade mark names.
     types: BTreeSet<String>,
 }
 
-/// What the instance lines of one segment need of the credential that sends them.
 #[derive(Clone, Debug, Default)]
 struct InstanceNeed {
     permissions: Vec<Permission>,
-    /// For each source a line names, the types of the carried rows behind it.
     sources: BTreeMap<String, BTreeSet<String>>,
-    /// The type and source of each row a line names.
     rows: BTreeSet<(String, String)>,
     /// Each vendor a line names, judged at send on the types registered then.
     vendors: BTreeSet<String>,
@@ -135,18 +125,13 @@ impl InstanceNeed {
     }
 }
 
-/// The edge types of one segment's edges, each with its from item's type.
 #[derive(Clone, Debug, Default)]
 struct EdgeNeed(BTreeSet<(String, String)>);
 
-/// What the rows of one segment need of the credential that sends them.
 #[derive(Clone, Debug, Default)]
 struct RowNeed {
-    /// Each row's item's type and source.
     hosts: BTreeSet<(String, String)>,
-    /// The types of the items the carried values name.
     types: BTreeSet<String>,
-    /// Whether a carried value names an item no longer held.
     unheld: bool,
 }
 
@@ -163,26 +148,21 @@ struct Prepared<R = Spooled<RowNeed>> {
     blobs: Vec<(Carried, String)>,
 }
 
-/// A part of a backup's rows: written by this run, or a stored part whose mark its tables still
-/// have.
 pub enum RowPart {
     Written { sealed: Sealed, mark: String },
     Reused(Part),
 }
 
-/// A part a backup names, with its bytes where this run wrote them.
 pub struct Out {
     pub part: Part,
     pub bytes: Option<Sealed>,
 }
 
-/// A backup ready to store: the archive's manifest and its parts, in order.
 pub struct Parted {
     pub archive: Map<String, Value>,
     pub parts: Vec<Out>,
 }
 
-/// One line of `files.ndjson.gz`.
 #[derive(serde::Serialize)]
 struct FileLine {
     hash: String,
@@ -195,22 +175,17 @@ const CARRIED: &str = "carried";
 const NOT_CARRIED: &str = "not_carried";
 const LOST: &str = "lost";
 
-/// A backup read from its snapshot and not yet sent.
 pub struct Taken {
     pub created_at: Stamp,
     pub changes: i64,
-    /// Each file its rows name that the registry held in its snapshot.
     pub files: Vec<String>,
-    /// The files the backup store held a recorded copy of.
     pub in_store: Vec<String>,
     prepared: Prepared<Vec<RowPart>>,
-    /// The lines of `files.ndjson.gz`, in order of hash, before the lost files are known.
     listing: Vec<FileLine>,
     scratch: Scratch,
 }
 
 impl Taken {
-    /// The backup's parts, its `files.ndjson.gz` naming as lost each file in `lost`.
     pub async fn parts(self, app: &Arc<App>, lost: &[String]) -> Result<Parted> {
         let Taken {
             prepared,
@@ -275,7 +250,6 @@ fn spool_files(
     files.finish()
 }
 
-/// Refuses a line of `entry` that no restore would read; an item's or an edge's names it instead.
 fn fits(entry: &str, line: u64, text: &str, cap: usize) -> Result<()> {
     if text.len() > cap {
         return Err(Refusal::internal(&format!(
@@ -287,16 +261,12 @@ fn fits(entry: &str, line: u64, text: &str, cap: usize) -> Result<()> {
     Ok(())
 }
 
-/// What a backup's snapshot gave beside its lines.
 struct Snapshot {
     changes: i64,
-    /// The files the backup store held a recorded copy of.
     in_store: Vec<String>,
-    /// The files the registry held.
     files: Vec<String>,
 }
 
-/// What the selection's snapshot gave: the line files, the blobs the rows name, and the counts.
 struct Selected<R> {
     instance: Spooled<InstanceNeed>,
     items: Spooled<ItemNeed>,
@@ -305,15 +275,12 @@ struct Selected<R> {
     rows: R,
     row_count: u64,
     counts: Map<String, Value>,
-    /// The stored values left out because they do not read.
     unreadable: Vec<&'static str>,
     listed: Vec<Carried>,
-    /// The files a carried `blob_ref` names that no blob record holds.
     missing: BTreeSet<String>,
     backup: Option<Snapshot>,
 }
 
-/// The build that writes an archive, as its manifest names it.
 pub fn writer() -> String {
     format!("marfa-server {}", super::instance::VERSION)
 }
@@ -322,7 +289,6 @@ fn print(value: &impl serde::Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| Refusal::internal("an export line did not print"))
 }
 
-/// The items of the page after `after`: at most `limit`, ending once they store `PAGE_BYTES`.
 fn page(read: &Reader<'_, '_>, ask: &Ask, after: i64, limit: i64) -> Result<Vec<i64>> {
     let chosen = query::selected(read, ask, after, limit)?;
     let taken = cut(chosen.iter().map(|next| next.stored));
@@ -333,7 +299,6 @@ fn page(read: &Reader<'_, '_>, ask: &Ask, after: i64, limit: i64) -> Result<Vec<
         .collect())
 }
 
-/// How many of the items, of these stored sizes, one page takes.
 fn cut(sizes: impl IntoIterator<Item = usize>) -> usize {
     let mut held = 0usize;
     sizes
@@ -350,7 +315,6 @@ fn line_value(line: &str) -> Result<Value> {
     serde_json::from_str(line).map_err(|_| Refusal::internal("an export line did not read back"))
 }
 
-/// Whether the credential `read` stands on reads every part of `row` the line shows.
 fn reads_row(read: &Reader<'_, '_>, row: &Archived) -> Result<bool> {
     let caller = &read.caller;
     Ok(caller.may_read_type(&row.type_id)
@@ -388,7 +352,6 @@ fn enforcement_unreadable() -> Refusal {
 }
 
 impl App {
-    /// The most one archive line may hold, which the writer and the reader both keep to.
     pub fn archive_line_cap(&self) -> usize {
         self.faults
             .limit(ARCHIVE_LINE_LANE)
@@ -586,14 +549,12 @@ impl App {
     }
 }
 
-/// The bulk body limit the line checks hold properties to, and the most one line may hold.
 #[derive(Clone, Copy)]
 struct Caps {
     bulk: usize,
     line: usize,
 }
 
-/// Reads the whole selection in one snapshot, checking each row as a restore would.
 fn select<W: RowSink>(
     read: &Reader<'_, '_>,
     ask: &Ask,
@@ -988,7 +949,6 @@ fn select<W: RowSink>(
     })
 }
 
-/// Where a selection writes the rows it reads, answering them and how many lines they hold.
 trait RowSink: Send + 'static {
     type Out: Send + 'static;
 
@@ -1000,7 +960,6 @@ trait RowSink: Send + 'static {
     ) -> Result<(Self::Out, u64)>;
 }
 
-/// Checks a row as a restore would, as line `at` of `rows.ndjson.gz`, and prints it.
 fn row_text(row: &ArchivedRow, at: u64, cap: usize) -> Result<String> {
     checks::row(&row.line, at as usize).map_err(|refused| {
         Refusal::internal(&format!(
@@ -1013,7 +972,6 @@ fn row_text(row: &ArchivedRow, at: u64, cap: usize) -> Result<String> {
     Ok(text)
 }
 
-/// An export's rows, in one line file.
 struct WholeRows {
     scratch: Scratch,
     room: Room,
@@ -1135,7 +1093,6 @@ mod tests {
         assert_eq!(cut([10, large, 10]), 2);
     }
 
-    /// Pages each item once, in order, whatever the sizes and the cursor's place.
     #[test]
     fn paging_by_bytes_neither_skips_nor_repeats_an_item() {
         let mut state = 0x9e37_79b9_u64;

@@ -6,7 +6,6 @@ impl Caller {
         self.level_on(Axis::Profile, field) >= Level::Read
     }
 
-    /// A direct caller holds every profile field; a key or an app holds what its map names.
     pub fn require_profile(&self, field: &str, level: Level) -> Result<()> {
         if self.level_on(Axis::Profile, field) >= level {
             return Ok(());

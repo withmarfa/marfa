@@ -65,8 +65,6 @@ impl Caller {
         .with_detail("required", level.word()))
     }
 
-    /// Registering takes the metadata map; replacing a type takes it too where `schema.write`
-    /// is not held; everything else takes `schema.write`.
     pub fn require_door(&self, registry: SchemaKind, door: Door) -> Result<()> {
         let by_map = match door {
             Door::Register => true,
@@ -87,7 +85,6 @@ impl Caller {
         }
     }
 
-    /// Agents follow guidance, so the owner writes it: locally, by own key or recent sign-in.
     pub fn require_guidance(
         &self,
         stored: Option<&str>,

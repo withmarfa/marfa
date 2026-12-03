@@ -4,12 +4,10 @@ use super::{Caller, Level, Permission};
 use crate::app::refusal::{Code, Refusal, Result};
 
 impl Caller {
-    /// Whether this is the key a registration was made under. An app's token is no key's.
     pub fn is_connector_key(&self, key_id: &str) -> bool {
         matches!(self, Caller::Key(key) if key.id == key_id)
     }
 
-    /// The host whose own key this is: only a host's key holds `connectors.host`.
     pub fn host_id(&self) -> Option<&str> {
         match self {
             Caller::Key(key) if key.grants.permissions.contains(&Permission::ConnectorsHost) => {
@@ -23,7 +21,6 @@ impl Caller {
         self.holds(Permission::ConnectorsManage)
     }
 
-    /// A registration is made under a working key and no other credential.
     pub fn require_registering_key(&self) -> Result<()> {
         if matches!(self, Caller::Key(_)) {
             Ok(())
@@ -35,7 +32,6 @@ impl Caller {
         }
     }
 
-    /// Whether the registration is one this caller may see.
     pub fn sees_connector(&self, key_id: &str) -> bool {
         self.is_connector_key(key_id) || self.manages_connectors()
     }
@@ -63,15 +59,12 @@ impl Caller {
     }
 }
 
-/// What a plugin's connector key reaches through its mapping, read from the mapping in force.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mapped {
-    /// Each enabled kind's target type, with the tier a new item of it takes.
     tiers: Vec<(String, String)>,
     /// The enabled target types that are none of the kinds' own types: the key's type map alone
     /// decides those.
     reach: Vec<String>,
-    /// Each former target an open rewrite moves own items from, with the target they move onto.
     returning: Vec<(String, String)>,
 }
 
@@ -100,7 +93,6 @@ impl Mapped {
         mapped
     }
 
-    /// Opens `from` while a rewrite moves the connector's items of a kind from it onto `to`.
     pub fn returning(&mut self, from: String, to: String) {
         let held = (from, to);
         if !self.returning.contains(&held) {
@@ -142,19 +134,16 @@ impl Caller {
         }
     }
 
-    /// A plugin's connector key, on a type its mapping lands a kind on, for an item under its own source.
     fn mapped_onto(&self, type_id: &str, source: &str) -> bool {
         self.mapped(source)
             .is_some_and(|mapped| mapped.writes(type_id))
     }
 
-    /// A plugin's connector key whose mapping lets it read its own items of `type_id`.
     pub fn reads_mapped(&self, type_id: &str) -> bool {
         matches!(self, Caller::Key(key)
             if key.mapped.as_ref().is_some_and(|mapped| mapped.reads(type_id)))
     }
 
-    /// Reads an item of `type_id` under `source`, through the type map or the mapping.
     pub fn may_read_item(&self, type_id: &str, source: &str) -> bool {
         self.may_read_type(type_id)
             || self
@@ -162,18 +151,15 @@ impl Caller {
                 .is_some_and(|mapped| mapped.reads(type_id))
     }
 
-    /// Holds an agreement on an item of `type_id` under `source`, through the type map or the mapping.
     pub fn may_hold_agreement(&self, type_id: &str, source: &str) -> bool {
         self.may_read_type(type_id) || self.mapped_onto(type_id, source)
     }
 
-    /// Moves its own item off a former target onto `to`, as an open rewrite of its kind asks.
     pub fn moves_back(&self, from: &str, source: &str, to: &str) -> bool {
         self.mapped(source)
             .is_some_and(|mapped| mapped.returns(from, to))
     }
 
-    /// Writes an item of `type_id` under `source`, through the type map or the mapping.
     pub fn require_item_type(&self, type_id: &str, source: &str, level: Level) -> Result<()> {
         if self.mapped_onto(type_id, source) {
             return Ok(());
@@ -181,7 +167,6 @@ impl Caller {
         self.require_type(type_id, level)
     }
 
-    /// A cascading edge onto an item of `type_id` under `source`, through the type map or the mapping.
     pub fn require_cascade_onto(&self, type_id: &str, source: &str) -> Result<()> {
         if self.mapped_onto(type_id, source) {
             return Ok(());
@@ -189,7 +174,6 @@ impl Caller {
         self.require_cascade_to(type_id)
     }
 
-    /// The caller as a door that reads by the type map alone answers it.
     pub fn by_type_map(&self) -> Caller {
         match self {
             Caller::Key(key) => {
@@ -202,7 +186,6 @@ impl Caller {
         }
     }
 
-    /// A key whose source a plugin's connector holds.
     pub fn is_plugin_connector(&self) -> bool {
         matches!(self, Caller::Key(key) if key.mapped.is_some())
     }
@@ -212,8 +195,6 @@ impl Caller {
             if key.mapped.as_ref().is_some_and(Mapped::reaches_any))
     }
 
-    /// The tier a new item takes when its write names none: a plugin's connector key's mapping
-    /// decides it, any other key's `default_tier`.
     pub fn tier_for(&self, type_id: &str) -> Option<&str> {
         let key = self.key()?;
         match &key.mapped {
@@ -222,7 +203,6 @@ impl Caller {
         }
     }
 
-    /// The connector's own key reads its mapping as it runs; otherwise it takes `connectors.manage`.
     pub fn require_mapping_reader(&self, source: Option<&str>) -> Result<()> {
         let own =
             matches!((self, source), (Caller::Key(key), Some(source)) if key.source == source);

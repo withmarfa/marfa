@@ -1,16 +1,13 @@
 use super::{Axis, Caller, Level, Permission};
 
-/// What a key or an app's token is and may do, as the overview tells it.
 pub struct Described {
     pub app: bool,
     pub label: Option<String>,
-    /// Type patterns by level: write, read, none; unknown stored levels deny.
     pub types: [Vec<String>; 3],
     pub permissions: Vec<Permission>,
 }
 
 impl Caller {
-    /// Only a key or an app's token is a credential; the owner and the local command are not.
     pub fn described(&self) -> Option<Described> {
         let (key, app) = match self {
             Caller::Key(key) => (key, false),

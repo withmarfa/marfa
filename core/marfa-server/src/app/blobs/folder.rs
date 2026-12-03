@@ -1,7 +1,3 @@
-//! The backup folder the owner names: each backup's manifest under `backups/<instance id>/`, the
-//! parts manifests name under `backup-parts/<instance id>/`, and a copy of each file under
-//! `files/<instance id>/`, a disk store of its own.
-
 use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Write as _};
@@ -29,10 +25,8 @@ pub const PARTS: &str = "backup-parts";
 pub const FILES: &str = "files";
 const PARTIAL: &str = ".partial";
 
-/// The files area's lock, which keeps other servers out of the backup folder while it is kept.
 pub type Lock = Arc<disk::Area>;
 
-/// The two folders per instance a backup is written to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Area {
     Backups,
@@ -52,18 +46,13 @@ impl Area {
 pub struct Folder {
     root: PathBuf,
     instance: String,
-    /// Replaced only when the owner adopts a folder whose files area lost its marker.
     files: RwLock<Arc<Disk>>,
-    /// The files area with its links resolved when opened, so every path to it shares one claim.
     claim_key: PathBuf,
     /// The store id of an adopt's claim for a store the record does not name, kept since the
     /// files area takes no locks and the claim may be another server's.
     kept: Mutex<Option<String>>,
-    /// An adopt's claim that did not settle, held with its lock until a follow settles it.
     unsettled: Mutex<Option<disk::Claim>>,
-    /// A temporary file staged before this is a leftover of a process that ended.
     started: SystemTime,
-    /// The lock a backup writing here holds, for its writes once the store lets the folder go.
     writing: Mutex<Weak<disk::Area>>,
 }
 
@@ -74,7 +63,6 @@ fn claiming() -> std::sync::MutexGuard<'static, BTreeSet<PathBuf>> {
     CLAIMING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Ends an area's claim when its blocking work ends or never runs.
 struct Claiming(PathBuf);
 
 impl Drop for Claiming {
@@ -83,28 +71,19 @@ impl Drop for Claiming {
     }
 }
 
-/// Why work on the files area through [`Folder::within`] gave no answer.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Unanswered {
-    /// Other work on the area has not ended, so this work never started.
     Busy,
     /// The work did not answer in time; it goes on, and what it answers goes to its `abandon`.
     Late,
 }
 
-/// What the folder holds when the owner asks to adopt it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Adoptable {
-    /// Its files area holds this store's marker, so there is nothing to adopt.
     Held,
-    /// The folder `backup_path` names is not there.
     Missing,
-    /// Its files area holds the marker of the store with this id.
     Foreign(String),
-    /// Its files area takes no locks and holds the claim of another adopt, for the store with
-    /// this id.
     Claimed(String),
-    /// Its files area holds no marker.
     Unmarked,
 }
 
@@ -117,7 +96,6 @@ fn born(meta: &Metadata) -> Option<String> {
     Some(format!("{}.{:09}", born.as_secs(), born.subsec_nanos()))
 }
 
-/// Names the operating system or a desktop gives entries it makes in any folder it opens.
 fn made_by_the_system(name: &str) -> bool {
     name.starts_with("._")
         || name.starts_with(".Trash")
@@ -151,8 +129,6 @@ fn kind_of(kind: fs::FileType) -> &'static str {
 
 type Entry = (String, &'static str, u64);
 
-/// The entries of `folder` but `own` and the system's, by name, kind and inode, sorted; `None`
-/// where `folder` is not there.
 fn entries_of(folder: &Path, own: &[&str]) -> io::Result<Option<Vec<Entry>>> {
     let listed = match fs::read_dir(folder) {
         Ok(listed) => listed,
@@ -185,9 +161,7 @@ fn add_entries(print: &mut Fingerprint, found: Option<&[Entry]>) {
     }
 }
 
-/// Whether `path` is missing, or a folder on `device` that holds nothing in `inside`, which
-/// adopting fills the same as one the claim makes. Not following a symbolic link, so a link or
-/// another volume in its place is not empty.
+/// Not following a symbolic link, so a link or another volume in its place is not empty.
 fn empty_place(path: &Path, device: u64, inside: Option<&[Entry]>) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -198,7 +172,6 @@ fn empty_place(path: &Path, device: u64, inside: Option<&[Entry]>) -> io::Result
     }
 }
 
-/// Adds `path` as absent where it is `empty`, and otherwise by kind, device and inode.
 fn add_place(print: &mut Fingerprint, path: &Path, empty: bool) -> io::Result<()> {
     if empty {
         print.text("absent");
@@ -216,7 +189,6 @@ fn started(error: impl std::fmt::Display) -> Failure {
     Failure::start(error.to_string())
 }
 
-/// `path` with its symbolic links resolved as far as it exists.
 fn resolved(path: &Path) -> PathBuf {
     let mut existing = path;
     let mut rest = Vec::new();
@@ -234,19 +206,13 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// What a settlement did with an adopt's claim.
 enum Settled {
     Promoted(Disk),
     Undone,
-    /// A claim for a store the record does not name, in a files area that takes no locks.
     Kept(String),
-    /// A claim no record names.
     Unrecorded,
 }
 
-/// Settles `claim`, held under its files area's lock, against `recorded`, the store the record
-/// names there: promoted where it is that store, and otherwise removed, unless the area takes
-/// no locks and the claim may be another server's. It blocks.
 fn settled(claim: &disk::Claim, recorded: Option<&str>) -> io::Result<Settled> {
     match recorded {
         Some(recorded) if claim.id() == recorded => {
@@ -265,8 +231,7 @@ fn settled(claim: &disk::Claim, recorded: Option<&str>) -> io::Result<Settled> {
     }
 }
 
-/// Removes `claim`, which the record does not name, unless its files area takes no locks: the
-/// claim there may since be another server's, so it is kept and its store id answered. It blocks.
+/// Where the files area takes no locks the claim may since be another server's, so it is kept and its store id answered. It blocks.
 fn given_up(claim: &disk::Claim) -> io::Result<Option<String>> {
     if let Some(why) = claim.unlocked() {
         tracing::warn!(
@@ -281,8 +246,6 @@ fn given_up(claim: &disk::Claim) -> io::Result<Option<String>> {
     Ok(None)
 }
 
-/// The store the record names at the files area `area`, where an adopt left its claim there
-/// before it could make it the marker, and the id of a claim kept for another store. It blocks.
 fn settled_at_start(area: &Path, recorded: &str) -> (Option<Disk>, Option<String>) {
     let waiting = Disk::unmounted(recorded.to_string(), area.to_path_buf(), Place::BackupFiles);
     let settled = match waiting.pending(area) {
@@ -424,8 +387,6 @@ impl Folder {
             .clone()
     }
 
-    /// Lets another server take the folder once the backup under way ends. Answers the locks that
-    /// hold it until then, for a store opened on the same folder again to share or wait for.
     pub fn let_go(&self) -> Vec<Weak<disk::Area>> {
         self.unsettled
             .lock()
@@ -461,30 +422,20 @@ impl Folder {
         }
     }
 
-    /// Whether the folder is the one the server took: its files area holds this store's marker,
-    /// taken from the claim of an adopt that recorded the store where it still waits. It blocks.
     pub fn reachable(&self) -> bool {
         self.files().reached()
     }
 
-    /// This instance's files area.
     pub fn area(&self) -> PathBuf {
         self.root.join(FILES).join(&self.instance)
     }
 
-    /// Whether the files area holds the marker of the store `id`; `None` where it cannot be read.
-    /// It blocks.
     pub fn holds_marker(&self, id: &str) -> Option<bool> {
         Disk::marked(&self.area())
             .ok()
             .map(|found| found.as_deref() == Some(id))
     }
 
-    /// What adopting would take: the folder, by device, inode and birth time; `files/` and this
-    /// instance's files area, each absent or by kind, device and inode; and the entries of all
-    /// three, by name, kind and inode. The entries the operating system makes and the server's
-    /// own are left out. Either folder reads as absent where it is missing or an empty folder on
-    /// the backup folder's own device, as the claim makes it. It blocks.
     pub fn fingerprint(&self) -> io::Result<String> {
         let meta = fs::metadata(&self.root)?;
         let (files, area) = (self.root.join(FILES), self.area());
@@ -509,7 +460,6 @@ impl Folder {
         Ok(print.finish())
     }
 
-    /// What adopting the folder would meet. It blocks.
     pub fn adoptable(&self) -> io::Result<Adoptable> {
         if self.reachable() {
             return Ok(Adoptable::Held);
@@ -529,7 +479,6 @@ impl Folder {
         })
     }
 
-    /// Whether work on the files area started through [`Folder::within`] has not ended.
     pub fn claim_unended(&self) -> bool {
         claiming().contains(&self.claim_key)
     }
@@ -570,8 +519,6 @@ impl Folder {
         }
     }
 
-    /// Claims the files area for the store `id`, making the folders it is in where they are
-    /// missing. It blocks.
     pub fn claim(&self, id: &str) -> io::Result<disk::Claim> {
         if !self.root.is_dir() {
             return Err(io::Error::new(
@@ -585,8 +532,6 @@ impl Folder {
         self.files().claim(&area, id)
     }
 
-    /// Gives up `claim`, an adopt's own claim that recorded nothing, and answers whether it was
-    /// kept, as a claim in a files area that takes no locks is. It blocks.
     pub fn give_up(&self, claim: &disk::Claim) -> io::Result<bool> {
         let Some(id) = given_up(claim)? else {
             return Ok(false);
@@ -618,10 +563,6 @@ impl Folder {
         }
     }
 
-    /// Holds `claim`, with its files area's lock, for the next follow to settle against the
-    /// record, while the folder still holds it. One the folder no longer holds is let go, so
-    /// the next follow settles from what the area holds and does not try the claim again for
-    /// good.
     pub fn hold_unsettled(&self, claim: disk::Claim) {
         if !claim.waits() {
             tracing::warn!(
@@ -635,7 +576,6 @@ impl Folder {
             .unwrap_or_else(PoisonError::into_inner) = Some(claim);
     }
 
-    /// Makes `disk` the files area's store, and lets the one it replaces go.
     pub fn swap(&self, disk: Disk) {
         disk.wait_for(self.files().locks());
         let old = std::mem::replace(
@@ -645,13 +585,7 @@ impl Folder {
         old.let_go();
     }
 
-    /// Settles a claim an adopt left in the files area against `recorded`, the store the record
-    /// names there: the claim held since the adopt where the area is still the folder it holds,
-    /// and otherwise one read from the area. A files area that is not there has nothing to
-    /// settle now: a claim for the store the record names becomes the marker once it is back.
-    /// Whether or not the claim settles, a store the record names in place of the one in use is
-    /// used from then on, unmounted until a folder holding its marker is back, so the record is
-    /// never written back to the store it replaced. It blocks.
+    /// Whether or not the claim settles, a store the record names in place of the one in use is used from then on, unmounted until a folder holding its marker is back, so the record is never written back to the store it replaced. It blocks.
     pub fn settle(&self, recorded: Option<String>) -> io::Result<()> {
         let area = self.area();
         let held = self
@@ -696,8 +630,6 @@ impl Folder {
         }
     }
 
-    /// The store id of an adopt's claim the server kept, since the files area takes no locks,
-    /// while the files area still holds it. It blocks.
     pub fn kept_claim(&self) -> Option<String> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let id = kept.clone()?;
@@ -730,14 +662,11 @@ impl Folder {
         self.root.join(area.name()).join(instance)
     }
 
-    /// The files directly in `instance`'s folder of `area`, by name, with each one's size and
-    /// stamp. It blocks.
     pub fn list_in(&self, area: Area, instance: &str) -> io::Result<Vec<(String, u64, String)>> {
         self.checked()?;
         listed(&self.folder_of(area, instance))
     }
 
-    /// Every backup in an instance's folder, as its folder and name, and its size. It blocks.
     pub fn list_all(&self) -> io::Result<Vec<(Vec<String>, u64)>> {
         self.checked()?;
         let entries = match fs::read_dir(self.root.join(BACKUPS)) {
@@ -759,8 +688,6 @@ impl Folder {
         Ok(found)
     }
 
-    /// The file `name` in `instance`'s folder of `area`, with its size and stamp as it was
-    /// opened, where the folder holds it. It blocks.
     pub fn open_in(
         &self,
         area: Area,
@@ -778,7 +705,6 @@ impl Folder {
         }
     }
 
-    /// The copy of `hash` in `instance`'s files area, where there is one. It blocks.
     pub fn open_copy(&self, instance: &str, hash: &Hash) -> io::Result<Option<File>> {
         self.checked()?;
         let hex = hash.hex();
@@ -795,15 +721,12 @@ impl Folder {
         }
     }
 
-    /// The size of the copy of `hash` in `instance`'s files area, where there is one. It blocks.
     pub fn copy_size(&self, instance: &str, hash: &Hash) -> io::Result<Option<u64>> {
         self.open_copy(instance, hash)?
             .map(|file| file.metadata().map(|meta| meta.len()))
             .transpose()
     }
 
-    /// Deletes `name` from this instance's folder of `area`; one not there is already gone. It
-    /// blocks.
     pub fn delete(&self, area: Area, name: &str) -> io::Result<()> {
         self.checked()?;
         let _lock = self.writing()?;
@@ -832,8 +755,6 @@ impl Folder {
         Ok(cleared)
     }
 
-    /// A temporary file beside `name` in this instance's folder of `area`, made with the folders
-    /// above it inside the named folder. It blocks.
     fn partial(&self, area: Area, name: &str) -> io::Result<Partial> {
         self.checked()?;
         let lock = self.writing()?;
@@ -858,7 +779,6 @@ impl Folder {
     }
 }
 
-/// Removes the partial files in `own`. It blocks.
 fn clear_partials(own: &Path) -> io::Result<usize> {
     let entries = match fs::read_dir(own) {
         Ok(entries) => entries,
@@ -883,7 +803,6 @@ fn clear_partials(own: &Path) -> io::Result<usize> {
     Ok(cleared)
 }
 
-/// Makes one folder whose parent must exist; one already there is kept.
 fn make_inside(path: &Path) -> io::Result<()> {
     match fs::create_dir(path) {
         Ok(()) => {
@@ -918,7 +837,6 @@ pub fn stamp(meta: &Metadata) -> String {
     stamp
 }
 
-/// Files directly in `folder` whose names a listing may read, by name, size and stamp.
 fn listed(folder: &Path) -> io::Result<Vec<(String, u64, String)>> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
@@ -942,7 +860,6 @@ fn listed(folder: &Path) -> io::Result<Vec<(String, u64, String)>> {
     Ok(found)
 }
 
-/// A file of a backup being written; it goes when this does, unless it was given its name.
 struct Partial {
     target: PathBuf,
     folder: PathBuf,
@@ -950,7 +867,6 @@ struct Partial {
     file: Option<File>,
     placed: bool,
     lock: Lock,
-    /// The files area `lock` was taken on.
     area: PathBuf,
 }
 
@@ -962,8 +878,6 @@ impl Partial {
         }
     }
 
-    /// Syncs the bytes, gives them the backup's name and syncs the folder that names them.
-    /// Answers the file's stamp under its name.
     fn place(&mut self) -> io::Result<String> {
         let Some(file) = self.file.take() else {
             return Err(io::Error::other("a partial backup was closed"));
@@ -988,8 +902,6 @@ impl Drop for Partial {
     }
 }
 
-/// A file of a backup written whole under a temporary name, which no listing reads until it is
-/// placed.
 pub struct Written {
     partial: Partial,
     pub size: u64,
@@ -1006,7 +918,6 @@ impl Written {
     }
 }
 
-/// Writes a file of a backup to a temporary name in this instance's folder of `area`.
 pub async fn write(
     folder: Arc<Folder>,
     area: Area,
@@ -1036,7 +947,6 @@ fn full() -> io::Error {
     io::Error::new(io::ErrorKind::StorageFull, "No space left on device")
 }
 
-/// `bytes` that fail as a full disk would after their first chunk, where the fault says so.
 pub fn filling(bytes: ByteStream, faults: Arc<Faults>) -> ByteStream {
     let mut first = true;
     bytes
@@ -1050,7 +960,6 @@ pub fn filling(bytes: ByteStream, faults: Arc<Faults>) -> ByteStream {
         .boxed()
 }
 
-/// A folder at `root` whose files area went unmounted, as `open` takes it.
 #[cfg(test)]
 pub(crate) fn unmounted_at(root: &Path) -> Arc<Folder> {
     let area = root.join(FILES).join("instance");
@@ -1070,8 +979,6 @@ pub(crate) fn unmounted_at(root: &Path) -> Arc<Folder> {
     })
 }
 
-/// A folder at `root` the record names as the store `recorded`, whose files area holds an
-/// adopt's claim for `pending`.
 #[cfg(test)]
 pub(crate) fn claimed_for(root: &Path, recorded: &str, pending: &str) -> Arc<Folder> {
     let folder = unmounted_at(root);
@@ -1499,7 +1406,6 @@ mod tests {
         marker
     }
 
-    /// Lets the claim waiting on `marker` go on, having written `sent` to it.
     async fn release(marker: &Path, sent: &[u8]) {
         use std::os::unix::fs::OpenOptionsExt as _;
         let mut writer = None;
@@ -1546,7 +1452,6 @@ mod tests {
         }
     }
 
-    /// Claims `folder`'s files area for `id` as an adopt does, undoing a claim given up on.
     async fn claim_within(
         folder: &Arc<Folder>,
         id: &str,
@@ -1565,7 +1470,6 @@ mod tests {
             .ok()
     }
 
-    /// A claim on a folder at `root` is given up on; a folder at `other` then tries to claim.
     async fn claimed_beside(root: &Path, other: &Path) -> (bool, bool, Arc<Folder>) {
         let marker = stalling(root);
         let pending = root.join(FILES).join("instance").join(disk::PENDING);

@@ -26,7 +26,6 @@ use crate::settings::registry::{CORS_ORIGINS, SIGN_IN_ADDRESS};
 
 #[derive(Clone, Debug, Default)]
 pub struct Visit {
-    /// The connection's own address; `None` on the private socket.
     pub peer: Option<IpAddr>,
     /// The caller's address as the listener believes it, which may come from a proxy's header.
     pub address: Option<IpAddr>,

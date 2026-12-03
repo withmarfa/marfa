@@ -67,14 +67,12 @@ fn escaped(text: &str) -> String {
     out
 }
 
-/// Where `kept` sends a browser that names nowhere it may go.
 pub const HOME: &str = "/";
 
 pub fn kept(value: &str, origin: &str) -> String {
     judged(value, origin).unwrap_or_else(|| HOME.to_string())
 }
 
-/// Where a browser goes for `value`, or `None` where it names nowhere it may go.
 pub fn judged(value: &str, origin: &str) -> Option<String> {
     let trimmed = value.trim_matches(|c: char| c <= ' ');
     let text: String = trimmed
@@ -108,12 +106,10 @@ pub fn judged(value: &str, origin: &str) -> Option<String> {
     Some(escaped(&format!("{resolved}{tail}")))
 }
 
-/// `text` as one value in a query string.
 pub fn encoded(text: &str) -> String {
     url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
 }
 
-/// The sign-in page, then `back`, a value `kept` has read.
 pub fn through_sign_in(back: &str) -> String {
     format!("/auth/sign-in?return_to={}", encoded(back))
 }

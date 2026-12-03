@@ -22,11 +22,9 @@ use crate::app::blobs::carry::{self, Carried};
 use crate::app::faults::HOLD_EXPORT_CHECK;
 use crate::app::items::{Reader, reading};
 
-/// How many bytes of a blob pass between asking whether the credential still reads it.
 const BLOB_CHECK_BYTES: usize = 1024 * 1024;
 
 enum Stop {
-    /// The client left or stopped reading; nobody is there to tell.
     Gone,
     Failed(io::Error),
 }
@@ -46,7 +44,6 @@ struct Out<'a> {
     caller: &'a Caller,
     sender: &'a Sender,
     mtime: u64,
-    /// How long the reader may take no bytes before the archive is given up on.
     idle: Duration,
 }
 
@@ -281,7 +278,6 @@ fn rows_need(need: &RowNeed) -> Judge {
     })
 }
 
-/// Whether the export's credential still reads one segment.
 type Judge = Box<dyn Fn(&Reader<'_, '_>) -> crate::app::refusal::Result<bool> + Send>;
 
 async fn read(file: Option<File>, at: u64, end: u64) -> Result<(File, Vec<u8>), Stop> {

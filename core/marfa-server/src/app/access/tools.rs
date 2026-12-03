@@ -2,7 +2,6 @@ use super::{Axis, Caller, Level, Permission};
 
 macro_rules! admin_tasks {
     ($($task:ident => [$($permission:ident),+];)*) => {
-        /// A group of `/mcp/admin` tools, opened by holding any one of its permissions.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum AdminTask {
             $($task,)*
@@ -37,7 +36,6 @@ admin_tasks! {
 }
 
 impl AdminTask {
-    /// Every permission that opens an `/mcp/admin` tool, each once.
     pub fn permissions() -> Vec<Permission> {
         let mut all: Vec<Permission> = Vec::new();
         for permission in Self::ALL.iter().flat_map(|task| task.opened_by()) {

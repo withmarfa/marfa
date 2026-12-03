@@ -17,7 +17,6 @@ use super::refusal::{Refusal, Result};
 
 const GENERATION: &str = "catalog_generation";
 
-/// Where a type came from: Marfa itself, a registration, or a plugin's install.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Origin {
     Platform,
@@ -41,7 +40,6 @@ impl Origin {
         }
     }
 
-    /// The `plugin_name` and `plugin_version` a row stores.
     pub fn columns(&self) -> (Option<&str>, Option<&str>) {
         match self {
             Origin::Plugin { name, version } => (Some(name), Some(version)),
@@ -94,7 +92,6 @@ impl Catalog {
         self.unreadable.iter().any(|held| held == id)
     }
 
-    /// A subtype inherits the field, never the link.
     pub fn link_field(&self, type_id: &str) -> Option<&str> {
         self.types.get(type_id)?.get("link_field")?.as_str()
     }
@@ -117,7 +114,6 @@ impl Catalog {
         self.edge_kinds.values()
     }
 
-    /// The catalog of an instance that registers nothing beside what the build ships.
     #[cfg(test)]
     pub fn shipped() -> Catalog {
         let rows: Vec<Obj> = builtin::shipped_types()
@@ -134,8 +130,7 @@ impl Catalog {
         }
     }
 
-    /// This catalog with `types` and `edge_types` registered beside it, as a restore judges
-    /// the rows of an archive before it writes the archive's registrations.
+    /// Registered beside this one, so a restore judges an archive's rows before it writes its registrations.
     pub fn with_registered(&self, types: &[Obj], edge_types: &[Obj]) -> Result<Catalog> {
         let mut rows: Vec<Obj> = self.types.rows().values().cloned().collect();
         let mut provenance = self.provenance.clone();
@@ -331,7 +326,6 @@ pub fn current(
     Ok(loaded)
 }
 
-/// Installs the shipped types, and brings an installed row up to the shipped definition.
 pub fn reconcile(tx: &Transaction<'_>, at: &str) -> Result<()> {
     let shipped = builtin::shipped_types()
         .map_err(|error| Refusal::internal(&format!("the shipped types do not read: {error}")))?;
@@ -381,8 +375,7 @@ impl App {
         current(&self.catalog, tx, snapshot)
     }
 
-    /// Called once a write that changed the catalog has committed. A reader that finds
-    /// the shared catalog behind publishes it itself, so a failure here costs nothing.
+    /// A reader that finds the shared catalog behind publishes it itself, so a failure here costs nothing.
     pub async fn publish_catalog(&self) {
         let cache = self.catalog_handle();
         let published = self

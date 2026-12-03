@@ -1,5 +1,3 @@
-//! Which blobs a row's properties name.
-
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
@@ -7,7 +5,6 @@ use serde_json::{Map, Value};
 const HEX_LEN: usize = 64;
 const ESCAPED_HEX: &str = "3a";
 
-/// Every digest a string in `properties` holds, at any depth, as `sha256:` and its hex.
 pub fn digests(properties: &Map<String, Value>) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for value in properties.values() {
