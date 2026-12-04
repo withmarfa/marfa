@@ -532,6 +532,54 @@ If `PATCH /edges/{id}` moves no end and names no `properties`, then the server M
 
 **Tests:** `compliance/edge-move.test.ts › refuses an update that moves no end and names no properties`.
 
+## The fingerprint of an edge
+
+An edge's fingerprint is computed as an item's is (`versions/fingerprint-form` to `versions/fingerprint-strings`). The server keeps no history of an edge, so a write names its base by the edge's current version and fingerprint. A write that names a `version` and no `fingerprint` is judged on its version alone.
+
+### `edges/fingerprint`
+
+The server MUST answer an edge's `fingerprint` beside its `version` wherever it answers the edge's `version`.
+
+**Reason:** a server restored to an earlier point can hold another edge content under the number a reader holds. This covers a read, a listing, the answer to a write, a bulk entry's result, an event, a hydration, inline edges on an item and the `current` of a `409`.
+
+**Tests:** waiting on #3832.
+
+### `edges/fingerprint-fields`
+
+The server MUST answer as an edge's `fingerprint` the fingerprint of the `edge_type`, `from_id`, `to_id` and `properties` it answers beside it, and of nothing else.
+
+**Reason:** these are what a write changes when it moves the edge's version. A move of an end changes `from_id` or `to_id`, and an update of `properties` changes `properties`, so each gives another fingerprint.
+
+**Tests:** waiting on #3832.
+
+### `edges/update-fingerprint`
+
+If `PATCH /edges/{id}` names the edge's current `version` and a `fingerprint` other than the edge's, then the server MUST answer `409 version_conflict`, as `edges/update-stale` answers a stale version.
+
+**Reason:** an edge has no history to merge against (`versions/edge-stale-bare`), so a write whose base holds other content is refused, and the writer reapplies its change over the `current` the answer carries.
+
+**Tests:** waiting on #3832.
+
+### `edges/delete-fingerprint`
+
+If `DELETE /edges/{id}` names the edge's current `version` and a `fingerprint` query parameter other than the edge's, then the server MUST answer `409 version_conflict`, as `edges/delete-stale` answers a stale version.
+
+**Tests:** waiting on #3832.
+
+### `edges/bulk-fingerprint`
+
+If a `POST /edges/bulk` entry under `mode: upsert` names a triple an edge holds, that edge's current `version` and a `fingerprint` other than the edge's, then the server MUST refuse the entry `version_conflict`, as `edges/bulk-version-stale` refuses a stale version.
+
+**Tests:** waiting on #3832.
+
+### `edges/fingerprint-order`
+
+When an edge write that names a `fingerprint` or `from_fingerprint` meets more than one of the answers this chapter gives it, the server MUST ask whether each is in its form where it asks whether the `version` or `from_version` beside it is well formed, and whether each is the one the server holds where it asks whether that `version` or `from_version` is stale.
+
+**Reason:** a fingerprint is part of the base its version names, so `edges/create-order` and `edges/delete-order` keep their order.
+
+**Tests:** waiting on #3832.
+
 ## Moving an end of an edge
 
 A move changes the `from_id` or the `to_id` of an edge in place, so a child changes parent, a message its thread and a successor its predecessor in one write.

@@ -244,6 +244,64 @@ When an unbound raw-text or binary file at an item's placement contains differen
 
 **Tests:** `device/folders-contract-extra-c.test.ts › makes a raw file with different bytes at an unbound placement a new item`, `device/folders-contract-extra-c.test.ts › makes a binary file with different bytes at an unbound placement a new item`.
 
+### `folder-files/identity-placement-bytes-base`
+
+When a device binds a file to an item under `folder-files/identity-placement-bytes`, a device MUST record as the file's base the version and fingerprint of the item whose bytes it matched.
+
+**Reason:** a `.txt` note or a file item carries no ID line or version line, so a folder added again finds it by its path and its bytes, and the item it matched holds the content the file was made from.
+
+**Tests:** waiting on #3461.
+
+### `folder-files/identity-placement-copy`
+
+When a device makes a file a new item under `folder-files/identity-placement-different`, a device MUST create it as a conflicted copy of the item at that placement (`device/conflicted-copy-shape`).
+
+**Reason:** a file at an item's placement whose bytes differ from the item's may hold a change the server never took, as after a folder is removed and added again, so it is kept beside the item and linked to it rather than as an unrelated item.
+
+**Tests:** waiting on #3461.
+
+## A file whose base is unproven
+
+A file's base is unproven where the file names an item, by an ID line or a `marfa_version` line, and the folder's record holds no version and fingerprint for it that the server holds, as after a folder is added again over a directory another copy or instance wrote.
+
+### `folder-files/unproven-same-adopted`
+
+When a device meets a file whose base is unproven and whose content equals the item's at the version the file names or at the item's current version, a device MUST bind the file to the item and record that version and its fingerprint as the file's base, sending no edit of the item's content.
+
+**Reason:** the content is the same, so nothing is lost and nothing is sent. A Markdown document or a `.txt` note is compared by the bytes a pull would write for that version, and a file item by its bytes' hash.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-different-copy`
+
+When a device meets a file whose base is unproven and whose content differs from the item's at the version the file names and at the item's current version, a device MUST create a conflicted copy holding the file's content (`device/conflicted-copy-shape`) and bind the file to it, before any scan sends anything of the file, leaving the item as the server holds it.
+
+**Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and a person compares them.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-adds-only`
+
+When a device sends what a file whose base is unproven names of tags, links, placement or the executable bit, a device MUST add only the tags, links and placements the item lacks, and set the executable bit only where the item lacks it.
+
+**Reason:** what the file names may be older than the item, so it adds the person's work without taking another writer's away.
+
+**Tests:** waiting on #3834.
+
+### `folder-files/unproven-removes-nothing`
+
+When a file whose base is unproven lacks a tag, a link or a placement the item holds, or the executable bit the item has, a device MUST NOT remove it from the item.
+
+**Reason:** an absence in a file whose base is unproven may be a tag, a link or a placement added since by another writer, never a removal the person made.
+
+**Tests:** waiting on #3834.
+
+### `folder-files/unproven-state-kept`
+
+When a device meets a file whose base is unproven, a device MUST NOT trash, restore or move the state of the item it names.
+
+**Tests:** waiting on #3834.
+
 ## Placement
 
 ### `folder-files/placement-path`
@@ -1129,6 +1187,14 @@ When a device sends what a program wrote to a file with a `marfa_version` line t
 **Reason:** what the program wrote is based on the file it held, not on the file the pull wrote, so an edit another machine made since then meets it as any concurrent edit does, and neither is lost.
 
 **Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a file it set aside as an edit of the version the file held, so another machine's edit meanwhile is kept`, `› keeps a file it set aside where it cannot tell whether a program writes to it, and puts back what the program wrote`.
+
+### `folder-files/write-retained-put-back-kinds`
+
+When a device sends what a program wrote to a `.txt` note or a file item that it moved back from a name of the form `.marfa-kept-<id>.tmp`, a device MUST send it as an edit of the version and fingerprint the folder's record held for the file when the device moved it out.
+
+**Reason:** neither carries a `marfa_version` line, so the record is the only mark of the version the program's buffer was made from.
+
+**Tests:** waiting on #3373.
 
 ### `folder-files/write-retained-beside`
 

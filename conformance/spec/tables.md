@@ -928,7 +928,7 @@ If a key may not read an item, then the server MUST answer each door under `/ite
 
 When a write changes a row, the server MUST give the row a `version`, a whole number of at most 2^53 - 1, greater than every `version` it has given a row.
 
-**Reason:** a reader that holds a version knows whether the row is still in the state it read. A row deleted and put again under its ID takes a greater version, so no two states of a row share one. A write is any batch or undo, and a batch may give the rows it changes one version.
+**Reason:** a reader that holds a version knows whether the row has been written since it read it. A row deleted and put again under its ID takes a greater version. A server restored to an earlier point, or whose clock was set back, can give a version again to other values, so the version with the row's `fingerprint` (`tables/row-fingerprint`), not the version alone, says the row holds what the reader read. A write is any batch or undo, and a batch may give the rows it changes one version.
 
 **Tests:** `compliance/table-rows-version.test.ts › raises a row's version on each write that changes it, an undo included`, `› gives a row deleted and put again under its id a greater version`.
 
@@ -967,6 +967,30 @@ When a batch applies a `put` or a `patch` to a row the table held before the bat
 **Reason:** a writer that changed columns of a row it had read learns whether another write came between.
 
 **Tests:** `compliance/table-rows-version.test.ts › answers a row's version on a read and a page, with or without columns, and in a batch's results`.
+
+### `tables/row-fingerprint`
+
+The server MUST answer each row's `fingerprint` beside its `version` wherever it answers the row's `version`.
+
+**Reason:** a row's version is given from the time and the versions the server holds (`tables/row-version-time`), and neither survives a restore or a clock set back with certainty, so a reader tells the values it read from other values under the same number by the fingerprint. This covers a read, a page, a batch's results and an event.
+
+**Tests:** waiting on #3832.
+
+### `tables/row-fingerprint-values`
+
+The server MUST answer as a row's `fingerprint` the fingerprint, computed as `versions/fingerprint-form` to `versions/fingerprint-strings` state, of every value the row holds in `values`, whatever `columns` the read names.
+
+**Reason:** `refs` is derived from the values, and the `columns` a read names chooses what is answered, not what the row holds.
+
+**Tests:** waiting on #3832.
+
+### `tables/row-fingerprint-withheld`
+
+When the server answers a row with a column named in `withheld`, the server MUST answer the row's `fingerprint` as `null`.
+
+**Reason:** a fingerprint of values that include one the key may not read would let the key test a guess at that value.
+
+**Tests:** waiting on #3832.
 
 ## Deleting a row by its version
 
@@ -1009,6 +1033,28 @@ The server MUST compare the `version` a `delete` names in the write that applies
 **Reason:** no other write lands between the comparison and the delete.
 
 **Tests:** `compliance/table-rows-version.test.ts › lands only one of a patch and a delete that race on one version without losing the patch`.
+
+### `tables/rows-delete-fingerprint`
+
+If a `delete` names the `version` and a `fingerprint` other than the one its row had before the batch, then the server MUST answer `409 row_changed`, as `tables/rows-delete-version-changed` answers another version, with the row's `fingerprint` before the batch beside its `version` in `details.rows`.
+
+**Reason:** after a restore the row can hold other values under the version the writer read, and the delete would remove what it never saw.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-delete-fingerprint-alone`
+
+If a `delete` names a `fingerprint` without a `version`, or one that is not in the form `versions/fingerprint-form` gives, then the server MUST answer `400 validation_error` naming `operations.<index>.fingerprint`.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-delete-fingerprint-withheld`
+
+If a `delete` names a `fingerprint` for a row holding a value the server would withhold from the writing key on a read of the row, then the server MUST answer `403 forbidden` with `details.operation` naming the operation, as `tables/rows-withheld-write` answers an `expect` on such a column.
+
+**Reason:** the key is answered no fingerprint for the row (`tables/row-fingerprint-withheld`), and a delete that compared one would tell it whether its guess at the withheld value was right.
+
+**Tests:** waiting on #3832.
 
 ### `tables/rows-delete-version-refused`
 

@@ -1,6 +1,6 @@
 # Versions
 
-An item carries a `version` that starts at 1 and moves with each write to its fields. The server keeps a snapshot of the item as it stood at each version it left, so that a write based on an earlier version is merged over what arrived since, or refused with a `409`.
+An item carries a `version` that starts at 1 and moves with each write to its fields. The server keeps a snapshot of the item as it stood at each version it left, so that a write based on an earlier version is merged over what arrived since, or refused with a `409`. Beside each version the server keeps a fingerprint of the fields that version counts, because a server restored to an earlier point gives a version number again to other content, and only the number and the fingerprint together say what a write was made from.
 
 ## The version of an item
 
@@ -275,6 +275,222 @@ When a credential sends `GET /items/{id}` with `include=versions`, the server MU
 When snapshots are left out of a page of `GET /items/{id}/versions`, the server MUST fill the page with the snapshots after them, up to the `limit`.
 
 **Tests:** `compliance/version-reach.test.ts › pages the history and fills a page past what the key may not read`.
+
+## The fingerprint of a version
+
+A fingerprint is a digest of a canonical encoding of what a version counts. The encoding is of the value each field holds, so the bytes a value was sent, stored or archived in do not change it. The same encoding gives the fingerprint of an edge (`edges/fingerprint-fields`) and of a row (`tables/row-fingerprint-values`).
+
+### `versions/fingerprint-item`
+
+The server MUST answer an item's `fingerprint` beside its `version` wherever it answers the item's `version`.
+
+**Reason:** a reader that holds a version and its fingerprint can tell the state it read from another state under the same number, which a server restored to an earlier point gives. This covers a read, a listing, the answer to a write, a bulk entry's result, an event, a hydration and the `current` and `ancestor` of a `409`.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-fields`
+
+The server MUST answer as an item's `fingerprint` the fingerprint of the `type`, `tier`, `occurred_at`, `source_id` and `properties` it answers beside it, and of nothing else.
+
+**Reason:** these are the fields whose change moves the version (`versions/update-step`). Tags, extensions, the state, edges, `updated_at` and the writer move no version (`versions/metadata-keeps-version`, `versions/state-keeps-version`), so they leave the fingerprint as it is. Whatever path makes a version, a create, an update, a merge, a resolution, a conflicted copy, a move to another type, a job or a restore, the fingerprint is that of what it stored.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-snapshot`
+
+When the server answers a snapshot, the server MUST carry as its `fingerprint` the fingerprint of the `type`, `tier`, `occurred_at`, `source_id` and `properties` the snapshot records.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-same-version`
+
+The server MUST answer one `fingerprint` for a version of an item, as the item while it holds that version and as the snapshot once it has left it.
+
+**Reason:** the item at a version and the snapshot of that version are one state, so a writer's base is found in the history by the number and the fingerprint it holds.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-form`
+
+The server MUST answer a `fingerprint` as the scheme number `1`, a colon, and the 64 lowercase hexadecimal digits of the SHA-256 digest of the canonical encoding this section states.
+
+**Reason:** the scheme number tells a later encoding from this one. A fingerprint is compared whole, so no reader decodes it.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-parsed`
+
+When the server computes a fingerprint, the server MUST compute it from the value each field holds, and not from the bytes the value was sent, stored or archived in.
+
+**Reason:** a request body, the database and an archive line can spell one value in different ways, and one value has one fingerprint.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-key-order`
+
+When the server encodes an object for a fingerprint, the server MUST encode its members in ascending order of their keys, compared by Unicode code point.
+
+**Reason:** the server keeps the order in which a writer gave the keys, and a restore keeps the order an archive gives them. The order is not content, so two objects with the same members give one fingerprint.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-null`
+
+When the server encodes a value for a fingerprint, the server MUST encode a member or a field that holds `null` apart from one that is absent.
+
+**Reason:** the server holds a `null` on a property its type does not declare as the value it is (`items/create-null-optional`), so an item that holds one differs from an item that lacks it. Each of the five fields `versions/fingerprint-fields` names is encoded whether or not it holds a value.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-number-text`
+
+When the server encodes a number for a fingerprint, the server MUST encode it as the text the server answers for it under `items/property-number-kept`.
+
+**Reason:** the server holds a number as the double it names and answers it in the shortest digits that read back as that double, so `1`, `1.0`, `1e0` and `10E-1` all encode as `1`, `1e21` as `1e+21`, and `-0` as `0`. A value an archive line spells in any of these forms gives the fingerprint the exporting server answered.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-number-exact`
+
+When the server encodes a whole number it holds as an integer, the server MUST encode its exact decimal digits, and not the digits of the nearest double.
+
+**Reason:** a write keeps only a whole number whose digits read back exactly (`items/property-number-exact`), but a restore can bring in one past 2^53 that does not. Two such numbers that one double rounds to are different values to every reader, and a conversion through a double would give them one fingerprint.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-strings`
+
+When the server encodes a string for a fingerprint, the server MUST encode its exact sequence of Unicode code points, without normalization.
+
+**Reason:** two strings that look alike but differ in code points are different values to a search, a file and a comparison.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-occurred-at`
+
+When the server encodes an item's `occurred_at` for a fingerprint, the server MUST encode the UTC time it stores, at millisecond precision, as `items/occurred-at-utc` gives it.
+
+**Reason:** a time written with an offset and the same time a restore rewrote to UTC (`archive/restore-dates-utc`) name one instant.
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-reach`
+
+When the server leaves a snapshot out of an answer to a credential under `versions/reach-left-out` or `versions/reach-include`, the server MUST NOT answer that snapshot's fingerprint to that credential in any answer.
+
+**Reason:** a fingerprint is derived from the snapshot's properties, which the credential may not read, so it falls under the same reach as the properties. No `409` carries it either, since a snapshot the credential may not read is never answered as `ancestor` (`versions/ancestor-unreadable`).
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-upgrade`
+
+When the server opens a data directory whose items, snapshots, edges or rows hold no fingerprint, the server MUST give each the fingerprint of what it holds before it answers a request.
+
+**Reason:** every answer carries a fingerprint, and every write is judged by one, so no version is left without one after an upgrade.
+
+**Tests:** waiting on #3832.
+
+## A write that names a fingerprint
+
+A write names its base, the version it was made from, and may name beside it the fingerprint it holds for that version: `fingerprint` beside `version` in the body of `PATCH /items/{id}`, `POST /items`, an entry of `POST /items/bulk`, `PATCH /edges/{id}` and an entry of `POST /edges/bulk`, and in a `delete` of a table batch; `fingerprint` beside the `version` query parameter of `POST /items/{id}/transition`, `DELETE /items/{id}`, `POST /items/{id}/purge` and `DELETE /edges/{id}`; and `from_fingerprint` beside `from_version` on `POST /edges` and `DELETE /edges/{id}`. A base whose version the server holds with another fingerprint, now or in the history, or that the server holds no snapshot of, is unproven, and the server merges nothing against it. A write that names no fingerprint is judged on its version alone.
+
+### `versions/base-fingerprint-form`
+
+If a write names a `fingerprint` or a `from_fingerprint` that is not in the form `versions/fingerprint-form` gives, a scheme other than `1` included, then the server MUST answer `400 validation_error` naming it, or refuse a bulk entry `validation_error`.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-alone`
+
+If a write names a `fingerprint` without a `version`, or a `from_fingerprint` without a `from_version`, then the server MUST answer `400 validation_error` naming it, or refuse a bulk entry `validation_error`.
+
+**Reason:** a fingerprint is the content of the version a write names, and it names nothing on its own.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-absent`
+
+When a write names a `version` and no `fingerprint`, the server MUST judge it on the version alone, as the rest of this chapter states.
+
+**Reason:** a client that keeps no fingerprint, such as a script, keeps working, judged by number with what that misses after a restore.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-match`
+
+When a write names a `version` and the `fingerprint` the server holds for that version, the server MUST judge it as a write that names that version alone.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-unproven`
+
+If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and names a `version` with a `fingerprint` other than the one the server holds for that version, the item's current version included, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** after a restore a version can hold other content than the writer read under its number. The server holds nothing of what the writer's base was, so no merge can be proved, and a write on the current version would overwrite content the writer never saw. The writer compares content itself, as a device does (`device/restored-release-copy`, `folder-files/unproven-different-copy`).
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-never-merged`
+
+When a write names a `version` with a `fingerprint` other than the one the server holds for that version, the server MUST NOT merge or resolve the write, whatever `conflict` it names.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-create`
+
+If `POST /items` names a natural key that a live item holds, a `version`, and a `fingerprint` other than the one the server holds for that version, then the server MUST answer `409 ancestor_unavailable`.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-bulk`
+
+If an entry of `POST /items/bulk` under `mode: upsert` names a natural key that a live item holds, a `version`, and a `fingerprint` other than the one the server holds for that version, then the server MUST refuse the entry `ancestor_unavailable`.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-bare`
+
+If `PATCH /items/{id}` carries only `edges`, or only `retype: true` with the item's own type, and names the item's current `version` with a `fingerprint` other than the item's, then the server MUST answer `409 version_conflict` with the envelope `versions/stale-bare-envelope` states.
+
+**Reason:** the write carries no field to merge, so the server looks up no snapshot, as `versions/stale-bare` says of a version the item no longer holds.
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-unreadable`
+
+If a write names a `fingerprint` with a `version` whose snapshot is of a type the credential may not read, then the server MUST answer `409 ancestor_unavailable`, or refuse a bulk entry `ancestor_unavailable`, whether or not the fingerprint is that snapshot's.
+
+**Reason:** an answer that turned on the fingerprint would tell the credential whether its guess at a snapshot it may not read was right (`versions/fingerprint-reach`).
+
+**Tests:** waiting on #3832.
+
+### `versions/base-fingerprint-order`
+
+When a write that names a `fingerprint` meets more than one of the answers this chapter gives it, the server MUST ask whether the fingerprint is in its form where it asks whether the `version` is a whole number, and whether it is the server's for the version named where it asks for a failed exact version precondition in an exact write, for a version other than the item's where nothing writes the item in a write that carries nothing to merge, and for a version no snapshot the credential may read covers in any other write.
+
+**Reason:** the fingerprint is part of the base the version names, so it is asked in the place `versions/update-order` and `versions/create-order` give the version, and neither order changes.
+
+**Tests:** waiting on #3832.
+
+### `versions/exact-fingerprint`
+
+If `PATCH /items/{id}` names `version_match: exact`, the item's current `version` and a `fingerprint` other than the item's, then the server MUST answer `409 version_conflict` with the envelope `versions/exact-envelope` states, before attempting a merge, including under `conflict=auto`.
+
+**Reason:** an exact write is based on content the writer inspected (`versions/exact-match`), and the same number holding other content after a restore is not that content.
+
+**Tests:** waiting on #3832.
+
+### `versions/lifecycle-fingerprint`
+
+If `POST /items/{id}/transition`, `DELETE /items/{id}` or `POST /items/{id}/purge` names the item's current `version` and a `fingerprint` query parameter other than the item's, then the server MUST answer `409 version_conflict`, with the envelope `versions/from-exact-envelope` states, before moving the item or anything its move would take with it.
+
+**Tests:** waiting on #3832.
+
+### `versions/edge-from-fingerprint`
+
+If `POST /edges` or `DELETE /edges/{id}` names the from item's current version as `from_version` and a `from_fingerprint` query parameter other than the from item's, then the server MUST answer `409 version_conflict`, with the envelope `versions/from-exact-envelope` states, before changing an edge.
+
+**Tests:** waiting on #3832.
 
 ## Who wrote a version
 
@@ -675,6 +891,14 @@ If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurr
 If `PATCH /items/{id}` carries `properties` and names a version whose snapshot the version thinner removed, then the server MUST answer `409 ancestor_unavailable`.
 
 **Tests:** `compliance/version-policy.test.ts › answers a write naming a version the thinner removed ancestor_unavailable, and never merges it, whatever conflict asks`.
+
+### `versions/ancestor-thinned-any`
+
+If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type and names a version whose snapshot the version thinner removed, with or without a `fingerprint`, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** the server keeps no fingerprint for a thinned version (`housekeeping/thinning-fingerprint-gone`), so a base it names is unproven whatever removed the snapshot, and no cause is told apart from another.
+
+**Tests:** waiting on #3832.
 
 ### `versions/ancestor-envelope`
 

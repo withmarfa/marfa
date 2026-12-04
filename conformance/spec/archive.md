@@ -778,6 +778,14 @@ When the server writes an archive export, the server MUST NOT include `marfa.sec
 
 **Tests:** `compliance/hook-free-server.test.ts › leaves marfa.secrets out of an export, whether the file was generated or the secrets came from the environment`.
 
+### `archive/archive-no-fingerprint`
+
+When the server writes an archive, the server MUST NOT write a `fingerprint` on a line of `items.ndjson.gz`, `versions.ndjson.gz`, `edges.ndjson.gz` or `rows.ndjson.gz`.
+
+**Reason:** a fingerprint is derived from the content the line holds, and a restore computes it again (`archive/restore-fingerprint`), so the archive keeps its layout and its version (`archive/archive-version`). An archive written before the server kept fingerprints restores as one written after.
+
+**Tests:** waiting on #3832.
+
 ## Restoring an archive
 
 `POST /restore` takes an archive that `GET /export?format=archive` wrote, from a caller that `keys-and-oauth/step-up-recent` or `keys-and-oauth/step-up-socket` admits, and answers counts of what it wrote and skipped.
@@ -1697,6 +1705,22 @@ When the manifest or a line of an archive carries a field that no statement on a
 **Reason:** a later build of the same archive version may add a field, which is optional to a reader of that version (`archive/archive-version-additions`). A type's or edge type's definition is a registration and is held to the registration rules (`archive/restore-type-unknown-key`).
 
 **Tests:** `compliance/restore-archive.test.ts › restores an archive whose manifest and lines carry fields it does not read as it restores one without them`.
+
+### `archive/restore-fingerprint`
+
+When the server restores an item, a snapshot, an edge or a row, the server MUST give it the fingerprint of the content it stores, and never a fingerprint a line of the archive names.
+
+**Reason:** a line can name any value, so a fingerprint taken from it would prove content the server does not hold. A field the archive layout does not name is restored as if absent (`archive/restore-unknown-field`).
+
+**Tests:** waiting on #3832.
+
+### `archive/restore-fingerprint-same`
+
+When the server restores an item, a snapshot, an edge or a row whose content it stores as the line holds it, the server MUST give it the fingerprint that the server that wrote the archive answered for it, whatever order the line gives the keys of an object in and however it spells a number.
+
+**Reason:** a device judges what a restore lost by comparing the fingerprints it holds with those the restored server answers (`device/restored-kept`). A line rewritten with its keys in another order, or with `1.0` or `1e0` for `1`, holds the same values, so it gives the same fingerprint (`versions/fingerprint-parsed`). A whole number past 2^53 keeps its digits (`versions/fingerprint-number-exact`). Content the restore changes as it stores it, such as a file's size it records, gives the fingerprint of what it stores.
+
+**Tests:** waiting on #3832.
 
 ### `archive/restore-text-cap`
 

@@ -1126,9 +1126,11 @@ When a pull writes a Markdown file, a device MUST write `marfa_version` naming t
 
 ### `folder-documents/version-stale-merge`
 
-When a file names an older version not consumed by its accepted edits, a device MUST send the property edit as a merge based on that version, including a version the copy never held.
+When a file names an older version not consumed by its accepted edits, whose fingerprint the folder's record holds as that of a version the device wrote into the file, a device MUST send the property edit as a merge based on that version and fingerprint.
 
-**Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › merges a file whose line names a version the copy skipped against that line`, `device/folders-placement.test.ts › merges a file behind the copy, clearing nothing its lines left out`.
+**Reason:** an editor that held the file open while a pull wrote it saves a buffer of an older version, and the record proves which content that version held. A line naming a version the record does not hold is judged under `folder-documents/version-line-unproven`.
+
+**Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › merges a file behind the copy, clearing nothing its lines left out`.
 
 ### `folder-documents/version-absent-merge`
 
@@ -1190,30 +1192,6 @@ When a save changes only `marfa_version`, a device MUST NOT send an item edit.
 
 **Tests:** `device/folders-placement.test.ts › sends nothing for a save that changes only the version line`.
 
-### `folder-documents/version-ancestor-missing`
-
-When the server no longer holds the file edit's ancestor version, a device MUST retry the edit as a property merge on the copy's current version.
-
-**Tests:** `device/folders-placement.test.ts › sends over a thinned version as a merge, and says so`.
-
-### `folder-documents/version-rebased-count`
-
-When a folder edit is resent after its ancestor version is unavailable, a device MUST count that resend as `rebased`.
-
-**Tests:** `device/folders-placement.test.ts › sends over a thinned version as a merge, and says so`.
-
-### `folder-documents/version-rebased-words`
-
-When a push or watch resends an edit because its ancestor version is unavailable, the CLI MUST say that it was resent on the version the copy holds.
-
-**Tests:** `device/folders-placement.test.ts › says in words that an edit went over a thinned version`, `device/folders-placement.test.ts › says while watching that an edit went over a thinned version`.
-
-### `folder-documents/version-rebase-limit`
-
-When an edit resent after an unavailable ancestor is blocked for another unavailable ancestor, a device MUST leave it blocked until another pass.
-
-**Tests:** `device/folders-placement.test.ts › stops at one resend where the server no longer holds the version the copy holds either`.
-
 ### `folder-documents/version-only-pull`
 
 When a remote version change alters nothing rendered in the file, a device MUST leave the file's bytes unchanged.
@@ -1234,9 +1212,35 @@ When a file's own edit lands after a pull wrote the file while it waited, a devi
 
 ### `folder-documents/version-unknown-base`
 
-When a document has no version line or names a version ahead of the working copy, a device MUST base its property merge on the copy's current item version.
+When a document has no version line or names a version ahead of the working copy, a device MUST base its property merge on the version and fingerprint the folder's record holds for the file.
 
-**Tests:** `device/folders-contract-a.test.ts › merges on the copy version when the file version line is %s`.
+**Reason:** the record holds the version the file was last written from or sent at, which the copy may have moved past since by a pull the file has not taken.
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-record-base`
+
+When a device writes a file of an item, or an edit from a file lands, a device MUST keep in the folder's record of that file the version and fingerprint of the item the file then holds, for a Markdown document, a `.txt` note and a file item alike.
+
+**Reason:** a `.txt` note and a file item carry no `marfa_version` line, and an editor can drop or keep an old one in a Markdown document, so the record is what a later edit from the file names as its base (`device/write-names-fingerprint`). The `marfa_version` line only tells the device that an editor saved a buffer older than the record.
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-line-unproven`
+
+If a file's `marfa_version` line names a version whose fingerprint the folder's record does not hold as that of a version the device wrote into the file, then a device MUST NOT send the file's content as an edit of the item based on that version.
+
+**Reason:** such a line came from another copy, another instance or a restore, and nothing proves what the version held when the file was written, so the file is judged as one whose base is unproven (`folder-files/unproven-same-adopted`, `folder-files/unproven-different-copy`).
+
+**Tests:** waiting on #3542.
+
+### `folder-documents/version-ancestor-unproven`
+
+If the server answers an edit from a file `409 ancestor_unavailable`, then a device MUST keep the file's content as `folder-files/unproven-same-adopted` and `folder-files/unproven-different-copy` keep the content of a file whose base is unproven, and not send it again on the version the copy holds.
+
+**Reason:** a thinned version, a restore and a second server on a copy of the data all answer the same, and sending the edit again on the copy's version would overwrite content the file was never made from.
+
+**Tests:** waiting on #3542.
 
 ### `folder-documents/version-not-property`
 

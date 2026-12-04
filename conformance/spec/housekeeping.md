@@ -658,6 +658,14 @@ When a type is replaced while the `version-thinning` job thins its items, the se
 
 **Tests:** `compliance/housekeeping-thinning.test.ts › thins each item by the policy as it stands when its snapshots are removed`.
 
+### `housekeeping/thinning-fingerprint-gone`
+
+When the server thins a snapshot, the server MUST remove the snapshot's fingerprint with it, and keep no record of what the removed version held.
+
+**Reason:** a write that names a thinned version is answered `ancestor_unavailable` whatever fingerprint it names (`versions/ancestor-thinned-any`). A kept fingerprint would prove a base the server can no longer merge against, and would answer whether a guess at removed content was right.
+
+**Tests:** waiting on #3832.
+
 ## Feed expiry
 
 The `feed-expiry` job moves feed items to the bin by their type's `retention_policy` (`types/retention-policy-merge`). It runs every hour. A moved item is in the bin as a deleted one is, and the `trash-purge` job removes it for good after the trash's own retention.
