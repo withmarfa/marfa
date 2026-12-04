@@ -923,10 +923,6 @@ function asSchema11(folder: CliFolder): void {
   try {
     db.exec(`
       ALTER TABLE items DROP COLUMN restored_at;
-      ALTER TABLE table_rows DROP COLUMN version;
-      ALTER TABLE rows_beneath DROP COLUMN version;
-      ALTER TABLE rows_laid DROP COLUMN version;
-      ALTER TABLE rows_laid DROP COLUMN previous;
       ALTER TABLE queue DROP COLUMN unanswered_sent_at;
       ALTER TABLE queue DROP COLUMN claim_anchor;
       ALTER TABLE queue DROP COLUMN made_for;
