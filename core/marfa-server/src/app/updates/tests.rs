@@ -248,10 +248,11 @@ impl Case {
 
     async fn run(&self, job: Job) -> Result<(), String> {
         let feed = Feed::new(self.faults.clone());
-        tokio::task::spawn_blocking(move || apply::run(&feed, &job, &|_| {}))
-            .await
-            .unwrap()
-            .map_err(|stopped| stopped.reason)
+        tokio::task::spawn_blocking(move || {
+            apply::run(&feed, &job, &|_| {}).map_err(|stopped| stop(&job, stopped))
+        })
+        .await
+        .unwrap()
     }
 
     fn text(&self, name: &str) -> String {
@@ -273,6 +274,16 @@ impl Case {
         });
         assert!(!staged, "the unpacking folder is removed");
     }
+}
+
+fn stop(job: &Job, stopped: apply::Stopped) -> String {
+    stopped.keep(
+        &job.record,
+        "2030-01-02T03:04:05.678Z",
+        &job.version,
+        &job.attempt,
+    );
+    stopped.reason
 }
 
 impl Drop for Case {
@@ -673,11 +684,40 @@ fn a_connector_that_cannot_be_placed_puts_the_old_server_back() {
     fs::write(staging.join(CONNECTOR), connector("2026.11.1")).unwrap();
     // A folder where the connector goes cannot be replaced by a file.
     fs::create_dir(case.bin().join(CONNECTOR)).unwrap();
-    let failed = apply::swap(&staging, &job, Some(1)).unwrap_err();
+    let failed = stop(
+        &job,
+        apply::swap(&staging, &job, Some(1)).unwrap_err().into(),
+    );
     assert!(failed.contains("placing the new connector"), "{failed}");
     fs::remove_dir_all(&staging).unwrap();
     fs::remove_dir(case.bin().join(CONNECTOR)).unwrap();
     case.untouched();
+    assert_eq!(case.record().last().unwrap().unwrap().outcome, "failed");
+}
+
+#[test]
+fn a_swap_that_fails_and_cannot_write_why_marks_its_record_as_ended() {
+    let case = Case::new("undo-unwritten");
+    let job = case.release(&good(OPENS), None, None);
+    let staging = case.bin().join(".staging");
+    fs::create_dir(&staging).unwrap();
+    fs::write(staging.join(SERVER), new_program(SERVER)).unwrap();
+    // A folder where the outcome's partial write goes makes writing it fail, as a full disk does.
+    let partial = case.record().path().join("last.json.partial");
+    fs::create_dir_all(&partial).unwrap();
+    let failed = stop(
+        &job,
+        apply::swap(&staging, &job, Some(1)).unwrap_err().into(),
+    );
+    assert!(failed.contains("staging the new marfa"), "{failed}");
+    fs::remove_dir_all(&staging).unwrap();
+    case.untouched();
+    assert!(case.record().path().join("ended-failed.json").exists());
+    let last = case.record().last().unwrap().unwrap();
+    assert_eq!(
+        (last.outcome.as_str(), last.release.as_str()),
+        ("failed", "0.0.75")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -753,7 +793,10 @@ fn a_swap_that_fails_part_way_puts_the_old_server_back_and_replaces_a_copy_left_
         for name in PROGRAMS.iter().filter(|name| **name != missing) {
             fs::write(staging.join(name), new_program(name)).unwrap();
         }
-        let failed = apply::swap(&staging, &job, Some(1)).unwrap_err();
+        let failed = stop(
+            &job,
+            apply::swap(&staging, &job, Some(1)).unwrap_err().into(),
+        );
         assert!(failed.contains(said), "{failed}");
         fs::remove_dir_all(&staging).unwrap();
         case.untouched();

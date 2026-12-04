@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use marfa_rules::environment::INSTALL_DIR;
 use marfa_rules::update_record::{
-    self as record, ASK_LIMIT, MARFA, Outcome, Pending, UNFINISHED_STARTS, Upgrade,
+    self as record, ASK_LIMIT, Ending, MARFA, Outcome, Pending, UNFINISHED_STARTS, Upgrade,
     cannot_put_back, finish_swap, keep_served_release, previous_of, put_back, release_of,
 };
 
@@ -250,10 +250,16 @@ enum Start {
     Plain(String),
 }
 
-fn unkept(sink: &Sink, error: &std::io::Error) {
-    sink.say(&format!(
-        "The outcome of the update could not be kept: {error}"
-    ));
+fn ended(sink: &Sink, ending: Ending) {
+    match ending {
+        Ending::Written => {}
+        Ending::Marked(error) => sink.say(&format!(
+            "The outcome of the update could not be written, so its record is marked as ended: {error}"
+        )),
+        Ending::Lost { written, marked } => sink.say(&format!(
+            "The outcome of the update could not be kept: {written}; nor could its record be marked as ended: {marked}"
+        )),
+    }
 }
 
 fn uncleared(sink: &Sink, error: &std::io::Error) {
@@ -274,13 +280,11 @@ struct Install {
 impl Install {
     fn end(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
         sink.say(&reason);
-        let attempt = pending.attempt.as_deref();
-        if let Err(error) = self
-            .record
-            .end(&now(), outcome, &pending.to, Some(reason), attempt)
-        {
-            unkept(sink, &error);
-        }
+        ended(
+            sink,
+            self.record
+                .end_keeping(&now(), outcome, pending, Some(reason)),
+        );
     }
 
     fn clear(&self, sink: &Sink) {
@@ -291,13 +295,8 @@ impl Install {
 
     fn close(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
         sink.say(&reason);
-        let attempt = pending.attempt.as_deref();
-        let closed = self
-            .record
-            .close(&now(), outcome, &pending.to, Some(reason), attempt);
-        if let Err(error) = closed.kept {
-            unkept(sink, &error);
-        }
+        let closed = self.record.close(&now(), outcome, pending, Some(reason));
+        ended(sink, closed.kept);
         if let Err(error) = closed.cleared {
             uncleared(sink, &error);
         }
@@ -353,6 +352,14 @@ impl Install {
                 pending.to
             ));
             std::process::exit(RESTART);
+        }
+        if self.record.marked().unwrap_or(true) {
+            let theirs = release(server)?;
+            sink.say(&format!(
+                "How an earlier update ended is not yet written to its record in {}, so this start of release {theirs} is not counted, timed or put back. Free disk space there, then restart this server's service.",
+                self.record.path().display()
+            ));
+            return Ok(Start::Plain(theirs));
         }
         if self.ended(&pending) || (OWN != pending.from && OWN != pending.to) {
             let theirs = release(server)?;
@@ -587,6 +594,11 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         sink = Sink::File(Arc::new(Mutex::new(log)));
     }
     let supervising = install.as_ref().filter(|install| install.lock.is_some());
+    if let Some(Err(error)) = supervising.map(|install| install.record.unmark()) {
+        sink.say(&format!(
+            "How an earlier update ended is still not written to its record: {error}"
+        ));
+    }
     let pending = match supervising.map(|install| install.record.pending()) {
         Some(Ok(pending)) => pending,
         Some(Err(error)) => {
@@ -878,6 +890,75 @@ mod tests {
             .end(&now(), Outcome::Succeeded, "0.0.75", None, Some("attempt"))
             .unwrap();
         assert_eq!(reconciled(), "succeeded");
+    }
+
+    fn trial(dir: &Path) -> (Install, Pending) {
+        let install = Install {
+            record: record_of(dir),
+            database: dir.join("marfa.db"),
+            environment: Vec::new(),
+            server_locks: Vec::new(),
+            lock: None,
+        };
+        let pending = Pending {
+            from: "0.0.74".into(),
+            to: "0.0.75".into(),
+            schema: Some(1),
+            starts: 1,
+            programs: dir.to_path_buf(),
+            attempt: Some("attempt".into()),
+            limit_ended: None,
+        };
+        install.record.keep_pending(&pending).unwrap();
+        (install, pending)
+    }
+
+    // A folder where the outcome's partial write goes makes writing it fail, as a full disk does.
+    fn unwritable(install: &Install) {
+        std::fs::create_dir_all(install.record.path().join("last.json.partial")).unwrap();
+    }
+
+    #[test]
+    fn an_ending_found_at_start_that_cannot_be_written_is_marked_and_the_record_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (install, pending) = trial(dir.path());
+        unwritable(&install);
+        install.reconcile(&Sink::Inherit, &pending, "0.0.76");
+        assert_eq!(install.record.pending().unwrap(), None);
+        assert!(install.record.path().join("ended-failed.json").exists());
+        let last = install.record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.release.as_str()),
+            ("failed", "0.0.75")
+        );
+    }
+
+    #[test]
+    fn a_start_beside_a_marked_ending_counts_ends_and_puts_back_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let start = |marked: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let (install, pending) = trial(dir.path());
+            let server = dir.path().join(SERVER);
+            std::fs::write(&server, "#!/bin/sh\necho 'marfa-server 0.0.75'\n").unwrap();
+            std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let marker = install.record.path().join("ended-succeeded.json");
+            if marked {
+                std::fs::write(&marker, serde_json::to_string(&pending).unwrap()).unwrap();
+            }
+            let started = install
+                .begin(&Sink::Inherit, &server, pending.clone())
+                .unwrap();
+            assert!(matches!(started, Start::Plain(ref theirs) if theirs == "0.0.75"));
+            assert_eq!(marker.exists(), marked);
+            install.record.pending().unwrap() == Some(pending)
+        };
+        // This test's own release is neither the update's old nor its new one.
+        assert!(
+            !start(false),
+            "the witness: without a marker, the start ends the update"
+        );
+        assert!(start(true), "the record is left as it was");
     }
 
     #[test]

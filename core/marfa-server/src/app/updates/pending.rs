@@ -5,11 +5,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use marfa_rules::update_record::Last;
 pub use marfa_rules::update_record::{
     ASK_LIMIT, Folder, LOCK, MARFA, Outcome, Pending, SERVER, cannot_put_back, finish_swap,
     keep_aside, keep_served_release, next_marfa, previous_of, put_back, run_within, sync_folder,
 };
+use marfa_rules::update_record::{Ending, Last};
 
 use crate::settings::DatabasePath;
 
@@ -37,6 +37,9 @@ impl Kept {
 
 pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     let restart = "restart this server's service";
+    if let Some(unwritten) = unwritten(record) {
+        return Some(unwritten);
+    }
     let pending = match record.pending() {
         Ok(None) => return None,
         Ok(Some(pending)) => pending,
@@ -101,46 +104,95 @@ pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     })
 }
 
+fn unwritten(record: &Folder) -> Option<Kept> {
+    if !record.marked().unwrap_or(false) {
+        return None;
+    }
+    let again = "then start the update again";
+    let unreadable = record.unreadable_markers().unwrap_or_default();
+    if !unreadable.is_empty() {
+        let names = unreadable
+            .iter()
+            .map(|marker| marker.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return Some(Kept {
+            release: None,
+            step: format!("On this server's host, remove {names}, {again}."),
+            what: format!("How an earlier update ended could not be read from {names}"),
+        });
+    }
+    let last = record.last().ok().flatten();
+    let which = last
+        .as_ref()
+        .map_or("an earlier update".to_string(), |last| {
+            format!("the update to release {}", last.release)
+        });
+    Some(Kept {
+        release: last.map(|last| last.release),
+        step: format!(
+            "On this server's host, free disk space where {} is, {again}.",
+            record.path().display()
+        ),
+        what: format!(
+            "How {which} ended could not be written to {}",
+            record.path().join("last.json").display()
+        ),
+    })
+}
+
 fn succeeded(last: &Last, pending: &Pending) -> bool {
     last.ends(pending) && last.outcome == Outcome::Succeeded.word()
 }
 
-fn unkept(error: &io::Error) {
-    tracing::warn!("The outcome of an update could not be kept: {error}");
+// A marker carries no reason, so the log is the only place it is kept.
+fn ended(ending: Ending, outcome: Outcome, reason: Option<&str>) {
+    let why = reason
+        .map(|reason| format!(" ({reason})"))
+        .unwrap_or_default();
+    let outcome = outcome.word();
+    match ending {
+        Ending::Written => {}
+        Ending::Marked(error) => tracing::warn!(
+            "The outcome of an update, {outcome}{why}, could not be written, so its record is marked as ended: {error}"
+        ),
+        Ending::Lost { written, marked } => tracing::warn!(
+            "The outcome of an update, {outcome}{why}, could not be kept: {written}; nor could its record be marked as ended: {marked}"
+        ),
+    }
 }
 
 fn uncleared(error: &io::Error) {
     tracing::warn!("The ended update's record could not be cleared: {error}");
 }
 
-/// A record that cannot be written is logged, since the update has already ended either way.
-pub fn end(
+fn end(record: &Folder, at: &str, outcome: Outcome, pending: &Pending, reason: Option<String>) {
+    let said = reason.clone();
+    ended(
+        record.end_keeping(at, outcome, pending, reason),
+        outcome,
+        said.as_deref(),
+    );
+}
+
+pub fn close(
     record: &Folder,
     at: &str,
     outcome: Outcome,
-    release: &str,
+    pending: &Pending,
     reason: Option<String>,
-    attempt: Option<&str>,
 ) {
-    if let Err(error) = record.end(at, outcome, release, reason, attempt) {
-        unkept(&error);
+    let said = reason.clone();
+    let closed = record.close(at, outcome, pending, reason);
+    ended(closed.kept, outcome, said.as_deref());
+    if let Err(error) = closed.cleared {
+        uncleared(&error);
     }
 }
 
-fn close(
-    record: &Folder,
-    at: &str,
-    outcome: Outcome,
-    release: &str,
-    reason: Option<String>,
-    attempt: Option<&str>,
-) {
-    let closed = record.close(at, outcome, release, reason, attempt);
-    if let Err(error) = closed.kept {
-        unkept(&error);
-    }
-    if let Err(error) = closed.cleared {
-        uncleared(&error);
+pub fn unmark(record: &Folder) {
+    if let Err(error) = record.unmark() {
+        tracing::warn!("How an earlier update ended is still not written to its record: {error}");
     }
 }
 
@@ -180,7 +232,6 @@ pub fn settle(
         return Settled::Succeeded;
     }
     let (from, to, programs) = (&pending.from, &pending.to, &pending.programs);
-    let attempt = pending.attempt.as_deref();
     let waiting = next_marfa(programs).exists();
     let finished = finish_swap(programs);
     // Known before asking: a moved-in `marfa` that does not run is still the one to take out.
@@ -190,7 +241,7 @@ pub fn settle(
         .iter()
         .all(|(name, said)| said.as_deref() == Some(format!("{name} {to}").as_str()));
     if finished.is_ok() && whole {
-        close(record, at, Outcome::Succeeded, to, None, attempt);
+        close(record, at, Outcome::Succeeded, &pending, None);
         return Settled::Succeeded;
     }
     let problem = match finished {
@@ -233,11 +284,10 @@ pub fn settle(
             record,
             at,
             Outcome::Failed,
-            to,
+            &pending,
             Some(format!(
                 "Release {to} runs, but its programs are not all in place ({problem}), and release {from} cannot be put back: {cannot}.{kept_marfa} {reinstall}"
             )),
-            attempt,
         );
         return Settled::Failed;
     }
@@ -254,11 +304,10 @@ pub fn settle(
                 record,
                 at,
                 Outcome::RolledBack,
-                to,
+                &pending,
                 Some(format!(
                     "Release {to}'s programs were not all in place ({problem}), so release {from} was put back."
                 )),
-                attempt,
             );
             Settled::PutBack(from.clone())
         }
@@ -267,11 +316,10 @@ pub fn settle(
                 record,
                 at,
                 Outcome::Failed,
-                to,
+                &pending,
                 Some(format!(
                     "Release {to}'s programs were not all in place ({problem}), and release {from} could not be put back: {error}. {reinstall}"
                 )),
-                attempt,
             );
             Settled::Failed
         }
@@ -621,6 +669,73 @@ mod tests {
 
     fn kept_over(case: &Case) -> Option<Kept> {
         kept(&case.record, &case.bin(), "0.0.75")
+    }
+
+    // A folder where the outcome's partial write goes makes writing it fail, as a full disk does.
+    fn unwritable(case: &Case) -> PathBuf {
+        let partial = case.record.path().join("last.json.partial");
+        fs::create_dir_all(&partial).unwrap();
+        partial
+    }
+
+    #[test]
+    fn a_success_whose_outcome_cannot_be_written_is_marked_and_still_succeeds() {
+        let case = Case::new("succeeded-marked");
+        let partial = unwritable(&case);
+        assert_eq!(case.settle(Some(1)), Settled::Succeeded);
+        assert_eq!(case.record.pending().unwrap(), None);
+        assert!(case.record.path().join("ended-succeeded.json").exists());
+        assert_eq!(case.last(), ("succeeded".into(), String::new()));
+        assert_eq!(case.settle(Some(1)), Settled::Nothing, "nothing is left");
+
+        let kept = kept_over(&case).unwrap();
+        assert_eq!(kept.release.as_deref(), Some("0.0.75"));
+        assert_eq!(
+            kept.step,
+            format!(
+                "On this server's host, free disk space where {} is, then start the update again.",
+                case.record.path().display()
+            )
+        );
+
+        fs::remove_dir(&partial).unwrap();
+        unmark(&case.record);
+        assert_eq!(kept_over(&case), None, "a start is no longer refused");
+        assert_eq!(case.last(), ("succeeded".into(), String::new()));
+        assert!(!case.record.path().join("ended-succeeded.json").exists());
+    }
+
+    #[test]
+    fn a_failure_whose_outcome_cannot_be_written_keeps_the_record_and_marks_it_as_ended() {
+        let case = Case::new("failed-marked");
+        unwritable(&case);
+        fs::remove_file(next_marfa(&case.bin())).unwrap();
+        assert_eq!(case.settle(Some(2)), Settled::Failed);
+        assert!(case.record.pending().unwrap().is_some(), "the record stays");
+        assert!(case.record.path().join("ended-failed.json").exists());
+        assert_eq!(case.last().0, "failed");
+        assert_eq!(
+            case.settle(Some(2)),
+            Settled::Nothing,
+            "an ended update is never put back later"
+        );
+        assert_eq!(case.text(SERVER), "marfa-server 0.0.75");
+    }
+
+    #[test]
+    fn an_unreadable_marker_is_named_in_the_step() {
+        let case = Case::new("marker-unread");
+        let marker = case.record.path().join("ended-paused.json");
+        fs::write(&marker, "{}").unwrap();
+        let kept = kept_over(&case).unwrap();
+        assert_eq!(kept.release, None);
+        assert_eq!(
+            kept.step,
+            format!(
+                "On this server's host, remove {}, then start the update again.",
+                marker.display()
+            )
+        );
     }
 
     #[test]
