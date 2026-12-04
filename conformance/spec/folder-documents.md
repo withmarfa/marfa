@@ -1126,9 +1126,9 @@ When a pull writes a Markdown file, a device MUST write `marfa_version` naming t
 
 ### `folder-documents/version-stale-merge`
 
-When a file names an older version not consumed by its accepted edits, whose fingerprint the folder's record holds as that of a version the device wrote into the file, a device MUST send the property edit as a merge based on that version and fingerprint.
+When a file names an older version not consumed by its accepted edits, which the folder's record holds with one fingerprint as a generation the device wrote into the file, a device MUST send the property edit as a merge based on that version and fingerprint.
 
-**Reason:** an editor that held the file open while a pull wrote it saves a buffer of an older version, and the record proves which content that version held. A line naming a version the record does not hold is judged under `folder-documents/version-line-unproven`.
+**Reason:** an editor that held the file open while a pull wrote it saves a buffer of an older version, and the record proves which content that generation held. A line naming a version the record does not hold, or holds with more than one fingerprint, is judged under `folder-documents/version-line-unproven`.
 
 **Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › merges a file behind the copy, clearing nothing its lines left out`.
 
@@ -1140,7 +1140,9 @@ When a document edit has no usable version line, a device MUST send its properti
 
 ### `folder-documents/version-consumed`
 
-When an earlier accepted edit consumed a file's version line, a device MUST base the next edit from that line on the copy's current version.
+When an earlier accepted edit consumed a file's version line, a device MUST base the next edit from that line on the version and fingerprint the server answered for that accepted edit.
+
+**Reason:** the buffer holds what the accepted edit sent, so the edit's answer is the generation the next save was made from. The copy may have moved past it through a pull the buffer never took, and a merge from the answered version keeps that pull's change.
 
 **Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › keeps a line an edit spent spent after the pull rewrites it`.
 
@@ -1212,25 +1214,25 @@ When a file's own edit lands after a pull wrote the file while it waited, a devi
 
 ### `folder-documents/version-unknown-base`
 
-When a document has no version line or names a version ahead of the working copy, a device MUST base its property merge on the version and fingerprint the folder's record holds for the file.
+When a document has no version line or names a version ahead of the working copy, a device MUST base its property merge on the last generation the folder's record holds for the file only where the device last read the file back as the bytes it wrote or sent at that generation.
 
-**Reason:** the record holds the version the file was last written from or sent at, which the copy may have moved past since by a pull the file has not taken.
+**Reason:** the record holds the generation the file was last written from or sent at, which the copy may have moved past since by a pull the file has not taken. Where the device did not read the file back as that generation, the edit may come from a buffer of an earlier one, so its base is unproven (`folder-files/unproven-same-adopted`, `folder-files/unproven-different-copy`).
 
 **Tests:** waiting on #3373.
 
 ### `folder-documents/version-record-base`
 
-When a device writes a file of an item, or an edit from a file lands, a device MUST keep in the folder's record of that file the version and fingerprint of the item the file then holds, for a Markdown document, a `.txt` note and a file item alike.
+When a device writes a file of an item, or an edit from a file lands, a device MUST add to the folder's record of that file the version and fingerprint of the generation the file then holds, keeping the generations it recorded for the file before, for a Markdown document, a `.txt` note and a file item alike.
 
-**Reason:** a `.txt` note and a file item carry no `marfa_version` line, and an editor can drop or keep an old one in a Markdown document, so the record is what a later edit from the file names as its base (`device/write-names-fingerprint`). The `marfa_version` line only tells the device that an editor saved a buffer older than the record.
+**Reason:** a `.txt` note and a file item carry no `marfa_version` line, and an editor can drop or keep an old one in a Markdown document, so the record is what a later edit from the file names as its base (`device/write-names-fingerprint`). An editor buffer can be of any generation the device wrote into the file, so the record keeps each one. The `marfa_version` line only tells the device which generation a buffer may be of.
 
 **Tests:** waiting on #3373.
 
 ### `folder-documents/version-line-unproven`
 
-If a file's `marfa_version` line names a version whose fingerprint the folder's record does not hold as that of a version the device wrote into the file, then a device MUST NOT send the file's content as an edit of the item based on that version.
+If a file's `marfa_version` line names a version the folder's record does not hold as a generation the device wrote into the file, or holds with more than one fingerprint, then a device MUST NOT send the file's content as an edit of the item based on that version.
 
-**Reason:** such a line came from another copy, another instance or a restore, and nothing proves what the version held when the file was written, so the file is judged as one whose base is unproven (`folder-files/unproven-same-adopted`, `folder-files/unproven-different-copy`).
+**Reason:** a line the record does not hold came from another copy, another instance or a restore, or the file carried it when it was bound and the device did not adopt it as that generation. A line the record holds twice is one an item removed from the folder and added again rendered once from one content and once from another, so line `2` can name either. Nothing proves what the version held when the buffer was made, so the file is judged as one whose base is unproven (`folder-files/unproven-same-adopted`, `folder-files/unproven-different-copy`).
 
 **Tests:** waiting on #3542.
 

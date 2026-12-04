@@ -1750,6 +1750,14 @@ When the server answers `POST /items/trash-preview`, the server MUST answer unde
 
 **Tests:** `compliance/trash-preview.test.ts › changes its digest when an item past its list changes, and not otherwise`.
 
+### `items/trash-digest-fingerprint`
+
+When the server computes the `digest` of `POST /items/trash-preview`, the server MUST include in it the fingerprint of each item `count` counts beside the item's version.
+
+**Reason:** a server restored between the preview and the trash can hold an item at the version the preview read with other content, and the person agreed to trash what the preview showed. `count` counts only items the key may read, so the digest discloses nothing the key may not read (`versions/fingerprint-disclosure`).
+
+**Tests:** waiting on #3832.
+
 ### `items/trash-several`
 
 When `POST /items/trash` names items, the server MUST move every named item, and every item trashing them together would take (`items/trash-cascade` and `edges/parts-trash-together`), to the bin.

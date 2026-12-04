@@ -846,7 +846,7 @@ When a drain sends an update that carries a null, a device MUST send the null as
 
 ### `queue-and-verdicts/update-asks-auto`
 
-When a drain sends an update of an item, a device MUST send it with `conflict=auto`.
+When a drain sends an update of an item, other than the edit `device/restored-release-merge` sends, a device MUST send it with `conflict=auto`.
 
 **Reason:** a device resolves nothing itself (`device/conflict-blocked`); the flag asks the server to resolve in the same write rather than refuse.
 

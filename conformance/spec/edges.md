@@ -538,9 +538,9 @@ An edge's fingerprint is computed as an item's is (`versions/fingerprint-form` t
 
 ### `edges/fingerprint`
 
-The server MUST answer an edge's `fingerprint` beside its `version` wherever it answers the edge's `version`.
+When the server answers an edge's `version` to a credential that `versions/fingerprint-disclosure` lets it answer the edge's fingerprint to, the server MUST answer the edge's `fingerprint` beside it.
 
-**Reason:** a server restored to an earlier point can hold another edge content under the number a reader holds. This covers a read, a listing, the answer to a write, a bulk entry's result, an event, a hydration, inline edges on an item and the `current` of a `409`.
+**Reason:** a server restored to an earlier point can hold another edge content under the number a reader holds. This covers a read, a listing, the answer to a write, a bulk entry's result, an event, a hydration, inline edges on an item, a replayed answer and the `current` of a `409`.
 
 **Tests:** waiting on #3832.
 

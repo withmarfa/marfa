@@ -1716,9 +1716,17 @@ When the server restores an item, a snapshot, an edge or a row, the server MUST 
 
 ### `archive/restore-fingerprint-same`
 
-When the server restores an item, a snapshot, an edge or a row whose content it stores as the line holds it, the server MUST give it the fingerprint that the server that wrote the archive answered for it, whatever order the line gives the keys of an object in and however it spells a number.
+When the server restores an item, a snapshot, an edge or a row from an archive the server wrote, which holds every field the fingerprint is a digest of as the source held it, and the restore stores those values unchanged, the server MUST give it the fingerprint the source server answered for it, even where the line was rewritten in a way that keeps the value the server parses from it.
 
-**Reason:** a device judges what a restore lost by comparing the fingerprints it holds with those the restored server answers (`device/restored-kept`). A line rewritten with its keys in another order, or with `1.0` or `1e0` for `1`, holds the same values, so it gives the same fingerprint (`versions/fingerprint-parsed`). A whole number past 2^53 keeps its digits (`versions/fingerprint-number-exact`). Content the restore changes as it stores it, such as a file's size it records, gives the fingerprint of what it stores.
+**Reason:** a device judges what a restore lost by comparing the fingerprints it holds with those the restored server answers (`device/restored-kept`). A line rewritten with its keys in another order, other whitespace, or a number spelled another way that parses to the same stored value, such as `1.0` or `1e0` for `1`, gives the same fingerprint (`versions/fingerprint-stored`). A whole number past 2^53 the archive writes as an integer keeps its digits (`versions/fingerprint-number`). The promise holds only for those rewrites: a token the server parses into another stored value, such as an integer past 2^53 written with a fraction, gives the fingerprint of what the server stores (`archive/restore-fingerprint-changed`).
+
+**Tests:** waiting on #3832.
+
+### `archive/restore-fingerprint-changed`
+
+When the server restores an item, a snapshot, an edge or a row from a line that lacks a field the source held, or stores a value other than the line holds, the server MUST give it the fingerprint of what it stores, whatever the source answered.
+
+**Reason:** a scoped export leaves out a value the exporting key could not read, such as a row's withheld reference (`tables/archive-row-withheld`), and a restore changes some values as it stores them: it records a file's size, and sets an app connection's `status` to `revoked`. The restored content differs from the source's, so its fingerprint does too, and a device that compares sees content it did not write.
 
 **Tests:** waiting on #3832.
 

@@ -492,7 +492,7 @@ An item of a type that declares a table holds rows in it. A row is `{ "id", "val
 
 ## Writing rows
 
-`POST /items/{id}/tables/{table}/rows` takes a batch, `{ "operations": [...] }`, for one table of one item. An operation is `{ "op": "put", "id"?, "values" }`, which creates or replaces a whole row, `{ "op": "patch", "id", "values" }`, which sets the columns it names, or `{ "op": "delete", "id", "version"? }`. Each refusal below names in `details.operation` the index of the operation it refuses.
+`POST /items/{id}/tables/{table}/rows` takes a batch, `{ "operations": [...] }`, for one table of one item. An operation is `{ "op": "put", "id"?, "values" }`, which creates or replaces a whole row, `{ "op": "patch", "id", "values" }`, which sets the columns it names, or `{ "op": "delete", "id", "version"? }`. A `put`, a `patch` or a `delete` may name `version` and `fingerprint`, the row its writer read (`tables/rows-write-version`, `tables/rows-delete-version`). Each refusal below names in `details.operation` the index of the operation it refuses.
 
 ### `tables/rows-write`
 
@@ -532,9 +532,9 @@ If an operation's `op` is not `put`, `patch` or `delete`, or a `patch` or `delet
 
 ### `tables/rows-op-member-refused`
 
-If an operation names a member other than `op`, `id`, `values`, `expect` and `version`, a `delete` names `values`, or a `put` or `patch` names `version`, then the server MUST answer `400 validation_error` naming `operations.<index>.<member>`.
+If an operation names a member other than `op`, `id`, `values`, `expect`, `version` and `fingerprint`, or a `delete` names `values`, then the server MUST answer `400 validation_error` naming `operations.<index>.<member>`.
 
-**Reason:** a member the server would not read asks for something the write would not do. Only a delete takes a version (`tables/rows-delete-version`); a writer that must not overwrite a value it has not seen names the values it read in a patch's `expect` (`tables/rows-expect-changed`).
+**Reason:** a member the server would not read asks for something the write would not do. A writer that must not overwrite a state it has not seen names the row's version and fingerprint (`tables/rows-write-version`), or the values it read in a patch's `expect` (`tables/rows-expect-changed`).
 
 **Tests:** `compliance/table-rows.test.ts › refuses an operation with a member it does not take, or a delete that sends values`.
 
@@ -970,15 +970,15 @@ When a batch applies a `put` or a `patch` to a row the table held before the bat
 
 ### `tables/row-fingerprint`
 
-The server MUST answer each row's `fingerprint` beside its `version` wherever it answers the row's `version`.
+When the server answers a row's `version` to a credential that `versions/fingerprint-disclosure` lets it answer the row's fingerprint to, the server MUST answer the row's `fingerprint` beside it.
 
-**Reason:** a row's version is given from the time and the versions the server holds (`tables/row-version-time`), and neither survives a restore or a clock set back with certainty, so a reader tells the values it read from other values under the same number by the fingerprint. This covers a read, a page, a batch's results and an event.
+**Reason:** a row's version is given from the time and the versions the server holds (`tables/row-version-time`), and neither survives a restore or a clock set back with certainty, so a reader tells the values it read from other values under the same number by the fingerprint. This covers a read, a page, a batch's results, a replayed answer and an event.
 
 **Tests:** waiting on #3832.
 
 ### `tables/row-fingerprint-values`
 
-The server MUST answer as a row's `fingerprint` the fingerprint, computed as `versions/fingerprint-form` to `versions/fingerprint-strings` state, of every value the row holds in `values`, whatever `columns` the read names.
+The server MUST answer as a row's `fingerprint` the fingerprint, computed as `versions/fingerprint-bytes` states with the kind `row`, of the object of every value the row holds in `values`, whatever `columns` the read names.
 
 **Reason:** `refs` is derived from the values, and the `columns` a read names chooses what is answered, not what the row holds.
 
@@ -986,15 +986,61 @@ The server MUST answer as a row's `fingerprint` the fingerprint, computed as `ve
 
 ### `tables/row-fingerprint-withheld`
 
-When the server answers a row with a column named in `withheld`, the server MUST answer the row's `fingerprint` as `null`.
+When the server answers a row that holds a value it would withhold from the credential on a read of the whole row, the server MUST answer the row's `fingerprint` as `null`, whatever `columns` the read names.
 
-**Reason:** a fingerprint of values that include one the key may not read would let the key test a guess at that value.
+**Reason:** a fingerprint of values that include one the key may not read would let the key test a guess at that value. The server judges the row's whole values, not the `withheld` list of the answer, which names only the columns the read asked for, and a batch's results carry no such list. This holds for the row a `put` leaves holding a value it kept for the key (`tables/rows-withheld-put-kept`).
 
 **Tests:** waiting on #3832.
 
-## Deleting a row by its version
+### `tables/row-previous-fingerprint`
 
-A `delete` may name in `version` the version of the row its writer read, so the delete removes only the state the writer saw.
+When a batch answers `previous_version` for an operation, the server MUST answer beside it, as `previous_fingerprint`, the fingerprint the row had before the batch, or `null` where the row then held a value it would withhold from the writing key.
+
+**Reason:** the fingerprint of the row before the batch and that of the row after it are two states, and each is answered only where the key may read it all (`versions/fingerprint-disclosure`). A writer learns from the pair whether the row it changed held what it read.
+
+**Tests:** waiting on #3832.
+
+## Writing a row by its version
+
+A `put`, a `patch` or a `delete` may name in `version` the version of the row its writer read, and in `fingerprint` the fingerprint it read with it, so the write changes only the state the writer saw. A `put` names `version: 0` for a row its writer read as absent.
+
+### `tables/rows-write-version`
+
+When each `put` or `patch` that names a `version` names the version its row had before the batch, or `0` for a `put` of a row the table did not hold, and the row's fingerprint where it names a `fingerprint`, the server MUST apply the batch as it applies one whose operations name no `version`.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-write-version-changed`
+
+If a `put` or a `patch` names a `version` other than the one its row had before the batch, or a `fingerprint` other than the row's, then the server MUST answer `409 row_changed`, as `tables/rows-delete-version-changed` answers, with the row's `fingerprint` before the batch beside its `version` in `details.rows`.
+
+**Reason:** another write changed the row after the writer read it, or a restore gave its version to other values, and the write would replace what the writer never saw.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-write-version-absent`
+
+If a `put` names a `version` of 1 or more for a row the table did not hold before the batch, then the server MUST answer `409 row_changed`, with `null` as the row's `version` and `fingerprint` in `details.rows`.
+
+**Reason:** a delete of a row that is gone is answered `absent` (`tables/rows-delete-version-absent`), since the row is as its writer wanted, but a put would bring back a row another writer removed after the writer read it. A patch of a row the table does not hold is refused whatever it names.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-write-version-zero`
+
+If a `put` names `version: 0` for a row the table held before the batch, then the server MUST answer `409 row_changed`, with the row's `version` and `fingerprint` in `details.rows`.
+
+**Reason:** the writer read the row as absent, so a row there now was put by another writer, whose values the put would replace.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-write-version-before`
+
+The server MUST compare the `version` and `fingerprint` a `put` or a `patch` names with the row as it stood before the batch, in the write that applies the batch.
+
+**Reason:** as for a delete (`tables/rows-delete-version-before`, `tables/rows-delete-version-atomic`), a version names a state its writer read, and no other write lands between the comparison and the write.
+
+**Tests:** waiting on #3832.
 
 ### `tables/rows-delete-version`
 
@@ -1042,23 +1088,25 @@ If a `delete` names the `version` and a `fingerprint` other than the one its row
 
 **Tests:** waiting on #3832.
 
-### `tables/rows-delete-fingerprint-alone`
+### `tables/rows-fingerprint-alone`
 
-If a `delete` names a `fingerprint` without a `version`, or one that is not in the form `versions/fingerprint-form` gives, then the server MUST answer `400 validation_error` naming `operations.<index>.fingerprint`.
+If an operation names a `fingerprint` without a `version`, beside `version: 0`, or in a form other than `versions/fingerprint-form` gives, then the server MUST answer `400 validation_error` naming `operations.<index>.fingerprint`.
+
+**Reason:** a fingerprint is the content of the version beside it, and an absent row has none.
 
 **Tests:** waiting on #3832.
 
-### `tables/rows-delete-fingerprint-withheld`
+### `tables/rows-fingerprint-withheld`
 
-If a `delete` names a `fingerprint` for a row holding a value the server would withhold from the writing key on a read of the row, then the server MUST answer `403 forbidden` with `details.operation` naming the operation, as `tables/rows-withheld-write` answers an `expect` on such a column.
+If a `put`, a `patch` or a `delete` names a `fingerprint` for a row holding a value the server would withhold from the writing key on a read of the row, then the server MUST answer `403 forbidden` with `details.operation` naming the operation, as `tables/rows-withheld-write` answers an `expect` on such a column.
 
-**Reason:** the key is answered no fingerprint for the row (`tables/row-fingerprint-withheld`), and a delete that compared one would tell it whether its guess at the withheld value was right.
+**Reason:** the key is answered no fingerprint for the row (`tables/row-fingerprint-withheld`), and a write that compared one would tell it whether its guess at the withheld value was right. Such a writer names the row's `version` with no fingerprint, and the values it can read in a patch's `expect`.
 
 **Tests:** waiting on #3832.
 
 ### `tables/rows-delete-version-refused`
 
-If an operation's `version` is not a whole number from 1 to 2^53 - 1, then the server MUST answer `400 validation_error` naming `operations.<index>.version`.
+If an operation's `version` is not a whole number from 1 to 2^53 - 1, or `0` in a `put`, then the server MUST answer `400 validation_error` naming `operations.<index>.version`.
 
 **Tests:** `compliance/table-rows-version.test.ts › refuses a version that is not a whole number from 1, naming it`.
 
