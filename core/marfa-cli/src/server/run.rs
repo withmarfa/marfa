@@ -393,16 +393,7 @@ impl Install {
             starts: pending.starts + 1,
             ..pending.clone()
         };
-        // A release that runs is never kept from running by a disk too full to count its start.
-        let (trial, counted) = match self.record.keep_pending(&counted) {
-            Ok(()) => (counted, true),
-            Err(error) => {
-                sink.say(&format!(
-                    "This start of release {to} could not be counted, so it runs uncounted: {error}"
-                ));
-                (pending.clone(), false)
-            }
-        };
+        let (trial, counted) = self.count(sink, &pending, counted, record::Folder::keep_pending);
         match release_of(server, ASK_LIMIT) {
             Err(why) => {
                 sink.say(&format!(
@@ -416,6 +407,30 @@ impl Install {
             }),
             Ok(theirs) => Ok(Start::Plain(theirs)),
         }
+    }
+
+    // The record is read back, because a write can fail after it put the record in place.
+    fn count(
+        &self,
+        sink: &Sink,
+        pending: &Pending,
+        counted: Pending,
+        write: impl FnOnce(&record::Folder, &Pending) -> std::io::Result<()>,
+    ) -> (Pending, bool) {
+        let to = &pending.to;
+        let Err(error) = write(&self.record, &counted) else {
+            return (counted, true);
+        };
+        if self.record.pending().ok().flatten().as_ref() == Some(&counted) {
+            sink.say(&format!(
+                "This start of release {to} was counted, but writing its record did not finish: {error}"
+            ));
+            return (counted, true);
+        }
+        sink.say(&format!(
+            "This start of release {to} could not be counted, so it runs uncounted: {error}"
+        ));
+        (pending.clone(), false)
     }
 
     fn roll_back(&self, sink: &Sink, pending: &Pending, why: &str) -> ! {
@@ -1020,6 +1035,31 @@ mod tests {
             install.record.pending().unwrap().unwrap().starts,
             pending.starts + 1
         );
+    }
+
+    #[test]
+    fn a_start_whose_record_failed_after_it_was_in_place_is_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (install, pending) = trial(dir.path());
+        let counted = Pending {
+            starts: pending.starts + 1,
+            ..pending.clone()
+        };
+        let failing = |before: bool| {
+            move |record: &record::Folder, kept: &Pending| {
+                if !before {
+                    record.keep_pending(kept)?;
+                }
+                Err(std::io::Error::other("the folder did not sync"))
+            }
+        };
+        let (kept, was_counted) =
+            install.count(&Sink::Inherit, &pending, counted.clone(), failing(true));
+        assert_eq!((kept, was_counted), (pending.clone(), false), "the witness");
+        let (kept, was_counted) =
+            install.count(&Sink::Inherit, &pending, counted.clone(), failing(false));
+        assert_eq!((kept, was_counted), (counted.clone(), true));
+        assert_eq!(install.record.pending().unwrap(), Some(counted));
     }
 
     #[test]
