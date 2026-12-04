@@ -117,7 +117,7 @@ describe("restored_at in a working copy", () => {
     const refused = await copy.catchUp();
     expect(refused.ok ? refused.value : refused.refusal).toMatchObject({
       code: "copy_expired",
-      reason: "catchup_too_old",
+      raw: expect.stringContaining("catchup_too_old"),
     });
 
     const refill = value(await copy.hydrate(["core.note"], "feed"));
