@@ -79,7 +79,7 @@
    "id": "core.collection",
    "label": "Collection",
    "description": "A named group of items of any type, such as a reading list or the plans for a trip.",
-   "guidance": "**Use for**\n\n- A named group of items, such as a reading list, a watch list, or a project's references.\n\n**Not for**\n\n- The items in the group. Each one is its own item.\n- Another collection. A collection does not nest.\n\n**Body**\n\n- `title` is required and is the group's name. `description` says what the group is for.\n\n**Edges**\n\n- `in-collection` runs from each member to this collection. When saving a member, `in-collection` names this collection.",
+   "guidance": "**Use for**\n\n- A named group of items, such as a reading list, a watch list, or a project's references.\n\n**Not for**\n\n- The items in the group. Each one is its own item.\n- Another collection as a member: `in-collection` refuses one. Collections nest with `parent-of`.\n\n**Body**\n\n- `title` is required and is the group's name. `description` says what the group is for.\n\n**Edges**\n\n- `in-collection` runs from each member to this collection. When saving a member, `in-collection` names this collection.\n- `parent-of` runs from a collection to each collection nested in it.",
    "version": 0,
    "fields": {
     "title": {
@@ -2711,7 +2711,7 @@
    "id": "in-collection",
    "label": "In Collection",
    "reverse_label": "Contents",
-   "description": "Runs from the member to its container, such as a collection, a series or an album. When saving a member, in-collection names the container. A container does not nest inside another.",
+   "description": "Runs from the member to its container, such as a collection, a series or an album. When saving a member, in-collection names the container. A container is never a member: nest it with parent-of.",
    "cardinality": "many-to-many",
    "from_type_constraints": [
     "*"
