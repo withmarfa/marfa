@@ -148,10 +148,16 @@ describe("a row's version", () => {
       { op: "put", id: row, values: { amount: 1 } },
       { op: "patch", id: row, values: { amount: 1 } },
     ]);
-    expect(same.results).toEqual([
-      { id: row, outcome: "unchanged", version: made, previous_version: made },
-      { id: row, outcome: "unchanged", version: made, previous_version: made },
-    ]);
+    const print = (await held(item, row)).fingerprint;
+    const kept = {
+      id: row,
+      outcome: "unchanged",
+      version: made,
+      fingerprint: print,
+      previous_version: made,
+      previous_fingerprint: print,
+    };
+    expect(same.results).toEqual([kept, kept]);
     expect((await held(item, row)).version).toBe(made);
   });
 

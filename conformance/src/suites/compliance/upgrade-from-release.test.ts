@@ -33,6 +33,8 @@ import {
   WORKING_KEY,
 } from "../../utils/release-dump.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil } from "../../utils/wait.js";
+import { edgeFingerprint, itemFingerprint } from "../../utils/fingerprint.js";
 import {
   bootUnclaimedServer,
   stopServer,
@@ -302,9 +304,17 @@ function expectRefusedWhole(refused: RefusedBoot): void {
 describe("starting on a database an earlier release wrote", () => {
   it(
     "answers the items, the edge and the list after an upgrade as v0.0.90 did",
-    async () => {
+    async ({ signal }) => {
       await startedOn(async ({ url, client }) => {
         expect((await fetch(`${url}/health`)).status).toBe(200);
+        // Items are filled after their snapshots and edges, so the last item's fingerprint marks the end of the fill.
+        await pollUntil(
+          "the fill to give the items their fingerprints",
+          async () =>
+            (await client.getItem(ITEM_IDS[2])).data.item.fingerprint ??
+            undefined,
+          signal,
+        );
         const root = await client.root();
         expect(root.ok, JSON.stringify(root.error)).toBe(true);
         const port = new URL(url).port;
@@ -323,6 +333,19 @@ describe("starting on a database an earlier release wrote", () => {
             ...recorded,
             item: {
               ...recorded.item,
+              fingerprint: itemFingerprint(recorded.item),
+              edges: Object.fromEntries(
+                Object.entries(recorded.item.edges).map(([name, block]) => [
+                  name,
+                  {
+                    ...block,
+                    data: block.data.map((held) => ({
+                      ...held,
+                      fingerprint: edgeFingerprint(held),
+                    })),
+                  },
+                ]),
+              ),
               restored_at: null,
               web_url: `${origin}/i/${id}`,
               app_url: `marfa://${root.data.instance_id}/${id}`,
@@ -331,7 +354,11 @@ describe("starting on a database an earlier release wrote", () => {
         }
         const edge = await client.getEdge(EDGE_ID);
         expect(edge.ok, JSON.stringify(edge.error)).toBe(true);
-        expect(edge.data.edge).toEqual(ITEM3.item.edges.about.data[0]);
+        const recordedEdge = ITEM3.item.edges.about.data[0]!;
+        expect(edge.data.edge).toEqual({
+          ...recordedEdge,
+          fingerprint: edgeFingerprint(recordedEdge),
+        });
         const listed = await client.listItems({ source: SOURCE });
         expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
         expect(listed.data.data.map((item) => item.id).sort()).toEqual([

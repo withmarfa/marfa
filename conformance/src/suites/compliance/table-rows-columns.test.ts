@@ -99,6 +99,7 @@ describe("choosing the columns of a row read", () => {
     expect(byId.get(onlyAmount!)?.values).toEqual({});
     for (const row of page.data.data) {
       expect(Object.keys(row).sort()).toEqual([
+        "fingerprint",
         "id",
         "updated_at",
         "values",
