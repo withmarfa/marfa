@@ -1,7 +1,9 @@
 //! Fills the fingerprints of versions written before the server kept them, a page per write, so
 //! the server answers requests while the fill runs.
 
+use std::future::Future;
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
@@ -9,32 +11,57 @@ use super::refusal::Result;
 use super::{App, backups, edges, items, tables};
 use crate::db::Write;
 
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LONGEST_RETRY: Duration = Duration::from_secs(60);
+
 pub fn start(app: &Arc<App>) {
     tokio::spawn(run(Arc::downgrade(app)));
 }
 
 async fn run(app: Weak<App>) {
-    loop {
-        let Some(held) = app.upgrade() else {
-            return;
-        };
-        let tuning = &held.settings.start.tuning;
-        let (limit, pause) = (
-            tuning.fingerprint_fill_batch as i64,
-            tuning.fingerprint_fill_pause,
-        );
-        let more = held.db.write(Write::own(), move |tx| page(tx, limit)).await;
-        drop(held);
-        match more {
-            Ok(true) => {}
+    let next = move || {
+        let app = app.clone();
+        async move {
+            let held = app.upgrade()?;
+            let tuning = &held.settings.start.tuning;
+            let (limit, pause) = (
+                tuning.fingerprint_fill_batch as i64,
+                tuning.fingerprint_fill_pause,
+            );
+            let more = held.db.write(Write::own(), move |tx| page(tx, limit)).await;
+            Some((more, pause))
+        }
+    };
+    drive(next, FIRST_RETRY).await;
+}
+
+/// Runs pages until the fill completes or `next` answers `None`, retrying a failed page.
+async fn drive<F, Fut>(mut next: F, first_retry: Duration)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Option<(Result<bool>, Duration)>>,
+{
+    let mut retry = first_retry;
+    while let Some((more, pause)) = next().await {
+        let wait = match more {
+            Ok(true) => {
+                retry = first_retry;
+                pause
+            }
             Ok(false) => return,
             Err(refusal) => {
-                tracing::warn!(code = refusal.code.wire(), "A fingerprint fill page failed");
-                return;
+                tracing::warn!(
+                    code = refusal.code.wire(),
+                    retry_ms = retry.as_millis() as u64,
+                    "A fingerprint fill page failed"
+                );
+                let wait = retry;
+                retry = (retry * 2).min(LONGEST_RETRY);
+                wait
             }
-        }
-        if !pause.is_zero() {
-            tokio::time::sleep(pause).await;
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
         }
     }
 }
@@ -83,9 +110,13 @@ fn page(tx: &Transaction<'_>, limit: i64) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
     use rusqlite::Connection;
 
     use super::*;
+    use crate::app::refusal::{Code, Refusal};
     use crate::db::migrate::{MIGRATIONS, make_all};
 
     const BEFORE_FINGERPRINTS: u32 = 28;
@@ -237,5 +268,34 @@ mod tests {
         }
         while run_page(&mut conn, 2) {}
         assert_eq!(changes(&conn), before);
+    }
+
+    #[tokio::test]
+    async fn a_page_that_fails_is_tried_again_and_the_fill_completes() {
+        let conn = Rc::new(RefCell::new(upgraded()));
+        let calls = Rc::new(Cell::new(0u32));
+        let next = {
+            let (conn, calls) = (conn.clone(), calls.clone());
+            move || {
+                let (conn, calls) = (conn.clone(), calls.clone());
+                async move {
+                    calls.set(calls.get() + 1);
+                    let more = if calls.get() == 2 {
+                        Err(Refusal::new(Code::InternalError, "the page failed"))
+                    } else {
+                        Ok(run_page(&mut conn.borrow_mut(), 2))
+                    };
+                    Some((more, Duration::ZERO))
+                }
+            }
+        };
+        drive(next, Duration::from_millis(1)).await;
+        assert_eq!(next_kind(&conn.borrow()), None);
+        let filled = "SELECT fingerprint FROM table_rows WHERE id = 'r2'";
+        assert_eq!(
+            fingerprint(&conn.borrow(), filled).map(|bytes| bytes.len()),
+            Some(32)
+        );
+        assert!(calls.get() > 2);
     }
 }
