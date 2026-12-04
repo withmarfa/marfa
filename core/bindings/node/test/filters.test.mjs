@@ -38,7 +38,9 @@ test("throws the server's code and message", () => {
     () =>
       encodeFilter({
         join: "all",
-        conditions: [{ field: { kind: "property", name: "a" }, operator: "eq" }],
+        conditions: [
+          { kind: "condition", field: { kind: "property", name: "a" }, operator: "eq" },
+        ],
       }),
     { local: { code: "validation_error", details: null }, message: /takes a value/ },
   );
@@ -55,6 +57,44 @@ test("refuses a value that is not a model rather than guessing", () => {
 });
 
 test("offers the operators each field takes", () => {
-  assert.deepEqual(filterOperators({ kind: "member", field: "emails", member: "address" }), ["eq"]);
-  assert.deepEqual(filterOperators({ kind: "tags" }), ["contains", "exists", "not_exists"]);
+  assert.deepEqual(filterOperators({ kind: "member", field: "emails", member: "address" }), ["eq", "in"]);
+  assert.deepEqual(filterOperators({ kind: "tags" }), ["contains", "in", "exists", "not_exists"]);
+});
+
+test("builds a group and an in list and refuses a group inside a group", () => {
+  const state = { kind: "system", name: "state" };
+  const group = {
+    kind: "group",
+    join: "any",
+    conditions: [
+      { kind: "condition", field: state, operator: "in", value: ["active", "archived"] },
+      { kind: "condition", field: { kind: "tags" }, operator: "contains", value: "x" },
+    ],
+  };
+  const expression = {
+    join: "all",
+    conditions: [
+      group,
+      { kind: "condition", field: { kind: "property", name: "n" }, operator: "gt", value: 1 },
+    ],
+  };
+  const text = '(state in ["active", "archived"] OR tags contains "x") AND properties.n gt 1';
+  assert.equal(encodeFilter(expression), text);
+  assert.deepEqual(decodeFilter(text), expression);
+  assert.throws(
+    () =>
+      encodeFilter({
+        join: "all",
+        conditions: [{ kind: "group", join: "all", conditions: [group] }],
+      }),
+    { local: { code: "validation_error", details: null }, message: /cannot hold another group/ },
+  );
+  assert.throws(
+    () =>
+      encodeFilter({
+        join: "all",
+        conditions: [{ kind: "condition", field: state, operator: "in", value: "active" }],
+      }),
+    { local: { code: "validation_error", details: null } },
+  );
 });

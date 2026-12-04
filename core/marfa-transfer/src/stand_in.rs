@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use marfa_rules::filter::{FilterExpression, FilterField, FilterValue};
+use marfa_rules::filter::{FilterExpression, FilterField, FilterNode, FilterValue};
 use marfa_rules::number::{same_object, same_value};
 use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
@@ -199,7 +199,10 @@ fn edge_json(edge: &Edge) -> Value {
 
 /// A filter of `eq` conditions on properties, joined by `OR`.
 fn selects(filter: &FilterExpression, item: &Item) -> bool {
-    filter.conditions.iter().any(|condition| {
+    filter.conditions.iter().any(|node| {
+        let FilterNode::Condition(condition) = node else {
+            return false;
+        };
         let FilterField::Property { name } = &condition.field else {
             return false;
         };
@@ -207,7 +210,7 @@ fn selects(filter: &FilterExpression, item: &Item) -> bool {
             Some(FilterValue::Text(text)) => json!(text),
             Some(FilterValue::Number(value)) => json!(value),
             Some(FilterValue::Bool(flag)) => json!(flag),
-            None => return false,
+            Some(FilterValue::List(_)) | None => return false,
         };
         item.properties
             .get(name)

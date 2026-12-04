@@ -173,8 +173,8 @@ pub fn refuse_inexact_integers(text: &str) -> Result<()> {
     Ok(marfa_rules::integers::refuse_inexact_integers(text)?)
 }
 pub use filter::{
-    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterOperator,
-    FilterValue, SystemField,
+    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode,
+    FilterOperator, FilterValue, SystemField,
 };
 pub use folder::{
     CaughtUp, Confirmed, Drained, FOLDER_TYPE, FileStatus, FirstSync, Folder, Forgotten,

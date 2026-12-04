@@ -55,11 +55,11 @@ fn condition(
 ) -> FilterExpression {
     FilterExpression {
         join: FilterJoin::All,
-        conditions: vec![FilterCondition {
+        conditions: vec![FilterNode::Condition(FilterCondition {
             field,
             operator,
             value,
-        }],
+        })],
     }
 }
 
@@ -284,10 +284,12 @@ fn refuses_with_the_servers_message_a_model_the_server_would_refuse() {
     let eleven = FilterExpression {
         join: FilterJoin::Any,
         conditions: (0..11)
-            .map(|_| FilterCondition {
-                field: FilterField::Tags,
-                operator: FilterOperator::Exists,
-                value: None,
+            .map(|_| {
+                FilterNode::Condition(FilterCondition {
+                    field: FilterField::Tags,
+                    operator: FilterOperator::Exists,
+                    value: None,
+                })
             })
             .collect(),
     };
@@ -329,7 +331,7 @@ fn takes_text_of_exactly_2048_characters_and_refuses_one_more() {
 fn offers_the_operators_the_grammar_takes_on_each_field() {
     use FilterOperator::*;
     let all = vec![
-        Eq, Neq, Gt, Gte, Lt, Lte, Contains, StartsWith, Exists, NotExists,
+        Eq, Neq, Gt, Gte, Lt, Lte, Contains, StartsWith, In, Exists, NotExists,
     ];
     assert_eq!(property("a").operators(), all);
     assert_eq!(
@@ -337,7 +339,7 @@ fn offers_the_operators_the_grammar_takes_on_each_field() {
             name: SystemField::CreatedAt
         }
         .operators(),
-        all[..8]
+        all[..9]
     );
     assert_eq!(
         FilterField::Member {
@@ -345,19 +347,23 @@ fn offers_the_operators_the_grammar_takes_on_each_field() {
             member: "b".into()
         }
         .operators(),
-        [Eq]
+        [Eq, In]
     );
-    assert_eq!(FilterField::Tags.operators(), [Contains, Exists, NotExists]);
+    assert_eq!(
+        FilterField::Tags.operators(),
+        [Contains, In, Exists, NotExists]
+    );
     assert_eq!(
         FilterField::StatusGroup.operators(),
-        [Eq, Neq, Exists, NotExists]
+        [Eq, Neq, In, Exists, NotExists]
     );
     let edge = FilterField::Edge {
         edge_type: "about".into(),
         direction: EdgeDirection::Backref,
     };
-    assert_eq!(edge.operators(), [Eq, Neq, Exists, NotExists]);
-    assert!(Eq.takes_value() && !Exists.takes_value() && !NotExists.takes_value());
+    assert_eq!(edge.operators(), [Eq, Neq, In, Exists, NotExists]);
+    assert!(Eq.takes_value() && In.takes_value());
+    assert!(!Exists.takes_value() && !NotExists.takes_value());
 }
 
 #[test]
@@ -365,8 +371,8 @@ fn reads_its_json_form_with_numbers_as_written() {
     let expression: FilterExpression = serde_json::from_value(json!({
         "join": "any",
         "conditions": [
-            {"field": {"kind": "property", "name": "rank"}, "operator": "gt", "value": 2},
-            {"field": {"kind": "edge", "edge_type": "about", "direction": "outbound"}, "operator": "exists"}
+            {"kind": "condition", "field": {"kind": "property", "name": "rank"}, "operator": "gt", "value": 2},
+            {"kind": "condition", "field": {"kind": "edge", "edge_type": "about", "direction": "outbound"}, "operator": "exists"}
         ]
     }))
     .unwrap();

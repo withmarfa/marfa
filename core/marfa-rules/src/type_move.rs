@@ -2,7 +2,10 @@
 
 use serde_json::{Map, Value};
 
-use crate::filter::{FilterExpression, FilterField, FilterOperator, FilterValue, SystemField};
+use crate::filter::{
+    FilterCondition, FilterExpression, FilterField, FilterNode, FilterOperator, FilterValue,
+    SystemField,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Holder {
@@ -113,16 +116,7 @@ pub fn names(holder: Holder, settings: &Map<String, Value>, type_id: &str) -> Ve
         .and_then(|query| query.get("filter"))
         .and_then(Value::as_str)
         .and_then(|text| FilterExpression::decode(text).ok());
-    if filter.is_some_and(|expression| {
-        expression.conditions.iter().any(|condition| {
-            condition.field
-                == (FilterField::System {
-                    name: SystemField::Type,
-                })
-                && matches!(condition.operator, FilterOperator::Eq | FilterOperator::Neq)
-                && condition.value == Some(FilterValue::Text(type_id.to_string()))
-        })
-    }) {
+    if filter.is_some_and(|expression| names_type(&expression, type_id)) {
         named.push("query.filter");
     }
     if holder == Holder::Folder {
@@ -143,6 +137,32 @@ pub fn names(holder: Holder, settings: &Map<String, Value>, type_id: &str) -> Ve
         }
     }
     named
+}
+
+fn is_type(condition: &FilterCondition) -> bool {
+    condition.field
+        == (FilterField::System {
+            name: SystemField::Type,
+        })
+}
+
+fn names_type(expression: &FilterExpression, type_id: &str) -> bool {
+    let wanted = FilterValue::Text(type_id.to_string());
+    expression.conditions.iter().any(|node| match node {
+        FilterNode::Condition(condition) => {
+            is_type(condition)
+                && match (condition.operator, &condition.value) {
+                    (FilterOperator::Eq | FilterOperator::Neq, value) => {
+                        value.as_ref() == Some(&wanted)
+                    }
+                    (FilterOperator::In, Some(FilterValue::List(values))) => {
+                        values.contains(&wanted)
+                    }
+                    _ => false,
+                }
+        }
+        FilterNode::Group(group) => names_type(group, type_id),
+    })
 }
 
 fn retyped_list(types: &[Value], from: &str, to: &str, subtypes: bool) -> Vec<Value> {
@@ -177,24 +197,8 @@ fn retyped_filter(text: &str, from: &str, to: &str) -> Filter {
         return Filter::Unnamed;
     };
     let mut rewritten = false;
-    for condition in &mut expression.conditions {
-        if condition.field
-            != (FilterField::System {
-                name: SystemField::Type,
-            })
-        {
-            continue;
-        }
-        let named = matches!(condition.operator, FilterOperator::Eq | FilterOperator::Neq)
-            && condition.value == Some(FilterValue::Text(from.to_string()));
-        if named {
-            condition.value = Some(FilterValue::Text(to.to_string()));
-            rewritten = true;
-        } else if answer(condition.operator, condition.value.as_ref(), from)
-            != answer(condition.operator, condition.value.as_ref(), to)
-        {
-            return Filter::Blocked;
-        }
+    if retype(&mut expression, from, to, &mut rewritten) {
+        return Filter::Blocked;
     }
     if !rewritten {
         return Filter::Unnamed;
@@ -204,8 +208,53 @@ fn retyped_filter(text: &str, from: &str, to: &str) -> Filter {
         .map_or(Filter::Blocked, Filter::Rewritten)
 }
 
+/// Whether a condition on the type reads differently once the type is another, which no rewrite keeps.
+fn retype(expression: &mut FilterExpression, from: &str, to: &str, rewritten: &mut bool) -> bool {
+    expression.conditions.iter_mut().any(|node| match node {
+        FilterNode::Group(group) => retype(group, from, to, rewritten),
+        FilterNode::Condition(condition) => {
+            if !is_type(condition) {
+                return false;
+            }
+            let from_value = FilterValue::Text(from.to_string());
+            let to_value = FilterValue::Text(to.to_string());
+            match (condition.operator, &mut condition.value) {
+                (FilterOperator::Eq | FilterOperator::Neq, Some(value)) if *value == from_value => {
+                    *value = to_value;
+                    *rewritten = true;
+                    false
+                }
+                (FilterOperator::In, Some(FilterValue::List(values)))
+                    if values.contains(&from_value) =>
+                {
+                    let mut kept: Vec<FilterValue> = Vec::with_capacity(values.len());
+                    for value in values.drain(..) {
+                        let value = if value == from_value {
+                            to_value.clone()
+                        } else {
+                            value
+                        };
+                        if !kept.contains(&value) {
+                            kept.push(value);
+                        }
+                    }
+                    *values = kept;
+                    *rewritten = true;
+                    false
+                }
+                (operator, value) => {
+                    answer(operator, value.as_ref(), from) != answer(operator, value.as_ref(), to)
+                }
+            }
+        }
+    })
+}
+
 /// `contains` and `starts_with` compare ASCII letters in either case, as the listing does.
 fn answer(operator: FilterOperator, value: Option<&FilterValue>, type_id: &str) -> bool {
+    if let (FilterOperator::In, Some(FilterValue::List(values))) = (operator, value) {
+        return values.contains(&FilterValue::Text(type_id.to_string()));
+    }
     let Some(FilterValue::Text(value)) = value else {
         return !matches!(operator, FilterOperator::NotExists);
     };
@@ -219,6 +268,7 @@ fn answer(operator: FilterOperator, value: Option<&FilterValue>, type_id: &str) 
         FilterOperator::Lte => type_id <= value.as_str(),
         FilterOperator::Contains => folded(type_id).contains(&folded(value)),
         FilterOperator::StartsWith => folded(type_id).starts_with(&folded(value)),
+        FilterOperator::In => false,
         FilterOperator::Exists => true,
         FilterOperator::NotExists => false,
     }
@@ -310,6 +360,47 @@ mod tests {
             false,
         );
         assert!(other.named.is_empty());
+    }
+
+    #[test]
+    fn rewrites_a_type_named_in_a_list_or_inside_a_group() {
+        let done = moved(
+            Holder::View,
+            json!({ "query": { "filter":
+                "(type in [\"a.deal\", \"core.note\"] OR properties.name eq \"a.deal\") AND state eq \"active\""
+            } }),
+            false,
+        );
+        assert!(!done.blocked());
+        assert_eq!(
+            done.settings["query"]["filter"],
+            "(type in [\"a.contract\", \"core.note\"] OR properties.name eq \"a.deal\") AND state eq \"active\""
+        );
+        let merged = moved(
+            Holder::View,
+            json!({ "query": { "filter": "type in [\"a.deal\", \"a.contract\"]" } }),
+            false,
+        );
+        assert_eq!(
+            merged.settings["query"]["filter"],
+            "type in [\"a.contract\"]"
+        );
+        let unnamed = moved(
+            Holder::View,
+            json!({ "query": { "filter": "type in [\"core.note\"] OR (state eq \"a\")" } }),
+            false,
+        );
+        assert!(unnamed.named.is_empty());
+    }
+
+    #[test]
+    fn blocks_a_term_inside_a_group_whose_answer_moves() {
+        let starts = moved(
+            Holder::View,
+            json!({ "query": { "filter": "state eq \"a\" AND (type starts_with \"a.d\" OR properties.x exists)" } }),
+            false,
+        );
+        assert_eq!(starts.named[0].reason, Some(Reason::FilterTerm));
     }
 
     #[test]

@@ -169,8 +169,8 @@ pub(crate) fn judge_type_within(
 
 pub fn judge_terms(read: &Reader<'_, '_>, ask: &Ask) -> Result<()> {
     if let Some(filter) = &ask.filter {
-        for condition in &filter.expression.conditions {
-            if let Term::Edge { edge_type, .. } = &condition.term {
+        for term in filter.expression.terms() {
+            if let Term::Edge { edge_type, .. } = term {
                 read.caller.require_edge(edge_type, Level::Read)?;
             }
         }

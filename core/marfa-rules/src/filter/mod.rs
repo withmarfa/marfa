@@ -8,8 +8,8 @@ mod model;
 pub mod sql;
 
 pub use model::{
-    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterOperator,
-    FilterValue, SystemField,
+    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode,
+    FilterOperator, FilterValue, SystemField,
 };
 
 const MAX_INPUT_LENGTH: usize = 2048;
@@ -28,6 +28,8 @@ pub const SYSTEM_FIELDS: [&str; 10] = [
     "source_id",
 ];
 
+pub const MAX_LIST_VALUES: usize = 50;
+
 pub const STATUS_GROUP: &str = "status_group";
 
 pub const PART: &str = "part";
@@ -45,11 +47,11 @@ const MOVED_FIELDS: [&str; 3] = ["state", "updated_at", "version"];
 pub fn reads(filter: &str) -> Result<Reads> {
     let expression = parse(filter)?;
     let mut reads = Reads::default();
-    for condition in &expression.conditions {
-        match condition.term {
+    for term in expression.terms() {
+        match term {
             Term::StatusGroup(_) => reads.status = true,
             Term::Edge { .. } | Term::Part(_) => reads.relational = true,
-            Term::System { column, .. } if MOVED_FIELDS.contains(&column) => reads.moved = true,
+            Term::System { column, .. } if MOVED_FIELDS.contains(column) => reads.moved = true,
             Term::TagHeld
             | Term::TagsPresent(_)
             | Term::System { .. }
@@ -164,17 +166,50 @@ pub struct Condition {
     pub value: Literal,
 }
 
+/// A term judged against each of several values, which holds where the term holds for any one of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Membership {
+    pub term: Term,
+    pub values: Vec<Literal>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Node {
+    Condition(Condition),
+    Membership(Membership),
+    Group(Expression),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Expression {
-    pub conditions: Vec<Condition>,
+    pub nodes: Vec<Node>,
     pub any: bool,
 }
 
 impl Expression {
+    /// The term of every condition, in the groups too.
+    pub fn terms(&self) -> Vec<&Term> {
+        let mut terms = Vec::new();
+        self.collect(&mut terms);
+        terms
+    }
+
+    fn collect<'a>(&'a self, terms: &mut Vec<&'a Term>) {
+        for node in &self.nodes {
+            match node {
+                Node::Condition(Condition { term, .. })
+                | Node::Membership(Membership { term, .. }) => {
+                    terms.push(term);
+                }
+                Node::Group(group) => group.collect(terms),
+            }
+        }
+    }
+
     pub fn reads_status(&self) -> bool {
-        self.conditions
-            .iter()
-            .any(|condition| matches!(condition.term, Term::StatusGroup(_)))
+        self.terms()
+            .into_iter()
+            .any(|term| matches!(term, Term::StatusGroup(_)))
     }
 }
 
@@ -202,6 +237,8 @@ enum TokenKind {
     Number(f64),
     Bool(bool),
     Null,
+    /// One of `(`, `)`, `[`, `]` and `,`. A bracket or comma is a token only inside an `in` list.
+    Punct(char),
 }
 
 #[derive(Debug, Clone)]
@@ -229,11 +266,31 @@ fn edge_ref(word: &str) -> Option<(bool, &str)> {
 fn tokenize(input: &str) -> Result<Vec<Token>> {
     let chars: Vec<char> = input.chars().collect();
     let raw = |from: usize, to: usize| chars[from..to].iter().collect::<String>();
-    let mut tokens = Vec::new();
+    let mut tokens: Vec<Token> = Vec::new();
+    let mut in_list = false;
     let mut i = 0;
     while i < chars.len() {
         let ch = chars[i];
         if ch == ' ' || ch == '\t' {
+            i += 1;
+            continue;
+        }
+        let opens_list = ch == '['
+            && !in_list
+            && tokens.last().is_some_and(
+                |last| matches!(&last.kind, TokenKind::Identifier(word) if word == "in"),
+            );
+        if matches!(ch, '(' | ')') || opens_list || (in_list && matches!(ch, ']' | ',')) {
+            match ch {
+                '[' => in_list = true,
+                ']' => in_list = false,
+                _ => {}
+            }
+            tokens.push(Token {
+                kind: TokenKind::Punct(ch),
+                raw: ch.to_string(),
+                pos: i,
+            });
             i += 1;
             continue;
         }
@@ -421,19 +478,37 @@ fn field(token: &Token) -> Result<Field> {
     )))
 }
 
-fn op(token: &Token) -> Result<Op> {
+/// What the expression asks: an operator, or `in` with a list.
+#[derive(Clone, Copy)]
+enum Asked {
+    Op(Op),
+    In,
+}
+
+fn op(token: &Token) -> Result<Asked> {
     let TokenKind::Identifier(name) = &token.kind else {
         return Err(refused(format!(
             "Expected operator at position {}, got {}",
             token.pos, token.raw
         )));
     };
-    Op::parse(name).ok_or_else(|| {
+    if name == "in" {
+        return Ok(Asked::In);
+    }
+    Op::parse(name).map(Asked::Op).ok_or_else(|| {
         refused(format!(
-            "Unknown operator \"{name}\" at position {}. Valid operators: eq, neq, gt, gte, lt, lte, contains, starts_with, exists, not_exists",
+            "Unknown operator \"{name}\" at position {}. Valid operators: eq, neq, gt, gte, lt, lte, contains, starts_with, in, exists, not_exists",
             token.pos
         ))
     })
+}
+
+/// `in` is `eq` on every field that takes `eq`, and `contains` on `tags`, which is how a tag is named.
+pub(crate) fn membership_op(field: &Field) -> Op {
+    match field {
+        Field::Tags => Op::Compare(Compare::Contains),
+        _ => Op::Compare(Compare::Eq),
+    }
 }
 
 pub(crate) fn term(field: Field, op: Op) -> Result<Term> {
@@ -543,7 +618,7 @@ fn value(token: &Token, term: &Term, op: Op) -> Result<Literal> {
         TokenKind::Number(number) => Literal::Number(*number),
         TokenKind::Bool(flag) => Literal::Bool(*flag),
         TokenKind::Null => return Err(refuse_null(token, term, op)),
-        TokenKind::Identifier(_) => {
+        TokenKind::Identifier(_) | TokenKind::Punct(_) => {
             return Err(refused(format!(
                 "Expected value at position {}, got \"{}\"",
                 token.pos, token.raw
@@ -624,56 +699,54 @@ fn parse_with(input: &str, field: fn(&Token) -> Result<Field>) -> Result<Express
     if tokens.is_empty() {
         return Err(refused("Filter expression cannot be empty"));
     }
-    let mut conditions = Vec::new();
-    let mut logical: Option<bool> = None;
-    let mut pos = 0;
-    while pos < tokens.len() {
-        let field = field(expect(&tokens, pos, "field name")?)?;
-        pos += 1;
-        let op = op(expect(&tokens, pos, "operator")?)?;
-        pos += 1;
-        let term = term(field, op)?;
-        let value = if matches!(op, Op::Compare(_)) {
-            let token = expect(&tokens, pos, "value")?;
-            let literal = value(token, &term, op)?;
-            if matches!(term, Term::StatusGroup(_))
-                && !matches!(&literal, Literal::Text(group) if STATUS_GROUPS.contains(&group.as_str()))
-            {
+    Parser {
+        tokens: &tokens,
+        pos: 0,
+        field,
+        conditions: 0,
+    }
+    .expression(None)
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+    field: fn(&Token) -> Result<Field>,
+    conditions: usize,
+}
+
+impl Parser<'_> {
+    fn punct(&self, mark: char) -> bool {
+        matches!(self.tokens.get(self.pos), Some(Token { kind: TokenKind::Punct(found), .. }) if *found == mark)
+    }
+
+    /// The expression at one level: the top one, or the group opened at `open`.
+    fn expression(&mut self, open: Option<usize>) -> Result<Expression> {
+        let mut nodes = Vec::new();
+        let mut logical: Option<bool> = None;
+        loop {
+            let node = self.node(open.is_some())?;
+            nodes.push(node);
+            let Some(token) = self.tokens.get(self.pos) else {
+                return match open {
+                    Some(at) => Err(refused(format!(
+                        "Missing \")\" for the \"(\" at position {at}"
+                    ))),
+                    None => break,
+                };
+            };
+            if let TokenKind::Punct(')') = token.kind {
+                if open.is_some() {
+                    break;
+                }
                 return Err(refused(format!(
-                    "Unknown status group {} at position {}. Status groups: {}",
-                    token.raw,
-                    token.pos,
-                    STATUS_GROUPS.join(", ")
+                    "Unexpected \")\" at position {}: no group is open",
+                    token.pos
                 )));
             }
-            if matches!(term, Term::Part(_)) && !matches!(literal, Literal::Bool(_)) {
-                return Err(refused(format!(
-                    "\"{PART}\" compares with true or false, not {}, at position {}",
-                    token.raw, token.pos
-                )));
-            }
-            pos += 1;
-            literal
-        } else {
-            Literal::Null
-        };
-        conditions.push(Condition { term, value });
-        if conditions.len() > MAX_CONDITIONS {
-            return Err(refused(format!(
-                "Too many conditions ({}). Maximum is {MAX_CONDITIONS}",
-                conditions.len()
-            )));
-        }
-        if let Some(token) = tokens.get(pos) {
             let any = match &token.kind {
                 TokenKind::Identifier(word) if word == "AND" => false,
                 TokenKind::Identifier(word) if word == "OR" => true,
-                TokenKind::Identifier(word) => {
-                    return Err(refused(format!(
-                        "Expected AND or OR at position {}, got \"{word}\"",
-                        token.pos
-                    )));
-                }
                 _ => {
                     return Err(refused(format!(
                         "Expected AND or OR at position {}, got \"{}\"",
@@ -683,32 +756,174 @@ fn parse_with(input: &str, field: fn(&Token) -> Result<Field>) -> Result<Express
             };
             if logical.is_some_and(|earlier| earlier != any) {
                 return Err(refused(format!(
-                    "Cannot mix AND and OR in a single filter expression. Found \"{}\" at position {} after \"{}\" used earlier. Use only AND or only OR.",
+                    "Cannot mix AND and OR at one level of a filter expression. Found \"{}\" at position {} after \"{}\" used earlier. Group conditions with parentheses, as in (a AND b) OR c.",
                     token.raw,
                     token.pos,
                     if any { "AND" } else { "OR" }
                 )));
             }
             logical = Some(any);
-            pos += 1;
-            if pos >= tokens.len() {
+            self.pos += 1;
+            if self.pos >= self.tokens.len() {
                 return Err(refused(format!(
                     "Unexpected end of expression after \"{}\": expected another condition",
                     token.raw
                 )));
             }
         }
+        Ok(Expression {
+            nodes,
+            any: logical.unwrap_or(false),
+        })
     }
-    Ok(Expression {
-        conditions,
-        any: logical.unwrap_or(false),
-    })
+
+    fn node(&mut self, in_group: bool) -> Result<Node> {
+        if !self.punct('(') {
+            return self.condition();
+        }
+        let open = self.tokens[self.pos].pos;
+        if in_group {
+            return Err(refused(format!(
+                "A group cannot hold another group: found \"(\" at position {open}. A filter has two levels, the expression and the groups of conditions in it."
+            )));
+        }
+        self.pos += 1;
+        if self.punct(')') {
+            return Err(refused(format!(
+                "Empty parentheses at position {open}: a group holds at least one condition"
+            )));
+        }
+        let group = self.expression(Some(open))?;
+        self.pos += 1;
+        Ok(Node::Group(group))
+    }
+
+    fn condition(&mut self) -> Result<Node> {
+        let field = (self.field)(expect(self.tokens, self.pos, "field name")?)?;
+        self.pos += 1;
+        let asked = op(expect(self.tokens, self.pos, "operator")?)?;
+        self.pos += 1;
+        let node = match asked {
+            Asked::In => {
+                let op = membership_op(&field);
+                let term = term(field, op)?;
+                let values = self.list(&term)?;
+                Node::Membership(Membership { term, values })
+            }
+            Asked::Op(op) => {
+                let term = term(field, op)?;
+                let value = if matches!(op, Op::Compare(_)) {
+                    let token = expect(self.tokens, self.pos, "value")?;
+                    let literal = value(token, &term, op)?;
+                    checked_literal(token, &term, &literal)?;
+                    self.pos += 1;
+                    literal
+                } else {
+                    Literal::Null
+                };
+                Node::Condition(Condition { term, value })
+            }
+        };
+        self.conditions += 1;
+        if self.conditions > MAX_CONDITIONS {
+            return Err(refused(format!(
+                "Too many conditions ({}). Maximum is {MAX_CONDITIONS}",
+                self.conditions
+            )));
+        }
+        Ok(node)
+    }
+
+    fn list(&mut self, term: &Term) -> Result<Vec<Literal>> {
+        let open = expect(self.tokens, self.pos, "a list in square brackets")?;
+        if !self.punct('[') {
+            return Err(refused(format!(
+                "Expected \"[\" after \"in\" at position {}, got \"{}\"",
+                open.pos, open.raw
+            )));
+        }
+        self.pos += 1;
+        let mut values = Vec::new();
+        loop {
+            let token = expect(self.tokens, self.pos, "a value or \"]\"")?;
+            if let TokenKind::Punct(mark @ (']' | ',')) = token.kind {
+                return Err(refused(match (mark, values.is_empty()) {
+                    (']', true) => format!(
+                        "A list after \"in\" needs at least one value, at position {}",
+                        token.pos
+                    ),
+                    (']', false) => {
+                        format!("A list cannot end with a comma, at position {}", token.pos)
+                    }
+                    _ => format!("Expected a value at position {}, got \",\"", token.pos),
+                }));
+            }
+            let literal = match token.kind {
+                TokenKind::Null => {
+                    return Err(refused(format!(
+                        "A list after \"in\" holds text, numbers and booleans, never null, at position {}",
+                        token.pos
+                    )));
+                }
+                _ => value(token, term, Op::Compare(Compare::Eq))?,
+            };
+            checked_literal(token, term, &literal)?;
+            self.pos += 1;
+            values.push(literal);
+            if values.len() > MAX_LIST_VALUES {
+                return Err(refused(format!(
+                    "Too many values in a list ({}). Maximum is {MAX_LIST_VALUES}",
+                    values.len()
+                )));
+            }
+            let next = expect(self.tokens, self.pos, "\",\" or \"]\"")?;
+            self.pos += 1;
+            match next.kind {
+                TokenKind::Punct(',') => {}
+                TokenKind::Punct(']') => return Ok(values),
+                _ => {
+                    return Err(refused(format!(
+                        "Expected \",\" or \"]\" at position {}, got \"{}\"",
+                        next.pos, next.raw
+                    )));
+                }
+            }
+        }
+    }
+}
+
+/// A status group names one the catalog knows, and a part compares with true or false.
+fn checked_literal(token: &Token, term: &Term, literal: &Literal) -> Result<()> {
+    if matches!(term, Term::StatusGroup(_))
+        && !matches!(literal, Literal::Text(group) if STATUS_GROUPS.contains(&group.as_str()))
+    {
+        return Err(refused(format!(
+            "Unknown status group {} at position {}. Status groups: {}",
+            token.raw,
+            token.pos,
+            STATUS_GROUPS.join(", ")
+        )));
+    }
+    if matches!(term, Term::Part(_)) && !matches!(literal, Literal::Bool(_)) {
+        return Err(refused(format!(
+            "\"{PART}\" compares with true or false, not {}, at position {}",
+            token.raw, token.pos
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::error::Code;
+
+    fn leaf(expression: &Expression, index: usize) -> &Condition {
+        match &expression.nodes[index] {
+            Node::Condition(condition) => condition,
+            other => panic!("not a condition: {other:?}"),
+        }
+    }
 
     fn code(input: &str) -> Option<String> {
         match parse(input) {
@@ -793,7 +1008,7 @@ mod tests {
             assert!(message.contains(advice), "{input}: {message}");
         }
         assert_eq!(
-            parse("properties.note eq \"null\"").unwrap().conditions[0].value,
+            leaf(&parse("properties.note eq \"null\"").unwrap(), 0).value,
             Literal::Text("null".into())
         );
         assert!(parse("properties.note not_exists").is_ok());
@@ -805,7 +1020,7 @@ mod tests {
             parse(r#"edge[core.parent-of] eq "a \"b\"" OR properties.n lte -2.5"#).unwrap();
         assert!(parsed.any);
         assert_eq!(
-            parsed.conditions[0],
+            *leaf(&parsed, 0),
             Condition {
                 term: Term::Edge {
                     edge_type: "core.parent-of".into(),
@@ -816,10 +1031,136 @@ mod tests {
                 value: Literal::Text("a \"b\"".into()),
             }
         );
-        assert_eq!(parsed.conditions[1].value, Literal::Number(-2.5));
+        assert_eq!(leaf(&parsed, 1).value, Literal::Number(-2.5));
         let parsed = parse("backref[x] not_exists AND properties.f eq true").unwrap();
         assert!(!parsed.any);
-        assert_eq!(parsed.conditions[1].value, Literal::Bool(true));
+        assert_eq!(leaf(&parsed, 1).value, Literal::Bool(true));
+    }
+
+    #[test]
+    fn reads_groups_as_a_second_level_of_conditions() {
+        let parsed = parse("(state eq \"a\" OR type eq \"b\") AND (id eq \"c\")").unwrap();
+        assert!(!parsed.any);
+        let [Node::Group(first), Node::Group(second)] = &parsed.nodes[..] else {
+            panic!("two groups: {parsed:?}");
+        };
+        assert!(first.any && first.nodes.len() == 2);
+        assert!(!second.any && second.nodes.len() == 1);
+        assert_eq!(parsed.terms().len(), 3);
+        let parsed = parse("state eq \"a\" OR (type eq \"b\" AND id eq \"c\")").unwrap();
+        assert!(parsed.any);
+        assert_eq!(parsed.terms().len(), 3);
+    }
+
+    #[test]
+    fn reads_a_list_as_the_values_of_one_condition() {
+        let parsed = parse("properties.n in [1, \"a\", true]").unwrap();
+        let [Node::Membership(membership)] = &parsed.nodes[..] else {
+            panic!("one membership: {parsed:?}");
+        };
+        assert_eq!(
+            membership.values,
+            [
+                Literal::Number(1.0),
+                Literal::Text("a".into()),
+                Literal::Bool(true)
+            ]
+        );
+        assert_eq!(parsed.terms().len(), 1);
+    }
+
+    #[test]
+    fn counts_conditions_not_groups_or_list_values() {
+        let leaves = |count: usize| {
+            (0..count)
+                .map(|n| format!("properties.p{n} eq {n}"))
+                .collect::<Vec<_>>()
+        };
+        let ten = leaves(10);
+        let grouped = format!(
+            "({}) OR ({})",
+            ten[..5].join(" AND "),
+            ten[5..].join(" AND ")
+        );
+        assert!(parse(&grouped).is_ok());
+        let eleven = leaves(11);
+        let grouped = format!(
+            "({}) OR ({})",
+            eleven[..5].join(" AND "),
+            eleven[5..].join(" AND ")
+        );
+        assert_eq!(message(&grouped), "Too many conditions (11). Maximum is 10");
+        let fifty = (0..50)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let nine = leaves(9).join(" AND ");
+        assert!(parse(&format!("{nine} AND properties.n in [{fifty}]")).is_ok());
+        let tenth_and_more = format!("{nine} AND properties.n in [{fifty}] AND state eq \"a\"");
+        assert_eq!(
+            message(&tenth_and_more),
+            "Too many conditions (11). Maximum is 10"
+        );
+        let over = (0..51)
+            .map(|n| n.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(
+            message(&format!("properties.n in [{over}]")),
+            "Too many values in a list (51). Maximum is 50"
+        );
+    }
+
+    #[test]
+    fn keeps_a_parenthesis_or_bracket_in_a_quoted_value_as_text() {
+        let parsed = parse("properties.n eq \"(a] in [b, c)\"").unwrap();
+        assert_eq!(
+            leaf(&parsed, 0).value,
+            Literal::Text("(a] in [b, c)".into())
+        );
+        assert!(parse("properties.n in [\"(\", \")\", \"]\", \",\"]").is_ok());
+    }
+
+    #[test]
+    fn refuses_untidy_groups_and_lists_naming_the_position() {
+        for (input, said) in [
+            (
+                "(",
+                "Unexpected end of expression after \"(\": expected field name",
+            ),
+            (
+                "state eq \"a\" (type eq \"b\")",
+                "Expected AND or OR at position 13, got \"(\"",
+            ),
+            (
+                "(state eq \"a\")(type eq \"b\")",
+                "Expected AND or OR at position 14, got \"(\"",
+            ),
+            (
+                "state in [\"a\"",
+                "Unexpected end of expression after \"\"a\"\": expected \",\" or \"]\"",
+            ),
+            (
+                "state in",
+                "Unexpected end of expression after \"in\": expected a list in square brackets",
+            ),
+        ] {
+            assert_eq!(message(input), said, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn takes_untidy_spacing_in_groups_and_lists() {
+        for input in [
+            "( state eq \"a\" )",
+            "(state eq \"a\")AND(type eq \"b\")",
+            "state in[\"a\"]",
+            "state in [ \"a\" , \"b\" ]",
+            "state\tin\t[\"a\",\"b\"]",
+        ] {
+            assert!(parse(input).is_ok(), "{input:?}");
+        }
+        assert!(code("state in [\"a\",\n\"b\"]").is_some());
     }
 
     #[test]
@@ -835,7 +1176,7 @@ mod tests {
     fn ends_an_edge_reference_at_unicode_whitespace() {
         let parsed = parse("edge[a\u{feff}b] exists").unwrap();
         assert!(matches!(
-            &parsed.conditions[0].term,
+            &leaf(&parsed, 0).term,
             Term::Edge { edge_type, .. } if edge_type == "a\u{feff}b"
         ));
         assert!(code("edge[a\u{85}b] exists").is_some());
@@ -857,10 +1198,11 @@ mod tests {
     fn refuses_a_number_no_double_holds() {
         let huge = format!("1{}", "0".repeat(400));
         assert_eq!(
-            parse(&format!("properties.n gt {}", "9".repeat(308)))
-                .unwrap()
-                .conditions[0]
-                .value,
+            leaf(
+                &parse(&format!("properties.n gt {}", "9".repeat(308))).unwrap(),
+                0
+            )
+            .value,
             Literal::Number("9".repeat(308).parse().unwrap())
         );
         for input in [
@@ -911,14 +1253,14 @@ mod tests {
         let expression =
             parse_rows("values.amount gt 5 AND updated_at gte \"2026-01-01\"").unwrap();
         assert_eq!(
-            expression.conditions[0].term,
+            leaf(&expression, 0).term,
             Term::Property {
                 name: "amount".into(),
                 op: Op::Compare(Compare::Gt)
             }
         );
         assert!(matches!(
-            expression.conditions[1].term,
+            leaf(&expression, 1).term,
             Term::System {
                 column: "updated_at",
                 ..

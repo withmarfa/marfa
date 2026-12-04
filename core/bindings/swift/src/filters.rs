@@ -4,12 +4,20 @@
 use crate::MarfaError;
 use crate::guard::guarded;
 
-/// The conditions of a filter and the one word that joins them.
-/// The grammar joins every condition with `AND` or every one with `OR`, never both.
+/// One level of a filter: its conditions and groups, and the one word that joins them.
+/// The grammar joins every one with `AND` or every one with `OR`, never both.
+/// A group holds conditions only: a group inside a group is refused when the filter is encoded.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct FilterExpression {
     pub join: FilterJoin,
-    pub conditions: Vec<FilterCondition>,
+    pub conditions: Vec<FilterNode>,
+}
+
+/// A condition, or conditions in parentheses joined as the group says.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FilterNode {
+    Condition { condition: FilterCondition },
+    Group { group: FilterExpression },
 }
 
 /// `All` joins the conditions with `AND`, `Any` with `OR`.
@@ -81,15 +89,27 @@ pub enum FilterOperator {
     Lte,
     Contains,
     StartsWith,
+    /// Takes a list of one to fifty values, and equals an `OR` of `eq` on each.
+    In,
     Exists,
     NotExists,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum FilterValue {
-    Text { value: String },
-    Number { value: f64 },
-    Bool { value: bool },
+    Text {
+        value: String,
+    },
+    Number {
+        value: f64,
+    },
+    Bool {
+        value: bool,
+    },
+    /// The values of an `in` condition, each text, number or boolean.
+    List {
+        values: Vec<FilterValue>,
+    },
 }
 
 guarded! {
@@ -163,6 +183,7 @@ same_enum!(FilterOperator {
     Lte,
     Contains,
     StartsWith,
+    In,
     Exists,
     NotExists,
 });
@@ -181,6 +202,30 @@ impl From<marfa_core::FilterExpression> for FilterExpression {
         FilterExpression {
             join: value.join.into(),
             conditions: value.conditions.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FilterNode> for marfa_core::FilterNode {
+    fn from(value: FilterNode) -> Self {
+        match value {
+            FilterNode::Condition { condition } => {
+                marfa_core::FilterNode::Condition(condition.into())
+            }
+            FilterNode::Group { group } => marfa_core::FilterNode::Group(group.into()),
+        }
+    }
+}
+
+impl From<marfa_core::FilterNode> for FilterNode {
+    fn from(value: marfa_core::FilterNode) -> Self {
+        match value {
+            marfa_core::FilterNode::Condition(condition) => FilterNode::Condition {
+                condition: condition.into(),
+            },
+            marfa_core::FilterNode::Group(group) => FilterNode::Group {
+                group: group.into(),
+            },
         }
     }
 }
@@ -253,6 +298,9 @@ impl From<FilterValue> for marfa_core::FilterValue {
             FilterValue::Text { value } => marfa_core::FilterValue::Text(value),
             FilterValue::Number { value } => marfa_core::FilterValue::Number(value),
             FilterValue::Bool { value } => marfa_core::FilterValue::Bool(value),
+            FilterValue::List { values } => {
+                marfa_core::FilterValue::List(values.into_iter().map(Into::into).collect())
+            }
         }
     }
 }
@@ -263,6 +311,9 @@ impl From<marfa_core::FilterValue> for FilterValue {
             marfa_core::FilterValue::Text(value) => FilterValue::Text { value },
             marfa_core::FilterValue::Number(value) => FilterValue::Number { value },
             marfa_core::FilterValue::Bool(value) => FilterValue::Bool { value },
+            marfa_core::FilterValue::List(values) => FilterValue::List {
+                values: values.into_iter().map(Into::into).collect(),
+            },
         }
     }
 }
@@ -271,36 +322,126 @@ impl From<marfa_core::FilterValue> for FilterValue {
 mod tests {
     use super::*;
 
+    fn condition(
+        field: FilterField,
+        operator: FilterOperator,
+        value: Option<FilterValue>,
+    ) -> FilterNode {
+        FilterNode::Condition {
+            condition: FilterCondition {
+                field,
+                operator,
+                value,
+            },
+        }
+    }
+
+    fn text(value: &str) -> FilterValue {
+        FilterValue::Text {
+            value: value.into(),
+        }
+    }
+
+    #[test]
+    fn encodes_and_decodes_groups_and_lists() {
+        let expression = FilterExpression {
+            join: FilterJoin::All,
+            conditions: vec![
+                FilterNode::Group {
+                    group: FilterExpression {
+                        join: FilterJoin::Any,
+                        conditions: vec![
+                            condition(
+                                FilterField::Property {
+                                    name: "status".into(),
+                                },
+                                FilterOperator::In,
+                                Some(FilterValue::List {
+                                    values: vec![text("open"), text("blocked")],
+                                }),
+                            ),
+                            condition(
+                                FilterField::Tags,
+                                FilterOperator::Contains,
+                                Some(text("urgent")),
+                            ),
+                        ],
+                    },
+                },
+                condition(
+                    FilterField::System {
+                        name: SystemField::State,
+                    },
+                    FilterOperator::Eq,
+                    Some(text("active")),
+                ),
+            ],
+        };
+        let encoded = encode_filter(expression.clone()).unwrap();
+        assert_eq!(
+            encoded,
+            "(properties.status in [\"open\", \"blocked\"] OR tags contains \"urgent\") AND state eq \"active\""
+        );
+        assert_eq!(decode_filter(encoded).unwrap(), expression);
+        assert!(
+            filter_operators(FilterField::Property { name: "x".into() })
+                .contains(&FilterOperator::In)
+        );
+    }
+
+    #[test]
+    fn refuses_a_group_inside_a_group() {
+        let inner = FilterNode::Group {
+            group: FilterExpression {
+                join: FilterJoin::All,
+                conditions: vec![condition(FilterField::Tags, FilterOperator::Exists, None)],
+            },
+        };
+        let expression = FilterExpression {
+            join: FilterJoin::All,
+            conditions: vec![FilterNode::Group {
+                group: FilterExpression {
+                    join: FilterJoin::Any,
+                    conditions: vec![inner],
+                },
+            }],
+        };
+        assert!(matches!(
+            encode_filter(expression),
+            Err(MarfaError::Validation { .. })
+        ));
+    }
+
     #[test]
     fn encodes_and_decodes_through_the_binding_types() {
         let expression = FilterExpression {
             join: FilterJoin::Any,
             conditions: vec![
-                FilterCondition {
-                    field: FilterField::Member {
+                condition(
+                    FilterField::Member {
                         field: "emails".into(),
                         member: "address".into(),
                     },
-                    operator: FilterOperator::Eq,
-                    value: Some(FilterValue::Text {
+                    FilterOperator::Eq,
+                    Some(FilterValue::Text {
                         value: "say \"hi\", \u{1F389}".into(),
                     }),
-                },
-                FilterCondition {
-                    field: FilterField::Edge {
+                ),
+                condition(
+                    FilterField::Edge {
                         edge_type: "in-folder".into(),
                         direction: EdgeDirection::Backref,
                     },
-                    operator: FilterOperator::NotExists,
-                    value: None,
-                },
-                FilterCondition {
-                    field: FilterField::System {
+                    FilterOperator::NotExists,
+                    None,
+                ),
+                condition(
+                    FilterField::System {
                         name: SystemField::Version,
                     },
-                    operator: FilterOperator::Gte,
-                    value: Some(FilterValue::Number { value: 2.5 }),
-                },
+                    FilterOperator::Gte,
+                    Some(FilterValue::Number { value: 2.5 }),
+                ),
             ],
         };
         let text = encode_filter(expression.clone()).unwrap();

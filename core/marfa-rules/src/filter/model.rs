@@ -4,15 +4,26 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Compare, Condition, Field, Literal, Op, Term, parse, refused, system_literal, term};
+use super::{
+    Compare, Condition, Expression, Field, Literal, Membership, Node, Op, Term, membership_op,
+    parse, refused, system_literal, term,
+};
 use crate::error::Result;
 use crate::number;
 
-/// The grammar joins every condition with `AND` or every one with `OR`, never both, and has no grouping or negation.
+/// One level of a filter: its conditions and groups joined by `AND`, or all by `OR`, never both. The grammar allows a group inside the expression and no group inside a group, which `encode` and `decode` refuse.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FilterExpression {
     pub join: FilterJoin,
-    pub conditions: Vec<FilterCondition>,
+    pub conditions: Vec<FilterNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FilterNode {
+    Condition(FilterCondition),
+    /// Conditions in parentheses, joined as the group says.
+    Group(FilterExpression),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,7 +33,7 @@ pub enum FilterJoin {
     Any,
 }
 
-/// `value` is `None` exactly where the operator takes none (`exists`, `not_exists`).
+/// `value` is `None` exactly where the operator takes none (`exists`, `not_exists`), and a list exactly with `in`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FilterCondition {
     pub field: FilterField,
@@ -88,11 +99,13 @@ pub enum FilterOperator {
     Lte,
     Contains,
     StartsWith,
+    /// The field equals any value of the list; on `tags`, the item holds any of them.
+    In,
     Exists,
     NotExists,
 }
 
-/// A literal. The grammar has no `null`: `not_exists` asks for an absent or
+/// A literal, or the list of one to 50 literals `in` takes. The grammar has no `null`: `not_exists` asks for an absent or
 /// null property.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -100,9 +113,10 @@ pub enum FilterValue {
     Text(String),
     Number(f64),
     Bool(bool),
+    List(Vec<FilterValue>),
 }
 
-const OPERATORS: [FilterOperator; 10] = [
+const OPERATORS: [FilterOperator; 11] = [
     FilterOperator::Eq,
     FilterOperator::Neq,
     FilterOperator::Gt,
@@ -111,25 +125,16 @@ const OPERATORS: [FilterOperator; 10] = [
     FilterOperator::Lte,
     FilterOperator::Contains,
     FilterOperator::StartsWith,
+    FilterOperator::In,
     FilterOperator::Exists,
     FilterOperator::NotExists,
 ];
 
 impl FilterExpression {
     pub fn encode(&self) -> Result<String> {
-        let mut parts = Vec::with_capacity(self.conditions.len());
-        for condition in &self.conditions {
-            parts.push(condition.encode()?);
-        }
-        let joiner = match self.join {
-            FilterJoin::All => " AND ",
-            FilterJoin::Any => " OR ",
-        };
-        let text = parts.join(joiner);
+        let text = self.write()?;
         let read = Self::decode(&text)?;
-        let same = read.conditions == self.conditions
-            && (read.join == self.join || self.conditions.len() < 2);
-        if !same {
+        if !self.reads_as(&read) {
             return Err(refused(format!(
                 "The filter does not read back as it was built: {text}"
             )));
@@ -137,12 +142,52 @@ impl FilterExpression {
         Ok(text)
     }
 
+    fn write(&self) -> Result<String> {
+        let mut parts = Vec::with_capacity(self.conditions.len());
+        for node in &self.conditions {
+            parts.push(match node {
+                FilterNode::Condition(condition) => condition.encode()?,
+                FilterNode::Group(group) => format!("({})", group.write()?),
+            });
+        }
+        let joiner = match self.join {
+            FilterJoin::All => " AND ",
+            FilterJoin::Any => " OR ",
+        };
+        Ok(parts.join(joiner))
+    }
+
+    /// The join of one node is not in the text, so it reads back as `All`.
+    fn reads_as(&self, read: &FilterExpression) -> bool {
+        (read.join == self.join || self.conditions.len() < 2)
+            && read.conditions.len() == self.conditions.len()
+            && self
+                .conditions
+                .iter()
+                .zip(&read.conditions)
+                .all(|pair| match pair {
+                    (FilterNode::Group(built), FilterNode::Group(read)) => built.reads_as(read),
+                    (built, read) => built == read,
+                })
+    }
+
     pub fn decode(text: &str) -> Result<FilterExpression> {
-        let expression = parse(text)?;
+        Self::read(&parse(text)?)
+    }
+
+    fn read(expression: &Expression) -> Result<FilterExpression> {
         let conditions = expression
-            .conditions
+            .nodes
             .iter()
-            .map(FilterCondition::read)
+            .map(|node| match node {
+                Node::Condition(Condition { term, value }) => {
+                    FilterCondition::read(term, value).map(FilterNode::Condition)
+                }
+                Node::Membership(Membership { term, values }) => {
+                    FilterCondition::read_members(term, values).map(FilterNode::Condition)
+                }
+                Node::Group(group) => Self::read(group).map(FilterNode::Group),
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(FilterExpression {
             join: if expression.any {
@@ -159,18 +204,60 @@ impl FilterCondition {
     fn encode(&self) -> Result<String> {
         let field = self.field.encode()?;
         let operator = self.operator.name();
+        let in_list = self.operator == FilterOperator::In;
         match (self.operator.takes_value(), &self.value) {
-            (true, Some(value)) => Ok(format!("{field} {operator} {}", value.encode()?)),
+            (true, Some(value)) if matches!(value, FilterValue::List(_)) == in_list => {
+                Ok(format!("{field} {operator} {}", value.encode()?))
+            }
+            (true, Some(_)) => Err(refused(format!(
+                "Operator \"{operator}\" takes {}",
+                if in_list { "a list" } else { "a single value" }
+            ))),
             (false, None) => Ok(format!("{field} {operator}")),
             (true, None) => Err(refused(format!("Operator \"{operator}\" takes a value"))),
             (false, Some(_)) => Err(refused(format!("Operator \"{operator}\" takes no value"))),
         }
     }
 
-    fn read(condition: &Condition) -> Result<FilterCondition> {
-        let (field, operator) = match &condition.term {
+    fn read(term: &Term, value: &Literal) -> Result<FilterCondition> {
+        let (field, operator) = Self::named(term, value)?;
+        let value = match value {
+            Literal::Text(text) => Some(FilterValue::Text(text.clone())),
+            Literal::Number(number) => Some(FilterValue::Number(*number)),
+            Literal::Bool(flag) => Some(FilterValue::Bool(*flag)),
+            Literal::Null => None,
+        };
+        Ok(FilterCondition {
+            field,
+            operator,
+            value,
+        })
+    }
+
+    fn read_members(term: &Term, values: &[Literal]) -> Result<FilterCondition> {
+        let mut field = None;
+        let mut list = Vec::with_capacity(values.len());
+        for value in values {
+            field = Some(Self::named(term, value)?.0);
+            list.push(match value {
+                Literal::Text(text) => FilterValue::Text(text.clone()),
+                Literal::Number(number) => FilterValue::Number(*number),
+                Literal::Bool(flag) => FilterValue::Bool(*flag),
+                Literal::Null => return Err(refused("A list holds no null")),
+            });
+        }
+        Ok(FilterCondition {
+            field: field.ok_or_else(|| refused("A list needs at least one value"))?,
+            operator: FilterOperator::In,
+            value: Some(FilterValue::List(list)),
+        })
+    }
+
+    /// The field a term reads and the operator it applies, after the checks that name the value's kind.
+    fn named(term: &Term, value: &Literal) -> Result<(FilterField, FilterOperator)> {
+        Ok(match term {
             Term::System { column, compare } => {
-                system_literal(column, *compare, &condition.value)?;
+                system_literal(column, *compare, value)?;
                 let name = SystemField::named(column)
                     .ok_or_else(|| refused(format!("Unknown field \"{column}\"")))?;
                 (
@@ -224,17 +311,6 @@ impl FilterCondition {
                 FilterField::Part,
                 FilterOperator::from_op(Op::Compare(*compare)),
             ),
-        };
-        let value = match &condition.value {
-            Literal::Text(text) => Some(FilterValue::Text(text.clone())),
-            Literal::Number(number) => Some(FilterValue::Number(*number)),
-            Literal::Bool(flag) => Some(FilterValue::Bool(*flag)),
-            Literal::Null => None,
-        };
-        Ok(FilterCondition {
-            field,
-            operator,
-            value,
         })
     }
 }
@@ -244,7 +320,11 @@ impl FilterField {
     pub fn operators(&self) -> Vec<FilterOperator> {
         OPERATORS
             .into_iter()
-            .filter(|operator| term(self.parsed(), operator.op()).is_ok())
+            .filter(|operator| {
+                let field = self.parsed();
+                let op = operator.op().unwrap_or_else(|| membership_op(&field));
+                term(field, op).is_ok()
+            })
             .collect()
     }
 
@@ -343,11 +423,12 @@ impl SystemField {
 
 impl FilterOperator {
     pub fn takes_value(self) -> bool {
-        matches!(self.op(), Op::Compare(_))
+        self == FilterOperator::In || matches!(self.op(), Some(Op::Compare(_)))
     }
 
-    fn op(self) -> Op {
-        match self {
+    /// `None` for `in`, which no single operator of a term names.
+    fn op(self) -> Option<Op> {
+        Some(match self {
             FilterOperator::Eq => Op::Compare(Compare::Eq),
             FilterOperator::Neq => Op::Compare(Compare::Neq),
             FilterOperator::Gt => Op::Compare(Compare::Gt),
@@ -356,20 +437,21 @@ impl FilterOperator {
             FilterOperator::Lte => Op::Compare(Compare::Lte),
             FilterOperator::Contains => Op::Compare(Compare::Contains),
             FilterOperator::StartsWith => Op::Compare(Compare::StartsWith),
+            FilterOperator::In => return None,
             FilterOperator::Exists => Op::Exists,
             FilterOperator::NotExists => Op::NotExists,
-        }
+        })
     }
 
     fn from_op(op: Op) -> FilterOperator {
         OPERATORS
             .into_iter()
-            .find(|operator| operator.op() == op)
+            .find(|operator| operator.op() == Some(op))
             .expect("every operator the parser reads has a model operator")
     }
 
     fn name(self) -> &'static str {
-        self.op().name()
+        self.op().map_or("in", Op::name)
     }
 }
 
@@ -391,6 +473,18 @@ impl FilterValue {
                 Ok(number.to_string())
             }
             FilterValue::Bool(flag) => Ok(flag.to_string()),
+            FilterValue::List(values) => {
+                let mut written = Vec::with_capacity(values.len());
+                for value in values {
+                    if matches!(value, FilterValue::List(_)) {
+                        return Err(refused(
+                            "A list holds text, numbers and booleans, not a list",
+                        ));
+                    }
+                    written.push(value.encode()?);
+                }
+                Ok(format!("[{}]", written.join(", ")))
+            }
         }
     }
 }
