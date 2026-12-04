@@ -2027,6 +2027,19 @@ impl Http {
         Ok(Replacement::Refused { code, message })
     }
 
+    /// The `revision` the type reads with, asked of no reach.
+    pub fn type_revision(&self, id: &str) -> Result<Option<String>, CoreError> {
+        let plain = Self {
+            reach: None,
+            ..self.clone()
+        };
+        let read: serde_json::Value = plain.read_json(&["types", id], &[], None)?;
+        Ok(read
+            .get("revision")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string))
+    }
+
     /// `POST /types/normalize`: a read sent as a `POST`, asked of no reach.
     pub fn normalized_type(&self, definition: &str) -> Result<NormalizedType, CoreError> {
         let plain = Self {

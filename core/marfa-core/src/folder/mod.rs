@@ -100,7 +100,7 @@ use crate::{Core, Result, Server};
 use marfa_rules::catalog::Catalog;
 use std::io::{Read, Seek};
 
-use crate::body::embed::{FILE_TYPE, bytes_of, carries_frontmatter, is_document};
+use crate::body::embed::bytes_of;
 use crate::body::resolve::{Names, Resolver};
 use edge_types::EdgeTypes;
 use elsewhere::{Among, Look, Lost, Peers};
@@ -109,6 +109,7 @@ pub use fields::{ID_FIELD, Uncarried, VERSION_FIELD};
 use lines::{BoundFiles, EdgeWork};
 use lists::{Lists, in_package};
 use marfa_rules::names::{name_of, title_of};
+use marfa_rules::resolve::{FILE_TYPE, carries_frontmatter, is_document};
 pub use placement::PLACEMENT_EDGE;
 use placement::{beside, cleaned, path_of, suited};
 use pull::{Departing, PullPlan};

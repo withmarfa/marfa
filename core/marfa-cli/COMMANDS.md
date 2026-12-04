@@ -2016,6 +2016,8 @@ Replace a registered type's definition. Needs write on the type in the key's typ
 
 A replacement without guidance removes the type's guidance, and adding, changing or removing guidance needs `schema.write`. A replacement that leaves it as it is needs nothing more.
 
+A replacement names the `revision` of the type it replaces, and is refused if the type has changed since. It is the one `--revision` gives, or else the one in the definition, as `types get --json` prints it, or else the one the command reads just before it writes.
+
 `metadata.types:write` alone covers adding optional fields that no stored item holds a value under, adding a table or an optional column, and naming an order for a table without one. It also covers changes to the type's label, plural, description, display hints and version, to field, table and column labels and descriptions, and to status word descriptions. Removing a field, table or column needs `schema.write`.
 
 ```text
@@ -2030,6 +2032,7 @@ marfa types replace [OPTIONS] <ID>
 | --- | --- |
 | `--file <PATH>` | A file holding the JSON body; `-` reads stdin. |
 | `--body <JSON>` | The JSON body inline. |
+| `--revision <REVISION>` | The `revision` of the type you read. |
 
 ### marfa types set-icon
 
@@ -2073,12 +2076,15 @@ marfa types delete [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--force` | Remove it even where items of the type exist or a setting names it, leaving both as they are. |
+| `--revision <REVISION>` | The `revision` of the type you read. The type is not removed if it has changed since. Without this option, the command reads the `revision` just before it removes the type. |
 
 ### marfa types move
 
 Move every item of a type, in any state, to another type. Needs write on both types in the key's type map.
 
 It moves only the items the key can see. Once no item of the type remains, the folders, views and webhooks that name it are changed to name the new one. An item the new type refuses stays where it is, and the command names it. The command waits for the move to finish, and exits with an error, saying why, when it leaves the settings unchanged: an item it couldn't move, one written while it ran, one the key can't see, or a setting it can't change. Run it again once those are dealt with.
+
+To move only what you have seen, run it with `--dry-run`, then again with the `--confirm` value the dry run printed.
 
 ```text
 marfa types move [OPTIONS] <FROM> <TO>
@@ -2093,6 +2099,7 @@ marfa types move [OPTIONS] <FROM> <TO>
 | --- | --- |
 | `--dry-run` | Show what would move and change, and change nothing. |
 | `--properties <JSON>` | Properties to merge into every item as it moves, as a JSON object, such as a field the new type requires. |
+| `--confirm <CONFIRM>` | The value a dry run printed. Nothing moves if the items or settings that name the type have changed since, and only the settings the dry run showed are changed; any other is listed and left. A shown setting the move can't change by then is also left, with the reason; the others are changed, and the command exits with an error. |
 
 ## search
 
@@ -3141,6 +3148,8 @@ marfa webhooks get [OPTIONS] <ID>
 
 Change a subscription's URL, events, type filter or whether it is active.
 
+The change names the version of the subscription it was made over, and is refused if the subscription has changed since. Without `--version`, the command reads it just before it writes.
+
 ```text
 marfa webhooks update [OPTIONS] <ID>
 ```
@@ -3156,6 +3165,7 @@ marfa webhooks update [OPTIONS] <ID>
 | `--type-filter <TYPE>` | Only events for items of this type. |
 | `--active` | Resume deliveries. |
 | `--inactive` | Pause deliveries. |
+| `--version <VERSION>` | The version of the subscription you read. |
 
 ### marfa webhooks replace-secret
 

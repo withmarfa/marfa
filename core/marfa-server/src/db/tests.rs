@@ -26,6 +26,7 @@ const BASE: Migration = Migration {
               parent INTEGER REFERENCES notes (id) DEFERRABLE INITIALLY DEFERRED
           ) STRICT;",
     done: None,
+    fill: None,
 };
 const ONE: &[Migration] = &[BASE];
 const TWO: &[Migration] = &[
@@ -34,6 +35,7 @@ const TWO: &[Migration] = &[
         version: 2,
         sql: "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
         done: None,
+        fill: None,
     },
 ];
 const THREE: &[Migration] = &[
@@ -42,11 +44,13 @@ const THREE: &[Migration] = &[
         version: 2,
         sql: "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
         done: None,
+        fill: None,
     },
     Migration {
         version: 3,
         sql: "CREATE INDEX notes_pinned ON notes (pinned);",
         done: None,
+        fill: None,
     },
 ];
 const SETTINGS_BASE: Migration = Migration {
@@ -54,6 +58,7 @@ const SETTINGS_BASE: Migration = Migration {
     sql: "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;
           CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;",
     done: None,
+    fill: None,
 };
 const SETTINGS_ONE: &[Migration] = &[SETTINGS_BASE];
 const SETTINGS_TWO: &[Migration] = &[
@@ -62,6 +67,7 @@ const SETTINGS_TWO: &[Migration] = &[
         version: 2,
         sql: "ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
         done: None,
+        fill: None,
     },
 ];
 const INDEXED: &[Migration] = &[Migration {
@@ -70,6 +76,7 @@ const INDEXED: &[Migration] = &[Migration {
           CREATE INDEX IF NOT EXISTS notes_body ON notes (body);
           CREATE TABLE IF NOT EXISTS child (id INTEGER PRIMARY KEY) STRICT;",
     done: None,
+    fill: None,
 }];
 
 const WRITE: Write = Write::caller("key.create");
@@ -1345,6 +1352,7 @@ const KIN_BASE: Migration = Migration {
               hash TEXT NOT NULL
           ) STRICT;",
     done: None,
+    fill: None,
 };
 const KIN_ONE: &[Migration] = &[KIN_BASE];
 const KIN_REBUILT: &[Migration] = &[
@@ -1367,6 +1375,7 @@ const KIN_REBUILT: &[Migration] = &[
               DROP TABLE stores;
               ALTER TABLE stores_new RENAME TO stores;",
         done: None,
+        fill: None,
     },
 ];
 /// Moves the old table aside before making the new one, so its children follow the old name.
@@ -1382,6 +1391,7 @@ const KIN_DANGLING: &[Migration] = &[
               INSERT INTO notes (id, body) SELECT id, body FROM notes_old;
               DROP TABLE notes_old;",
         done: None,
+        fill: None,
     },
 ];
 /// Fails at its last statement, after the old table has gone and the new one took its name.
@@ -1398,6 +1408,7 @@ const KIN_FAILING: &[Migration] = &[
               ALTER TABLE notes_new RENAME TO notes;
               INSERT INTO copies (store, hash) VALUES ('disk-1', NULL);",
         done: None,
+        fill: None,
     },
 ];
 

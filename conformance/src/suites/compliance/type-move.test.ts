@@ -77,7 +77,11 @@ async function item(
 
 async function move(
   from: string,
-  body: { to: string; properties?: Record<string, unknown> },
+  body: {
+    to: string;
+    properties?: Record<string, unknown>;
+    confirm?: string;
+  },
   by: MarfaClient = client,
 ): Promise<BulkActionResponse> {
   const r = await by.moveType(from, body);
@@ -171,6 +175,109 @@ describe("moving a type's items", () => {
     await move(deal, { to: contract });
     expect((await typeOf(id)).type).toBe(contract);
     expect((await properties(folderId)).query).toEqual({ types: [contract] });
+  });
+
+  async function confirmOf(from: string, to: string): Promise<string> {
+    const dry = await client.moveType(from, { to, dry_run: true });
+    expect(dry.status, JSON.stringify(dry.error)).toBe(200);
+    await expectMatchesSchema("POST", "/types/{id}/move", 200, dry.data);
+    return (dry.data as TypeMoveDryRun).confirm;
+  }
+
+  it("moves what a dry run showed when the move names its confirm, with nothing left over", async () => {
+    const { deal, contract } = await pair("confirmed");
+    const id = await item(deal, { name: "seen" });
+    const folderId = await folder({ query: { types: [deal] } });
+    const confirm = await confirmOf(deal, contract);
+    expect(await confirmOf(deal, contract)).toBe(confirm);
+
+    const result = await move(deal, { to: contract, confirm });
+    expect(result).toMatchObject({
+      succeeded: 1,
+      settings_rewritten: true,
+      settings: [{ kind: "folder", id: folderId, field: "query.types" }],
+      settings_left: [],
+    });
+    expect((await typeOf(id)).type).toBe(contract);
+    expect((await properties(folderId)).query).toEqual({ types: [contract] });
+
+    const plain = await pair("unconfirmed");
+    await item(plain.deal, { name: "seen" });
+    expect(await move(plain.deal, { to: plain.contract })).not.toHaveProperty(
+      "settings_left",
+    );
+  });
+
+  it("refuses a confirm once the items, the settings or the target differ from its dry run's, moving nothing", async () => {
+    const { ns, deal, contract } = await pair("stale");
+    const other = `${ns}.other`;
+    const registered = await client.registerType({
+      id: other,
+      fields: { name: { type: "string" } },
+    } as never);
+    expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
+    const id = await item(deal, { name: "stays" });
+    const folderId = await folder({ query: { types: [deal] } });
+
+    async function refused(confirm: string, to = contract): Promise<void> {
+      const r = await client.moveType(deal, { to, confirm });
+      expect(r.status, JSON.stringify(r.data)).toBe(409);
+      expect(r.error?.error.code).toBe("confirmation_stale");
+      await expectMatchesSchema("POST", "/types/{id}/move", 409, r.error);
+      expect((await typeOf(id)).type).toBe(deal);
+      expect((await properties(folderId)).query).toEqual({ types: [deal] });
+    }
+
+    await refused(await confirmOf(deal, contract), other);
+    await refused("not what any dry run answered");
+
+    let confirm = await confirmOf(deal, contract);
+    const added = await item(deal, { name: "late" });
+    await refused(confirm);
+    expect((await typeOf(added)).type).toBe(deal);
+
+    confirm = await confirmOf(deal, contract);
+    await view({ types: [deal] });
+    await refused(confirm);
+
+    confirm = await confirmOf(deal, contract);
+    const hook = await webhook(deal);
+    await refused(confirm);
+
+    confirm = await confirmOf(deal, contract);
+    expect((await client.deleteWebhook(hook)).ok).toBe(true);
+    await refused(confirm);
+
+    // The witness: the confirm of what stands now moves.
+    const result = await move(deal, {
+      to: contract,
+      confirm: await confirmOf(deal, contract),
+    });
+    expect(result.succeeded).toBe(2);
+
+    const gone = await pair("gone");
+    await item(gone.deal, { name: "orphaned" });
+    const agreed = await confirmOf(gone.deal, gone.contract);
+    expect((await client.deleteType(gone.deal, true)).ok).toBe(true);
+    const late = await client.moveType(gone.deal, {
+      to: gone.contract,
+      confirm: agreed,
+    });
+    expect(late.status).toBe(404);
+    expect(late.error?.error.code).toBe("type_not_found");
+  });
+
+  it("refuses a confirm sent with a dry run", async () => {
+    const { deal, contract } = await pair("drytwice");
+    const confirm = await confirmOf(deal, contract);
+    const r = await client.moveType(deal, {
+      to: contract,
+      dry_run: true,
+      confirm,
+    });
+    expect(r.status).toBe(400);
+    expect(r.error?.error.code).toBe("validation_error");
+    expect(r.error?.error.details?.field).toBe("confirm");
   });
 
   it("refuses a move to a type that isn't there, to a malformed one and to the type itself", async () => {

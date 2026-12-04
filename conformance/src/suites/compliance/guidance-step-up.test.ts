@@ -69,8 +69,13 @@ async function call(
   credential: string,
   method: string,
   path: string,
-  body?: unknown,
+  body?: object,
 ): Promise<Answer> {
+  // A replacement names the `revision` the type has now, as the command line reads it.
+  if (method === "PUT" && path.startsWith("/types/")) {
+    const read = await owner.getType(path.slice("/types/".length));
+    body = { ...body, revision: read.data.revision };
+  }
   const response = await fetch(`${server.apiUrl}${path}`, {
     method,
     headers: {

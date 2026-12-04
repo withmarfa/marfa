@@ -851,6 +851,13 @@ export class MarfaClient {
     return this.request<TypeSchema>(`/types/${typeId}`);
   }
 
+  // `replaceType`, `deleteType` and `updateWebhook` read the `revision` or `version` first
+  // when given none, as the command line does. `rawRequest` sends only what it is given.
+  private async currentRevision(typeId: string): Promise<string | undefined> {
+    const read = await this.getType(typeId);
+    return read.ok ? read.data.revision : undefined;
+  }
+
   async replaceType(
     typeId: string,
     schema: object,
@@ -859,7 +866,10 @@ export class MarfaClient {
     const query = force ? "?force=true" : "";
     return this.request<TypeSchema>(`/types/${typeId}${query}`, {
       method: "PUT",
-      body: schema,
+      body:
+        "revision" in schema
+          ? schema
+          : { ...schema, revision: await this.currentRevision(typeId) },
     });
   }
 
@@ -870,7 +880,8 @@ export class MarfaClient {
   ): Promise<ApiResponse<{ ok: boolean }>> {
     const params = new URLSearchParams();
     if (force) params.set("force", "true");
-    if (revision !== undefined) params.set("revision", revision);
+    const named = revision ?? (await this.currentRevision(typeId));
+    if (named !== undefined) params.set("revision", named);
     const query = params.size > 0 ? `?${params.toString()}` : "";
     return this.request<{ ok: boolean }>(`/types/${typeId}${query}`, {
       method: "DELETE",
@@ -883,6 +894,7 @@ export class MarfaClient {
       to: string;
       properties?: Record<string, unknown>;
       dry_run?: boolean;
+      confirm?: string;
     },
   ): Promise<ApiResponse<TypeMoveDryRun | BulkActionJob>> {
     return this.request<TypeMoveDryRun | BulkActionJob>(
@@ -1780,9 +1792,14 @@ export class MarfaClient {
       version?: number;
     },
   ): Promise<ApiResponse<Webhook>> {
+    let version = changes.version;
+    if (version === undefined) {
+      const read = await this.getWebhook(id);
+      version = read.ok ? read.data.version : undefined;
+    }
     return this.request<Webhook>(`/webhooks/${id}`, {
       method: "PATCH",
-      body: changes,
+      body: { ...changes, version },
     });
   }
 

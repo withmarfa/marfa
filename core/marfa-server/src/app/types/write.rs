@@ -18,6 +18,7 @@ use super::{
 use crate::app::App;
 use crate::app::access::{Axis, Caller, Door, Level, Permission, SchemaKind};
 use crate::app::catalog::{self, Catalog, Origin, Snapshot};
+use crate::app::faults::{Faults, TYPE_DEFINITION};
 use crate::app::instance;
 use crate::app::items;
 use crate::app::oauth::scope::Registries;
@@ -158,7 +159,11 @@ pub struct Merge {
 }
 
 enum Replacement {
-    Whole(Obj),
+    Whole {
+        definition: Obj,
+        revision: Option<String>,
+    },
+    // Read and written in one write, so there is nothing to name.
     Merge(Merge),
 }
 
@@ -261,14 +266,27 @@ pub async fn replace(
             );
         }
     };
-    replacing(app, caller, id, Replacement::Whole(body), force, revision).await
+    let whole = Replacement::Whole {
+        definition: body,
+        revision,
+    };
+    replacing(app, caller, id, whole, force).await
 }
 
-fn require_revision(catalog: &Catalog, id: &str, named: Option<&str>) -> Result<()> {
-    let Some(named) = named else {
-        return Ok(());
-    };
+fn require_revision(
+    catalog: &Catalog,
+    faults: &Faults,
+    id: &str,
+    named: Option<&str>,
+) -> Result<()> {
     let current = revision_of(&catalog.types, id, catalog.provenance.get(id));
+    let Some(named) = named else {
+        // A type no read answers with a `revision` must stay repairable and removable.
+        return match current {
+            Some(_) if !faults.unreadable(TYPE_DEFINITION, id) => Err(missing_field("revision")),
+            _ => Ok(()),
+        };
+    };
     if current.as_deref() == Some(named) {
         return Ok(());
     }
@@ -284,7 +302,7 @@ fn require_revision(catalog: &Catalog, id: &str, named: Option<&str>) -> Result<
 
 /// Merges into the definition the write commits, so a change made meanwhile is kept.
 pub async fn change(app: &App, caller: &Caller, id: String, merge: Merge) -> Result<Value> {
-    replacing(app, caller, id, Replacement::Merge(merge), false, None).await
+    replacing(app, caller, id, Replacement::Merge(merge), false).await
 }
 
 async fn replacing(
@@ -293,9 +311,9 @@ async fn replacing(
     id: String,
     replacement: Replacement,
     force: bool,
-    revision: Option<String>,
 ) -> Result<Value> {
     let cache = app.catalog_handle();
+    let faults = app.faults.clone();
     let replaced = app
         .write(caller, "type.replace", move |unit| {
             let caller = &unit.caller;
@@ -307,10 +325,12 @@ async fn replacing(
                 return Err(not_found(&id));
             }
             caller.require_type(&id, Level::Write)?;
-            require_revision(&catalog, &id, revision.as_deref())?;
+            if let Replacement::Whole { revision, .. } = &replacement {
+                require_revision(&catalog, &faults, &id, revision.as_deref())?;
+            }
             let stored = catalog.types.get(&id);
             let mut definition = match replacement {
-                Replacement::Whole(body) => body,
+                Replacement::Whole { definition, .. } => definition,
                 Replacement::Merge(merge) => {
                     let held = stored.ok_or_else(|| not_found(&id))?;
                     merged(&catalog, &id, held, merge)?
@@ -453,6 +473,7 @@ pub async fn delete(
     revision: Option<String>,
 ) -> Result<()> {
     let cache = app.catalog_handle();
+    let faults = app.faults.clone();
     app.write(caller, "type.delete", move |unit| {
         let caller = &unit.caller;
         caller.require(Permission::SchemaWrite)?;
@@ -471,7 +492,7 @@ pub async fn delete(
         } else {
             caller.require_type(&id, Level::Write)?;
         }
-        require_revision(&catalog, &id, revision.as_deref())?;
+        require_revision(&catalog, &faults, &id, revision.as_deref())?;
         let subtypes = subtypes_of(unit.tx(), &id)?;
         if !subtypes.is_empty() {
             let quoted: Vec<String> = subtypes.iter().map(|subtype| format!("\"{subtype}\"")).collect();
@@ -1225,8 +1246,9 @@ mod tests {
                 created_by: None,
             },
         );
-        assert!(require_revision(&catalog, "acme.damaged", None).is_ok());
-        let refused = require_revision(&catalog, "acme.damaged", Some("0")).unwrap_err();
+        let faults = Faults::default();
+        assert!(require_revision(&catalog, &faults, "acme.damaged", None).is_ok());
+        let refused = require_revision(&catalog, &faults, "acme.damaged", Some("0")).unwrap_err();
         assert_eq!(refused.code, Code::VersionConflict);
     }
 }

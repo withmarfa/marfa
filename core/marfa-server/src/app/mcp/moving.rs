@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
 use super::confirm::{self, Check};
 use crate::app::App;
@@ -26,44 +25,6 @@ pub enum Confirmed {
     Stale,
 }
 
-/// A value with every object's keys in sorted order, so equal values hash equal.
-fn sorted(value: &Value) -> Value {
-    match value {
-        Value::Object(object) => {
-            let mut keys: Vec<&String> = object.keys().collect();
-            keys.sort_unstable();
-            Value::Object(
-                keys.into_iter()
-                    .map(|key| (key.clone(), sorted(&object[key])))
-                    .collect(),
-            )
-        }
-        Value::Array(list) => Value::Array(list.iter().map(sorted).collect()),
-        other => other.clone(),
-    }
-}
-
-fn covered(
-    from: &str,
-    to: &str,
-    properties: Option<&Map<String, Value>>,
-    taking: (&[String], &Value, bool),
-) -> String {
-    let (ids, settings, subtypes) = taking;
-    let mut ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    ids.sort_unstable();
-    let properties = properties.map_or(Value::Null, |properties| {
-        sorted(&Value::Object(properties.clone()))
-    });
-    hex::encode(Sha256::digest(
-        format!(
-            "{from}\n{to}\n{properties}\n{settings}\n{subtypes}\n{}",
-            ids.join("\n")
-        )
-        .as_bytes(),
-    ))
-}
-
 fn subject(digest: &str) -> String {
     confirm::subject_digest(&[], digest)
 }
@@ -75,20 +36,17 @@ pub async fn preview(
     to: &str,
     properties: Option<&Map<String, Value>>,
 ) -> Result<Preview> {
-    let (body, subtypes) = types::dry_run(app, caller, from.to_string(), to.to_string()).await?;
-    let unreadable = || Refusal::internal("a move preview did not read");
+    let (body, digest) = types::dry_run(
+        app,
+        caller,
+        from.to_string(),
+        to.to_string(),
+        properties.cloned(),
+    )
+    .await?;
     let Value::Object(body) = body else {
-        return Err(unreadable());
+        return Err(Refusal::internal("a move preview did not read"));
     };
-    let ids: Vec<String> = match body.get("ids") {
-        Some(Value::Array(ids)) => ids
-            .iter()
-            .map(|id| id.as_str().map(str::to_string).ok_or_else(unreadable))
-            .collect::<Result<_>>()?,
-        _ => return Err(unreadable()),
-    };
-    let settings = body.get("settings").ok_or_else(unreadable)?;
-    let digest = covered(from, to, properties, (&ids, settings, subtypes));
     Ok(Preview { body, digest })
 }
 
@@ -153,12 +111,7 @@ pub async fn confirmed(
         if confirm::spent(unit.tx(), &parsed.signature)?.is_some() {
             return Ok(false);
         }
-        let digest = covered(
-            &named_from,
-            &named_to,
-            named_properties.as_ref(),
-            (taking.ids, taking.settings, taking.subtypes),
-        );
+        let digest = types::plan_digest(&named_from, &named_to, named_properties.as_ref(), taking);
         let subject = subject(&digest);
         if signer.check(TOOL, &credential, &subject, &token, now_ms)? != Check::Valid {
             return Ok(false);
@@ -171,6 +124,7 @@ pub async fn confirmed(
         to: to.to_string(),
         properties,
         dry_run: false,
+        confirm: None,
     };
     Ok(
         match types::start_guarded(app, caller, from.to_string(), asked, guard).await? {

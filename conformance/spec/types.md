@@ -502,7 +502,7 @@ When `PUT /types/{id}` names the type's current `revision`, the server MUST judg
 
 **Reason:** the `revision` a type answers is computed from what is stored, so a stored copy would only go stale.
 
-**Tests:** `compliance/type-revision.test.ts › is never stored: a write answers the same revision whether or not it names one, and a revision in the body is dropped`.
+**Tests:** `compliance/type-revision.test.ts › is never stored: a write that names it leaves the revision the same content has without it, and a revision in the body is dropped`.
 
 ### `types/revision-delete-stale`
 
@@ -510,11 +510,27 @@ If `DELETE /types/{id}` names a `revision` query parameter that is not the type'
 
 **Tests:** `compliance/type-revision.test.ts › makes DELETE /types/{id} refuse a stale revision and keep the type, and delete on the current one`.
 
-### `types/revision-absent`
+### `types/revision-required`
 
-Where a `PUT /types/{id}` or a `DELETE /types/{id}` names no `revision`, the server MUST NOT compare the type with any.
+If a `PUT /types/{id}` or a `DELETE /types/{id}` names no `revision` for a type that a read answers with one, then the server MUST answer `400 missing_required_field` with `details.field` `revision`.
 
-**Tests:** `compliance/type-revision.test.ts › is not checked when a write names none`.
+**Reason:** a writer that names none can overwrite or remove another writer's change without either being told.
+
+**Tests:** `compliance/type-revision.test.ts › refuses a replacement and a delete that name no revision with 400 missing_required_field, changing nothing`.
+
+### `types/revision-required-unchanged`
+
+If the server refuses a `PUT /types/{id}` or a `DELETE /types/{id}` because it names no `revision`, then the server MUST NOT change or remove the type.
+
+**Tests:** `compliance/type-revision.test.ts › refuses a replacement and a delete that name no revision with 400 missing_required_field, changing nothing`.
+
+### `types/revision-unread`
+
+Where a type's stored definition does not read, when a `PUT /types/{id}` or a `DELETE /types/{id}` for it names no `revision`, the server MUST judge the write without comparing one.
+
+**Reason:** no read answers such a type with a `revision`, and the writes that repair or remove it have to stay possible.
+
+**Tests:** `compliance/type-chain-unresolvable.test.ts › answers 409 type_chain_unresolvable naming the type, and is corrected by PUT /types/{id}`, `› is removed by a DELETE that names no revision, where the same type refused one while it read`.
 
 ## Reading the registry
 
@@ -1532,6 +1548,76 @@ When `POST /types/{id}/move` names `dry_run: true`, the server MUST answer `200`
 
 **Tests:** `compliance/type-move.test.ts › writes nothing on a dry run, and the same move run for real writes`, `› lists the keys whose type map names the type, leaves them as they are, and a delete goes past them`.
 
+### `types/move-confirm-answered`
+
+When the server answers a dry run of `POST /types/{id}/move`, the server MUST answer a `confirm` that stands for the `to`, the items the move would take and the settings that name the type.
+
+**Reason:** a person agrees to what the dry run showed, and a client needs a way to say which dry run that was.
+
+**Tests:** `compliance/type-move.test.ts › moves what a dry run showed when the move names its confirm, with nothing left over`, `› refuses a confirm once the items, the settings or the target differ from its dry run's, moving nothing`.
+
+### `types/move-confirm-stale`
+
+If `POST /types/{id}/move` names a `confirm` and the `to`, the items the move would take or the settings that name the type differ from those of the dry run that answered it, then the server MUST answer `409 confirmation_stale`, unless `types/move-blocked` refuses the move.
+
+**Reason:** a folder, view or webhook made since the dry run would otherwise be rewritten to name the new type although the person never saw it, and a rewritten webhook changes which events reach another service. `properties` is the caller's own to choose, so the `confirm` does not cover it.
+
+**Tests:** `compliance/type-move.test.ts › refuses a confirm once the items, the settings or the target differ from its dry run's, moving nothing`, `compliance/bulk-job-meanwhile.test.ts › takes a second move naming the same confirm while nothing differs, and refuses one once something does`.
+
+### `types/move-confirm-stale-nothing`
+
+If the server answers `409 confirmation_stale` to `POST /types/{id}/move`, then the server MUST NOT move an item or rewrite a setting for it.
+
+**Tests:** `compliance/type-move.test.ts › refuses a confirm once the items, the settings or the target differ from its dry run's, moving nothing`.
+
+### `types/move-confirm-dry-run`
+
+If `POST /types/{id}/move` names both `dry_run: true` and a `confirm`, then the server MUST answer `400 validation_error`.
+
+**Tests:** `compliance/type-move.test.ts › refuses a confirm sent with a dry run`.
+
+### `types/move-confirm-listed`
+
+Where a type move names a `confirm`, when its job rewrites settings, the server MUST rewrite, of what `types/move-settings` names, only the settings the dry run listed, each named by its kind, ID and field.
+
+**Reason:** the job finishes after the move was agreed, and a setting made while it ran is one the person never saw.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings its dry run listed, and answers each one made while it ran`.
+
+### `types/move-confirm-left`
+
+Where a type move names a `confirm`, when its job finishes, the server MUST answer in `result.settings_left` each setting that names the type then and that the dry run did not list.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings its dry run listed, and answers each one made while it ran`, `compliance/type-move.test.ts › moves what a dry run showed when the move names its confirm, with nothing left over`.
+
+### `types/move-confirm-left-blocks-none`
+
+Where a type move names a `confirm`, the server MUST NOT hold back the rewrite of a listed setting because of a setting the dry run did not list, unless the folder or view that holds both is refused as `types/move-confirm-refused` says.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings its dry run listed, and answers each one made while it ran`, `› leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`.
+
+### `types/move-confirm-refused`
+
+Where a type move names a `confirm`, if the rewrite of a listed folder, view or webhook is refused once its job has run, by its own operation or as `types/move-blocked` says, then the server MUST NOT change that folder, view or webhook.
+
+**Reason:** a folder or view can change while the job runs so that rewriting only what the dry run showed would break its own checks.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a move can no longer rewrite, and rewrites the other listed settings`.
+
+### `types/move-confirm-refused-left`
+
+Where a type move names a `confirm`, if the rewrite of a listed folder, view or webhook is refused once its job has run, as `types/move-confirm-refused` says, then the server MUST answer each of its listed settings in `result.settings_left`, with the refusal's `code`, `message` and `details` in that entry's `error`.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a move can no longer rewrite, and rewrites the other listed settings`.
+
+### `types/move-confirm-refused-others`
+
+Where a type move names a `confirm`, if the rewrite of a listed folder, view or webhook is refused once its job has run, as `types/move-confirm-refused` says, then the server MUST rewrite the other listed settings and set `result.settings_rewritten` to `true`.
+
+**Reason:** the person agreed to each setting listed, and one that can't be rewritten says nothing against the rest.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a move can no longer rewrite, and rewrites the other listed settings`.
+
 ### `types/move-target`
 
 If `POST /types/{id}/move` names a `to` that is malformed or that names the type itself, then the server MUST answer `400 validation_error`, and if it names a type nothing registered, `400 unknown_type`.
@@ -1552,7 +1638,7 @@ If the key sending `POST /types/{id}/move` lacks write on the type or on `to` in
 
 ### `types/move-settings`
 
-When no item of the type remains once a type move's job has run, and `types/move-settings-refused` does not hold the settings back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
+When no item of the type remains once a type move's job has run, and none of `types/move-settings-refused`, `types/move-confirm-listed` and `types/move-confirm-refused` holds a setting back, the server MUST rewrite to name `to` instead: a folder's `query.types`, `defaults.type` and `first_placement` key, a view's `query.types`, each `type eq` and `type neq` term naming the type in a folder's or view's `query.filter`, and a webhook's `type_filter` that is exactly the type.
 
 **Reason:** a folder, view or webhook naming a type no item holds anymore would hold nothing, and the person who made it meant the items, not the identifier.
 
@@ -1574,7 +1660,7 @@ When the last write of a type move's job fails and a later try of it lands, the 
 
 ### `types/move-settings-refused`
 
-If no item of the type remains once a type move's job has run, and `to` is no longer registered or a folder's or view's own operation would refuse its rewrite, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer that refusal's `code`, `message` and `details` in `result.settings_error`.
+If no item of the type remains once a type move's job has run, and `to` is no longer registered or, on a move that names no `confirm`, a folder's or view's own operation would refuse its rewrite, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer that refusal's `code`, `message` and `details` in `result.settings_error`.
 
 **Reason:** a setting rewritten past its own checks would name a type nothing can hold, or refuse the person's next edit of it.
 
@@ -1638,7 +1724,7 @@ If the key sending `POST /types/{id}/move` couldn't change a folder, view or web
 
 ### `types/move-settings-ids`
 
-When the server names a folder, view or webhook setting in a type move's answer, its job's `result.settings` or a `type_in_use` refusal, the server MUST give the setting's `id` only to a credential that may read it, and name any other setting by its `kind` and `field` alone, with `reason` `not_permitted` on a move: a folder to one whose type map grants read on `system.folder`, a view to one that grants read on `system.view`, and a webhook to a credential holding `webhooks.manage` that made it or that also holds `keys.manage`.
+When the server names a folder, view or webhook setting in a type move's answer, its job's `result.settings` or `result.settings_left` or a `type_in_use` refusal, the server MUST give the setting's `id` only to a credential that may read it, and name any other setting by its `kind` and `field` alone, with `reason` `not_permitted` on a move: a folder to one whose type map grants read on `system.folder`, a view to one that grants read on `system.view`, and a webhook to a credential holding `webhooks.manage` that made it or that also holds `keys.manage`.
 
 **Reason:** a setting's own operations hide it from a credential that may not read it, and a move or a delete must not tell that credential more.
 

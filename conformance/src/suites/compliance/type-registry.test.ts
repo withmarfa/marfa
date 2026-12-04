@@ -1003,14 +1003,15 @@ describe("type registry", () => {
 
     // The witness: the two values the door reads. `false` is the plain
     // refusal and `true` deletes.
+    const { revision } = (await client.getType(typeId)).data;
     const plain = await client.rawRequest<unknown>(
-      `/types/${typeId}?force=false`,
+      `/types/${typeId}?force=false&revision=${revision}`,
       { method: "DELETE" },
     );
     expect(plain.status).toBe(409);
     expect(plain.error?.error.code).toBe("type_in_use");
     const forced = await client.rawRequest<unknown>(
-      `/types/${typeId}?force=true`,
+      `/types/${typeId}?force=true&revision=${revision}`,
       { method: "DELETE" },
     );
     expect(forced.status).toBe(200);

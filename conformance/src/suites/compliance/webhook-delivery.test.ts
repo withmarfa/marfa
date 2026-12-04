@@ -12,6 +12,7 @@ import {
   cleanup,
 } from "../../utils/setup.js";
 import { createNote, createTask } from "../../generators/items.js";
+import { expectMatchesSchema } from "../../utils/openapi.js";
 import { waitFor } from "../../utils/wait.js";
 import {
   expectSignedBy,
@@ -1552,10 +1553,6 @@ describe("outbound webhook delivery", () => {
       expect(written.status, JSON.stringify(written.error)).toBe(200);
       expect(written.data.version).toBe(seen + 2);
 
-      const none = await client.updateWebhook(sub.id, { active: true });
-      expect(none.ok).toBe(true);
-      expect(none.data.version).toBe(seen + 3);
-
       for (const version of [0, -1, 1.5, 2 ** 53, 1e300, "2", null]) {
         const refused = await client.rawRequest(`/webhooks/${sub.id}`, {
           method: "PATCH",
@@ -1564,6 +1561,34 @@ describe("outbound webhook delivery", () => {
         expect(refused.status, JSON.stringify(version)).toBe(400);
         expect(refused.error?.error.code).toBe("validation_error");
       }
+    } finally {
+      await hook.close();
+    }
+  });
+
+  it("refuses a change that names no version with 400 missing_required_field, changing nothing", async () => {
+    const hook = await startScriptedReceiver(() => ({ status: 200 }));
+    try {
+      const sub = await subscribe(hook, "unversioned");
+      const read = (await client.getWebhook(sub.id)).data;
+
+      const refused = await client.rawRequest(`/webhooks/${sub.id}`, {
+        method: "PATCH",
+        body: { active: false },
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.error?.error.code).toBe("missing_required_field");
+      expect(refused.error?.error.details?.field).toBe("version");
+      await expectMatchesSchema("PATCH", "/webhooks/{id}", 400, refused.error);
+      expect((await client.getWebhook(sub.id)).data).toEqual(read);
+
+      // The witness: the same change naming the version is taken.
+      const taken = await client.rawRequest<{ active: boolean }>(
+        `/webhooks/${sub.id}`,
+        { method: "PATCH", body: { active: false, version: read.version } },
+      );
+      expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+      expect(taken.data.active).toBe(false);
     } finally {
       await hook.close();
     }

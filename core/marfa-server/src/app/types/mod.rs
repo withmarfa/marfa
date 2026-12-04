@@ -2,7 +2,8 @@ mod moving;
 mod read;
 pub mod write;
 
-pub(crate) use moving::{Guard, dry_run, finish_move, start_guarded};
+pub use moving::Listed;
+pub(crate) use moving::{Guard, dry_run, finish_move, plan_digest, start_guarded};
 pub use moving::{Move, move_type};
 pub use read::{get, list, normalize};
 use write::not_found;

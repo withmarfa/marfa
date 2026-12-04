@@ -25,6 +25,12 @@ beforeAll(async () => {
   env = { ...NO_KEYCHAIN, MARFA_API_URL: apiUrl, MARFA_API_KEY: apiKey };
   folder = tempFolder("marfa-guidance-");
   heard = await ScriptedServer.start();
+  // `types replace` reads the type first, for its `revision`.
+  heard.answer("GET", /^\/types\//, {
+    kind: "json",
+    status: 404,
+    body: { error: { code: "type_not_found", message: "no such type" } },
+  });
   quietEnv = { ...NO_KEYCHAIN, MARFA_API_URL: heard.url, MARFA_API_KEY: "k" };
 });
 afterAll(async () => {
