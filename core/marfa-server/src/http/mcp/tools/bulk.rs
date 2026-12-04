@@ -94,7 +94,7 @@ pub async fn run(
     for entry in asked.entries.iter_mut().flatten() {
         entry.put.allow_reverse_names();
     }
-    let answer = parsed(&bulk::write(app, caller, asked).await?)?;
+    let answer = parsed(&bulk::write(app, caller, None, asked).await?.body)?;
     let counts = answer.get("counts").cloned().unwrap_or(Value::Null);
     let results = match answer.get("results") {
         Some(Value::Array(results)) => results.clone(),

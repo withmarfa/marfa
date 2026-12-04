@@ -416,6 +416,95 @@ describe("items import under a key and a name", () => {
   });
 });
 
+describe("items import when an answer is lost", () => {
+  async function dune(name: string) {
+    const options = [
+      "--type",
+      bookType,
+      "--as",
+      name,
+      "--match-key",
+      "ID",
+      "--yes",
+    ];
+    const first = await importing(c.cli, [
+      ...options,
+      write("dune.csv", "ID,Title,Year\n1,Dune,1965\n"),
+    ]);
+    expect(first.code).toBe(0);
+    return { options, id: first.run.report!.undo.created_items[0]! };
+  }
+
+  const set = (id: string, version: number, prop: string) =>
+    c.cli.json([
+      "items",
+      "update",
+      id,
+      "--version",
+      String(version),
+      "--prop",
+      prop,
+    ]);
+
+  it("reports an item saved when its answer was lost, though another writer then changed a field the import left alone", async () => {
+    const { options, id } = await dune(unique("lost-saved"));
+    let dropped = 0;
+    const proxy = await front({
+      after: async (method, path) => {
+        if (method !== "POST" || path !== "/items/bulk" || dropped > 0) return;
+        dropped += 1;
+        await set(id, 2, "year=1966");
+        return true;
+      },
+    });
+    // The file holds the year too, as the import read it, so it changes the title alone.
+    const { code, run } = await importing(c.cli.at(proxy), [
+      ...options,
+      write("dune.csv", "ID,Title,Year\n1,Dune Messiah,1965\n"),
+    ]);
+    expect(dropped).toBe(1);
+    expect(code).toBe(0);
+    expect(run.report).toMatchObject({
+      updated: 1,
+      changed_since_preview: [],
+      unsettled: [],
+      complete: true,
+    });
+    const held = await c.cli.json<ItemEnvelope>(["items", "get", id]);
+    expect(held.item.properties).toMatchObject({
+      title: "Dune Messiah",
+      year: 1966,
+    });
+    expect(held.item.version).toBe(3);
+  });
+
+  it("reports an item changed since the preview when its lost write was not saved and another writer set the file's values", async () => {
+    const { options, id } = await dune(unique("lost-unsaved"));
+    let dropped = 0;
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method !== "POST" || path !== "/items/bulk" || dropped > 0) return;
+        dropped += 1;
+        await set(id, 1, "title=Dune Messiah");
+        return true;
+      },
+    });
+    const { code, run } = await importing(c.cli.at(proxy), [
+      ...options,
+      write("dune.csv", "ID,Title\n1,Dune Messiah\n"),
+    ]);
+    expect(dropped).toBe(1);
+    expect(code).toBe(1);
+    expect(run.report).toMatchObject({
+      updated: 0,
+      changed_since_preview: [{ key: "1" }],
+    });
+    expect(run.report!.undo.changed_items).toEqual([]);
+    const held = await c.cli.json<ItemEnvelope>(["items", "get", id]);
+    expect(held.item.version).toBe(2);
+  });
+});
+
 describe("items import of an item's own time", () => {
   const options = (name: string, extra: string[] = []) => [
     "--type",

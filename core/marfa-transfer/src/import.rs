@@ -10,6 +10,10 @@ use serde_json::{Map, Value};
 
 use crate::convert::{Convert, json_text, unusable};
 use crate::error::Refusal;
+use crate::link::{
+    self, HeldEdge, Link, LinkAction, LinkBy, LinkChange, LinkCounts, MAX_TITLE_CHARS, Named,
+    Resolved,
+};
 use crate::sheet::{Cell, Position, Sheet, is_blank};
 use crate::target::{
     ColumnHint, ID, OCCURRED_AT, Options, Proposal, Role, Slot, Target, find_header, id_columns,
@@ -56,6 +60,8 @@ pub struct Previewed {
     pub position: Position,
     pub key: Option<String>,
     pub outcome: Outcome,
+    /// What would happen to the record's links.
+    pub links: Vec<LinkChange>,
 }
 
 /// The most new records a preview carries the values of.
@@ -85,6 +91,14 @@ pub struct Counts {
 }
 
 impl Preview {
+    pub fn link_counts(&self) -> LinkCounts {
+        let mut counts = LinkCounts::default();
+        for change in self.records.iter().flat_map(|record| &record.links) {
+            counts.count(&change.action);
+        }
+        counts
+    }
+
     pub fn counts(&self) -> Counts {
         let mut counts = Counts::default();
         for record in &self.records {
@@ -128,6 +142,7 @@ pub(crate) struct Prepared {
     pub tags: Option<Vec<String>>,
     /// The item's own time the file sets, in UTC; none where it says nothing.
     pub occurred_at: Option<String>,
+    pub links: Vec<Named>,
     pub reasons: Vec<Reason>,
 }
 
@@ -143,6 +158,7 @@ pub(crate) struct Held {
     pub state: Option<String>,
     /// An item's own time, as Marfa answers it.
     pub occurred_at: Option<String>,
+    pub edges: Vec<HeldEdge>,
 }
 
 #[derive(Debug, Clone)]
@@ -179,6 +195,8 @@ pub struct Import {
     pub(crate) new_columns: Option<Map<String, Value>>,
     /// The new columns proposed as text whose values read as dates.
     pub(crate) hints: Vec<ColumnHint>,
+    pub(crate) links: Vec<Link>,
+    link_headers: Vec<usize>,
 }
 
 fn source_name(name: &str) -> bool {
@@ -255,9 +273,46 @@ fn tag_list(cell: &Cell) -> Result<Vec<String>, String> {
     Ok(tags)
 }
 
+fn link_columns(sheet: &Sheet, target: &Target, options: &Options) -> Result<Vec<usize>, Refusal> {
+    let mut columns = Vec::with_capacity(options.links.len());
+    for (at, link) in options.links.iter().enumerate() {
+        if !matches!(target, Target::Items { .. }) {
+            return Err(Refusal::Choice("Only an import of items links.".into()));
+        }
+        let column = find_header(&sheet.headers, &link.header)?;
+        if options.skip.contains(&sheet.headers[column]) {
+            return Err(Refusal::Choice(format!(
+                "The column \"{}\" is both skipped and linked.",
+                link.header
+            )));
+        }
+        // One edge joins two items under a type, so two columns of one type could not be told apart.
+        if options.links[..at]
+            .iter()
+            .any(|earlier| earlier.edge_type == link.edge_type)
+        {
+            return Err(Refusal::Choice(format!(
+                "Two columns link with the edge type {}. Give each column an edge type of its own.",
+                link.edge_type
+            )));
+        }
+        columns.push(column);
+    }
+    Ok(columns)
+}
+
 impl Import {
     pub(crate) fn source(&self) -> String {
         format!("import:{}/{}", self.type_id(), self.name)
+    }
+
+    /// The columns that link, with the edge type each writes.
+    pub fn linked(&self) -> Vec<(&str, &str)> {
+        self.links
+            .iter()
+            .zip(&self.link_headers)
+            .map(|(link, at)| (self.headers[*at].as_str(), link.edge_type.as_str()))
+            .collect()
     }
 
     pub(crate) fn type_id(&self) -> &str {
@@ -305,6 +360,7 @@ impl Import {
                 "Name a key or a column of ids to match on, not both.".into(),
             ));
         }
+        let link_headers = link_columns(&sheet, &target, &options)?;
         let (slots, routes, new_columns, hints) = match &target {
             Target::NewTable { .. } => {
                 let Proposal {
@@ -328,6 +384,7 @@ impl Import {
                     &format!("the table \"{table}\""),
                     &ids,
                     (None, match_header),
+                    &[],
                 )?;
                 (slots, routes, None, Vec::new())
             }
@@ -340,6 +397,7 @@ impl Import {
                     &format!("the type {type_id}"),
                     &ids,
                     (key_header, match_header),
+                    &link_headers,
                 )?;
                 (slots, routes, None, Vec::new())
             }
@@ -391,6 +449,8 @@ impl Import {
             records: Vec::with_capacity(sheet.records.len()),
             new_columns,
             hints,
+            links: options.links.clone(),
+            link_headers,
         };
         for record in &sheet.records {
             let prepared =
@@ -475,6 +535,7 @@ impl Import {
             values: Map::new(),
             tags: None,
             occurred_at: None,
+            links: Vec::new(),
             reasons: Vec::new(),
         };
         let mut refuse = |header: &str, column: Option<&str>, message: String| {
@@ -623,11 +684,72 @@ impl Import {
                 });
             }
         }
+        for at in 0..self.links.len() {
+            let named = match self.named(at, &cells[self.link_headers[at]], convert) {
+                Ok(named) => named,
+                Err(message) => {
+                    prepared.reasons.push(Reason {
+                        header: Some(self.headers[self.link_headers[at]].clone()),
+                        column: Some(self.links[at].edge_type.clone()),
+                        message,
+                    });
+                    Named::Absent
+                }
+            };
+            prepared.links.push(named);
+        }
         prepared.file_id = id;
         prepared.tags = tags;
         prepared.occurred_at = occurred_at;
         prepared.values = values;
         prepared
+    }
+
+    fn named(&self, at: usize, cell: &Cell, convert: &Convert) -> Result<Named, String> {
+        if is_blank(cell) {
+            return Ok(if self.clear {
+                Named::Clear
+            } else {
+                Named::Absent
+            });
+        }
+        if let Some(why) = unusable(cell) {
+            return Err(why);
+        }
+        let header = &self.headers[self.link_headers[at]];
+        let value = match &self.links[at].by {
+            LinkBy::Field { definition, .. } => convert.value_in(cell, definition, Some(header))?,
+            _ => crate::convert::text(cell)?,
+        };
+        let text = key_text(&value);
+        match &self.links[at].by {
+            LinkBy::Title if text.chars().count() > MAX_TITLE_CHARS => {
+                return Err(format!(
+                    "is longer than the {MAX_TITLE_CHARS} characters a title is matched by."
+                ));
+            }
+            LinkBy::Title => {}
+            _ if value.is_string() && text != text.trim() => return Err(padded(&text)),
+            LinkBy::Field { name, .. } if link::filter_of(name, &[&value]).is_none() => {
+                return Err("cannot be written in a filter, so no item can be found by it.".into());
+            }
+            _ => {}
+        }
+        Ok(Named::Name { text, value })
+    }
+
+    pub(crate) fn names(&self, at: usize) -> Vec<(String, Value)> {
+        let mut seen = HashSet::new();
+        self.records
+            .iter()
+            .filter(|record| record.reasons.is_empty())
+            .filter_map(|record| match &record.links[at] {
+                Named::Name { text, value } if seen.insert(text.clone()) => {
+                    Some((text.clone(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     fn key_kind(&self, key: Key) -> Option<&str> {
@@ -748,11 +870,116 @@ impl Import {
     }
 
     /// What each record would do, given what Marfa holds. A table made for the file holds nothing, so an id the file names is the id its row is made under.
-    pub(crate) fn classify(&self, existing: &Existing, fresh: bool) -> Vec<Class> {
-        self.records
+    pub(crate) fn classify(
+        &self,
+        existing: &Existing,
+        resolved: &Resolved,
+        fresh: bool,
+    ) -> Vec<(Class, Vec<LinkChange>)> {
+        let mut classed: Vec<(Class, Vec<LinkChange>)> = self
+            .records
             .iter()
-            .map(|record| self.classify_one(record, existing, fresh))
-            .collect()
+            .map(|record| {
+                let class = self.classify_one(record, existing, fresh);
+                self.link(record, existing, resolved, class)
+            })
+            .collect();
+        self.refuse_shared_targets(&mut classed);
+        classed
+    }
+
+    fn link(
+        &self,
+        record: &Prepared,
+        existing: &Existing,
+        resolved: &Resolved,
+        class: Class,
+    ) -> (Class, Vec<LinkChange>) {
+        if self.links.is_empty() || matches!(class, Class::Refused(_)) {
+            return (class, Vec::new());
+        }
+        let held = record
+            .key
+            .as_ref()
+            .and_then(|key| existing.by_key.get(key))
+            .and_then(|found| found.first());
+        let edges = held.map_or(&[][..], |held| held.edges.as_slice());
+        let source = self.source();
+        let mut changes = Vec::new();
+        let mut reasons = Vec::new();
+        for (at, link) in self.links.iter().enumerate() {
+            let named = &record.links[at];
+            let planned = match named {
+                Named::Name { text, .. } => link
+                    .choose(text, resolved.get(at).and_then(|found| found.get(text)))
+                    .and_then(|target| {
+                        if held.is_some_and(|held| held.id == target) {
+                            Err("names the item itself, which no edge links to.".into())
+                        } else {
+                            Ok(Some(target))
+                        }
+                    }),
+                _ => Ok(None),
+            }
+            .and_then(|target| link::plan(link, &source, named, target.as_deref(), edges));
+            match planned {
+                Ok(planned) => changes.extend(planned),
+                Err(message) => reasons.push(Reason {
+                    header: Some(self.headers[self.link_headers[at]].clone()),
+                    column: Some(link.edge_type.clone()),
+                    message,
+                }),
+            }
+        }
+        if !reasons.is_empty() {
+            return (Class::Refused(reasons), Vec::new());
+        }
+        let class = match (class, held) {
+            (Class::Unchanged, Some(held)) if !changes.is_empty() => {
+                Class::Changed(Box::new(held.clone()), Vec::new())
+            }
+            (class, _) => class,
+        };
+        (class, changes)
+    }
+
+    fn refuse_shared_targets(&self, classed: &mut [(Class, Vec<LinkChange>)]) {
+        for (at, link) in self.links.iter().enumerate() {
+            if !link.one_to {
+                continue;
+            }
+            let mut chosen: HashMap<String, Vec<usize>> = HashMap::new();
+            for (index, (_, changes)) in classed.iter().enumerate() {
+                for change in changes {
+                    if change.edge_type != link.edge_type {
+                        continue;
+                    }
+                    if let LinkAction::Add { to } | LinkAction::Move { to, .. } = &change.action {
+                        chosen.entry(to.clone()).or_default().push(index);
+                    }
+                }
+            }
+            for (target, records) in chosen.into_iter().filter(|(_, held)| held.len() > 1) {
+                let places: Vec<String> = records
+                    .iter()
+                    .map(|index| self.records[*index].position.to_string())
+                    .collect();
+                for index in records {
+                    classed[index] = (
+                        Class::Refused(vec![Reason {
+                            header: Some(self.headers[self.link_headers[at]].clone()),
+                            column: Some(link.edge_type.clone()),
+                            message: format!(
+                                "names {target}, as {} do, and an item takes one edge of type {} from others.",
+                                places.join(", "),
+                                link.edge_type
+                            ),
+                        }]),
+                        Vec::new(),
+                    );
+                }
+            }
+        }
     }
 
     fn classify_one(&self, record: &Prepared, existing: &Existing, fresh: bool) -> Class {
@@ -958,7 +1185,7 @@ impl Import {
         self.key.map(|key| self.headers[key.header()].as_str())
     }
 
-    pub(crate) fn preview(&self, classes: &[Class]) -> Preview {
+    pub(crate) fn preview(&self, classes: &[Class], links: &[Vec<LinkChange>]) -> Preview {
         Preview {
             samples: self
                 .records
@@ -981,9 +1208,11 @@ impl Import {
                 .records
                 .iter()
                 .zip(classes)
-                .map(|(record, class)| Previewed {
+                .zip(links)
+                .map(|((record, class), links)| Previewed {
                     position: record.position,
                     key: record.key.clone(),
+                    links: links.clone(),
                     outcome: match class {
                         Class::New => Outcome::New,
                         Class::Changed(_, changes) => Outcome::Changed(changes.clone()),

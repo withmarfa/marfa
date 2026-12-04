@@ -538,3 +538,89 @@ describe("PATCH /edges/{id} versions and grants", () => {
     expect((await client.getEdge(edge.id)).status).toBe(404);
   });
 });
+
+describe("DELETE /edges/{id} with a version", () => {
+  const remove = (client: MarfaClient, id: string, query: string) =>
+    client.rawRequest<unknown>(`/edges/${id}?${query}`, { method: "DELETE" });
+
+  it("refuses a delete naming a version other than the current one, lower or higher, and keeps the edge, where the current one deletes it", async () => {
+    const a = await makeItem("del-version-a");
+    const b = await makeItem("del-version-b");
+    const edge = await makeEdge(a, b);
+    const updated = await client.updateEdge(edge.id, {
+      properties: { note: "edited" },
+      version: 1,
+    });
+    expect(updated.status).toBe(200);
+    const stands = (await client.getEdge(edge.id)).data.edge;
+    expect(stands.version).toBe(2);
+
+    for (const version of [1, 3]) {
+      const refused = await remove(client, edge.id, `version=${version}`);
+      expect(refused.status, String(version)).toBe(409);
+      expect(refused.error?.error.code).toBe("version_conflict");
+      expect(
+        (refused.error as unknown as { current: unknown }).current,
+      ).toEqual(stands);
+    }
+    expect((await client.getEdge(edge.id)).data.edge).toEqual(stands);
+
+    const removed = await remove(client, edge.id, "version=2");
+    expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+    expect((await client.getEdge(edge.id)).status).toBe(404);
+  });
+
+  it("refuses a delete naming a version that is not a whole number of 0 or more, and keeps the edge", async () => {
+    const a = await makeItem("del-bad-version-a");
+    const b = await makeItem("del-bad-version-b");
+    const edge = await makeEdge(a, b);
+
+    for (const version of ["-1", "1.5", "one", ""]) {
+      const refused = await remove(client, edge.id, `version=${version}`);
+      expect(refused.status, version).toBe(400);
+      expect(refused.error?.error.code, version).toBe("validation_error");
+      expect(refused.error?.error.details?.field, version).toBe("version");
+    }
+    expect((await client.getEdge(edge.id)).status).toBe(200);
+    // The witness: the same delete naming the version is taken.
+    expect((await remove(client, edge.id, "version=1")).status).toBe(200);
+  });
+
+  it("asks for write on the edge type before it judges a stale version, and judges the edge's version before the from item's", async () => {
+    const a = await makeItem("del-order-a");
+    const b = await makeItem("del-order-b");
+    const edge = await makeEdge(a, b, "references");
+    const reader = await keyClient("edge-delete-reader", {
+      type_permissions: { "*": "write" },
+      edge_permissions: { references: "read" },
+    });
+
+    const malformed = await remove(client, UNKNOWN_ID, "version=one");
+    expect(malformed.status).toBe(400);
+    const blind = await keyClient("edge-delete-blind", {
+      type_permissions: { "*": "write" },
+      edge_permissions: { about: "write" },
+    });
+    const hidden = await remove(blind, edge.id, "version=9");
+    expect(hidden.status).toBe(404);
+    expect(hidden.error?.error.code).toBe("edge_not_found");
+
+    const forbidden = await remove(reader, edge.id, "version=9");
+    expect(forbidden.status).toBe(403);
+    expect(forbidden.error?.error.code).toBe("edge_type_not_permitted");
+
+    const both = await remove(client, edge.id, "version=9&from_version=9");
+    expect(both.status).toBe(409);
+    expect(
+      (both.error as unknown as { current: { id: string } }).current.id,
+    ).toBe(edge.id);
+
+    // The witness: with the edge's version current, the from item's is judged.
+    const from = await remove(client, edge.id, "version=1&from_version=9");
+    expect(from.status).toBe(409);
+    expect(
+      (from.error as unknown as { current: { id: string } }).current.id,
+    ).toBe(a);
+    expect((await client.getEdge(edge.id)).status).toBe(200);
+  });
+});

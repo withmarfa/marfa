@@ -3666,11 +3666,11 @@ If Ctrl-C ends an import between two requests or while it waits to send again, t
 
 ### `cli/transfer-finish-command`
 
-If an import into an existing table or of items ends with a record not sent, refused by Marfa or unsettled, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
+If an import into an existing table or of items ends with a record not sent, refused by Marfa or unsettled, or with a link not written, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
 
 **Reason:** a person who stopped an import, or whose connection dropped, finishes it by running the command, with no flag to recall.
 
-**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import again when it holds a key, as text and as the report's finish`.
+**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import again when it holds a key, as text and as the report's finish`, `cli/items-links.test.ts › reports a link Marfa refuses beside the saved record, exits 1 and prints the command that finishes it`.
 
 ### `cli/transfer-finish-new-table`
 
@@ -3750,27 +3750,41 @@ When an import that stopped is run again with the same file and key, the CLI MUS
 
 ### `cli/transfer-lost-answer`
 
-If the answer to a write is lost, then the CLI MUST read what the table holds to learn what was saved before it adds any row again.
+If the answer to a write of rows or items is lost, then the CLI MUST send the same body again under the same `Idempotency-Key`.
 
-**Reason:** a lost answer does not say whether the write was done.
+**Reason:** a lost answer does not say whether the write was done. Marfa answers the repeat with what it kept, or writes it where it kept nothing (`items/bulk-keyed`, `tables/rows-keyed`), so the two sends are one write and nothing is added twice.
 
-**Tests:** `cli/rows-transfer.test.ts › settles a batch whose answer never came by reading what the table holds, and adds no row twice`.
+**Tests:** `cli/rows-transfer.test.ts › sends a batch whose answer never came again under its key, and adds no row twice`, `› sends a write again under the same key and body when its answer was lost and none of it was saved`.
 
-### `cli/transfer-lost-answer-same-write`
+### `cli/transfer-lost-saved`
 
-If the CLI sends every record of a write whose answer was lost again after reading what the table holds, then the CLI MUST send the same body under the same `Idempotency-Key` as the send whose answer was lost.
+If a write of an import was saved and its answer lost, and another writer then changed a field of a record that the import left alone, then the CLI MUST report the record as saved.
 
-**Reason:** the send whose answer was lost may still be saved after the read, and the two sends are then one write, with one batch for the report to name, where a new key would make the server run the body twice.
+**Tests:** `cli/items-transfer.test.ts › reports an item saved when its answer was lost, though another writer then changed a field the import left alone`.
 
-**Tests:** `cli/rows-transfer.test.ts › sends a write again under the same key and body when its answer was lost and the read shows none of it saved`.
+### `cli/transfer-lost-unsaved`
+
+If a write of an import was lost before Marfa saved it, and another writer then set the values the file holds, then the CLI MUST report the record as changed since the preview.
+
+**Reason:** saying a write happened when it did not would list another writer's version as the import's own to undo.
+
+**Tests:** `cli/items-transfer.test.ts › reports an item changed since the preview when its lost write was not saved and another writer set the file's values`.
 
 ### `cli/transfer-refused-failed`
 
-If Marfa answers a write of an import with 403, then the CLI MUST report each record of that write as failed and none as unsettled.
+If Marfa answers `403` to a write of an import that no earlier send may have saved, then the CLI MUST report each record of that write as failed and none as unsettled.
 
-**Reason:** a refusal says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
+**Reason:** such a refusal says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
 
 **Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
+
+### `cli/transfer-refused-resend`
+
+If an earlier send of a write of rows or items may have been saved, and Marfa answers its resend with `401`, `403`, `412` or a code that begins `idempotency_`, other than `idempotency_key_in_flight`, then the CLI MUST report each record of that write as unsettled.
+
+**Reason:** such a refusal judges who asks or the key, and says nothing of what the earlier send did.
+
+**Tests:** `cli/rows-transfer.test.ts › leaves the rows of a saved write unsettled where its resend is refused for the credential, the contract or the key`.
 
 ### `cli/transfer-refused-sends-no-more`
 
@@ -3967,3 +3981,109 @@ If the items a view or a filter selects are of more than one type, then the CLI 
 If the items a view or a filter selects are of more than one type, then the CLI MUST name the types.
 
 **Tests:** `cli/items-transfer.test.ts › writes the items a view of one type lists in the view's order, and refuses a view of several types naming them`, `cli/items-transfer.test.ts › writes the items a filter selects, and refuses a filter that reaches several types naming them`.
+
+## Linking imported items
+
+`marfa items import --link HEADER=EDGE_TYPE:TARGET` links each record's item to the item the record's cell under `HEADER` names, with an edge of `EDGE_TYPE` from the first to the second. `TARGET` is `TYPE`, `TYPE/FIELD` or `import:TYPE/NAME`. The import's source is `import:TYPE/NAME` of `--type` and `--as`.
+
+### `cli/transfer-link`
+
+When `marfa items import` is given `--link HEADER=EDGE_TYPE:TARGET`, the CLI MUST write an edge of `EDGE_TYPE` from each saved record's item to the item the record's cell under `HEADER` names.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `cli/transfer-link-title`
+
+Where `--link` names a type alone, the CLI MUST take a cell to name the item of that type or a type beneath it whose title equals the cell under `items/titles-fold`.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `cli/transfer-link-field`
+
+Where `--link` names `TYPE/FIELD`, the CLI MUST take a cell to name the item of that type or a type beneath it whose `FIELD` equals the cell.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `cli/transfer-link-source`
+
+Where `--link` names `import:TYPE/NAME`, the CLI MUST take a cell to name the item whose `source_id` under that source equals the cell.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `cli/transfer-link-unfound`
+
+If a record's cell names no item to link to, then the CLI MUST refuse the record in the preview.
+
+**Reason:** an import never guesses which item was meant, and never makes one.
+
+**Tests:** `cli/items-links.test.ts › refuses a record whose cell names no item or more than one, and saves the others`.
+
+### `cli/transfer-link-several`
+
+If a record's cell names more than one item, then the CLI MUST refuse the record in the preview.
+
+**Tests:** `cli/items-links.test.ts › refuses a record whose cell names no item or more than one, and saves the others`.
+
+### `cli/transfer-link-mark`
+
+When the CLI writes a new edge for `--link`, the CLI MUST set the edge's `import_source` property to the import's source.
+
+**Reason:** a later import tells the edges it wrote from those a person or another program wrote.
+
+**Tests:** `cli/items-links.test.ts › links each item to the one its cell names by title, by a field and by a source id, and a second run changes nothing`.
+
+### `cli/transfer-link-replaced`
+
+When an import's cell names another item than an edge of the linked type that carries the import's source, the CLI MUST leave no edge of that type from the record's item that carries the import's source and goes to the item named before.
+
+**Tests:** `cli/items-links.test.ts › moves or replaces the links it wrote when the file names another item, and leaves an edge it did not write`.
+
+### `cli/transfer-link-others-kept`
+
+The CLI MUST NOT change or remove, for `--link`, an edge whose `import_source` is not the import's source.
+
+**Tests:** `cli/items-links.test.ts › moves or replaces the links it wrote when the file names another item, and leaves an edge it did not write`, `› removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `cli/transfer-link-blank`
+
+While `--blanks` is not `clear`, the CLI MUST leave a record's links as they are when its linking cell is blank.
+
+**Tests:** `cli/items-links.test.ts › removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `cli/transfer-link-blank-clear`
+
+Where `--blanks clear` is given, when a record's linking cell is blank, the CLI MUST remove the edges of the linked type from the record's item that carry the import's source.
+
+**Tests:** `cli/items-links.test.ts › removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `cli/transfer-link-removal-changed`
+
+If an edge that an import is removing for `--link` has changed since the CLI read it, then the CLI MUST leave the edge.
+
+**Reason:** the removal was decided on what the CLI read, and the change is another writer's.
+
+**Tests:** `cli/items-links.test.ts › keeps a link edited just before its removal arrives, reports it as changed since the preview and removes the others`.
+
+### `cli/transfer-link-held`
+
+If an edge type lets an item hold one edge, and a record's item holds one that does not carry the import's source and goes to another item than the cell names, then the CLI MUST refuse the record in the preview.
+
+**Tests:** `cli/items-links.test.ts › refuses to name another item where an item holds one edge and the import did not write it`.
+
+### `cli/transfer-link-preview`
+
+Where `--json` is given, the CLI MUST list under each previewed record's `links` each link the import would add, move or remove.
+
+**Tests:** `cli/items-links.test.ts › moves or replaces the links it wrote when the file names another item, and leaves an edge it did not write`.
+
+### `cli/transfer-link-refused`
+
+If Marfa refuses a link of a record whose item the import saved, then the CLI MUST report the record under `links_not_written`.
+
+**Tests:** `cli/items-links.test.ts › reports a link Marfa refuses beside the saved record, exits 1 and prints the command that finishes it`.
+
+### `cli/transfer-link-refused-exit`
+
+If Marfa refuses a link of a record whose item the import saved, then the CLI MUST exit 1.
+
+**Tests:** `cli/items-links.test.ts › reports a link Marfa refuses beside the saved record, exits 1 and prints the command that finishes it`.

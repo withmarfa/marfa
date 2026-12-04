@@ -1,17 +1,29 @@
 //! A small stand-in for the parts of Marfa's API an import calls, with faults on chosen requests.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use marfa_rules::filter::{FilterExpression, FilterField, FilterValue};
 use marfa_rules::number::{same_object, same_value};
 use marfa_rules::rows::MAX_OPERATIONS;
 use serde_json::{Map, Value, json};
 
+use crate::link::{LINK_MARK, holds};
 use crate::{Answer, IdSource, Machine, Method, Report, Request, Step};
 
 #[derive(Clone)]
 pub struct Row {
     pub id: String,
     pub values: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edge {
+    pub id: String,
+    pub edge_type: String,
+    pub from: String,
+    pub to: String,
+    pub properties: Map<String, Value>,
+    pub version: u64,
 }
 
 #[derive(Clone)]
@@ -113,6 +125,9 @@ pub enum Fault {
 pub struct Server {
     pub rows: BTreeMap<String, Vec<Row>>,
     pub items: BTreeMap<String, Item>,
+    pub edges: BTreeMap<String, Edge>,
+    /// Edge types an item holds one of, from its own end.
+    pub one_from: BTreeSet<String>,
     pub requests: Vec<Request>,
     pub faults: HashMap<usize, Fault>,
     /// The most a page of a list holds.
@@ -171,6 +186,35 @@ fn item_json(item: &Item) -> Value {
     out
 }
 
+fn edge_json(edge: &Edge) -> Value {
+    json!({
+        "id": edge.id,
+        "edge_type": edge.edge_type,
+        "from_id": edge.from,
+        "to_id": edge.to,
+        "properties": edge.properties,
+        "version": edge.version,
+    })
+}
+
+/// A filter of `eq` conditions on properties, joined by `OR`.
+fn selects(filter: &FilterExpression, item: &Item) -> bool {
+    filter.conditions.iter().any(|condition| {
+        let FilterField::Property { name } = &condition.field else {
+            return false;
+        };
+        let wanted = match &condition.value {
+            Some(FilterValue::Text(text)) => json!(text),
+            Some(FilterValue::Number(value)) => json!(value),
+            Some(FilterValue::Bool(flag)) => json!(flag),
+            None => return false,
+        };
+        item.properties
+            .get(name)
+            .is_some_and(|held| holds(held, &wanted, false))
+    })
+}
+
 fn metadata_json(item: &Item) -> Value {
     json!({ "item_id": item.id, "tags": item.tags })
 }
@@ -191,11 +235,47 @@ impl Server {
         }
     }
 
+    /// The requests that write.
     pub fn posts(&self) -> Vec<&Request> {
         self.requests
             .iter()
-            .filter(|request| request.method == Method::Post && !request.path.ends_with("bulk-get"))
+            .filter(|request| !request.reads())
             .collect()
+    }
+
+    pub fn link(&mut self, id: &str, edge_type: &str, from: &str, to: &str, mark: Option<&str>) {
+        let mut properties = Map::new();
+        if let Some(mark) = mark {
+            properties.insert(LINK_MARK.into(), mark.into());
+        }
+        self.edges.insert(
+            id.into(),
+            Edge {
+                id: id.into(),
+                edge_type: edge_type.into(),
+                from: from.into(),
+                to: to.into(),
+                properties,
+                version: 1,
+            },
+        );
+    }
+
+    /// Each edge as its from item, type and to item.
+    pub fn links(&self) -> Vec<(&str, &str, &str)> {
+        let mut links: Vec<(&str, &str, &str)> = self
+            .edges
+            .values()
+            .map(|edge| {
+                (
+                    edge.from.as_str(),
+                    edge.edge_type.as_str(),
+                    edge.to.as_str(),
+                )
+            })
+            .collect();
+        links.sort();
+        links
     }
 
     pub fn handle(&mut self, request: &Request) -> Answer {
@@ -262,7 +342,21 @@ impl Server {
                 self.write_rows(&format!("{item}/{table}"), &body)
             }
             (Method::Post, ["items"]) => self.create_item(&body),
-            (Method::Post, ["items", "bulk"]) => self.bulk(&body),
+            (Method::Post, ["items", "bulk"]) => {
+                return self.bulk(&body, request.idempotency_key.as_deref());
+            }
+            (Method::Post, ["items", "titles"]) => self.titles(&body),
+            (Method::Post, ["items", "lookup"]) => self.lookup(&body),
+            (Method::Get, ["items", id, "edges"]) => self.item_edges(id, request),
+            (Method::Post, ["edges", "bulk"]) => {
+                assert!(
+                    serde_json::to_vec(&body).unwrap().len() <= 1024 * 1024,
+                    "an edge page is over the body limit"
+                );
+                self.bulk_edges(&body)
+            }
+            (Method::Patch, ["edges", id]) => self.move_edge(id, &body),
+            (Method::Delete, ["edges", id]) => self.delete_edge(id, request),
             (Method::Post, ["items", "bulk-get"]) => self.bulk_get(&body),
             (Method::Get, ["items"]) => self.list_items(request),
             (Method::Get, ["items", id]) => match self.items.get(*id) {
@@ -402,7 +496,166 @@ impl Server {
         self.items.contains_key(id).then(|| id.to_string())
     }
 
-    fn bulk(&mut self, body: &Value) -> Answer {
+    fn read_json(&self, item: &Item, edges: bool) -> Value {
+        let mut out = item_json(item);
+        if edges {
+            out["edges"] = self.blocks(&item.id);
+        }
+        out
+    }
+
+    fn blocks(&self, item: &str) -> Value {
+        let mut blocks: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+        for edge in self.edges.values().filter(|edge| edge.from == item) {
+            blocks
+                .entry(&edge.edge_type)
+                .or_default()
+                .push(edge_json(edge));
+        }
+        Value::Object(
+            blocks
+                .into_iter()
+                .map(|(edge_type, data)| {
+                    let next = (data.len() > self.page).then(|| self.page.to_string());
+                    let data: Vec<Value> = data.into_iter().take(self.page).collect();
+                    (
+                        edge_type.to_string(),
+                        json!({ "data": data, "next_cursor": next }),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn item_edges(&self, item: &str, request: &Request) -> Answer {
+        let wanted = query(request, "edge_type");
+        let all: Vec<Value> = self
+            .edges
+            .values()
+            .filter(|edge| edge.from == item && wanted == Some(edge.edge_type.as_str()))
+            .map(edge_json)
+            .collect();
+        let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
+        let end = (from + self.page).min(all.len());
+        Answer::reply(
+            200,
+            json!({ "data": all[from..end], "next_cursor": (end < all.len()).then(|| end.to_string()) }),
+        )
+    }
+
+    fn titles(&self, body: &Value) -> Answer {
+        let data: Vec<Value> = body["names"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| {
+                let wanted = name.as_str().unwrap().trim().to_lowercase();
+                let items: Vec<Value> = self
+                    .items
+                    .values()
+                    .filter(|item| item.state != "trashed")
+                    .filter(|item| {
+                        let title = item
+                            .properties
+                            .get("title")
+                            .or_else(|| item.properties.get("name"));
+                        title
+                            .and_then(Value::as_str)
+                            .is_some_and(|title| title.trim().to_lowercase() == wanted)
+                    })
+                    .map(|item| json!({ "id": item.id, "type": item.type_id }))
+                    .collect();
+                json!({ "name": name, "items": items, "more": false })
+            })
+            .collect();
+        Answer::reply(200, json!({ "data": data }))
+    }
+
+    fn lookup(&self, body: &Value) -> Answer {
+        let source = body["source"].as_str().unwrap();
+        let data: Vec<Value> = body["source_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|key| {
+                self.items.values().find(|item| {
+                    item.source.as_deref() == Some(source)
+                        && item.source_id.as_deref() == key.as_str()
+                })
+            })
+            .map(item_json)
+            .collect();
+        Answer::reply(200, json!({ "data": data, "tombstones": [] }))
+    }
+
+    fn bulk_edges(&mut self, body: &Value) -> Answer {
+        assert_eq!(body["mode"], json!("create_only"));
+        assert_eq!(body["atomic"], json!(false));
+        let results: Vec<Value> = body["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let field = |name: &str| entry[name].as_str().unwrap().to_string();
+                let (id, edge_type) = (field("id"), field("edge_type"));
+                let (from, to) = (field("from_id"), field("to_id"));
+                if let Some(held) = self.edges.values().find(|edge| {
+                    edge.from == from && edge.to == to && edge.edge_type == edge_type
+                }) {
+                    return json!({ "index": index, "outcome": "skipped", "id": held.id, "reason": "duplicate_edge" });
+                }
+                let full = self.one_from.contains(&edge_type)
+                    && self
+                        .edges
+                        .values()
+                        .any(|edge| edge.from == from && edge.edge_type == edge_type);
+                if full || !self.items.contains_key(&to) {
+                    let code = if full { "edge_constraint_violation" } else { "item_not_found" };
+                    return json!({ "index": index, "outcome": "errored", "error": { "code": code, "message": format!("{code}.") } });
+                }
+                self.edges.insert(
+                    id.clone(),
+                    Edge {
+                        id: id.clone(),
+                        edge_type,
+                        from,
+                        to,
+                        properties: entry["properties"].as_object().cloned().unwrap_or_default(),
+                        version: 1,
+                    },
+                );
+                json!({ "index": index, "outcome": "created", "id": id })
+            })
+            .collect();
+        Answer::reply(200, json!({ "results": results }))
+    }
+
+    fn delete_edge(&mut self, id: &str, request: &Request) -> Answer {
+        let Some(edge) = self.edges.get(id) else {
+            return failure(404, "edge_not_found", Value::Null);
+        };
+        if query(request, "version").is_some_and(|version| version != edge.version.to_string()) {
+            return failure(409, "version_conflict", Value::Null);
+        }
+        self.edges.remove(id);
+        Answer::reply(200, json!({ "ok": true }))
+    }
+
+    fn move_edge(&mut self, id: &str, body: &Value) -> Answer {
+        let Some(edge) = self.edges.get_mut(id) else {
+            return failure(404, "edge_not_found", Value::Null);
+        };
+        if body["version"].as_u64() != Some(edge.version) {
+            return failure(409, "version_conflict", Value::Null);
+        }
+        edge.to = body["to_id"].as_str().unwrap().into();
+        edge.version += 1;
+        Answer::reply(200, json!({ "edge": edge_json(edge) }))
+    }
+
+    /// With an `Idempotency-Key`, a page is kept as written; one whose commit failed keeps nothing.
+    fn bulk(&mut self, body: &Value, key: Option<&str>) -> Answer {
         assert_eq!(
             body["atomic"],
             json!(false),
@@ -410,8 +663,10 @@ impl Server {
         );
         let unknown = self.unknown.take().or(self.always_unknown.then_some(false));
         let mut results = Vec::new();
+        let mut kept = Vec::new();
         for (index, entry) in body["items"].as_array().unwrap().iter().enumerate() {
             let mut result = self.bulk_entry(index, entry, unknown != Some(false));
+            kept.push(result.clone());
             let wrote = matches!(result["outcome"].as_str(), Some("created" | "updated"));
             if unknown.is_some() && wrote {
                 result = json!({
@@ -423,6 +678,12 @@ impl Server {
                 });
             }
             results.push(result);
+        }
+        if let Some(key) = key
+            && unknown != Some(false)
+        {
+            self.replays
+                .insert(key.to_string(), json!({ "results": kept }));
         }
         Answer::reply(200, json!({ "results": results }))
     }
@@ -606,10 +867,13 @@ impl Server {
             .filter_map(|id| self.items.get(id.as_str().unwrap()))
             .filter(|item| item.state != "trashed")
             .collect();
+        let edges = body["include"]
+            .as_array()
+            .is_some_and(|include| include.contains(&json!("edges")));
         Answer::reply(
             200,
             json!({
-                "data": found.iter().map(|item| item_json(item)).collect::<Vec<_>>(),
+                "data": found.iter().map(|item| self.read_json(item, edges)).collect::<Vec<_>>(),
                 "metadata": found.iter().map(|item| metadata_json(item)).collect::<Vec<_>>(),
             }),
         )
@@ -619,24 +883,29 @@ impl Server {
         let source = query(request, "source");
         let kind = query(request, "type");
         let state = query(request, "state").unwrap_or("active");
+        // A filter the import did not write is not read, and selects every item.
+        let filter = query(request, "filter").and_then(|text| FilterExpression::decode(text).ok());
         let all: Vec<&Item> = self
             .items
             .values()
             .filter(|item| state == "any" || state.split(',').any(|wanted| wanted == item.state))
             .filter(|item| source.is_none_or(|wanted| item.source.as_deref() == Some(wanted)))
             .filter(|item| kind.is_none_or(|wanted| item.type_id == wanted))
+            .filter(|item| filter.as_ref().is_none_or(|filter| selects(filter, item)))
             .collect();
         let from: usize = query(request, "cursor").map_or(0, |cursor| cursor.parse().unwrap());
         let end = (from + self.page).min(all.len());
-        let with_metadata =
-            query(request, "include").is_some_and(|include| include.contains("metadata"));
+        let include = |wanted: &str| {
+            query(request, "include").is_some_and(|include| include.contains(wanted))
+        };
+        let (with_metadata, edges) = (include("metadata"), include("edges"));
         let data: Vec<Value> = all[from..end]
             .iter()
             .map(|item| {
                 if with_metadata {
-                    json!({ "item": item_json(item), "metadata": metadata_json(item) })
+                    json!({ "item": self.read_json(item, edges), "metadata": metadata_json(item) })
                 } else {
-                    item_json(item)
+                    self.read_json(item, edges)
                 }
             })
             .collect();

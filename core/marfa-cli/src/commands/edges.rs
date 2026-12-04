@@ -45,6 +45,9 @@ pub enum EdgesCommand {
     Delete {
         /// The edge id.
         id: String,
+        /// Remove the edge only if it is still at this version; otherwise Marfa keeps it and answers `version_conflict`.
+        #[arg(long)]
+        version: Option<i64>,
         #[command(flatten)]
         idempotency: IdempotencyArgs,
     },
@@ -154,8 +157,8 @@ pub fn update_request(
     Ok(Request::patch(&["edges", id]).json(Value::Object(body)))
 }
 
-pub fn delete_request(id: &str) -> Request {
-    Request::delete(&["edges", id])
+pub fn delete_request(id: &str, version: Option<i64>) -> Request {
+    Request::delete(&["edges", id]).query_opt("version", version.map(|version| version.to_string()))
 }
 
 pub fn bulk_request(args: &EdgeBulkArgs) -> Result<Request, CliError> {
@@ -204,7 +207,11 @@ pub fn run(command: EdgesCommand, remote: &Remote, out: &Printer) -> Result<(), 
             (source.clone(), target.clone()),
             *version,
         )?),
-        EdgesCommand::Delete { id, idempotency } => idempotency.apply(delete_request(id)),
+        EdgesCommand::Delete {
+            id,
+            version,
+            idempotency,
+        } => idempotency.apply(delete_request(id, *version)),
         EdgesCommand::Bulk(args) => bulk_request(args)?,
     };
     let all = matches!(&command, EdgesCommand::List(args) if args.page.all);
