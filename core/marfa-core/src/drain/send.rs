@@ -117,7 +117,7 @@ impl<'a> Pass<'a> {
         Ok(true)
     }
 
-    // A server not confirmed here is not reported: nothing queued waits on this.
+    // A server not confirmed here is not reported: the names wait for the next pass, and a write sent later confirms the instance again.
     fn settle_names(&mut self) -> Result<()> {
         if self.report.unavailable.is_some() || !crate::body::rule::waiting(&*self.core.conn()?)? {
             return Ok(());
