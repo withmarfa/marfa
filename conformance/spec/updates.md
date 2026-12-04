@@ -536,7 +536,7 @@ If the server keeps how a settled update ended but cannot remove its record, the
 
 If the server or the CLI cannot write how an update ended, then the server MUST answer `GET /update` with that outcome, the update's release and when it ended as the last update.
 
-**Reason:** a full disk leaves no room to write the outcome, but renaming the update's record writes no data, so the record's new name keeps how the update ended.
+**Reason:** a full disk leaves no room to write the outcome, but renaming or linking the update's record writes no data, so the record's new name keeps how the update ended.
 
 **Tests:** `cli/server-run-updates.test.ts › keeps a success it cannot write as the last update, never ends or puts back that release, and refuses a start until it is written`, `› starts on a full disk, answers how the last update ended, and writes it once the disk has room`, `› keeps a put-back it cannot write as the last update`.
 
@@ -560,7 +560,7 @@ If a newer release is available, the server can update itself, and how an earlie
 
 When the server starts, or a caller sends `POST /update`, and how an earlier update ended is not written, the server MUST first try again to write it.
 
-**Reason:** an outcome is not written only while the disk is full, and once there is room the owner can start the next update without a step on the host.
+**Reason:** an outcome goes unwritten while the disk is full, so once there is room the owner can start the next update without a step on the host.
 
 **Tests:** `cli/server-run-updates.test.ts › keeps a success it cannot write as the last update, never ends or puts back that release, and refuses a start until it is written`, `› starts on a full disk, answers how the last update ended, and writes it once the disk has room`.
 

@@ -267,8 +267,7 @@ impl Folder {
         self.write(LAST, &text)
     }
 
-    /// Keeps how `pending`'s update ended while its record stays. When the outcome cannot be
-    /// written, the record is linked as `ended-<outcome>.json`, which writes no file data.
+    /// Like [`Folder::close`], but keeps the record and links it as the marker instead.
     pub fn end_keeping(
         &self,
         at: &str,
@@ -420,8 +419,7 @@ impl Folder {
             .collect())
     }
 
-    /// Writes a marked outcome that is newer than `last.json` to it, then removes the markers.
-    /// A marker that does not read, or a write that fails, leaves every marker in place.
+    /// Writes the newest marker to `last.json` unless that is later, then removes every marker.
     pub fn unmark(&self) -> io::Result<()> {
         let (newest, markers) = self.newest_marked()?;
         let Some(newest) = newest else {
@@ -444,8 +442,8 @@ impl Folder {
         sync_folder(&self.0)
     }
 
-    /// Keeps how `pending`'s update ended, then removes its record. When the outcome cannot be
-    /// written, the record is renamed `ended-<outcome>.json` instead, which writes no file data.
+    /// Keeps how `pending`'s update ended and removes its record, or renames the record to the
+    /// `ended-<outcome>.json` marker when the outcome cannot be written: a rename needs no room.
     pub fn close(
         &self,
         at: &str,
