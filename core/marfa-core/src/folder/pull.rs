@@ -411,7 +411,7 @@ impl Folder {
             return Err(CoreError::HydrationIncomplete);
         }
         #[cfg(test)]
-        super::tests::READ_ITEMS.with(|read| read.set(read.get() + items.len()));
+        super::test_support::READ_ITEMS.with(|read| read.set(read.get() + items.len()));
         let bound_items: HashSet<String> = {
             let conn = self.core.conn()?;
             state::bound_item_ids(&conn)?

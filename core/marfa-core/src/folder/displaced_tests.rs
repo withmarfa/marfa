@@ -1,7 +1,7 @@
 use std::os::unix::fs::MetadataExt;
 
 use super::landing::{Displaced as Kind, Displacement, Object};
-use super::tests::scanned_folder;
+use super::test_support::scanned_folder;
 use super::*;
 
 fn object_of(path: &Path) -> Object {
@@ -483,9 +483,9 @@ fn pulled_into_projects(dir: &Path, folder: Folder, stop: bool) -> (Folder, Stri
     std::fs::create_dir(dir.join("Projects")).unwrap();
     std::fs::write(dir.join("Projects/Kept.md"), "as it was\n").unwrap();
     assert_eq!(folder.scan().unwrap().created, 1);
-    let id = super::tests::landed(&folder, "Projects/Kept.md");
+    let id = super::test_support::landed(&folder, "Projects/Kept.md");
     folder.pull().unwrap();
-    super::tests::changed_elsewhere(&folder, &id, "changed elsewhere\n");
+    super::test_support::changed_elsewhere(&folder, &id, "changed elsewhere\n");
     if stop {
         let _stop = crate::fault::fail_on_this_thread("crash-after-exchange");
         let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| folder.pull()));

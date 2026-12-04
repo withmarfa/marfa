@@ -1,4 +1,4 @@
-use super::tests::{ScannedDir, scanned_folder_with};
+use super::test_support::{ScannedDir, scanned_folder_with};
 use super::*;
 use crate::scripted::{Scripted, refusal};
 

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::tests::watched_notes;
+use super::test_support::watched_notes;
 use super::*;
 use crate::model::{QueuedWrite, Verdict, WriteKind};
 use crate::store::{self, Answered, ROWS_READ};
@@ -368,7 +368,7 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
         queue(&folder).iter().any(|row| row.id == edit[0].id),
         "the witness: the answer is in the queue"
     );
-    super::tests::rendered();
+    super::test_support::rendered();
 
     edited(dir.path(), &folder, "b.md", "edited too");
     answered(&folder, Verdict::Accepted, None);
@@ -377,7 +377,7 @@ fn clearing_an_answered_edit_renders_its_file_no_more() {
         !queue(&folder).iter().any(|row| row.id == edit[0].id),
         "the pass kept the answer"
     );
-    let rendered = super::tests::rendered_items();
+    let rendered = super::test_support::rendered_items();
     assert!(
         !rendered.contains(&a),
         "a.md was rendered again: {rendered:?}"

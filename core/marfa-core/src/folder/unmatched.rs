@@ -241,8 +241,8 @@ mod tests {
     use std::path::Path;
 
     #[cfg(debug_assertions)]
-    use super::super::tests::{deletes_queued, past_the_grace};
-    use super::super::tests::{
+    use super::super::test_support::{deletes_queued, past_the_grace};
+    use super::super::test_support::{
         folder_with, landed, scanned_folder_with, set_item_state, write_note,
     };
     use super::super::{Folder, registry, state};

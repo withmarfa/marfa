@@ -1,6 +1,6 @@
 //! folder-documents/body-link-retitled
 
-use super::tests::{ScannedDir, scanned_folder};
+use super::test_support::{ScannedDir, scanned_folder};
 use super::*;
 use crate::store::{self, testing};
 

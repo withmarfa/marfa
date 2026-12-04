@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::tests::{folder_with, landed, past_the_grace};
+use super::test_support::{folder_with, landed, past_the_grace};
 use super::*;
 
 fn store_of(dir: &Path) -> PathBuf {

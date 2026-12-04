@@ -1,5 +1,5 @@
 use super::health::tests::aged;
-use super::tests::{
+use super::test_support::{
     FILES_CAPTURED, FILES_READ, ScannedDir, deletes_queued, settle, unsynced_fixtures,
     watched_notes, watched_notes_in,
 };
@@ -397,7 +397,7 @@ fn a_status_after_a_server_edit_is_what_a_walk_finds() {
         .unwrap()
         .unwrap()
         .item_id;
-    super::tests::changed_elsewhere(&folder, &id, "words from another device\n");
+    super::test_support::changed_elsewhere(&folder, &id, "words from another device\n");
     passes
         .touching(&folder, &[&dir.path().join("n001.md")])
         .unwrap();
@@ -808,7 +808,7 @@ fn a_quick_pass_holds_a_new_file_at_the_path_of_a_file_it_heard_moved_to_a_name_
         .unwrap();
     assert_eq!(bound.item_id, item);
     assert_eq!(
-        super::tests::kept(&folder, "n001.md"),
+        super::test_support::kept(&folder, "n001.md"),
         Some(state::Kept::Carried("n001.bin".into()))
     );
     passes.run(&folder, true).unwrap();
@@ -900,7 +900,7 @@ fn a_quick_pass_sends_a_save_that_keeps_a_backup_by_renaming_as_the_items_edit()
             )
             .unwrap();
         assert_eq!(queued(&folder, "n001.md"), save, "save {save} was held");
-        assert_eq!(super::tests::kept(&folder, "n001.md"), None);
+        assert_eq!(super::test_support::kept(&folder, "n001.md"), None);
     }
     let bound = state::bound_at(&folder.core.conn().unwrap(), "n001.md")
         .unwrap()
