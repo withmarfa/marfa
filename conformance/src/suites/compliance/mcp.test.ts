@@ -1106,11 +1106,13 @@ describe("the schema and admin endpoints", () => {
         "sign_in",
         "passkey",
       ]);
-      const withheld = /restore|export|claim|recover|password|passkey/;
-      // The witness: the pattern matches the names of the withheld tasks.
+      const withheld =
+        /restore_archive|upload|export|claim|recover|password|passkey/;
+      // The witness: the pattern matches the names of the withheld tasks, and not the backup restore.
       expect(withheld.test("marfa_add_passkey")).toBe(true);
       expect(withheld.test("marfa_change_password")).toBe(true);
-      expect(withheld.test("marfa_restore_backup")).toBe(true);
+      expect(withheld.test("marfa_restore_archive")).toBe(true);
+      expect(withheld.test("marfa_restore_backup")).toBe(false);
       expect(
         tools.map((tool) => tool.name).filter((name) => withheld.test(name)),
       ).toEqual([]);
@@ -1280,6 +1282,7 @@ describe("the schema and admin endpoints", () => {
       "marfa_maintain",
       "marfa_manage_webhook",
       "marfa_remove_file_copy",
+      "marfa_restore_backup",
       "marfa_take_backup",
       "marfa_update_server",
     ];
@@ -1382,6 +1385,7 @@ describe("what a client is told about the tools", () => {
     "marfa_narrow_app",
     "marfa_purge",
     "marfa_remove_file_copy",
+    "marfa_restore_backup",
     "marfa_retire_endpoint",
     "marfa_revoke_key",
     "marfa_save_type",
@@ -1539,7 +1543,7 @@ describe("a tool the endpoint does not list to the credential", () => {
 });
 
 describe("the owner-task tools' annotations", () => {
-  it("marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only", async () => {
+  it("marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, restoring a backup, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only", async () => {
     const management = process.env.MARFA_MANAGEMENT_KEY;
     if (!management) throw new Error("MARFA_MANAGEMENT_KEY is required");
     const admin = await connectMcp(
@@ -1559,6 +1563,7 @@ describe("the owner-task tools' annotations", () => {
         "marfa_end_sign_in",
         "marfa_remove_file_copy",
         "marfa_adopt_backup_folder",
+        "marfa_restore_backup",
         "marfa_maintain",
         "marfa_change_settings",
       ]) {
