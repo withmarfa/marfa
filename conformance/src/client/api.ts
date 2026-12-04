@@ -89,6 +89,7 @@ export interface CreateItemInput {
   capture_longitude?: number;
   tags?: string[];
   edges?: Record<string, string[]>;
+  read_edges?: Record<string, { id: string; version: number }[]>;
 }
 
 export interface UpdateItemInput {

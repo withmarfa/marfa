@@ -742,6 +742,14 @@ fn stale_edges(row: &Item) -> Result<Refusal> {
     .with_member("current", row.state_named()?))
 }
 
+fn stale_edges_of_new() -> Refusal {
+    Refusal::new(
+        Code::VersionConflict,
+        "No item holds this id or natural key, so it holds none of the edges named as read. Name \
+         no edges as read to create it.",
+    )
+}
+
 fn stale_extension(namespace: &str, held: Option<&str>) -> Result<Refusal> {
     let current: Value = serde_json::from_str(&super::extension_text(namespace, held))
         .map_err(|_| Refusal::unread("a stored extension does not read"))?;
@@ -1435,6 +1443,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let writer = self.writer();
         let key = title_key(rules, &put.type_id, &properties);
         let link = self.held_link(&put.type_id, &properties, None)?;
+        if let Some(inline) = &put.edges
+            && edges::read_stale(&self.edge_writing(), &id, inline)?
+        {
+            return Err(stale_edges_of_new());
+        }
         let item = rows::insert(
             tx,
             &NewRow {

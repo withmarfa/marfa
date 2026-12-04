@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use super::answer::Answer;
 use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
-    Sent, declared_type, edges_of, invalid_field, keyed, properties_of, strings_of, tags_of,
+    Sent, declared_type, inline_of, invalid_field, keyed, properties_of, strings_of, tags_of,
     text_of, time_of, version_of,
 };
 use super::query;
@@ -20,7 +20,7 @@ use crate::app::refusal::{Refusal, Result};
 use crate::app::types::missing_field;
 
 const PAGE_FIELDS: [&str; 5] = ["mode", "atomic", "retype", "enable_fanout", "items"];
-const ENTRY_FIELDS: [&str; 13] = [
+const ENTRY_FIELDS: [&str; 14] = [
     "id",
     "type",
     "properties",
@@ -34,6 +34,7 @@ const ENTRY_FIELDS: [&str; 13] = [
     "tags",
     "read_tags",
     "edges",
+    "read_edges",
 ];
 const MAX_ENTRIES: usize = 5000;
 
@@ -104,7 +105,7 @@ fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
                 .get("read_tags")
                 .map(|read| strings_of(read, "read_tags"))
                 .transpose()?,
-            edges: edges_of(&sent)?,
+            edges: inline_of(&sent)?,
             ..Put::default()
         },
         replace,
