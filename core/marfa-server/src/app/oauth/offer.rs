@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use url::Url;
 
-use super::grants::COMMAND_LINE_SOFTWARE_ID;
+use super::grants::{COMMAND_LINE_SOFTWARE_ID, sign_in_name};
 use super::metadata_document::is_url;
 use super::redirect::{shown_destination, web_origins};
 use super::scope::{
@@ -70,14 +70,14 @@ pub fn vendor_reach(tx: &Connection, client_id: &str) -> Result<VendorReach> {
     others.remove(client_id);
     let mut holders = Vec::new();
     for other in others {
-        if store::standing_consent_of_client(tx, &other)?.is_none() {
+        let Some(consent) = store::standing_consent_of_client(tx, &other)? else {
             continue;
-        }
+        };
         let Some(client) = store::client(tx, &other)? else {
             continue;
         };
         holders.push(HolderShown {
-            name: client.name(),
+            name: sign_in_name(tx, &consent)?,
             destinations: destinations_of(&client),
             command_line: client.registration.software_id.as_deref()
                 == Some(COMMAND_LINE_SOFTWARE_ID),

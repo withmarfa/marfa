@@ -2000,7 +2000,7 @@ describe("an app signed in again, or on another computer", () => {
       expect(html).not.toContain("<web>");
     }
 
-    await holding("Reader on a desk", [CALLBACK]);
+    const desk = await holding("Reader <web>", [CALLBACK]);
     const refused = await approveFields("/auth/consent", [
       ["authorization_request", consent.landed.search.slice(1)],
       ...asDrawn(drawn),
@@ -2008,8 +2008,30 @@ describe("an app signed in again, or on another computer", () => {
     expect(refused.status).toBe(409);
     const again = visibleText(await refused.text());
     expect(again).toContain("Reader <web> (reader.example.com)");
-    expect(again).toContain("Reader on a desk (a device)");
+    expect(again).toContain("Reader <web> (a device)");
     expect(await vendorsOf(sibling)).toBeUndefined();
+
+    for (const [held, name] of [
+      [web, "Reader on a laptop"],
+      [desk, "Reader on a desk"],
+    ] as const) {
+      const renamed = await answer(
+        server.managementKey,
+        `/owner/sign-ins/${await grantOf(held.app)}`,
+        { method: "PATCH", body: { name } },
+      );
+      expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    }
+    for (const html of [
+      await pageAt((await asked(sibling)).landed),
+      (await devicePage(sibling)).html,
+    ]) {
+      expect(visibleText(html)).toContain(
+        "Reader on a laptop (reader.example.com)",
+      );
+      expect(visibleText(html)).toContain("Reader on a desk (a device)");
+      expect(visibleText(html)).not.toContain("Reader <web>");
+    }
 
     const cli = "so.marfa.cli";
     const terminal = await signedIn(REGISTERS, cli);

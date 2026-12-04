@@ -108,9 +108,9 @@ Where a client being approved holds a vendor, or would hold one once approved (`
 
 ### `keys-and-oauth/approval-vendor-holders`
 
-Where the consent screen or the device approval page names a vendor (`keys-and-oauth/approval-vendor-named`), the server MUST name on that page each other client holding the vendor that has a standing sign-in, by the name it registered, or its client ID where it registered none, and by where it sends the owner back.
+Where the consent screen or the device approval page names a vendor (`keys-and-oauth/approval-vendor-named`), the server MUST name on that page each other client holding the vendor that has a standing sign-in, by where it sends the owner back and by the name the owner gave the sign-in, falling back to the name the client registered and then to its client ID.
 
-**Reason:** the owner sees who already reaches the data, so can tell an app of theirs from an impostor.
+**Reason:** the owner sees who already reaches the data, so can tell an app of theirs from an impostor, and one sign-in of an app from another.
 
 **Tests:** `compliance/app-vendors.test.ts › names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
 
