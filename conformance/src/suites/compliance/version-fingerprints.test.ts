@@ -23,7 +23,12 @@ import {
 } from "../../utils/fingerprint.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import type { SseEvent } from "../../utils/sse.js";
-import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
+import {
+  baselineEventId,
+  collectUntil,
+  withStream,
+  withStreamAtCursor,
+} from "../../utils/stream.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -597,5 +602,52 @@ describe("the fingerprint on an event", () => {
       );
       expect(byId.get(secret!)).toHaveProperty("fingerprint", null);
     });
+  });
+
+  it("carries on a resumed stream the fingerprint each kept event carried when it was first sent, after the item has moved on", async ({
+    signal,
+  }) => {
+    const reader = await keyWith({ "core.note": "read" });
+    const from = await baselineEventId(apiUrl, reader.key, signal);
+    const item = await note({ title: "Kept events", body: "one" });
+    const prints = [item.fingerprint];
+    for (const [version, body] of [
+      [1, "two"],
+      [2, "three"],
+    ] as const) {
+      const moved = await client.updateItem(item.id, {
+        properties: { body },
+        version,
+      });
+      expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+      prints.push(moved.data.item.fingerprint);
+    }
+    // The witness: each version has its own fingerprint, so a frame that carried the item's current one would differ.
+    expect(new Set(prints).size).toBe(3);
+
+    await withStream(
+      apiUrl,
+      reader.key,
+      { lastEventId: from },
+      async (stream) => {
+        const ours = (events: SseEvent[]) =>
+          events.filter(
+            (e) =>
+              e.event.startsWith("item.") &&
+              (e.data as { item?: { id?: string } }).item?.id === item.id,
+          );
+        const { events } = await collectUntil(
+          stream,
+          (seen) => ours(seen).length >= 3,
+          "the three kept item frames",
+          signal,
+        );
+        expect(
+          ours(events).map(
+            (e) => (e.data as { item: MarfaItem }).item.fingerprint,
+          ),
+        ).toEqual(prints);
+      },
+    );
   });
 });
