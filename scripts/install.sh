@@ -8,8 +8,8 @@
 #   MARFA_REQUIRE_PROOF  1 refuses to install when the proof of origin cannot
 #                        be checked; otherwise a machine with neither a
 #                        signed-in GitHub CLI (`gh`, 2.68 or later) nor a
-#                        recent `cosign` with `jq` installs on the checksum
-#                        alone, and says so
+#                        recent `cosign` installs on the checksum alone, and
+#                        says so
 #
 # MARFA_DOWNLOAD_BASE and MARFA_SKIP_PROOF=1 are for the script's own tests.
 set -eu
@@ -109,7 +109,7 @@ gh_can_check() {
 }
 
 cosign_can_check() {
-  command -v cosign >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || return 1
+  command -v cosign >/dev/null 2>&1 || return 1
   help=$(cosign verify-blob-attestation --help 2>&1) || return 1
   case "$help" in *--certificate-github-workflow-trigger*) ;; *) return 1 ;; esac
   newer=
@@ -130,43 +130,33 @@ verify_with_gh() {
   done
 }
 
-fetch_proofs() {
-  digest=$(sha256_of "$work/$sums")
-  status=$(curl -sSL -o "$work/attestations.json" -w '%{http_code}' \
-    "https://api.github.com/repos/$repo/attestations/sha256:$digest?per_page=100" 2>"$work/proof.log") ||
-    refuse_proof "the proof of who made release $version could not be fetched: $(tr '\n' ' ' <"$work/proof.log")"
+fetch_proof() {
+  proof="marfa-$version-checksums.txt.sigstore.json"
+  status=$(curl -sSL -o "$work/$proof" -w '%{http_code}' "$base/$proof" 2>"$work/proof.log") ||
+    refuse_proof "the proof of who made release $version could not be downloaded: $(tr '\n' ' ' <"$work/proof.log")"
   case "$status" in
-    200) ;;
-    403 | 429) refuse_proof "GitHub answered $status, which it does when this address has asked it too often. Try again later, or sign in with the GitHub CLI (gh auth login), which Marfa's install script then uses." ;;
-    404) refuse_proof "GitHub has no proof that Marfa's release workflow made release $version's checksum file: the file was changed, or the release is older than 0.0.73, which has none." ;;
-    *) refuse_proof "GitHub answered $status when asked for the proof of who made release $version." ;;
+    # curl reports 000 for the file:// base the script's tests use.
+    200 | 000) ;;
+    404) refuse_proof "release $version has no proof file ($proof), so cosign cannot check who made it. Releases before 0.0.126 have none. Check it with the GitHub CLI (gh auth login, then run this script again), or install a newer release." ;;
+    *) refuse_proof "GitHub answered $status when asked for $proof." ;;
   esac
-  jq -c '.attestations[].bundle' "$work/attestations.json" >"$work/bundles.jsonl" 2>"$work/proof.log" ||
-    refuse_proof "GitHub's answer about release $version could not be read: $(tr '\n' ' ' <"$work/proof.log")"
+  [ -s "$work/$proof" ] || refuse_proof "the proof file $proof of release $version is empty."
 }
 
 verify_with_cosign() {
-  fetch_proofs
+  fetch_proof
   : >"$work/proof.log"
-  while IFS= read -r bundle; do
-    printf '%s\n' "$bundle" >"$work/bundle.json"
-    held=1
-    for file in "$sums" "$archive"; do
-      # shellcheck disable=SC2086
-      cosign verify-blob-attestation --bundle "$work/bundle.json" $newer \
-        --type slsaprovenance1 \
-        --certificate-oidc-issuer "$issuer" \
-        --certificate-identity "$identity" \
-        --certificate-github-workflow-repository "$repo" \
-        --certificate-github-workflow-trigger push \
-        "$work/$file" >"$work/proof.log" 2>&1 || {
-        held=
-        break
-      }
-    done
-    [ -n "$held" ] && return 0
-  done <"$work/bundles.jsonl"
-  return 1
+  for file in "$sums" "$archive"; do
+    # shellcheck disable=SC2086
+    cosign verify-blob-attestation --bundle "$work/$proof" $newer \
+      --type slsaprovenance1 \
+      --certificate-oidc-issuer "$issuer" \
+      --certificate-identity "$identity" \
+      --certificate-github-workflow-repository "$repo" \
+      --certificate-github-workflow-trigger push \
+      "$work/$file" >"$work/proof.log" 2>&1 ||
+      return 1
+  done
 }
 
 if [ "${MARFA_SKIP_PROOF:-}" = 1 ] && [ -n "${MARFA_DOWNLOAD_BASE:-}" ]; then
@@ -190,7 +180,7 @@ else
         refuse_proof "GitHub's proof that Marfa's release workflow made release $version did not hold: $(tail -n 3 "$work/proof.log" | tr '\n' ' ')"
       ;;
     *)
-      none="this machine has neither the GitHub CLI (2.68 or later, signed in) nor a recent cosign with jq"
+      none="this machine has neither the GitHub CLI (2.68 or later, signed in) nor a recent cosign"
       if [ "${MARFA_REQUIRE_PROOF:-}" = 1 ]; then
         refuse_proof "who made release $version could not be checked, because $none, and MARFA_REQUIRE_PROOF is set."
       fi
