@@ -1,7 +1,7 @@
 //! [`write`] makes each check on the state its transaction commits, so a door, an inline write, a
 //! bulk entry and a conflicted copy all meet the same rules.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use marfa_rules::catalog::{EdgeType, End, Lineage, lineage_of};
 use marfa_rules::edges::{self, OnDelete, Proposed, Refused};
@@ -1134,10 +1134,13 @@ pub(crate) fn touching(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<Vec<E
     rows::touching(tx, id)
 }
 
+pub type ReadEdges = BTreeSet<(String, i64)>;
+
 #[derive(Debug, Default)]
 pub struct Inline {
     pub listed: Vec<(String, Vec<String>)>,
     pub reverse_names: bool,
+    pub read: Vec<(String, ReadEdges)>,
 }
 
 type Forward<'i> = (&'i String, &'i Vec<String>);
@@ -1265,6 +1268,23 @@ pub(crate) fn inline_gates(
         writing.judge_ends(kind, (&from.id, &from.type_id), item)?;
     }
     Ok(())
+}
+
+pub(crate) fn read_stale(
+    writing: &Writing<'_, '_, '_>,
+    item_id: &str,
+    inline: &Inline,
+) -> Result<bool> {
+    for (edge_type, read) in &inline.read {
+        let held: ReadEdges = rows::leaving(writing.tx(), item_id, edge_type)?
+            .into_iter()
+            .map(|edge| (edge.id, edge.version))
+            .collect();
+        if held != *read {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn inline_differs(

@@ -732,6 +732,16 @@ fn stale_tags(row: &Item) -> Result<Refusal> {
     .with_member("current", row.state_named()?))
 }
 
+fn stale_edges(row: &Item) -> Result<Refusal> {
+    Ok(Refusal::new(
+        Code::VersionConflict,
+        "The item's edges differ from the edges named as read. Re-read the item's edges and send \
+         again with the edges it holds."
+            .to_string(),
+    )
+    .with_member("current", row.state_named()?))
+}
+
 fn stale_extension(namespace: &str, held: Option<&str>) -> Result<Refusal> {
     let current: Value = serde_json::from_str(&super::extension_text(namespace, held))
         .map_err(|_| Refusal::unread("a stored extension does not read"))?;
@@ -1619,6 +1629,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             && conflict::precondition(row.version, writing.version, true) == Precondition::Refused
         {
             return Err(stale_bare(row, writing.version.unwrap_or(0))?);
+        }
+        if let Some(inline) = &writing.edges
+            && edges::read_stale(&self.edge_writing(), &row.id, inline)?
+        {
+            return Err(stale_edges(row)?);
         }
         Ok(())
     }
