@@ -340,7 +340,7 @@ When `marfa server run` starts the new release of an update that has not settled
 
 If the CLI cannot count a start of the new release in the update's record, then the CLI MUST still run the new release.
 
-**Reason:** a disk too full to count a start must not keep a release that works from running. A release that fails is not put back while its starts cannot be counted, and not running it would not bring the old release back either; once a start can be counted, the count goes on.
+**Reason:** a record folder that cannot be written, because the disk is full or the account lacks permission, must not keep a release that works from running. An uncounted start never reaches the limit that puts the old release back, so refusing it would keep the service down for good without bringing that release back; once a start can be counted, the count goes on.
 
 **Tests:** `cli/server-run-updates.test.ts › runs the new release when it cannot count the start, and counts the next start once it can`, `› starts and settles a new release on a disk too full to count its start`.
 
@@ -558,17 +558,17 @@ If a newer release is available, the server can update itself, and how an earlie
 
 ### `updates/outcome-unwritten-retried`
 
-When a caller sends `POST /update` and how an earlier update ended is not written, the server MUST first try again to write it.
+Where the server is installed as a service by `marfa server install`, when a caller sends `POST /update` and how an earlier update ended is not written, the server MUST first try again to write it.
 
-**Reason:** an outcome goes unwritten while the disk is full, so once there is room the owner can start the next update without a step on the host.
+**Reason:** an outcome goes unwritten while the disk is full, so once there is room the owner can start the next update without a step on the host. A server in a container, or one started by hand, refuses the update before it reads the record (`updates/step-for-manual`).
 
 **Tests:** `cli/server-run-updates.test.ts › keeps a success it cannot write as the last update, never ends or puts back that release, and refuses a start until it is written`.
 
 ### `updates/run-outcome-unwritten-retried`
 
-When `marfa server run` starts and how an earlier update ended is not written, the CLI MUST try again to write it before it starts the server.
+Where `marfa server run` runs with `--dir` and holds the install's update lock, when it starts and how an earlier update ended is not written, the CLI MUST try again to write it before it starts the server.
 
-**Reason:** once the disk has room, a restart of the service writes the outcome, whatever the server does.
+**Reason:** once the disk has room, a restart of the service writes the outcome, whatever the server does. A run without `--dir`, a second run of the same install and a `--check` hold no lock, so they leave the record to the one that does.
 
 **Tests:** `cli/server-run-updates.test.ts › keeps a put-back it cannot write as the last update, and marfa server run writes it before it starts the server once the disk has room`.
 
