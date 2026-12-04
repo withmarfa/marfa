@@ -668,7 +668,7 @@ When the server answers a transition `409 state_conflict`, other than a write `d
 
 ### `queue-and-verdicts/transition-from-shows-server`
 
-When the server answers a transition `409 state_conflict` and a read-back of the item succeeds, a device MUST show the item in the state that read-back holds.
+When the server answers a transition `409 state_conflict`, other than a write `device/restored-lifecycle-changed` keeps blocked, and a read-back of the item succeeds, a device MUST show the item in the state that read-back holds.
 
 **Reason:** the copy showed the move while the write waited, and a copy that kept showing it would offer the person an item the server holds elsewhere, such as one in the bin. A refusal produces no event, so only a read-back tells the copy the server's state. Until one succeeds, the copy keeps the state it showed (`queue-and-verdicts/refused-read-fails`), and a later drain reads the item again.
 
@@ -1212,7 +1212,7 @@ When the working copy holds a copy the server set aside, a device MUST hold its 
 
 ### `queue-and-verdicts/refused-contract`
 
-When the server answers a write with a `4xx` naming its contract, other than `408`, `425`, `429` and the answers `queue-and-verdicts/credential-blocks-queue`, `queue-and-verdicts/grant-blocks`, `queue-and-verdicts/unclaimed-source-blocks`, `queue-and-verdicts/key-spent-blocks`, `queue-and-verdicts/ancestor-blocks`, `queue-and-verdicts/conflict-blocks`, `queue-and-verdicts/in-flight-counted`, `queue-and-verdicts/not-retained-accepted`, `queue-and-verdicts/contract-changed-accepted`, `queue-and-verdicts/contract-changed-key-spent` and `queue-and-verdicts/upload-again-bytes-absent` name, a device MUST give it the verdict `refused` on the first such answer, with the server's code as its reason, or `unknown` where the answer names none.
+When the server answers a write with a `4xx` naming its contract, other than `408`, `425`, `429` and the answers `queue-and-verdicts/credential-blocks-queue`, `queue-and-verdicts/grant-blocks`, `queue-and-verdicts/unclaimed-source-blocks`, `queue-and-verdicts/key-spent-blocks`, `queue-and-verdicts/ancestor-blocks`, `queue-and-verdicts/conflict-blocks`, `queue-and-verdicts/in-flight-counted`, `queue-and-verdicts/not-retained-accepted`, `queue-and-verdicts/contract-changed-accepted`, `queue-and-verdicts/contract-changed-key-spent` and `queue-and-verdicts/upload-again-bytes-absent` name, and the answers `device/restored-lifecycle-changed`, `device/restored-original-occupied`, `device/restored-release-refused`, `device/conflicted-copy-refused`, `device/restored-rows-patch-gone` and `device/restored-rows-changed` keep blocked, a device MUST give it the verdict `refused` on the first such answer, with the server's code as its reason, or `unknown` where the answer names none.
 
 **Reason:** the same request sent again is the same request: a device that retried it would spend the ceiling on identical refusals.
 

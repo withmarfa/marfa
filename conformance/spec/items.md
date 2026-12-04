@@ -1992,6 +1992,14 @@ If `POST /items/{id}/restore` names an item not in the bin, then the server MUST
 
 **Tests:** `correctness/trash.test.ts › restoring a non-deleted item returns error`.
 
+### `items/restore-version`
+
+If `POST /items/{id}/restore` names a `version` the item no longer holds, then the server MUST answer `409 version_conflict` with the item under `current`, before it judges whether the item is in the bin.
+
+**Reason:** a restore that names the version it was decided on lands only on that content (`versions/lifecycle-fingerprint`), and a device that holds a restore kept after a server was put back (`device/restored-restore-guarded`) learns from the answer that the item changed, whatever state it is now in (`device/restored-lifecycle-changed`).
+
+**Tests:** waiting on #3832.
+
 ### `items/restore-cascade`
 
 When a restore, or a transition out of the bin on its own operation or in a bulk action, moves an item, the server MUST bring back every item that item's trash took through a cascading edge at every depth, and no item already in the bin when that trash ran.

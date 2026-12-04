@@ -1506,9 +1506,17 @@ When `POST /items` names `conflicted_copy_of` with the `id` of an item that the 
 
 ### `versions/copy-asked-authorized`
 
-When `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, the server MUST judge the credential's right to write the copy as it judges the right to update that item so that it is of the request's `type`, the type's source allow-list under the original's `source` (`items/source-allow-list-patch`) included, and answer a refusal as it answers that update.
+When `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, the server MUST judge the credential's right to write the copy as `PATCH /items/{id}` judges the right to give an item under the original's `source` the request's `type`, the type's source allow-list under that source (`items/source-allow-list-patch`) included, whatever the original's own type and state, and answer a refusal as that write answers it.
 
-**Reason:** the copy goes under the original's source (`versions/copy-source`), and a credential that may write the type under that source already writes under it, so the copy grants nothing the credential did not hold. A device that may edit an item another key wrote can then keep its unproven content beside that item, where judging the copy as a create naming the original's source would refuse it for a source the key does not hold and leave only a withdraw. The server answers `404` for an original that is missing or that the credential may not read before it judges this (`versions/copy-asked-order`).
+**Reason:** the copy goes under the original's source (`versions/copy-source`), and a credential that may write the type under that source already writes under it, so the copy grants nothing the credential did not hold. A device that may edit an item another key wrote can then keep its unproven content beside that item, where judging the copy as a create naming the original's source would refuse it for a source the key does not hold and leave only a withdraw. The original's own type is not judged, because the copy leaves the original as it is. The server answers `404` for an original that is missing or that the credential may not read before it judges this (`versions/copy-asked-order`).
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-connector`
+
+If `POST /items` names `conflicted_copy_of` and the credential is a plugin's connector key that reaches the original only through `plugins/reach-owner-write`, then the server MUST answer `403 type_not_permitted` as `plugins/reach-create-own-source` answers.
+
+**Reason:** the copy goes under the original's source (`versions/copy-source`), and a connector key creates under its own source only. A type map that opens the owner's items to the key for writing an edit does not let it make an item under the owner's source.
 
 **Tests:** waiting on #3832.
 
