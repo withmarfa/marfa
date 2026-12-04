@@ -588,7 +588,7 @@ When a caller releases a write of a batch, a device MUST release every write of 
 
 ### `queue-and-verdicts/rows-release-key`
 
-When a caller releases a `write_rows` write that is not `blocked` `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, a device MUST keep the key its batch went under.
+When a caller releases a `write_rows` write that is not `blocked` `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, and that `device/restored-release-fresh-key` does not send under a fresh key, a device MUST keep the key its batch went under.
 
 **Reason:** the device never read an answer that says whether the batch took effect, so the server may hold it under that key, and a fresh key would let the server write it twice.
 
@@ -1930,7 +1930,7 @@ When a caller releases a write other than a `write_rows` or `undo_rows` write th
 
 ### `queue-and-verdicts/release-keeps-key`
 
-When a caller releases a write other than a `write_rows` or `undo_rows` write that is `dead`, or `blocked` for a reason other than `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, a device MUST keep the idempotency key it went under.
+When a caller releases a write other than a `write_rows` or `undo_rows` write that is `dead`, or `blocked` for a reason other than `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, and that `device/restored-release-fresh-key` does not send under a fresh key, a device MUST keep the idempotency key it went under.
 
 **Reason:** the device never read an answer that says whether the write took effect, so the server may hold it applied under that key. Under a fresh key the server would apply it a second time, and a tag or extension write, which checks what was read only when it names it, would undo a change made since. A row write keeps its batch's key (`queue-and-verdicts/rows-release-key`) and an undo its own (`queue-and-verdicts/undo-release-key`) on the same rule.
 

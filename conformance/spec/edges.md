@@ -1022,7 +1022,7 @@ When `PATCH /items/{id}` names an empty list for an edge type under `edges`, the
 
 ## The edges a write read
 
-`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`. An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
+`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`, and by the `fingerprint` the writer read with that version where it holds one. An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
 
 ### `edges/inline-read-stale`
 
@@ -1060,9 +1060,17 @@ If `PATCH /items/{id}` names under `read_edges` an edge type it does not name un
 
 ### `edges/inline-read-malformed`
 
-If `PATCH /items/{id}` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string and a `version` that is a whole number of at least 1, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
+If `PATCH /items/{id}` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string, a `version` that is a whole number of at least 1 and, where it holds one, a `fingerprint` in the form `versions/fingerprint-form` gives, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
 
 **Tests:** `compliance/edge-inline-read.test.ts › refuses read_edges that is not an object of lists of edges named by id and version, with 400 validation_error`.
+
+### `edges/inline-read-fingerprint`
+
+If a write that takes `read_edges` names there an edge by its `id`, the `version` the edge holds and a `fingerprint` other than the edge's, then the server MUST answer it as `edges/inline-read-stale` answers a set of edges that differs from the one named, with what that refusal keeps and announces.
+
+**Reason:** a server restored to an earlier point can hold an edge under the same `id` and `version` with other properties or another end, and a set compared by `id` and `version` alone would replace it unseen. An entry that names no `fingerprint` is compared by `id` and `version`, as `edges/inline-read-stale` gives. The rule holds on every write that takes `read_edges`.
+
+**Tests:** waiting on #3832.
 
 ## Endpoint types
 

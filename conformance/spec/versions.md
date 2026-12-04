@@ -282,25 +282,25 @@ A fingerprint is a SHA-256 digest of a canonical encoding of what a version coun
 
 ### `versions/fingerprint-item`
 
-When the server answers an item's `version` to a credential that `versions/fingerprint-disclosure` lets it answer the item's fingerprint to, the server MUST answer the item's `fingerprint` beside it.
+When the server answers an item's `version` in an answer other than one `versions/fingerprint-summary` names, the server MUST carry beside it a `fingerprint` member holding the item's fingerprint, or `null` where `versions/fingerprint-disclosure` or `versions/fingerprint-unfilled-null` withholds it.
 
-**Reason:** a reader that holds a version and its fingerprint can tell the state it read from another state under the same number, which a server restored to an earlier point gives. This covers a read, a listing, the answer to a write, a bulk entry's result, a live or replayed event, a hydration, the `current` and `ancestor` of a `409`, and a replayed answer (`versions/fingerprint-replay`). A version an upgrade has not yet filled is answered with a `null` fingerprint (`versions/fingerprint-unfilled-null`).
+**Reason:** a reader that holds a version and its fingerprint can tell the state it read from another state under the same number, which a server restored to an earlier point gives. This covers a read, a listing, the answer to a write, a bulk entry's result, a live or replayed event, a hydration, the `current` and `ancestor` of a `409`, and a replayed answer (`versions/fingerprint-replay`). The member is there whether or not it holds a value, so a reader tells a withheld fingerprint from an answer that never carries one.
 
 **Tests:** waiting on #3832.
 
 ### `versions/fingerprint-disclosure`
 
-The server MUST NOT answer the fingerprint of a version of an item, an edge or a row to a credential unless that credential may read, at that version, every field the fingerprint is a digest of.
+The server MUST NOT answer the fingerprint of a version of an item, an edge or a row to a credential unless that credential may read, at that version, every field the fingerprint is a digest of, whatever projection, event filter or answer shape the request asks for.
 
-**Reason:** a fingerprint discloses the content it is a digest of. The server judges this on the version's whole content before it applies a projection, the filter of an event stream or the shape of an answer, so a read that asks for fewer fields, an event, a batch result and a `409` carry a fingerprint only where the credential may read every field it covers. A fingerprint left out under this rule is answered as `null`.
+**Reason:** a fingerprint discloses the content it is a digest of. The server judges this on the version's whole content before it applies a projection, the filter of an event stream or the shape of an answer, so a read that asks for fewer fields, an event, a batch result and a `409` carry a fingerprint only where the credential may read every field it covers, and a read that asks for fewer fields carries one where the credential may read them all.
 
 **Tests:** waiting on #3832.
 
 ### `versions/fingerprint-summary`
 
-When the server answers an item's `version` in an answer that carries none of the item's content, the server MUST NOT answer the item's fingerprint in it.
+The server MUST NOT carry a `fingerprint` member in an answer of `GET /items/summaries`, in an answer of an owner trash operation, or in the `current` of a `409` either of them gives.
 
-**Reason:** such an answer, a summary of the private local command's bin and the `current` of a `409` it gives (`items/owner-trash-content-boundary`) among them, withholds the content by design, and a fingerprint would disclose it.
+**Reason:** these answers name an item without its content by design (`search-and-filters/owner-summaries-projection`, `items/owner-trash-content-boundary`), and a fingerprint would disclose it whatever the credential may read. They are named by the answer, not by the fields it happens to hold, so every implementation gives one shape. A writer that holds only a summary judges its write on the version alone (`versions/base-fingerprint-absent`).
 
 **Tests:** waiting on #3832.
 
@@ -416,6 +416,14 @@ When the server opens a data directory whose items, snapshots, edges or rows hol
 
 **Tests:** waiting on #3832.
 
+### `versions/fingerprint-committed`
+
+When the server writes a version of an item, an edge or a row, the server MUST store that version's fingerprint in the same step, before it records the answer or the event that names the version.
+
+**Reason:** only a version from before the upgrade waits for `versions/fingerprint-upgrade`. A version written after it never answers `null` for want of a fill, so a kept answer and a kept event carry its fingerprint (`versions/fingerprint-replay`, `versions/fingerprint-event-kept`). This holds on every path that stores a version: a create, an update, a merge, a conflicted copy, an enrichment, a move to another type, a restore, an edge write, a batch of rows and an undo.
+
+**Tests:** waiting on #3832.
+
 ### `versions/fingerprint-unfilled-null`
 
 While the server holds no fingerprint yet for a version of an item, an edge or a row that `versions/fingerprint-upgrade` has not reached, the server MUST answer that version's fingerprint as `null`.
@@ -429,6 +437,22 @@ While the server holds no fingerprint yet for a version of an item, an edge or a
 If a write names a `fingerprint` beside a version the server holds no fingerprint for yet, then the server MUST judge the write as one that names a fingerprint other than the one the server holds for that version.
 
 **Reason:** nothing yet shows what the version held, so the base the write names is unproven until the upgrade fills it, and the server merges nothing against it and lays nothing on it (`versions/base-fingerprint-unproven`, `versions/exact-fingerprint`).
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-unfilled-unequal`
+
+The server MUST NOT judge two versions to hold the same content because both answer a `null` fingerprint.
+
+**Reason:** `null` says the server holds no fingerprint for the version yet, not what the version holds, so two versions under one number that the upgrade has not reached can hold different content. A device holds the same rule (`device/fingerprint-missing-compared`).
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-unfilled-compared`
+
+When `POST /items/trash-preview`, `marfa_delete` or `marfa_purge` counts a version the server holds no fingerprint for yet, the server MUST compute that version's fingerprint from what it holds before it answers a `digest` or a `confirm` token.
+
+**Reason:** the digest and the token bind the fingerprint of each version they count (`items/trash-digest-fingerprint`, `mcp/delete-plan-fingerprint`, `mcp/purge-changed-fingerprint`). One bound to `null` would accept any content under the number, which is what a confirmation guards against.
 
 **Tests:** waiting on #3832.
 
@@ -484,6 +508,7 @@ A write names its base, the version it was made from, and may name beside it the
 - `fingerprint` beside `version` in the body of `PATCH /items/{id}`, `POST /items`, an entry of `POST /items/bulk`, an entry of `POST /items/trash-named`, `PATCH /folders/{id}`, `PATCH /views/{id}`, `PATCH /edges/{id}` and an entry of `POST /edges/bulk`, and in a `put`, `patch` or `delete` of a table batch (`tables/rows-write-version`, `tables/rows-delete-fingerprint`).
 - `fingerprint` beside the `version` query parameter of `POST /items/{id}/transition`, `DELETE /items/{id}`, `POST /items/{id}/restore`, `POST /items/{id}/purge`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}` and `DELETE /edges/{id}`.
 - `from_fingerprint` beside `from_version` on `POST /edges` and `DELETE /edges/{id}`.
+- `fingerprint` beside the `version` of an edge named under `read_edges` (`edges/inline-read-fingerprint`).
 
 The `digest` of `POST /items/trash-preview` and the `confirm` tokens of `marfa_delete` and `marfa_purge` bind the fingerprint of each version they count (`items/trash-digest-fingerprint`, `mcp/delete-plan-fingerprint`, `mcp/purge-changed-fingerprint`). Each operation keeps its own authorization and the shape of its refusal. A base whose version the server holds with another fingerprint, now or in the history, or that the server holds no snapshot of, is unproven, and the server merges nothing against it. A write that names no fingerprint is judged on its version alone, so the private local command, whose summaries carry no fingerprint, keeps working.
 
@@ -553,7 +578,9 @@ If `POST /items` names a natural key that a live item holds, a `version`, and a 
 
 ### `versions/base-fingerprint-bulk`
 
-If an entry of `POST /items/bulk` under `mode: upsert` names a natural key that a live item holds, a `version`, and a `fingerprint` other than the one the server holds for that version, then the server MUST refuse the entry `ancestor_unavailable`.
+If an entry of `POST /items/bulk` under `mode: upsert` resolves a live item, by its natural key or by its `id`, and names a `version` and a `fingerprint` other than the one the server holds for that version, then the server MUST refuse the entry `ancestor_unavailable`.
+
+**Reason:** a bulk entry whose natural key resolves no item but whose `id` a live item holds updates that item, as one found by its natural key is updated, so the fingerprint guards both. `POST /items` updates only an item its natural key finds (`versions/base-fingerprint-create`).
 
 **Tests:** waiting on #3832.
 
@@ -1003,13 +1030,15 @@ When a stale `PATCH /items/{id}` carries only `tier`, `occurred_at` or `source_i
 
 ### `versions/ancestor-none`
 
-If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type and names a version other than the one the item holds, which no snapshot covers, 0 and a version never issued included, then the server MUST answer `409 ancestor_unavailable`.
+If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and so would merge against the version it names, and names a version other than the one the item holds, which no snapshot covers, 0 and a version never issued included, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** an exact write never merges, so a version it names that the item no longer holds answers `version_conflict` (`versions/base-fingerprint-current-first`). The two refusals lead a writer to different recoveries.
 
 **Tests:** `correctness/item-versioning.test.ts › a version no client ever read answers ancestor_unavailable`, `compliance/error-codes.test.ts › rejects an update naming a version that never existed`, `correctness/clear-properties.test.ts › answers a clear naming a version no snapshot covers ancestor_unavailable, and clears nothing`.
 
 ### `versions/ancestor-thinned`
 
-If `PATCH /items/{id}` carries `properties` and names a version whose snapshot the version thinner removed, then the server MUST answer `409 ancestor_unavailable`.
+If `PATCH /items/{id}` carries `properties`, names no `version_match: exact`, and so would merge against the version it names, and names a version whose snapshot the version thinner removed, then the server MUST answer `409 ancestor_unavailable`.
 
 **Tests:** `compliance/version-policy.test.ts › answers a write naming a version the thinner removed ancestor_unavailable, and never merges it, whatever conflict asks`.
 
@@ -1037,7 +1066,7 @@ When `PATCH /items/{id}` names a version other than the one the item holds, whic
 
 ### `versions/ancestor-unreadable`
 
-If `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id` or a move to another type and names a version whose snapshot is of a type the credential may not read, then the server MUST answer `409 ancestor_unavailable`.
+If `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and so would merge against the version it names, and names a version whose snapshot is of a type the credential may not read, then the server MUST answer `409 ancestor_unavailable`.
 
 **Reason:** the snapshot would be answered as `ancestor`, and it holds the properties of a type the credential may not read. The write is refused and merged nowhere.
 
@@ -1465,13 +1494,21 @@ When the original of a conflicted copy is purged, the server MUST leave the copy
 
 ## A conflicted copy a client asks for
 
-A client that holds content it cannot prove was based on the server's version keeps it beside the original by asking the server for a conflicted copy: `POST /items` naming `conflicted_copy_of` with the original's `id`, and an `id` of its own for the copy, so that a retry after a lost answer finds the same copy (`items/create-repeat`). The server writes the copy, its tags, its edges and its link to the original in one step, which a client could not do with its own writes: `POST /edges` refuses an edge to an item in the bin (`edges/create-end-in-bin`), and the writer may hold no grant on `derived-from`. A device asks for one where `device/conflicted-copy-door` says.
+A client that holds content it cannot prove was based on the server's version keeps it beside the original by asking the server for a conflicted copy: `POST /items` naming `conflicted_copy_of` with the original's `id`, and an `id` of its own for the copy, so that a retry after a lost answer finds the same copy (`versions/copy-asked-repeat`). The server writes the copy, its tags, its edges and its link to the original in one step, which a client could not do with its own writes: `POST /edges` refuses an edge to an item in the bin (`edges/create-end-in-bin`), and the writer may hold no grant on `derived-from`. A device asks for one where `device/conflicted-copy-door` says.
 
 ### `versions/copy-asked`
 
-When `POST /items` names `conflicted_copy_of` with the `id` of an item of the request's `type` that the credential may read, and an `id` no item holds, the server MUST answer `201` with a conflicted copy of that item under that `id`, holding the request's `tier`, `occurred_at` and `properties`.
+When `POST /items` names `conflicted_copy_of` with the `id` of an item that the credential may read, a `type` that `versions/copy-asked-authorized` lets it create, and an `id` no item holds, the server MUST answer `201` with a conflicted copy of that item under that `id`, of the request's `type` and holding the request's `tier`, `occurred_at` and `properties`.
 
-**Reason:** the request is a create of the type, so the credential needs what a create of the type needs and nothing more, and the server judges the properties as it judges a create's (`versions/copy-judged`).
+**Reason:** the request is a create of the type under the original's source (`versions/copy-source`), so the credential needs read on the original and what a create of the type under that source needs, and nothing more. The server judges the properties as it judges a create of that type (`versions/copy-judged`), and the copy meets its type's link and edge rules. The type may differ from the original's, because a device keeps content of the type it held, and the original may have moved to another type since; a copy refused for that alone would be refused on every release.
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-authorized`
+
+When `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, the server MUST judge the credential's right to create an item of the request's `type` as it judges a `POST /items` that names the original's `source`, the type's source allow-list (`items/source-allow-list`) included, and answer a refusal as it answers that create.
+
+**Reason:** the copy goes under the original's source (`versions/copy-source`), not the writer's, so a right to create the type under the writer's own source would let it write under a source it may not write. The server answers `404` for an original that is missing or that the credential may not read before it judges this (`versions/copy-asked-order`).
 
 **Tests:** waiting on #3832.
 
@@ -1483,17 +1520,19 @@ When `POST /items` names `conflicted_copy_of` with the `id` of an item in the bi
 
 **Tests:** waiting on #3832.
 
-### `versions/copy-asked-type`
+### `versions/copy-asked-order`
 
-If `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, and a `type` other than that item's, then the server MUST answer `400 validation_error` naming `type`, and write nothing.
+When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, the server MUST answer `404 not_found` as `versions/copy-asked-missing` gives, before it judges the request's `type`, the credential's right to create it, the `id` asked for the copy or the request's properties.
+
+**Reason:** any other answer would turn on the original, and so tell the credential that an item it may not read exists under that `id`.
 
 **Tests:** waiting on #3832.
 
-### `versions/copy-asked-order`
+### `versions/copy-asked-edges-type`
 
-When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, and a `type` other than that item's, the server MUST answer `404 not_found` as `versions/copy-asked-missing` gives, not `400 validation_error`.
+When the server writes a conflicted copy that `POST /items` asks for of a type other than the original's, the server MUST NOT give it an edge whose type does not take the copy's type at the copy's end.
 
-**Reason:** a `400` that named `type` would tell the credential that an item it may not read exists under that `id`, and of another type.
+**Reason:** the copy takes the original's edges where it may hold them (`versions/copy-edges-own`), as it takes none that cardinality withholds (`versions/copy-edges-cardinality`). Leaving an edge off keeps the content the person wrote, where refusing the copy for it would leave that content blocked.
 
 **Tests:** waiting on #3832.
 
@@ -1523,15 +1562,23 @@ If `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or 
 
 ### `versions/copy-asked-id-taken`
 
-If `POST /items` names `conflicted_copy_of` and an `id` that an item holds other than a conflicted copy of that original, then the server MUST answer `409 id_reused` and write nothing.
+If `POST /items` names `conflicted_copy_of` and an `id` that an item holds other than a conflicted copy of that original that the credential may read, then the server MUST answer `409 id_reused` and write nothing.
 
-**Reason:** a caller may name any `id`, so an item another writer placed at the `id`, or an item of the same type the caller made, would otherwise pass for the copy, and the content the device keeps would be taken as copied when it is not. A copy the server makes under `conflict=auto` takes an `id` derived from the instance's secret for the same reason. An item of a type the credential may not read is answered as `items/create-id-unreadable` answers it.
+**Reason:** a caller may name any `id`, so an item another writer placed at the `id`, or an item of the same type the caller made, would otherwise pass for the copy, and the content the device keeps would be taken as copied when it is not. A copy the server makes under `conflict=auto` takes an `id` derived from the instance's secret for the same reason. An item of a type the credential may not read is answered as `items/create-id-unreadable` answers it, so the refusal names nothing of it.
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-id-first`
+
+When `POST /items` names `conflicted_copy_of` with an original the credential may read and an `id` that an item holds, the server MUST answer as `versions/copy-asked-repeat` or `versions/copy-asked-id-taken` gives, before it asks whether the link the request names is free.
+
+**Reason:** a copy that took a free link holds it afterward, so a repeat that asked the link first would find it taken by the copy itself and refuse the request that made it. Only a new copy is asked whether its link is free (`versions/copy-asked-link-kept`, `versions/copy-asked-link-taken`).
 
 **Tests:** waiting on #3832.
 
 ### `versions/copy-asked-link-kept`
 
-When `POST /items` names `conflicted_copy_of` and a non-empty value in the field its type names as `link_field` that no item of the type holds, the server MUST write the copy holding that value as its link.
+When `POST /items` names `conflicted_copy_of`, an `id` no item holds, and a non-empty value in the field its type names as `link_field` that no item of the type holds, the server MUST write the copy holding that value as its link.
 
 **Reason:** the value is part of what the person wrote, and a copy that dropped it would lose a change the person made to the link without a word. No other item holds it, so the copy takes no item's place (`items/link-taken`).
 
@@ -1539,7 +1586,7 @@ When `POST /items` names `conflicted_copy_of` and a non-empty value in the field
 
 ### `versions/copy-asked-link-original`
 
-When `POST /items` names `conflicted_copy_of` and, in the field its type names as `link_field`, the value the original holds as its link, the server MUST write the copy with no value in that field.
+When `POST /items` names `conflicted_copy_of`, an `id` no item holds, and, in the field its type names as `link_field`, the value the original holds as its link, the server MUST write the copy with no value in that field.
 
 **Reason:** the original holds the value, so the content the copy keeps did not change it and nothing of the person's is lost by leaving it off; a copy that held it would take the original's place for a writer that finds items by link.
 
@@ -1547,7 +1594,7 @@ When `POST /items` names `conflicted_copy_of` and, in the field its type names a
 
 ### `versions/copy-asked-link-taken`
 
-If `POST /items` names `conflicted_copy_of` and, in the field its type names as `link_field`, a non-empty value that an item of the type other than the original holds, in any state, then the server MUST answer `409 link_taken` as `items/link-taken` gives, and write nothing.
+If `POST /items` names `conflicted_copy_of`, an `id` no item holds, and, in the field its type names as `link_field`, a non-empty value that an item of the type other than the original holds, in any state, then the server MUST answer `409 link_taken` as `items/link-taken` gives, and write nothing.
 
 **Reason:** the content changed the link to a value another item holds, so neither dropping the value nor taking it from that item keeps what the person wrote. The device keeps the content as a blocked write (`device/conflicted-copy-refused`), and the person decides.
 
@@ -1563,9 +1610,9 @@ If any part of a write for `POST /items` naming `conflicted_copy_of` fails, then
 
 ### `versions/copy-asked-repeat`
 
-When `POST /items` names `conflicted_copy_of` and an `id` that a conflicted copy of that original holds, the server MUST answer as `items/create-repeat` answers a repeated `id`, and write no second link to the original.
+When `POST /items` names `conflicted_copy_of` and an `id` that a conflicted copy of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original.
 
-**Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made.
+**Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made without overwriting an edit made to it since, even once the copy holds the link the request names. `items/create-repeat` covers a create that names no `conflicted_copy_of`.
 
 **Tests:** waiting on #3832.
 

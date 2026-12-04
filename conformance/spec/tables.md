@@ -1012,7 +1012,7 @@ When each `put` or `patch` that names a `version` names the version its row had 
 
 ### `tables/rows-write-version-changed`
 
-If a `put` or a `patch` names a `version` other than the one its row had before the batch, or a `fingerprint` other than the row's, and the row does not already hold the values the operation would leave in it, then the server MUST answer `409 row_changed`, as `tables/rows-delete-version-changed` answers, with the row's `fingerprint` before the batch beside its `version` in `details.rows`.
+If a `put` or a `patch` names a `version` other than the one its row had before the batch, or a `fingerprint` other than the row's, and `tables/rows-write-version-same` does not exempt it, then the server MUST answer `409 row_changed`, naming the operation in `details.rows` as `tables/rows-changed-rows` gives.
 
 **Reason:** another write changed the row after the writer read it, or a restore gave its version to other values, and the write would replace what the writer never saw.
 
@@ -1020,7 +1020,7 @@ If a `put` or a `patch` names a `version` other than the one its row had before 
 
 ### `tables/rows-write-version-absent`
 
-If a `put` names a `version` of 1 or more for a row the table did not hold before the batch, then the server MUST answer `409 row_changed`, with `null` as the row's `version` and `fingerprint` in `details.rows`.
+If a `put` names a `version` of 1 or more for a row the table did not hold before the batch, then the server MUST answer `409 row_changed`, naming the operation in `details.rows` as `tables/rows-changed-rows` gives.
 
 **Reason:** a delete of a row that is gone is answered `absent` (`tables/rows-delete-version-absent`), since the row is as its writer wanted, but a put would bring back a row another writer removed after the writer read it. A patch of a row the table does not hold is refused whatever it names.
 
@@ -1028,7 +1028,7 @@ If a `put` names a `version` of 1 or more for a row the table did not hold befor
 
 ### `tables/rows-write-version-zero`
 
-If a `put` names `version: 0` for a row the table held before the batch, and the row does not already hold the values the `put` would leave in it, then the server MUST answer `409 row_changed`, with the row's `version` and `fingerprint` in `details.rows`.
+If a `put` names `version: 0` for a row the table held before the batch, and `tables/rows-write-version-same` does not exempt it, then the server MUST answer `409 row_changed`, naming the operation in `details.rows` as `tables/rows-changed-rows` gives.
 
 **Reason:** the writer read the row as absent, so a row there now was put by another writer, whose values the put would replace.
 
@@ -1036,9 +1036,17 @@ If a `put` names `version: 0` for a row the table held before the batch, and the
 
 ### `tables/rows-write-version-same`
 
-When a `put` or a `patch` names a `version` or a `fingerprint` other than its row's, `version: 0` included, the row already holds the values the operation would leave in it, and `tables/rows-fingerprint-withheld` does not refuse the operation, the server MUST leave the row as it is and answer the operation `unchanged`, as `tables/rows-put-repeat` and `tables/rows-patch-same` give.
+When a `put` or a `patch` names a `version` or a `fingerprint` other than its row's, `version: 0` included, and would leave the row, as the operations before it in the batch leave it, holding the values it holds, the server MUST NOT refuse the operation for its `version` or `fingerprint`.
 
-**Reason:** a writer that sends a write again after a lost answer, once the record of its `Idempotency-Key` is gone, names the version it read before its first send landed. The row holds what the writer asked for, so nothing another writer made is replaced, and a refusal would keep blocked a write that already landed. A fingerprint named for a row holding a value withheld from the key is refused whatever the row holds, so the answer never turns on the withheld value.
+**Reason:** a writer that sends a write again after a lost answer, once the record of its `Idempotency-Key` is gone, names the version it read before its first send landed. The row holds what the writer asked for, so nothing another writer made is replaced, and a refusal would keep blocked a write that already landed. The operation then leaves the row as it is and is answered `unchanged` (`tables/rows-put-repeat`, `tables/rows-patch-same`). The exemption waives the version and the fingerprint alone (`tables/rows-write-version-same-only`).
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-write-version-same-only`
+
+If an operation that `tables/rows-write-version-same` exempts, or another operation of its batch, would be refused for its authorization, its input, its `expect` (`tables/rows-expect-changed`) or `tables/rows-fingerprint-withheld`, then the server MUST refuse the batch as it would if the operation named no `version` or `fingerprint`.
+
+**Reason:** an unchanged value says only that the operation's own change has landed, not that a condition the writer set on another column holds, so a patch that sets `x` to the value it holds and names `expect: {"y": 1}` is refused when `y` holds 2. A fingerprint named for a row holding a value withheld from the key is refused whatever the row holds, so the answer never turns on the withheld value.
 
 **Tests:** waiting on #3832.
 
@@ -1090,7 +1098,7 @@ The server MUST compare the `version` a `delete` names in the write that applies
 
 ### `tables/rows-delete-fingerprint`
 
-If a `delete` names the `version` and a `fingerprint` other than the one its row had before the batch, then the server MUST answer `409 row_changed`, as `tables/rows-delete-version-changed` answers another version, with the row's `fingerprint` before the batch beside its `version` in `details.rows`.
+If a `delete` names the `version` and a `fingerprint` other than the one its row had before the batch, then the server MUST answer `409 row_changed`, as `tables/rows-delete-version-changed` answers another version, naming the operation in `details.rows` as `tables/rows-changed-rows` gives.
 
 **Reason:** after a restore the row can hold other values under the version the writer read, and the delete would remove what it never saw.
 
@@ -1106,9 +1114,25 @@ If an operation names a `fingerprint` without a `version`, beside `version: 0`, 
 
 ### `tables/rows-fingerprint-withheld`
 
-If a `put`, a `patch` or a `delete` names a `fingerprint` for a row holding a value the server would withhold from the writing key on a read of the row, then the server MUST answer `409 row_changed`, with `null` as the row's `fingerprint` beside its `version` in `details.rows`, whatever the fingerprint named.
+If a `put`, a `patch` or a `delete` names a `fingerprint` for a row holding a value the server would withhold from the writing key on a read of the row, then the server MUST answer `409 row_changed`, naming the operation in `details.rows` as `tables/rows-changed-rows` gives, whatever the fingerprint named.
 
 **Reason:** the key is answered no fingerprint for the row (`tables/row-fingerprint-withheld`), and an answer that turned on the fingerprint would tell it whether its guess at the withheld value was right. A `row_changed` keeps a device's write blocked for the person (`device/restored-rows-changed`), where a `403` naming no grant would discard it as refused (`queue-and-verdicts/grant-malformed-refused`). Such a writer names the row's `version` with no fingerprint, and the values it can read in a patch's `expect`.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-changed-rows`
+
+When the server answers `409 row_changed`, the server MUST carry in `details.rows`, for each operation it refuses for its `version` or `fingerprint` and for the operation `tables/rows-expect-changed` refuses, the operation's index in `operation`, the row's `id`, and the row's `version` and `fingerprint` as they stood before the batch, each `null` where the table did not hold the row.
+
+**Reason:** a writer that sends the write again on what the server holds names this pair as its new base (`device/restored-rows-changed-base`), and every refusal of a row's precondition gives it, an `expect` that failed included. A refusal under `tables/rows-expect-changed` also carries `details.row`, whose `values` are those the operations before it in the batch left in the row. The two can differ, and only the pair is a state the server held.
+
+**Tests:** waiting on #3832.
+
+### `tables/rows-changed-withheld`
+
+When `details.rows` names a row that held, before the batch, a value the server would withhold from the writing key on a read of the row, the server MUST answer that row's `fingerprint` in it as `null`, whether or not the operation named a `fingerprint`.
+
+**Reason:** a fingerprint discloses every value it is a digest of (`versions/fingerprint-disclosure`), and a writer that names only a version, or only `expect`, may read no more of the row than one that names a fingerprint. It sends again with the `version` alone.
 
 **Tests:** waiting on #3832.
 
@@ -1973,6 +1997,22 @@ When a caller sends `POST /items/{id}/tables/{table}/batches/{batch}/undo` and e
 When an undo changes at least one row, the server MUST answer `200` with the undo's own UUIDv7 in `batch`, the batch it undid in `undoes`, the undo's time in `last_activity_at`, and in `results` each row the undone batch changed, by `id` ascending, with its `outcome`.
 
 **Tests:** `compliance/table-rows-undo.test.ts › answers each row of the undone batch in id order with its outcome, and moves last_activity_at`.
+
+### `tables/undo-answer-rows`
+
+When an undo answers a row in `results` with the `outcome` `created` or `replaced`, the server MUST carry beside the outcome the row's `version`, its `fingerprint` and its `values` as the undo left them.
+
+**Reason:** an undo is a write a device counts as its own (`device/expire-rows-lost`), and after a restore that lost it the device puts back the row from what the answer told it (`device/restored-rows-kept`). A later read shows what the row holds then, not what the undo made. An undo that would put back a value withheld from the key is refused (`tables/undo-withheld`), so the key may read every value it answers and the fingerprint is the row's.
+
+**Tests:** waiting on #3832.
+
+### `tables/undo-answer-removed`
+
+When an undo answers a row in `results` with the `outcome` `deleted`, the server MUST carry beside the outcome `version`, `fingerprint` and `values` each as `null`.
+
+**Reason:** the undo removed the row, and a device that puts back what a restore lost puts back its absence.
+
+**Tests:** waiting on #3832.
 
 ### `tables/undo-outcomes`
 

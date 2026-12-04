@@ -270,9 +270,9 @@ When a device meets a file whose base is unproven and whose versioned content eq
 
 ### `folder-files/unproven-different-copy`
 
-When a device meets a file whose base is unproven and whose versioned content differs from the item's at the version the file names and at the item's current version, a device MUST keep the file at its own path as a conflicted copy of the item (`device/conflicted-copy-door`), leaving the item as the server holds it.
+When a device meets a file whose base is unproven and whose versioned content differs from the item's at the version the file names and at the item's current version, a device MUST keep the file as a conflicted copy of the item (`device/conflicted-copy-door`), leaving the item as the server holds it.
 
-**Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and a person compares them.
+**Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and a person compares them. The file stays at its own path while the copy is pending (`folder-files/unproven-copy-pending-path`), and moves only where another copy of the same item takes that path (`folder-files/unproven-copy-displaced`).
 
 **Tests:** waiting on #3542.
 
@@ -280,15 +280,15 @@ When a device meets a file whose base is unproven and whose versioned content di
 
 When a device keeps a file as a conflicted copy under `folder-files/unproven-different-copy`, a device MUST record a binding of the file to one ID it makes for the copy before it sends anything of the file and before another scan can read the file, and use that ID again after an interruption.
 
-**Reason:** the file still names the original until the copy lands, so a scan that read it unbound would judge it again and make a second copy, and a crash between the request and its answer would lose which copy the file is. The binding outlives the scan that made it, so the copy is asked for once (`versions/copy-asked-repeat`).
+**Reason:** the file still names the original until the copy lands, so a scan that read it unbound would judge it again and make a second copy, and a crash between the request and its answer would lose which copy the file is. The binding outlives the scan that made it, so the copy is asked for once (`versions/copy-asked-repeat`), and the ID changes only where the server refuses it as another item's (`device/conflicted-copy-id-reused`).
 
 **Tests:** waiting on #3542.
 
 ### `folder-files/unproven-copy-refused`
 
-If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy.
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, or to the ID `device/conflicted-copy-id-reused` records in its place.
 
-**Reason:** the file holds the person's content and still names the original, so a scan that read it unbound would judge it again and could send it as something else. The content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the same ID (`device/conflicted-copy-released`).
+**Reason:** the file holds the person's content and still names the original, so a scan that read it unbound would judge it again and could send it as something else. The content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the ID the file is bound to (`device/conflicted-copy-released`).
 
 **Tests:** waiting on #3542.
 
@@ -297,6 +297,22 @@ If the server refuses the conflicted copy a device asks for under `folder-files/
 While the original of a file kept under `folder-files/unproven-different-copy` stays in the folder's query, a device MUST write it at the first numbered sibling path `folder-files/placement-collision-number` gives that no file holds and no binding reserves.
 
 **Reason:** the file at the original's path is the person's, so the original displaces no file, and a path another binding reserves is one a file is about to hold.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-pending-path`
+
+While a conflicted copy a device asks for under `folder-files/unproven-copy-bound` has not landed, a device MUST keep the file at the path it holds.
+
+**Reason:** until the copy lands, no other Mac knows of it, so no shared order can rank it, and the file is the person's work where they left it.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-displaced`
+
+When `folder-files/placement-collision-order` gives the path a file bound to a conflicted copy holds to another conflicted copy of the same item, a device MUST move the file to the path `folder-files/placement-collision-order` and `folder-files/placement-collision-number` give its copy, keeping its bytes and its binding.
+
+**Reason:** two Macs can each keep a file at one path as a copy of one item, and once both copies land every Mac must give that path to the same one. The file moved is still the person's work and the copy's file, so nothing in it is rewritten or unbound.
 
 **Tests:** waiting on #3542.
 
@@ -334,9 +350,17 @@ When an unbound file, or a bound file whose record holds no tags, links or place
 
 ### `folder-files/unproven-bound-removal`
 
-When a bound file whose content base is unproven lacks a tag, a link or a placement that the folder's record holds as last written into the file or sent from it, a device MUST send its removal as it does for a file whose base is proven.
+When a bound file whose content base is unproven lacks a tag, a link or a placement that the folder's record holds as written into the file or sent from it at the generation identified for the saved buffer, a device MUST send its removal as it does for a file whose base is proven.
 
-**Reason:** the record shows the file held it, so its absence is the person's removal, which a restore or a thinned base does not undo.
+**Reason:** the record shows the buffer held it, so its absence is the person's removal, which a restore or a thinned base does not undo. The generation identified for a saved buffer is the one `folder-documents/version-buffer-identified` judges by, and a buffer with none removes nothing (`folder-files/removal-identified`).
+
+**Tests:** waiting on #3834.
+
+### `folder-files/removal-identified`
+
+If a saved file lacks a tag, a link or a placement the item holds and the folder's record does not hold it as written into the file or sent from it at the generation identified for the saved buffer, then a device MUST NOT remove it from the item.
+
+**Reason:** an older buffer saved after a pull wrote a tag into the file lacks that tag though the person never removed it, and the latest record of the file holds it. Only the generation the buffer was made from shows what the person took out, and a buffer with no generation identified (`folder-documents/version-buffer-identified`) shows nothing.
 
 **Tests:** waiting on #3834.
 
@@ -514,9 +538,9 @@ When a placement read during giving way finds an edge missing from the server, a
 
 ### `folder-files/placement-collision-order`
 
-When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items, except that a conflicted copy holding a `derived-from` link to an item that claims the same path ranks just ahead of that item.
+When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items, except that a conflicted copy holding a `derived-from` link to an item that claims the same path ranks just ahead of that item, and two such copies of one item rank between themselves by item ID, the lower first.
 
-**Reason:** on the Mac that kept it, the file at the path holds the copy's content, and it stays where the person left it, with the original written beside it (`folder-files/unproven-original-placed`). The rank is read from what the server holds, the copy's link and its placement, so every Mac gives the same path to each, which a link that names a file by its path needs.
+**Reason:** on the Mac that kept it, the file at the path holds the copy's content, and it stays where the person left it, with the original written beside it (`folder-files/unproven-original-placed`). Two Macs can each keep a copy of one item at one path, and the item ID, which every Mac reads the same, decides which keeps it (`folder-files/unproven-copy-displaced`). The rank is read from what the server holds, the copy's link and its placement, so every Mac gives the same path to each, which a link that names a file by its path needs.
 
 **Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
 

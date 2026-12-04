@@ -158,7 +158,7 @@ If `POST /items` names an `id` that is not a lowercase UUIDv7, then the server M
 
 ### `items/create-repeat`
 
-When `POST /items`, without `mode: create_only`, names an `id` that an item of the same type, which the key may read, holds and names no natural key that resolves an item, the server MUST answer `200` with the stored item as it stands and `acknowledged: true`.
+When `POST /items`, without `mode: create_only` or `conflicted_copy_of`, names an `id` that an item of the same type, which the key may read, holds and names no natural key that resolves an item, the server MUST answer `200` with the stored item as it stands and `acknowledged: true`.
 
 **Reason:** a client that lost the answer to its create sends it again, and must get the item it made without overwriting an edit made since.
 
@@ -1852,6 +1852,30 @@ If an entry of `POST /items/trash-named` names a `version` other than the one it
 
 **Tests:** `compliance/trash-named.test.ts › refuses a stale version and leaves every named item as it was`.
 
+### `items/trash-named-from`
+
+If an entry of `POST /items/trash-named` names a `from` of `active` or `archived` other than the state its item is in, and names no `version` other than the one its item holds, then the server MUST answer `409 state_conflict` with the state `from` named in `details.expected`, the state the item is in in `details.actual`, and the item's `id` in `details.id`.
+
+**Reason:** a change of state moves no version (`versions/state-keeps-version`), so a version alone does not show that another writer archived an item since the caller saw it active. A device that puts back a removal a restore lost names the state it saw (`device/restored-state-guarded`). Nothing moves (`items/trash-named-atomic`).
+
+**Tests:** waiting on #3832.
+
+### `items/trash-named-from-same-write`
+
+The server MUST judge the `from` of each entry of `POST /items/trash-named` in the write that moves the items, against the state each item is in when that write is made.
+
+**Reason:** a state judged before the write and a move made after it would let another writer's change of state land between them unseen, as `items/trash-named-version` keeps a version from doing.
+
+**Tests:** waiting on #3832.
+
+### `items/trash-named-version-before-from`
+
+If an entry of `POST /items/trash-named` names a `version` other than the one its item holds and a `from` other than the state its item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
+
+**Reason:** the server asks the version before `from`, as a transition does (`items/transition-version-before-from`), and the item it answers in `current` gives the writer its state too.
+
+**Tests:** waiting on #3832.
+
 ### `items/trash-named-access`
 
 If `DELETE /items/{id}` would be refused with `403 type_not_permitted` or `404 item_not_found` for an item `POST /items/trash-named` names, then the server MUST answer the request with the same refusal.
@@ -1874,7 +1898,7 @@ When a `block` edge holds no item `POST /items/trash-named` names, the server MU
 
 ### `items/trash-named-repeat`
 
-If two entries of `POST /items/trash-named` name one item with different `version` values, an entry that names none counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
+If two entries of `POST /items/trash-named` name one item with different `version`, `fingerprint` or `from` values, an entry that names none of one of them counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
 
 **Tests:** `compliance/trash-named.test.ts › refuses one item named with two versions, or with a version and without`, `› bins a named item once however often it is named`.
 
@@ -1886,7 +1910,9 @@ If `items` on `POST /items/trash-named` holds no entry or more than 20, then the
 
 ### `items/trash-named-malformed`
 
-If an entry of `POST /items/trash-named` holds a member other than `id` and `version`, no `id`, or a `version` that is not a positive whole number, then the server MUST answer `400`.
+If an entry of `POST /items/trash-named` holds a member other than `id`, `version`, `fingerprint` and `from`, no `id`, a `version` that is not a positive whole number, or a `from` other than `active` or `archived`, then the server MUST answer `400`.
+
+**Reason:** an item in the bin is not found by a named trash (`items/trash-named-access`), so `trashed` is never a state an entry can expect. A malformed `fingerprint` is answered under `versions/base-fingerprint-form`.
 
 **Tests:** `compliance/trash-named.test.ts › refuses an entry that does not read, binning nothing`.
 
