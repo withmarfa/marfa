@@ -36,6 +36,12 @@ async function archiveOf(client: MarfaClient) {
   return exported.data;
 }
 
+async function rowNames(client: MarfaClient, id: string) {
+  const listed = await client.listRows(id, "table");
+  expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+  return listed.data.data.map((row) => row.values.name);
+}
+
 describe("a restore of an item that keeps a table", () => {
   it(
     "refuses an item of a type below core.table whose columns a table cannot take, naming the column",
@@ -290,4 +296,165 @@ describe("a restore of an item that keeps a table", () => {
     });
     expect((await working(destination).getItem(id)).status).toBe(404);
   });
+});
+
+describe("a restore of an item whose table has an order", () => {
+  it(
+    "restores an item's order with its table, and an order of core.table that names no column as the archive holds it",
+    async () => {
+      const source = working(origin);
+      const made = await source.createItem({
+        type: "core.table",
+        properties: {
+          title: "Ranked",
+          columns: { name: { type: "string" }, rank: { type: "string" } },
+          order: "rank",
+        },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      const id = made.data.item.id;
+      const written = await source.writeRows(id, "table", {
+        operations: [
+          { op: "put", values: { name: "second", rank: "b" } },
+          { op: "put", values: { name: "first", rank: "a" } },
+        ],
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      const exported = await archiveOf(source);
+
+      const restored = await owner(destination).restoreArchive(exported);
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      expect(await rowNames(working(destination), id)).toEqual([
+        "first",
+        "second",
+      ]);
+
+      const stray = editLineFile(exported, "items", (text) =>
+        text.replace('"order":"rank"', '"order":"gone"'),
+      );
+      expect(readLineFile(stray, "items")).toContain('"order":"gone"');
+      const other = await bootFreshServer("own-restore-stray-order");
+      try {
+        const taken = await owner(other).restoreArchive(stray);
+        expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+        const target = working(other);
+        const held = await target.getItem(id);
+        expect(held.data.item.properties.order).toBe("gone");
+        expect(await rowNames(target, id)).toEqual(["second", "first"]);
+        expect(readLineFile(await archiveOf(target), "items")).toContain(
+          '"order":"gone"',
+        );
+      } finally {
+        await other.stop();
+      }
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps a stored order that names no column through export and restore, reading rows as they were made",
+    async () => {
+      const source = working(origin);
+      const sheet = "user.sheet";
+      const columns = {
+        name: { type: "string" },
+        rank: { type: "string" },
+        done: { type: "boolean" },
+      };
+      expect(
+        (
+          await source.registerType({
+            id: sheet,
+            fields: { title: { type: "string" } },
+          })
+        ).status,
+      ).toBe(201);
+      const stored: { id: string; order: unknown }[] = [];
+      for (const [order, table] of [
+        ["gone", columns],
+        ["done", columns],
+        [3, columns],
+        ["gone", undefined],
+      ] as const) {
+        const made = await source.createItem({
+          type: sheet,
+          properties: {
+            title: "Stray",
+            order,
+            ...(table === undefined ? {} : { columns: table }),
+          },
+        });
+        expect(made.status, JSON.stringify(made.error)).toBe(201);
+        stored.push({ id: made.data.item.id, order });
+      }
+      // A forced delete keeps the items, and the type comes back under `core.table`.
+      expect((await source.deleteType(sheet, true)).status).toBe(200);
+      const placed = await source.registerType({
+        id: sheet,
+        parent: "core.table",
+        fields: { owner: { type: "string" } },
+      });
+      expect(placed.status, JSON.stringify(placed.error)).toBe(201);
+
+      const id = stored[0]!.id;
+      const written = await source.writeRows(id, "table", {
+        operations: [
+          { op: "put", values: { name: "second", rank: "b" } },
+          { op: "put", values: { name: "first", rank: "a" } },
+        ],
+      });
+      expect(written.status, JSON.stringify(written.error)).toBe(200);
+      // The witness: by `rank` the rows read the other way.
+      const ranked = await source.listRows(id, "table", {
+        sort: "values.rank",
+      });
+      expect(ranked.data.data.map((row) => row.values.name)).toEqual([
+        "first",
+        "second",
+      ]);
+      const asMade = ["second", "first"];
+      expect(await rowNames(source, id)).toEqual(asMade);
+
+      const restored = await owner(destination).restoreArchive(
+        await archiveOf(source),
+      );
+      expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+      const target = working(destination);
+      for (const one of stored) {
+        const held = await target.getItem(one.id);
+        expect(held.data.item.properties.order, String(one.order)).toBe(
+          one.order,
+        );
+      }
+      expect(await rowNames(target, id)).toEqual(asMade);
+
+      const change = async (
+        changes: { properties: Record<string, unknown> } & {
+          clear_properties?: string[];
+        },
+      ) =>
+        target.updateItem(id, {
+          ...changes,
+          version: (await target.getItem(id)).data.item.version,
+        });
+      const wider = { ...columns, note: { type: "string" } };
+      for (const properties of [{ order: "missing" }, { columns: wider }]) {
+        const refused = await change({ properties });
+        expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+        expect(refused.error?.error.code).toBe("invalid_properties");
+        expect(refused.error?.error.details).toMatchObject({
+          errors: [{ field: "order" }],
+        });
+      }
+      const renamed = await change({ properties: { title: "Renamed" } });
+      expect(renamed.status, JSON.stringify(renamed.error)).toBe(200);
+      expect(renamed.data.item.properties.order).toBe("gone");
+      const cleared = await change({
+        properties: { columns: wider },
+        clear_properties: ["order"],
+      });
+      expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+    },
+    3 * FRESH_SERVER_TIMEOUT_MS,
+  );
 });

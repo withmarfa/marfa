@@ -785,7 +785,7 @@ fn copy_expired(reason: &str) -> String {
         crate::http::INSTANCE_CHANGED => {
             "another Marfa now answers at this address; rebuild the copy from it (changes not yet sent are kept, held until released or withdrawn)".to_string()
         }
-        crate::catch_up::CATCHUP_TOO_OLD => "the server's event log no longer holds the point this copy had reached; refill the copy from the server, which keeps what it holds and the changes not yet sent".to_string(),
+        crate::catch_up::CATCHUP_TOO_OLD => "it has fallen behind what it can follow, as when the server's event log no longer holds the point it had reached or an upgrade left it items to read again; refill the copy from the server, which keeps what it holds and the changes not yet sent".to_string(),
         "reach_invalid" => "this copy holds no proof it can accept of what the credential may read; rebuild the copy from the server".to_string(),
         "slice_changed" => "the types, tier or edge types asked for are not the ones it holds, so it cannot be filled again in place; rebuild the copy from the server (changes not yet sent are kept)".to_string(),
         "head_past_log" => "the server's event log ends before the point this copy had reached, as after a restore from a backup, so it cannot be filled again in place; rebuild the copy from the server (changes not yet sent are kept)".to_string(),

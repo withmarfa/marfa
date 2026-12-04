@@ -104,6 +104,7 @@ pub struct Item {
     pub updated_at: String,
     pub last_activity_at: String,
     pub trashed_at: Option<String>,
+    restored_at: Option<String>,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     link: Option<String>,
@@ -175,6 +176,9 @@ struct ItemHead<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     capture_longitude: Option<f64>,
     trashed_at: Option<&'a str>,
+    // `None` leaves the member out: an archive line carries it beside the item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restored_at: Option<Option<&'a str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     trashed_by_cascade: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,6 +250,7 @@ impl Item {
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
             trashed_at: self.trashed_at.as_deref(),
+            restored_at: Some(self.restored_at.as_deref()),
             trashed_by_cascade: mark.map(|_| true),
             trashed_with: named.map(|mark| mark.with.as_str()),
             trashed_with_type: named

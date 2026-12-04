@@ -50,7 +50,7 @@ pub enum Hydration {
     Stale,
 }
 
-/// Whether a local list or search was read from a whole copy; from one a hydration is still filling, which holds only the rows that have arrived; or from one the server's event log no longer reaches, which holds the rows it held then, some since changed or gone on the server, until a hydration has filled it again.
+/// Whether a local list or search was read from a whole copy; from one a hydration is still filling, which holds only the rows that have arrived; or from a stale one, which holds the rows it held when it went stale, some since changed or gone on the server, until a hydration has filled it again.
 #[napi(string_enum = "snake_case")]
 pub enum Completeness {
     Complete,
@@ -80,6 +80,7 @@ pub struct Item {
     pub capture_longitude: Option<f64>,
     /// When it went to the bin; absent outside it.
     pub trashed_at: Option<String>,
+    pub restored_at: Option<String>,
     /// Whether a connector holds it read only, as the server last answered.
     pub read_only: bool,
 }
@@ -198,7 +199,7 @@ pub struct HydrateReport {
     pub resumed: bool,
     /// Why an interrupted hydration was filled again from the first page rather than resumed, such as `slice_changed` or `head_aged_out`.
     pub restarted: Option<String>,
-    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the event log let its cursor go and the instance, the reach and the slice are those it was built under.
+    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the copy was stale and the instance, the reach and the slice are those it was built under.
     pub in_place: bool,
     pub cursor: String,
     /// Types the app declared that the instance did not hold and now does.
@@ -1454,6 +1455,7 @@ fn item(item: marfa_core::Item) -> Item {
         capture_latitude: item.capture_latitude,
         capture_longitude: item.capture_longitude,
         trashed_at: item.trashed_at,
+        restored_at: item.restored_at,
         read_only: item.read_only,
     }
 }
@@ -2563,8 +2565,7 @@ impl MarfaCore {
     /// whichever ends the copy holds. `types` reads as in `hydrate`, so
     /// `["*"]` alone is every type but the hidden ones.
     ///
-    /// With `inPlaceOnly`, it fills only a copy whose cursor aged out, and only
-    /// in place.
+    /// With `inPlaceOnly`, it fills only a stale copy, and only in place.
     ///
     /// Where the instance, the key's reach or the slice has changed, the server
     /// was restored to an earlier point, or the copy is not stale, it is

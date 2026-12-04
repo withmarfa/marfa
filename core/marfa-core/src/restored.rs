@@ -60,6 +60,10 @@ impl Opening {
         }
     }
 
+    pub(crate) fn anchored(&self) -> bool {
+        self.anchor.is_some()
+    }
+
     pub(crate) fn from(&self) -> String {
         match &self.anchor {
             Some((id, _)) => (id - 1).to_string(),
@@ -1311,6 +1315,7 @@ mod tests {
             capture_latitude: None,
             capture_longitude: None,
             trashed_at: None,
+            restored_at: None,
             read_only: false,
             tags: Vec::new(),
         };

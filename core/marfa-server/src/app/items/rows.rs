@@ -12,7 +12,7 @@ const ITEM: &str = "SELECT seq, id, type, state, tier, source, source_id, json(p
      version, schema_version, occurred_at, created_at, updated_at, trashed_at, \
      capture_latitude, capture_longitude, link, trashed_by_kind, trashed_by_id, \
      trashed_by_name, trashed_with, trashed_with_type, went_with_hosts, last_activity_at, \
-     state_writer_kind, state_writer_id, state_writer_name \
+     state_writer_kind, state_writer_id, state_writer_name, restored_at \
      FROM items";
 
 pub(super) struct Indexed {
@@ -99,6 +99,7 @@ fn item_of(row: &Row<'_>) -> rusqlite::Result<Item> {
         mark: mark_of(row.get(20)?, row.get(21)?, row.get(22)?),
         last_activity_at: row.get(23)?,
         state_writer: writer_of(row.get(24)?, row.get(25)?, row.get(26)?),
+        restored_at: row.get(27)?,
     })
 }
 

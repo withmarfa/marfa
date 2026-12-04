@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
+  asStoreBeforeRestoredAt,
   startHarness,
   readsOf,
   scriptHydration,
@@ -30,6 +31,7 @@ import {
   SCRIPTED_INSTANCE,
   type WireItemOptions,
 } from "../../device/marfa-answers.js";
+import type { CliDevice } from "../../device/cli-adapter.js";
 import type { DeviceUnderTest } from "../../device/protocol.js";
 import {
   BUILT_FOR,
@@ -1009,6 +1011,20 @@ describe("an interrupted hydration", () => {
     }
   });
 
+  it("starts from the first page after an upgrade of the store from before an item held restored_at", async () => {
+    const { server, device } = await interrupted("resume-upgraded");
+    asStoreBeforeRestoredAt((device as CliDevice).store);
+
+    const again = await device.hydrate(["core.note"], "library");
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    if (!again.ok) return;
+    expect(again.value.resumed).toBe(false);
+    expect(
+      listed(server).slice(3, 4),
+      "the hydration carried on past pages whose items hold no restored_at",
+    ).toEqual([null]);
+  });
+
   it("replays an item changed and an item deleted on the server while it was stopped", async () => {
     const changed = wireItem({
       id: "a",
@@ -1540,15 +1556,18 @@ describe("an interrupted hydration", () => {
     reason: "head_aged_out" | "head_past_log",
     gap: SseFrame,
     head: string,
+    upgraded = false,
   ): Promise<void> {
     let now = "10";
-    const { server, device } = await interrupted(`restart-${reason}`, {
+    const label = `restart-${reason}${upgraded ? "-upgraded" : ""}`;
+    const { server, device } = await interrupted(label, {
       head: () => now,
       replay: (cursor) =>
         cursor === "10"
           ? { kind: "sse", frames: [connected, copyStreamCursor(now), gap] }
           : copyReplay(now, []),
     });
+    if (upgraded) asStoreBeforeRestoredAt((device as CliDevice).store);
     now = head;
     const again = await device.hydrate(["core.note"], "library");
     expect(again.ok, JSON.stringify(again)).toBe(true);
@@ -1570,6 +1589,10 @@ describe("an interrupted hydration", () => {
 
   it("starts again from the first page when the log ends before the head it started from", async () => {
     await startsAgainOnGap("head_past_log", cursorAhead("10", "5"), "5");
+  });
+
+  it("starts again from the first page when the log ends before the head it started from, after an upgrade of the store", async () => {
+    await startsAgainOnGap("head_past_log", cursorAhead("10", "5"), "5", true);
   });
 
   it("starts again from the first page, once, when the server refuses the cursor it kept", async () => {

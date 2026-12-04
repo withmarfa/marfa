@@ -14,6 +14,7 @@ export interface WireItemOptions {
   updated_at?: string;
   last_activity_at?: string;
   trashed_at?: string | null;
+  restored_at?: string | null;
   read_only?: boolean | null;
   web_url?: string;
   app_url?: string;
@@ -46,6 +47,7 @@ export function wireItem(options: WireItemOptions): Record<string, unknown> {
     updated_at: options.updated_at ?? at,
     last_activity_at: options.last_activity_at ?? options.updated_at ?? at,
     trashed_at: options.trashed_at ?? null,
+    restored_at: options.restored_at ?? null,
     ...(options.read_only === null
       ? {}
       : { read_only: options.read_only ?? false }),

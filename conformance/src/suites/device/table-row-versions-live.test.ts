@@ -395,7 +395,8 @@ describe("a device and the version of a row", () => {
     const db = new DatabaseSync(device.store);
     try {
       db.exec(
-        `ALTER TABLE table_rows DROP COLUMN version;
+        `ALTER TABLE items DROP COLUMN restored_at;
+         ALTER TABLE table_rows DROP COLUMN version;
          ALTER TABLE rows_beneath DROP COLUMN version;
          ALTER TABLE rows_laid DROP COLUMN version;
          ALTER TABLE rows_laid DROP COLUMN previous;
@@ -405,6 +406,8 @@ describe("a device and the version of a row", () => {
       db.close();
     }
 
+    // Such a store held no `restored_at` either, so the same upgrade owes a refill.
+    expect(value(await device.hydrate([type], "library")).in_place).toBe(true);
     value(await device.catchUp());
     const held = await deviceRows(device, item);
     expect(held.get(row)!.version).toBe(

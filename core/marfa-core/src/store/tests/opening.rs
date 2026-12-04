@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 17] = [
+const SHAPES: [&str; 18] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -873,6 +873,7 @@ const SHAPES: [&str; 17] = [
     "43ccbf8ca5e7f095",
     "6bb17621fb8eaee3",
     "343716431e2144b8",
+    "c685da5762f5268d",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -950,21 +951,27 @@ fn a_store_at_an_earlier_version_is_upgraded_in_place_with_its_queue_kept() {
         "ALTER TABLE meta_before RENAME TO meta",
         "SELECT * FROM absent",
     ];
-    assert!(upgrade(&conn, 7, &steps).is_err());
+    assert!(upgrade(&conn, 7, &steps, |_, _| Ok(())).is_err());
     assert_eq!(version(&conn).unwrap(), 7);
     assert!(held_shape(&conn).unwrap().contains_key("meta_before"));
 
     let steps = ["ALTER TABLE meta_before RENAME TO meta", "SELECT 1"];
-    upgrade(&conn, 7, &steps).unwrap();
+    upgrade(&conn, 7, &steps, |_, _| Ok(())).unwrap();
     assert_eq!(version(&conn).unwrap(), 9);
     assert!(held_shape(&conn).unwrap().contains_key("meta"));
     assert_eq!(queued(&path), before, "the upgrade changed the queue");
     // Upgraded already: nothing runs again.
-    upgrade(&conn, 7, &["SELECT * FROM absent", "SELECT * FROM absent"]).unwrap();
+    upgrade(
+        &conn,
+        7,
+        &["SELECT * FROM absent", "SELECT * FROM absent"],
+        |_, _| Ok(()),
+    )
+    .unwrap();
     // A version before the oldest is refused, unchanged.
     conn.pragma_update(None, "user_version", 3).unwrap();
     assert!(matches!(
-        upgrade(&conn, 7, &steps),
+        upgrade(&conn, 7, &steps, |_, _| Ok(())),
         Err(CoreError::WrongSchema { .. })
     ));
     assert_eq!(version(&conn).unwrap(), 3);
@@ -1414,4 +1421,100 @@ fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() 
         !note_in_flight(&conn, "waiting").unwrap(),
         "the upgraded write did not begin a run at its first in-flight answer"
     );
+}
+
+fn built_copy(path: &Path) {
+    let conn = open(path).unwrap();
+    queue_one(&conn);
+    for (key, value) in [
+        (META_INSTANCE_ID, "instance"),
+        (META_EVENT_CURSOR, "7"),
+        (crate::reach::FENCE, &"a".repeat(64)),
+        (META_SLICE_TYPES, r#"["core.note"]"#),
+        (META_SLICE_TIER, "feed"),
+    ] {
+        meta_set(&conn, key, value).unwrap();
+    }
+}
+
+#[test]
+fn a_complete_copy_upgraded_from_schema_17_owes_a_refill_in_place_with_its_queue_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    // The witness: an open at this version owes nothing.
+    let conn = open(&path).unwrap();
+    assert!(hydrated(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
+    crate::store::restored::set_anchor(&conn, "7", "item.created a 1 t").unwrap();
+    drop(conn);
+
+    as_schema_17(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(
+        refill(&conn).unwrap(),
+        Some(Refill {
+            instance: "instance".into(),
+            reach: "a".repeat(64),
+            cursor: "7".into(),
+        })
+    );
+    assert_eq!(meta_get(&conn, META_EVENT_CURSOR).unwrap(), None);
+    assert_eq!(
+        crate::store::restored::anchor(&conn).unwrap(),
+        Some((7, "item.created a 1 t".into())),
+        "the refill has no last event to compare with a restored server's log"
+    );
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+}
+
+#[test]
+fn a_fill_interrupted_before_the_upgrade_from_schema_17_starts_from_its_first_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    let conn = open(&path).unwrap();
+    meta_set(&conn, META_HYDRATE_STATE, HYDRATE_IN_PROGRESS).unwrap();
+    meta_set(&conn, META_HYDRATE_RESUME, "{}").unwrap();
+    drop(conn);
+
+    // The witness: an open at this version keeps the fill resumable.
+    assert_eq!(
+        meta_get(&open(&path).unwrap(), META_HYDRATE_FROM_START).unwrap(),
+        None
+    );
+
+    as_schema_17(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(
+        meta_get(&conn, META_HYDRATE_RESUME).unwrap().as_deref(),
+        Some("{}"),
+        "the next hydration cannot read the log from the head the fill started from"
+    );
+    assert_eq!(
+        meta_get(&conn, META_HYDRATE_FROM_START).unwrap().as_deref(),
+        Some("1")
+    );
+    assert!(!hydration_complete(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+}
+
+#[test]
+fn a_folders_complete_copy_upgraded_from_schema_17_owes_no_refill() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    meta_set(
+        &open(&path).unwrap(),
+        crate::folder::settings_file::META_FOLDER,
+        "folder",
+    )
+    .unwrap();
+
+    as_schema_17(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert!(hydrated(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
 }

@@ -43,6 +43,8 @@ pub struct WireItem {
     #[serde(default)]
     pub trashed_at: Option<String>,
     #[serde(default)]
+    pub restored_at: Option<String>,
+    #[serde(default)]
     pub read_only: bool,
     #[serde(default)]
     pub edges: Option<HashMap<String, WireEdgeBlock>>,

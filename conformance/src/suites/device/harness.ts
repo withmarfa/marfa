@@ -48,6 +48,18 @@ import { tempFolder } from "../../utils/temp-folder.js";
 
 export const KEY = "device-fixture-key";
 
+/** Leaves a store as schema 17 held it, before its items held `restored_at`. */
+export function asStoreBeforeRestoredAt(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      "ALTER TABLE items DROP COLUMN restored_at; PRAGMA user_version = 17",
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** An edit that changes nothing queues none, and fails the fixture here. */
 export function queuedEdit(
   outcome: Outcome<QueuedWrite | null>,

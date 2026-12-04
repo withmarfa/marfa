@@ -922,6 +922,7 @@ function asSchema11(folder: CliFolder): void {
   const db = new DatabaseSync(folder.store);
   try {
     db.exec(`
+      ALTER TABLE items DROP COLUMN restored_at;
       ALTER TABLE queue DROP COLUMN unanswered_sent_at;
       ALTER TABLE queue DROP COLUMN claim_anchor;
       ALTER TABLE queue DROP COLUMN made_for;

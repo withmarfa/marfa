@@ -294,23 +294,26 @@ fn attempt(
     refuse_unheld(&catalog_rows, types, edge_types)?;
     let start = match restart.or(ended) {
         Some(reason) => Start::Fresh(Some(reason)),
-        None => resume_point(
-            core,
-            http,
-            &instance,
-            &fence,
-            &Built {
-                instance: &instance,
-                cursor: &cursor,
-                fence: &fence,
-                types,
-                tier,
-                edge_types,
-                query,
-            },
-            &listings,
-            stop,
-        )?,
+        None => match refill_compared(core, http, stop)? {
+            Some(start) => start,
+            None => resume_point(
+                core,
+                http,
+                &instance,
+                &fence,
+                &Built {
+                    instance: &instance,
+                    cursor: &cursor,
+                    fence: &fence,
+                    types,
+                    tier,
+                    edge_types,
+                    query,
+                },
+                &listings,
+                stop,
+            )?,
+        },
     };
     if fill == Fill::InPlaceOnly
         && let Start::Fresh(Some(HydrateRestart::HeadPastLog)) = start
@@ -397,6 +400,7 @@ fn attempt(
                 crate::restored_rows::release(&tx)?;
             }
             store::restored::forget_anchor(&tx)?;
+            store::meta_delete(&tx, store::META_HYDRATE_FROM_START)?;
             crate::reach::advance_generation(&tx)?;
             store::meta_set(&tx, store::META_HYDRATE_STATE, store::HYDRATE_IN_PROGRESS)?;
             store::attachments_start_growing(&tx)?;
@@ -943,7 +947,7 @@ fn resume_point(
     listings: &[String],
     stop: &AtomicBool,
 ) -> Result<Start> {
-    let (reached, head) = {
+    let (reached, head, from_start) = {
         let conn = core.conn()?;
         if store::hydration_complete(&conn)? {
             return Ok(Start::Fresh(None));
@@ -953,6 +957,7 @@ fn resume_point(
         let (Some(point), Some(head)) = (point, head) else {
             return Ok(Start::Fresh(None));
         };
+        let from_start = store::meta_get(&conn, store::META_HYDRATE_FROM_START)?.is_some();
         let Ok(reached) = serde_json::from_str::<Reached>(&point) else {
             return Ok(Start::Fresh(None));
         };
@@ -967,13 +972,45 @@ fn resume_point(
         {
             return Ok(Start::Fresh(Some(HydrateRestart::SliceChanged)));
         }
-        (reached, head)
+        (reached, head, from_start)
     };
-    Ok(match head_held(http, &head, stop)? {
+    Ok(match log_held(http, &head, &head, None, stop)? {
         Some(HydrateRestart::ReachChanged) => Start::Reread(HydrateRestart::ReachChanged),
         Some(gap) => Start::Fresh(Some(gap)),
+        // `device/schema-upgrade-restarts-fill`.
+        None if from_start => Start::Fresh(None),
         None => Start::Resume(reached),
     })
+}
+
+/// `device/schema-upgrade-refill-compares`: `None` where the refill may fill in place, as far as the last event the copy took says.
+fn refill_compared(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Start>> {
+    let (mut opening, cursor) = {
+        let conn = core.conn()?;
+        let Some(refill) = store::refill(&conn)? else {
+            return Ok(None);
+        };
+        if crate::reach::cursor(&refill.cursor).is_none() {
+            return Ok(None);
+        }
+        (
+            crate::restored::Opening::read(&conn, &refill.cursor, true)?,
+            refill.cursor,
+        )
+    };
+    if !opening.anchored() {
+        return Ok(None);
+    }
+    let from = opening.from();
+    Ok(
+        match log_held(http, &from, &cursor, Some(&mut opening), stop)? {
+            Some(HydrateRestart::ReachChanged) => Some(Start::Reread(HydrateRestart::ReachChanged)),
+            Some(HydrateRestart::HeadPastLog) => {
+                Some(Start::Fresh(Some(HydrateRestart::HeadPastLog)))
+            }
+            _ => None,
+        },
+    )
 }
 
 /// `device/hydrate-icon-only-catalog`: a catalog differing only in icons or creatability is adopted.
@@ -990,11 +1027,18 @@ fn catalog_differs(core: &Core, catalog: &WireCatalog) -> Result<bool> {
     }
 }
 
-fn head_held(http: &Http, head: &str, stop: &AtomicBool) -> Result<Option<HydrateRestart>> {
+/// Reads the log from `from` as far as the first event after its cursor, for the copy holding `head`, comparing `anchor`'s event where one is given.
+fn log_held(
+    http: &Http,
+    from: &str,
+    head: &str,
+    mut anchor: Option<&mut crate::restored::Opening>,
+    stop: &AtomicBool,
+) -> Result<Option<HydrateRestart>> {
     let mut renewed = false;
     for _ in 0..HEAD_ATTEMPTS {
         crate::catch_up::refuse_if_stopped(stop)?;
-        let asked = head.to_string();
+        let asked = from.to_string();
         // `reach/copy-reach-refused`.
         let reader = match crate::catch_up::ask_unless_stopped(stop, http, move |http| {
             http.open_events(Some(&asked), HEAD_READ_TIMEOUT)
@@ -1017,6 +1061,15 @@ fn head_held(http: &Http, head: &str, stop: &AtomicBool) -> Result<Option<Hydrat
                     let payload =
                         crate::reach::event_payload(name.as_deref(), id.as_deref(), &data)?;
                     let kind = name.as_deref().unwrap_or(&payload.event_type);
+                    if let Some(opening) = anchor.as_deref_mut() {
+                        match opening.heard(kind, id.as_deref(), &payload) {
+                            crate::restored::Heard::Went(_) => {
+                                return Ok(Some(HydrateRestart::HeadPastLog));
+                            }
+                            crate::restored::Heard::AgedOut => return Ok(None),
+                            crate::restored::Heard::Take | crate::restored::Heard::Again => {}
+                        }
+                    }
                     if let Some(reason) = crate::catch_up::diverged(kind, &payload, head) {
                         return Ok(Some(
                             crate::catch_up::divergence(&reason)

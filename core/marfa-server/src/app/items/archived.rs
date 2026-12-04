@@ -132,7 +132,9 @@ fn one(
                 lending_extensions.insert(namespace.clone(), lent);
             }
         }
-        let item = with_properties(&row.head(None, None, Marks::To(caller)), &row.properties)?;
+        let mut head = row.head(None, None, Marks::To(caller));
+        head.restored_at = None;
+        let item = with_properties(&head, &row.properties)?;
         let trashed_by: Option<&Writer> = row.trashed_by.as_ref();
         format!(
             "{{\"item\":{item},\"metadata\":{metadata},\"writer\":{},\"restored_at\":{},\

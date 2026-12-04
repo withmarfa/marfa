@@ -5334,6 +5334,7 @@ describe("an upload is a queued write", () => {
       ],
       ["Photo.JPG", "image/jpeg", "core.file.image"],
       ["page.html", "text/html", "core.file.webpage"],
+      ["Talk.VTT", "text/vtt", "core.file"],
       ["OLD.HTM", "text/html", "core.file.webpage"],
       ["blob.unknown", "application/octet-stream", "core.file"],
     ] as const) {

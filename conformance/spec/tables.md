@@ -312,19 +312,59 @@ If a caller creates or updates an item of `core.table`, or of a type below it, s
 
 **Tests:** `compliance/table-own-columns.test.ts › refuses columns that are missing, cleared, empty, null or not an object`.
 
-### `tables/own-order-refused`
+### `tables/own-order`
 
-If a caller creates or updates an item of `core.table`, or of a type below it that declares no `order` field, with an `order` property, then the server MUST answer `400 invalid_properties` naming `order` in `details.errors`.
+While an item of `core.table`, or of a type below it that declares no `order` field, holds in its `order` property the name of one of its own columns of type `datetime`, `number`, `integer` or `string`, the server MUST answer a read of its table's rows that names no `sort` as it answers `sort` naming `values.<order>` (`tables/rows-default-order`).
 
-**Reason:** only a table a type declares names an `order` (`tables/order`), so the server refuses an order sent for an item's own columns rather than ignore it.
+**Reason:** a person chooses the order their rows read in, and every app reads the same one. The standard way to keep an order a person drags is a `string` column of fractional sort keys (`tables/rows-sort-text`), so a move writes one row. With no `order`, rows read by `id` (`tables/rows-page`), which for the UUIDv7 IDs the server makes is the order they were created in (`tables/rows-id-minted`). A row number an app shows is a position, so no column holds it.
 
-**Tests:** `compliance/table-own-columns.test.ts › refuses an order sent beside an item's own columns and takes the same write without it`.
+**Tests:** `compliance/table-own-order.test.ts › reads the rows of an item's own table in the order of the column it names, on a create, an update and a subtype`, `› moves one row between two others by writing its sort key alone`.
+
+### `tables/own-order-column`
+
+If a write that names `order` or `columns` would leave an item of `core.table`, or of a type below it that declares no `order` field, with an `order` that is neither `null` nor the name of one of its columns of type `datetime`, `number`, `integer` or `string`, then the server MUST answer `400 invalid_properties` naming `order` in `details.errors`.
+
+**Reason:** the server refuses an order it could not keep rather than ignore it. A write that removes the column that is the order, or changes it to a type that orders nothing, therefore names another `order` in the same write, or removes `order` with `clear_properties` (`items/update-clear`). So does a write of `columns` that would leave a stored value under `tables/own-order-stored` naming no such column.
+
+**Tests:** `compliance/table-own-order.test.ts › refuses an order that names no column of the item, or a column of another type`, `› refuses removing or retyping the column that is the order, unless the same write names another or none`, `compliance/table-own-restore.test.ts › keeps a stored order that names no column through export and restore, reading rows as they were made`.
+
+### `tables/own-order-stored`
+
+While an item of `core.table`, or of a type below it that declares no `order` field, holds in its `order` property a value that is neither `null` nor the name of one of its columns of type `datetime`, `number`, `integer` or `string`, the server MUST answer a read of its table's rows as it answers a read of a table that names no `order` (`tables/rows-page`).
+
+**Reason:** an item can come to hold such a value with no write of the item, as when its type is deleted with `force=true` and registered again under `core.table`. The value is something a person stored and is not an order, so the server keeps it and reads past it.
+
+**Tests:** `compliance/table-own-restore.test.ts › keeps a stored order that names no column through export and restore, reading rows as they were made`.
+
+### `tables/own-order-type-field`
+
+While a type below `core.table` declares an `order` field, the server MUST NOT order the rows of an item of the type's own table by that property.
+
+**Reason:** the field is the type's own, with its own meaning.
+
+**Tests:** `compliance/table-own-order.test.ts › leaves the order property of a type that declares it as a field to that type`.
+
+### `tables/own-order-free`
+
+When a key without `schema.write` that may write an item of `core.table` updates it to name another of its columns in `order`, or to remove `order`, the server MUST take the update.
+
+**Reason:** the order is the person's choice of how their table reads, and no row changes with it.
+
+**Tests:** `compliance/table-own-order.test.ts › lets a key without schema.write name, change and clear the order`.
+
+### `tables/own-order-strict`
+
+Where a key's strict mode covers `core.table`, the server MUST NOT refuse an item of `core.table` for naming `order`.
+
+**Reason:** `order` is a property Marfa reads, not one the type declares.
+
+**Tests:** `compliance/table-own-order.test.ts › takes an order from a key in strict mode, which refuses another undeclared property`.
 
 ### `tables/own-columns-unchanged`
 
-When the server refuses a write under `tables/own-columns-refused`, `tables/own-columns-required` or `tables/own-order-refused`, the server MUST NOT create or change the item.
+When the server refuses a write under `tables/own-columns-refused`, `tables/own-columns-required` or `tables/own-order-column`, the server MUST NOT create or change the item.
 
-**Tests:** `compliance/table-own-columns.test.ts › refuses the columns a declared table would refuse, naming each fault under columns`, `› refuses columns that are missing, cleared, empty, null or not an object`, `› refuses an order sent beside an item's own columns and takes the same write without it`.
+**Tests:** `compliance/table-own-columns.test.ts › refuses the columns a declared table would refuse, naming each fault under columns`, `› refuses columns that are missing, cleared, empty, null or not an object`, `compliance/table-own-order.test.ts › refuses an order that names no column of the item, or a column of another type`.
 
 ### `tables/own-evolve-free`
 
@@ -409,6 +449,22 @@ If `POST /restore` names an item of `core.table`, or of a type below it, whose `
 **Reason:** the item's rows are judged by its columns, so an archive cannot bring in columns a write would refuse. A list an older server took on a column that does not check it comes back as the archive holds it (`types/enum-values-restored`).
 
 **Tests:** `compliance/table-own-restore.test.ts › refuses an item of a type below core.table whose columns a table cannot take, naming the column`, `› refuses a restored item of core.table whose column has an empty type_constraints, naming it`, `› restores an item whose column names enum_values on a column that is not an enum as the archive holds it`.
+
+### `tables/own-export-order`
+
+When `GET /export?format=archive` takes an item that holds a value under `tables/own-order-stored`, the server MUST answer the archive with the item's `order` as the item holds it.
+
+**Reason:** the value is not an order, so it is no ground to refuse the export of everything an instance holds.
+
+**Tests:** `compliance/table-own-restore.test.ts › restores an item's order with its table, and an order of core.table that names no column as the archive holds it`, `› keeps a stored order that names no column through export and restore, reading rows as they were made`.
+
+### `tables/own-restore-order`
+
+When `POST /restore` names an item of `core.table`, or of a type below it that declares no `order` field, the server MUST store the item's `order` as the archive holds it, also where it is not the name of one of the item's columns of type `datetime`, `number`, `integer` or `string`.
+
+**Reason:** an export carries such a value (`tables/own-export-order`), and a backup that its own instance cannot restore is no backup. A later write that sets one is still refused (`tables/own-order-column`).
+
+**Tests:** `compliance/table-own-restore.test.ts › restores an item's order with its table, and an order of core.table that names no column as the archive holds it`, `› keeps a stored order that names no column through export and restore, reading rows as they were made`.
 
 ### `tables/own-restore-unregistered`
 
@@ -1161,6 +1217,14 @@ If a row `filter` names a column the table does not declare, or a field other th
 When `GET /items/{id}/tables/{table}/rows` names `sort` as `id`, `updated_at` or `values.<column>` and `direction` as `asc` or `desc`, the server MUST answer the rows in that order, a row without the column last in either direction and a tie by `id` ascending.
 
 **Tests:** `compliance/table-rows-reads.test.ts › sorts rows on a column, rows without it last`, `compliance/conversation.test.ts › pages the messages by sent_at in either direction, a tie by id`.
+
+### `tables/rows-sort-text`
+
+When a page of rows is sorted by a `string` column, the server MUST order the values by Unicode code point.
+
+**Reason:** an app that makes fractional sort keys compares them the same way, capitals before small letters, so its keys read in the order it made them.
+
+**Tests:** `compliance/table-own-order.test.ts › moves one row between two others by writing its sort key alone`.
 
 ### `tables/rows-sort-instant`
 
@@ -2165,6 +2229,22 @@ If `PUT /types/{id}` would place a type at or below `core.table` while an item o
 **Reason:** an item there keeps its own table from its `columns` (`tables/own-table-listed`), so they are held to the rules a write of them is. A list an item already holds on a column that does not check it is data a person wrote (`tables/own-columns-enum-values-kept`).
 
 **Tests:** `compliance/table-rows-own.test.ts › refuses a replacement that places a type under core.table while its items hold columns a table cannot take`, `› takes a type under core.table whose items name an unregistered type in a column, and refuses one whose column has an empty type_constraints`, `compliance/table-own-columns.test.ts › refuses enum_values on a column that is new or changed and not an enum, and takes the columns an item keeps`.
+
+### `tables/own-order-reparented`
+
+If `PUT /types/{id}` would place a type at or below `core.table` while an item of it, or of a type below it, that would declare no `order` field holds, with or without `columns`, an `order` that `tables/own-order-column` would refuse of it, then the server MUST answer `400 invalid_schema` naming the type's `parent`.
+
+**Reason:** an item there would read its `order` as its own table's, so the server refuses the replacement as it refuses a write that would leave an `order` naming no column (`tables/own-order-column`). `force=true` does not take it, as it does not take columns under `tables/own-columns-reparented`, and no item's `order` is cleared.
+
+**Tests:** `compliance/table-own-order.test.ts › refuses placing a type under core.table while an item's order names none of its columns`, `› refuses placing a type under core.table while an item holds an order and no columns`.
+
+### `tables/own-order-field-dropped`
+
+If `PUT /types/{id}` would leave a type already below `core.table` that declares or inherits an `order` field without one while an item of that type holds an `order` that `tables/own-order-column` would then refuse of it, then the server MUST answer `400 invalid_schema` naming `fields.order`.
+
+**Reason:** without the field the item's `order` would name the column its table is ordered by, so the server refuses the replacement as it refuses a write that would leave an `order` naming no column (`tables/own-order-column`). `force=true` does not take it, and no item's `order` is cleared, as for columns under `tables/own-columns-reparented`.
+
+**Tests:** `compliance/table-own-order.test.ts › refuses dropping an order field while an item below holds an order that names none of its columns`.
 
 ### `tables/own-change-in-use`
 

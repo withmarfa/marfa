@@ -36,8 +36,8 @@ use store::Held;
 pub use events::{ROWS_CHANGED, judged as judged_event};
 pub use groups::groups;
 pub use lifecycle::{
-    Shape, cleanup, constraining_columns, doom, held_in_use, judge_item_change, refuse_moving_type,
-    rekey_item, rekey_types, unkept_columns,
+    Shape, Unkept, cleanup, constraining_columns, doom, held_in_use, judge_item_change,
+    refuse_moving_type, rekey_item, rekey_types, unkept_columns,
 };
 pub(crate) use read::row_counts;
 pub use read::{Page, batches, get, list, page, totals};

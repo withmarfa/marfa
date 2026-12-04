@@ -8,7 +8,7 @@ use marfa_rules::conflict::{
     self, Detection, ItemFields, MergePolicy, Precondition, Stale, Strategy,
 };
 use marfa_rules::error::RuleError;
-use marfa_rules::schema::keeps_own_table;
+use marfa_rules::schema::{OWN_ORDER, keeps_own_table};
 use marfa_rules::{number, validation};
 use rusqlite::Transaction;
 use serde_json::{Map, Value, json};
@@ -500,9 +500,10 @@ pub(super) fn refuse_undeclared(
         return Ok(());
     }
     let declared = rules.resolved(type_id).map_err(ruled)?;
+    let own_order = rules.reads_own_order(type_id);
     let errors: Vec<Value> = properties
         .keys()
-        .filter(|name| !declared.contains_key(*name))
+        .filter(|name| !declared.contains_key(*name) && !(own_order && *name == OWN_ORDER))
         .map(|name| json!({ "field": name, "message": format!("Unrecognized key: \"{name}\"") }))
         .collect();
     if errors.is_empty() {

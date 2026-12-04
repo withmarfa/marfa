@@ -390,17 +390,20 @@ stays because that thing is what it checks.
   writes to the `writer_origin` key. The binding cannot simulate that failure
   or report the origin stored for each queued write, so the fixture reads
   the key and queue directly.
+- `device/restored-at-live.test.ts` and `device/hydration.test.ts` drop a
+  column from a device's store and set its schema version back, to upgrade a
+  copy this build filled: no published release holds the shape yet to dump.
 - `device/store-upgrade.test.ts` loads `fixtures/store-v*.sql`, text dumps of
   stores published releases wrote, into a device's store file, and reads that
   file's version, store id and queue before and after the device opens it. No
   command can make an earlier release's store, and the dumps are frozen so that
   the fixture holds a build to what a release wrote.
-- `device/table-row-versions-live.test.ts` removes the row version columns from a
-  store its device filled and sets the schema version back to 16, so that the
-  next open upgrades a copy a live server filled. No command can make an earlier
-  schema's store, and a frozen dump names an instance no live server is. It also
-  sets a held row's version behind the server's, a state no event corrects and no
-  command makes.
+- `device/table-row-versions-live.test.ts` removes the row version columns, and
+  the later `restored_at` column, from a store its device filled and sets the
+  schema version back to 16, so that the next open upgrades a copy a live server
+  filled. No command can make an earlier schema's store, and a frozen dump names
+  an instance no live server is. It also sets a held row's version behind the
+  server's, a state no event corrects and no command makes.
 - `device/binding-reading-handle-writes-nothing.test.ts` compares the store
   file and its write-ahead log before and after the last connection closes.
   It opens a writable SQLite connection as a control. The binding exposes

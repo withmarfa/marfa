@@ -18,6 +18,7 @@ export interface MarfaItem {
   capture_latitude: number | null;
   capture_longitude: number | null;
   trashed_at: string | null;
+  restored_at: string | null;
   trashed_by_cascade?: boolean;
   trashed_with?: string;
   edges?: Record<string, PaginatedResult<MarfaEdge>>;

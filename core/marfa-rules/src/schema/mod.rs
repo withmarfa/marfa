@@ -45,9 +45,10 @@ pub use resolve::{
 };
 pub use tables::{
     ADDS_UP, ITEM_KIND, KEYED_KINDS, MAX_COLUMNS_PER_TABLE, MAX_SEARCHABLE_COLUMNS,
-    MAX_TABLES_PER_TYPE, ORDER_KINDS, OWN_COLUMNS, OWN_TABLE, OWN_TABLE_TYPE, chain_tables,
-    declared_tables, item_tables, judge_item_columns, keeps_own_table, normalize_table, order_of,
-    searchable_columns, with_set_stored, with_table_labels,
+    MAX_TABLES_PER_TYPE, ORDER_KINDS, OWN_COLUMNS, OWN_ORDER, OWN_TABLE, OWN_TABLE_TYPE,
+    chain_tables, declared_tables, item_tables, judge_item_columns, judge_item_order,
+    keeps_own_table, normalize_table, order_of, reads_own_order, searchable_columns,
+    with_set_stored, with_table_labels,
 };
 pub use type_def::{
     declared_conflicts, text_issues, validate_replacing_type, validate_restored_type, validate_type,

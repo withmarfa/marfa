@@ -727,7 +727,7 @@
    "id": "core.file",
    "label": "File",
    "description": "A file you keep, such as a PDF or a spreadsheet.",
-   "guidance": "**Use for**\n\n- A file you keep, such as a PDF or a spreadsheet.\n\n**Not for**\n\n- Text with no file. That is a `core.note`.\n- A web address with no saved file. That is a `core.bookmark`.\n\n**Body**\n\n- The file's bytes are stored with it. `title` is its name. A saved HTML page is a `core.file.webpage`.\n\n**Edges**\n\n- `attached-to` runs from this file to the item it belongs to. When saving the file, `attached-to` names that item.",
+   "guidance": "**Use for**\n\n- A file you keep, such as a PDF or a spreadsheet.\n\n**Not for**\n\n- Text with no file. That is a `core.note`.\n- A web address with no saved file. That is a `core.bookmark`.\n\n**Body**\n\n- The file's bytes are stored with it. `title` is its name. A saved HTML page is a `core.file.webpage`.\n\n**Edges**\n\n- `attached-to` runs from this file to the item it belongs to. When saving the file, `attached-to` names that item.\n\n**Transcripts**\n\n- What is said in a recording is a `core.file` holding WebVTT, with `mime_type` `text/vtt`.\n- `derived-from` runs from the transcript to its recording, a `core.file.audio`. A transcript with no recording is fine.",
    "version": 0,
    "fields": {
     "blob_ref": {
@@ -802,6 +802,7 @@
    "label": "Audio",
    "plural": "Audio",
    "description": "A recording, a music file or a voice memo.",
+   "guidance": "**Use for**\n\n- A recording, a music file or a voice memo.\n\n**Transcript**\n\n- What is said is its own item, not a field here: a `core.file` holding WebVTT, with `mime_type` `text/vtt`, so each line keeps its time and a player can jump to it.\n- `derived-from` runs from the transcript to this recording. When saving the transcript, `derived-from` names the recording.\n- The transcript stays when the recording is deleted.",
    "version": 0,
    "fields": {
     "blob_ref": {
@@ -2311,6 +2312,7 @@
    "id": "core.table",
    "label": "Table",
    "description": "A table you keep by hand, such as a budget, a reading log or a list of contacts, with the columns you choose.",
+   "guidance": "**Use for**\n\n- A table you keep by hand, with the columns you choose. Its rows are written to the item's `table` table, not as items.\n\n**Not for**\n\n- Things you open and link on their own, such as notes or tasks. Each is its own item.\n\n**Row order**\n\n- `order` names one of your columns, of type `string`, `number`, `integer` or `datetime`, and rows read in its order. With no `order`, they read in the order they were made.\n- To keep an order a person drags, use a `string` column of fractional sort keys and name it in `order`, so a move rewrites one row. Keys compare by code point.\n- A row number you show is a position. Do not store it.",
    "version": 0,
    "fields": {
     "title": {
@@ -2907,6 +2909,7 @@
   "occurred_at",
   "properties",
   "read_only",
+  "restored_at",
   "schema_version",
   "source",
   "source_id",

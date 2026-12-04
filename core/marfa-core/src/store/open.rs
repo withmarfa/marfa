@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -24,6 +24,7 @@ pub(super) const UPGRADES: &[&str] = &[
     CLAIM_ANCHOR,
     TRASH_NAMED_KIND,
     ROW_VERSIONS,
+    ITEM_RESTORED_AT,
 ];
 
 // Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
@@ -150,6 +151,17 @@ const CLAIM_ANCHOR: &str = "
 ALTER TABLE queue ADD COLUMN unanswered_sent_at INTEGER;
 ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
+
+const ITEM_RESTORED_AT: &str = "ALTER TABLE items ADD COLUMN restored_at TEXT;";
+
+// A column added to `items` is empty on every row held until the row is read again.
+// A folder reads no `restored_at`, and a stale copy would stop its offline scan.
+fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
+    if from < 18 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
+        crate::reach::owe_refill(conn)?;
+    }
+    Ok(())
+}
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
     if (15..=SCHEMA_VERSION).contains(&found) {
@@ -911,7 +923,7 @@ pub(super) fn prepare(conn: &Connection, place: Option<Place<'_>>) -> Result<(),
     match step {
         Step::None => {}
         Step::Make => make(conn)?,
-        Step::Upgrade => upgrade(conn, OLDEST_UPGRADED, UPGRADES)?,
+        Step::Upgrade => upgrade(conn, OLDEST_UPGRADED, UPGRADES, owe_after_upgrade)?,
     }
     if meta_get(conn, META_STORE_ID)?.is_none() {
         meta_set(
@@ -999,7 +1011,13 @@ pub(crate) fn make_marked(path: &Path, marks: &[(&str, &str)]) -> Result<(), Cor
     without_log(&conn)
 }
 
-pub(super) fn upgrade(conn: &Connection, oldest: i64, steps: &[&str]) -> Result<(), CoreError> {
+/// `then` is given the version found, inside the transaction that raises it.
+pub(super) fn upgrade(
+    conn: &Connection,
+    oldest: i64,
+    steps: &[&str],
+    then: fn(&Connection, i64) -> Result<(), CoreError>,
+) -> Result<(), CoreError> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let target = oldest + steps.len() as i64;
     // Another program may have upgraded it between the read and the lock.
@@ -1016,6 +1034,7 @@ pub(super) fn upgrade(conn: &Connection, oldest: i64, steps: &[&str]) -> Result<
     for step in &steps[from..] {
         tx.execute_batch(step)?;
     }
+    then(&tx, found)?;
     tx.pragma_update(None, "user_version", target)?;
     tx.commit()?;
     Ok(())

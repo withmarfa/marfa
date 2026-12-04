@@ -47,11 +47,12 @@ pub enum DeviceCommand {
     /// from the first page, and says why, when another instance answers, the
     /// key's reach, the slice or the catalog has changed since, the server's
     /// event log no longer holds the point it started from or ends before
-    /// it, or the server refuses the page cursor it kept.
+    /// it, or the server refuses the page cursor it kept. It also starts
+    /// again after an upgrade that left items to read again.
     ///
-    /// A copy whose cursor the server's event log no longer holds is filled
-    /// again in place for the same slice, server and key: it keeps
-    /// answering, marked stale, and takes writes to the items it holds and
+    /// A copy whose cursor the server's event log no longer holds, or that
+    /// an upgrade left with items to read again, is filled again in place
+    /// for the same slice, server and key: it keeps answering, marked stale, and takes writes to the items it holds and
     /// new ones, which wait to be sent, until the hydration finishes and
     /// removes the items the server no longer lists. Any other hydration
     /// empties the copy first. Until the copy is whole, a write to an edge is
@@ -71,7 +72,7 @@ pub enum DeviceCommand {
         /// whichever ends the copy holds. Repeatable.
         #[arg(long = "edge-type", value_name = "TYPE")]
         edge_types: Vec<String>,
-        /// Fill only a copy whose cursor aged out, and only in place. Where
+        /// Fill only a stale copy, and only in place. Where
         /// the instance, the key's reach or the slice has changed, the
         /// server was restored to an earlier point, or the copy is not
         /// waiting to be filled again, the hydration is refused
@@ -198,9 +199,9 @@ pub enum DeviceCommand {
     ///
     /// Without `--view`, while a hydration fills the copy or after one was
     /// interrupted, the search covers the items that have arrived and says
-    /// it is partial. Once the server's event log no longer reaches the
-    /// copy, and until a hydration has filled it again, the search covers
-    /// the items the copy holds and says it is stale. Each is said on
+    /// it is partial. Once the copy is stale, and until a hydration has
+    /// filled it again, the search covers the items the copy holds and says
+    /// it is stale. Each is said on
     /// standard error, and under --json as `completeness`, `partial`,
     /// `stale` or `complete`, beside `data`, which holds the hits, and
     /// `next_cursor`. With `--view`, a copy that is not whole is refused.
@@ -350,7 +351,8 @@ pub enum DeviceCommand {
     ///
     /// The hydration is `never`, `in_progress`, `complete`, `stale` or
     /// `expired`. A stale copy is one the server's event log no longer
-    /// reaches: it answers reads marked stale and takes writes, but not to
+    /// reaches, or one an upgrade left with items to read again: it answers
+    /// reads marked stale and takes writes, but not to
     /// edges, until a hydration has filled it again in place, and stays
     /// stale while that hydration runs. An expired copy refuses reads and writes until a
     /// hydration, which empties it first.
@@ -492,9 +494,9 @@ pub enum ItemsCommand {
     ///
     /// Without `--view`, while a hydration fills the copy or after one was
     /// interrupted, the list holds the items that have arrived and says it
-    /// is partial. Once the server's event log no longer reaches the copy,
-    /// and until a hydration has filled it again, the list holds the items
-    /// the copy holds and says it is stale. Each is said on standard error,
+    /// is partial. Once the copy is stale, and until a hydration has filled
+    /// it again, the list holds the items the copy holds and says it is
+    /// stale. Each is said on standard error,
     /// and under --json as `completeness`, `partial`, `stale` or `complete`,
     /// beside `data`, which holds the items, and `next_cursor`. With `--view`,
     /// a copy that is not whole is refused.

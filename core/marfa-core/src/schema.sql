@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS items (
   capture_latitude REAL,
   capture_longitude REAL,
   trashed_at TEXT,
-  read_only INTEGER NOT NULL DEFAULT 0
+  read_only INTEGER NOT NULL DEFAULT 0,
+  restored_at TEXT
 );
 CREATE INDEX IF NOT EXISTS items_type_created ON items (type, created_at);
 CREATE INDEX IF NOT EXISTS items_type_updated ON items (type, updated_at);

@@ -333,7 +333,9 @@ describe("the feed-expiry job", () => {
     await clock.advance(5 * DAY_MS);
     await expire();
     expect(await stateOf(type, restored)).toBe("trashed");
-    expect((await writer.restoreItem(restored)).status).toBe(200);
+    const brought = await writer.restoreItem(restored);
+    expect(brought.status).toBe(200);
+    expect(brought.data.item.restored_at).toEqual(expect.any(String));
     // The witness arrives after the run, so it was never in the bin.
     const never = await add(type);
 
@@ -359,7 +361,9 @@ describe("the feed-expiry job", () => {
     const run = await runJob(target, "feed-expiry");
     expect(run.outcome, String(run.error)).toBe("succeeded");
     const read = (id: string) => writerOf(target).getItem(id);
-    expect((await read(restored)).data.item.state).toBe("active");
+    const kept = (await read(restored)).data.item;
+    expect(kept.state).toBe("active");
+    expect(kept.restored_at).toBe(brought.data.item.restored_at);
     expect((await read(never)).status).toBe(404);
   });
 

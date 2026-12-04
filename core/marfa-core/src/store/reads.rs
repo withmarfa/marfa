@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
-const ITEM_COLUMNS: &str = "id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only";
+const ITEM_COLUMNS: &str = "id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at";
 
 const EDGE_COLUMNS: &str =
     "id, from_id, to_id, edge_type, properties, version, created_at, updated_at";
@@ -264,6 +264,7 @@ fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Item, Option<String>)
         capture_longitude: row.get(13)?,
         trashed_at: row.get(14)?,
         read_only: row.get(15)?,
+        restored_at: row.get(16)?,
         tags: Vec::new(),
     };
     Ok((item, why))

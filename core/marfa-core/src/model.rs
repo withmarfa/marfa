@@ -169,6 +169,8 @@ pub struct Item {
     pub capture_longitude: Option<f64>,
     /// When the item went to the bin, or a `system.*` item was revoked; absent outside that state, and for a row an archive restored to the bin without the time.
     pub trashed_at: Option<String>,
+    /// When the item was last brought back from the bin. Feed expiry leaves such an item alone for good.
+    pub restored_at: Option<String>,
     /// Advice for showing the item: a write to it is sent as any other is (`items/read-only-writable`).
     #[serde(default)]
     pub read_only: bool,
@@ -193,6 +195,7 @@ impl Item {
             capture_latitude: item.capture_latitude,
             capture_longitude: item.capture_longitude,
             trashed_at: item.trashed_at,
+            restored_at: item.restored_at,
             read_only: item.read_only,
             tags,
         })
@@ -205,6 +208,7 @@ impl Item {
             }
         } else if self.state == ItemState::Trashed {
             self.trashed_at = None;
+            self.restored_at = Some(at.to_string());
         }
         self.state = state;
     }
@@ -226,6 +230,7 @@ impl Item {
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
             trashed_at: self.trashed_at.clone(),
+            restored_at: self.restored_at.clone(),
             read_only: self.read_only,
             edges: None,
         }
@@ -524,11 +529,11 @@ pub enum Hydration {
     Complete,
     /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Set only on that answer. Local reads and writes are refused, where `Never` answers them.
     Expired,
-    /// The event log let the kept cursor go. Set only on that answer: a store whose cursor aged out and has not asked since still reports `Complete`. Local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
+    /// The event log let the kept cursor go, or an upgrade left items to read again. An aged-out cursor is set only on that answer: until asked, the store still reports `Complete`. Local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
     Stale,
 }
 
-/// Whether a local list or search was read from a whole copy, a partial hydration, or one whose cursor the event log let go.
+/// Whether a local list or search was read from a whole copy, a partial hydration, or a stale copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Completeness {
@@ -767,6 +772,7 @@ impl Draft {
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
             trashed_at: (self.state == Some(ItemState::Trashed)).then(crate::store::now_iso),
+            restored_at: None,
             read_only: false,
             edges: None,
         }

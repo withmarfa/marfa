@@ -1418,7 +1418,22 @@ fn a_copy_upgraded_from_schema_16_fills_its_table_again_and_its_delete_is_taken(
 
     let core = open(&path, &server);
     assert_eq!(state(&core, STEPS).as_deref(), Some("owed"));
+    // The same upgrade owes a refill, since a schema 16 store held no `restored_at` either.
+    assert_eq!(core.status().unwrap().hydration, crate::Hydration::Stale);
+    let mut item: Value =
+        serde_json::from_str(&scripted::item_payload("item.updated", "n1", LEDGER, 1)).unwrap();
+    item["listed"] = true.into();
+    server.on("/items", vec![listed(vec![item])]);
+    server.on(
+        "/items/bulk-get",
+        vec![answer(json!({"data": [], "metadata": [], "listed": []}))],
+    );
+    server.on("/events", hydration_events("10"));
     server.on(ROWS, vec![listed(vec![given(1)])]);
+    let refilled = core
+        .hydrate_in_place_only(&slice(), SliceTier::Library, &[], &AtomicBool::new(false))
+        .unwrap();
+    assert!(refilled.in_place);
     core.fill_tables(&AtomicBool::new(false)).unwrap().unwrap();
     assert_eq!(state(&core, STEPS).as_deref(), Some("whole"));
     let queued = core.queue().unwrap();

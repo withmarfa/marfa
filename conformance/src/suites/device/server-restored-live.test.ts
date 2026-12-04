@@ -29,7 +29,7 @@ import {
 } from "../../../scripts/marfa-server.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
-import { requireBinary } from "./harness.js";
+import { asStoreBeforeRestoredAt, requireBinary } from "./harness.js";
 
 const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
 const proxies: Server[] = [];
@@ -367,6 +367,41 @@ describe("a server restored behind work this device sent it", () => {
         "a log that numbers other events as the one the copy took was read as the same log",
       ).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
+
+      expect(await keptBlocked(w.device)).toEqual([
+        ["create_item", elsewhere.id],
+      ]);
+      const held = value(await w.device.list())
+        .map((item) => item.id)
+        .sort();
+      expect(held).toEqual([elsewhere.id, first.id, second.id].sort());
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(await title(w.client(), elsewhere.id)).toBe("made elsewhere");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an item made since the backup where the restored server has written past the cursor of a copy an upgrade keeps to refill",
+    async () => {
+      const w = await world("restored-anchor-upgrade");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const elsewhere = await note(w.client(), "made elsewhere");
+      expect(value(await w.device.catchUp()).applied).toBe(1);
+
+      await w.restore(image);
+      const first = await note(w.client(), "written after the restore");
+      const second = await note(w.client(), "and again");
+      asStoreBeforeRestoredAt(w.device.store);
+      expect(value(await w.device.status()).hydration).toBe("stale");
+      const refill = value(await w.device.hydrate(["core.note"], "library"));
+      expect(
+        refill.in_place,
+        "the refill the upgrade owes filled over a copy whose last event the restored log numbers as another",
+      ).toBe(false);
 
       expect(await keptBlocked(w.device)).toEqual([
         ["create_item", elsewhere.id],

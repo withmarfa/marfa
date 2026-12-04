@@ -308,6 +308,7 @@ describe("type registration and listing", () => {
       "capture_latitude",
       "capture_longitude",
       "trashed_at",
+      "restored_at",
       "trashed_by_cascade",
       "trashed_with",
       "last_activity_at",

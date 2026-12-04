@@ -27,8 +27,8 @@ pub fn upsert_item(
     crate::body::rule::item_changing(conn, &item.id, Some(item))?;
     let before = attachments_before(conn, &[&item.id])?;
     conn.prepare_cached(
-        "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+        "INSERT INTO items (id, type, state, tier, version, schema_version, source, source_id, occurred_at, created_at, updated_at, properties, capture_latitude, capture_longitude, trashed_at, read_only, restored_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT (id) DO UPDATE SET
            type = excluded.type, state = excluded.state, tier = excluded.tier,
            version = excluded.version, schema_version = excluded.schema_version,
@@ -38,7 +38,8 @@ pub fn upsert_item(
            capture_latitude = excluded.capture_latitude,
            capture_longitude = excluded.capture_longitude,
            trashed_at = excluded.trashed_at,
-           read_only = excluded.read_only",
+           read_only = excluded.read_only,
+           restored_at = excluded.restored_at",
     )?
     .execute(params![
             item.id,
@@ -57,6 +58,7 @@ pub fn upsert_item(
             item.capture_longitude,
             item.trashed_at,
             item.read_only,
+            item.restored_at,
     ])?;
     if let Some(tags) = tags {
         conn.prepare_cached("DELETE FROM tags WHERE item_id = ?1")?
@@ -571,6 +573,10 @@ pub fn set_item_state(
              WHEN ?2 = 'trashed' THEN CASE WHEN state = 'trashed' THEN trashed_at ELSE ?3 END
              WHEN state = 'trashed' THEN NULL
              ELSE trashed_at
+           END,
+           restored_at = CASE
+             WHEN state = 'trashed' AND ?2 <> 'trashed' THEN ?3
+             ELSE restored_at
            END
          WHERE id = ?1",
         params![id, state.as_str(), at],
