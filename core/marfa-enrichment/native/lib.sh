@@ -230,9 +230,10 @@ tree_hash() {
 # licence_into <name> <file>: the licence text pinned as `licence <name>`, verified.
 licence_into() {
   local name=$1 out=$2
-  local _kind _name url sha
-  read -r _kind _name url sha <<<"$(manifest_line licence "$name")"
-  download "$url" "$sha" "$DOWNLOADS/licence-$name.txt"
+  local _kind _name url sha fallbacks
+  read -r _kind _name url sha fallbacks <<<"$(manifest_line licence "$name")"
+  # shellcheck disable=SC2086
+  download "$url" "$sha" "$DOWNLOADS/licence-$name.txt" $fallbacks
   cp "$DOWNLOADS/licence-$name.txt" "$out"
 }
 
