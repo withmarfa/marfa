@@ -38,6 +38,8 @@ const ENDED: &str = "ended-";
 const UNWRITTEN_REASON: &str = "Why the update ended could not be written to its record; the log of the program that ended it says why.";
 const PRIVATE_FILE: u32 = 0o600;
 
+type Markers = Vec<(PathBuf, SystemTime)>;
+
 pub fn previous_of(programs: &Path, name: &str) -> PathBuf {
     programs.join(format!(".{name}.previous"))
 }
@@ -95,7 +97,6 @@ impl Outcome {
     }
 }
 
-/// Whether the time `at` is no earlier than `than`; a time that does not read is the earliest.
 fn later_or_same(at: &str, than: &str) -> bool {
     match (time::read(at), time::read(than)) {
         (Ok(at), Ok(than)) => at >= than,
@@ -337,8 +338,6 @@ impl Folder {
         )?;
         sync_folder(&self.0)
     }
-
-    /// The `ended-<outcome>.json` files in the folder, by name.
     fn markers(&self) -> io::Result<Vec<PathBuf>> {
         let entries = match fs::read_dir(&self.0) {
             Ok(entries) => entries,
@@ -392,9 +391,7 @@ impl Folder {
         };
         Ok((last, modified))
     }
-
-    /// The newest marked outcome, with every marker; a marker that does not read is an error naming it.
-    fn newest_marked(&self) -> io::Result<(Option<Last>, Vec<(PathBuf, SystemTime)>)> {
+    fn newest_marked(&self) -> io::Result<(Option<Last>, Markers)> {
         let mut newest: Option<Last> = None;
         let mut read = Vec::new();
         for marker in self.markers()? {
