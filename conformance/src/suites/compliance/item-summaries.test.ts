@@ -433,6 +433,34 @@ it("names a highlight after the item it is an excerpt of, and never by its passa
   );
 });
 
+it("carries no fingerprint on a summary of an item a key is answered one for", async () => {
+  const registered = await key("/types", {
+    id: "user.fingerprint-summary",
+    fields: { title: { type: "string" } },
+  });
+  expect(registered.status).toBe(201);
+  const made = await key("/items", {
+    type: "user.fingerprint-summary",
+    properties: { title: "Summary without fingerprint" },
+  });
+  expect(made.status).toBe(201);
+  const { item } = (await made.json()) as {
+    item: { id: string; fingerprint: string | null };
+  };
+  // The witness: the same item, read through a key, is answered its fingerprint.
+  expect(item.fingerprint).toMatch(/^1:[0-9a-f]{64}$/);
+  const read = await key(`/items/${item.id}`);
+  expect(await read.text()).toContain(item.fingerprint);
+  const listed = await owner("/items/summaries?type=user.fingerprint-summary");
+  expect(listed.status).toBe(200);
+  const text = await listed.text();
+  expect((JSON.parse(text) as Page).data.map((row) => row.id)).toEqual([
+    item.id,
+  ]);
+  expect(text).not.toContain("fingerprint");
+  expect(text).not.toContain(item.fingerprint!);
+});
+
 it("keeps archived items, exact types and source filtering while excluding system items", async () => {
   const archived = await key("/items", {
     type: "core.note",

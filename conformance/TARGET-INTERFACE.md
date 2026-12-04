@@ -153,6 +153,13 @@ stays because that thing is what it checks.
   with guidance and the working key's type map through the control socket after
   the start, their items through a key it mints there, and counts the items
   an app's vendor holds from its vendor data listing.
+- `compliance/upgrade-fingerprint-fill.test.ts` loads the same dump and adds a
+  thousand snapshots to one of its items before the start, then reads the
+  fill's progress and the snapshots still without a fingerprint from the file
+  between two starts. Versions written before the server kept fingerprints are
+  a state no operation on this build makes, and no operation answers how far
+  the fill went before a stop, which the fixture needs to show that the second
+  start goes on from there.
 - `compliance/device-grant.test.ts`, "is held by the server as something other
   than the code it issued", searches the database file for the issued device
   code, because the contract is about the bytes at rest. It also reads the

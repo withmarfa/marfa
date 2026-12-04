@@ -234,7 +234,10 @@ describe("the fingerprint of an item", () => {
 
   it("tells a property holding null from an absent one, and not keys sent in another order or a time sent with an offset", async () => {
     const at = "2026-03-04T05:06:07.008Z";
-    const absent = await note({ title: "t", body: "same" }, { occurred_at: at });
+    const absent = await note(
+      { title: "t", body: "same" },
+      { occurred_at: at },
+    );
     const held = await note(
       { title: "t", body: "same", unset_mark: null },
       { occurred_at: at },
@@ -275,13 +278,13 @@ describe("the fingerprint of an item", () => {
       expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     }
     const full = await client.getVersions(task.id);
-    expect(full.data.data.map((v: MarfaVersion) => [v.version, v.type])).toEqual(
-      [
-        [1, "core.task"],
-        [2, "core.task"],
-        [3, "core.note"],
-      ],
-    );
+    expect(
+      full.data.data.map((v: MarfaVersion) => [v.version, v.type]),
+    ).toEqual([
+      [1, "core.task"],
+      [2, "core.task"],
+      [3, "core.note"],
+    ]);
     const taskPrints = full.data.data
       .filter((v) => v.type === "core.task")
       .map((v) => v.fingerprint!);
@@ -378,7 +381,10 @@ describe("the fingerprint of an edge", () => {
     });
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     expect(moved.data.edge.fingerprint).not.toBe(expected);
-    expectFingerprint(moved.data.edge.fingerprint, edgeFingerprint(moved.data.edge));
+    expectFingerprint(
+      moved.data.edge.fingerprint,
+      edgeFingerprint(moved.data.edge),
+    );
   });
 });
 
@@ -533,69 +539,63 @@ describe("the fingerprint on an event", () => {
           (e.data as { item?: { id?: string } }).item?.id === host,
       );
 
-    await withStreamAtCursor(
-      apiUrl,
-      narrow.key,
-      { signal },
-      async (stream) => {
-        const parent = await note({ title: "Event parent" });
-        const updated = await client.updateItem(parent.id, {
-          properties: { body: "updated" },
-          version: 1,
-        });
-        expect(updated.status, JSON.stringify(updated.error)).toBe(200);
-        const child = await note({ title: "Event child" });
-        const edge = await client.createEdge({
-          from_id: parent.id,
-          to_id: child.id,
-          edge_type: "parent-of",
-        });
-        expect(edge.status, JSON.stringify(edge.error)).toBe(201);
-        const rows = await client.writeRows(host, "lines", {
-          operations: [
-            { op: "put", values: { name: "secret", about: hidden } },
-            { op: "put", values: { name: "plain" } },
-          ],
-        });
-        expect(rows.status, JSON.stringify(rows.error)).toBe(200);
-        const [secret, plain] = rows.data.results.map((r) => r.id);
+    await withStreamAtCursor(apiUrl, narrow.key, { signal }, async (stream) => {
+      const parent = await note({ title: "Event parent" });
+      const updated = await client.updateItem(parent.id, {
+        properties: { body: "updated" },
+        version: 1,
+      });
+      expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+      const child = await note({ title: "Event child" });
+      const edge = await client.createEdge({
+        from_id: parent.id,
+        to_id: child.id,
+        edge_type: "parent-of",
+      });
+      expect(edge.status, JSON.stringify(edge.error)).toBe(201);
+      const rows = await client.writeRows(host, "lines", {
+        operations: [
+          { op: "put", values: { name: "secret", about: hidden } },
+          { op: "put", values: { name: "plain" } },
+        ],
+      });
+      expect(rows.status, JSON.stringify(rows.error)).toBe(200);
+      const [secret, plain] = rows.data.results.map((r) => r.id);
 
-        const { events } = await collectUntil(
-          stream,
-          (seen) => rowsFrame(seen) !== undefined,
-          "the rows.changed frame",
-          signal,
-        );
-        const frames = items(events, parent.id).map(
-          (e) => (e.data as { item: MarfaItem }).item,
-        );
-        expect(frames.map((frame) => frame.fingerprint)).toEqual([
-          itemFingerprint(frames[0]!),
-          updated.data.item.fingerprint,
-        ]);
-        const edgeFrame = events.find(
-          (e) =>
-            e.event === "edge.created" &&
-            (e.data as { edge?: { id?: string } }).edge?.id ===
-              edge.data.edge.id,
-        );
-        expectFingerprint(
-          (edgeFrame?.data as { edge: MarfaEdge }).edge.fingerprint,
-          edgeFingerprint(edge.data.edge),
-        );
-        const announced = (
-          rowsFrame(events)!.data as {
-            rows: { id: string; fingerprint?: string | null }[];
-          }
-        ).rows;
-        const byId = new Map(announced.map((row) => [row.id, row]));
-        // The witness: the row the key may read whole carries its fingerprint in the same frame.
-        expectFingerprint(
-          byId.get(plain!)?.fingerprint,
-          rowFingerprint({ name: "plain" }),
-        );
-        expect(byId.get(secret!)).toHaveProperty("fingerprint", null);
-      },
-    );
+      const { events } = await collectUntil(
+        stream,
+        (seen) => rowsFrame(seen) !== undefined,
+        "the rows.changed frame",
+        signal,
+      );
+      const frames = items(events, parent.id).map(
+        (e) => (e.data as { item: MarfaItem }).item,
+      );
+      expect(frames.map((frame) => frame.fingerprint)).toEqual([
+        itemFingerprint(frames[0]!),
+        updated.data.item.fingerprint,
+      ]);
+      const edgeFrame = events.find(
+        (e) =>
+          e.event === "edge.created" &&
+          (e.data as { edge?: { id?: string } }).edge?.id === edge.data.edge.id,
+      );
+      expectFingerprint(
+        (edgeFrame?.data as { edge: MarfaEdge }).edge.fingerprint,
+        edgeFingerprint(edge.data.edge),
+      );
+      const announced = (
+        rowsFrame(events)!.data as {
+          rows: { id: string; fingerprint?: string | null }[];
+        }
+      ).rows;
+      const byId = new Map(announced.map((row) => [row.id, row]));
+      // The witness: the row the key may read whole carries its fingerprint in the same frame.
+      expectFingerprint(
+        byId.get(plain!)?.fingerprint,
+        rowFingerprint({ name: "plain" }),
+      );
+      expect(byId.get(secret!)).toHaveProperty("fingerprint", null);
+    });
   });
 });
