@@ -1092,6 +1092,7 @@ marfa items bulk [OPTIONS] --file <PATH>
 | `--atomic` | Refuse the whole request if any entry is refused. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
 | `--retype` | Let entries change the type of the items they land on. |
+| `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
 
 ### marfa items bulk-get
 
@@ -1377,6 +1378,7 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | --- | --- |
 | `--type <TYPE>` | The type of the items to write. |
 | `--as <NAME>` | The name of this import: 1 to 64 lowercase letters, digits, `.`, `_` or `-`. Items are written under the source `import:TYPE/NAME`, where TYPE is `--type`, and a later import finds them again by the key under that source. Two files whose keys can repeat use two names, and the same name under another type is another source. |
+| `--link <HEADER=EDGE_TYPE:TARGET>` | Link each item to the item a column of the file names, as `HEADER=EDGE_TYPE:TARGET`: an edge of `EDGE_TYPE` from the file's item to that one. `TARGET` says how a cell names it: `TYPE` matches the title of an item of that type, `TYPE/FIELD` matches a field, and `import:TYPE/NAME` matches the source id that import gave. A cell that matches no item, or more than one, refuses its record. A later run that names another item moves or replaces the links an import of this name wrote, and never changes others. A blank cell leaves the links as they are, and with `--blanks clear` removes the import's. The column fills a field only when `--map` also sends it to one. Repeat it for more. |
 | `--format <FORMAT>` | The file's format. Left out, the file's extension names it. One of `csv`, `tsv`, `json`, `jsonl`, `xlsx`. |
 | `--sheet <NAME>` | The sheet of a workbook to read, by name. A workbook with several sheets needs one. |
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |

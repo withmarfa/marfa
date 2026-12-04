@@ -8,10 +8,11 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::write::{self, Change, Put};
+use super::write::{self, Change, Done, Put};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::faults::{FAIL_AUDIT, Faults, HOLD_BULK_PAGE};
+use crate::app::idempotency::{self, Claim, Need};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
 use crate::db::{Pulse, io_refusal};
@@ -24,8 +25,9 @@ impl App {
 }
 
 const UNKNOWN_OUTCOME: &str = "The entry may have been written, but its commit could not be \
-                               confirmed. Read its current state before retrying this entry; do \
-                               not resend the whole page.";
+                               confirmed. Read its current state before retrying this entry, or send \
+                               the same request again under its Idempotency-Key; do not send the \
+                               page again without one.";
 const NOT_WRITTEN: &str = "The entry could not be written, and nothing of it was";
 const ACTION: &str = "items.bulk";
 
@@ -184,7 +186,7 @@ fn refused_entry(index: usize, refusal: &Refusal, landed: bool) -> Result<Value>
     Ok(errored(index, None, error_of(refusal)))
 }
 
-pub async fn write(app: &App, caller: &Caller, asked: Asked) -> Result<String> {
+pub async fn write(app: &App, caller: &Caller, claim: Option<Claim>, asked: Asked) -> Result<Done> {
     let Asked {
         entries,
         mode,
@@ -192,8 +194,19 @@ pub async fn write(app: &App, caller: &Caller, asked: Asked) -> Result<String> {
         retype,
         fanout,
     } = asked;
+    if let Some(claim) = &claim {
+        claim.note(Need::Reach);
+    }
     if entries.is_empty() {
-        return Ok(json!({ "counts": Counts::default(), "results": [] }).to_string());
+        let body = json!({ "counts": Counts::default(), "results": [] }).to_string();
+        if let Some(claim) = claim {
+            let kept = body.clone();
+            app.write(caller, ACTION, move |unit| {
+                idempotency::complete(unit, &claim, 200, kept.as_bytes())
+            })
+            .await?;
+        }
+        return Ok(Done { status: 200, body });
     }
     let operation = Uuid::now_v7().to_string();
     let pulse = app.db.pulse();
@@ -208,12 +221,12 @@ pub async fn write(app: &App, caller: &Caller, asked: Asked) -> Result<String> {
             pulse,
             faults,
         };
-        let done = write::run(app, caller, None, Change::Page(Box::new(page))).await?;
-        return Ok(done.body);
+        return write::run(app, caller, claim, Change::Page(Box::new(page))).await;
     }
     let cache = app.catalog_handle();
     let total = entries.len();
-    best_effort(app, caller, ACTION, move |unit| {
+    let noting = claim.clone();
+    let body = best_effort(app, caller, ACTION, claim, move |unit| {
         each(
             unit.tx(),
             ACTION,
@@ -230,13 +243,21 @@ pub async fn write(app: &App, caller: &Caller, asked: Asked) -> Result<String> {
                     operation: operation.clone(),
                 };
                 let entry = Box::new(entry);
-                let done = write::apply(unit, &cache, None, Change::Entry { entry, note })?;
+                // A refused entry's needs are dropped: a replay asking for them
+                // would refuse the page for a grant its first answer never had.
+                let apart = noting.as_ref().map(Claim::apart);
+                let change = Change::Entry { entry, note };
+                let done = write::apply(unit, &cache, apart.as_ref(), change)?;
+                if let (Some(claim), Some(apart)) = (&noting, &apart) {
+                    claim.keep(apart);
+                }
                 serde_json::from_str(&done.body)
                     .map_err(|_| Refusal::internal("an entry's answer did not read"))
             },
         )
     })
-    .await
+    .await?;
+    Ok(Done { status: 200, body })
 }
 
 /// Kept outside the transaction, so a failed commit can still answer for each entry.
@@ -278,6 +299,7 @@ pub(crate) async fn best_effort<F>(
     app: &App,
     caller: &Caller,
     action: &'static str,
+    claim: Option<Claim>,
     job: F,
 ) -> Result<String>
 where
@@ -285,9 +307,13 @@ where
 {
     let held: Arc<Mutex<Option<Answer>>> = Arc::default();
     let kept = held.clone();
+    let recorded = claim.clone();
     let written = app
         .write(caller, action, move |unit| {
             let answer = job(unit)?;
+            if let Some(claim) = &recorded {
+                idempotency::complete(unit, claim, 200, answer.body().as_bytes())?;
+            }
             *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
             Ok(())
         })
@@ -295,7 +321,14 @@ where
     let answer = held.lock().unwrap_or_else(PoisonError::into_inner).take();
     match (written, answer) {
         (Ok(()), Some(answer)) => Ok(answer.body()),
-        (Err(refusal), Some(answer)) if refusal.commit_failed => Ok(answer.unconfirmed().body()),
+        (Err(refusal), Some(answer)) if refusal.commit_failed => {
+            // Releases only a claim the commit left in flight, so a page that did land keeps
+            // its answer and one that did not runs when it is sent again.
+            if let Some(claim) = claim {
+                idempotency::release(app, claim).await;
+            }
+            Ok(answer.unconfirmed().body())
+        }
         (Err(refusal), _) => Err(refusal),
         (Ok(()), None) => Err(Refusal::internal("a page's answer was lost")),
     }

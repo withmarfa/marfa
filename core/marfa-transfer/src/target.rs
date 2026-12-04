@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::convert::{Convert, Formats};
 use crate::error::Refusal;
+use crate::link::Link;
 use crate::sheet::{Cell, Sheet, is_blank};
 
 /// What an import writes to.
@@ -46,6 +47,8 @@ pub struct Options {
     /// A blank cell clears the value it maps to. Without this a blank cell leaves the value as it is.
     pub clear: bool,
     pub formats: Formats,
+    /// The columns that link each item to the one their cells name. Items only.
+    pub links: Vec<Link>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,7 +257,7 @@ pub(crate) fn find_header(headers: &[String], name: &str) -> Result<usize, Refus
     )))
 }
 
-/// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header, with no mapping, goes nowhere, because an item's key is read from the cell as its source id. The `match_id` header, with no mapping, goes only to `id`.
+/// A slot for each header, or none where the header is skipped. A column of only ids may go to `id` by its name; any other may not. The `key` header and a linking header, with no mapping, go nowhere, because the key is read as the item's source id and a link as an edge. The `match_id` header, with no mapping, goes only to `id`.
 pub(crate) fn route(
     headers: &[String],
     slots: &[Slot],
@@ -262,6 +265,7 @@ pub(crate) fn route(
     what: &str,
     ids: &[bool],
     (key, match_id): (Option<usize>, Option<usize>),
+    links: &[usize],
 ) -> Result<Vec<Option<usize>>, Refusal> {
     for header in options.skip.iter().chain(options.map.keys()) {
         if !headers.contains(header) {
@@ -279,7 +283,7 @@ pub(crate) fn route(
             continue;
         }
         let mapped = options.map.contains_key(header);
-        if key == Some(index) && !mapped {
+        if (key == Some(index) || links.contains(&index)) && !mapped {
             routes.push(None);
             continue;
         }

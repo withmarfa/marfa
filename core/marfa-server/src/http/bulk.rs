@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{StatusCode, Uri};
+use axum::http::Uri;
 use marfa_rules::validation;
 use serde_json::{Map, Value};
 
-use super::answer::{Answer, text_answer};
-use super::body::{Bag, JsonBody, ReadBody, only_declared};
+use super::answer::Answer;
+use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
-    declared_type, edges_of, invalid_field, properties_of, strings_of, tags_of, text_of, time_of,
-    version_of,
+    Sent, declared_type, edges_of, invalid_field, keyed, properties_of, strings_of, tags_of,
+    text_of, time_of, version_of,
 };
 use super::query;
 use crate::app::App;
@@ -169,16 +169,12 @@ pub(super) fn asked_from(
     })
 }
 
-pub async fn write(
-    State(app): State<Arc<App>>,
-    caller: Caller,
-    uri: Uri,
-    body: JsonBody,
-) -> Answer {
+pub async fn write(State(app): State<Arc<App>>, caller: Caller, uri: Uri, sent: Sent) -> Answer {
     caller.require_reach()?;
     query::only(&uri, &[])?;
-    let sent = body.read().await?;
-    let asked = asked_of(&sent)?;
-    let answer = bulk::write(&app, &caller, asked).await?;
-    Ok(text_answer(StatusCode::OK, answer))
+    let (door, who) = (app.clone(), caller.clone());
+    keyed(&app, &caller, sent, |claim, _, body| async move {
+        bulk::write(&door, &who, claim, asked_of(&body)?).await
+    })
+    .await
 }

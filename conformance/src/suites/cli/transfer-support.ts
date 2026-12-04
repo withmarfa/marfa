@@ -40,6 +40,7 @@ export interface Report {
   changed_since_preview: { position: string; key: string | null }[];
   failed: unknown[];
   unsettled: unknown[];
+  links_not_written: { position: string; key: string | null }[];
   not_attempted: number;
   stopped: string | null;
   table: string | null;

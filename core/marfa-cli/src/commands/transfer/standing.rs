@@ -21,6 +21,13 @@ fn definition(id: &str) -> Option<Value> {
                 "vintage": { "type": "integer", "label": "Vintage" },
             } } },
         })),
+        "person" => Some(json!({
+            "id": "person",
+            "fields": {
+                "title": { "type": "string" },
+                "code": { "type": "string" },
+            },
+        })),
         "book" => Some(json!({
             "id": "book",
             "fields": {
@@ -30,6 +37,27 @@ fn definition(id: &str) -> Option<Value> {
         })),
         _ => None,
     }
+}
+
+fn registry(path: &str) -> Option<Value> {
+    let edge_type = |id: &str, cardinality: &str| {
+        json!({
+            "id": id,
+            "cardinality": cardinality,
+            "from_type_constraints": ["*"],
+            "to_type_constraints": ["*"],
+            "property_schema": {},
+        })
+    };
+    let data = match path {
+        "/types" => json!([{ "id": "book" }, { "id": "person" }]),
+        "/edge-types" => json!([
+            edge_type("about", "many-to-many"),
+            edge_type("in-thread", "many-to-one"),
+        ]),
+        _ => return None,
+    };
+    Some(json!({ "data": data, "next_cursor": null }))
 }
 
 struct Inner {
@@ -53,6 +81,8 @@ fn request_of(received: &Received) -> Request {
         method: match received.method() {
             "GET" => Method::Get,
             "POST" => Method::Post,
+            "PATCH" => Method::Patch,
+            "DELETE" => Method::Delete,
             other => panic!("the import sent a {other}"),
         },
         path: path.to_string(),
@@ -139,12 +169,15 @@ impl Stand {
                         }
                         return;
                     }
+                    if let Some(listed) = registry(&request.path) {
+                        respond(&mut stream, &replies, &received, 200, &listed);
+                        return;
+                    }
                     if request.path.starts_with("/views/") && request.path.ends_with("/items") {
                         request.path = "/items".into();
                         request.query.push(("type".into(), "book".into()));
                     }
-                    let path = request.path.clone();
-                    let writes = request.method == Method::Post && path != "/items/bulk-get";
+                    let writes = !request.reads();
                     if let (true, Some(status)) = (writes, inner.refuse_writes) {
                         let body = json!({ "error": { "code": "forbidden", "message": "No." } });
                         respond(&mut stream, &replies, &received, status, &body);

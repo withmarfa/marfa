@@ -108,6 +108,20 @@ impl Claim {
         }
     }
 
+    pub fn apart(&self) -> Claim {
+        Claim {
+            needs: Arc::default(),
+            ..self.clone()
+        }
+    }
+
+    pub fn keep(&self, apart: &Claim) {
+        let needs = apart.needs.lock().unwrap_or_else(PoisonError::into_inner);
+        for need in needs.iter() {
+            self.note(need.clone());
+        }
+    }
+
     pub fn attempt(&self) -> String {
         format!("{}\0{}", self.credential, self.key)
     }

@@ -149,6 +149,18 @@ pub struct ItemsImportArgs {
     /// The file to read.
     #[arg(value_name = "FILE")]
     pub file: PathBuf,
+    /// Link each item to the item a column of the file names, as
+    /// `HEADER=EDGE_TYPE:TARGET`: an edge of `EDGE_TYPE` from the file's item to
+    /// that one. `TARGET` says how a cell names it: `TYPE` matches the title of
+    /// an item of that type, `TYPE/FIELD` matches a field, and
+    /// `import:TYPE/NAME` matches the source id that import gave. A cell that
+    /// matches no item, or more than one, refuses its record. A later run that
+    /// names another item moves or replaces the links an import of this name
+    /// wrote, and never changes others. A blank cell leaves the links as they
+    /// are, and with `--blanks clear` removes the import's. The column fills a
+    /// field only when `--map` also sends it to one. Repeat it for more.
+    #[arg(long, value_name = "HEADER=EDGE_TYPE:TARGET")]
+    pub link: Vec<String>,
     #[command(flatten)]
     pub options: ImportArgs,
 }
@@ -267,6 +279,7 @@ impl ImportArgs {
                 column_date_formats: layouts,
                 time_zone: self.time_zone.clone(),
             },
+            links: Vec::new(),
         })
     }
 

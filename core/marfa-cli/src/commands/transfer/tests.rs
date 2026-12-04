@@ -1,8 +1,8 @@
 use clap::Parser;
 use marfa_transfer::read::Format;
 use marfa_transfer::{
-    Change, ColumnHint, ItemVersions, Mark, Method, Outcome, Position, Preview, Previewed, Reason,
-    Rejected, Report, Request, Sample, Undo,
+    Change, ColumnHint, ItemVersions, Mark, Method, MovedLink, Outcome, Position, Preview,
+    Previewed, Reason, Rejected, RemovedLink, Report, Request, Sample, Undo,
 };
 use serde_json::json;
 
@@ -173,6 +173,7 @@ fn text(preview: &Preview) -> Vec<String> {
         routing: vec![("Name".into(), Some("name".into())), ("Notes".into(), None)],
         new_table: None,
         hints: Vec::new(),
+        links: Vec::new(),
     };
     preview_text(preview, &plan, "rows")
 }
@@ -183,11 +184,13 @@ fn previewed() -> Preview {
             Previewed {
                 position: Position::Line(2),
                 key: None,
+                links: Vec::new(),
                 outcome: Outcome::New,
             },
             Previewed {
                 position: Position::Line(3),
                 key: Some("Rioja".into()),
+                links: Vec::new(),
                 outcome: Outcome::Changed(vec![Change {
                     field: "price".into(),
                     current: json!(12),
@@ -197,11 +200,13 @@ fn previewed() -> Preview {
             Previewed {
                 position: Position::Line(4),
                 key: None,
+                links: Vec::new(),
                 outcome: Outcome::Unchanged,
             },
             Previewed {
                 position: Position::Line(5),
                 key: None,
+                links: Vec::new(),
                 outcome: Outcome::Refused(vec![Reason {
                     header: Some("Year".into()),
                     column: Some("year".into()),
@@ -233,6 +238,7 @@ fn stored_text_with_control_characters_never_reaches_the_terminal_raw() {
         records: vec![Previewed {
             position: Position::Line(2),
             key: Some("a\u{1b}[31mb".into()),
+            links: Vec::new(),
             outcome: Outcome::Changed(vec![Change {
                 field: "name".into(),
                 current: json!("x\u{1b}[2Jy"),
@@ -252,6 +258,7 @@ fn stored_text_with_control_characters_never_reaches_the_terminal_raw() {
     let plan = Plan {
         routing: Vec::new(),
         new_table: None,
+        links: Vec::new(),
         hints: vec![
             ColumnHint {
                 header: "Due\u{1b}[2J".into(),
@@ -299,7 +306,17 @@ fn the_report_names_each_batch_to_undo_and_each_changed_items_versions() {
                 before: Some(3),
                 after: Some(4),
             }],
-            unrecorded: 1,
+            added_links: vec!["edge-a".into()],
+            moved_links: vec![MovedLink {
+                edge: "edge-b".into(),
+                from: "item-c".into(),
+                to: "item-d".into(),
+            }],
+            removed_links: vec![RemovedLink {
+                edge_type: "about".into(),
+                item: "item-e".into(),
+                to: "item-f".into(),
+            }],
         },
         refused: vec![Rejected {
             position: Position::Row(9),
@@ -324,11 +341,10 @@ fn the_report_names_each_batch_to_undo_and_each_changed_items_versions() {
     assert!(rows.contains("marfa rows undo it wines batch-2"));
     assert!(rows.contains("item-b: version 3 to 4"));
     assert!(rows.contains("item-a"));
-    assert!(
-        rows.contains(
-            "1 record was saved with an answer that was lost, so it is in no list above."
-        )
-    );
+    assert!(rows.contains("Links added (1)"), "{rows}");
+    assert!(rows.contains("  edge-a"), "{rows}");
+    assert!(rows.contains("edge-b: item-c to item-d"), "{rows}");
+    assert!(rows.contains("item-e about item-f"), "{rows}");
     assert!(rows.contains("row 9"));
     let items = report_text(
         &report,
@@ -386,6 +402,7 @@ fn new_records(count: u64) -> Preview {
             .map(|n| Previewed {
                 position: Position::Line(n + 2),
                 key: None,
+                links: Vec::new(),
                 outcome: Outcome::New,
             })
             .collect(),
@@ -406,6 +423,7 @@ fn plan_with(hints: Vec<ColumnHint>) -> Plan {
         routing: vec![("Due date".into(), Some("due_date".into()))],
         new_table: None,
         hints,
+        links: Vec::new(),
     }
 }
 
@@ -616,6 +634,7 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
         "--yes",
     ]);
     let given = Given {
+        links: &[],
         file: "my wines.csv",
         flags: &args,
     };
@@ -637,6 +656,7 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
         name: "books".into(),
     };
     let given = Given {
+        links: &[],
         file: "books.csv",
         flags: &args,
     };
@@ -681,6 +701,7 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
 fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_again() {
     let args = flags(&[]);
     let given = Given {
+        links: &[],
         file: "wine.csv",
         flags: &args,
     };
@@ -727,6 +748,7 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
 fn a_new_table_that_was_made_is_finished_against_that_table_and_one_that_was_not_is_run_again() {
     let args = flags(&["--match-key", "Name"]);
     let given = Given {
+        links: &[],
         file: "wine.csv",
         flags: &args,
     };
@@ -759,6 +781,7 @@ fn a_new_table_that_was_made_is_finished_against_that_table_and_one_that_was_not
 fn a_table_that_may_have_been_made_is_checked_before_any_command_is_offered() {
     let args = flags(&["--match-key", "Name"]);
     let given = Given {
+        links: &[],
         file: "wine.csv",
         flags: &args,
     };
@@ -783,6 +806,7 @@ fn a_table_that_may_have_been_made_is_checked_before_any_command_is_offered() {
 fn a_new_table_keyed_by_its_id_column_is_started_again_not_run_into_the_table() {
     let args = flags(&[]);
     let given = Given {
+        links: &[],
         file: "wine.csv",
         flags: &args,
     };
@@ -823,6 +847,7 @@ fn a_new_table_keyed_by_its_id_column_is_started_again_not_run_into_the_table() 
 fn a_new_table_run_against_the_table_names_the_columns_the_first_run_made() {
     let args = flags(&["--match-key", "Name"]);
     let given = Given {
+        links: &[],
         file: "wine.csv",
         flags: &args,
     };
@@ -906,6 +931,7 @@ fn a_rerun_names_a_header_the_table_would_not_find_and_leaves_the_rest() {
 fn a_record_marfa_refused_or_left_unsettled_leaves_a_finishing_command_and_a_complete_run_none() {
     let args = flags(&["--match-key", "Name"]);
     let given = Given {
+        links: &[],
         file: "wine.csv",
         flags: &args,
     };
@@ -979,6 +1005,7 @@ mod preview_exit {
         };
         let args = flags(&["--preview"]);
         let given = Given {
+            links: &[],
             file: "cellar.csv",
             flags: &args,
         };

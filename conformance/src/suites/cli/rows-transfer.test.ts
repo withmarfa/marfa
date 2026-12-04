@@ -669,7 +669,7 @@ describe("rows import without a person at the keys", () => {
 });
 
 describe("rows import when an answer is lost", () => {
-  it("settles a batch whose answer never came by reading what the table holds, and adds no row twice", async () => {
+  it("sends a batch whose answer never came again under its key, and adds no row twice", async () => {
     const item = await ledger();
     let dropped = 0;
     const proxy = await front({
@@ -705,7 +705,7 @@ describe("rows import when an answer is lost", () => {
 });
 
 describe("rows import when an answer is lost and none of the write was saved", () => {
-  it("sends a write again under the same key and body when its answer was lost and the read shows none of it saved", async () => {
+  it("sends a write again under the same key and body when its answer was lost and none of it was saved", async () => {
     const item = await ledger();
     const posts: { key: string | undefined; body: string }[] = [];
     const proxy = await front({
@@ -715,7 +715,7 @@ describe("rows import when an answer is lost and none of the write was saved", (
           key: sent.headers["idempotency-key"] as string | undefined,
           body: sent.body,
         });
-        // The first send goes nowhere, so the read finds none of it.
+        // The first send goes nowhere, so Marfa keeps no answer for its key.
         return posts.length === 1;
       },
     });

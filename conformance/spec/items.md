@@ -1274,11 +1274,11 @@ When the revocation of a key commits before an item write bearing that key begin
 
 ### `items/idempotency-operations`
 
-The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/trash-named`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk-actions` and the two doors `tables/rows-keyed` names, and on no other operation.
+The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/trash-named`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk`, `POST /items/bulk-actions` and the two doors `tables/rows-keyed` names, and on no other operation.
 
 **Reason:** a client resends a write whose answer it lost. A tag or extension write checks what its sender read only when it names it, so one applied a second time would undo a change made between the two sends.
 
-**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`, `compliance/trash-named.test.ts › replays a repeated key without trashing again, and refuses the key for another body`.
+**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`, `compliance/trash-named.test.ts › replays a repeated key without trashing again, and refuses the key for another body`, `compliance/bulk-keyed.test.ts › answers a page sent again under its key from the record, keeping a change made between the two`.
 
 ### `items/idempotency-replay`
 
@@ -2386,9 +2386,51 @@ When the server reports a `POST /items/bulk` entry `errored` without `error.deta
 
 If the server cannot confirm whether a `POST /items/bulk` page under `atomic: false` committed, then the server MUST report each entry the page wrote `errored` with `error.details.write_outcome: "unknown"`, counted under `errored` alone, in a `200` answer.
 
-**Reason:** the caller reconciles each of those entries' stored state before retrying it, and does not replay the page.
+**Reason:** the caller reconciles each of those entries' stored state before retrying it, or sends the same page again under the `Idempotency-Key` it first sent (`items/bulk-keyed-unknown`), and never sends the page again without one.
 
 **Tests:** `compliance/write-faults.test.ts › reports each entry it wrote errored with write_outcome unknown and the code internal_error, counted under errored alone, and a refused entry as refused`.
+
+### `items/bulk-keyed`
+
+The server MUST honor an `Idempotency-Key` on `POST /items/bulk` under `atomic` true and false, as `items/idempotency-replay` says.
+
+**Reason:** a client that lost the answer to a page sends the page again and learns what its own write did, rather than judging it by values another writer may have set.
+
+**Tests:** `compliance/bulk-keyed.test.ts › answers a page sent again under its key from the record, keeping a change made between the two`, `› answers an empty page sent again under its key from the record`.
+
+### `items/bulk-keyed-once`
+
+When a credential repeats a `POST /items/bulk` page under its `Idempotency-Key`, including a page whose first answer the credential never read, the server MUST NOT write an entry of the page again.
+
+**Tests:** `compliance/bulk-keyed.test.ts › writes a page once when its first answer was never read and it is sent again`.
+
+### `items/bulk-keyed-reused`
+
+If a credential sends a `POST /items/bulk` page under an `Idempotency-Key` it used with another page, then the server MUST answer `422 idempotency_key_reused`.
+
+**Tests:** `compliance/bulk-keyed.test.ts › refuses a key sent again with another page, writing nothing`.
+
+### `items/bulk-keyed-reused-writes-nothing`
+
+If the server answers `422 idempotency_key_reused` to a `POST /items/bulk` page, then the server MUST NOT write an entry of it.
+
+**Tests:** `compliance/bulk-keyed.test.ts › refuses a key sent again with another page, writing nothing`.
+
+### `items/bulk-keyed-refused-entry`
+
+When the server replays a `POST /items/bulk` page holding an entry it first refused, the server MUST NOT hold the credential to a grant that only the refused entry asked for.
+
+**Reason:** the first answer was `200` and reported the refusal on its entry, so a replay asking for that grant would refuse the whole page and hide what the other entries did.
+
+**Tests:** `compliance/bulk-keyed.test.ts › replays a page whose refused entry asked for a grant the key never held`.
+
+### `items/bulk-keyed-unknown`
+
+If the server answers a keyed `POST /items/bulk` page with `write_outcome: "unknown"` and stored nothing of the page, then the server MUST write the page when it is sent again under the same key.
+
+**Reason:** an answer that cannot say what was stored is not kept, so a repeat learns it: the kept answer where the page landed, and the write itself where it did not.
+
+**Tests:** `compliance/write-faults.test.ts › writes a keyed page that never committed when it is sent again under its key`.
 
 ### `items/bulk-reason`
 
