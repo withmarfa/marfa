@@ -135,8 +135,9 @@ fetch_proof() {
   status=$(curl -sSL -o "$work/$proof" -w '%{http_code}' "$base/$proof" 2>"$work/proof.log") ||
     refuse_proof "the proof of who made release $version could not be downloaded: $(tr '\n' ' ' <"$work/proof.log")"
   case "$status" in
+    200) ;;
     # curl reports 000 for the file:// base the script's tests use.
-    200 | 000) ;;
+    000) case "$base" in file://*) ;; *) refuse_proof "GitHub answered $status when asked for $proof." ;; esac ;;
     404) refuse_proof "release $version has no proof file ($proof), so cosign cannot check who made it. Releases before 0.0.126 have none. Check it with the GitHub CLI (gh auth login, then run this script again), or install a newer release." ;;
     *) refuse_proof "GitHub answered $status when asked for $proof." ;;
   esac
