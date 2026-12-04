@@ -151,7 +151,7 @@ pub(crate) fn quiet() -> Quiet {
     }
 }
 
-/// A JSON object from its text, as the tests below write theirs.
+/// A JSON object from its text, as the tests write theirs.
 pub(crate) fn object(json: serde_json::Value) -> JsonObject {
     match json {
         serde_json::Value::Object(map) => map.into(),
