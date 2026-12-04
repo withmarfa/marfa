@@ -371,7 +371,7 @@ fn named_in(directory: &Directory, parts: &[&str], above: &str) -> Option<String
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::scanned_folder;
+    use super::super::test_support::scanned_folder;
 
     #[test]
     fn a_binding_at_the_path_beneath_holds_only_the_file_it_bound() {

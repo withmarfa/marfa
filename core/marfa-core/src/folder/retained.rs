@@ -603,7 +603,7 @@ mod tests {
 
     #[cfg(debug_assertions)]
     use super::super::state;
-    use super::super::tests::{changed_elsewhere, landed, scanned_folder};
+    use super::super::test_support::{changed_elsewhere, landed, scanned_folder};
     use super::super::{Folder, landing};
 
     fn reserved_in(dir: &Path) -> Vec<String> {
@@ -912,7 +912,7 @@ mod tests {
     fn kept_aside(
         unread: bool,
     ) -> (
-        super::super::tests::ScannedDir,
+        super::super::test_support::ScannedDir,
         Folder,
         std::path::PathBuf,
         String,

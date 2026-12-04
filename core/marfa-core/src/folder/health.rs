@@ -986,21 +986,21 @@ pub(in crate::folder) mod tests {
     #[test]
     fn a_status_after_a_scan_takes_the_files_it_read_from_the_scan() {
         let names = ["a.md", "b.md", "c.md", "d.md", "e.md"];
-        let (dir, folder, server, mut passes) = super::super::tests::watched_notes(&names);
+        let (dir, folder, server, mut passes) = super::super::test_support::watched_notes(&names);
         for name in names {
             aged(&dir.path().join(name));
         }
         std::fs::write(dir.path().join("big.bin"), vec![7u8; 200_000]).unwrap();
         aged(&dir.path().join("big.bin"));
         folder.scan().unwrap();
-        super::super::tests::landed(&folder, "big.bin");
+        super::super::test_support::landed(&folder, "big.bin");
         folder
             .core
             .conn()
             .unwrap()
             .execute("DELETE FROM queue", [])
             .unwrap();
-        super::super::tests::settle(&folder, &mut passes);
+        super::super::test_support::settle(&folder, &mut passes);
         std::thread::sleep(std::time::Duration::from_millis(400));
         passes.run(&folder, true).unwrap();
         drop(server);
@@ -1037,7 +1037,7 @@ pub(in crate::folder) mod tests {
     #[test]
     fn a_status_reads_again_a_file_modified_as_the_scan_read_it() {
         let (dir, folder, _server, mut passes) =
-            super::super::tests::watched_notes(&["a.md", "b.md"]);
+            super::super::test_support::watched_notes(&["a.md", "b.md"]);
         passes.run(&folder, true).unwrap();
         files_read();
         let (racy, _) = folder.health_status(false);
@@ -1098,7 +1098,7 @@ pub(in crate::folder) mod tests {
     #[test]
     fn a_quiet_full_watch_pass_reuses_the_status_and_one_after_an_edit_does_not() {
         let (dir, folder, server, mut passes) =
-            super::super::tests::watched_notes(&["a.md", "b.md"]);
+            super::super::test_support::watched_notes(&["a.md", "b.md"]);
         passes.run(&folder, true).unwrap();
         status_computed();
         passes.run(&folder, true).unwrap();
@@ -1127,7 +1127,7 @@ pub(in crate::folder) mod tests {
     #[test]
     fn a_full_watch_pass_counts_a_conflicted_copy_that_appeared() {
         let (_dir, folder, _server, mut passes) =
-            super::super::tests::watched_notes(&["a.md", "b.md"]);
+            super::super::test_support::watched_notes(&["a.md", "b.md"]);
         passes.run(&folder, true).unwrap();
         passes.run(&folder, true).unwrap();
         status_computed();
@@ -1174,7 +1174,8 @@ pub(in crate::folder) mod tests {
 
     #[test]
     fn a_reused_status_records_the_server_unreachable_and_then_reachable() {
-        let (_dir, folder, _server, mut passes) = super::super::tests::watched_notes(&["a.md"]);
+        let (_dir, folder, _server, mut passes) =
+            super::super::test_support::watched_notes(&["a.md"]);
         passes.run(&folder, true).unwrap();
         passes.run(&folder, true).unwrap();
         status_computed();
@@ -1228,7 +1229,8 @@ pub(in crate::folder) mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn a_file_changed_and_put_back_while_the_status_read_it_is_not_reused() {
-        let (_dir, folder, _server, mut passes) = super::super::tests::watched_notes(&["a.md"]);
+        let (_dir, folder, _server, mut passes) =
+            super::super::test_support::watched_notes(&["a.md"]);
         passes.run(&folder, true).unwrap();
         let path = folder.root.join("a.md");
         let original = std::fs::read(&path).unwrap();
@@ -1258,7 +1260,8 @@ pub(in crate::folder) mod tests {
     #[test]
     fn a_store_row_changed_and_put_back_while_the_status_read_it_is_not_reused() {
         for own in [false, true] {
-            let (_dir, folder, _server, mut passes) = super::super::tests::watched_notes(&["a.md"]);
+            let (_dir, folder, _server, mut passes) =
+                super::super::test_support::watched_notes(&["a.md"]);
             passes.run(&folder, true).unwrap();
             let other = store::open(
                 &folder

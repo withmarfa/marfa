@@ -857,7 +857,7 @@ mod tests {
 
     #[test]
     fn only_a_create_the_server_answered_names_a_refusal_of_the_server() {
-        let (dir, folder) = super::super::tests::scanned_folder();
+        let (dir, folder) = super::super::test_support::scanned_folder();
         std::fs::write(dir.path().join("note.md"), "a note\n").unwrap();
         folder.scan().unwrap();
         let create = store::read_writes(

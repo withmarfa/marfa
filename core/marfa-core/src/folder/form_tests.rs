@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use super::tests::{folder_with, scanned_folder};
+use super::test_support::{folder_with, scanned_folder};
 use super::*;
 use crate::Edge;
 use crate::store::{self, meta_set};
@@ -12,7 +12,7 @@ const DECISION: &str = "---\ntitle: A decision\noccurred_at: 2026-10-11\nstarts_
 const SESSION: &str = "---\ntitle: A session\ndescription: \"A session with empty times.\"\nstarts_at:\nends_at:\ntags:\n  - a\n  - b\ntier: library\n---\n## Brief\n\nDo the thing.\n";
 
 struct Two {
-    first: tests::ScannedDir,
+    first: test_support::ScannedDir,
     a: Folder,
     creates: Vec<crate::model::QueuedWrite>,
     second: tempfile::TempDir,
@@ -29,7 +29,7 @@ fn two(files: &[(&str, &str)]) -> Two {
     let creates =
         store::read_writes(&a.core.conn().unwrap(), "WHERE kind = 'create_edge'", []).unwrap();
     for (name, _) in files {
-        tests::landed(&a, name);
+        test_support::landed(&a, name);
     }
     a.core
         .conn()
@@ -430,9 +430,9 @@ fn a_file_written_with_no_form_fills_none_and_a_persons_file_fills_its_own() {
     let Two { b, second, .. } = pair;
     drop(b);
     let again = Folder::open(second.path(), None).unwrap();
-    tests::rendered();
+    test_support::rendered();
     again.scan().unwrap();
-    assert_eq!(tests::rendered(), 0);
+    assert_eq!(test_support::rendered(), 0);
     assert_eq!(forms_sent(&again), 0);
 }
 

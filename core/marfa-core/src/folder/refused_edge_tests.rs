@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::tests::{rendered, watched_notes};
+use super::test_support::{rendered, watched_notes};
 use super::*;
 use crate::model::{QueuedWrite, Verdict, WriteKind};
 use crate::store::{self, Answered};
@@ -12,7 +12,7 @@ const ONE_TO_ONE: &str = "supersedes";
 const CONSTRAINT: &str = "edge_constraint_violation";
 
 struct Fixture {
-    dir: tests::ScannedDir,
+    dir: test_support::ScannedDir,
     folder: Folder,
     source: String,
     target: String,

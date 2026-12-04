@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::gone_peer_tests::remembering;
 use super::registry::{Registered, Registry};
-use super::tests::{folder_with, landed};
+use super::test_support::{folder_with, landed};
 use super::*;
 
 fn held_paths(report: &ScanReport) -> Vec<&str> {

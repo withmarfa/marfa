@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::health::{Code, Problem};
-use super::tests::{folder_with, landed, past_the_grace};
+use super::test_support::{folder_with, landed, past_the_grace};
 use super::*;
 
 fn held(status: &StatusReport, path: &str) -> Option<(&'static str, Option<&'static str>)> {

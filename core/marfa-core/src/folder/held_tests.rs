@@ -1,4 +1,6 @@
-use super::tests::{deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked};
+use super::test_support::{
+    deletes_queued, folder_with, kept, landed, past_the_grace, peers_walked,
+};
 use super::*;
 
 const A: &str = "01a00000-0000-7000-8000-0000000000d1";

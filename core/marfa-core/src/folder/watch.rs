@@ -2014,7 +2014,7 @@ mod tests {
             Some("an-item-no-file-is-bound-to")
         ));
         assert!(folder.unseen_by_pass(&telling, scan_began + 2 * SECOND, Some(&bound_item)));
-        let (_dir, quiet, _server, _passes) = crate::folder::tests::watched_notes(&["a.md"]);
+        let (_dir, quiet, _server, _passes) = crate::folder::test_support::watched_notes(&["a.md"]);
         assert!(
             !quiet.unseen_by_pass(&telling, between, Some("an-item-no-file-is-bound-to")),
             "the pull read it and nothing is held, yet a pass would run"
@@ -2885,7 +2885,7 @@ mod backoff_tests {
             folder.core(),
             marfa_rules::builtin::catalog().unwrap(),
         );
-        crate::folder::tests::settled_under(&folder, serde_json::json!({ "query": {} }));
+        crate::folder::test_support::settled_under(&folder, serde_json::json!({ "query": {} }));
         {
             let conn = folder.core().conn().unwrap();
             crate::store::meta_set(&conn, crate::reach::FENCE, crate::scripted::FENCE).unwrap();
@@ -3003,7 +3003,7 @@ mod backoff_tests {
     }
 
     fn unreachable_folder() -> (
-        crate::folder::tests::ScannedDir,
+        crate::folder::test_support::ScannedDir,
         Folder,
         crate::clock::ManualClock,
     ) {

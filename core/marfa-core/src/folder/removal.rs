@@ -421,9 +421,11 @@ pub(super) fn flagged_for(flagged: &[Flagged], item_id: &str, path: &str) -> Opt
 #[cfg(test)]
 mod tests {
     use super::super::registry;
-    use super::super::tests::{deletes_queued, folder_with, landed, past_the_grace, settled_under};
+    use super::super::test_support::{
+        deletes_queued, folder_with, landed, past_the_grace, settled_under,
+    };
     #[cfg(debug_assertions)]
-    use super::super::tests::{state_held, transitions_queued, trashed_elsewhere};
+    use super::super::test_support::{state_held, transitions_queued, trashed_elsewhere};
     use super::*;
 
     struct Paused {
@@ -961,7 +963,7 @@ mod tests {
         assert_eq!(updates_queued(&folder, &item), 0);
         assert_eq!(bound_item(&folder, "note.md"), Some(item.clone()));
         assert_eq!(
-            super::super::tests::kept(&folder, "note.md"),
+            super::super::test_support::kept(&folder, "note.md"),
             Some(state::Kept::Carried("note.bin".into()))
         );
         let again = folder.scan().unwrap();
@@ -1074,7 +1076,7 @@ mod tests {
         );
         assert!(waits_for(&scanned, "note.md", "note.dat"), "{scanned:?}");
         assert_eq!(
-            super::super::tests::kept(&folder, "note.md"),
+            super::super::test_support::kept(&folder, "note.md"),
             Some(state::Kept::Carried("note.dat".into()))
         );
     }
@@ -1109,7 +1111,7 @@ mod tests {
         );
         assert!(waits_for(&scanned, "note.md", "note.bin"), "{scanned:?}");
         assert_eq!(
-            super::super::tests::kept(&folder, "note.md"),
+            super::super::test_support::kept(&folder, "note.md"),
             Some(state::Kept::Carried("note.bin".into()))
         );
         assert_eq!(bound_item(&folder, "note.md"), Some(item.clone()));
@@ -1208,7 +1210,7 @@ mod tests {
         std::fs::rename(dir.path().join("note.md"), dir.path().join("note.md.bak")).unwrap();
         let moved = folder.scan().unwrap();
         assert_eq!((moved.missing, moved.carried), (1, 0), "{moved:?}");
-        assert_eq!(super::super::tests::kept(&folder, "note.md"), None);
+        assert_eq!(super::super::test_support::kept(&folder, "note.md"), None);
         past_the_grace(&folder, "note.md");
         let swept = folder.scan().unwrap();
         assert_eq!(swept.trashed, ["note.md"], "{swept:?}");
@@ -1261,7 +1263,7 @@ mod tests {
         let scanned = folder.scan().unwrap();
         assert_eq!(scanned.missing, 0, "{scanned:?}");
         assert_eq!(
-            super::super::tests::kept(&folder, "note.md"),
+            super::super::test_support::kept(&folder, "note.md"),
             Some(state::Kept::Carried("note.bin".into()))
         );
         past_the_grace(&folder, "note.md");
@@ -1283,7 +1285,7 @@ mod tests {
         assert_eq!(scanned.missing, 0, "{scanned:?}");
         assert!(waits_for(&scanned, "note.md", "note.dat"), "{scanned:?}");
         assert_eq!(
-            super::super::tests::kept(&folder, "note.md"),
+            super::super::test_support::kept(&folder, "note.md"),
             Some(state::Kept::Carried("note.dat".into()))
         );
         past_the_grace(&folder, "note.md");
@@ -1300,7 +1302,7 @@ mod tests {
     fn a_carried_item_changed_elsewhere_is_written_back_once_its_files_are_gone() {
         let (_, _registry) = registry::tests::own_registry();
         let (dir, folder, item) = held_at_carried_path("01a00000-0000-7000-8000-00000000c61a");
-        super::super::tests::changed_elsewhere(&folder, &item, "changed elsewhere");
+        super::super::test_support::changed_elsewhere(&folder, &item, "changed elsewhere");
         std::fs::remove_file(dir.path().join("note.md")).unwrap();
         std::fs::remove_file(dir.path().join("note.bin")).unwrap();
         folder.scan().unwrap();
@@ -1338,7 +1340,7 @@ mod tests {
             assert_eq!(scanned.missing, 0, "{scanned:?}");
         }
         assert_eq!(
-            super::super::tests::kept(&folder, "note.md"),
+            super::super::test_support::kept(&folder, "note.md"),
             Some(state::Kept::Carried("note.bin".into()))
         );
         let pulled = folder.pull().unwrap();
@@ -1596,7 +1598,7 @@ mod tests {
         if initial == ItemState::Trashed {
             trashed_elsewhere(&folder, &id);
         } else {
-            super::super::tests::set_item_state(&folder, &id, "archived");
+            super::super::test_support::set_item_state(&folder, &id, "archived");
         }
         assert_eq!(folder.pull().unwrap().paused, 1);
 
@@ -1676,7 +1678,7 @@ mod tests {
             .execute("DELETE FROM queue", [])
             .unwrap();
         folder.pull().unwrap();
-        super::super::tests::set_item_state(&folder, &note, "archived");
+        super::super::test_support::set_item_state(&folder, &note, "archived");
         trashed_elsewhere(&folder, &file);
         let pulled = folder.pull().unwrap();
         let paused = state::paused(&folder.core.conn().unwrap(), state::Removal::Pull).unwrap();

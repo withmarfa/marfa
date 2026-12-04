@@ -1,5 +1,5 @@
 use super::held_links_tests::{Answer, held, nothing_found, online_folder};
-use super::tests::{
+use super::test_support::{
     ScannedDir, changed_elsewhere, deletes_queued, folder_with, kept, landed, past_the_grace,
     settle, watched_notes, watched_notes_in,
 };
@@ -914,7 +914,7 @@ fn a_quiet_watch_over_a_refused_placement_wakes_once_the_key_can_be_read_again()
     };
     let (_dir, folder, server, mut passes) = watched_notes(&["a.md", "b.md"]);
     server.on("/keys/current", vec![key("references")]);
-    let id = super::tests::id_at(&folder, "a.md");
+    let id = super::test_support::id_at(&folder, "a.md");
     folder.withhold(&id, "a.md").unwrap();
     folder
         .core
