@@ -15,7 +15,7 @@ import {
   connectorKeys,
   connectorOn,
 } from "../../utils/registered-connector.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil, pollWithin } from "../../utils/wait.js";
 
 const REQUESTS = 3;
 const WINDOW_MS = 3_000;
@@ -94,7 +94,9 @@ describe("the inbound rate window", () => {
     expect(codeOf(retired)).toBe("not_found");
   });
 
-  it("ends a window after rate_limit_window_seconds, and tells a refused sender how long is left", async () => {
+  it("ends a window after rate_limit_window_seconds, and tells a refused sender how long is left", async ({
+    signal,
+  }) => {
     const { endpoint } = await liveEndpoint();
     for (let i = 0; i < REQUESTS; i++) {
       idOf(await send(server.apiUrl, endpoint.path, "x"));
@@ -105,13 +107,14 @@ describe("the inbound rate window", () => {
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(Math.ceil(WINDOW_MS / 1000));
 
-    await waitFor(
+    await pollWithin(
+      4 * WINDOW_MS,
       "the window to end",
       async () =>
         (await send(server.apiUrl, endpoint.path, "x")).status === 202
           ? true
           : undefined,
-      4 * WINDOW_MS,
+      signal,
       50,
     );
     for (let i = 0; i < REQUESTS - 1; i++) {
@@ -134,14 +137,16 @@ describe("the inbound rate window", () => {
     idOf(await send(server.apiUrl, second.data.path, "0"));
   });
 
-  it("writes the address of a request the window refuses as it writes any other, redacted", async () => {
+  it("writes the address of a request the window refuses as it writes any other, redacted", async ({
+    signal,
+  }) => {
     const { endpoint } = await liveEndpoint();
     for (let i = 0; i < REQUESTS; i++) {
       idOf(await send(server.apiUrl, endpoint.path, "x"));
     }
     expect((await send(server.apiUrl, endpoint.path, "x")).status).toBe(429);
     const token = endpoint.path.slice(endpoint.path.lastIndexOf("/") + 1);
-    const log = await waitFor(
+    const log = await pollUntil(
       "the log to hold the refused request",
       async () => {
         const text = await serverOutput(server.stateDir);
@@ -155,7 +160,7 @@ describe("the inbound rate window", () => {
           ? text
           : undefined;
       },
-      10_000,
+      signal,
       25,
     );
     expect(log).not.toContain(token.slice(0, token.length - 4));

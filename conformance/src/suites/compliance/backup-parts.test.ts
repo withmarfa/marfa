@@ -249,7 +249,9 @@ function partsSuite(make: () => Place, folder: boolean) {
     return server;
   }
 
-  it("stores none of the parts of a backup that holds what the last one held, and not the rows of a large table that did not change, and answers what it sent", async () => {
+  it("stores none of the parts of a backup that holds what the last one held, and not the rows of a large table that did not change, and answers what it sent", async ({
+    signal,
+  }) => {
     const { operator, working } = clientsFor(origin);
     const registered = await working.registerType({
       id: TYPE,
@@ -302,7 +304,8 @@ function partsSuite(make: () => Place, folder: boolean) {
       properties: { blob_ref: uploaded.data.hash, mime_type: "text/plain" },
     });
     expect(file.status, JSON.stringify(file.error)).toBe(201);
-    if (!folder) await replicateUntilCaughtUp(operator, "the file's copy");
+    if (!folder)
+      await replicateUntilCaughtUp(operator, "the file's copy", signal);
 
     // The witness: the first backup stores every part, and says so.
     expect(await place.parts(originId)).toEqual([]);

@@ -6,7 +6,7 @@ import {
   stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Each case boots a server of its own: it asks for a bound no default names.
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
@@ -57,8 +57,12 @@ function portOf(server: FreshServer): number {
 }
 
 // The harness's pooled connections close on their own, so this waits until the whole number can be held.
-async function holding(port: number, count: number): Promise<Socket[]> {
-  return waitFor(
+async function holding(
+  port: number,
+  count: number,
+  signal: AbortSignal,
+): Promise<Socket[]> {
+  return pollUntil(
     `${String(count)} connections held`,
     async () => {
       const held: Answered[] = [];
@@ -73,7 +77,7 @@ async function holding(port: number, count: number): Promise<Socket[]> {
       }
       return held.map((answered) => answered.socket);
     },
-    30_000,
+    signal,
     300,
   );
 }
@@ -85,8 +89,8 @@ function expectTurnedAway(answer: Answered): void {
   expect(JSON.parse(answer.body).error.code).toBe("too_many_connections");
 }
 
-async function servedAgain(port: number): Promise<void> {
-  const answered = await waitFor(
+async function servedAgain(port: number, signal: AbortSignal): Promise<void> {
+  const answered = await pollUntil(
     "a new connection served",
     async () => {
       const answer = await ask(port).catch(() => undefined);
@@ -94,7 +98,7 @@ async function servedAgain(port: number): Promise<void> {
       answer?.socket.destroy();
       return undefined;
     },
-    10_000,
+    signal,
     200,
   );
   answered.socket.destroy();
@@ -114,20 +118,20 @@ async function secondLoopback(): Promise<string | undefined> {
 describe("the public listener's open connections", () => {
   it(
     "turns a connection away past the listener's cap and serves again once one closes",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("connection-caps-listener", {
         MARFA_MAX_CONNECTIONS: "3",
         MARFA_MAX_CONNECTIONS_PER_ADDRESS: "1000",
       });
       const port = portOf(server);
-      const held = await holding(port, 3);
+      const held = await holding(port, 3, signal);
       try {
         const over = await ask(port);
         expectTurnedAway(over);
         over.socket.destroy();
 
         held.pop()!.destroy();
-        await servedAgain(port);
+        await servedAgain(port, signal);
       } finally {
         for (const socket of held) socket.destroy();
       }
@@ -137,13 +141,13 @@ describe("the public listener's open connections", () => {
 
   it(
     "turns an address away past its share and serves the same address again once one closes",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("connection-caps-address", {
         MARFA_MAX_CONNECTIONS: "100",
         MARFA_MAX_CONNECTIONS_PER_ADDRESS: "2",
       });
       const port = portOf(server);
-      const held = await holding(port, 2);
+      const held = await holding(port, 2, signal);
       try {
         const over = await ask(port);
         expectTurnedAway(over);
@@ -158,7 +162,7 @@ describe("the public listener's open connections", () => {
         }
 
         held.pop()!.destroy();
-        await servedAgain(port);
+        await servedAgain(port, signal);
       } finally {
         for (const socket of held) socket.destroy();
       }
@@ -168,7 +172,7 @@ describe("the public listener's open connections", () => {
 
   it(
     "counts a believed proxy's connections in the listener's cap alone",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("connection-caps-proxy", {
         MARFA_MAX_CONNECTIONS: "100",
         MARFA_MAX_CONNECTIONS_PER_ADDRESS: "1",
@@ -176,7 +180,7 @@ describe("the public listener's open connections", () => {
       });
       // Three connections from one address, where a share of one would hold
       // back the second if the address counted.
-      const held = await holding(portOf(server), 3);
+      const held = await holding(portOf(server), 3, signal);
       for (const socket of held) socket.destroy();
     },
     4 * FRESH_SERVER_TIMEOUT_MS,

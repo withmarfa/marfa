@@ -13,7 +13,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 import { diskHolds } from "../../utils/store-faults.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: the shared server's scheduler runs these jobs on its own clock, and a run between two steps would do the retry the case watches for. Each boot waits for the first scheduled runs.
@@ -24,8 +24,8 @@ let diskStoreId: string;
 
 const JOBS = ["blob-integrity", "blob-replicate", "blob-orphans"];
 
-async function jobsIdle(): Promise<void> {
-  await waitFor(
+async function jobsIdle(signal: AbortSignal): Promise<void> {
+  await pollUntil(
     "the first scheduled run of each blob job",
     async () => {
       const jobs = (await operator.listHousekeeping()).data.data;
@@ -40,17 +40,18 @@ async function jobsIdle(): Promise<void> {
         ? true
         : undefined;
     },
-    90_000,
+    signal,
   );
 }
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 90_000);
   server = await bootFreshServer("blob-cleanup-faults", {
     ...ownObjectStore(),
     MARFA_TEST_TUNING: "blob_integrity_batch=1",
   });
   ({ operator, working } = clientsFor(server));
-  await jobsIdle();
+  await jobsIdle(signal);
   const stores = (await operator.listBlobStores()).data.data;
   diskStoreId = stores.find((store) => store.kind === "disk")!.id;
 }, FRESH_SERVER_TIMEOUT_MS + 90_000);
@@ -63,7 +64,7 @@ afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-async function replicated(words: string): Promise<string> {
+async function replicated(words: string, signal: AbortSignal): Promise<string> {
   const data = bytesOf(words, 120);
   const upload = await working.uploadBlob(data, "text/plain");
   expect(upload.status, JSON.stringify(upload.error)).toBe(201);
@@ -73,12 +74,15 @@ async function replicated(words: string): Promise<string> {
     properties: { body: `![bytes](${hash})` },
   });
   expect(note.status, JSON.stringify(note.error)).toBe(201);
-  await waitFor(`the object store's copy of ${hash}`, async () =>
-    (await operator.listBlobCopies(hash)).data.data.length === 2
-      ? true
-      : undefined,
+  await pollUntil(
+    `the object store's copy of ${hash}`,
+    async () =>
+      (await operator.listBlobCopies(hash)).data.data.length === 2
+        ? true
+        : undefined,
+    signal,
   );
-  await replicationIdle(operator);
+  await replicationIdle(operator, signal);
   expect(await diskHolds(server.controlSocket, hash)).toBe(true);
   return hash;
 }
@@ -94,15 +98,19 @@ async function dropWithTheStoreFailing(hash: string): Promise<void> {
 }
 
 describe("the bytes of a copy that was dropped", () => {
-  it("are deleted when nothing stops the drop, which is the witness for the cases below", async () => {
-    const hash = await replicated("dropped without a fault");
+  it("are deleted when nothing stops the drop, which is the witness for the cases below", async ({
+    signal,
+  }) => {
+    const hash = await replicated("dropped without a fault", signal);
     const dropped = await operator.deleteBlobCopy(hash, diskStoreId);
     expect(dropped.status).toBe(200);
     expect(await diskHolds(server.controlSocket, hash)).toBe(false);
   });
 
-  it("are deleted on a later run once the store can, when it could not delete them at the drop", async () => {
-    const hash = await replicated("dropped while the store failed");
+  it("are deleted on a later run once the store can, when it could not delete them at the drop", async ({
+    signal,
+  }) => {
+    const hash = await replicated("dropped while the store failed", signal);
     await dropWithTheStoreFailing(hash);
 
     await runJob(operator, "blob-integrity");
@@ -112,9 +120,11 @@ describe("the bytes of a copy that was dropped", () => {
 });
 
 describe("the bytes of other copies, while a store keeps failing to delete one", () => {
-  it("are deleted by the runs that follow, each run taking one copy, including after a restart", async () => {
-    const stuck = await replicated("a copy whose delete fails");
-    const other = await replicated("a copy queued behind it");
+  it("are deleted by the runs that follow, each run taking one copy, including after a restart", async ({
+    signal,
+  }) => {
+    const stuck = await replicated("a copy whose delete fails", signal);
+    const other = await replicated("a copy queued behind it", signal);
     await dropWithTheStoreFailing(stuck);
     await dropWithTheStoreFailing(other);
 
@@ -126,7 +136,7 @@ describe("the bytes of other copies, while a store keeps failing to delete one",
 
     await server.restart();
     ({ operator, working } = clientsFor(server));
-    await jobsIdle();
+    await jobsIdle(signal);
     await runJob(operator, "blob-integrity");
     expect(await diskHolds(server.controlSocket, other)).toBe(false);
     expect(await diskHolds(server.controlSocket, stuck)).toBe(true);

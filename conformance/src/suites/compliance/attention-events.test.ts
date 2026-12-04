@@ -10,7 +10,7 @@ import {
 import { controlRequest } from "../../utils/control-request.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { withStreamAtCursor } from "../../utils/stream.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { collectToSentinel, writeSentinel } from "../../utils/sentinel.js";
 
@@ -214,20 +214,29 @@ async function withAttentionHook(
   }
 }
 
-const deliveredTo = (bodies: unknown[], reference: string) =>
-  waitFor("the webhook delivery of the new entry", async () =>
-    bodies.find(
-      (body) =>
-        (body as { attention?: { reference?: string } }).attention
-          ?.reference === reference,
-    ),
+const deliveredTo = (
+  bodies: unknown[],
+  reference: string,
+  signal: AbortSignal,
+) =>
+  pollUntil(
+    "the webhook delivery of the new entry",
+    async () =>
+      bodies.find(
+        (body) =>
+          (body as { attention?: { reference?: string } }).attention
+            ?.reference === reference,
+      ),
+    signal,
   );
 
-it("delivers a new attention entry to a webhook subscribed to attention.raised", async () => {
+it("delivers a new attention entry to a webhook subscribed to attention.raised", async ({
+  signal,
+}) => {
   await withAttentionHook(async (bodies) => {
     const key = await ending();
     await check();
-    expect(await deliveredTo(bodies, key.id)).toMatchObject({
+    expect(await deliveredTo(bodies, key.id, signal)).toMatchObject({
       event_type: "attention.raised",
       attention: { kind: "key", reference: key.id },
     });
@@ -281,7 +290,7 @@ it("sends an entry's kind, reference and a fixed description, never the path the
           expect(sent.kind).toBe("backup");
           expect(sent.description).not.toBe(store?.description);
           expect(JSON.stringify(frames[0]!.data)).not.toContain(backups);
-          const delivered = await deliveredTo(bodies, "store");
+          const delivered = await deliveredTo(bodies, "store", signal);
           expect(delivered).toMatchObject({ attention: sent });
           expect(JSON.stringify(delivered)).not.toContain(backups);
         } finally {

@@ -12,7 +12,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 import { diskHolds } from "../../utils/store-faults.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: the shared server's sweep runs on its own clock, and a run between two steps would purge what the file means to report. `beforeAll` waits for the sweep's first run, thirty seconds after boot.
@@ -21,12 +21,13 @@ let operator: MarfaClient;
 let working: MarfaClient;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 60_000);
   server = await bootFreshServer("blob-purge-faults", {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
   ({ operator, working } = clientsFor(server));
-  await waitFor(
+  await pollUntil(
     "the sweep's first run on its own clock",
     async () => {
       const jobs = await operator.listHousekeeping();
@@ -38,7 +39,7 @@ beforeAll(async () => {
         ? sweep
         : undefined;
     },
-    60_000,
+    signal,
   );
 }, FRESH_SERVER_TIMEOUT_MS + 60_000);
 

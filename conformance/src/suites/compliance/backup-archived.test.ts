@@ -148,7 +148,7 @@ describe("an object store that keeps an object archived", () => {
 
   it(
     "reports a file copy it keeps archived in health and attention without striking it, refuses a restore that needs it and says it is archived, and counts it intact once it reads at once",
-    async () => {
+    async ({ signal }) => {
       proxy.pass();
       const own = ownObjectStore();
       const bucket = bucketAt(own.MARFA_OBJECT_STORE_PREFIX!);
@@ -166,7 +166,11 @@ describe("an object store that keeps an object archived", () => {
         properties: { blob_ref: hash, mime_type: "text/plain" },
       });
       expect(file.status, JSON.stringify(file.error)).toBe(201);
-      await replicateUntilCaughtUp(operator, "the file's copy in the bucket");
+      await replicateUntilCaughtUp(
+        operator,
+        "the file's copy in the bucket",
+        signal,
+      );
       const run = await ownerOf(server).runBackup();
       expect(run.status, JSON.stringify(run.error)).toBe(200);
       const name = run.data.backup.name;

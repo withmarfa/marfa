@@ -36,7 +36,7 @@ import {
   collectUntil,
   withStream,
 } from "../../utils/stream.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { beatReceiver } from "../../utils/beat-receiver.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 import { tempFolder } from "../../utils/temp-folder.js";
@@ -326,7 +326,9 @@ describe("a restore that does not finish", () => {
 });
 
 describe("a restore that is still writing", () => {
-  it("shows other requests none of its items, registrations, blobs or events until it commits", async () => {
+  it("shows other requests none of its items, registrations, blobs or events until it commits", async ({
+    signal,
+  }) => {
     const rows = carrying();
     const since = new Date().toISOString();
     await withStream(server.apiUrl, server.workingKey, {}, async (stream) => {
@@ -358,14 +360,17 @@ describe("a restore that is still writing", () => {
       expect(
         (await working.listItems({ source: rows.source })).data.data,
       ).toHaveLength(2);
-      await waitFor("the restore's events", () =>
-        Promise.resolve(
-          [rows.a, rows.b].every((id) =>
-            watch.seen.some((one) => itemIdOf(one.event) === id),
-          )
-            ? true
-            : undefined,
-        ),
+      await pollUntil(
+        "the restore's events",
+        () =>
+          Promise.resolve(
+            [rows.a, rows.b].every((id) =>
+              watch.seen.some((one) => itemIdOf(one.event) === id),
+            )
+              ? true
+              : undefined,
+          ),
+        signal,
       );
       for (const one of watch.seen) {
         if ([rows.a, rows.b].includes(itemIdOf(one.event) ?? "")) {
@@ -720,7 +725,7 @@ describe("a writer while a restore writes", () => {
 
   it(
     "keeps sending the heartbeat while the restore runs",
-    async () => {
+    async ({ signal }) => {
       const beats = await beatReceiver();
       const own = await bootFreshServer("restore-faults-heartbeat", {
         ...DISK_ONLY,
@@ -729,7 +734,7 @@ describe("a writer while a restore writes", () => {
       });
       try {
         // The witness: the heartbeat runs every second before the restore.
-        await beats.more(2, "two heartbeats before the restore");
+        await beats.more(2, "two heartbeats before the restore", signal);
 
         const rows = carrying();
         await own.setFault("hold:restore:before-commit");
@@ -739,7 +744,11 @@ describe("a writer while a restore writes", () => {
         }).restoreArchive(rows.archive);
         await own.waitForHold("hold:restore:before-commit");
         try {
-          await beats.more(3, "three heartbeats while the restore runs");
+          await beats.more(
+            3,
+            "three heartbeats while the restore runs",
+            signal,
+          );
         } finally {
           await own.clearFault();
         }
@@ -801,6 +810,7 @@ describe("a backup asked for while a restore runs", () => {
   let backingUp: FreshServer;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
     // The interval is a year, so once the first scheduled run has ended no
     // other comes during the test.
     backingUp = await bootFreshServer("restore-faults-backup", {
@@ -808,7 +818,7 @@ describe("a backup asked for while a restore runs", () => {
       MARFA_BACKUP_PATH: folder,
       MARFA_BACKUP_INTERVAL_SECONDS: "31536000",
     });
-    await afterFirstScheduledBackup(backingUp);
+    await afterFirstScheduledBackup(backingUp, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterAll(async () => {

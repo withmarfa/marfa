@@ -15,7 +15,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 const SETTINGS = { ...DISK_ONLY, MARFA_BACKUP_INTERVAL_SECONDS: "0" };
 
@@ -91,10 +91,14 @@ async function names(server: FreshServer): Promise<string[]> {
 async function setAndWait(
   server: FreshServer,
   settings: Record<string, string | boolean>,
+  signal: AbortSignal,
 ): Promise<void> {
   await setTo(server, settings);
-  await waitFor("the destination to be in use", async () =>
-    (await ownerOf(server).listBackups()).status === 200 ? true : undefined,
+  await pollUntil(
+    "the destination to be in use",
+    async () =>
+      (await ownerOf(server).listBackups()).status === 200 ? true : undefined,
+    signal,
   );
 }
 
@@ -160,7 +164,7 @@ describe("a destination set or unset through /config", () => {
 
   it(
     "is the one the next restore reads from, whether it is an object store or a backup folder, with a backup in each destination to tell them apart",
-    async () => {
+    async ({ signal }) => {
       for (const make of [objectStore, backupFolder]) {
         const server = await bootFreshServer(
           "backup-destination-set-restore",
@@ -170,9 +174,9 @@ describe("a destination set or unset through /config", () => {
           const owner = ownerOf(server);
           const instance = await instanceIdOf(server);
           const [first, second] = [make(), make()];
-          await setAndWait(server, first.set);
+          await setAndWait(server, first.set, signal);
           const inFirst = await took(server);
-          await setAndWait(server, second.set);
+          await setAndWait(server, second.set, signal);
           const inSecond = await took(server);
 
           await setTo(server, first.set);

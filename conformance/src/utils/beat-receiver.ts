@@ -1,10 +1,10 @@
 import { createServer } from "node:http";
-import { waitFor } from "./wait.js";
+import { pollUntil } from "./wait.js";
 
 export interface BeatReceiver {
   url: string;
   count(): number;
-  more(more: number, what: string, timeoutMs?: number): Promise<void>;
+  more(more: number, what: string, signal: AbortSignal): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -22,12 +22,12 @@ export async function beatReceiver(): Promise<BeatReceiver> {
   return {
     url: `http://127.0.0.1:${String(address.port)}/beat`,
     count: () => received,
-    async more(more, what, timeoutMs = 30_000) {
+    async more(more, what, signal) {
       const target = received + more;
-      await waitFor(
+      await pollUntil(
         what,
         async () => (received >= target ? true : undefined),
-        timeoutMs,
+        signal,
       );
     },
     close: () =>

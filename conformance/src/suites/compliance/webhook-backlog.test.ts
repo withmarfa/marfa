@@ -11,7 +11,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { DAY_MS, MINUTE_MS, movedClock } from "../../utils/moved-clock.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 const LIMIT = 3;
 const REASON =
@@ -181,11 +181,15 @@ async function deliveries(id = webhookId): Promise<WebhookDelivery[]> {
 }
 
 // Scheduling continues after the item write returns.
-const recorded = (count: number) =>
-  waitFor(`${String(count)} deliveries to be recorded`, async () => {
-    const rows = await deliveries();
-    return rows.length >= count ? rows : undefined;
-  });
+const recorded = (count: number, signal: AbortSignal) =>
+  pollUntil(
+    `${String(count)} deliveries to be recorded`,
+    async () => {
+      const rows = await deliveries();
+      return rows.length >= count ? rows : undefined;
+    },
+    signal,
+  );
 
 const withStatus = (rows: WebhookDelivery[], status: string) =>
   rows.filter((row) => row.status === status);
@@ -210,14 +214,16 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "records a delivery past a subscription's pending limit as canceled, with the reason",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       for (let n = 0; n < LIMIT; n += 1) await write(`queued ${String(n)}`);
-      await waitFor("the first attempt to reach the receiver", async () =>
-        hook.bodies.length > 0 ? true : undefined,
+      await pollUntil(
+        "the first attempt to reach the receiver",
+        async () => (hook.bodies.length > 0 ? true : undefined),
+        signal,
       );
       for (let n = 0; n < 2; n += 1)
         unsent.push(await write(`past ${String(n)}`));
-      const rows = await recorded(LIMIT + 2);
+      const rows = await recorded(LIMIT + 2, signal);
       expect(withStatus(rows, "pending")).toHaveLength(LIMIT);
       const canceled = withStatus(rows, "canceled");
       expect(canceled).toHaveLength(2);
@@ -232,12 +238,12 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "keeps the pending deliveries a lowered limit leaves over it, across a restart",
     { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
-    async () => {
+    async ({ signal }) => {
       await configure({ webhook_backlog_deliveries: 1 });
       await server.restart();
       await clock.pause();
       unsent.push(await write("past a lowered limit"));
-      const rows = await recorded(LIMIT + 3);
+      const rows = await recorded(LIMIT + 3, signal);
       expect(withStatus(rows, "pending")).toHaveLength(LIMIT);
       expect(withStatus(rows, "canceled")).toHaveLength(3);
     },
@@ -247,7 +253,7 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "goes on attempting the pending deliveries a lowered limit leaves over it",
     { retry: 0, timeout: 120_000 },
-    async () => {
+    async ({ signal }) => {
       // A quick 503 keeps each attempt from waiting out its timeout.
       hook.refuse();
       const retained = withStatus(await deliveries(), "pending");
@@ -258,7 +264,7 @@ describe("a webhook whose receiver never answers", () => {
         // Past the longest wait, still far short of the day attention waits for.
         await clock.advance((WAITS_S[highest - 1] ?? 0) * 1000 + 1000);
         const before = attempts;
-        attempts = await waitFor(
+        attempts = await pollUntil(
           `attempt round ${String(round)} on every retained delivery`,
           async () => {
             const rows = withStatus(await deliveries(), "pending");
@@ -272,7 +278,7 @@ describe("a webhook whose receiver never answers", () => {
               ? new Map(rows.map((row) => [row.id, row.attempt]))
               : undefined;
           },
-          45_000,
+          signal,
         );
       }
       hook.hold();
@@ -284,12 +290,15 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "lists a webhook in attention once every recorded attempt has failed for a day",
     { retry: 0, timeout: 60_000 },
-    async () => {
+    async ({ signal }) => {
       for (const id of others) {
-        await waitFor(`a failed attempt to ${id}`, async () =>
-          (await deliveries(id)).some((row) => row.attempt >= 1)
-            ? true
-            : undefined,
+        await pollUntil(
+          `a failed attempt to ${id}`,
+          async () =>
+            (await deliveries(id)).some((row) => row.attempt >= 1)
+              ? true
+              : undefined,
+          signal,
         );
       }
       await clock.advance(DAY_MS - 10 * MINUTE_MS);
@@ -342,15 +351,15 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "drains the backlog once the receiver answers, clears the webhook from attention and queues the next delivery",
     { retry: 0, timeout: 120_000 },
-    async () => {
+    async ({ signal }) => {
       hook.recover();
-      await waitFor(
+      await pollUntil(
         "the backlog to drain",
         async () =>
           withStatus(await deliveries(), "pending").length === 0
             ? true
             : undefined,
-        60_000,
+        signal,
       );
       expect(withStatus(await deliveries(), "succeeded")).toHaveLength(LIMIT);
       expect(await listedInAttention(), "after a success").toBe(false);
@@ -363,12 +372,13 @@ describe("a webhook whose receiver never answers", () => {
 
       const earlier = new Set((await deliveries()).map((row) => row.id));
       const sent = await write("after the receiver recovered");
-      const next = await waitFor(
+      const next = await pollUntil(
         "the delivery after the backlog drained to be recorded succeeded",
         async () =>
           (await deliveries()).find(
             (row) => !earlier.has(row.id) && row.status === "succeeded",
           ),
+        signal,
       );
       expect(next.attempt).toBe(1);
       expect(hook.bodies.some((body) => body.includes(sent))).toBe(true);
@@ -382,22 +392,26 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "records a delivery past a subscription's pending bytes as canceled, with the reason",
     { retry: 0, timeout: 60_000 },
-    async () => {
+    async ({ signal }) => {
       hook.hold();
       const held = await write(`held ${LARGE}`);
-      await waitFor("the held delivery to reach the receiver", async () =>
-        hook.bodies.some((sent) => sent.includes(held)) ? true : undefined,
+      await pollUntil(
+        "the held delivery to reach the receiver",
+        async () =>
+          hook.bodies.some((sent) => sent.includes(held)) ? true : undefined,
+        signal,
       );
       // Each payload fits alone under this limit.
       await configure({ webhook_backlog_bytes: 1.5 * LARGE.length });
       const before = withStatus(await deliveries(), "canceled").length;
       const id = await write(`past ${LARGE}`);
-      const canceled = await waitFor(
+      const canceled = await pollUntil(
         "the delivery past the bytes",
         async () => {
           const rows = withStatus(await deliveries(), "canceled");
           return rows.length > before ? rows : undefined;
         },
+        signal,
       );
       expect(canceled).toHaveLength(before + 1);
       for (const row of canceled) {
@@ -412,8 +426,13 @@ describe("a webhook whose receiver never answers", () => {
       hook.recover();
       await configure({ webhook_backlog_bytes: 64 * 1024 * 1024 });
       const sentinel = await write("after the bytes limit rose");
-      await waitFor("the sentinel's delivery", async () =>
-        hook.bodies.some((sent) => sent.includes(sentinel)) ? true : undefined,
+      await pollUntil(
+        "the sentinel's delivery",
+        async () =>
+          hook.bodies.some((sent) => sent.includes(sentinel))
+            ? true
+            : undefined,
+        signal,
       );
       expect(hook.bodies.some((sent) => sent.includes(id))).toBe(false);
     },
@@ -423,14 +442,17 @@ describe("a webhook whose receiver never answers", () => {
   it(
     "refuses a redelivery past a subscription's pending limit with 409 backlog_full, keeping the delivery failed",
     { retry: 0, timeout: 120_000 },
-    async () => {
+    async ({ signal }) => {
       const doomed = await subscribe(failing.url("redelivered"));
       await write("given up on");
       const attempted = (n: number, status: string) =>
-        waitFor(`attempt ${String(n)} to be recorded ${status}`, async () =>
-          (await deliveries(doomed)).find(
-            (row) => row.attempt === n && row.status === status,
-          ),
+        pollUntil(
+          `attempt ${String(n)} to be recorded ${status}`,
+          async () =>
+            (await deliveries(doomed)).find(
+              (row) => row.attempt === n && row.status === status,
+            ),
+          signal,
         );
       for (const [index, wait] of WAITS_S.entries()) {
         await attempted(index + 1, "pending");
@@ -438,10 +460,13 @@ describe("a webhook whose receiver never answers", () => {
       }
       const given = await attempted(8, "failed");
       await write("queued behind it");
-      await waitFor("a second delivery pending", async () =>
-        withStatus(await deliveries(doomed), "pending").length === 1
-          ? true
-          : undefined,
+      await pollUntil(
+        "a second delivery pending",
+        async () =>
+          withStatus(await deliveries(doomed), "pending").length === 1
+            ? true
+            : undefined,
+        signal,
       );
       await configure({ webhook_backlog_deliveries: 1 });
 

@@ -34,7 +34,7 @@ afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 describe("a minimum of copies above the default", () => {
   it(
     "reports the minimum beside the stores and refuses a drop that would leave fewer copies",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-min-copies", {
         ...ownObjectStore(),
         MARFA_BLOB_MIN_COPIES: "2",
@@ -49,7 +49,7 @@ describe("a minimum of copies above the default", () => {
         "text/plain",
       );
       expect(upload.status).toBe(201);
-      await whenCopied(operator, [upload.data.hash]);
+      await whenCopied(operator, [upload.data.hash], signal);
 
       for (const store of stores.data.data) {
         const refused = await operator.deleteBlobCopy(
@@ -77,7 +77,7 @@ describe("a minimum of copies above the default", () => {
 describe("a stored setting that decides a deletion and does not read", () => {
   it(
     "refuses a drop 500 while blob_min_copies does not read, ahead of the minimum's 409, and keeps the copy",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot(
         "blob-store-unreadable-minimum",
         ownObjectStore(),
@@ -88,7 +88,7 @@ describe("a stored setting that decides a deletion and does not read", () => {
       );
       expect(upload.status).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
+      await whenCopied(operator, [hash], signal);
       const stores = await operator.listBlobStores();
       const disk = stores.data.data.find((store) => store.kind === "disk")!;
       const kinds = async () =>
@@ -260,7 +260,7 @@ describe("an orphan report that holds blobs from more than one run", () => {
 describe("an app's access token", () => {
   it(
     "is refused the management operations on the stores, the report and the jobs, and the copy stays",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot("blob-store-app-token", {
         ...ownObjectStore(),
       });
@@ -274,7 +274,7 @@ describe("an app's access token", () => {
       );
       expect(upload.status).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
+      await whenCopied(operator, [hash], signal);
       const stores = (await operator.listBlobStores()).data.data;
       const s3 = stores.find((store) => store.kind === "s3")!;
 

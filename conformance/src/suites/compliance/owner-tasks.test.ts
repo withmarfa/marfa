@@ -28,7 +28,7 @@ import {
   quiet,
   writerOf,
 } from "../../utils/moved-clock.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, with a backup folder so the backup doors answer past their access check.
 let server: FreshServer;
@@ -1284,7 +1284,9 @@ describe("the owner tasks at /mcp/admin", () => {
     expect(read.connector.read_only_types_left_out).toBeUndefined();
   });
 
-  it("lists a file's copies through the files tool, as the API does", async () => {
+  it("lists a file's copies through the files tool, as the API does", async ({
+    signal,
+  }) => {
     const { key } = await mint({
       ...EVERY_TYPE,
       permissions: ["blobs.manage"],
@@ -1307,10 +1309,16 @@ describe("the owner tasks at /mcp/admin", () => {
       }[];
     // The upload wakes replication, which places the backup folder's copy
     // on its own clock: read once both stores hold one.
-    const settled = await waitFor("the backup folder's copy", async () => {
-      const copies = await copiesOf();
-      return copies.some((copy) => copy.kind === "folder") ? copies : undefined;
-    });
+    const settled = await pollUntil(
+      "the backup folder's copy",
+      async () => {
+        const copies = await copiesOf();
+        return copies.some((copy) => copy.kind === "folder")
+          ? copies
+          : undefined;
+      },
+      signal,
+    );
     const listed = toolResult(
       await callTool(connection, "marfa_files", { hash }),
     ) as { copies: { store_id: string }[] };

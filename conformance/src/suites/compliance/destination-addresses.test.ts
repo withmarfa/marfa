@@ -17,9 +17,8 @@ import {
   runJob,
   storeByName,
 } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
-  COLLECTOR_BUDGET_MS,
   COLLECTOR_TEST_TIMEOUT_MS,
   startFaultSinks,
 } from "../../utils/fault-sinks.js";
@@ -296,7 +295,7 @@ describe("where the server may send", () => {
 
   it(
     "sends no exception report to a name that leads to a private address until the switch is on",
-    async () => {
+    async ({ signal }) => {
       const sinks = await startFaultSinks();
       const server = await bootFreshServer("switch-posthog", PUBLIC_ONLY);
       try {
@@ -326,13 +325,13 @@ describe("where the server may send", () => {
         await setFrom(socketOf(server), { [SWITCH]: true });
         const sent = `posthog-sent-${randomUUID()}`;
         await fail(sent);
-        await waitFor(
+        await pollUntil(
           "the exception sent once the switch is on",
           async () =>
             sinks
               .sentExceptions()
               .find((event) => event.properties.request_id === sent),
-          COLLECTOR_BUDGET_MS,
+          signal,
         );
         expect(
           sinks.sentExceptions().map((event) => event.properties.request_id),
@@ -347,7 +346,7 @@ describe("where the server may send", () => {
 
   it(
     "takes an object store on a private address once a write to /config turns the switch on, and not before",
-    async () => {
+    async ({ signal }) => {
       const endpoint = process.env.MARFA_OBJECT_STORE_ENDPOINT;
       const bucket = process.env.MARFA_OBJECT_STORE_BUCKET;
       if (!endpoint || !bucket) {
@@ -388,26 +387,38 @@ describe("where the server may send", () => {
           ...store,
           object_store_endpoint: byName(endpoint),
         });
-        const unusable = await waitFor("the store to be unusable", async () => {
-          const said = await backups();
-          return said.reason === "destination_unusable" ? said : undefined;
-        });
+        const unusable = await pollUntil(
+          "the store to be unusable",
+          async () => {
+            const said = await backups();
+            return said.reason === "destination_unusable" ? said : undefined;
+          },
+          signal,
+        );
         expect(unusable.status).toBe("failing");
 
         await setFrom(socket, { [SWITCH]: true });
-        await waitFor("the object store to be in use", async () => {
-          const said = await backups();
-          return said.destination === "bucket" &&
-            said.reason !== "destination_unusable"
-            ? true
-            : undefined;
-        });
+        await pollUntil(
+          "the object store to be in use",
+          async () => {
+            const said = await backups();
+            return said.destination === "bucket" &&
+              said.reason !== "destination_unusable"
+              ? true
+              : undefined;
+          },
+          signal,
+        );
         const upload = await working.uploadBlob(
           bytesOf("kept in a private store", 64),
           "text/plain",
         );
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
-        await replicateUntilCaughtUp(operator, "the file's copy in the store");
+        await replicateUntilCaughtUp(
+          operator,
+          "the file's copy in the store",
+          signal,
+        );
         expect(
           (await operator.listBlobCopies(upload.data.hash)).data.data,
         ).toHaveLength(2);
@@ -420,7 +431,7 @@ describe("where the server may send", () => {
 
   it(
     "reaches an object store by virtual host at the bucket before the endpoint's host, and not while that host leads to a private address",
-    async () => {
+    async ({ signal }) => {
       const endpoint = process.env.MARFA_OBJECT_STORE_ENDPOINT;
       const bucket = process.env.MARFA_OBJECT_STORE_BUCKET;
       if (!endpoint || !bucket) {
@@ -460,23 +471,31 @@ describe("where the server may send", () => {
           ...settings,
           object_store_prefix: `fixture-${randomUUID()}`,
         });
-        const unusable = await waitFor("the store to be unusable", async () => {
-          const said = await backups();
-          return said.reason === "destination_unusable" ? said : undefined;
-        });
+        const unusable = await pollUntil(
+          "the store to be unusable",
+          async () => {
+            const said = await backups();
+            return said.reason === "destination_unusable" ? said : undefined;
+          },
+          signal,
+        );
         expect(unusable.status).toBe("failing");
 
         // The witness: the same store, its host judged public, is taken.
         await server.setFault(`${host}=${PUBLIC_ADDRESS}>127.0.0.1`);
         const prefix = `fixture-${randomUUID()}`;
         await setFrom(socket, { ...settings, object_store_prefix: prefix });
-        await waitFor("the object store to be in use", async () => {
-          const said = await backups();
-          return said.destination === "bucket" &&
-            said.reason !== "destination_unusable"
-            ? true
-            : undefined;
-        });
+        await pollUntil(
+          "the object store to be in use",
+          async () => {
+            const said = await backups();
+            return said.destination === "bucket" &&
+              said.reason !== "destination_unusable"
+              ? true
+              : undefined;
+          },
+          signal,
+        );
         const bytes = bytesOf("kept in a store reached by its host", 128);
         const upload = await working.uploadBlob(bytes, "text/plain");
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
@@ -485,7 +504,11 @@ describe("where the server may send", () => {
           properties: { body: `![blob](${upload.data.hash})` },
         });
         expect(note.status, JSON.stringify(note.error)).toBe(201);
-        await replicateUntilCaughtUp(operator, "the file's copy in the store");
+        await replicateUntilCaughtUp(
+          operator,
+          "the file's copy in the store",
+          signal,
+        );
         expect(
           (await operator.listBlobCopies(upload.data.hash)).data.data,
         ).toHaveLength(2);

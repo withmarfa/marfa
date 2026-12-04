@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { expect } from "vitest";
 import { MarfaClient } from "../client/api.js";
 import type { FreshServer } from "./fresh-server.js";
-import { waitFor } from "./wait.js";
+import { pollUntil } from "./wait.js";
 
 export const DISK_ONLY: Record<string, string> = {
   MARFA_OBJECT_STORE_BUCKET: "",
@@ -117,17 +117,22 @@ export async function runJob<T = Record<string, number>>(
 export async function replicateUntilCaughtUp(
   operator: MarfaClient,
   what: string,
+  signal: AbortSignal,
 ): Promise<void> {
-  await waitFor(what, async () => {
-    const run = await runJob<{ remaining: number }>(
-      operator,
-      "blob-replicate",
-      "either",
-    );
-    if (run.result.remaining !== 0) return undefined;
-    expect(run.outcome).toBe("succeeded");
-    return true;
-  });
+  await pollUntil(
+    what,
+    async () => {
+      const run = await runJob<{ remaining: number }>(
+        operator,
+        "blob-replicate",
+        "either",
+      );
+      if (run.result.remaining !== 0) return undefined;
+      expect(run.outcome).toBe("succeeded");
+      return true;
+    },
+    signal,
+  );
 }
 
 export function bytesOf(words: string, size: number): Uint8Array {
@@ -152,22 +157,30 @@ export async function nextMillisecond(): Promise<void> {
   }
 }
 
-export async function replicationIdle(operator: MarfaClient): Promise<void> {
-  await waitFor("replication to go idle", async () => {
-    const jobs = (await operator.listHousekeeping()).data.data;
-    const job = jobs.find((row) => row.name === "blob-replicate");
-    return job !== undefined &&
-      job.running_since === null &&
-      Date.parse(job.next_run_at) > Date.now() + 60_000
-      ? true
-      : undefined;
-  });
+export async function replicationIdle(
+  operator: MarfaClient,
+  signal: AbortSignal,
+): Promise<void> {
+  await pollUntil(
+    "replication to go idle",
+    async () => {
+      const jobs = (await operator.listHousekeeping()).data.data;
+      const job = jobs.find((row) => row.name === "blob-replicate");
+      return job !== undefined &&
+        job.running_since === null &&
+        Date.parse(job.next_run_at) > Date.now() + 60_000
+        ? true
+        : undefined;
+    },
+    signal,
+  );
 }
 
 export async function leaveBacklog(
   operator: MarfaClient,
   working: MarfaClient,
   contents: readonly Uint8Array[],
+  signal: AbortSignal,
 ): Promise<string[]> {
   const stores = (await operator.listBlobStores()).data.data;
   const s3 = stores.find((store) => store.kind === "s3")!;
@@ -179,13 +192,16 @@ export async function leaveBacklog(
     hashes.push(upload.data.hash);
   }
   for (const hash of hashes) {
-    await waitFor(`the object store's copy of ${hash}`, async () =>
-      (await operator.listBlobCopies(hash)).data.data.length === 2
-        ? true
-        : undefined,
+    await pollUntil(
+      `the object store's copy of ${hash}`,
+      async () =>
+        (await operator.listBlobCopies(hash)).data.data.length === 2
+          ? true
+          : undefined,
+      signal,
     );
   }
-  await replicationIdle(operator);
+  await replicationIdle(operator, signal);
   for (const hash of hashes) {
     const dropped = await operator.deleteBlobCopy(hash, s3.id);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
@@ -196,12 +212,16 @@ export async function leaveBacklog(
 export async function whenCopied(
   operator: MarfaClient,
   hashes: readonly string[],
+  signal: AbortSignal,
 ): Promise<void> {
   for (const hash of hashes) {
-    await waitFor(`the object store's copy of ${hash}`, async () =>
-      (await operator.listBlobCopies(hash)).data.data.length === 2
-        ? true
-        : undefined,
+    await pollUntil(
+      `the object store's copy of ${hash}`,
+      async () =>
+        (await operator.listBlobCopies(hash)).data.data.length === 2
+          ? true
+          : undefined,
+      signal,
     );
   }
 }

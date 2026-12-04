@@ -7,7 +7,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollWithin } from "../../utils/wait.js";
 
 let server: FreshServer;
 let receiver: Receiver;
@@ -26,7 +26,7 @@ afterAll(async () => {
 it(
   "delivers the next fan-out within ordinary latency after 50,000 bulk items",
   { retry: 0, timeout: 300_000 },
-  async () => {
+  async ({ signal }) => {
     const client = new MarfaClient({
       baseUrl: server.apiUrl,
       apiKey: server.workingKey,
@@ -45,10 +45,11 @@ it(
       return answer.data.item.id;
     };
     const delivered = async (id: string) =>
-      waitFor(
+      pollWithin(
+        5_000,
         `webhook for ${id}`,
         async () => receiver.received.find((row) => row.body.includes(id)),
-        5_000,
+        signal,
       );
     const witness = await write("ordinary latency witness");
     await delivered(witness);

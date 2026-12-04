@@ -22,7 +22,7 @@ import {
 } from "../../utils/moved-clock.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollWithin } from "../../utils/wait.js";
 
 // The age of a record is a clock a fixture cannot wait out, so each case writes, moves the server's clock and runs the jobs.
 
@@ -298,7 +298,7 @@ describe("a positive retention", () => {
 describe("a bin holding more than one run of trash-purge removes", () => {
   it(
     "empties it without waiting the job's interval for each batch, and audits every run",
-    async () => {
+    async ({ signal }) => {
       // The interval is out of reach and the scheduler polls, so every run
       // after the one this case asks for is one the server scheduled for
       // itself.
@@ -365,10 +365,11 @@ describe("a bin holding more than one run of trash-purge removes", () => {
       const removed = (first.result as { deleted: number }).deleted;
       expect(removed).toBeGreaterThan(0);
 
-      await waitFor(
+      await pollWithin(
+        30_000,
         "the server to run trash-purge again until the bin was empty",
         async () => ((await inBin()) === 0 ? true : undefined),
-        30_000,
+        signal,
       );
 
       const audited = await operatorOf(server).listAudit({

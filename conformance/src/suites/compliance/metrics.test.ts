@@ -157,7 +157,9 @@ describe("the instance's metrics", () => {
     });
   });
 
-  it("counts blobs and bytes by media type including blobs kept only in S3", async () => {
+  it("counts blobs and bytes by media type including blobs kept only in S3", async ({
+    signal,
+  }) => {
     const server = await bootFreshServer("metrics-kinds", ownObjectStore());
     onTestFinished(() => server.stop());
     // Keep scheduled replication from replacing the disk copy.
@@ -184,7 +186,7 @@ describe("the instance's metrics", () => {
       const uploaded = await working.uploadBlob(new Uint8Array(size), type);
       expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
     }
-    await replicateUntilCaughtUp(operator, "the object store copies");
+    await replicateUntilCaughtUp(operator, "the object store copies", signal);
     const before = await operator.listBlobCopies(imageHash);
     expect(before.status, JSON.stringify(before.error)).toBe(200);
     const disk = before.data.data.find((copy) => copy.kind === "disk");

@@ -57,11 +57,12 @@ describe("a backup the object store does not take", () => {
   let server: FreshServer;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
     server = await bootFreshServer("backup-unreachable", {
       ...store,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
-    await afterFirstScheduledBackup(server);
+    await afterFirstScheduledBackup(server, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -138,12 +139,13 @@ describe("a backup cut short", () => {
   let large: { id: string; version: number } | undefined;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
     server = await bootFreshServer("backup-cut-short", {
       ...store,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
       MARFA_TEST_TUNING: "blob_read_idle_ms=1000",
     });
-    await afterFirstScheduledBackup(server);
+    await afterFirstScheduledBackup(server, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -247,7 +249,9 @@ describe("a backup cut short", () => {
 });
 
 describe("a file no store can give, in a backup to the object store", () => {
-  it("puts the backup, names the file lost and in health, and clears health with the next backup that loses none", async () => {
+  it("puts the backup, names the file lost and in health, and clears health with the next backup that loses none", async ({
+    signal,
+  }) => {
     const store = ownObjectStore();
     const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backup-lost-file", {
@@ -255,7 +259,7 @@ describe("a file no store can give, in a backup to the object store", () => {
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
     try {
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       await server.setFault("hold:housekeeping:blob-replicate");
       const { working } = clientsFor(server);
       const uploaded = await working.uploadBlob(
@@ -303,12 +307,12 @@ describe("a scheduled run after a backup put without a file", () => {
   let server: FreshServer;
 
   // A server each: a file one test leaves gone would be lost to the next one's backups.
-  beforeEach(async () => {
+  beforeEach(async ({ signal }) => {
     server = await bootFreshServer("backup-lacking", {
       ...store,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
-    await afterFirstScheduledBackup(server);
+    await afterFirstScheduledBackup(server, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterEach(async () => {

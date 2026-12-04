@@ -9,7 +9,7 @@ import {
   cleanup,
   getManagementClient,
 } from "../../utils/setup.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver } from "../../utils/webhook-receiver.js";
 import { createNote } from "../../generators/items.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
@@ -168,7 +168,7 @@ describe("audit log", () => {
     expect(edges.data.data).toEqual([]);
   });
 
-  it("sorts entries by kind, each into exactly one", async () => {
+  it("sorts entries by kind, each into exactly one", async ({ signal }) => {
     const { id, since: seeded } = await seedHolding(`audit-kind-${ctx.runId}`);
     const since = justBefore(seeded);
     const minted = await client.createKey({
@@ -220,7 +220,7 @@ describe("audit log", () => {
       expect(upload.ok, JSON.stringify(upload.error)).toBe(true);
       const purge = `blob.purge:${upload.data.hash}`;
       const operator = getManagementClient();
-      await waitFor(
+      await pollUntil(
         "the sweep to purge the orphaned upload",
         async () => {
           await operator.runHousekeeping("blob-orphans");
@@ -228,7 +228,7 @@ describe("audit log", () => {
             ? true
             : undefined;
         },
-        30_000,
+        signal,
       );
       const housekeeping = await idsOf("housekeeping");
       for (const entry of Object.values(own))

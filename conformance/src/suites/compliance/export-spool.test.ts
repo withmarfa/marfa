@@ -7,7 +7,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Each case holds an export open before it ends it, so an empty folder shows cleanup and not an export that keeps nothing on disk.
 let server: FreshServer | undefined;
@@ -51,25 +51,31 @@ async function heldOpen(): Promise<{
   return { response, controller };
 }
 
-const emptied = (what: string) =>
-  waitFor(what, async () =>
-    (await spooled()).length === 0 ? true : undefined,
+const emptied = (what: string, signal: AbortSignal) =>
+  pollUntil(
+    what,
+    async () => ((await spooled()).length === 0 ? true : undefined),
+    signal,
   );
 
 describe("what an archive export leaves on disk", () => {
-  it("leaves nothing in the spool once the whole archive has been read", async () => {
+  it("leaves nothing in the spool once the whole archive has been read", async ({
+    signal,
+  }) => {
     expect(await spooled()).toEqual([]);
     const { response } = await heldOpen();
     const body = new Uint8Array(await response.arrayBuffer());
     expect(body.length).toBeGreaterThan(24 * 1024 * 1024);
-    await emptied("the spool to empty after a complete read");
+    await emptied("the spool to empty after a complete read", signal);
   });
 
-  it("leaves nothing in the spool once the client has left", async () => {
+  it("leaves nothing in the spool once the client has left", async ({
+    signal,
+  }) => {
     const { response, controller } = await heldOpen();
     controller.abort();
     await expect(response.arrayBuffer()).rejects.toThrow();
-    await emptied("the spool to empty after the client left");
+    await emptied("the spool to empty after the client left", signal);
   });
 
   it("keeps the spool of an export a stopped process was writing until the next start, and then clears it", async () => {

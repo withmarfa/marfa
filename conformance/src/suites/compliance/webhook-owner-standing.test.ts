@@ -10,7 +10,7 @@ import {
 import { controlRequest } from "../../utils/control-request.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
 import { HOUR_MS, MINUTE_MS, movedClock } from "../../utils/moved-clock.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // A server of its own, because a key's expiry is reached by moving the server's clock, and the case that needs an app's token, which also needs the instance's one owner, comes first so its token is made before the move ages it.
@@ -19,9 +19,9 @@ let clock: ReturnType<typeof movedClock>;
 let receiver: Receiver;
 const failing = new Set<string>();
 
-it.each(["create", "update", "delete", "delivery.redeliver"])(
+it.for(["create", "update", "delete", "delivery.redeliver"])(
   "rechecks webhooks.manage inside %s",
-  async (action) => {
+  async (action, { signal }) => {
     for (const narrow of [false, true]) {
       const admin = client(server!.workingKey);
       const key = await admin.createKey({
@@ -43,10 +43,14 @@ it.each(["create", "update", "delete", "delivery.redeliver"])(
           url: receiver.hookUrl("race-failed"),
         });
         await note("redelivery race");
-        delivery = await waitFor("failed delivery", async () => {
-          const rows = await maker.listWebhookDeliveries(hook.data.id);
-          return rows.data.data.find((row) => row.status === "failed")?.id;
-        });
+        delivery = await pollUntil(
+          "failed delivery",
+          async () => {
+            const rows = await maker.listWebhookDeliveries(hook.data.id);
+            return rows.data.data.find((row) => row.status === "failed")?.id;
+          },
+          signal,
+        );
       }
       const send = () =>
         action === "create"
@@ -202,7 +206,9 @@ describe("a subscription whose credential stops standing", () => {
     ).toBe(false);
   });
 
-  it("delivers nothing more once the key that registered the subscription expires", async () => {
+  it("delivers nothing more once the key that registered the subscription expires", async ({
+    signal,
+  }) => {
     const minted = await client(server!.workingKey).createKey({
       label: "expiring-owner",
       source: "webhook-owner-standing-expiring",
@@ -229,15 +235,19 @@ describe("a subscription whose credential stops standing", () => {
     // expires: the receiver fails it until the file says otherwise.
     failing.add("/hook/expiry-retrying");
     const waiting = await note("expiry-waiting");
-    const pending = await waitFor("the retry to be waiting", async () => {
-      const rows = await owner().listWebhookDeliveries(retrying);
-      return rows.data.data.find(
-        (row) =>
-          row.status === "pending" &&
-          row.attempt >= 1 &&
-          sentTo("expiry-retrying").some((r) => r.body.includes(waiting)),
-      );
-    });
+    const pending = await pollUntil(
+      "the retry to be waiting",
+      async () => {
+        const rows = await owner().listWebhookDeliveries(retrying);
+        return rows.data.data.find(
+          (row) =>
+            row.status === "pending" &&
+            row.attempt >= 1 &&
+            sentTo("expiry-retrying").some((r) => r.body.includes(waiting)),
+        );
+      },
+      signal,
+    );
     // Paused, the receiver can answer well before the key expires without the
     // one-second retry landing first.
     await clock.pause();
@@ -257,13 +267,17 @@ describe("a subscription whose credential stops standing", () => {
     await receiver.waitFor(
       (r) => r.path === "/hook/expiry-sentinel" && r.body.includes(after),
     );
-    await waitFor("the waiting retry to settle", async () => {
-      const stored = await localDeliveries(retrying);
-      return stored.status === 404 ||
-        stored.rows.find((row) => row.id === pending.id)?.status !== "pending"
-        ? true
-        : undefined;
-    });
+    await pollUntil(
+      "the waiting retry to settle",
+      async () => {
+        const stored = await localDeliveries(retrying);
+        return stored.status === 404 ||
+          stored.rows.find((row) => row.id === pending.id)?.status !== "pending"
+          ? true
+          : undefined;
+      },
+      signal,
+    );
 
     expect(
       sentTo("expiry-live").some((r) => r.body.includes(after)),
@@ -282,7 +296,9 @@ describe("a subscription whose credential stops standing", () => {
     }
   });
 
-  it("settles each pending delivery as failed when the stored record of its key does not read, and delivers again once the key reads", async () => {
+  it("settles each pending delivery as failed when the stored record of its key does not read, and delivers again once the key reads", async ({
+    signal,
+  }) => {
     const minted = await client(server!.workingKey).createKey({
       label: "unread-owner",
       source: "webhook-owner-standing-unread",
@@ -306,7 +322,7 @@ describe("a subscription whose credential stops standing", () => {
     try {
       await note("unread-first");
       await note("unread-second");
-      const waiting = await waitFor(
+      const waiting = await pollUntil(
         "both first attempts to be recorded",
         async () => {
           const rows = (await owner.listWebhookDeliveries(hook)).data.data;
@@ -315,6 +331,7 @@ describe("a subscription whose credential stops standing", () => {
             ? rows
             : undefined;
         },
+        signal,
       );
       const attemptsBefore = new Map(
         waiting.map((row) => [row.id, row.attempt]),
@@ -324,13 +341,17 @@ describe("a subscription whose credential stops standing", () => {
 
       storeExpiry("0");
       await clock.advance(10 * MINUTE_MS);
-      const settled = await waitFor("both deliveries to settle", async () => {
-        const stored = await localDeliveries(hook);
-        return stored.rows.length === 2 &&
-          stored.rows.every((row) => row.status !== "pending")
-          ? stored.rows
-          : undefined;
-      });
+      const settled = await pollUntil(
+        "both deliveries to settle",
+        async () => {
+          const stored = await localDeliveries(hook);
+          return stored.rows.length === 2 &&
+            stored.rows.every((row) => row.status !== "pending")
+            ? stored.rows
+            : undefined;
+        },
+        signal,
+      );
       for (const row of settled) {
         expect(row.status).toBe("failed");
         expect(row.error).toBe(
@@ -357,12 +378,15 @@ describe("a subscription whose credential stops standing", () => {
       );
       expect(redelivered.status).toBe(202);
       const redeliveredId = settled[0]!.id;
-      await waitFor("the redelivery to reach the receiver", async () =>
-        sentTo("unread-hook")
-          .slice(sentBefore)
-          .some((r) => JSON.parse(r.body).delivery_id === redeliveredId)
-          ? true
-          : undefined,
+      await pollUntil(
+        "the redelivery to reach the receiver",
+        async () =>
+          sentTo("unread-hook")
+            .slice(sentBefore)
+            .some((r) => JSON.parse(r.body).delivery_id === redeliveredId)
+            ? true
+            : undefined,
+        signal,
       );
       const after = await note("unread-after");
       await receiver.waitFor(

@@ -12,7 +12,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { HOLD, mark, seed } from "../../utils/bulk-jobs.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver } from "../../utils/webhook-receiver.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
@@ -402,7 +402,9 @@ describe("a write whose audit entry cannot be recorded", () => {
 });
 
 describe("a redelivery whose audit entry cannot be recorded", () => {
-  it("leaves the failed delivery unchanged, queues nothing and records nothing, and a retry is accepted", async () => {
+  it("leaves the failed delivery unchanged, queues nothing and records nothing, and a retry is accepted", async ({
+    signal,
+  }) => {
     const refusal = await startReceiver({ status: 400 });
     try {
       const webhook = await working.createWebhook({
@@ -423,12 +425,16 @@ describe("a redelivery whose audit entry cannot be recorded", () => {
       const deliveryId = (JSON.parse(first.body) as { delivery_id: string })
         .delivery_id;
       const delivery = () =>
-        waitFor("the delivery's dead letter", async () => {
-          const listed = await working.listWebhookDeliveries(webhook.data.id);
-          return listed.data.data.find(
-            (row) => row.id === deliveryId && row.status === "failed",
-          );
-        });
+        pollUntil(
+          "the delivery's dead letter",
+          async () => {
+            const listed = await working.listWebhookDeliveries(webhook.data.id);
+            return listed.data.data.find(
+              (row) => row.id === deliveryId && row.status === "failed",
+            );
+          },
+          signal,
+        );
       const failed = await delivery();
       expect(failed).toMatchObject({ status_code: 400, attempt: 1 });
       const path = `/webhooks/${webhook.data.id}/deliveries/${deliveryId}/redeliver`;

@@ -16,7 +16,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // The run's object store listens on loopback, reached by the name `localhost`, which only a lookup can judge; the resolver fault scripts that lookup as public.
 const SWITCH = "allow_private_addresses";
@@ -76,14 +76,22 @@ async function objectStores(operator: MarfaClient): Promise<BlobStoreRow[]> {
 
 async function refusedHealth(
   operator: MarfaClient,
+  signal: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  return waitFor("health to say the store cannot be used", async () => {
-    const said = await backups(operator);
-    return said.reason === "destination_unusable" ? said : undefined;
-  });
+  return pollUntil(
+    "health to say the store cannot be used",
+    async () => {
+      const said = await backups(operator);
+      return said.reason === "destination_unusable" ? said : undefined;
+    },
+    signal,
+  );
 }
 
-async function attachedByName(server: FreshServer): Promise<string> {
+async function attachedByName(
+  server: FreshServer,
+  signal: AbortSignal,
+): Promise<string> {
   const endpoint = process.env.MARFA_OBJECT_STORE_ENDPOINT;
   const bucket = process.env.MARFA_OBJECT_STORE_BUCKET;
   if (!endpoint || !bucket) {
@@ -104,20 +112,28 @@ async function attachedByName(server: FreshServer): Promise<string> {
     object_store_path_style: true,
     object_store_prefix: `fixture-${randomUUID()}`,
   });
-  await waitFor("the object store to be in use", async () => {
-    const said = await backups(operator);
-    return said.destination === "bucket" &&
-      said.reason !== "destination_unusable"
-      ? true
-      : undefined;
-  });
+  await pollUntil(
+    "the object store to be in use",
+    async () => {
+      const said = await backups(operator);
+      return said.destination === "bucket" &&
+        said.reason !== "destination_unusable"
+        ? true
+        : undefined;
+    },
+    signal,
+  );
   const upload = await working.uploadBlob(
     bytesOf("copied while the switch is on", 128),
     "text/plain",
   );
   expect(upload.status, JSON.stringify(upload.error)).toBe(201);
   await named(working, upload.data.hash);
-  await replicateUntilCaughtUp(operator, "the file's copy in the store");
+  await replicateUntilCaughtUp(
+    operator,
+    "the file's copy in the store",
+    signal,
+  );
   const stores = await objectStores(operator);
   expect(stores).toHaveLength(1);
   return stores[0].id;
@@ -145,11 +161,11 @@ async function stillAttached(
 describe("an object store the address rules refuse", () => {
   it(
     "keeps an object store it attached before attached while the address rules refuse it, says why in health, attention and the store list, purges nothing, and uses the store again once its host is public",
-    async () => {
+    async ({ signal }) => {
       const server = await boot("store-refused");
       try {
         const { operator, working } = clientsFor(server);
-        const id = await attachedByName(server);
+        const id = await attachedByName(server, signal);
         const kept = (await operator.listBlobStores()).data.data.find(
           (store) => store.id === id,
         );
@@ -160,10 +176,14 @@ describe("an object store the address rules refuse", () => {
         );
         expect(first.status, JSON.stringify(first.error)).toBe(201);
         await named(working, first.data.hash);
-        await replicateUntilCaughtUp(operator, "the second file's copy");
+        await replicateUntilCaughtUp(
+          operator,
+          "the second file's copy",
+          signal,
+        );
 
         await setFrom(socketOf(server), { [SWITCH]: false });
-        const refused = await refusedHealth(operator);
+        const refused = await refusedHealth(operator, signal);
         expect(refused.status).toBe("failing");
         expect(String(refused.store_error)).toContain(SWITCH);
         expect(String(refused.store_error)).not.toMatch(/credentials/);
@@ -232,7 +252,11 @@ describe("an object store the address rules refuse", () => {
         expect(cleared.store_error).toBeNull();
         expect(cleared.reason).toBe("turned_off");
         expect((await stillAttached(operator, id)).error).toBeNull();
-        await replicateUntilCaughtUp(operator, "the waiting file's copy");
+        await replicateUntilCaughtUp(
+          operator,
+          "the waiting file's copy",
+          signal,
+        );
         expect(
           (await operator.listBlobCopies(waiting.data.hash)).data.data,
         ).toHaveLength(2);
@@ -254,19 +278,23 @@ describe("an object store the address rules refuse", () => {
 
   it(
     "uses an object store the address rules refused again under its own id once a write to /config turns allow_private_addresses on, with no restart",
-    async () => {
+    async ({ signal }) => {
       const server = await boot("store-refused-switch");
       try {
         const { operator, working } = clientsFor(server);
-        const id = await attachedByName(server);
+        const id = await attachedByName(server, signal);
         await setFrom(socketOf(server), { [SWITCH]: false });
-        await refusedHealth(operator);
+        await refusedHealth(operator, signal);
 
         await setFrom(socketOf(server), { [SWITCH]: true });
-        await waitFor("the store to be used again", async () => {
-          const said = await backups(operator);
-          return said.reason === "turned_off" ? true : undefined;
-        });
+        await pollUntil(
+          "the store to be used again",
+          async () => {
+            const said = await backups(operator);
+            return said.reason === "turned_off" ? true : undefined;
+          },
+          signal,
+        );
         expect((await stillAttached(operator, id)).error).toBeNull();
         const upload = await working.uploadBlob(
           bytesOf("copied once the switch is on again", 128),
@@ -274,7 +302,11 @@ describe("an object store the address rules refuse", () => {
         );
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         await named(working, upload.data.hash);
-        await replicateUntilCaughtUp(operator, "the file's copy in the store");
+        await replicateUntilCaughtUp(
+          operator,
+          "the file's copy in the store",
+          signal,
+        );
         expect(
           (await operator.listBlobCopies(upload.data.hash)).data.data.map(
             (copy) => copy.store_id,
@@ -289,7 +321,7 @@ describe("an object store the address rules refuse", () => {
 
   it(
     "names the credentials fetch, not the store's address, when the address rules refuse it for an object store with no access key, and keeps that store attached",
-    async () => {
+    async ({ signal }) => {
       // No key the run's environment seeds stands in for the one the test clears.
       const server = await boot("store-refused-credentials", {
         MARFA_OBJECT_STORE_ACCESS_KEY_ID: "",
@@ -297,7 +329,7 @@ describe("an object store the address rules refuse", () => {
       });
       try {
         const { operator } = clientsFor(server);
-        const id = await attachedByName(server);
+        const id = await attachedByName(server, signal);
         // The store's own host is judged public, so only the credentials fetch is refused.
         await server.setFault(PUBLIC_AGAIN);
         await setFrom(socketOf(server), {
@@ -305,7 +337,7 @@ describe("an object store the address rules refuse", () => {
           object_store_access_key_id: "",
           object_store_secret_access_key: "",
         });
-        const refused = await refusedHealth(operator);
+        const refused = await refusedHealth(operator, signal);
         expect(refused.status).toBe("failing");
         const error = String(refused.store_error);
         expect(error).toContain(SWITCH);

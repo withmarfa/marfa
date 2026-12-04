@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { onCleanup, tempFolder } from "./temp-folder.js";
-import { waitFor } from "./wait.js";
+import { pollUntil } from "./wait.js";
 
 /** The file at `path` is a small Node program with a shebang and the folder baked in, because the server gives the connector none of its own environment and no shell stands between them. */
 export interface FakeCloudflared {
@@ -18,7 +18,7 @@ export interface FakeCloudflared {
   ready(on: boolean): void;
   refuseNow(tokens: string[]): void;
   starts(): Start[];
-  waitForStarts(count: number, timeoutMs?: number): Promise<Start[]>;
+  waitForStarts(count: number, signal: AbortSignal): Promise<Start[]>;
   uninstall(): void;
   install(): void;
 }
@@ -194,11 +194,11 @@ export function fakeCloudflared(): FakeCloudflared {
       writeFileSync(join(folder, "refuse-now.json"), JSON.stringify(tokens));
     },
     starts,
-    waitForStarts: (count, timeoutMs = 30_000) =>
-      waitFor(
+    waitForStarts: (count, signal) =>
+      pollUntil(
         `${String(count)} starts of the connector`,
         async () => (starts().length >= count ? starts() : undefined),
-        timeoutMs,
+        signal,
         50,
       ),
     uninstall: () => rmSync(path, { force: true }),

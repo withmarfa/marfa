@@ -17,7 +17,7 @@ import {
   sendChunked,
   type RawAnswer,
 } from "../../utils/inbound-sender.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Each fixture boots a server of its own for the settings it names.
 
@@ -218,7 +218,9 @@ describe("the bytes in flight, across bodies", () => {
     return headOf(row);
   }
 
-  it("refuses a body that would pass the bytes in flight summed across bodies, takes one that fills them, and gives back what a body held when it ended or broke off", async () => {
+  it("refuses a body that would pass the bytes in flight summed across bodies, takes one that fills them, and gives back what a body held when it ended or broke off", async ({
+    signal,
+  }) => {
     const prober = await register(server, "in-flight-prober");
     const probe = await endpoint(prober);
     const head4 = await headFor(prober, probe.path, 1000);
@@ -260,7 +262,7 @@ describe("the bytes in flight, across bodies", () => {
       "c".repeat(1700),
     );
     broken.abandon();
-    await waitFor(
+    await pollUntil(
       "the bytes of a broken body to be given back",
       async () =>
         (
@@ -272,7 +274,7 @@ describe("the bytes in flight, across bodies", () => {
         ).status === 202
           ? true
           : undefined,
-      10_000,
+      signal,
       25,
     );
     expect(await sizes(first.owner)).toEqual([1800]);

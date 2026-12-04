@@ -20,7 +20,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 import { damageBlobs } from "../../utils/store-faults.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { faultWaiting } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: a hold acts on every store of its server, and each boot waits for the first scheduled runs so that no run between two steps is one the case did not ask for.
@@ -31,8 +31,8 @@ let working: MarfaClient;
 const JOBS = ["blob-integrity", "blob-replicate", "blob-orphans"];
 const HOLDS = ["hold:blob-has", "hold:blob-read"];
 
-async function jobsIdle(): Promise<void> {
-  await waitFor(
+async function jobsIdle(signal: AbortSignal): Promise<void> {
+  await pollUntil(
     "the first scheduled run of each blob job",
     async () => {
       const jobs = (await operator.listHousekeeping()).data.data;
@@ -47,7 +47,7 @@ async function jobsIdle(): Promise<void> {
         ? true
         : undefined;
     },
-    90_000,
+    signal,
   );
 }
 
@@ -69,6 +69,7 @@ async function objectStore(): Promise<string> {
 
 async function replicated(
   words: string,
+  signal: AbortSignal,
   content = bytesOf(words, 120),
 ): Promise<string> {
   const upload = await working.uploadBlob(content, "text/plain");
@@ -79,12 +80,15 @@ async function replicated(
     properties: { body: `![bytes](${hash})` },
   });
   expect(note.status, JSON.stringify(note.error)).toBe(201);
-  await waitFor(`the object store's copy of ${hash}`, async () =>
-    (await operator.listBlobCopies(hash)).data.data.length === 2
-      ? true
-      : undefined,
+  await pollUntil(
+    `the object store's copy of ${hash}`,
+    async () =>
+      (await operator.listBlobCopies(hash)).data.data.length === 2
+        ? true
+        : undefined,
+    signal,
   );
-  await replicationIdle(operator);
+  await replicationIdle(operator, signal);
   return hash;
 }
 
@@ -97,9 +101,10 @@ function owner(): MarfaClient {
 }
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 90_000);
   server = await bootFreshServer("blob-store-silent", ownObjectStore());
   ({ operator, working } = clientsFor(server));
-  await jobsIdle();
+  await jobsIdle(signal);
 }, FRESH_SERVER_TIMEOUT_MS + 90_000);
 
 afterEach(async () => {
@@ -111,8 +116,10 @@ afterAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 describe("an integrity check while no store answers", () => {
-  it("finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer", async () => {
-    const hash = await replicated("checked while the stores hang");
+  it("finishes, counts each silent store as unreachable, strikes nothing, and checks the copies once the stores answer", async ({
+    signal,
+  }) => {
+    const hash = await replicated("checked while the stores hang", signal);
     // The witness: with the stores answering, both copies are checked.
     expect((await runJob(operator, "blob-integrity")).result).toMatchObject({
       verified: 2,
@@ -149,10 +156,15 @@ describe("an integrity check while no store answers", () => {
 });
 
 describe("a replication run while no store answers", () => {
-  it("finishes, copies nothing, counts the copy in remaining, and makes it once the stores answer", async () => {
-    const [hash] = await leaveBacklog(operator, working, [
-      bytesOf("copied while the stores hang", 120),
-    ]);
+  it("finishes, copies nothing, counts the copy in remaining, and makes it once the stores answer", async ({
+    signal,
+  }) => {
+    const [hash] = await leaveBacklog(
+      operator,
+      working,
+      [bytesOf("copied while the stores hang", 120)],
+      signal,
+    );
 
     await storesHang();
     const run = await runJob(operator, "blob-replicate", "failed");
@@ -176,10 +188,13 @@ describe("health and attention while the object store does not answer", () => {
     "answers health within its deadline, names the store and the files that wait, and clears once the store answers and replication has caught up",
     // The claim is a latency bound: a pass on the second try would pass a slow answer.
     { retry: 0 },
-    async () => {
-      const [hash] = await leaveBacklog(operator, working, [
-        bytesOf("waiting while the store hangs", 120),
-      ]);
+    async ({ signal }) => {
+      const [hash] = await leaveBacklog(
+        operator,
+        working,
+        [bytesOf("waiting while the store hangs", 120)],
+        signal,
+      );
       const quiet = await healthDetail(server);
       expect(quiet.backups).toMatchObject({ status: "ok", store_error: null });
 
@@ -210,6 +225,7 @@ describe("health and attention while the object store does not answer", () => {
       await replicateUntilCaughtUp(
         operator,
         "the object store's copy once it answers",
+        signal,
       );
       await runJob(operator, "blob-replicate");
       expect((await operator.listBlobCopies(hash!)).data.data).toHaveLength(2);
@@ -223,10 +239,15 @@ describe("health and attention while the object store does not answer", () => {
     },
   );
 
-  it("tells one file the object store refused as files waiting for their copy, not as a store that is gone", async () => {
-    const [hash] = await leaveBacklog(operator, working, [
-      bytesOf("refused by the object store", 120),
-    ]);
+  it("tells one file the object store refused as files waiting for their copy, not as a store that is gone", async ({
+    signal,
+  }) => {
+    const [hash] = await leaveBacklog(
+      operator,
+      working,
+      [bytesOf("refused by the object store", 120)],
+      signal,
+    );
     await server.setFault("fail:blob-write=1");
     const run = await runJob<{
       copied: number;
@@ -250,16 +271,22 @@ describe("health and attention while the object store does not answer", () => {
 
     // The witness: the object store takes the file once the refusal ends.
     await server.clearFault();
-    await replicateUntilCaughtUp(operator, "the refused file's copy");
+    await replicateUntilCaughtUp(operator, "the refused file's copy", signal);
     expect((await operator.listBlobCopies(hash!)).data.data).toHaveLength(2);
     expect(await backupConcerns(server)).toEqual([]);
   });
 });
 
 describe("a store's delete that does not answer", () => {
-  it("leaves the deletion queued, skips the blob in later runs without waiting, refuses an upload and a restore of its bytes, and keeps the copy made once the delete ends", async () => {
+  it("leaves the deletion queued, skips the blob in later runs without waiting, refuses an upload and a restore of its bytes, and keeps the copy made once the delete ends", async ({
+    signal,
+  }) => {
     const content = bytesOf("deleted while the store hangs", 120);
-    const hash = await replicated("deleted while the store hangs", content);
+    const hash = await replicated(
+      "deleted while the store hangs",
+      signal,
+      content,
+    );
     const s3 = await objectStore();
     const exported = await working.exportArchive();
     expect(exported.status, JSON.stringify(exported.error)).toBe(200);
@@ -293,6 +320,7 @@ describe("a store's delete that does not answer", () => {
     await replicateUntilCaughtUp(
       operator,
       "the object store's copy made again",
+      signal,
     );
     expect((await operator.listBlobCopies(hash)).data.data).toHaveLength(2);
     expect((await runJob(operator, "blob-integrity")).result).toMatchObject({
@@ -309,10 +337,12 @@ describe("a store's delete that does not answer", () => {
 });
 
 describe("a strike whose delete does not answer", () => {
-  it("counts the store as unreachable, asks it nothing more in the run, and keeps the copy struck", async () => {
+  it("counts the store as unreachable, asks it nothing more in the run, and keeps the copy struck", async ({
+    signal,
+  }) => {
     const hashes = [
-      await replicated("struck while the disk's delete hangs, first"),
-      await replicated("struck while the disk's delete hangs, second"),
+      await replicated("struck while the disk's delete hangs, first", signal),
+      await replicated("struck while the disk's delete hangs, second", signal),
     ];
     await damageBlobs(server, hashes);
 
@@ -333,17 +363,24 @@ describe("a strike whose delete does not answer", () => {
     await server.clearFault("store-check-deadline");
     const next = await runJob(operator, "blob-integrity");
     expect(next.result).toMatchObject({ struck: 1, unreachable: 0 });
-    await replicateUntilCaughtUp(operator, "the disk's copies made again");
+    await replicateUntilCaughtUp(
+      operator,
+      "the disk's copies made again",
+      signal,
+    );
     for (const hash of hashes)
       expect(await kinds(hash)).toEqual(["disk", "s3"]);
   });
 });
 
 describe("an upload while the disk does not finish a queued deletion of its bytes", () => {
-  it("answers 503 blob_store_unavailable, and stores the bytes once the disk answers", async () => {
+  it("answers 503 blob_store_unavailable, and stores the bytes once the disk answers", async ({
+    signal,
+  }) => {
     const content = bytesOf("uploaded while the disk's deletion hangs", 120);
     const hash = await replicated(
       "uploaded while the disk's deletion hangs",
+      signal,
       content,
     );
     const disk = (await operator.listBlobStores()).data.data.find(
@@ -362,11 +399,19 @@ describe("an upload while the disk does not finish a queued deletion of its byte
     expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
 
     await server.clearFault();
-    await waitFor("the upload stored once the disk answers", async () => {
-      const stored = await working.uploadBlob(content, "text/plain");
-      return stored.status === 201 ? true : undefined;
-    });
-    await replicateUntilCaughtUp(operator, "the copies of the uploaded blob");
+    await pollUntil(
+      "the upload stored once the disk answers",
+      async () => {
+        const stored = await working.uploadBlob(content, "text/plain");
+        return stored.status === 201 ? true : undefined;
+      },
+      signal,
+    );
+    await replicateUntilCaughtUp(
+      operator,
+      "the copies of the uploaded blob",
+      signal,
+    );
     expect(
       (await operator.listBlobCopies(hash)).data.data
         .map((copy) => copy.kind)
@@ -376,9 +421,11 @@ describe("an upload while the disk does not finish a queued deletion of its byte
 });
 
 describe("a store's write that does not answer", () => {
-  it("finishes the run, counts the copy in remaining, skips the blob in later runs without waiting, and refuses an upload of its bytes", async () => {
+  it("finishes the run, counts the copy in remaining, skips the blob in later runs without waiting, and refuses an upload of its bytes", async ({
+    signal,
+  }) => {
     const content = bytesOf("written while the store hangs", 120);
-    const [hash] = await leaveBacklog(operator, working, [content]);
+    const [hash] = await leaveBacklog(operator, working, [content], signal);
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-write");
@@ -398,15 +445,17 @@ describe("a store's write that does not answer", () => {
     expect(refused.error?.error.code).toBe("blob_store_unavailable");
 
     await server.clearFault();
-    await replicateUntilCaughtUp(operator, "the object store's copy");
+    await replicateUntilCaughtUp(operator, "the object store's copy", signal);
     expect((await operator.listBlobCopies(hash!)).data.data).toHaveLength(2);
   });
 });
 
 describe("a drop while a store does not finish a write of the blob's bytes", () => {
-  it("answers 503 blob_store_unavailable at once, keeps the copy, and drops it once the store answers", async () => {
+  it("answers 503 blob_store_unavailable at once, keeps the copy, and drops it once the store answers", async ({
+    signal,
+  }) => {
     const content = bytesOf("dropped while the store's write hangs", 120);
-    const [hash] = await leaveBacklog(operator, working, [content]);
+    const [hash] = await leaveBacklog(operator, working, [content], signal);
     const disk = (await operator.listBlobStores()).data.data.find(
       (store) => store.kind === "disk",
     )!.id;
@@ -428,7 +477,7 @@ describe("a drop while a store does not finish a write of the blob's bytes", () 
     // The witness: once the store answers and the copy is made, the same
     // drop goes through.
     await server.clearFault();
-    await replicateUntilCaughtUp(operator, "the object store's copy");
+    await replicateUntilCaughtUp(operator, "the object store's copy", signal);
     const dropped = await operator.deleteBlobCopy(hash!, disk);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
     expect(
@@ -438,9 +487,15 @@ describe("a drop while a store does not finish a write of the blob's bytes", () 
 });
 
 describe("a read of a blob's bytes while a store does not open them", () => {
-  it("answers 503 blob_store_unavailable when no store opens the bytes, and serves them from a store that does", async () => {
+  it("answers 503 blob_store_unavailable when no store opens the bytes, and serves them from a store that does", async ({
+    signal,
+  }) => {
     const content = bytesOf("read while the stores hang", 120);
-    const hash = await replicated("read while the stores hang", content);
+    const hash = await replicated(
+      "read while the stores hang",
+      signal,
+      content,
+    );
 
     await storesHang();
     const refused = await working.downloadBlob(hash);

@@ -13,7 +13,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { signIn } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { Cli, once, releaseHeld, requireBinary } from "./harness.js";
 
 // A server and a fake Cloud of each test's own: a link can move the sign-in address and end the sessions of the server it is on.
@@ -41,7 +41,11 @@ interface Rig {
   status(): Promise<any>;
   start(body: unknown): Promise<any>;
   address(): Promise<string | undefined>;
-  until(what: string, wanted: (status: any) => boolean): Promise<any>;
+  until(
+    what: string,
+    wanted: (status: any) => boolean,
+    signal: AbortSignal,
+  ): Promise<any>;
   signIn(): Promise<string>;
 }
 
@@ -108,14 +112,14 @@ async function rig(
       expect(answer.status).toBe(200);
       return answer.body.sign_in_address as string | undefined;
     },
-    until: (what, wanted) =>
-      waitFor(
+    until: (what, wanted, signal: AbortSignal) =>
+      pollUntil(
         what,
         async () => {
           const link = await read();
           return wanted(link) ? link : undefined;
         },
-        30_000,
+        signal,
         200,
       ),
     signIn: () => signIn(server, new URL(server.apiUrl).origin),
@@ -137,26 +141,26 @@ class Held {
     this.closed = once(child, "close");
   }
 
-  record(index: number): Promise<any> {
-    return waitFor(
+  record(index: number, signal: AbortSignal): Promise<any> {
+    return pollUntil(
       `record ${String(index)} of the command`,
       async () => {
         const lines = this.stdout.split("\n").slice(0, -1);
         const line = lines[index];
         return line === undefined ? undefined : JSON.parse(line);
       },
-      30_000,
+      signal,
     );
   }
 
-  says(text: string): Promise<true> {
-    return waitFor(
+  says(text: string, signal: AbortSignal): Promise<true> {
+    return pollUntil(
       `the command to say ${text}`,
       async () =>
         this.stdout.includes(text) || this.stderr.includes(text)
           ? true
           : undefined,
-      30_000,
+      signal,
     );
   }
 }
@@ -180,7 +184,7 @@ async function opens(server: FreshServer, cookie: string): Promise<number> {
 describe("cloud status", () => {
   it(
     "reads the link in every state, prints it plainly naming the service as alpha, and under --json prints the server's answer unchanged",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-status", {
         MARFA_CLOUDFLARED: join(tempFolder("cl-none-"), "cloudflared"),
       });
@@ -206,6 +210,7 @@ describe("cloud status", () => {
           s.state === "linked" &&
           s.connector.state === "failed" &&
           s.connector.reason === "missing",
+        signal,
       );
       expect(await r.key.json(["cloud", "status"])).toEqual(made);
       const linked = await r.key.run(["cloud", "status"]);
@@ -218,7 +223,11 @@ describe("cloud status", () => {
       await r.key.run(["cloud", "unlink"]);
       await r.start({ sign_in_address: "keep" });
       r.cloud.deny();
-      const failed = await r.until("the denial", (s) => s.state === "failed");
+      const failed = await r.until(
+        "the denial",
+        (s) => s.state === "failed",
+        signal,
+      );
       expect(await r.key.json(["cloud", "status"])).toEqual(failed);
       const refused = await r.key.run(["cloud", "status"]);
       expect(refused.code).toBe(0);
@@ -231,7 +240,7 @@ describe("cloud status", () => {
 
   it(
     "says why the connector cannot run, and what to do while another program holds the tunnel socket",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-status-connector", {
         MARFA_CLOUDFLARED: join(tempFolder("cl-none-"), "cloudflared"),
       });
@@ -253,6 +262,7 @@ describe("cloud status", () => {
         await r.until(
           "the socket to read as unavailable",
           (s) => s.state === "linking" && s.linking.socket_unavailable === true,
+          signal,
         );
         const linking = await key.run(["cloud", "status"]);
         expect(linking.code, linking.stderr).toBe(0);
@@ -267,6 +277,7 @@ describe("cloud status", () => {
             s.state === "linked" &&
             s.connector.state === "failed" &&
             s.connector.reason === "socket_unavailable",
+          signal,
         );
         const taken = await key.run(["cloud", "status"]);
         expect(taken.code, taken.stderr).toBe(0);
@@ -283,6 +294,7 @@ describe("cloud status", () => {
           s.state === "linked" &&
           s.connector.state === "failed" &&
           s.connector.reason === "missing",
+        signal,
       );
       const missing = await key.run(["cloud", "status"]);
       expect(missing.stdout).toMatch(
@@ -297,10 +309,10 @@ describe("cloud status", () => {
 describe("cloud link", () => {
   it(
     "starts a link to move the sign-in address, prints the code and the page, opens nothing, waits through the server's reads until it is approved, and leaves the move waiting with the command that makes it",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-key");
       const run = link(r.key);
-      const pending = await run.record(0);
+      const pending = await run.record(0, signal);
       const started = r.cloud.latest();
       expect(pending).toMatchObject({
         state: "linking",
@@ -311,11 +323,11 @@ describe("cloud link", () => {
         sign_in_address: { state: "waiting" },
       });
       // Several reads of the link go by with the command still waiting.
-      await r.cloud.waitFor("/link/poll", 3);
+      await r.cloud.waitFor("/link/poll", signal, 3);
       expect(run.child.exitCode).toBeNull();
 
       r.cloud.approve();
-      const made = await run.record(1);
+      const made = await run.record(1, signal);
       expect(await run.closed).toBe(0);
       expect(made).toMatchObject({
         state: "linked",
@@ -335,13 +347,15 @@ describe("cloud link", () => {
 
   it(
     "keeps the sign-in address with --keep-sign-in-address, says plainly what to approve and check, and ends once the link is made",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-keep");
       const run = link(r.key, ["--keep-sign-in-address"], false);
-      const started = await waitFor("the link to start", async () =>
-        r.cloud.links.at(-1),
+      const started = await pollUntil(
+        "the link to start",
+        async () => r.cloud.links.at(-1),
+        signal,
       );
-      await run.says(started.userCode);
+      await run.says(started.userCode, signal);
       expect(run.stdout).toContain(ALPHA_NOTICE);
       expect(run.stdout.indexOf(ALPHA_NOTICE)).toBeLessThan(
         run.stdout.indexOf(started.userCode),
@@ -362,11 +376,11 @@ describe("cloud link", () => {
 
   it(
     "under --json prints the code, the page and what to check on standard error, and leaves standard output the server's answer",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-json-says");
       const run = link(r.key, ["--keep-sign-in-address"]);
-      const pending = await run.record(0);
-      await run.says("Waiting for approval");
+      const pending = await run.record(0, signal);
+      await run.says("Waiting for approval", signal);
       expect(run.stderr).toContain(pending.linking.user_code);
       expect(run.stderr).toContain(pending.linking.approval_url);
       expect(run.stderr).toMatch(/only if the code matches/i);
@@ -390,7 +404,7 @@ describe("cloud link", () => {
 
   it(
     "opens the approval page and moves the sign-in address when it reaches the server through the private socket, as the confirmation allowed",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-socket");
       const before = await r.address();
       const cookie = await r.signIn();
@@ -398,16 +412,18 @@ describe("cloud link", () => {
       expect(await opens(r.server, cookie)).toBe(200);
 
       const run = link(r.local, ["--confirm-address-change"]);
-      const pending = await run.record(0);
+      const pending = await run.record(0, signal);
       expect(pending.sign_in_address.state).toBe("pending");
       const started = r.cloud.latest();
-      await waitFor("the page to be opened", async () =>
-        r.opened().length > 0 ? true : undefined,
+      await pollUntil(
+        "the page to be opened",
+        async () => (r.opened().length > 0 ? true : undefined),
+        signal,
       );
       expect(r.opened()).toEqual([started.approvalUrl]);
 
       r.cloud.approve();
-      const made = await run.record(1);
+      const made = await run.record(1, signal);
       expect(await run.closed).toBe(0);
       expect(made.state).toBe("linked");
       expect(made.sign_in_address).toMatchObject({
@@ -424,10 +440,10 @@ describe("cloud link", () => {
 
   it(
     "exits 1 with cloud_link_failed naming why when the link is refused on the approval page or expires",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-failed");
       const denied = link(r.key);
-      await denied.record(0);
+      await denied.record(0, signal);
       r.cloud.deny();
       expect(await denied.closed).toBe(1);
       expect(envelope(denied)).toMatchObject({
@@ -437,13 +453,13 @@ describe("cloud link", () => {
         },
         exit: 1,
       });
-      expect(await denied.record(1)).toMatchObject({
+      expect(await denied.record(1, signal)).toMatchObject({
         state: "failed",
         failure: { reason: "denied" },
       });
 
       const expired = link(r.key);
-      await expired.record(0);
+      await expired.record(0, signal);
       expect(r.cloud.links).toHaveLength(2);
       r.cloud.expire();
       expect(await expired.closed).toBe(1);
@@ -457,12 +473,12 @@ describe("cloud link", () => {
 
   it(
     "leaves a link pending when Ctrl-C ends it with 130, waits on the pending link when run again, starts no other, and refuses a link that is already made",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-resume");
       const first = link(r.key);
-      const pending = await first.record(0);
+      const pending = await first.record(0, signal);
       // Ctrl-C is taken once the command says it waits.
-      await first.says("Waiting for approval");
+      await first.says("Waiting for approval", signal);
       first.child.kill("SIGINT");
       expect(await first.closed).toBe(130);
       expect(first.stderr).toContain("stays pending");
@@ -471,12 +487,12 @@ describe("cloud link", () => {
       expect(r.cloud.links).toHaveLength(1);
 
       const second = link(r.key);
-      const resumed = await second.record(0);
+      const resumed = await second.record(0, signal);
       expect(resumed.linking.user_code).toBe(pending.linking.user_code);
       expect(r.cloud.links).toHaveLength(1);
       r.cloud.approve();
       expect(await second.closed).toBe(0);
-      expect((await second.record(1)).state).toBe("linked");
+      expect((await second.record(1, signal)).state).toBe("linked");
 
       const again = await r.key.refused(["cloud", "link"]);
       expect(again.code).toBe(1);
@@ -489,7 +505,7 @@ describe("cloud link", () => {
 
   it(
     "refuses a move that needs confirming when it has no terminal, names the consequences and the flags, and starts nothing",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-unconfirmed");
       await r.signIn();
       const refused = await r.local.refused(["cloud", "link"]);
@@ -512,7 +528,7 @@ describe("cloud link", () => {
 
       // The witness: the same instance links once told to keep the address.
       const kept = link(r.local, ["--keep-sign-in-address"]);
-      expect((await kept.record(0)).state).toBe("linking");
+      expect((await kept.record(0, signal)).state).toBe("linking");
       r.cloud.approve();
       expect(await kept.closed).toBe(0);
     },
@@ -521,7 +537,7 @@ describe("cloud link", () => {
 
   it(
     "asks at a terminal before moving the sign-in address, and starts nothing on a no",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-asks");
       await r.signIn();
       const refused = await controlRequest(
@@ -545,7 +561,7 @@ describe("cloud link", () => {
 
       // The witness: a yes at the same question starts the link and moves the address.
       const yes = r.local.runAtTerminal(["cloud", "link"], "y");
-      await r.cloud.waitFor("/link/start");
+      await r.cloud.waitFor("/link/start", signal);
       r.cloud.approve();
       const answered = await yes;
       expect(answered.code, answered.stdout).toBe(0);
@@ -559,7 +575,7 @@ describe("cloud link", () => {
 describe("cloud unlink", () => {
   it(
     "unlinks, says whether Marfa Cloud was told, cancels a link waiting for approval and answers when nothing is linked",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-unlink");
       const nothing = await r.key.run(["cloud", "unlink"]);
       expect(nothing.code).toBe(0);
@@ -568,7 +584,7 @@ describe("cloud unlink", () => {
 
       const keeping = async () => {
         const run = link(r.key, ["--keep-sign-in-address"]);
-        await run.record(0);
+        await run.record(0, signal);
         r.cloud.approve();
         expect(await run.closed).toBe(0);
       };
@@ -602,14 +618,14 @@ describe("cloud unlink", () => {
 
   it(
     "puts back the sign-in address only on confirmation, asks at a terminal, and refuses a key",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-put-back");
       const before = await r.address();
       await r.signIn();
       const run = link(r.local, ["--confirm-address-change"]);
-      await run.record(0);
+      await run.record(0, signal);
       r.cloud.approve();
-      const made = await run.record(1);
+      const made = await run.record(1, signal);
       expect(await run.closed).toBe(0);
       expect(made.sign_in_address.state).toBe("moved");
 
@@ -653,7 +669,7 @@ describe("cloud unlink", () => {
 
   it(
     "says to unlink again when the address to put back does not answer",
-    async () => {
+    async ({ signal }) => {
       const r = await rig("cli-cloud-put-back-unreachable");
       const move = (address: string) =>
         r.local.json([
@@ -666,9 +682,9 @@ describe("cloud unlink", () => {
         ]);
       await move("https://gone.example");
       const run = link(r.local, ["--confirm-address-change"]);
-      await run.record(0);
+      await run.record(0, signal);
       r.cloud.approve();
-      const made = await run.record(1);
+      const made = await run.record(1, signal);
       expect(await run.closed).toBe(0);
       expect(made.sign_in_address.state).toBe("moved");
 

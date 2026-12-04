@@ -13,7 +13,7 @@ import {
 } from "../../utils/setup.js";
 import { createNote, createTask } from "../../generators/items.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil, pollWithin } from "../../utils/wait.js";
 import {
   expectSignedBy,
   startReceiver,
@@ -25,7 +25,9 @@ let ctx: TestContext;
 let apiUrl: string;
 let receiver: Receiver;
 
-it("delivers promptly while eight other subscriptions never answer", async () => {
+it("delivers promptly while eight other subscriptions never answer", async ({
+  signal,
+}) => {
   let received = 0;
   const stalled = createServer((req) => {
     req.resume();
@@ -52,24 +54,27 @@ it("delivers promptly while eight other subscriptions never answer", async () =>
     expect(hook.status).toBe(201);
     ids.push(hook.data.id);
     await makeNote("unblocked");
-    await waitFor(
+    await pollWithin(
+      2_000,
       "healthy delivery beside stalled subscriptions",
       async () => receiver.received.find((r) => r.path === "/hook/unblocked"),
-      2_000,
+      signal,
     );
-    await waitFor(
+    await pollWithin(
+      2_000,
       "all stalled receivers to have a request",
       async () => (received === 8 ? true : undefined),
-      2_000,
+      signal,
     );
     const second = await makeNote("unblocked-again");
-    await waitFor(
+    await pollWithin(
+      2_000,
       "a second healthy delivery beside stalled subscriptions",
       async () =>
         receiver.received.find(
           (r) => r.path === "/hook/unblocked" && r.body.includes(second),
         ),
-      2_000,
+      signal,
     );
     expect(received).toBe(8);
   } finally {
@@ -123,7 +128,9 @@ async function closeStalled(server: Server): Promise<void> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-it("delivers promptly to a second maker while one maker's subscriptions never answer", async () => {
+it("delivers promptly to a second maker while one maker's subscriptions never answer", async ({
+  signal,
+}) => {
   const stalled = await stallingReceiver();
   const slow = await keyWith("slow-maker", reads);
   const other = await keyWith("other-maker", reads);
@@ -144,10 +151,11 @@ it("delivers promptly to a second maker while one maker's subscriptions never an
     expect(hook.status).toBe(201);
     made.push({ id: hook.data.id, client: other.client });
     await makeNote("other-maker");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the second maker's delivery beside a maker whose receiver never answers",
       async () => receiver.received.find((r) => r.path === "/hook/other-maker"),
-      5_000,
+      signal,
     );
   } finally {
     await removeAll(made);
@@ -155,7 +163,9 @@ it("delivers promptly to a second maker while one maker's subscriptions never an
   }
 });
 
-it("starts no ninth attempt of one maker while another maker's delivery is due", async () => {
+it("starts no ninth attempt of one maker while another maker's delivery is due", async ({
+  signal,
+}) => {
   const stalled = await stallingReceiver();
   const alsoStalled = await stallingReceiver();
   const slow = await keyWith("share-slow-maker", reads);
@@ -177,10 +187,11 @@ it("starts no ninth attempt of one maker while another maker's delivery is due",
     expect(hook.status).toBe(201);
     made.push({ id: hook.data.id, client: other.client });
     await makeNote("share");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the second maker's delivery to be attempted",
       async () => (alsoStalled.received() === 1 ? true : undefined),
-      5_000,
+      signal,
     );
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(stalled.received()).toBe(8);
@@ -191,7 +202,9 @@ it("starts no ninth attempt of one maker while another maker's delivery is due",
   }
 });
 
-it("lets a maker no other maker waits behind hold more than eight attempts in flight", async () => {
+it("lets a maker no other maker waits behind hold more than eight attempts in flight", async ({
+  signal,
+}) => {
   const stalled = await stallingReceiver();
   const slow = await keyWith("alone-slow-maker", reads);
   const made: { id: string; client: MarfaClient }[] = [];
@@ -205,10 +218,11 @@ it("lets a maker no other maker waits behind hold more than eight attempts in fl
       made.push({ id: hook.data.id, client: slow.client });
     }
     await makeNote("alone");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "all twelve of the maker's subscriptions to be attempted",
       async () => (stalled.received() === 12 ? true : undefined),
-      5_000,
+      signal,
     );
   } finally {
     await removeAll(made);
@@ -216,7 +230,9 @@ it("lets a maker no other maker waits behind hold more than eight attempts in fl
   }
 });
 
-it("starts a later maker's delivery at once while one maker holds every attempt it may", async () => {
+it("starts a later maker's delivery at once while one maker holds every attempt it may", async ({
+  signal,
+}) => {
   const stalled = await stallingReceiver();
   const slow = await keyWith("later-slow-maker", reads);
   const later = await keyWith("later-other-maker", reads);
@@ -231,10 +247,11 @@ it("starts a later maker's delivery at once while one maker holds every attempt 
       made.push({ id: hook.data.id, client: slow.client });
     }
     await makeNote("later-first");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the first maker to hold the attempts it may",
       async () => (stalled.received() >= 56 ? true : undefined),
-      5_000,
+      signal,
     );
     const hook = await later.client.createWebhook({
       url: receiver.hookUrl("later-maker"),
@@ -243,10 +260,11 @@ it("starts a later maker's delivery at once while one maker holds every attempt 
     expect(hook.status).toBe(201);
     made.push({ id: hook.data.id, client: later.client });
     await makeNote("later-second");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the later maker's delivery beside a maker holding the attempts it may",
       async () => receiver.received.find((r) => r.path === "/hook/later-maker"),
-      5_000,
+      signal,
     );
     expect(stalled.received()).toBe(56);
   } finally {
@@ -255,7 +273,9 @@ it("starts a later maker's delivery at once while one maker holds every attempt 
   }
 });
 
-it("starts a third maker's delivery only when an attempt ends once two makers hold every attempt", async () => {
+it("starts a third maker's delivery only when an attempt ends once two makers hold every attempt", async ({
+  signal,
+}) => {
   const first = await stallingReceiver();
   const second = await stallingReceiver();
   const firstMaker = await keyWith("third-first-maker", reads);
@@ -273,10 +293,11 @@ it("starts a third maker's delivery only when an attempt ends once two makers ho
       made.push({ id: hook.data.id, client: firstMaker.client });
     }
     await makeNote("third-first");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the first maker to hold the attempts it may",
       async () => (first.received() >= 56 ? true : undefined),
-      5_000,
+      signal,
     );
     for (let i = 0; i < 8; i++) {
       const hook = await secondMaker.client.createWebhook({
@@ -287,10 +308,11 @@ it("starts a third maker's delivery only when an attempt ends once two makers ho
       secondMade.push({ id: hook.data.id, client: secondMaker.client });
     }
     await makeNote("third-second");
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the second maker to hold the attempts left over",
       async () => (second.received() === 8 ? true : undefined),
-      5_000,
+      signal,
     );
     const hook = await thirdMaker.client.createWebhook({
       url: receiver.hookUrl("third-maker"),
@@ -313,10 +335,11 @@ it("starts a third maker's delivery only when an attempt ends once two makers ho
     expect(first.open()).toBe(56);
     expect(second.open()).toBe(8);
     second.server.closeAllConnections();
-    await waitFor(
+    await pollWithin(
+      5_000,
       "the third maker's delivery once the second maker's attempts end",
       async () => receiver.received.find((r) => r.path === "/hook/third-maker"),
-      5_000,
+      signal,
     );
     expect(first.received()).toBe(56);
   } finally {
@@ -490,18 +513,27 @@ async function subscribe(
 async function deliveryOf(
   webhookId: string,
   settled: (row: WebhookDelivery) => boolean,
+  signal: AbortSignal,
   owner: MarfaClient = client,
 ): Promise<WebhookDelivery> {
-  return waitFor(`the delivery of ${webhookId} to settle`, async () => {
-    const rows = await owner.listWebhookDeliveries(webhookId);
-    expect(rows.ok).toBe(true);
-    const row = rows.data.data[0];
-    return row !== undefined && settled(row) ? row : undefined;
-  });
+  return pollUntil(
+    `the delivery of ${webhookId} to settle`,
+    async () => {
+      const rows = await owner.listWebhookDeliveries(webhookId);
+      expect(rows.ok).toBe(true);
+      const row = rows.data.data[0];
+      return row !== undefined && settled(row) ? row : undefined;
+    },
+    signal,
+  );
 }
 
-async function waitForRetries(done: () => boolean, what: string) {
-  await waitFor(what, async () => (done() ? true : undefined), 60_000);
+async function waitForRetries(
+  done: () => boolean,
+  what: string,
+  signal: AbortSignal,
+) {
+  await pollUntil(what, async () => (done() ? true : undefined), signal);
 }
 
 const signedAt = (attempt: Attempt): number =>
@@ -572,18 +604,22 @@ describe("outbound webhook delivery", () => {
     expect(rows.ok).toBe(true);
     expect(rows.data.data).toHaveLength(1);
   });
-  it("leaves a delivery pending after a 500 and retries it with the same ids", async () => {
+  it("leaves a delivery pending after a 500 and retries it with the same ids", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver((_, n) => ({
       status: n === 1 ? 500 : 200,
     }));
     try {
       const sub = await subscribe(hook, "retried");
       const note = await makeNote("retried");
-      await waitFor("the first attempt", async () =>
-        hook.attempts("retried").length >= 1 ? true : undefined,
+      await pollUntil(
+        "the first attempt",
+        async () => (hook.attempts("retried").length >= 1 ? true : undefined),
+        signal,
       );
 
-      const failed = await deliveryOf(sub.id, (r) => r.attempt === 1);
+      const failed = await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
       expect(failed).toMatchObject({
         status: "pending",
         succeeded: false,
@@ -595,6 +631,7 @@ describe("outbound webhook delivery", () => {
       await waitForRetries(
         () => hook.attempts("retried").length >= 2,
         "the retry",
+        signal,
       );
       const [first, second] = hook.attempts("retried");
       for (const attempt of [first, second]) {
@@ -614,7 +651,11 @@ describe("outbound webhook delivery", () => {
       expect(b.delivered_at).not.toBe(a.delivered_at);
       expect(signedAt(second!)).toBeGreaterThan(signedAt(first!));
 
-      const settled = await deliveryOf(sub.id, (r) => r.status === "succeeded");
+      const settled = await deliveryOf(
+        sub.id,
+        (r) => r.status === "succeeded",
+        signal,
+      );
       expect(settled).toMatchObject({
         id: failed.id,
         succeeded: true,
@@ -626,7 +667,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("waits for the Retry-After a receiver names, and never less than the ordinary wait", async () => {
+  it("waits for the Retry-After a receiver names, and never less than the ordinary wait", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver((_, n) => {
       if (n === 1) return { status: 503, headers: { "Retry-After": "4" } };
       if (n === 2) return { status: 503, headers: { "Retry-After": "1" } };
@@ -638,6 +681,7 @@ describe("outbound webhook delivery", () => {
       await waitForRetries(
         () => hook.attempts("retry-after").length >= 3,
         "the third attempt",
+        signal,
       );
       const [first, second, third] = hook.attempts("retry-after") as [
         Attempt,
@@ -654,14 +698,20 @@ describe("outbound webhook delivery", () => {
         third.at - second.at,
         "a hint below the ordinary wait",
       ).toBeGreaterThanOrEqual(5000);
-      const settled = await deliveryOf(sub.id, (r) => r.status === "succeeded");
+      const settled = await deliveryOf(
+        sub.id,
+        (r) => r.status === "succeeded",
+        signal,
+      );
       expect(settled.attempt).toBe(3);
     } finally {
       await hook.close();
     }
   });
 
-  it("retries a 408 and a 429, and gives up at once on any other 4xx answer", async () => {
+  it("retries a 408 and a 429, and gives up at once on any other 4xx answer", async ({
+    signal,
+  }) => {
     const permanent = [400, 404, 410, 422];
     const hook = await startScriptedReceiver((label, n) => {
       if (label === "408" || label === "429") {
@@ -677,7 +727,7 @@ describe("outbound webhook delivery", () => {
       await makeNote("statuses");
 
       for (const [label, sub] of subs) {
-        const row = await deliveryOf(sub.id, (r) => r.attempt === 1);
+        const row = await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
         const retried = label === "408" || label === "429";
         expect(row, label).toMatchObject({
           status: retried ? "pending" : "failed",
@@ -694,11 +744,13 @@ describe("outbound webhook delivery", () => {
         () =>
           hook.attempts("408").length >= 2 && hook.attempts("429").length >= 2,
         "the retries of the 408 and the 429",
+        signal,
       );
       for (const label of ["408", "429"]) {
         const row = await deliveryOf(
           subs.get(label)!.id,
           (r) => r.status === "succeeded",
+          signal,
         );
         expect(row, label).toMatchObject({ status_code: 200, attempt: 2 });
       }
@@ -710,7 +762,7 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("gives up on a redirect without following it", async () => {
+  it("gives up on a redirect without following it", async ({ signal }) => {
     const statuses = [301, 302, 303, 307, 308];
     const target = "redirect-target";
     const hook = await startScriptedReceiver((label) => {
@@ -727,7 +779,7 @@ describe("outbound webhook delivery", () => {
       await makeNote("redirects");
 
       for (const [status, sub] of subs) {
-        const row = await deliveryOf(sub.id, (r) => r.attempt === 1);
+        const row = await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
         expect(row, String(status)).toMatchObject({
           status: "failed",
           status_code: status,
@@ -749,7 +801,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("settles a pending delivery unsent when its subscription is repointed, turned off or deleted, and keeps its last answer", async () => {
+  it("settles a pending delivery unsent when its subscription is repointed, turned off or deleted, and keeps its last answer", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver((label, n) => ({
       status:
         label === "replacement" || (label === "control" && n > 1) ? 200 : 500,
@@ -761,7 +815,7 @@ describe("outbound webhook delivery", () => {
       }
       await makeNote("settled-unsent");
       for (const [label, sub] of subs) {
-        const row = await deliveryOf(sub.id, (r) => r.attempt === 1);
+        const row = await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
         expect(row, label).toMatchObject({
           status: "pending",
           status_code: 500,
@@ -792,13 +846,14 @@ describe("outbound webhook delivery", () => {
           hook.attempts("control").length >= 2 &&
           Date.now() >= lastFirst + 1500,
         "the retry of the untouched subscription",
+        signal,
       );
 
       for (const [label, reason] of [
         ["repointed", "The subscription was pointed at another URL."],
         ["off", "The subscription was turned off."],
       ] as const) {
-        const row = await deliveryOf(subs.get(label)!.id, () => true);
+        const row = await deliveryOf(subs.get(label)!.id, () => true, signal);
         expect(row, label).toMatchObject({
           status: "canceled",
           succeeded: false,
@@ -821,7 +876,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("settles a pending delivery unsent when its events or type_filter no longer select it, and sends one they select at the attempt", async () => {
+  it("settles a pending delivery unsent when its events or type_filter no longer select it, and sends one they select at the attempt", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver((_, n) => ({
       status: n === 1 ? 500 : 200,
     }));
@@ -863,7 +920,7 @@ describe("outbound webhook delivery", () => {
       const earlier = await makeNote("filters-narrowed");
       for (const [label, sub] of subs) {
         expect(
-          await deliveryOf(sub.id, (r) => r.attempt === 1),
+          await deliveryOf(sub.id, (r) => r.attempt === 1, signal),
           label,
         ).toMatchObject({ status: "pending", status_code: 500 });
       }
@@ -918,6 +975,7 @@ describe("outbound webhook delivery", () => {
             (label) => hook.attempts(label).length >= 2,
           ),
         "the retry of every subscription that still selects the event",
+        signal,
       );
 
       for (const label of [
@@ -927,7 +985,7 @@ describe("outbound webhook delivery", () => {
         "type-widened-again",
       ]) {
         expect(
-          await deliveryOf(subs.get(label)!.id, () => true),
+          await deliveryOf(subs.get(label)!.id, () => true, signal),
           label,
         ).toMatchObject({
           status: "canceled",
@@ -945,6 +1003,7 @@ describe("outbound webhook delivery", () => {
           await deliveryOf(
             subs.get(label)!.id,
             (r) => r.status === "succeeded",
+            signal,
           ),
           label,
         ).toMatchObject({ attempt: 2, error: null });
@@ -958,7 +1017,7 @@ describe("outbound webhook delivery", () => {
       const later = await makeNote("filters-widened");
       for (const label of ["events-narrowed", "type-narrowed"]) {
         // The receiver sees the request before the server records its outcome.
-        const rows = await waitFor(
+        const rows = await pollUntil(
           `the recorded delivery of ${label} for a later event`,
           async () => {
             if (hook.attempts(label).length < 2) return undefined;
@@ -969,6 +1028,7 @@ describe("outbound webhook delivery", () => {
               ? undefined
               : listed;
           },
+          signal,
         );
         expect(rows.data.data, label).toHaveLength(2);
         expect(rows.data.data.map((r) => r.status).sort(), label).toEqual([
@@ -985,7 +1045,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("refuses to redeliver a delivery that is pending, delivered or canceled with 409 conflict, where a failed one is accepted", async () => {
+  it("refuses to redeliver a delivery that is pending, delivered or canceled with 409 conflict, where a failed one is accepted", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver((label) => ({
       status: label === "delivered" ? 200 : label === "failed" ? 400 : 500,
     }));
@@ -997,7 +1059,10 @@ describe("outbound webhook delivery", () => {
       await makeNote("redeliver-states");
       const rows = new Map<string, WebhookDelivery>();
       for (const [label, sub] of subs) {
-        rows.set(label, await deliveryOf(sub.id, (r) => r.attempt === 1));
+        rows.set(
+          label,
+          await deliveryOf(sub.id, (r) => r.attempt === 1, signal),
+        );
       }
       expect(rows.get("pending")?.status).toBe("pending");
       expect(rows.get("delivered")?.status).toBe("succeeded");
@@ -1011,6 +1076,7 @@ describe("outbound webhook delivery", () => {
         await deliveryOf(
           subs.get("canceled")!.id,
           (r) => r.status === "canceled",
+          signal,
         ),
       );
 
@@ -1050,14 +1116,16 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("clears the error a failed attempt recorded when a later attempt succeeds", async () => {
+  it("clears the error a failed attempt recorded when a later attempt succeeds", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver((_, n) => ({
       status: n === 1 ? 503 : 200,
     }));
     try {
       const sub = await subscribe(hook, "cleared");
       await makeNote("cleared");
-      const failed = await deliveryOf(sub.id, (r) => r.attempt === 1);
+      const failed = await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
       expect(failed).toMatchObject({
         status: "pending",
         status_code: 503,
@@ -1067,8 +1135,13 @@ describe("outbound webhook delivery", () => {
       await waitForRetries(
         () => hook.attempts("cleared").length >= 2,
         "the retry",
+        signal,
       );
-      const settled = await deliveryOf(sub.id, (r) => r.status === "succeeded");
+      const settled = await deliveryOf(
+        sub.id,
+        (r) => r.status === "succeeded",
+        signal,
+      );
       expect(settled).toMatchObject({
         id: failed.id,
         status_code: 200,
@@ -1080,7 +1153,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("narrows what a retry carries to the credential as it stands after the event", async () => {
+  it("narrows what a retry carries to the credential as it stands after the event", async ({
+    signal,
+  }) => {
     const owner = await keyWith("narrowed-extensions", {
       type_permissions: { "*": "read" },
       extension_permissions: { "webhook.keep": "read", "webhook.drop": "read" },
@@ -1102,8 +1177,10 @@ describe("outbound webhook delivery", () => {
       expect(
         (await client.setItemExtension(note, "webhook.drop", { b: 2 })).ok,
       ).toBe(true);
-      await waitFor("the first attempt", async () =>
-        hook.attempts("narrowed").length >= 1 ? true : undefined,
+      await pollUntil(
+        "the first attempt",
+        async () => (hook.attempts("narrowed").length >= 1 ? true : undefined),
+        signal,
       );
       const namespacesOf = (attempt: Attempt): string[] =>
         Object.keys(
@@ -1113,7 +1190,7 @@ describe("outbound webhook delivery", () => {
       const [first] = hook.attempts("narrowed") as [Attempt];
       // The witness: before the narrowing the event carried both.
       expect(namespacesOf(first)).toEqual(["webhook.drop", "webhook.keep"]);
-      await deliveryOf(sub.id, (r) => r.attempt === 1, owner.client);
+      await deliveryOf(sub.id, (r) => r.attempt === 1, signal, owner.client);
 
       const narrowed = await client.updateKey(owner.id, {
         extension_permissions: { "webhook.keep": "read" },
@@ -1123,6 +1200,7 @@ describe("outbound webhook delivery", () => {
       await waitForRetries(
         () => hook.attempts("narrowed").length >= 2,
         "the retry",
+        signal,
       );
       const [, retry] = hook.attempts("narrowed") as [Attempt, Attempt];
       expect(namespacesOf(retry)).toEqual(["webhook.keep"]);
@@ -1133,6 +1211,7 @@ describe("outbound webhook delivery", () => {
       const settled = await deliveryOf(
         sub.id,
         (r) => r.status === "succeeded",
+        signal,
         owner.client,
       );
       expect(settled.id).toBe(ids[0]);
@@ -1141,7 +1220,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("settles a pending delivery unsent when the credential is narrowed away from its type", async () => {
+  it("settles a pending delivery unsent when the credential is narrowed away from its type", async ({
+    signal,
+  }) => {
     const owner = await keyWith("narrowed-types", {
       type_permissions: { "core.note": "read", "core.task": "read" },
     });
@@ -1155,9 +1236,10 @@ describe("outbound webhook delivery", () => {
       const pending = await deliveryOf(
         narrowed.id,
         (r) => r.attempt === 1,
+        signal,
         owner.client,
       );
-      await deliveryOf(control.id, (r) => r.attempt === 1);
+      await deliveryOf(control.id, (r) => r.attempt === 1, signal);
       expect(pending).toMatchObject({ status: "pending", status_code: 500 });
 
       const update = await client.updateKey(owner.id, {
@@ -1173,9 +1255,15 @@ describe("outbound webhook delivery", () => {
           hook.attempts("control").length >= 2 &&
           Date.now() >= lastFirst + 1500,
         "the retry of the control subscription",
+        signal,
       );
 
-      const row = await deliveryOf(narrowed.id, () => true, owner.client);
+      const row = await deliveryOf(
+        narrowed.id,
+        () => true,
+        signal,
+        owner.client,
+      );
       expect(row).toMatchObject({
         id: pending.id,
         status: "canceled",
@@ -1191,7 +1279,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("delivers the marks of a stream frame, naming another item only to an owner who may read its type", async () => {
+  it("delivers the marks of a stream frame, naming another item only to an owner who may read its type", async ({
+    signal,
+  }) => {
     const owner = await keyWith("marks-notes-owner", {
       type_permissions: { "core.note": "read" },
     });
@@ -1247,13 +1337,16 @@ describe("outbound webhook delivery", () => {
     // Each delivery is its own request, so the sentinel arriving does not say
     // the earlier ones have; each is waited for by what it must carry.
     for (const label of ["marks-full", "marks-notes"]) {
-      await waitFor(`the deliveries to ${label}`, async () =>
-        framesAt(label, "item.trashed", child).length >= 2 &&
-        framesAt(label, "item.trashed", alone).length >= 1 &&
-        framesAt(label, "item.purged", child).length >= 1 &&
-        restoredWith(label, child).length >= 1
-          ? true
-          : undefined,
+      await pollUntil(
+        `the deliveries to ${label}`,
+        async () =>
+          framesAt(label, "item.trashed", child).length >= 2 &&
+          framesAt(label, "item.trashed", alone).length >= 1 &&
+          framesAt(label, "item.purged", child).length >= 1 &&
+          restoredWith(label, child).length >= 1
+            ? true
+            : undefined,
+        signal,
       );
     }
 
@@ -1284,12 +1377,18 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("answers a redelivery on a subscription another credential registered 404 webhook_not_found, and accepts the owner's", async () => {
+  it("answers a redelivery on a subscription another credential registered 404 webhook_not_found, and accepts the owner's", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver(() => ({ status: 400 }));
     try {
       const sub = await subscribe(hook, "foreign-redeliver");
       await makeNote("foreign-redeliver");
-      const failed = await deliveryOf(sub.id, (r) => r.status === "failed");
+      const failed = await deliveryOf(
+        sub.id,
+        (r) => r.status === "failed",
+        signal,
+      );
       const other = await keyWith("foreign-redeliverer", {});
       const path = `/webhooks/${sub.id}/deliveries/${failed.id}/redeliver`;
 
@@ -1308,7 +1407,9 @@ describe("outbound webhook delivery", () => {
         resource_id: failed.id,
       });
       expect(audit.data.data).toHaveLength(0);
-      expect((await deliveryOf(sub.id, () => true)).status).toBe("failed");
+      expect((await deliveryOf(sub.id, () => true, signal)).status).toBe(
+        "failed",
+      );
 
       const accepted = await client.rawRequest<WebhookDelivery>(path, {
         method: "POST",
@@ -1319,12 +1420,18 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("queues one transition when a redelivery is requested twice at once, and records one audit entry", async () => {
+  it("queues one transition when a redelivery is requested twice at once, and records one audit entry", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver(() => ({ status: 400 }));
     try {
       const sub = await subscribe(hook, "twice");
       await makeNote("twice");
-      const failed = await deliveryOf(sub.id, (r) => r.status === "failed");
+      const failed = await deliveryOf(
+        sub.id,
+        (r) => r.status === "failed",
+        signal,
+      );
       const path = `/webhooks/${sub.id}/deliveries/${failed.id}/redeliver`;
 
       const answers = await Promise.all([
@@ -1344,7 +1451,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("sends a subscription no event written before it was registered", async () => {
+  it("sends a subscription no event written before it was registered", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver(() => ({ status: 200 }));
     try {
       const before: string[] = [];
@@ -1352,10 +1461,15 @@ describe("outbound webhook delivery", () => {
         before.push(await makeNote(`before-${String(i)}`));
       const sub = await subscribe(hook, "after-registration");
       const after = await makeNote("after-registration");
-      await waitFor("the delivery of the later item", async () =>
-        hook.attempts("after-registration").some((a) => a.body.includes(after))
-          ? true
-          : undefined,
+      await pollUntil(
+        "the delivery of the later item",
+        async () =>
+          hook
+            .attempts("after-registration")
+            .some((a) => a.body.includes(after))
+            ? true
+            : undefined,
+        signal,
       );
       const bodies = hook.attempts("after-registration").map((a) => a.body);
       for (const id of before) {
@@ -1372,15 +1486,18 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("lists a subscription's deliveries newest first", async () => {
+  it("lists a subscription's deliveries newest first", async ({ signal }) => {
     const hook = await startScriptedReceiver(() => ({ status: 200 }));
     try {
       const sub = await subscribe(hook, "newest-first");
       const written: string[] = [];
       for (let i = 0; i < 3; i++)
         written.push(await makeNote(`newest-${String(i)}`));
-      await waitFor("all three deliveries", async () =>
-        hook.attempts("newest-first").length >= 3 ? true : undefined,
+      await pollUntil(
+        "all three deliveries",
+        async () =>
+          hook.attempts("newest-first").length >= 3 ? true : undefined,
+        signal,
       );
       const eventIds = new Map(
         hook.attempts("newest-first").map((a) => {
@@ -1391,10 +1508,14 @@ describe("outbound webhook delivery", () => {
           return [body.delivery_id, BigInt(body.event_id)] as const;
         }),
       );
-      const rows = await waitFor("three delivery rows", async () => {
-        const listed = (await client.listWebhookDeliveries(sub.id)).data.data;
-        return listed.length === 3 ? listed : undefined;
-      });
+      const rows = await pollUntil(
+        "three delivery rows",
+        async () => {
+          const listed = (await client.listWebhookDeliveries(sub.id)).data.data;
+          return listed.length === 3 ? listed : undefined;
+        },
+        signal,
+      );
       const order = rows.map((r) => eventIds.get(r.id)!);
       expect(order).toEqual([...order].sort((a, b) => (a > b ? -1 : 1)));
       expect(rows.map((r) => r.created_at)).toEqual(
@@ -1439,7 +1560,9 @@ describe("outbound webhook delivery", () => {
     expect(listed.data.next_cursor).toBeNull();
   });
 
-  it("starts a subscription at version 1, advances it only with a change to url, events, type_filter or active, and not with a delivery outcome", async () => {
+  it("starts a subscription at version 1, advances it only with a change to url, events, type_filter or active, and not with a delivery outcome", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver(() => ({ status: 500 }));
     try {
       const sub = await subscribe(hook, "versioned");
@@ -1449,7 +1572,7 @@ describe("outbound webhook delivery", () => {
       expect(listed.data.data.find((w) => w.id === sub.id)?.version).toBe(1);
 
       await makeNote("versioned");
-      await deliveryOf(sub.id, (r) => r.attempt === 1);
+      await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
       expect((await read()).version).toBe(1);
 
       const steps: [Record<string, unknown>, number][] = [
@@ -1491,12 +1614,14 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing", async () => {
+  it("changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing", async ({
+    signal,
+  }) => {
     const hook = await startScriptedReceiver(() => ({ status: 500 }));
     try {
       const sub = await subscribe(hook, "raced");
       await makeNote("raced");
-      await deliveryOf(sub.id, (r) => r.attempt === 1);
+      await deliveryOf(sub.id, (r) => r.attempt === 1, signal);
       const read = await client.getWebhook(sub.id);
       const seen = read.data.version;
 
@@ -1594,7 +1719,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("signs deliveries under a secret the caller supplied, returned whole on creation, at the time of the attempt", async () => {
+  it("signs deliveries under a secret the caller supplied, returned whole on creation, at the time of the attempt", async ({
+    signal,
+  }) => {
     const secret = "supplied-secret-".padEnd(40, "s");
     const hook = await startScriptedReceiver(() => ({ status: 200 }));
     try {
@@ -1608,8 +1735,10 @@ describe("outbound webhook delivery", () => {
       hook.webhooks.push({ id: created.data.id, owner: client });
       expect(created.data.secret).toBe(secret);
       await makeNote("supplied");
-      await waitFor("the delivery", async () =>
-        hook.attempts("supplied").length >= 1 ? true : undefined,
+      await pollUntil(
+        "the delivery",
+        async () => (hook.attempts("supplied").length >= 1 ? true : undefined),
+        signal,
       );
       const [attempt] = hook.attempts("supplied") as [Attempt];
       expectSignedBy({ ...attempt, path: "" }, secret);
@@ -1621,7 +1750,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("records an unreachable receiver and one that does not answer as pending, naming no address", async () => {
+  it("records an unreachable receiver and one that does not answer as pending, naming no address", async ({
+    signal,
+  }) => {
     const closed = await startScriptedReceiver(() => ({ status: 200 }));
     const closedUrl = closed.hookUrl("unreachable");
     await closed.close();
@@ -1655,13 +1786,18 @@ describe("outbound webhook delivery", () => {
       const first = await deliveryOf(
         unreachable.data.id,
         (r) => r.attempt === 1,
+        signal,
       );
       expect(first).toMatchObject({
         status: "pending",
         status_code: null,
         error: "The receiver could not be reached.",
       });
-      const second = await deliveryOf(timedOut.data.id, (r) => r.attempt === 1);
+      const second = await deliveryOf(
+        timedOut.data.id,
+        (r) => r.attempt === 1,
+        signal,
+      );
       expect(second).toMatchObject({
         status: "pending",
         status_code: null,
@@ -1677,7 +1813,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("settles a pending delivery unsent when its key no longer holds webhooks.manage", async () => {
+  it("settles a pending delivery unsent when its key no longer holds webhooks.manage", async ({
+    signal,
+  }) => {
     const owner = await keyWith("manage-removed", {
       type_permissions: { "*": "read" },
     });
@@ -1688,8 +1826,8 @@ describe("outbound webhook delivery", () => {
       const sub = await subscribe(hook, "manage-removed", owner.client);
       const control = await subscribe(hook, "control");
       await makeNote("manage-removed");
-      await deliveryOf(sub.id, (r) => r.attempt === 1, owner.client);
-      await deliveryOf(control.id, (r) => r.attempt === 1);
+      await deliveryOf(sub.id, (r) => r.attempt === 1, signal, owner.client);
+      await deliveryOf(control.id, (r) => r.attempt === 1, signal);
 
       const removed = await client.updateKey(owner.id, { permissions: [] });
       expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
@@ -1702,6 +1840,7 @@ describe("outbound webhook delivery", () => {
           hook.attempts("control").length >= 2 &&
           Date.now() >= lastFirst + 1500,
         "the retry of the control subscription",
+        signal,
       );
       expect(hook.attempts("manage-removed")).toHaveLength(1);
 
@@ -1709,7 +1848,9 @@ describe("outbound webhook delivery", () => {
         permissions: ["webhooks.manage"],
       });
       expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
-      expect(await deliveryOf(sub.id, () => true, owner.client)).toMatchObject({
+      expect(
+        await deliveryOf(sub.id, () => true, signal, owner.client),
+      ).toMatchObject({
         status: "canceled",
         succeeded: false,
         error:
@@ -1794,7 +1935,9 @@ describe("outbound webhook delivery", () => {
     });
   });
 
-  it("delivers an edge event only where the key may read the type its from item had when the event was published", async () => {
+  it("delivers an edge event only where the key may read the type its from item had when the event was published", async ({
+    signal,
+  }) => {
     const edgeType = await registerEdgeType("published-source");
     const owner = await keyWith("published-source-owner", {
       type_permissions: { "core.note": "read" },
@@ -1870,8 +2013,10 @@ describe("outbound webhook delivery", () => {
       expect(source.ok, JSON.stringify(source.error)).toBe(true);
       trackItem(ctx, source.data.item.id);
       const retypedEdge = await link(source.data.item.id, target, edgeType);
-      await waitFor("the first attempt", async () =>
-        hook.attempts("retyped").length >= 1 ? true : undefined,
+      await pollUntil(
+        "the first attempt",
+        async () => (hook.attempts("retyped").length >= 1 ? true : undefined),
+        signal,
       );
       const [first] = hook.attempts("retyped") as [Attempt];
       // The witness: the event was sent while its source was a note.
@@ -1894,6 +2039,7 @@ describe("outbound webhook delivery", () => {
       await waitForRetries(
         () => hook.attempts("retyped").length >= 2,
         "the retry",
+        signal,
       );
       const [, retry] = hook.attempts("retyped") as [Attempt, Attempt];
       expect(JSON.parse(retry.body)).toMatchObject({
@@ -1903,6 +2049,7 @@ describe("outbound webhook delivery", () => {
       const settled = await deliveryOf(
         sub.id,
         (r) => r.status === "succeeded",
+        signal,
         owner.client,
       );
       expect(settled.attempt).toBe(2);
@@ -1960,7 +2107,9 @@ describe("outbound webhook delivery", () => {
           return (body.item ?? body.edge)!.id;
         });
 
-    it("delivers no item or edge event whose source item the filter hides", async () => {
+    it("delivers no item or edge event whose source item the filter hides", async ({
+      signal,
+    }) => {
       const shown = await writer("source-filter-shown");
       const hidden = await writer("source-filter-hidden");
       const reach = {
@@ -2012,8 +2161,11 @@ describe("outbound webhook delivery", () => {
         );
       }
       // The witness: every event was deliverable.
-      await waitFor("the witness's deliveries", async () =>
-        deliveredIds("source-filter-witness").length >= 6 ? true : undefined,
+      await pollUntil(
+        "the witness's deliveries",
+        async () =>
+          deliveredIds("source-filter-witness").length >= 6 ? true : undefined,
+        signal,
       );
       expect(deliveredIds("source-filter-witness").sort()).toEqual(
         [
@@ -2032,15 +2184,20 @@ describe("outbound webhook delivery", () => {
       );
       expect(rows.ok).toBe(true);
       expect(rows.data.data).toHaveLength(4);
-      await waitFor("the filtered deliveries", async () =>
-        deliveredIds("source-filter-filtered").length >= 4 ? true : undefined,
+      await pollUntil(
+        "the filtered deliveries",
+        async () =>
+          deliveredIds("source-filter-filtered").length >= 4 ? true : undefined,
+        signal,
       );
       expect(deliveredIds("source-filter-filtered").sort()).toEqual(
         [shownNote, hiddenTask, shownToHidden, sentinel].sort(),
       );
     });
 
-    it("settles unsent a pending delivery whose source the credential's filter comes to hide, and sends nothing later from that source", async () => {
+    it("settles unsent a pending delivery whose source the credential's filter comes to hide, and sends nothing later from that source", async ({
+      signal,
+    }) => {
       const shown = await writer("narrowed-source-shown");
       const hidden = await writer("narrowed-source-hidden");
       const shownSource = `${ctx.source}-narrowed-source-shown`;
@@ -2058,9 +2215,10 @@ describe("outbound webhook delivery", () => {
         const pending = await deliveryOf(
           narrowed.id,
           (r) => r.attempt === 1,
+          signal,
           owner.client,
         );
-        await deliveryOf(control.id, (r) => r.attempt === 1);
+        await deliveryOf(control.id, (r) => r.attempt === 1, signal);
         expect(pending).toMatchObject({ status: "pending", status_code: 500 });
         // The witness: the pending attempt carried the hidden source's item.
         expect(hook.attempts("narrowed-source")[0]!.body).toContain(before);
@@ -2079,8 +2237,14 @@ describe("outbound webhook delivery", () => {
             hook.attempts("control").length >= 2 &&
             Date.now() >= lastFirst + 1500,
           "the retry of the control subscription",
+          signal,
         );
-        const row = await deliveryOf(narrowed.id, () => true, owner.client);
+        const row = await deliveryOf(
+          narrowed.id,
+          () => true,
+          signal,
+          owner.client,
+        );
         expect(row).toMatchObject({
           id: pending.id,
           status: "canceled",
@@ -2091,12 +2255,15 @@ describe("outbound webhook delivery", () => {
 
         const after = await written(hidden.client, "core.note");
         const sentinel = await written(shown.client, "core.note");
-        await waitFor("the sentinel's delivery", async () =>
-          hook
-            .attempts("narrowed-source")
-            .some((a) => a.body.includes(sentinel))
-            ? true
-            : undefined,
+        await pollUntil(
+          "the sentinel's delivery",
+          async () =>
+            hook
+              .attempts("narrowed-source")
+              .some((a) => a.body.includes(sentinel))
+              ? true
+              : undefined,
+          signal,
         );
         expect(
           hook

@@ -14,7 +14,7 @@ import {
   QUIET_SCHEDULE,
   quiet,
 } from "../../utils/moved-clock.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // A server of its own, because a delivery's age is the one thing no request can set: each case moves the server's clock forward through the target interface. The audit retention is pinned so the edges are written against a number the file chose, and no cleanup job is due however far the clock goes, so a sweep runs only when the file runs it.
@@ -58,8 +58,8 @@ function manager(): MarfaClient {
 }
 
 /** Runs a job, again while the server's own run holds its name. */
-async function run(name: string): Promise<unknown> {
-  return waitFor(
+async function run(name: string, signal: AbortSignal): Promise<unknown> {
+  return pollUntil(
     `${name} to run`,
     async () => {
       const ran = await manager().runHousekeeping(name);
@@ -68,7 +68,7 @@ async function run(name: string): Promise<unknown> {
       expect(ran.data.outcome, ran.data.error ?? "").toBe("succeeded");
       return ran.data.result;
     },
-    30_000,
+    signal,
   );
 }
 
@@ -106,13 +106,18 @@ async function settled(
   webhookId: string,
   count: number,
   status: WebhookDelivery["status"],
+  signal: AbortSignal,
 ): Promise<WebhookDelivery[]> {
-  return waitFor(`${String(count)} deliveries to be ${status}`, async () => {
-    const rows = await deliveries(webhookId);
-    return rows.length === count && rows.every((row) => row.status === status)
-      ? rows
-      : undefined;
-  });
+  return pollUntil(
+    `${String(count)} deliveries to be ${status}`,
+    async () => {
+      const rows = await deliveries(webhookId);
+      return rows.length === count && rows.every((row) => row.status === status)
+        ? rows
+        : undefined;
+    },
+    signal,
+  );
 }
 
 function sentTo(label: string, deliveryId: string) {
@@ -135,13 +140,18 @@ async function settledAs(
   webhookId: string,
   status: WebhookDelivery["status"],
   count: number,
+  signal: AbortSignal,
 ): Promise<WebhookDelivery[]> {
-  return waitFor(`${String(count)} deliveries to be ${status}`, async () => {
-    const rows = (await deliveries(webhookId)).filter(
-      (row) => row.status === status,
-    );
-    return rows.length === count ? rows : undefined;
-  });
+  return pollUntil(
+    `${String(count)} deliveries to be ${status}`,
+    async () => {
+      const rows = (await deliveries(webhookId)).filter(
+        (row) => row.status === status,
+      );
+      return rows.length === count ? rows : undefined;
+    },
+    signal,
+  );
 }
 
 function newest(
@@ -156,14 +166,18 @@ function newest(
 const RETENTION_MS = RETENTION_DAYS * DAY_MS;
 
 describe("an outbound delivery's history", () => {
-  it("refuses to redeliver a failed delivery older than the audit retention", async () => {
+  it("refuses to redeliver a failed delivery older than the audit retention", async ({
+    signal,
+  }) => {
     const id = await subscribe("redeliver-expired");
     try {
       await write("redeliver-expired");
-      const [older] = await settled(id, 1, "failed");
+      const [older] = await settled(id, 1, "failed", signal);
       await clock.advance(2 * MINUTE_MS);
       await write("redeliver-expired-younger");
-      const younger = newest(await settledAs(id, "failed", 2), [older!]);
+      const younger = newest(await settledAs(id, "failed", 2, signal), [
+        older!,
+      ]);
       // The older is a minute past the retention and the younger a minute
       // inside it.
       await clock.advance(RETENTION_MS - MINUTE_MS);
@@ -196,14 +210,16 @@ describe("an outbound delivery's history", () => {
     }
   });
 
-  it("keeps a failed delivery within the audit retention redeliverable", async () => {
+  it("keeps a failed delivery within the audit retention redeliverable", async ({
+    signal,
+  }) => {
     const id = await subscribe("history-dead-letter");
     try {
       await write("history-dead-letter");
-      const [kept] = await settled(id, 1, "failed");
+      const [kept] = await settled(id, 1, "failed", signal);
       await clock.advance(RETENTION_MS - MINUTE_MS);
 
-      await run("audit-cleanup");
+      await run("audit-cleanup", signal);
 
       expect(
         (await deliveries(id)).find((row) => row.id === kept!.id),
@@ -211,11 +227,15 @@ describe("an outbound delivery's history", () => {
       const accepted = await redeliver(id, kept!.id);
       expect(accepted.status, JSON.stringify(accepted.error)).toBe(202);
       expect(accepted.data.id).toBe(kept!.id);
-      await waitFor("the redelivery to be sent", async () => {
-        return sentTo("history-dead-letter", kept!.id).length >= 2
-          ? true
-          : undefined;
-      });
+      await pollUntil(
+        "the redelivery to be sent",
+        async () => {
+          return sentTo("history-dead-letter", kept!.id).length >= 2
+            ? true
+            : undefined;
+        },
+        signal,
+      );
       const [first, second] = sentTo("history-dead-letter", kept!.id);
       expect(second!.body).toContain("history-dead-letter");
       expect((JSON.parse(second!.body) as { event_id: string }).event_id).toBe(
@@ -226,25 +246,28 @@ describe("an outbound delivery's history", () => {
     }
   });
 
-  it("keeps a pending delivery whatever its age", async () => {
+  it("keeps a pending delivery whatever its age", async ({ signal }) => {
     const id = await subscribe("history-pending");
     try {
       answer = 200;
       await write("history-pending-settled");
-      const [delivered] = await settled(id, 1, "succeeded");
+      const [delivered] = await settled(id, 1, "succeeded", signal);
       answer = 503;
       await write("history-pending");
-      const pending = await waitFor("the first attempt", async () =>
-        (await deliveries(id)).find(
-          (row) => row.id !== delivered!.id && row.attempt >= 1,
-        ),
+      const pending = await pollUntil(
+        "the first attempt",
+        async () =>
+          (await deliveries(id)).find(
+            (row) => row.id !== delivered!.id && row.attempt >= 1,
+          ),
+        signal,
       );
       expect(pending).toMatchObject({ status: "pending", status_code: 503 });
       // Both far past the retention, and the pending one due, so the server
       // may attempt it before or after the sweep.
       await clock.advance(10 * RETENTION_MS);
 
-      await run("audit-cleanup");
+      await run("audit-cleanup", signal);
 
       // The witness that the sweep reaches deliveries this old: the delivery of the
       // same age that had settled is gone, and the pending one is not.
@@ -260,20 +283,26 @@ describe("an outbound delivery's history", () => {
       // clock moves past that too.
       answer = 200;
       await clock.advance(DAY_MS);
-      await waitFor("the delivery to be sent", async () => {
-        const row = (await deliveries(id)).find((r) => r.id === pending!.id);
-        return row?.status === "succeeded" ? row : undefined;
-      });
+      await pollUntil(
+        "the delivery to be sent",
+        async () => {
+          const row = (await deliveries(id)).find((r) => r.id === pending!.id);
+          return row?.status === "succeeded" ? row : undefined;
+        },
+        signal,
+      );
     } finally {
       await unsubscribe(id);
     }
   });
 
-  it("measures a redelivered delivery's retention from its original created_at", async () => {
+  it("measures a redelivered delivery's retention from its original created_at", async ({
+    signal,
+  }) => {
     const id = await subscribe("history-clock");
     try {
       await write("history-clock");
-      const [failed] = await settled(id, 1, "failed");
+      const [failed] = await settled(id, 1, "failed", signal);
       // An hour inside the retention, so the redelivery is accepted.
       await clock.advance(RETENTION_MS - HOUR_MS);
       const accepted = await redeliver(id, failed!.id);
@@ -281,16 +310,22 @@ describe("an outbound delivery's history", () => {
         accepted.status,
         `the redelivery was refused: ${JSON.stringify(accepted.error)}`,
       ).toBe(202);
-      const again = await waitFor("the redelivery to be refused", async () => {
-        const row = (await deliveries(id)).find((r) => r.id === failed!.id);
-        return row?.status === "failed" && row.attempt === 2 ? row : undefined;
-      });
+      const again = await pollUntil(
+        "the redelivery to be refused",
+        async () => {
+          const row = (await deliveries(id)).find((r) => r.id === failed!.id);
+          return row?.status === "failed" && row.attempt === 2
+            ? row
+            : undefined;
+        },
+        signal,
+      );
       expect(again.created_at).toBe(failed!.created_at);
 
       // The original instant is now past the retention, and the redelivery
       // an hour or two old.
       await clock.advance(2 * HOUR_MS);
-      await run("audit-cleanup");
+      await run("audit-cleanup", signal);
       expect(
         (await deliveries(id)).some((row) => row.id === failed!.id),
         "a redelivery gave the delivery's history a new lifetime",
@@ -300,31 +335,35 @@ describe("an outbound delivery's history", () => {
     }
   });
 
-  it("deletes a delivery's history past the audit retention", async () => {
+  it("deletes a delivery's history past the audit retention", async ({
+    signal,
+  }) => {
     const id = await subscribe("history-deleted");
     try {
       // Two settled as success and two as failed, one pair past the
       // retention and one a minute inside it.
       answer = 200;
       await write("history-deleted-success-old");
-      const [oldSuccess] = await settledAs(id, "succeeded", 1);
+      const [oldSuccess] = await settledAs(id, "succeeded", 1, signal);
       answer = 400;
       await write("history-deleted-failed-old");
-      const [oldFailed] = await settledAs(id, "failed", 1);
+      const [oldFailed] = await settledAs(id, "failed", 1, signal);
       await clock.advance(2 * MINUTE_MS);
       answer = 200;
       await write("history-deleted-success-young");
-      const youngSuccess = newest(await settledAs(id, "succeeded", 2), [
+      const youngSuccess = newest(await settledAs(id, "succeeded", 2, signal), [
         oldSuccess!,
       ]);
       answer = 400;
       await write("history-deleted-failed-young");
-      const youngFailed = newest(await settledAs(id, "failed", 2), [
+      const youngFailed = newest(await settledAs(id, "failed", 2, signal), [
         oldFailed!,
       ]);
       await clock.advance(RETENTION_MS - MINUTE_MS);
 
-      const result = (await run("audit-cleanup")) as { deliveries: number };
+      const result = (await run("audit-cleanup", signal)) as {
+        deliveries: number;
+      };
 
       expect(result.deliveries).toBeGreaterThanOrEqual(2);
       const remaining = (await deliveries(id)).map((row) => row.id).sort();
@@ -334,7 +373,7 @@ describe("an outbound delivery's history", () => {
     }
   });
 
-  it("starts a fresh cycle of attempts on redelivery", async () => {
+  it("starts a fresh cycle of attempts on redelivery", async ({ signal }) => {
     const id = await subscribe("history-cycle");
     try {
       answer = 503;
@@ -346,7 +385,7 @@ describe("an outbound delivery's history", () => {
       const cycle = async (from: number): Promise<WebhookDelivery> => {
         let recorded = from;
         for (let round = 0; round < 12; round += 1) {
-          const current = await waitFor(
+          const current = await pollUntil(
             "an attempt to be recorded",
             async () => {
               const [only] = await deliveries(id);
@@ -354,6 +393,7 @@ describe("an outbound delivery's history", () => {
                 ? only
                 : undefined;
             },
+            signal,
           );
           recorded = current.attempt;
           if (current.status === "failed") return current;

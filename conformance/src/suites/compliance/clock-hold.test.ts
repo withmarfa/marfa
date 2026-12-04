@@ -390,7 +390,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
 describe("the server's time while the clock is behind", () => {
   it(
     "runs its jobs on schedule while the clock is a day behind",
-    async () => {
+    async ({ signal }) => {
       const beats = await beatReceiver();
       try {
         const server = await bootFreshServer("clock-hold-behind-jobs", {
@@ -398,13 +398,17 @@ describe("the server's time while the clock is behind", () => {
           MARFA_HEARTBEAT_URL: beats.url,
         });
         // The witness: the heartbeat runs every second with the clock right.
-        await beats.more(2, "two heartbeats with the clock right");
+        await beats.more(2, "two heartbeats with the clock right", signal);
 
         await jump(server, -DAY_MS);
         expect((await clockConcerns(server)).map((c) => c.reference)).toEqual([
           "clock_behind",
         ]);
-        await beats.more(3, "three heartbeats with the clock a day behind");
+        await beats.more(
+          3,
+          "three heartbeats with the clock a day behind",
+          signal,
+        );
       } finally {
         await beats.close();
       }

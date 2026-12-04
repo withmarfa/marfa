@@ -14,7 +14,7 @@ import {
   DISK_ONLY,
   runJob,
 } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Boots a server of its own: the grace is zero, so a sweep another file asked for between this file's report and its next step would purge or report the blob again. `beforeAll` waits for the sweep's first run, which sets the next one a day away.
 let server: FreshServer | undefined;
@@ -22,12 +22,13 @@ let operator: MarfaClient;
 let working: MarfaClient;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 60_000);
   server = await bootFreshServer("blob-store-jobs", {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
   ({ operator, working } = clientsFor(server));
-  await waitFor(
+  await pollUntil(
     "the sweep's first run on its own clock",
     async () => {
       const jobs = await operator.listHousekeeping();
@@ -39,7 +40,7 @@ beforeAll(async () => {
         ? sweep
         : undefined;
     },
-    60_000,
+    signal,
   );
 }, FRESH_SERVER_TIMEOUT_MS + 60_000);
 

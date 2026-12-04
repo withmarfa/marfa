@@ -39,7 +39,7 @@ import {
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { registerApp } from "../../utils/signed-in.js";
 import { TEST_OWNER } from "../../utils/target.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Each server has a prefix of its own, so its bucket holds only what it wrote.
 const OTHER_INSTANCE = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -408,7 +408,9 @@ describe("a backup in the object store", () => {
 });
 
 describe("a backup taken while replication is held", () => {
-  it("calls the newest backup incomplete in its answer, health and attention while the object store lacks files it names, refuses a restore from it, and clears once replication copies them", async () => {
+  it("calls the newest backup incomplete in its answer, health and attention while the object store lacks files it names, refuses a restore from it, and clears once replication copies them", async ({
+    signal,
+  }) => {
     const own = ownObjectStore();
     const server = await bootFreshServer("backups-incomplete", {
       ...own,
@@ -416,7 +418,7 @@ describe("a backup taken while replication is held", () => {
     });
     let restorer: FreshServer | undefined;
     try {
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       const { operator, working } = clientsFor(server);
       const id = await instanceIdOf(server);
       await server.setFault("hold:housekeeping:blob-replicate");
@@ -469,7 +471,11 @@ describe("a backup taken while replication is held", () => {
       }
 
       await server.clearFault();
-      await replicateUntilCaughtUp(operator, "the files' copies in the bucket");
+      await replicateUntilCaughtUp(
+        operator,
+        "the files' copies in the bucket",
+        signal,
+      );
       const whole = await health(server, operator);
       expect(whole.backups).toMatchObject({
         status: "ok",
@@ -494,7 +500,9 @@ describe("a backup taken while replication is held", () => {
     }
   });
 
-  it("calls the newest backup incomplete again once blob-integrity finds a copy of a file it names gone from the object store, until replication copies the file again", async () => {
+  it("calls the newest backup incomplete again once blob-integrity finds a copy of a file it names gone from the object store, until replication copies the file again", async ({
+    signal,
+  }) => {
     const own = ownObjectStore();
     const mine = bucketAt(own.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backups-integrity-struck", {
@@ -502,7 +510,7 @@ describe("a backup taken while replication is held", () => {
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
     try {
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       const { operator, working } = clientsFor(server);
       const bytes = bytesOf("a file whose copy goes missing", 4096);
       const uploaded = await working.uploadBlob(bytes, "text/plain");
@@ -513,7 +521,11 @@ describe("a backup taken while replication is held", () => {
         properties: { blob_ref: hash, mime_type: "text/plain" },
       });
       expect(file.status, JSON.stringify(file.error)).toBe(201);
-      await replicateUntilCaughtUp(operator, "the file's copy in the bucket");
+      await replicateUntilCaughtUp(
+        operator,
+        "the file's copy in the bucket",
+        signal,
+      );
 
       const whole = await ownerOf(server).runBackup();
       expect(whole.status, JSON.stringify(whole.error)).toBe(200);
@@ -547,7 +559,7 @@ describe("a backup taken while replication is held", () => {
       expect(next.data.blobs_waiting).toBe(1);
 
       await server.clearFault();
-      await replicateUntilCaughtUp(operator, "the file's copy again");
+      await replicateUntilCaughtUp(operator, "the file's copy again", signal);
       const copied = (await mine.keys()).filter(
         (key) => !key.includes("/backups/") && key.includes(hash.slice(7)),
       );
@@ -563,7 +575,9 @@ describe("a backup taken while replication is held", () => {
     }
   });
 
-  it("calls the backups failing, not incomplete, in health and attention while files wait for their copy and a part an older backup names is damaged", async () => {
+  it("calls the backups failing, not incomplete, in health and attention while files wait for their copy and a part an older backup names is damaged", async ({
+    signal,
+  }) => {
     const own = ownObjectStore();
     const mine = bucketAt(own.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backups-incomplete-damaged", {
@@ -571,7 +585,7 @@ describe("a backup taken while replication is held", () => {
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
     try {
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       const { operator, working } = clientsFor(server);
       const id = await instanceIdOf(server);
       const note = await working.createItem({
@@ -640,7 +654,9 @@ describe("a backup taken while replication is held", () => {
 });
 
 describe("the backup schedule", () => {
-  it("skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked", async () => {
+  it("skips a scheduled run when nothing changed, counts a settings change as a change, and puts one when asked", async ({
+    signal,
+  }) => {
     const own = ownObjectStore();
     const mine = bucketAt(own.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backups-unchanged", {
@@ -650,7 +666,7 @@ describe("the backup schedule", () => {
     try {
       const { operator } = clientsFor(server);
       const owner = ownerOf(server);
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       expect((await mine.backupKeys()).length).toBe(1);
 
       expect((await health(server, operator)).status).toBe("ok");
@@ -675,7 +691,9 @@ describe("the backup schedule", () => {
     }
   });
 
-  it("counts giving a vendor to an app as a change a scheduled backup takes", async () => {
+  it("counts giving a vendor to an app as a change a scheduled backup takes", async ({
+    signal,
+  }) => {
     const own = ownObjectStore();
     const mine = bucketAt(own.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backups-vendor", {
@@ -685,7 +703,7 @@ describe("the backup schedule", () => {
     try {
       const { operator } = clientsFor(server);
       const app = await registerApp(server, "content:read");
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       const again = await runJob<{ outcome: string }>(operator, "backup");
       expect(again.result.outcome).toBe("unchanged");
 
@@ -706,7 +724,9 @@ describe("the backup schedule", () => {
     }
   });
 
-  it("takes a scheduled backup after a batch changes rows, and skips one when nothing changed", async () => {
+  it("takes a scheduled backup after a batch changes rows, and skips one when nothing changed", async ({
+    signal,
+  }) => {
     const own = ownObjectStore();
     const mine = bucketAt(own.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backups-rows", {
@@ -716,7 +736,7 @@ describe("the backup schedule", () => {
     try {
       const { operator, working } = clientsFor(server);
       const id = await ledger(working, "schedule", 1);
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       const before = (await mine.backupKeys()).length;
 
       // The witness: with nothing changed, the run puts nothing.
@@ -735,7 +755,7 @@ describe("the backup schedule", () => {
     }
   });
 
-  it("backs up on its interval with no request", async () => {
+  it("backs up on its interval with no request", async ({ signal }) => {
     const own = ownObjectStore();
     const mine = bucketAt(own.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backups-interval", {
@@ -744,10 +764,14 @@ describe("the backup schedule", () => {
     });
     try {
       // The object is listed before the server records it, so wait on the record.
-      const answer = await waitFor("a scheduled backup", async () => {
-        const read = await health(server, clientsFor(server).operator);
-        return read.backups.last_backup ? read : undefined;
-      });
+      const answer = await pollUntil(
+        "a scheduled backup",
+        async () => {
+          const read = await health(server, clientsFor(server).operator);
+          return read.backups.last_backup ? read : undefined;
+        },
+        signal,
+      );
       expect(answer.backups.status).toBe("ok");
       const keys = await mine.backupKeys();
       expect(keys[0]).toMatch(

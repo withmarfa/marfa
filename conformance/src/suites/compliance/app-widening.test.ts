@@ -27,7 +27,7 @@ import {
   type App,
   type TokenAnswer,
 } from "../../utils/signed-in.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // Boots a server of its own: approval needs the instance's one owner, and one case moves its clock.
@@ -268,7 +268,9 @@ describe("approving an app again with more access", () => {
     expect(failed.error).toMatch(/no longer authenticates/);
   });
 
-  it("keeps an app's subscription, its maker and its pending delivery", async () => {
+  it("keeps an app's subscription, its maker and its pending delivery", async ({
+    signal,
+  }) => {
     const app = await registerApp(server, HOOKS);
     const first = await connect(server, origin, cookie, app, HOOKS);
     const subscription = await over(first.access_token!).createWebhook({
@@ -280,7 +282,7 @@ describe("approving an app again with more access", () => {
 
     failing.add("/hook/widen");
     const waiting = await note(fresh("widen-waiting"));
-    const pending = await waitFor(
+    const pending = await pollUntil(
       "the delivery to wait for a retry",
       async () => {
         const rows = await deliveriesOf(id);
@@ -293,6 +295,7 @@ describe("approving an app again with more access", () => {
             ),
         );
       },
+      signal,
     );
     const before = await grantOf(app);
 
@@ -322,10 +325,13 @@ describe("approving an app again with more access", () => {
     await movedClock(server).advance(15 * MINUTE_MS);
     // The moved clock has aged the owner's session, so later cases sign in again.
     cookie = await signIn(server, origin);
-    await waitFor("the delivery that waited to be made", async () =>
-      (await deliveriesOf(id)).find(
-        (row) => row.id === pending.id && row.status === "succeeded",
-      ),
+    await pollUntil(
+      "the delivery that waited to be made",
+      async () =>
+        (await deliveriesOf(id)).find(
+          (row) => row.id === pending.id && row.status === "succeeded",
+        ),
+      signal,
     );
     const after = await note(fresh("widen-after"));
     await receiver.waitFor(
