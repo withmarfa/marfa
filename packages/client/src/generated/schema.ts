@@ -4721,11 +4721,13 @@ export interface components {
          *           "id": "019537a0-7b80-7000-8000-000000000001",
          *           "type": "core.project",
          *           "version": 4,
+         *           "fingerprint": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124",
          *           "takes": [
          *             {
          *               "id": "019537a0-7b80-7000-8000-000000000002",
          *               "type": "core.task",
-         *               "version": 2
+         *               "version": 2,
+         *               "fingerprint": "1:9f2c7f1c0e64b1f6a3d0c2b8e5a7d4f1c3b6e9a2d5f8c1b4e7a0d3f6c9b2e5a8"
          *             }
          *           ],
          *           "count": 2
@@ -19309,7 +19311,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` now and its `fingerprint`, `null` when you can't read the whole row.
+             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` and `fingerprint`.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
              */
             409: {
