@@ -229,7 +229,7 @@ async fn waited(app: &App, mut watching: Watching) -> Option<Finished> {
     let finished = tokio::time::timeout(wait(app), watching.wait_for(Option::is_some)).await;
     match finished {
         Ok(Ok(outcome)) => outcome.clone(),
-        // The restore's task ended without an outcome, which only a panic does.
+        // The restore's task was dropped without an outcome: a panic or a shutdown.
         Ok(Err(_)) => Some(Arc::new(Err(Refusal::internal(
             "a restore ended without an outcome",
         )))),
@@ -237,9 +237,7 @@ async fn waited(app: &App, mut watching: Watching) -> Option<Finished> {
     }
 }
 
-/// What a call answers for the restore under `key`: its outcome once it ends, or that it runs.
-/// A restore that did not finish is forgotten once told, so the token, still unspent, can try
-/// again.
+/// A restore that did not finish is forgotten once told, so its unspent token can try again.
 async fn answered(
     app: &Arc<App>,
     caller: &Caller,

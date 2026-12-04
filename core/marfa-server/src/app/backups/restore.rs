@@ -32,8 +32,7 @@ pub struct BackupPreview {
     pub archive: Map<String, Value>,
     pub size_bytes: u64,
     pub previous_instance: Option<Value>,
-    /// The files a whole restore needs that neither this instance nor the backup folder holds,
-    /// or `None` where backups go to an object store, which is asked as the restore places them.
+    /// `None` where backups go to an object store, which is asked only as a restore places files.
     pub missing_files: Option<Vec<String>>,
     manifest_digest: String,
 }
@@ -155,8 +154,7 @@ impl App {
         })
     }
 
-    /// Reads what a restore of backup `name` of `instance` would need, refusing as the restore
-    /// would where a part is missing, without reading the backup whole.
+    /// Refuses as the restore would where a part is missing, without reading the backup whole.
     pub async fn backup_restore_preview(
         self: &Arc<App>,
         caller: &Caller,
@@ -222,8 +220,7 @@ impl App {
         }
     }
 
-    /// Refuses a restore of a backup that names a part missing where backups go, or held at
-    /// another size than the manifest records.
+    /// Refuses a backup whose parts are missing or held at another size than the manifest's.
     async fn check_parts(
         &self,
         destination: &Destination,
@@ -406,8 +403,7 @@ impl App {
         Ok(lacking)
     }
 
-    /// Of `absent`, the files this instance lacks whose copy the folder holds at the size they
-    /// were listed with, and the hashes of those `needed` that it does not.
+    /// The files to read from the folder, and the hashes of those `needed` that it lacks.
     async fn folder_lacks(
         &self,
         folder: &Arc<Folder>,

@@ -1,5 +1,4 @@
-//! The restores confirmed through MCP that this process started, so a call that outlasts its
-//! wait, or repeats a confirmation, answers the one restore that confirmation started.
+//! The restores this process started on an MCP confirmation, one per credential and token.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,8 +43,7 @@ impl Restores {
         held.get(key).map(|entry| entry.outcome.clone())
     }
 
-    /// Holds a restore under `key` at least until its token expires at `expires_at_ms`, unless
-    /// one already holds it.
+    /// Holds a restore under `key` until at least `expires_at_ms`, unless one already holds it.
     pub fn begin(&self, key: &str, expires_at_ms: i64, now_ms: i64) -> Begun {
         let mut held = self.held();
         Self::sweep(&mut held, now_ms);

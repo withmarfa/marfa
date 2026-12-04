@@ -312,8 +312,7 @@ pub async fn files_named(part: &Part, bytes: ByteStream) -> io::Result<Option<Ve
     Ok(Some(files))
 }
 
-/// Each line of the files part `bytes`, or `None` where they are not `part`'s or a line does not
-/// read.
+/// `None` where `bytes` are not `part`'s or a line does not read.
 pub async fn files_listed(part: &Part, mut bytes: ByteStream) -> io::Result<Option<Vec<FileLine>>> {
     let mut checked = Checked::default();
     let mut decoder = Some(GzDecoder::new(Hashes::default()));
