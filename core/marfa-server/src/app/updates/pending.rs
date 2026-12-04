@@ -739,6 +739,15 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_marker_never_stops_an_update_from_settling() {
+        let case = Case::new("marker-unread-settles");
+        fs::write(case.record.path().join("ended-cancelled.json"), "{}").unwrap();
+        assert_eq!(case.settle(Some(1)), Settled::Succeeded);
+        assert_eq!(case.record.pending().unwrap(), None);
+        assert_eq!(case.last(), ("succeeded".into(), String::new()));
+    }
+
+    #[test]
     fn a_server_of_another_release_settles_nothing() {
         let case = Case::new("other");
         let settled = settle(&case.record, None, "0.0.74", AT, &|_| None, &|_| None);
