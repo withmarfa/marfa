@@ -3,7 +3,8 @@ use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
-use super::read_back::{ReachChange, Unreadable, ends_the_pass, names_no_row, unreadable};
+use super::ends::ends_the_pass;
+use super::read_back::{ReachChange, Unreadable, names_no_row};
 use crate::error::CoreError;
 use crate::http::Http;
 use crate::model::{Draft, QueuedWrite, WriteKind, projected_edge_id};
@@ -183,13 +184,7 @@ pub(super) fn read_all(
             Ok(()) => {}
             Err(error) if error.is_environmental() => {
                 telemetry::degraded!(&error);
-                return Ok(unreadable(&error).or_else(|| {
-                    Some(Unreadable {
-                        reason: error.to_string(),
-                        limited: false,
-                        retry_after_seconds: None,
-                    })
-                }));
+                return Ok(Some(Unreadable::by(&error)));
             }
             Err(error) => return Err(error),
         }

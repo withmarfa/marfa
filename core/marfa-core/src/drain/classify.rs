@@ -1,14 +1,9 @@
-use std::collections::{HashMap, HashSet};
-
-use super::address::{Readiness, held_back, readiness};
 use super::report::{DrainReport, DrainVerdict};
-use super::rows;
-use super::settle::{Settled, move_edits_back, verdict_of};
+use crate::Result;
 use crate::error::CoreError;
 use crate::http::Answer;
-use crate::model::{BlockedReason, LastFailure, QueuedWrite, Refusal, Verdict, WriteKind};
+use crate::model::{BlockedReason, LastFailure, QueuedWrite, Refusal, WriteKind};
 use crate::store;
-use crate::{Core, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Classified {
@@ -23,101 +18,6 @@ pub(super) enum Classified {
     Unclaimed { source: String },
     Trashed,
     Delivered,
-}
-
-pub(super) const ENVIRONMENTAL_STREAK: i64 = 3;
-
-pub(super) const STREAK_FLOOR_MILLIS: i64 = 5 * 60 * 1000;
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Role {
-    Walk,
-    Test,
-    Resend,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Phase {
-    Testing,
-    Resending,
-}
-
-pub(super) struct Suspect {
-    pub(super) id: String,
-    pub(super) key: String,
-    pub(super) at: usize,
-    pub(super) unavailable: String,
-    pub(super) limited: bool,
-    pub(super) verdict_at: usize,
-    pub(super) phase: Phase,
-}
-
-pub(super) struct Standing<'a> {
-    pub(super) rows: &'a HashMap<&'a str, &'a QueuedWrite>,
-    pub(super) answers: &'a HashMap<String, Option<Verdict>>,
-    pub(super) waiting: &'a HashSet<String>,
-    pub(super) landing: &'a HashMap<String, String>,
-}
-
-/// The write's streak does not decide, so the test moves through the queue and a stuck write cannot hold it for good.
-pub(super) fn next_test(
-    core: &Core,
-    all: &[QueuedWrite],
-    from: usize,
-    tested: &HashSet<String>,
-    standing: &Standing,
-) -> Result<Option<usize>> {
-    let mut ahead = standing.waiting.clone();
-    let mut ready: Vec<(Option<i64>, usize, QueuedWrite)> = Vec::new();
-    for (at, candidate) in all.iter().enumerate().skip(from) {
-        if tested.contains(&candidate.id)
-            || standing
-                .answers
-                .get(&candidate.id)
-                .and_then(Option::as_ref)
-                .is_some()
-        {
-            continue;
-        }
-        let current = store::queued_write(&*core.conn()?, &candidate.id)?;
-        let candidate = current.as_ref().unwrap_or(candidate);
-        if candidate.verdict.is_none()
-            && matches!(
-                readiness(
-                    candidate,
-                    standing.rows,
-                    standing.answers,
-                    &ahead,
-                    standing.landing,
-                    held_back(&*core.conn()?, candidate)?,
-                ),
-                Readiness::Ready
-            )
-        {
-            let sent = store::last_sent_seq(&*core.conn()?, &candidate.id)?;
-            ready.push((sent, at, candidate.clone()));
-        }
-        // Chosen or not, a later write on the same subject is not sent ahead
-        // of it.
-        ahead.insert(candidate.id.clone());
-    }
-    // `None` orders before every number, and the sort is stable, so a tie
-    // stays in queue order.
-    ready.sort_by_key(|candidate| candidate.0);
-    for (_, at, candidate) in ready {
-        if crate::body::rule::lost_body(&*core.conn()?, &candidate)?.is_none() {
-            return Ok(Some(at));
-        }
-    }
-    Ok(None)
-}
-
-pub(super) fn leave_waiting(stuck: &Suspect, report: &mut DrainReport) {
-    report.undelivered += 1;
-    if report.unavailable.is_none() {
-        report.unavailable = Some(stuck.unavailable.clone());
-        report.limited = stuck.limited;
-    }
 }
 
 pub(super) fn tell(report: &mut DrainReport, entry: DrainVerdict) -> bool {
@@ -191,85 +91,6 @@ pub(super) fn failure_of(answer: &std::result::Result<Answer, CoreError>) -> Las
         Err(CoreError::RateLimited { .. }) => LastFailure::of(Some(429), b""),
         Err(_) => LastFailure::of(None, b""),
     }
-}
-
-pub(super) fn set_aside(
-    core: &Core,
-    stuck: &Suspect,
-    failure: &LastFailure,
-    report: &mut DrainReport,
-    answers: &mut HashMap<String, Option<Verdict>>,
-) -> Result<()> {
-    let set_aside = block_failing_alone(core, &stuck.id, &stuck.key, failure)?;
-    let told = |write: &QueuedWrite| {
-        verdict_of(
-            write,
-            &Settled::plain(
-                Some(Verdict::Blocked),
-                Some(BlockedReason::FailingAlone.as_str().into()),
-                write.refusals,
-            ),
-            None,
-        )
-    };
-    for (at, write) in set_aside.iter().enumerate() {
-        answers.insert(write.id.clone(), Some(Verdict::Blocked));
-        report.answered += 1;
-        if at == 0 {
-            if let Some(entry) = report.verdicts.get_mut(stuck.verdict_at) {
-                *entry = told(write);
-            }
-        } else if !tell(report, told(write)) {
-            // Told undelivered when the batch first met the failure this pass.
-            report.undelivered = report.undelivered.saturating_sub(1);
-        }
-    }
-    Ok(())
-}
-
-/// A verdict belongs only to the attempt that met the failure.
-pub(super) fn block_failing_alone(
-    core: &Core,
-    id: &str,
-    key: &str,
-    failure: &LastFailure,
-) -> Result<Vec<QueuedWrite>> {
-    let mut conn = core.conn()?;
-    let tx = conn.transaction()?;
-    let Some(row) = store::queued_write(&tx, id)?
-        .filter(|row| row.verdict.is_none() && row.idempotency_key == key)
-    else {
-        return Ok(Vec::new());
-    };
-    // The server may hold the batch under its key, so its writes stay together.
-    let members = if row.kind == WriteKind::WriteRows {
-        rows::joined(&tx, &row.id)?
-    } else {
-        Vec::new()
-    };
-    store::note_last_failure(&tx, &row.id, failure)?;
-    for write in std::iter::once(&row).chain(&members) {
-        store::record_verdict(
-            &tx,
-            &write.id,
-            &store::Answered {
-                verdict: Verdict::Blocked,
-                reason: Some(BlockedReason::FailingAlone.as_str()),
-                answer: None,
-                conflicted_copy_id: None,
-            },
-        )?;
-    }
-    // The later edit read this edit's optimistic fields, which will not reach
-    // the server until a person releases it.
-    move_edits_back(&tx, &row)?;
-    crate::row_writes::flush(&tx)?;
-    let mut set_aside = Vec::with_capacity(members.len() + 1);
-    for write in std::iter::once(&row).chain(&members) {
-        set_aside.push(store::queued_write(&tx, &write.id)?.unwrap_or_else(|| write.clone()));
-    }
-    tx.commit()?;
-    Ok(set_aside)
 }
 
 pub(super) fn refine(

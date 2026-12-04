@@ -3,12 +3,13 @@ use std::sync::atomic::AtomicBool;
 use super::address::Shape;
 use super::classify::{Classified, limited_by_server};
 use super::create_edges;
+use super::ends::ends_the_pass;
 use super::read_back::{
-    Bin, ReachChange, ReadBack, apply_read_back_unchecked, changes_reach, check_read_back,
-    ends_the_pass, names_no_row, read_owed, reconcile, restore_settled_overlay,
+    Bin, ReachChange, ReadBack, Unreadable, apply_read_back_unchecked, changes_reach,
+    check_read_back, names_no_row, read_owed, reconcile, restore_settled_overlay,
 };
 use super::report::DrainVerdict;
-use super::send::{unavailable, unavailable_by};
+use super::send::unavailable;
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Answer;
@@ -482,6 +483,12 @@ pub(super) struct Settled {
 }
 
 impl Settled {
+    pub(super) fn unavailable_for(&mut self, why: Unreadable) {
+        self.unavailable = Some(why.reason);
+        self.limited = why.limited;
+        self.retry_after_seconds = why.retry_after_seconds;
+    }
+
     pub(super) fn plain(
         verdict: Option<Verdict>,
         reason: Option<String>,
@@ -535,8 +542,16 @@ pub(super) fn recorded<T>(core: &Core, write: impl FnMut() -> Result<T>) -> Resu
     crate::busy::retrying(&core.conn, &AtomicBool::new(false), write)
 }
 
-/// `read` is a page's read of what its create made at version 1, made before the answer was settled; the row can have moved past 1 since.
-#[allow(clippy::too_many_arguments)]
+// Where an answer being settled came from.
+pub(super) enum Seen {
+    // This request: only then is a change to the reach known to be this write's.
+    Now,
+    // Kept from an earlier pass.
+    Before,
+    // A page, which already read what its create made at version 1; the row can have moved past 1 since.
+    Read(Box<ReadBack>),
+}
+
 pub(super) fn settle_success(
     core: &Core,
     stop: &AtomicBool,
@@ -544,8 +559,7 @@ pub(super) fn settle_success(
     answer: &Answer,
     shape: Shape,
     pass: &mut ReachChange,
-    answered_now: bool,
-    read: Option<ReadBack>,
+    seen: Seen,
 ) -> Result<Settled> {
     let item = if shape == Shape::Item {
         serde_json::from_str::<WireWriteAnswer>(&answer.body).ok()
@@ -650,23 +664,17 @@ pub(super) fn settle_success(
     let Some(owed) = owed else {
         return Ok(settled);
     };
-    let made = read.is_some().then_some(1);
-    let read = match read.map(Ok).unwrap_or_else(|| {
-        read_owed(
-            core,
-            stop,
-            &owed,
-            Bin::Held,
-            pass,
-            answered_now && changes_reach(row),
-        )
-    }) {
+    let made = matches!(seen, Seen::Read(_)).then_some(1);
+    let reach_write = matches!(seen, Seen::Now) && changes_reach(row);
+    let found = match seen {
+        Seen::Read(read) => Ok(*read),
+        Seen::Now | Seen::Before => read_owed(core, stop, &owed, Bin::Held, pass, reach_write),
+    };
+    let read = match found {
         Ok(read) => read,
         Err(error) if error.is_environmental() => {
             telemetry::degraded!(&error);
-            settled.unavailable = unavailable_by(&error).or_else(|| Some(error.to_string()));
-            settled.limited = error.is_limit_named();
-            settled.retry_after_seconds = error.retry_after().map(|wait| wait.as_secs());
+            settled.unavailable_for(Unreadable::by(&error));
             return Ok(settled);
         }
         Err(error) => return Err(error),
@@ -720,9 +728,7 @@ pub(super) fn settle_success(
             Err(error) if ends_the_pass(&error) => return Err(error),
             Err(error) if error.is_environmental() => {
                 telemetry::degraded!(&error);
-                settled.unavailable = unavailable_by(&error).or_else(|| Some(error.to_string()));
-                settled.limited = error.is_limit_named();
-                settled.retry_after_seconds = error.retry_after().map(|wait| wait.as_secs());
+                settled.unavailable_for(Unreadable::by(&error));
             }
             Err(error) => telemetry::degraded!(&error),
         }
@@ -950,8 +956,7 @@ pub(super) fn settle(
             answer.as_ref().expect("a success has a response"),
             shape,
             pass,
-            true,
-            None,
+            Seen::Now,
         ),
         Classified::Environmental => Ok(Settled {
             retry_after_seconds: answer
@@ -1131,19 +1136,16 @@ fn settle_delivered(
                 Err(error) if names_no_row(&error) => None,
                 Err(error) if error.is_environmental() => {
                     telemetry::degraded!(&error);
-                    return Ok(Settled {
-                        retry_after_seconds: error.retry_after().map(|wait| wait.as_secs()),
-                        unavailable: unavailable_by(&error).or_else(|| Some(error.to_string())),
-                        limited: error.is_limit_named(),
-                        ..Settled::plain(None, None, row.refusals)
-                    });
+                    let mut settled = Settled::plain(None, None, row.refusals);
+                    settled.unavailable_for(Unreadable::by(&error));
+                    return Ok(settled);
                 }
                 Err(error) => return Err(context.failed(core, error)?),
             }
         }
     };
     let (answer, shape) = found_answer(row, shape, read);
-    settle_success(core, stop, row, &answer, shape, pass, true, None)
+    settle_success(core, stop, row, &answer, shape, pass, Seen::Now)
 }
 
 pub(super) fn found_answer(
@@ -1217,9 +1219,7 @@ pub(super) fn land(
         Ok(_) => return Ok(settled),
         Err(error) if error.is_environmental() => {
             telemetry::degraded!(&error);
-            settled.unavailable = unavailable_by(&error).or_else(|| Some(error.to_string()));
-            settled.limited = error.is_limit_named();
-            settled.retry_after_seconds = error.retry_after().map(|wait| wait.as_secs());
+            settled.unavailable_for(Unreadable::by(&error));
             return Ok(settled);
         }
         Err(error) => return Err(error),
