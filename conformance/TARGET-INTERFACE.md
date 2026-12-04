@@ -552,7 +552,8 @@ name>` line) and on the names the server uses in the programs folder:
   folder's write bit or makes the server program or `pending.json` immutable so
   that a start cannot be counted, a program moved or a settled update's record
   removed, puts a folder where the old `marfa` is kept aside so that the new one
-  cannot take its place, moves the data folder
+  cannot take its place or where an update's outcome is written first so that it
+  cannot be kept, moves the data folder
   away and removes the log folder so that `marfa server run` makes them again,
   writes bytes that do not read over
   `pending.json` or `last.json`, and writes the database's schema version, loads

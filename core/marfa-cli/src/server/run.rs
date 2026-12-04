@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use marfa_rules::environment::INSTALL_DIR;
 use marfa_rules::update_record::{
-    self as record, ASK_LIMIT, MARFA, Outcome, Pending, UNFINISHED_STARTS, Upgrade,
+    self as record, ASK_LIMIT, MARFA, Outcome, Pending, UNFINISHED_STARTS, Unclosed, Upgrade,
     cannot_put_back, finish_swap, keep_served_release, previous_of, put_back, release_of,
 };
 
@@ -258,6 +258,18 @@ enum Start {
     Plain(String),
 }
 
+fn unkept(sink: &Sink, error: &std::io::Error) {
+    sink.say(&format!(
+        "The outcome of the update could not be kept: {error}"
+    ));
+}
+
+fn uncleared(sink: &Sink, error: &std::io::Error) {
+    sink.say(&format!(
+        "The update's record could not be cleared: {error}"
+    ));
+}
+
 struct Install {
     record: record::Folder,
     database: PathBuf,
@@ -268,31 +280,43 @@ struct Install {
 }
 
 impl Install {
-    fn end(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
+    // True when the outcome was kept.
+    fn end(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) -> bool {
         sink.say(&reason);
         let attempt = pending.attempt.as_deref();
-        if let Err(error) = self
+        let kept = self
             .record
-            .end(&now(), outcome, &pending.to, Some(reason), attempt)
-        {
-            sink.say(&format!(
-                "The outcome of the update could not be kept: {error}"
-            ));
+            .end(&now(), outcome, &pending.to, Some(reason), attempt);
+        if let Err(error) = &kept {
+            unkept(sink, error);
         }
+        kept.is_ok()
     }
 
     fn clear(&self, sink: &Sink) {
         if let Err(error) = self.record.clear_pending() {
-            sink.say(&format!(
-                "The update's record could not be cleared: {error}"
-            ));
+            uncleared(sink, &error);
         }
     }
 
-    // The outcome first: with the record gone and no outcome kept, `last` is an earlier update's.
-    fn close(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
-        self.end(sink, pending, outcome, reason);
-        self.clear(sink);
+    // True when the outcome was kept.
+    fn close(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) -> bool {
+        sink.say(&reason);
+        let attempt = pending.attempt.as_deref();
+        match self
+            .record
+            .close(&now(), outcome, &pending.to, Some(reason), attempt)
+        {
+            Ok(()) => true,
+            Err(Unclosed::Unkept(error)) => {
+                unkept(sink, &error);
+                false
+            }
+            Err(Unclosed::Uncleared(error)) => {
+                uncleared(sink, &error);
+                true
+            }
+        }
     }
 
     /// A release put back may be one that keeps no such record itself.
@@ -358,14 +382,17 @@ impl Install {
                     self.reconcile(sink, &pending, &theirs);
                     return Ok(Start::Plain(theirs));
                 }
-                _ => self.roll_back(
-                    sink,
-                    &pending,
-                    &format!(
-                        "Release {to} ended {} times before it settled",
-                        pending.starts
-                    ),
-                ),
+                _ => {
+                    self.roll_back(
+                        sink,
+                        &pending,
+                        &format!(
+                            "Release {to} ended {} times before it settled",
+                            pending.starts
+                        ),
+                    );
+                    return Ok(Start::Plain(release(server)?));
+                }
             }
         }
         if let Err(error) = self.record.clear_upgrade() {
@@ -396,14 +423,15 @@ impl Install {
         }
     }
 
-    fn roll_back(&self, sink: &Sink, pending: &Pending, why: &str) -> ! {
+    // Returns only when release `to` stays and how its update ended could not be kept.
+    fn roll_back(&self, sink: &Sink, pending: &Pending, why: &str) {
         let (from, to, programs) = (&pending.from, &pending.to, &pending.programs);
         let why = &match &pending.limit_ended {
             Some(limit) => format!("{why}, and a start was ended because it {limit}"),
             None => why.to_string(),
         };
         if let Some(cannot) = cannot_put_back(pending, &self.database, &self.environment) {
-            self.finish_forward(
+            return self.finish_forward(
                 sink,
                 pending,
                 &format!("{why}, and release {from} cannot be put back: {cannot}"),
@@ -421,12 +449,14 @@ impl Install {
                 );
             }
             // Nothing was put back, so the new release is still whole but for its `marfa`.
-            Err(error) if previous_of(programs, SERVER).is_file() => self.finish_forward(
-                sink,
-                pending,
-                &format!("{why}, and release {from} could not be put back: {error}"),
-                ", with both of its programs in place.",
-            ),
+            Err(error) if previous_of(programs, SERVER).is_file() => {
+                return self.finish_forward(
+                    sink,
+                    pending,
+                    &format!("{why}, and release {from} could not be put back: {error}"),
+                    ", with both of its programs in place.",
+                );
+            }
             Err(error) => sink.say(&format!(
                 "{why}, and release {from}'s server was put back, but not all of its programs: {error}. The next start finishes putting it back."
             )),
@@ -435,17 +465,15 @@ impl Install {
     }
 
     /// When its `marfa` cannot be put in place, the record stays, ended, so the old `marfa` goes on starting the new server.
-    fn finish_forward(&self, sink: &Sink, pending: &Pending, why: &str, stays: &str) -> ! {
+    fn finish_forward(&self, sink: &Sink, pending: &Pending, why: &str, stays: &str) {
         let (from, to) = (&pending.from, &pending.to);
-        match finish_swap(&pending.programs) {
-            Ok(()) => {
-                self.close(
-                    sink,
-                    pending,
-                    Outcome::Failed,
-                    format!("{why}. Release {to} stays{stays}"),
-                );
-            }
+        let kept = match finish_swap(&pending.programs) {
+            Ok(()) => self.close(
+                sink,
+                pending,
+                Outcome::Failed,
+                format!("{why}. Release {to} stays{stays}"),
+            ),
             Err(error) => self.end(
                 sink,
                 pending,
@@ -454,8 +482,15 @@ impl Install {
                     "{why}, and release {to}'s marfa could not be put in place: {error}. Release {from}'s marfa goes on starting release {to}'s server. Install release {to} on this host, then restart this server's service."
                 ),
             ),
+        };
+        if kept {
+            std::process::exit(RESTART);
         }
-        std::process::exit(RESTART);
+        // Exiting would bring every later start back here, so the server would never run.
+        sink.say(&format!(
+            "How the update ended is not recorded, so its record stays and release {to} runs. On this host, free disk space or make {} writable, then restart this server's service.",
+            self.record.path().display()
+        ));
     }
 
     fn reconcile(&self, sink: &Sink, pending: &Pending, theirs: &str) -> bool {
@@ -496,15 +531,19 @@ impl Install {
             std::process::exit(RESTART);
         } else {
             let _ = record::drop_next(programs);
-            Some((
-                Outcome::Failed,
-                format!(
-                    "The programs were replaced with release {theirs} before release {to} settled, so the update to release {to} ended."
-                ),
-            ))
+            (!ended_already).then(|| {
+                (
+                    Outcome::Failed,
+                    format!(
+                        "The programs were replaced with release {theirs} before release {to} settled, so the update to release {to} ended."
+                    ),
+                )
+            })
         };
         match reason {
-            Some((outcome, reason)) => self.close(sink, pending, outcome, reason),
+            Some((outcome, reason)) => {
+                self.close(sink, pending, outcome, reason);
+            }
             None => self.clear(sink),
         }
         false
@@ -792,6 +831,7 @@ fn ended_trial(
                 "Release {to} refused this server's database or settings (exit status {REFUSED})"
             ),
         );
+        std::process::exit(RESTART);
     }
     sink.say(&format!(
         "Release {to} ended before it settled ({}); the service starts it again, and puts release {} back after {UNFINISHED_STARTS} such starts.",
@@ -837,6 +877,39 @@ mod tests {
         assert!(!trying(&pending, "0.0.75", "0.0.74"));
         assert!(!trying(&pending, "0.0.74", "0.0.76"));
         assert!(!trying(&pending, "0.0.73", "0.0.75"));
+    }
+
+    #[test]
+    fn programs_of_another_release_do_not_turn_a_success_into_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = Install {
+            record: record_of(dir.path()),
+            database: dir.path().join("marfa.db"),
+            environment: Vec::new(),
+            server_locks: Vec::new(),
+            lock: None,
+        };
+        let pending = Pending {
+            from: "0.0.74".into(),
+            to: "0.0.75".into(),
+            schema: Some(1),
+            starts: 1,
+            programs: dir.path().to_path_buf(),
+            attempt: Some("attempt".into()),
+            limit_ended: None,
+        };
+        let reconciled = || {
+            install.record.keep_pending(&pending).unwrap();
+            install.reconcile(&Sink::Inherit, &pending, "0.0.76");
+            assert_eq!(install.record.pending().unwrap(), None);
+            install.record.last().unwrap().unwrap().outcome
+        };
+        assert_eq!(reconciled(), "failed", "the witness");
+        install
+            .record
+            .end(&now(), Outcome::Succeeded, "0.0.75", None, Some("attempt"))
+            .unwrap();
+        assert_eq!(reconciled(), "succeeded");
     }
 
     #[test]

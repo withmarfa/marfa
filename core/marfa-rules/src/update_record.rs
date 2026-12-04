@@ -102,6 +102,15 @@ impl Last {
     }
 }
 
+/// Which half of [`Folder::close`] failed.
+#[derive(Debug)]
+pub enum Unclosed {
+    /// The outcome was not kept, so the record stays.
+    Unkept(io::Error),
+    /// The outcome was kept, and the record could not be removed.
+    Uncleared(io::Error),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folder(PathBuf);
 
@@ -216,6 +225,21 @@ impl Folder {
         };
         let text = serde_json::to_string(&last).map_err(io::Error::other)?;
         self.write(LAST, &text)
+    }
+
+    /// Keeps how an update ended, and only once that is kept removes its record.
+    pub fn close(
+        &self,
+        at: &str,
+        outcome: Outcome,
+        release: &str,
+        reason: Option<String>,
+        attempt: Option<&str>,
+    ) -> Result<(), Unclosed> {
+        // Never the other way round: with no record and no outcome, `last` is an earlier update's.
+        self.end(at, outcome, release, reason, attempt)
+            .map_err(Unclosed::Unkept)?;
+        self.clear_pending().map_err(Unclosed::Uncleared)
     }
 
     pub fn supervisor_lock(&self) -> io::Result<File> {
