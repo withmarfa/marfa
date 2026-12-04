@@ -1932,6 +1932,14 @@ If the server answers `404 edge_not_found` to an update released under `device/r
 
 **Tests:** waiting on #3833.
 
+### `device/restored-edge-gone-occupied`
+
+If the server answers `409 id_reused` or `400 edge_constraint_violation` to a create sent under `device/restored-edge-gone`, then a device MUST keep the write blocked with the reason `server_restored`.
+
+**Reason:** an edge the key may not read holds the ID, or another writer's edge now holds the triple or the place the edge would take, and the device has not compared the person's work with it, so it neither drops the work nor lays it on that edge. The writes stay blocked until the person withdraws them, as a recreated item does (`device/restored-original-occupied`).
+
+**Tests:** waiting on #3833.
+
 ### `device/restored-release-same`
 
 When a person releases the writes queued under `device/restored-kept` for an item, and the server's item holds, at any version, the fingerprint the copy holds for the item, a device MUST withdraw those of them that change the item's `type`, `tier`, `occurred_at`, `source_id` or `properties`, send none of them, and take the server's values of those fields.
