@@ -629,6 +629,13 @@ code {
   font-size: 0.8125rem;
 }
 
+.holders {
+  margin-top: 0.25rem;
+  color: var(--t1);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
 /* Box of rows: one line each (or two lines for every row in the box); the words, then one control at the end. */
 .box {
   border: 1px solid var(--line);

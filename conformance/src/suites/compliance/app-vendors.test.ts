@@ -14,13 +14,27 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
+  approveAsDrawn,
+  authorize,
+  authorizeQuery,
+  CALLBACK,
   connect,
   issuerOrigin,
+  pkce,
   registerApp,
+  sentTo,
   signIn,
+  token as exchange,
   type App,
 } from "../../utils/signed-in.js";
-import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
+import { asDrawn, visibleText } from "../../utils/approval-form.js";
+import { checkDeviceCode } from "../../utils/device-check.js";
+import {
+  callTool,
+  connectMcp,
+  toolError,
+  toolResult,
+} from "../../utils/mcp.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 
@@ -36,6 +50,8 @@ const COPY_QUERY: Array<[string, string]> = [
   ["copy", "true"],
 ];
 const REGISTERS = "content:write metadata.types:write";
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const NAMED = "Allowing it also lets it reach that data.";
 
 beforeAll(async () => {
   server = await bootFreshServer("app-vendors");
@@ -56,8 +72,12 @@ interface Signed {
   token: string;
 }
 
-async function signedIn(scope: string): Promise<Signed> {
-  const app = await registerApp(server, scope);
+async function signedIn(scope: string, softwareId?: string): Promise<Signed> {
+  const app = await registerApp(
+    server,
+    scope,
+    softwareId === undefined ? {} : { software_id: softwareId },
+  );
   const answer = await connect(server, origin, cookie, app, scope);
   return { app, token: answer.access_token! };
 }
@@ -279,6 +299,118 @@ function vendorArchive(
     lineFile("edges", ""),
     lineFile("rows", ""),
   ]);
+}
+
+function freshSoftware(): string {
+  return `dev.example.${randomUUID()}`;
+}
+
+function registerSibling(softwareId: string): Promise<App> {
+  return registerApp(server, REGISTERS, {
+    software_id: softwareId,
+    grant_types: ["authorization_code", "refresh_token", DEVICE_GRANT],
+  });
+}
+
+async function asked(app: App, extra: Record<string, string> = {}) {
+  const proof = pkce();
+  const landed = await sentTo(
+    server,
+    await authorize(
+      server,
+      authorizeQuery(app.clientId, REGISTERS, proof, extra),
+      cookie,
+    ),
+  );
+  expect(landed, "the request redirects").toBeDefined();
+  return { landed: landed!, verifier: proof.verifier };
+}
+
+async function tokenFor(
+  app: App,
+  landed: URL | undefined,
+  verifier: string,
+): Promise<string> {
+  const got = await exchange(server, {
+    grant_type: "authorization_code",
+    code: landed?.searchParams.get("code") ?? "",
+    redirect_uri: CALLBACK,
+    code_verifier: verifier,
+    client_id: app.clientId,
+  });
+  expect(got.status, JSON.stringify(got.body)).toBe(200);
+  return got.body.access_token!;
+}
+
+async function pageAt(consent: URL): Promise<string> {
+  expect(consent.pathname).toBe("/auth/consent");
+  const page = await fetch(consent, { headers: { cookie } });
+  expect(page.status).toBe(200);
+  return page.text();
+}
+
+function approveFields(
+  path: string,
+  fields: Array<[string, string]>,
+): Promise<Response> {
+  return fetch(`${server.apiUrl}${path}`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      cookie,
+      origin,
+      accept: "text/html",
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams([["decision", "approve"], ...fields]),
+  });
+}
+
+async function devicePage(app: App) {
+  const issued = await fetch(`${server.apiUrl}/oauth/device-authorization`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: app.clientId, scope: REGISTERS }),
+  });
+  expect(issued.status).toBe(200);
+  const code = (await issued.json()) as { user_code: string };
+  await checkDeviceCode(server.apiUrl, origin, cookie, code.user_code);
+  const page = await fetch(
+    `${server.apiUrl}/auth/device/consent?user_code=${encodeURIComponent(code.user_code)}`,
+    { headers: { cookie }, redirect: "manual" },
+  );
+  expect(page.status).toBe(200);
+  return { userCode: code.user_code, html: await page.text() };
+}
+
+async function vendorsOf(app: App): Promise<string[] | undefined> {
+  const grants = await answer(server.managementKey, "/grants");
+  expect(grants.status).toBe(200);
+  const data = grants.body.data as Array<{
+    client_id: string;
+    vendors: string[];
+  }>;
+  return data.find((one) => one.client_id === app.clientId)?.vendors;
+}
+
+async function binding(vendor: string) {
+  const page = await answer(server.managementKey, "/app-vendors");
+  expect(page.status, JSON.stringify(page.body)).toBe(200);
+  const data = page.body.data as Array<{
+    vendor: string;
+    client_id: string | null;
+    software_id: string | null;
+  }>;
+  const held = data.find((one) => one.vendor === vendor);
+  return held && [held.client_id, held.software_id];
+}
+
+async function move(vendor: string, app: App): Promise<void> {
+  const given = await answer(server.managementKey, `/app-vendors/${vendor}`, {
+    method: "PUT",
+    body: { client_id: app.clientId },
+  });
+  expect(given.status, JSON.stringify(given.body)).toBe(200);
 }
 
 /** A vendor no earlier attempt of a test used, so a retry starts from no holder. */
@@ -1012,9 +1144,13 @@ describe("vendors in an archive", () => {
     expect(await holder(vC)).toBeNull();
   });
 
-  it("refuses an app_vendor line whose client_id is empty or whose claimed_at is no instant", async () => {
+  it("refuses an app_vendor line whose client_id or software_id is empty or whose claimed_at is no instant", async () => {
     const vO = freshVendor();
+    const at = "2026-11-01T00:00:00.000Z";
     for (const binding of [
+      { client_id: randomUUID(), software_id: "", claimed_at: at },
+      { client_id: randomUUID(), software_id: 7, claimed_at: at },
+      { client_id: null, software_id: "dev.example.app", claimed_at: at },
       { client_id: "", claimed_at: "2026-11-01T00:00:00.000Z" },
       { client_id: randomUUID(), claimed_at: "yesterday" },
       { client_id: 7, claimed_at: "2026-11-01T00:00:00.000Z" },
@@ -1484,6 +1620,429 @@ describe("archive times", () => {
     expect(refused.error?.error.code).toBe("validation_error");
     expect(refused.error?.error.details?.field).toBe("claimed_at");
     expect(await holder(vendor)).toBeUndefined();
+  });
+});
+
+describe("an app signed in again, or on another computer", () => {
+  async function claimed(softwareId?: string) {
+    const vendor = freshVendor();
+    const first = await signedIn(REGISTERS, softwareId);
+    expect(await registerType(first.token, `${vendor}.setting`)).toBe(201);
+    const item = await createItem(
+      first.token,
+      `${vendor}.setting`,
+      "kept by the first sign-in",
+    );
+    return { vendor, first, item };
+  }
+
+  it("shares the vendor with a second client of the same software_id once the owner approves it, which then reads its items and replaces its types", async () => {
+    const software = freshSoftware();
+    const { vendor, first, item } = await claimed(software);
+    const second = await signedIn(REGISTERS, software);
+
+    expect(await reads(second.token, item)).toBe(true);
+    expect(await listed(second.token, `${vendor}.setting`, item)).toBe(true);
+    const read = await answer(second.token, `/types/${vendor}.setting`);
+    const replaced = await answer(second.token, `/types/${vendor}.setting`, {
+      method: "PUT",
+      body: {
+        id: `${vendor}.setting`,
+        revision: read.body.revision,
+        version: 2,
+        fields: { title: { type: "string" }, note: { type: "string" } },
+      },
+    });
+    expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
+    expect(await registerType(second.token, `${vendor}.more`)).toBe(201);
+    expect(await reads(first.token, item)).toBe(true);
+
+    expect(await binding(vendor)).toEqual([first.app.clientId, software]);
+    expect(await vendorsOf(first.app)).toEqual([vendor]);
+    expect(await vendorsOf(second.app)).toEqual([vendor]);
+  });
+
+  it("shares no vendor with a client of another software_id or of none, and refuses it a type there", async () => {
+    const software = freshSoftware();
+    const named = await claimed(software);
+    const unnamed = await claimed();
+    expect(await binding(unnamed.vendor)).toEqual([
+      unnamed.first.app.clientId,
+      null,
+    ]);
+    const other = await signedIn(REGISTERS, freshSoftware());
+    const none = await signedIn(REGISTERS);
+
+    for (const [app, held] of [
+      [other, named],
+      [none, named],
+      [none, unnamed],
+      [other, unnamed],
+    ] as const) {
+      expect(await reads(held.first.token, held.item)).toBe(true);
+      expect(await reads(app.token, held.item)).toBe(false);
+      const error = forbidden(
+        await answer(app.token, "/types", {
+          method: "POST",
+          body: {
+            id: `${held.vendor}.theirs`,
+            version: 1,
+            fields: { title: { type: "string" } },
+          },
+        }),
+      );
+      expect(error.details?.namespace).toBe(held.vendor);
+      expect(await vendorsOf(app.app)).toEqual([]);
+    }
+  });
+
+  it("gives a client of the same software_id nothing before the owner approves it on a page that named the vendor", async () => {
+    const software = freshSoftware();
+    const early = await signedIn(REGISTERS, software);
+    const unapproved = await registerSibling(software);
+    const { vendor, item } = await claimed(software);
+
+    expect(await reads(early.token, item)).toBe(false);
+    expect(await registerType(early.token, `${vendor}.early`)).toBe(403);
+    expect(await vendorsOf(early.app)).toEqual([]);
+    expect(await vendorsOf(unapproved)).toBeUndefined();
+
+    // The witness: approving the same software_id from here shares it.
+    const approved = await signedIn(REGISTERS, software);
+    expect(await reads(approved.token, item)).toBe(true);
+    expect(await reads(early.token, item)).toBe(false);
+  });
+
+  it("shows the consent screen for access already held that would share a new vendor, and shares none under prompt=none", async () => {
+    const software = freshSoftware();
+    const early = await signedIn(REGISTERS, software);
+    const before = await asked(early.app);
+    expect(before.landed.href.startsWith(CALLBACK)).toBe(true);
+    const { item } = await claimed(software);
+
+    const silent = await asked(early.app, { prompt: "none" });
+    expect(silent.landed.href.startsWith(CALLBACK)).toBe(true);
+    const unshared = await tokenFor(early.app, silent.landed, silent.verifier);
+    expect(await reads(unshared, item)).toBe(false);
+
+    const shown = await asked(early.app);
+    expect(shown.landed.pathname).toBe("/auth/consent");
+    const back = await approveAsDrawn(server, origin, cookie, shown.landed);
+    const shared = await tokenFor(early.app, back, shown.verifier);
+    expect(await reads(shared, item)).toBe(true);
+
+    const after = await asked(early.app);
+    expect(after.landed.href.startsWith(CALLBACK)).toBe(true);
+  });
+
+  it("names the vendor on the consent screen and the device approval page of an app that would reach it, and of no other", async () => {
+    const software = freshSoftware();
+    const { vendor } = await claimed(software);
+    const line = `keeps data under ${vendor}. ${NAMED}`;
+
+    const sibling = await registerSibling(software);
+    const consent = await asked(sibling);
+    expect(visibleText(await pageAt(consent.landed))).toContain(line);
+    const device = await devicePage(sibling);
+    expect(visibleText(device.html)).toContain(line);
+
+    const stranger = await registerSibling(freshSoftware());
+    const other = await asked(stranger);
+    expect(visibleText(await pageAt(other.landed))).not.toContain(NAMED);
+    expect(visibleText((await devicePage(stranger)).html)).not.toContain(NAMED);
+
+    const approved = await approveFields("/auth/device/consent", [
+      ["user_code", device.userCode],
+      ...asDrawn(device.html),
+    ]);
+    expect(approved.status, await approved.text()).toBe(200);
+    expect(await vendorsOf(sibling)).toEqual([vendor]);
+  });
+
+  it("draws the page again and shares nothing when the vendors it named changed after it was drawn", async () => {
+    const software = freshSoftware();
+    const sibling = await registerSibling(software);
+    const consent = await asked(sibling);
+    const drawn = await pageAt(consent.landed);
+    const device = await devicePage(sibling);
+    expect(visibleText(drawn)).not.toContain(NAMED);
+    const { vendor } = await claimed(software);
+
+    const link: [string, string] = [
+      "authorization_request",
+      consent.landed.search.slice(1),
+    ];
+    const code: [string, string] = ["user_code", device.userCode];
+    const again: string[] = [];
+    for (const [path, fields] of [
+      ["/auth/consent", [link, ...asDrawn(drawn)]],
+      ["/auth/device/consent", [code, ...asDrawn(device.html)]],
+    ] as const) {
+      const refused = await approveFields(path, [...fields]);
+      expect(refused.status, path).toBe(409);
+      const html = await refused.text();
+      expect(visibleText(html), path).toContain(
+        `keeps data under ${vendor}. ${NAMED}`,
+      );
+      again.push(html);
+    }
+    expect(await vendorsOf(sibling)).toBeUndefined();
+
+    const approved = await approveFields("/auth/consent", [
+      link,
+      ...asDrawn(again[0]!),
+    ]);
+    expect(approved.status).toBeLessThan(400);
+    expect(await vendorsOf(sibling)).toEqual([vendor]);
+  });
+
+  it("takes the vendor from every client of the app it moves from, and leaves the other clients of the app it already holds", async () => {
+    const software = freshSoftware();
+    const { vendor, first, item } = await claimed(software);
+    const second = await signedIn(REGISTERS, software);
+    const elsewhere = freshSoftware();
+    const stranger = await signedIn(REGISTERS, elsewhere);
+
+    await move(vendor, second.app);
+    expect(await binding(vendor)).toEqual([second.app.clientId, software]);
+    expect(await reads(first.token, item)).toBe(true);
+    expect(await reads(second.token, item)).toBe(true);
+    expect(await reads(stranger.token, item)).toBe(false);
+
+    await move(vendor, stranger.app);
+    expect(await binding(vendor)).toEqual([stranger.app.clientId, elsewhere]);
+    expect(await reads(stranger.token, item)).toBe(true);
+    expect(await reads(first.token, item)).toBe(false);
+    expect(await reads(second.token, item)).toBe(false);
+  });
+
+  it("restores the software_id a binding names, which a client registering it then shares", async () => {
+    const vendor = freshVendor();
+    const software = freshSoftware();
+    const gone = randomUUID();
+    const restored = await local.restoreArchive(
+      vendorArchive(2, [
+        typeLine(`${vendor}.setting`, null),
+        {
+          app_vendor: {
+            vendor,
+            client_id: gone,
+            software_id: software,
+            claimed_at: "2026-11-01T00:00:00.000Z",
+          },
+        },
+      ]),
+    );
+    expect(restored.status, JSON.stringify(restored.error)).toBe(200);
+    expect(await binding(vendor)).toEqual([gone, software]);
+
+    const app = await signedIn(REGISTERS, software);
+    expect(await registerType(app.token, `${vendor}.more`)).toBe(201);
+    const response = await call(server.workingKey, "/export?format=archive");
+    expect(response.status).toBe(200);
+    const lines = archiveLines<{
+      app_vendor?: { vendor: string; software_id: string | null };
+    }>(new Uint8Array(await response.arrayBuffer()), "instance");
+    expect(
+      lines.find((line) => line.app_vendor?.vendor === vendor)?.app_vendor,
+    ).toMatchObject({ client_id: gone, software_id: software });
+  });
+
+  async function remover(): Promise<string> {
+    const made = await local.createKey({
+      label: "removing vendor data",
+      source: `removing-${randomUUID().slice(0, 8)}`,
+      permissions: [
+        "grants.manage",
+        "sign_ins.manage",
+        "items.purge",
+        "schema.write",
+      ],
+      type_permissions: { "app.*": "write" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    return made.data!.key;
+  }
+
+  it("previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data", async () => {
+    const software = freshSoftware();
+    const { vendor, first, item } = await claimed(software);
+    const second = await signedIn(`${REGISTERS} keys.mint`, software);
+    const key = await appKey(second.token, { [`${vendor}.*`]: "read" });
+    expect(await reads(key, item)).toBe(true);
+    const owner = await remover();
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const asked = { id: await grantOf(first.app), remove_data: true };
+      const preview = async () =>
+        toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      const before = await preview();
+      const used = {
+        client_id: second.app.clientId,
+        name: "signed-in fixture",
+        signed_in: true,
+        keys: 1,
+      };
+      expect(before.data).toMatchObject([{ vendor, still_used_by: [used] }]);
+      expect(before.next).toContain("still_used_by");
+
+      // Another key that reads the data changes what the person agreed to.
+      await appKey(second.token, { [`${vendor}.*`]: "read" });
+      const stale = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: before.confirm,
+        }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await reads(first.token, item)).toBe(true);
+
+      const again = await preview();
+      expect(again.data).toMatchObject([
+        { vendor, still_used_by: [{ ...used, keys: 2 }] },
+      ]);
+      const ended = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: again.confirm,
+        }),
+      );
+      expect(ended.data).toEqual([
+        { vendor, still_used_by: [{ ...used, keys: 2 }] },
+      ]);
+    } finally {
+      await mcp.close();
+    }
+    expect((await answer(owner, `/items/${item}`)).status).toBe(404);
+    expect(await reads(second.token, item)).toBe(false);
+    expect(await vendorsOf(second.app)).toEqual([vendor]);
+  });
+
+  it("removes a vendor's data while ending a sign-in with remove_data, naming each other sign-in and key that used it", async () => {
+    const owner = await remover();
+    for (const path of ["/grants", "/owner/sign-ins"] as const) {
+      const software = freshSoftware();
+      const { vendor, first, item } = await claimed(software);
+      const standing = await signedIn(REGISTERS, software);
+      const gone = await signedIn(`${REGISTERS} keys.mint`, software);
+      const quiet = await signedIn(REGISTERS, software);
+      await appKey(gone.token, { [`${vendor}.*`]: "read" });
+      // A key naming nothing under app.* reaches no vendor, so it is no user.
+      await appKey(gone.token, { "core.note": "read" });
+      for (const app of [gone.app, quiet.app]) {
+        const ended = await answer(
+          server.managementKey,
+          `/grants/${await grantOf(app)}`,
+          { method: "DELETE" },
+        );
+        expect(ended.body, JSON.stringify(ended.body)).toEqual({ ok: true });
+      }
+
+      const removed = await answer(
+        owner,
+        `${path}/${await grantOf(first.app)}?remove_data=true`,
+        { method: "DELETE" },
+      );
+      expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+      await expectMatchesSchema("DELETE", `${path}/{id}`, 200, removed.body);
+      const data = removed.body.data as Array<{
+        vendor: string;
+        still_used_by: Array<{ client_id: string }>;
+      }>;
+      expect(data.map((one) => one.vendor)).toEqual([vendor]);
+      const users = new Map(
+        data[0]!.still_used_by.map((one) => [one.client_id, one]),
+      );
+      expect([...users.keys()].sort()).toEqual(
+        [standing.app.clientId, gone.app.clientId].sort(),
+      );
+      expect(users.get(standing.app.clientId)).toMatchObject({
+        name: "signed-in fixture",
+        signed_in: true,
+        keys: 0,
+      });
+      expect(users.get(gone.app.clientId)).toMatchObject({
+        signed_in: false,
+        keys: 1,
+      });
+      expect((await answer(owner, `/items/${item}`)).status).toBe(404);
+    }
+  });
+
+  it("names on both approval pages each sign-in that holds the vendor now, and draws them again when those change", async () => {
+    const software = freshSoftware();
+    const vendor = freshVendor();
+    const holding = async (name: string, redirects: string[]) => {
+      const app = await registerApp(server, REGISTERS, {
+        client_name: name,
+        software_id: software,
+        redirect_uris: redirects,
+      });
+      const got = await connect(server, origin, cookie, app, REGISTERS);
+      return { app, token: got.access_token! };
+    };
+    const web = await holding("Reader <web>", [
+      CALLBACK,
+      "https://reader.example.com/back",
+    ]);
+    expect(await registerType(web.token, `${vendor}.setting`)).toBe(201);
+
+    const sibling = await registerSibling(software);
+    const consent = await asked(sibling);
+    const drawn = await pageAt(consent.landed);
+    const device = await devicePage(sibling);
+    for (const html of [drawn, device.html]) {
+      expect(visibleText(html)).toContain("Reader <web> (reader.example.com)");
+      expect(visibleText(html)).not.toContain("(a device)");
+      expect(html).not.toContain("<web>");
+    }
+
+    const desk = await holding("Reader <web>", [CALLBACK]);
+    const refused = await approveFields("/auth/consent", [
+      ["authorization_request", consent.landed.search.slice(1)],
+      ...asDrawn(drawn),
+    ]);
+    expect(refused.status).toBe(409);
+    const again = visibleText(await refused.text());
+    expect(again).toContain("Reader <web> (reader.example.com)");
+    expect(again).toContain("Reader <web> (a device)");
+    expect(await vendorsOf(sibling)).toBeUndefined();
+
+    for (const [held, name] of [
+      [web, "Reader on a laptop"],
+      [desk, "Reader on a desk"],
+    ] as const) {
+      const renamed = await answer(
+        server.managementKey,
+        `/owner/sign-ins/${await grantOf(held.app)}`,
+        { method: "PATCH", body: { name } },
+      );
+      expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    }
+    for (const html of [
+      await pageAt((await asked(sibling)).landed),
+      (await devicePage(sibling)).html,
+    ]) {
+      expect(visibleText(html)).toContain(
+        "Reader on a laptop (reader.example.com)",
+      );
+      expect(visibleText(html)).toContain("Reader on a desk (a device)");
+      expect(visibleText(html)).not.toContain("Reader <web>");
+    }
+
+    const cli = "so.marfa.cli";
+    const terminal = await signedIn(REGISTERS, cli);
+    const own = freshVendor();
+    expect(await registerType(terminal.token, `${own}.setting`)).toBe(201);
+    const other = await asked(await registerSibling(cli));
+    expect(visibleText(await pageAt(other.landed))).toContain(
+      "signed-in fixture (the command line)",
+    );
   });
 });
 

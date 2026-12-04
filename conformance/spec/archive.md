@@ -440,7 +440,7 @@ When the credential requesting `GET /export?format=archive` holds `connectors.ma
 
 ### `archive/archive-app-vendors`
 
-When a credential sends `GET /export?format=archive`, the server MUST write an `app_vendor` line in `instance.ndjson.gz` for each vendor an app or the owner holds where the credential reads the vendor's wildcard `app.<vendor>.*` or a type then registered under it, both when the export selects the line and when it sends it, with its `vendor`, `client_id` (`null` while the owner holds it) and `claimed_at`, and count them in the manifest's `app_vendor_count`.
+When a credential sends `GET /export?format=archive`, the server MUST write an `app_vendor` line in `instance.ndjson.gz` for each vendor an app or the owner holds where the credential reads the vendor's wildcard `app.<vendor>.*` or a type then registered under it, both when the export selects the line and when it sends it, with its `vendor`, `client_id` (`null` while the owner holds it), `software_id` (`null` where it is bound to none) and `claimed_at`, and count them in the manifest's `app_vendor_count`.
 
 **Reason:** a type map entry for the bare name `app.<vendor>` is no wildcard and names no type under it, so it neither carries a binding nor masks a wildcard that reads the vendor. At send, the types registered then decide, so a binding whose only readable type was removed meanwhile is not sent.
 
@@ -448,9 +448,9 @@ When a credential sends `GET /export?format=archive`, the server MUST write an `
 
 ### `archive/restore-app-vendor`
 
-When the local command sends `POST /restore` with an `app_vendor` line for a vendor no one holds on the instance, the server MUST give the vendor to the `client_id` the line names, or hold it for the owner where that is `null`, and count it in `app_vendors_added`.
+When the local command sends `POST /restore` with an `app_vendor` line for a vendor no one holds on the instance, the server MUST give the vendor to the `client_id` the line names, bound to the `software_id` it names, or hold it for the owner where `client_id` is `null`, and count it in `app_vendors_added`.
 
-**Tests:** `compliance/app-vendors.test.ts › restores a binding for a vendor no app holds, and skips one for a vendor an app holds`.
+**Tests:** `compliance/app-vendors.test.ts › restores a binding for a vendor no app holds, and skips one for a vendor an app holds`, `› restores the software_id a binding names, which a client registering it then shares`.
 
 ### `archive/restore-app-vendor-held`
 
@@ -486,11 +486,11 @@ If an app's sign-in sends `POST /restore` with a type the instance does not regi
 
 ### `archive/restore-app-vendor-invalid`
 
-If an `app_vendor` line in `instance.ndjson.gz` lacks a `vendor` that is an `app.<vendor>` namespace, a `client_id` that is a non-empty string or `null`, or a `claimed_at` that is an RFC 3339 instant without a leap second, then the server MUST answer `400 validation_error` naming the line and, in `details.field`, the field, and restore nothing.
+If an `app_vendor` line in `instance.ndjson.gz` lacks a `vendor` that is an `app.<vendor>` namespace, a `client_id` that is a non-empty string or `null`, a `software_id` that is absent, `null` or, beside a `client_id`, a non-empty string, or a `claimed_at` that is an RFC 3339 instant without a leap second, then the server MUST answer `400 validation_error` naming the line and, in `details.field`, the field, and restore nothing.
 
 **Reason:** Marfa stores an instant as milliseconds since 1970, which has no second 60, so a `claimed_at` inside a leap second (RFC 3339 section 5.7) is refused rather than moved to another instant.
 
-**Tests:** `compliance/app-vendors.test.ts › refuses an app_vendor line whose client_id is empty or whose claimed_at is no instant`, `› refuses a claimed_at inside a leap second with 400 naming the field`.
+**Tests:** `compliance/app-vendors.test.ts › refuses an app_vendor line whose client_id or software_id is empty or whose claimed_at is no instant`, `› refuses a claimed_at inside a leap second with 400 naming the field`.
 
 ### `archive/restore-app-vendor-time`
 

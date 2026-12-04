@@ -25,6 +25,7 @@ use crate::app::catalog::{self, Snapshot};
 use crate::app::keys::digest_of;
 use crate::app::refusal::{Code as RefusalCode, Refusal, Result};
 use crate::app::unit::Unit;
+use crate::app::{instance, vendors};
 use crate::db::Write;
 
 const CODE_WRITE: &str = "auth.code.issued";
@@ -360,6 +361,8 @@ async fn answer_signed_in(app: &Arc<App>, owner: &Caller, asked: Asked) -> Resul
         let covering =
             consent.filter(|consent| first_uncovered(&consent.scopes, &judged.kept).is_none());
         let prompt = &asked.prompt;
+        // Only the consent screen gives a client a vendor it does not hold yet.
+        let unshown = !prompt.asks_none() && vendors::awaits_approval(unit.tx(), &client.id)?;
         match (covering, prompt.asks_none()) {
             (None, true) => Ok(asked.refused(
                 stands,
@@ -384,7 +387,7 @@ async fn answer_signed_in(app: &Arc<App>, owner: &Caller, asked: Asked) -> Resul
                     &format!("{REQUEST_PATH}?{signed}"),
                 ))
             }
-            (Some(consent), _) if !prompt.asks_consent() => {
+            (Some(consent), _) if !prompt.asks_consent() && !unshown => {
                 unit.audit_also(
                     "auth.grant.reused",
                     "oauth_grant",
@@ -560,10 +563,12 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
             let named = registries.narrow(&linked.scope).kept;
             let held = store::held_scopes(tx, &client.id, &owner_id)?;
             let choosable = registries.choosable_types();
+            let reach = offer::vendor_reach(tx, &client.id)?;
             let request = Request {
                 named: &named,
                 held: &held,
                 choosable: &choosable,
+                reach: &reach,
             };
             Ok(Screen::Offered(Box::new(
                 offer::build(&client, &request).named(tx, &catalog)?,
@@ -629,10 +634,12 @@ pub async fn decide(
         let owner_id = user_of(unit)?;
         let held = store::held_scopes(unit.tx(), &client.id, &owner_id)?;
         let choosable = registries.choosable_types();
+        let reach = offer::vendor_reach(unit.tx(), &client.id)?;
         let request = Request {
             named: &named,
             held: &held,
             choosable: &choosable,
+            reach: &reach,
         };
         let approved = match offer::read_decision(&request, &post) {
             Decision::Approved(approved) => approved,
@@ -657,6 +664,9 @@ pub async fn decide(
         }
         let lacking = ceiling_lacks(&client, &approved);
         clients::catch_up(unit, &client, &lacking, "authorize")?;
+        if vendors::share(unit.tx(), &client.id, &reach.vendors)? {
+            instance::raise_reach(unit.tx())?;
+        }
         let stood = grant::stand(unit, &cache, &client, &owner_id, &approved, CONSENT_SOURCE)?;
         unit.audit_also(
             GRANT_CREATED,

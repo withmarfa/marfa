@@ -68,13 +68,79 @@ The server MUST NOT let an app's `content:read`, `content:write`, `*:read` or `*
 
 **Tests:** `compliance/app-vendors.test.ts › keeps their items from another app's content grant in a read, a listing, a search and a copy stream`.
 
+### `keys-and-oauth/app-vendor-holders`
+
+While a vendor is bound to a `software_id`, the server MUST NOT treat a client that registered that `software_id` as holding the vendor before the vendor is given to the client (`types/app-vendor-bound`, `keys-and-oauth/app-vendor-move`, `archive/restore-app-vendor`) or the owner's approval shares it with the client (`keys-and-oauth/app-vendor-same-app`).
+
+**Reason:** anyone can register a client that declares another app's `software_id`, so declaring it gives nothing.
+
+**Tests:** `compliance/app-vendors.test.ts › gives a client of the same software_id nothing before the owner approves it on a page that named the vendor`.
+
+### `keys-and-oauth/app-vendor-same-app`
+
+When the owner approves, on the consent screen or the device approval page, a client that registered the `software_id` a vendor is bound to (`types/app-vendor-identity`), the server MUST share the vendor with that client in the same write, beside the clients that already hold it.
+
+**Reason:** an app signed in again or on another computer is a new client and the same app, so it keeps what it holds under its vendor: it reaches the items (`keys-and-oauth/app-reaches-own-vendor`), replaces the types and registers more.
+
+**Tests:** `compliance/app-vendors.test.ts › shares the vendor with a second client of the same software_id once the owner approves it, which then reads its items and replaces its types`, `› names the vendor on the consent screen and the device approval page of an app that would reach it, and of no other`.
+
+### `keys-and-oauth/app-vendor-other-identity`
+
+If the owner approves a client that did not register the `software_id` a vendor is bound to, or approves any client while a vendor is bound to a `client_id` alone, then the server MUST NOT share the vendor in that approval.
+
+**Tests:** `compliance/app-vendors.test.ts › shares no vendor with a client of another software_id or of none, and refuses it a type there`.
+
+### `keys-and-oauth/app-vendor-silent`
+
+When the server answers an authorization request naming `prompt=none` with a code, the server MUST NOT share a vendor with the client.
+
+**Reason:** the person saw no page, so approved nothing the client does not already hold.
+
+**Tests:** `compliance/app-vendors.test.ts › shows the consent screen for access already held that would share a new vendor, and shares none under prompt=none`.
+
+### `keys-and-oauth/approval-vendor-named`
+
+Where a client being approved holds a vendor, or would hold one once approved (`keys-and-oauth/app-vendor-same-app`), the server MUST name each such vendor on the consent screen and the device approval page, saying that allowing the app lets it reach the data there.
+
+**Reason:** a `software_id` is only a claim, so the owner's approval, told what it gives, is what lets a client in.
+
+**Tests:** `compliance/app-vendors.test.ts › names the vendor on the consent screen and the device approval page of an app that would reach it, and of no other`.
+
+### `keys-and-oauth/approval-vendor-holders`
+
+Where the consent screen or the device approval page names a vendor (`keys-and-oauth/approval-vendor-named`), the server MUST name on that page each other client holding the vendor that has a standing sign-in, by where it sends the owner back and by the name the owner gave the sign-in, falling back to the name the client registered and then to its client ID.
+
+**Reason:** the owner sees who already reaches the data, so can tell an app of theirs from an impostor, and one sign-in of an app from another.
+
+**Tests:** `compliance/app-vendors.test.ts › names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
+
+### `keys-and-oauth/approval-vendor-holder-place`
+
+When the server names a client under `keys-and-oauth/approval-vendor-holders`, the server MUST give as where it sends the owner back the hosts, or for a private-use URI the scheme, of its redirect URIs outside the loopback, and where it has none `the command line` for a client that registered the `software_id` `so.marfa.cli` and `a device` for any other.
+
+**Tests:** `compliance/app-vendors.test.ts › names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
+
+### `keys-and-oauth/approval-vendor-changed`
+
+If the vendors `keys-and-oauth/approval-vendor-named` names for a client, or the clients `keys-and-oauth/approval-vendor-holders` names, changed after the consent screen or the device approval page was drawn, then the server MUST draw the page again as `keys-and-oauth/approval-held-changed-page` states, and grant and share nothing.
+
+**Tests:** `compliance/app-vendors.test.ts › draws the page again and shares nothing when the vendors it named changed after it was drawn`, `› names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
+
+### `keys-and-oauth/consent-vendor-unshared`
+
+When a signed-in person's authorization request without `prompt=none` names only scopes their standing consent covers, from a client that would be given a vendor it does not hold by an approval (`keys-and-oauth/app-vendor-same-app`), the server MUST show the consent screen.
+
+**Reason:** only a page that names a vendor shares it, such as with a client approved before the app's vendor existed.
+
+**Tests:** `compliance/app-vendors.test.ts › shows the consent screen for access already held that would share a new vendor, and shares none under prompt=none`.
+
 ### `keys-and-oauth/app-reaches-own-vendor`
 
-While an app holds a vendor (`types/app-vendor-bound`), the server MUST let the app's sign-ins reach the items of the types under the vendor at the most their scopes grant any type outside `app.*`, or at the level a scope naming `app.*` or the vendor grants where that is higher, without a scope that names the vendor.
+While a client holds a vendor (`keys-and-oauth/app-vendor-holders`), the server MUST let the client's sign-ins reach the items of the types under the vendor at the most their scopes grant any type outside `app.*`, or at the level a scope naming `app.*` or the vendor grants where that is higher, without a scope that names the vendor.
 
 **Reason:** an app keeps its own machinery under its vendor without asking the owner for it again each time it registers a type there, and an app the owner approved for every app's data keeps that approval for its own.
 
-**Tests:** `compliance/app-vendors.test.ts › lets the app that registered them read, list, search and copy their items without a scope that names them`, `› lets an app approved for every app's data register its first type and reach its items`.
+**Tests:** `compliance/app-vendors.test.ts › lets the app that registered them read, list, search and copy their items without a scope that names them`, `› lets an app approved for every app's data register its first type and reach its items`, `› shares the vendor with a second client of the same software_id once the owner approves it, which then reads its items and replaces its types`.
 
 ### `keys-and-oauth/app-key-own-vendor`
 
@@ -1726,7 +1792,7 @@ When a person approves on the consent screen with only some of the scopes the re
 
 ### `keys-and-oauth/consent-standing`
 
-When a signed-in person's authorization request names only scopes their standing consent to the app covers, the server MUST send the browser to the redirect URI with a code and no consent screen.
+When a signed-in person's authorization request names only scopes their standing consent to the app covers, and approving it would share no vendor (`keys-and-oauth/consent-vendor-unshared`), the server MUST send the browser to the redirect URI with a code and no consent screen.
 
 **Tests:** `compliance/oauth-authorize.test.ts › answers a request a standing consent covers with a code and no consent screen`.
 
@@ -1820,9 +1886,9 @@ The server MUST NOT list a scope naming an `app.<vendor>` namespace in the `scop
 
 ### `keys-and-oauth/app-vendor-grant-no-hold`
 
-When a person approves a scope naming `app.<vendor>.*` for an app, the server MUST NOT give the app the vendor in that approval.
+If a person approves a scope naming `app.<vendor>.*` for a client the approval does not share the vendor with (`keys-and-oauth/app-vendor-same-app`), then the server MUST NOT give the client the vendor in that approval.
 
-**Reason:** Seeing what is kept under a vendor and holding the vendor are separate: a grant lets an app reach it, and an app comes to hold a vendor by registering the first type under it (`types/app-vendor-bound`) or by the owner's move (`keys-and-oauth/app-vendor-move`).
+**Reason:** Seeing what is kept under a vendor and holding the vendor are separate: a grant lets an app reach it, and an app comes to hold a vendor by registering the first type under it (`types/app-vendor-bound`), by the owner's move (`keys-and-oauth/app-vendor-move`) or by being the same app as the one that holds it.
 
 **Tests:** `compliance/app-vendors.test.ts › gives an app holding only a vendor's write and metadata.types:write the vendor with its first type, and nothing before it`, `› refuses an app granted a vendor's write a type under it while another app or the owner holds it, and gives it neither`.
 
@@ -1968,7 +2034,7 @@ When an authorization request names `max_age` and the person's browser session b
 
 ### `keys-and-oauth/authorize-max-age-signed-in`
 
-When a person signs in again for an authorization request that named `max_age`, and the app's standing consent covers the request, the server MUST send the browser to the redirect URI with a code, without the consent screen.
+When a person signs in again for an authorization request that named `max_age`, the app's standing consent covers the request and approving it would share no vendor (`keys-and-oauth/consent-vendor-unshared`), the server MUST send the browser to the redirect URI with a code, without the consent screen.
 
 **Tests:** `compliance/step-up.test.ts › sends a browser that signed in longer ago than max_age to sign in again, and the code it then issues carries the new sign-in`.
 
@@ -2798,17 +2864,29 @@ When a caller holding `grants.manage` sends `GET /grants`, the server MUST answe
 
 ### `keys-and-oauth/app-vendors-list`
 
-When the owner's browser session, or a caller holding `grants.manage`, sends `GET /app-vendors`, the server MUST answer each vendor an app or the owner holds, with its `vendor`, the `client_id` of the app that holds it or `null` while the owner holds it, and `claimed_at`, in one page whose `next_cursor` is `null`.
+When the owner's browser session, or a caller holding `grants.manage`, sends `GET /app-vendors`, the server MUST answer each vendor an app or the owner holds, with its `vendor`, the `client_id` of the client it was last given to or `null` while the owner holds it, the `software_id` it is bound to or `null` where it is bound to none, and `claimed_at`, in one page whose `next_cursor` is `null`.
 
-**Tests:** `compliance/app-vendors.test.ts › gives the vendor to the app that registered the first type under it`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› holds a vendor two apps made types under for the owner, refuses it to either app, and gives it to the app the owner names`, `› lists and moves vendors for the owner's browser session`.
+**Tests:** `compliance/app-vendors.test.ts › gives the vendor to the app that registered the first type under it`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› holds a vendor two apps made types under for the owner, refuses it to either app, and gives it to the app the owner names`, `› lists and moves vendors for the owner's browser session`, `› shares the vendor with a second client of the same software_id once the owner approves it, which then reads its items and replaces its types`.
 
 ### `keys-and-oauth/app-vendor-move`
 
 When the owner's browser session, or the local command or a key the owner made holding `grants.manage`, sends `PUT /app-vendors/{vendor}` with the `client_id` of an app registered on the instance, the server MUST give the vendor to that app in place of whoever held it, and answer `200` with the vendor as it now reads.
 
-**Reason:** an app that registers again gets a new client ID, and the owner moves its vendor to it so the app keeps reaching what it kept. A browser session holds no permission of its own, so it acts here as the owner.
+**Reason:** an app that registers no `software_id` gets a new identity each time it registers, and the owner moves its vendor to it so the app keeps reaching what it kept. The vendor is bound to the named client as `types/app-vendor-identity` says. A browser session holds no permission of its own, so it acts here as the owner.
 
 **Tests:** `compliance/app-vendors.test.ts › moves the vendor to the app named, which then reaches its items in place of the app that held it`, `› lists and moves vendors for the owner's browser session`.
+
+### `keys-and-oauth/app-vendor-move-takes`
+
+When `PUT /app-vendors/{vendor}` binds a vendor to another identity than it had, the server MUST take the vendor from every client that held it other than the one named.
+
+**Tests:** `compliance/app-vendors.test.ts › takes the vendor from every client of the app it moves from, and leaves the other clients of the app it already holds`, `› moves the vendor to the app named, which then reaches its items in place of the app that held it`.
+
+### `keys-and-oauth/app-vendor-move-same-app`
+
+When `PUT /app-vendors/{vendor}` names a client that registered the `software_id` the vendor is already bound to, the server MUST leave the vendor with the other clients that held it.
+
+**Tests:** `compliance/app-vendors.test.ts › takes the vendor from every client of the app it moves from, and leaves the other clients of the app it already holds`.
 
 ### `keys-and-oauth/app-vendor-move-permission`
 
@@ -3121,6 +3199,22 @@ If a key or an app's sign-in whose type map does not give write on every type un
 **Reason:** a purge needs write on the item's type (`items/purge-type-write`), and removing a vendor's data is a purge of its items.
 
 **Tests:** `compliance/app-data.test.ts › refuses a key whose map does not reach the vendor's types its list, its removal and remove_data, and changes nothing`, `› refuses a key whose map reads but cannot write the vendor's types its removal and remove_data, and changes nothing`.
+
+### `keys-and-oauth/app-data-end-shared`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` sets `remove_data` to `true` for a client whose vendor another client holds, the server MUST remove the vendor's data and end the client's sign-in, whatever sign-in or key of the other client still uses the data.
+
+**Reason:** the data is the owner's to remove. What else uses it is named in a preview (`mcp/end-sign-in-data-users`) and in the answer (`keys-and-oauth/app-data-end-users`), so the owner confirms knowing it rather than being refused.
+
+**Tests:** `compliance/app-vendors.test.ts › removes a vendor's data while ending a sign-in with remove_data, naming each other sign-in and key that used it`, `› previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
+
+### `keys-and-oauth/app-data-end-users`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` ends an app with `remove_data` set to `true`, the server MUST answer under `data` each vendor the app holds, with its `vendor` and, under `still_used_by`, each other client holding it that has a standing sign-in or a live key reading the vendor's data, with the `client_id`, the `name`, `signed_in` and the number of those `keys`.
+
+**Reason:** those clients are the same app signed in again or on another computer, which finds the data gone.
+
+**Tests:** `compliance/app-vendors.test.ts › removes a vendor's data while ending a sign-in with remove_data, naming each other sign-in and key that used it`.
 
 ### `keys-and-oauth/app-data-remove-schema-write`
 
