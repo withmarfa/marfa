@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use marfa_rules::environment::INSTALL_DIR;
 use marfa_rules::update_record::{
-    self as record, ASK_LIMIT, MARFA, Outcome, Pending, UNFINISHED_STARTS, Upgrade,
+    self as record, ASK_LIMIT, Ending, MARFA, Outcome, Pending, UNFINISHED_STARTS, Upgrade,
     cannot_put_back, finish_swap, keep_served_release, previous_of, put_back, release_of,
 };
 
@@ -246,14 +246,20 @@ fn now() -> String {
 }
 
 enum Start {
-    Trial(Pending),
+    Trial { pending: Pending, counted: bool },
     Plain(String),
 }
 
-fn unkept(sink: &Sink, error: &std::io::Error) {
-    sink.say(&format!(
-        "The outcome of the update could not be kept: {error}"
-    ));
+fn ended(sink: &Sink, ending: Ending) {
+    match ending {
+        Ending::Written => {}
+        Ending::Marked(error) => sink.say(&format!(
+            "The outcome of the update could not be written, so its record is marked as ended: {error}"
+        )),
+        Ending::Lost { written, marked } => sink.say(&format!(
+            "The outcome of the update could not be kept: {written}; nor could its record be marked as ended: {marked}"
+        )),
+    }
 }
 
 fn uncleared(sink: &Sink, error: &std::io::Error) {
@@ -274,13 +280,11 @@ struct Install {
 impl Install {
     fn end(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
         sink.say(&reason);
-        let attempt = pending.attempt.as_deref();
-        if let Err(error) = self
-            .record
-            .end(&now(), outcome, &pending.to, Some(reason), attempt)
-        {
-            unkept(sink, &error);
-        }
+        ended(
+            sink,
+            self.record
+                .end_keeping(&now(), outcome, pending, Some(reason)),
+        );
     }
 
     fn clear(&self, sink: &Sink) {
@@ -291,13 +295,8 @@ impl Install {
 
     fn close(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
         sink.say(&reason);
-        let attempt = pending.attempt.as_deref();
-        let closed = self
-            .record
-            .close(&now(), outcome, &pending.to, Some(reason), attempt);
-        if let Err(error) = closed.kept {
-            unkept(sink, &error);
-        }
+        let closed = self.record.close(&now(), outcome, pending, Some(reason));
+        ended(sink, closed.kept);
         if let Err(error) = closed.cleared {
             uncleared(sink, &error);
         }
@@ -354,6 +353,14 @@ impl Install {
             ));
             std::process::exit(RESTART);
         }
+        if self.record.marked().unwrap_or(true) {
+            let theirs = release(server)?;
+            sink.say(&format!(
+                "How an earlier update ended is not yet written to its record in {}, so this start of release {theirs} is not counted, timed or put back. Free disk space there, then restart this server's service.",
+                self.record.path().display()
+            ));
+            return Ok(Start::Plain(theirs));
+        }
         if self.ended(&pending) || (OWN != pending.from && OWN != pending.to) {
             let theirs = release(server)?;
             self.reconcile(sink, &pending, &theirs);
@@ -386,22 +393,44 @@ impl Install {
             starts: pending.starts + 1,
             ..pending.clone()
         };
-        if let Err(error) = self.record.keep_pending(&counted) {
-            sink.say(&format!(
-                "This start of release {to} could not be counted, so it does not run: {error}"
-            ));
-            std::process::exit(RESTART);
-        }
+        let (trial, counted) = self.count(sink, &pending, counted, record::Folder::keep_pending);
         match release_of(server, ASK_LIMIT) {
             Err(why) => {
                 sink.say(&format!(
-                    "{why}, so this start of release {to} is counted as one that ended before it settled; the service starts it again, and puts release {from} back after {UNFINISHED_STARTS} such starts."
+                    "{why}, so this start of release {to} ends before it settles; the service starts it again, and puts release {from} back after {UNFINISHED_STARTS} such starts that are counted."
                 ));
                 std::process::exit(RESTART);
             }
-            Ok(theirs) if self.reconcile(sink, &counted, &theirs) => Ok(Start::Trial(counted)),
+            Ok(theirs) if self.reconcile(sink, &trial, &theirs) => Ok(Start::Trial {
+                pending: trial,
+                counted,
+            }),
             Ok(theirs) => Ok(Start::Plain(theirs)),
         }
+    }
+
+    // The record is read back, because a write can fail after it put the record in place.
+    fn count(
+        &self,
+        sink: &Sink,
+        pending: &Pending,
+        counted: Pending,
+        write: impl FnOnce(&record::Folder, &Pending) -> std::io::Result<()>,
+    ) -> (Pending, bool) {
+        let to = &pending.to;
+        let Err(error) = write(&self.record, &counted) else {
+            return (counted, true);
+        };
+        if self.record.pending().ok().flatten().as_ref() == Some(&counted) {
+            sink.say(&format!(
+                "This start of release {to} was counted, but writing its record did not finish: {error}"
+            ));
+            return (counted, true);
+        }
+        sink.say(&format!(
+            "This start of release {to} could not be counted, so it runs uncounted: {error}"
+        ));
+        (pending.clone(), false)
     }
 
     fn roll_back(&self, sink: &Sink, pending: &Pending, why: &str) -> ! {
@@ -587,6 +616,11 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         sink = Sink::File(Arc::new(Mutex::new(log)));
     }
     let supervising = install.as_ref().filter(|install| install.lock.is_some());
+    if let Some(Err(error)) = supervising.map(|install| install.record.unmark()) {
+        sink.say(&format!(
+            "How an earlier update ended is still not written to its record: {error}"
+        ));
+    }
     let pending = match supervising.map(|install| install.record.pending()) {
         Some(Ok(pending)) => pending,
         Some(Err(error)) => {
@@ -602,7 +636,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         _ => Start::Plain(release(&server)?),
     };
     let trial = match start {
-        Start::Trial(pending) => supervising.map(|install| (install, pending)),
+        Start::Trial { pending, counted } => supervising.map(|install| (install, pending, counted)),
         Start::Plain(theirs) => {
             accept(install.as_ref(), &theirs)?;
             None
@@ -632,7 +666,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         }
     }
     let (status, limit_ended) = match &trial {
-        Some((install, pending)) => on_trial(install, &sink, &mut child, pending)?,
+        Some((install, pending, _)) => on_trial(install, &sink, &mut child, pending)?,
         None => (child.wait()?, None),
     };
     for pump in pumps {
@@ -641,8 +675,16 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
     CHILD.store(0, Ordering::SeqCst);
     // A start ended at the limit stays counted, whatever stop came after.
     let stopped = STOP.load(Ordering::SeqCst) && limit_ended.is_none();
-    if let Some((install, pending)) = &trial {
-        ended_trial(install, &sink, pending, status, stopped, limit_ended);
+    if let Some((install, pending, counted)) = &trial {
+        ended_trial(
+            install,
+            &sink,
+            pending,
+            *counted,
+            status,
+            stopped,
+            limit_ended,
+        );
     }
     if status.code() == Some(REFUSED) && !stopped {
         sink.say(&format!(
@@ -748,6 +790,7 @@ fn ended_trial(
     install: &Install,
     sink: &Sink,
     trial: &Pending,
+    counted: bool,
     status: ExitStatus,
     stopped: bool,
     limit_ended: Option<String>,
@@ -775,7 +818,10 @@ fn ended_trial(
             starts: pending.starts.saturating_sub(1),
             ..pending
         };
-        if let Err(error) = install.record.keep_pending(&uncounted) {
+        if let Err(error) = counted
+            .then(|| install.record.keep_pending(&uncounted))
+            .transpose()
+        {
             sink.say(&format!(
                 "This stop could not be taken off the starts of release {to}: {error}"
             ));
@@ -802,7 +848,7 @@ fn ended_trial(
         );
     }
     sink.say(&format!(
-        "Release {to} ended before it settled ({}); the service starts it again, and puts release {} back after {UNFINISHED_STARTS} such starts.",
+        "Release {to} ended before it settled ({}); the service starts it again, and puts release {} back after {UNFINISHED_STARTS} such starts that are counted.",
         match (status.code(), status.signal()) {
             (Some(code), _) => format!("exit status {code}"),
             (None, Some(signal)) => format!("signal {signal}"),
@@ -878,6 +924,142 @@ mod tests {
             .end(&now(), Outcome::Succeeded, "0.0.75", None, Some("attempt"))
             .unwrap();
         assert_eq!(reconciled(), "succeeded");
+    }
+
+    fn trial(dir: &Path) -> (Install, Pending) {
+        let install = Install {
+            record: record_of(dir),
+            database: dir.join("marfa.db"),
+            environment: Vec::new(),
+            server_locks: Vec::new(),
+            lock: None,
+        };
+        let pending = Pending {
+            from: "0.0.74".into(),
+            to: "0.0.75".into(),
+            schema: Some(1),
+            starts: 1,
+            programs: dir.to_path_buf(),
+            attempt: Some("attempt".into()),
+            limit_ended: None,
+        };
+        install.record.keep_pending(&pending).unwrap();
+        (install, pending)
+    }
+
+    // A folder where the outcome's partial write goes makes writing it fail, as a full disk does.
+    fn unwritable(install: &Install) {
+        std::fs::create_dir_all(install.record.path().join("last.json.partial")).unwrap();
+    }
+
+    #[test]
+    fn an_ending_found_at_start_that_cannot_be_written_is_marked_and_the_record_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (install, pending) = trial(dir.path());
+        unwritable(&install);
+        install.reconcile(&Sink::Inherit, &pending, "0.0.76");
+        assert_eq!(install.record.pending().unwrap(), None);
+        assert!(install.record.path().join("ended-failed.json").exists());
+        let last = install.record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.release.as_str()),
+            ("failed", "0.0.75")
+        );
+    }
+
+    #[test]
+    fn a_start_beside_a_marked_ending_counts_ends_and_puts_back_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let start = |marked: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let (install, pending) = trial(dir.path());
+            let server = dir.path().join(SERVER);
+            std::fs::write(&server, "#!/bin/sh\necho 'marfa-server 0.0.75'\n").unwrap();
+            std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let marker = install.record.path().join("ended-succeeded.json");
+            if marked {
+                std::fs::write(&marker, serde_json::to_string(&pending).unwrap()).unwrap();
+            }
+            let started = install
+                .begin(&Sink::Inherit, &server, pending.clone())
+                .unwrap();
+            assert!(matches!(started, Start::Plain(ref theirs) if theirs == "0.0.75"));
+            assert_eq!(marker.exists(), marked);
+            install.record.pending().unwrap() == Some(pending)
+        };
+        // This test's own release is neither the update's old nor its new one.
+        assert!(
+            !start(false),
+            "the witness: without a marker, the start ends the update"
+        );
+        assert!(start(true), "the record is left as it was");
+    }
+
+    #[test]
+    fn a_start_on_trial_that_cannot_be_counted_still_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (install, pending) = trial(dir.path());
+        let pending = Pending {
+            from: OWN.into(),
+            ..pending
+        };
+        install.record.keep_pending(&pending).unwrap();
+        let server = dir.path().join(SERVER);
+        std::fs::write(&server, "#!/bin/sh\necho 'marfa-server 0.0.75'\n").unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Stands in for a full disk: the record cannot be written again.
+        let partial = install.record.path().join("pending.json.partial");
+        std::fs::create_dir_all(&partial).unwrap();
+        let started = install
+            .begin(&Sink::Inherit, &server, pending.clone())
+            .unwrap();
+        assert!(matches!(
+            started,
+            Start::Trial { pending: ref trial, counted: false } if *trial == pending
+        ));
+        assert_eq!(install.record.pending().unwrap(), Some(pending.clone()));
+
+        std::fs::remove_dir(&partial).unwrap();
+        let started = install
+            .begin(&Sink::Inherit, &server, pending.clone())
+            .unwrap();
+        assert!(
+            matches!(
+                started,
+                Start::Trial { pending: ref trial, counted: true } if trial.starts == pending.starts + 1
+            ),
+            "the witness: with room, the start is counted"
+        );
+        assert_eq!(
+            install.record.pending().unwrap().unwrap().starts,
+            pending.starts + 1
+        );
+    }
+
+    #[test]
+    fn a_start_whose_record_failed_after_it_was_in_place_is_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (install, pending) = trial(dir.path());
+        let counted = Pending {
+            starts: pending.starts + 1,
+            ..pending.clone()
+        };
+        let failing = |before: bool| {
+            move |record: &record::Folder, kept: &Pending| {
+                if !before {
+                    record.keep_pending(kept)?;
+                }
+                Err(std::io::Error::other("the folder did not sync"))
+            }
+        };
+        let (kept, was_counted) =
+            install.count(&Sink::Inherit, &pending, counted.clone(), failing(true));
+        assert_eq!((kept, was_counted), (pending.clone(), false), "the witness");
+        let (kept, was_counted) =
+            install.count(&Sink::Inherit, &pending, counted.clone(), failing(false));
+        assert_eq!((kept, was_counted), (counted.clone(), true));
+        assert_eq!(install.record.pending().unwrap(), Some(counted));
     }
 
     #[test]

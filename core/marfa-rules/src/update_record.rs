@@ -5,13 +5,15 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
+
+use crate::time;
 
 pub const SERVER: &str = "marfa-server";
 pub const MARFA: &str = "marfa";
@@ -32,7 +34,24 @@ const PENDING: &str = "pending.json";
 const LAST: &str = "last.json";
 const SUPERVISOR: &str = "supervisor.lock";
 const UPGRADE: &str = "upgrade.json";
+const ENDED: &str = "ended-";
+const UNWRITTEN_REASON: &str = "Why the update ended could not be written to its record; the log of the program that ended it says why.";
 const PRIVATE_FILE: u32 = 0o600;
+
+static UNMARKING: Mutex<()> = Mutex::new(());
+
+struct Marked {
+    newest: Option<Last>,
+    read: Vec<(PathBuf, SystemTime)>,
+    unread: Vec<String>,
+}
+
+fn remove_if_there(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
 
 pub fn previous_of(programs: &Path, name: &str) -> PathBuf {
     programs.join(format!(".{name}.previous"))
@@ -83,6 +102,20 @@ impl Outcome {
             Outcome::RolledBack => "rolled_back",
         }
     }
+
+    pub fn from_word(word: &str) -> Option<Outcome> {
+        [Outcome::Succeeded, Outcome::Failed, Outcome::RolledBack]
+            .into_iter()
+            .find(|outcome| outcome.word() == word)
+    }
+}
+
+fn later_or_same(at: &str, than: &str) -> bool {
+    match (time::read(at), time::read(than)) {
+        (Ok(at), Ok(than)) => at >= than,
+        (_, Err(_)) => true,
+        (Err(_), Ok(_)) => false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,10 +135,22 @@ impl Last {
     }
 }
 
+/// How an update's outcome was kept.
+#[derive(Debug)]
+pub enum Ending {
+    Written,
+    /// `last.json` could not be written, so the record was marked `ended-<outcome>.json`.
+    Marked(io::Error),
+    Lost {
+        written: io::Error,
+        marked: io::Error,
+    },
+}
+
 /// How each half of [`Folder::close`] went; neither stops the other.
 #[derive(Debug)]
 pub struct Closed {
-    pub kept: io::Result<()>,
+    pub kept: Ending,
     pub cleared: io::Result<()>,
 }
 
@@ -201,8 +246,22 @@ impl Folder {
         }
     }
 
+    /// How the last update ended: `last.json`, or a newer `ended-<outcome>.json` that stands in for it.
+    /// A marker that does not read is passed over; one that reads stands in for a `last.json` that does not.
     pub fn last(&self) -> io::Result<Option<Last>> {
-        self.read(LAST)
+        let marked = self.newest_marked()?.newest;
+        let written = match self.read::<Last>(LAST) {
+            Err(_) if marked.is_some() => None,
+            read => read?,
+        };
+        Ok(match (written, marked) {
+            (Some(written), Some(marked))
+                if !later_or_same(&marked.finished_at, &written.finished_at) =>
+            {
+                Some(written)
+            }
+            (written, marked) => marked.or(written),
+        })
     }
 
     /// `at` is the time the update ended, as `time::written` gives it, and `attempt` the [`Pending::attempt`] it ends.
@@ -225,31 +284,245 @@ impl Folder {
         self.write(LAST, &text)
     }
 
-    /// Keeps how an update ended, then removes its record, even when the outcome could not be kept.
+    /// Like [`Folder::close`], but keeps the record and links it as the marker instead.
+    pub fn end_keeping(
+        &self,
+        at: &str,
+        outcome: Outcome,
+        pending: &Pending,
+        reason: Option<String>,
+    ) -> Ending {
+        self.end_or_mark(at, outcome, pending, reason, |record, marker| {
+            remove_if_there(marker)?;
+            fs::hard_link(record, marker)
+        })
+    }
+
+    fn end_or_mark(
+        &self,
+        at: &str,
+        outcome: Outcome,
+        pending: &Pending,
+        reason: Option<String>,
+        mark: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> Ending {
+        let attempt = pending.attempt.as_deref();
+        let Err(written) = self.end(at, outcome, &pending.to, reason, attempt) else {
+            return Ending::Written;
+        };
+        match self.mark(at, outcome, pending, mark) {
+            Ok(()) => Ending::Marked(written),
+            Err(marked) => Ending::Lost { written, marked },
+        }
+    }
+
+    fn mark(
+        &self,
+        at: &str,
+        outcome: Outcome,
+        pending: &Pending,
+        mark: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let record = self.0.join(PENDING);
+        match self.pending()? {
+            Some(kept) if kept.to == pending.to && kept.attempt == pending.attempt => {}
+            _ => {
+                return Err(io::Error::other(format!(
+                    "{} is not the record of the update to release {}",
+                    record.display(),
+                    pending.to
+                )));
+            }
+        }
+        // The time is set on the file, so an earlier marker linked to it would move too.
+        self.unlink_markers_of(&record)?;
+        // Set before the marker appears, so it never reads with the record's own time.
+        let finished = time::read(at)
+            .ok()
+            .and_then(|ms| u64::try_from(ms).ok())
+            .map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
+        if let Some(finished) = finished {
+            File::options()
+                .write(true)
+                .open(&record)?
+                .set_modified(finished)?;
+        }
+        mark(
+            &record,
+            &self.0.join(format!("{ENDED}{}.json", outcome.word())),
+        )?;
+        sync_folder(&self.0)
+    }
+
+    fn unlink_markers_of(&self, record: &Path) -> io::Result<()> {
+        let own = fs::metadata(record)?;
+        if own.nlink() < 2 {
+            return Ok(());
+        }
+        for marker in self.markers()? {
+            let same = fs::symlink_metadata(&marker)
+                .is_ok_and(|other| (other.dev(), other.ino()) == (own.dev(), own.ino()));
+            if same {
+                remove_if_there(&marker)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn markers(&self) -> io::Result<Vec<PathBuf>> {
+        let entries = match fs::read_dir(&self.0) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut found = Vec::new();
+        for entry in entries {
+            let name = entry?.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(ENDED) && name.ends_with(".json") {
+                found.push(self.0.join(&*name));
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    fn marked_ending(&self, marker: &Path) -> io::Result<(Last, SystemTime)> {
+        let unread = |why: String| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} does not read: {why}", marker.display()),
+            )
+        };
+        let name = marker
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let word = name
+            .strip_prefix(ENDED)
+            .and_then(|rest| rest.strip_suffix(".json"))
+            .unwrap_or_default();
+        let outcome = Outcome::from_word(word)
+            .ok_or_else(|| unread(format!("'{word}' is not how an update ends")))?;
+        let bytes = fs::read(marker).map_err(|error| unread(error.to_string()))?;
+        let pending: Pending =
+            serde_json::from_slice(&bytes).map_err(|error| unread(error.to_string()))?;
+        let modified = fs::metadata(marker)?.modified()?;
+        let ms = modified
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| {
+                i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+            });
+        let last = Last {
+            outcome: outcome.word().to_string(),
+            release: pending.to,
+            finished_at: time::written(ms),
+            reason: (outcome != Outcome::Succeeded).then(|| UNWRITTEN_REASON.to_string()),
+            attempt: pending.attempt,
+        };
+        Ok((last, modified))
+    }
+
+    fn newest_marked(&self) -> io::Result<Marked> {
+        let mut marked = Marked {
+            newest: None,
+            read: Vec::new(),
+            unread: Vec::new(),
+        };
+        for marker in self.markers()? {
+            let (last, modified) = match self.marked_ending(&marker) {
+                Ok(read) => read,
+                Err(error) => {
+                    marked.unread.push(error.to_string());
+                    continue;
+                }
+            };
+            if marked
+                .newest
+                .as_ref()
+                .is_none_or(|newest| later_or_same(&last.finished_at, &newest.finished_at))
+            {
+                marked.newest = Some(last);
+            }
+            marked.read.push((marker, modified));
+        }
+        Ok(marked)
+    }
+
+    /// Whether an `ended-<outcome>.json` is left, read or not.
+    pub fn marked(&self) -> io::Result<bool> {
+        Ok(!self.markers()?.is_empty())
+    }
+
+    pub fn unreadable_markers(&self) -> io::Result<Vec<PathBuf>> {
+        Ok(self
+            .markers()?
+            .into_iter()
+            .filter(|marker| self.marked_ending(marker).is_err())
+            .collect())
+    }
+
+    /// Writes the newest marker to `last.json` unless `last.json` reads and is later, then removes
+    /// every marker that read. Errs naming each marker that does not read, which stays.
+    pub fn unmark(&self) -> io::Result<()> {
+        // Every retry writes through the same partial file.
+        let _one = UNMARKING.lock().unwrap_or_else(PoisonError::into_inner);
+        let marked = self.newest_marked()?;
+        if let Some(newest) = marked.newest {
+            let written = self.read::<Last>(LAST).ok().flatten();
+            if written
+                .as_ref()
+                .is_none_or(|written| later_or_same(&newest.finished_at, &written.finished_at))
+            {
+                let text = serde_json::to_string(&newest).map_err(io::Error::other)?;
+                self.write(LAST, &text)?;
+            }
+            for (marker, modified) in marked.read {
+                // A marker made since it was read is a later ending, and stays.
+                if fs::metadata(&marker).and_then(|now| now.modified()).ok() == Some(modified) {
+                    remove_if_there(&marker)?;
+                }
+            }
+            sync_folder(&self.0)?;
+        }
+        match marked.unread.is_empty() {
+            true => Ok(()),
+            false => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                marked.unread.join("; "),
+            )),
+        }
+    }
+
+    /// Keeps how `pending`'s update ended and removes its record, or renames the record to the
+    /// `ended-<outcome>.json` marker when the outcome cannot be written: a rename needs no room.
     pub fn close(
         &self,
         at: &str,
         outcome: Outcome,
-        release: &str,
+        pending: &Pending,
         reason: Option<String>,
-        attempt: Option<&str>,
     ) -> Closed {
-        self.close_with(at, outcome, release, reason, attempt, Folder::clear_pending)
+        self.close_with(at, outcome, pending, reason, Folder::clear_pending)
     }
 
     fn close_with(
         &self,
         at: &str,
         outcome: Outcome,
-        release: &str,
+        pending: &Pending,
         reason: Option<String>,
-        attempt: Option<&str>,
         clear: impl FnOnce(&Folder) -> io::Result<()>,
     ) -> Closed {
         // Never the other way round: between the two, `last` would be an earlier update's.
-        let kept = self.end(at, outcome, release, reason, attempt);
-        // Not only when kept: a record left unwritten reads as an update that never settled.
-        let cleared = clear(self);
+        let kept = self.end_or_mark(at, outcome, pending, reason, |record, marker| {
+            fs::rename(record, marker)
+        });
+        let cleared = match kept {
+            Ending::Marked(_) => self.clear_upgrade().or(Ok(())),
+            // Not only when written: a record left with no outcome reads as an update that never settled.
+            Ending::Written | Ending::Lost { .. } => clear(self),
+        };
         Closed { kept, cleared }
     }
 
@@ -617,30 +890,355 @@ mod tests {
         let closed = record.close_with(
             AT,
             Outcome::Succeeded,
-            "0.0.75",
+            &pending(&dir.join("bin")),
             None,
-            Some("second"),
             |record| {
                 at_removal = record.last().unwrap();
                 record.clear_pending()
             },
         );
-        closed.kept.unwrap();
+        assert!(matches!(closed.kept, Ending::Written), "{:?}", closed.kept);
         closed.cleared.unwrap();
         assert_eq!(at_removal.expect("no outcome yet").outcome, "succeeded");
         assert_eq!(record.pending().unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn unwritable(record: &Folder, name: &str) {
+        fs::create_dir_all(record.path().join(format!("{name}.partial"))).unwrap();
+    }
+
+    fn writable(record: &Folder, name: &str) {
+        fs::remove_dir(record.path().join(format!("{name}.partial"))).unwrap();
+    }
+
+    fn marker(record: &Folder, outcome: &str) -> PathBuf {
+        record.path().join(format!("ended-{outcome}.json"))
+    }
+
     #[test]
-    fn closing_an_update_removes_its_record_though_its_outcome_cannot_be_kept() {
-        let (dir, record) = scratch("close-unkept");
-        record.keep_pending(&pending(&dir.join("bin"))).unwrap();
-        fs::create_dir(record.path().join("last.json.partial")).unwrap();
-        let closed = record.close(AT, Outcome::Succeeded, "0.0.75", None, Some("second"));
-        assert!(closed.kept.is_err(), "the witness");
+    fn an_outcome_that_cannot_be_written_marks_the_record_as_ended_and_reads_as_the_last() {
+        let (dir, record) = scratch("close-marked");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        record.mark_upgrade(Upgrade::Ended).unwrap();
+        unwritable(&record, LAST);
+        // Stands in for a full disk: nothing more can be written to the folder.
+        unwritable(&record, PENDING);
+        let closed = record.close(AT, Outcome::RolledBack, &kept, Some("why".into()));
+        assert!(
+            matches!(closed.kept, Ending::Marked(_)),
+            "{:?}",
+            closed.kept
+        );
         closed.cleared.unwrap();
         assert_eq!(record.pending().unwrap(), None);
+        assert_eq!(record.upgrade().unwrap(), None);
+        assert!(marker(&record, "rolled_back").is_file());
+        assert!(!record.path().join(LAST).exists(), "the witness");
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (
+                last.outcome.as_str(),
+                last.release.as_str(),
+                last.finished_at.as_str()
+            ),
+            ("rolled_back", "0.0.75", AT)
+        );
+        assert!(last.ends(&kept));
+        assert!(record.marked().unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_kept_record_whose_outcome_cannot_be_written_stays_and_is_marked_as_ended() {
+        let (dir, record) = scratch("end-marked");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        let ending = record.end_keeping(AT, Outcome::Failed, &kept, Some("why".into()));
+        assert!(matches!(ending, Ending::Marked(_)), "{ending:?}");
+        assert_eq!(record.pending().unwrap(), Some(kept.clone()));
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.finished_at.as_str()),
+            ("failed", AT)
+        );
+        assert!(last.ends(&kept));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_marked_outcome_is_written_once_it_can_be_and_only_then_its_marker_goes() {
+        let (dir, record) = scratch("unmark");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        record.close(AT, Outcome::Succeeded, &kept, None);
+        assert!(record.unmark().is_err());
+        assert!(marker(&record, "succeeded").is_file());
+        writable(&record, LAST);
+        record.unmark().unwrap();
+        assert!(!record.marked().unwrap());
+        let written: Last = record.read(LAST).unwrap().unwrap();
+        assert_eq!(
+            (written.outcome.as_str(), written.finished_at.as_str()),
+            ("succeeded", AT)
+        );
+        assert_eq!(written.attempt.as_deref(), Some("second"));
+        record.unmark().unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_outcome_written_after_a_marker_is_not_replaced_by_it() {
+        let (dir, record) = scratch("marker-older");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        record.end_keeping(AT, Outcome::Failed, &kept, None);
+        writable(&record, LAST);
+        let later = "2030-01-02T04:00:00.000Z";
+        let closed = record.close(later, Outcome::Succeeded, &kept, None);
+        assert!(matches!(closed.kept, Ending::Written), "{:?}", closed.kept);
+        assert!(marker(&record, "failed").is_file(), "the witness");
+        assert_eq!(record.last().unwrap().unwrap().outcome, "succeeded");
+        record.unmark().unwrap();
+        assert!(!record.marked().unwrap());
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.finished_at.as_str()),
+            ("succeeded", later)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_newest_of_two_markers_is_the_last_outcome_and_both_go_once_it_is_written() {
+        let (dir, record) = scratch("two-markers");
+        let kept = pending(&dir.join("bin"));
+        record
+            .end(AT, Outcome::Succeeded, "0.0.70", None, None)
+            .unwrap();
+        unwritable(&record, LAST);
+        record.keep_pending(&kept).unwrap();
+        record.end_keeping(AT, Outcome::Failed, &kept, None);
+        // A record written since has a file of its own, apart from the marker.
+        record.keep_pending(&kept).unwrap();
+        let later = "2030-01-02T04:00:00.000Z";
+        record.close(later, Outcome::RolledBack, &kept, None);
+        assert!(marker(&record, "failed").is_file() && marker(&record, "rolled_back").is_file());
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.finished_at.as_str()),
+            ("rolled_back", later)
+        );
+        writable(&record, LAST);
+        record.unmark().unwrap();
+        assert!(!marker(&record, "failed").exists() && !marker(&record, "rolled_back").exists());
+        assert_eq!(record.last().unwrap().unwrap().outcome, "rolled_back");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn marked_at(record: &Folder, outcome: &str, kept: &Pending, at: &str) -> PathBuf {
+        let path = marker(record, outcome);
+        fs::write(&path, serde_json::to_string(kept).unwrap()).unwrap();
+        let ms = u64::try_from(time::read(at).unwrap()).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_millis(ms))
+            .unwrap();
+        path
+    }
+
+    fn modified_at(path: &Path) -> String {
+        let since = fs::metadata(path)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        time::written(i64::try_from(since.as_millis()).unwrap())
+    }
+
+    #[test]
+    fn a_marker_that_names_no_outcome_or_does_not_read_is_skipped_and_named_by_the_retry() {
+        let (dir, record) = scratch("marker-unread");
+        let kept = pending(&dir.join("bin"));
+        let earlier = "2030-01-01T00:00:00.000Z";
+        record
+            .end(earlier, Outcome::Succeeded, "0.0.74", None, None)
+            .unwrap();
+        let unknown = marker(&record, "cancelled");
+        fs::write(&unknown, serde_json::to_string(&kept).unwrap()).unwrap();
+        let broken = marker(&record, "succeeded");
+        fs::write(&broken, "{\"from\":").unwrap();
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.release.as_str(), last.finished_at.as_str()),
+            ("0.0.74", earlier)
+        );
+        assert_eq!(
+            record.unreadable_markers().unwrap(),
+            vec![unknown.clone(), broken.clone()]
+        );
+
+        marked_at(&record, "failed", &kept, AT);
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.finished_at.as_str()),
+            ("failed", AT)
+        );
+        let error = record.unmark().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let said = error.to_string();
+        assert!(
+            said.contains("ended-cancelled.json") && said.contains("ended-succeeded.json"),
+            "{said}"
+        );
+        let written: Last = record.read(LAST).unwrap().unwrap();
+        assert_eq!(
+            (written.outcome.as_str(), written.finished_at.as_str()),
+            ("failed", AT)
+        );
+        assert!(!marker(&record, "failed").exists());
+        assert!(
+            unknown.exists() && broken.exists(),
+            "a marker that does not read is never removed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_last_outcome_that_does_not_read_gives_way_to_a_marker() {
+        let (dir, record) = scratch("last-unread");
+        let kept = pending(&dir.join("bin"));
+        fs::create_dir_all(record.path()).unwrap();
+        fs::write(record.path().join(LAST), "not a record").unwrap();
+        assert!(record.last().is_err(), "the witness");
+        marked_at(&record, "succeeded", &kept, AT);
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.finished_at.as_str()),
+            ("succeeded", AT)
+        );
+        record.unmark().unwrap();
+        assert!(!record.marked().unwrap());
+        let written: Last = record.read(LAST).unwrap().unwrap();
+        assert_eq!(
+            (written.outcome.as_str(), written.finished_at.as_str()),
+            ("succeeded", AT)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_kept_record_closed_with_the_outcome_it_was_marked_with_goes() {
+        let (dir, record) = scratch("close-same-marker");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        record.end_keeping(AT, Outcome::Failed, &kept, None);
+        let later = "2030-01-02T04:00:00.000Z";
+        let closed = record.close(later, Outcome::Failed, &kept, None);
+        assert!(
+            matches!(closed.kept, Ending::Marked(_)),
+            "{:?}",
+            closed.kept
+        );
+        closed.cleared.unwrap();
+        assert_eq!(record.pending().unwrap(), None);
+        assert_eq!(record.last().unwrap().unwrap().finished_at, later);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_later_ending_never_moves_the_time_of_an_earlier_marker() {
+        let (dir, record) = scratch("marker-time");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        record.end_keeping(AT, Outcome::Failed, &kept, None);
+        assert_eq!(modified_at(&marker(&record, "failed")), AT, "the witness");
+        let later = "2030-01-02T04:00:00.000Z";
+        record.close(later, Outcome::RolledBack, &kept, None);
+        let earlier = marker(&record, "failed");
+        assert!(
+            !earlier.exists() || modified_at(&earlier) == AT,
+            "the earlier marker reads {}",
+            modified_at(&earlier)
+        );
+        let last = record.last().unwrap().unwrap();
+        assert_eq!(
+            (last.outcome.as_str(), last.finished_at.as_str()),
+            ("rolled_back", later)
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn markers_retried_at_once_from_many_threads_are_written_once_without_an_error() {
+        let (dir, record) = scratch("unmark-race");
+        let kept = pending(&dir.join("bin"));
+        fs::create_dir_all(record.path()).unwrap();
+        for round in 0..100 {
+            marked_at(&record, "succeeded", &kept, AT);
+            let gate = std::sync::Barrier::new(8);
+            let failed = std::thread::scope(|scope| {
+                let tries: Vec<_> = (0..8)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            gate.wait();
+                            record.unmark()
+                        })
+                    })
+                    .collect();
+                tries
+                    .into_iter()
+                    .filter_map(|tried| tried.join().unwrap().err())
+                    .map(|error| error.to_string())
+                    .collect::<Vec<_>>()
+            });
+            assert!(failed.is_empty(), "round {round}: {failed:?}");
+            assert!(!record.marked().unwrap());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_marked_either_is_still_removed() {
+        let (dir, record) = scratch("close-lost");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        fs::create_dir_all(marker(&record, "succeeded").join("in-the-way")).unwrap();
+        let closed = record.close(AT, Outcome::Succeeded, &kept, None);
+        assert!(
+            matches!(closed.kept, Ending::Lost { .. }),
+            "{:?}",
+            closed.kept
+        );
+        closed.cleared.unwrap();
+        assert_eq!(record.pending().unwrap(), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_of_another_update_is_never_marked_as_this_one_ending() {
+        let (dir, record) = scratch("mark-other");
+        let kept = pending(&dir.join("bin"));
+        record.keep_pending(&kept).unwrap();
+        unwritable(&record, LAST);
+        let other = Pending {
+            attempt: Some("third".into()),
+            ..kept.clone()
+        };
+        let ending = record.end_keeping(AT, Outcome::Failed, &other, None);
+        assert!(matches!(ending, Ending::Lost { .. }), "{ending:?}");
+        assert!(!record.marked().unwrap());
+        assert_eq!(record.pending().unwrap(), Some(kept));
         let _ = fs::remove_dir_all(&dir);
     }
 

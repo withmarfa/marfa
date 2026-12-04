@@ -362,6 +362,7 @@ where
             let job = decide(&deciding, latest)?;
             // An update under way is joined: its own swap keeps a record before it ends.
             let began = begin_over(&deciding.updates, &job.version, || {
+                pending::unmark(&job.record);
                 refuse_over(pending::kept(
                     &job.record,
                     &job.programs,
@@ -476,9 +477,12 @@ pub async fn offer(app: &App) -> Result<String> {
     let job = decide(app, newest(app, kept)?)?;
     if app.updates.state() == State::Idle {
         let (record, programs, running) = (job.record, job.programs, named(app)?.to_string());
-        let kept = tokio::task::spawn_blocking(move || pending::kept(&record, &programs, &running))
-            .await
-            .map_err(|_| Refusal::internal("the update's record did not read"))?;
+        let kept = tokio::task::spawn_blocking(move || {
+            pending::unmark(&record);
+            pending::kept(&record, &programs, &running)
+        })
+        .await
+        .map_err(|_| Refusal::internal("the update's record did not read"))?;
         refuse_over(kept)?;
     }
     Ok(job.version)

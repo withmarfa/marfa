@@ -59,15 +59,22 @@ impl From<String> for Stopped {
 impl Stopped {
     /// Keeps this as how the update to `release` ended, unless that would replace an earlier update's.
     pub fn keep(&self, record: &Folder, at: &str, release: &str, attempt: &str) {
-        if !self.record_kept {
-            pending::end(
-                record,
-                at,
-                Outcome::Failed,
-                release,
-                Some(self.reason.clone()),
-                Some(attempt),
-            );
+        if self.record_kept {
+            return;
+        }
+        let reason = Some(self.reason.clone());
+        match record.pending() {
+            Ok(Some(swapped))
+                if swapped.to == release && swapped.attempt.as_deref() == Some(attempt) =>
+            {
+                pending::close(record, at, Outcome::Failed, &swapped, reason);
+            }
+            _ => {
+                if let Err(error) = record.end(at, Outcome::Failed, release, reason, Some(attempt))
+                {
+                    tracing::warn!("The outcome of an update could not be kept: {error}");
+                }
+            }
         }
     }
 }
@@ -272,7 +279,6 @@ pub(super) fn swap(staging: &Path, job: &Job, schema: Option<u32>) -> Result<(),
             let _ = fs::rename(&kept, &live);
             let _ = fs::remove_file(&kept);
         }
-        let _ = job.record.clear_pending();
         format!(
             "The programs could not be swapped ({what}: {error}), so the running release stays."
         )
