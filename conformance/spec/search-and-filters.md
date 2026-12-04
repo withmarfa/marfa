@@ -488,7 +488,7 @@ When `GET /items` names a `type` that is a hidden type written exactly, not as a
 
 ## Filter grammar
 
-`GET /items`, `GET /items/stats` and `GET /search` take a `filter` expression, `POST /items/bulk-actions` takes one inside its filter, and a view and a folder take one as `query.filter`. An expression is one or more conditions, `<field> <operator> <value>`, with no value after `exists` and `not_exists` (`search-and-filters/filter-malformed`). Numbers on properties are `search-and-filters/filter-numeric`, times on properties are `search-and-filters/filter-property-instant`, times are `search-and-filters/filter-time-instant`, and the escapes in a string are `search-and-filters/filter-string-escapes`. An edge term is also `edges.md`'s (`edges/filter-edge-full`, `edges/filter-term-hidden`).
+`GET /items`, `GET /items/stats` and `GET /search` take a `filter` expression, `POST /items/bulk-actions` takes one inside its filter, and a view and a folder take one as `query.filter`. An expression is one or more conditions, `<field> <operator> <value>`, with no value after `exists` and `not_exists` (`search-and-filters/filter-malformed`) and a list after `in` (`search-and-filters/filter-in`), joined by `AND` or `OR`, with conditions grouped in parentheses one level deep (`search-and-filters/filter-group`). Numbers on properties are `search-and-filters/filter-numeric`, times on properties are `search-and-filters/filter-property-instant`, times are `search-and-filters/filter-time-instant`, and the escapes in a string are `search-and-filters/filter-string-escapes`. An edge term is also `edges.md`'s (`edges/filter-edge-full`, `edges/filter-term-hidden`).
 
 ### `search-and-filters/filter-one-grammar`
 

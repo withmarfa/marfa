@@ -1,6 +1,6 @@
 //! The listing grammar's `filter` as values, so an app builds and edits a filter without writing the grammar by hand.
 //!
-//! `FilterExpression::decode(&expression.encode()?)` gives back the same expression, except that a one-condition expression's join is not in the text and reads back as `All`. `encode` of decoded text is canonical: one space between tokens, quotes and backslashes escaped, numbers in their shortest decimal spelling.
+//! `FilterExpression::decode(&expression.encode()?)` gives back the same expression, except that the join of an expression or group with one node is not in the text and reads back as `All`. `encode` of decoded text is canonical: one space between words, none inside parentheses or brackets, quotes and backslashes escaped, numbers in their shortest decimal spelling.
 
 use serde::{Deserialize, Serialize};
 

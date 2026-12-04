@@ -89,7 +89,7 @@ pub enum FilterOperator {
     Lte,
     Contains,
     StartsWith,
-    /// Takes a list of one to fifty values, and equals an `OR` of `eq` on each.
+    /// Takes a list of one to fifty values, and selects what an `OR` of `eq` on each selects, or of `contains` on `tags`.
     In,
     Exists,
     NotExists,
