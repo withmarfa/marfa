@@ -983,3 +983,30 @@ fn a_write_sent_back_unsent_begins_its_in_flight_anchor_again() {
         "a write sent back unsent kept the sends of a key the answer proved took nothing"
     );
 }
+
+#[test]
+fn a_natural_key_held_by_a_removal_is_found_through_the_holds_not_a_scan_of_the_items() {
+    let conn = conn();
+    let removals = std::sync::Arc::new(Removals::default());
+    removals.serve(&conn).unwrap();
+    let mut plan = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", held_under_key()))
+        .unwrap();
+    let details: Vec<String> = plan
+        .query_map(params!["key", "source"], |row| row.get(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        details
+            .iter()
+            .all(|detail| !detail.starts_with("SCAN items")),
+        "{details:?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|detail| detail.starts_with("SEARCH items USING INDEX sqlite_autoindex_items")),
+        "{details:?}"
+    );
+}

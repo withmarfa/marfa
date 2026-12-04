@@ -14,10 +14,38 @@ use super::{
     LOCAL_ADMISSION_REFUSAL, Lists, Look, Lost, Names, OnceCell, Path, PathBuf, Peers,
     RENAME_GRACE, Resolver, Result, ScanReport, Scanned, Settings, Unsure, Value, Waiting, Walked,
     bytes_of, bytes_type, captured_identities, carries_frontmatter, copy_refused, document, embeds,
-    executable, fields, id_named, identity, is_document, landing, line_of, lines,
+    executable, fields, held_by_removal, id_named, identity, is_document, landing, line_of, lines,
     local_admission_refusal, local_properties_refusal, named_by_its_file, near_limit, one_per_name,
-    placement, stat_metadata, state, suited, swap_root, text_of, typed_title,
+    placement, removal_holds, stat_metadata, state, suited, swap_root, text_of, typed_title,
 };
+
+/// The files a removal's hold keeps waiting in one scan.
+#[derive(Default)]
+struct RemovalWaits(Vec<String>);
+
+impl RemovalWaits {
+    /// The answer, or `None` where a hold refused it and the file now waits.
+    fn of<T>(&mut self, done: Result<T>, path: &str, report: &mut ScanReport) -> Result<Option<T>> {
+        match done {
+            Ok(done) => Ok(Some(done)),
+            Err(error) if removal_holds(&error) => {
+                self.wait(path, error.to_string(), report);
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn wait(&mut self, path: &str, reason: String, report: &mut ScanReport) {
+        report.flagged.push(Flagged {
+            path: path.to_string(),
+            flag: "waiting",
+            reason,
+            item: None,
+        });
+        self.0.push(path.to_string());
+    }
+}
 
 fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static str>) {
     if !is_document(path) {
@@ -266,6 +294,10 @@ impl Folder {
             ControlFlow::Break(report) => return Ok(report),
             ControlFlow::Continue(start) => start,
         };
+        if mode == Files::Write {
+            // Before the files are read, so a held-back state is not read as the file's change.
+            self.settle_held_states()?;
+        }
         let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.is_none();
         let watching = !full && !reread_embeds && mode == Files::Write && settle.is_some();
         let plan = match reading {
@@ -321,6 +353,7 @@ impl Folder {
             &self.withheld()?,
         )?;
         self.settle_default_edges(&scan.settings)?;
+        self.settle_held_states()?;
         if scan.reread_embeds && !scan.incomplete {
             crate::store::meta_set(&*self.core.conn()?, EMBEDS_REREAD, "1")?;
         }
@@ -1097,6 +1130,16 @@ impl Folder {
         scan.removing = self.settle_taken()?;
         let (mode, settle) = (scan.mode, scan.settle);
         let reread_embeds = scan.reread_embeds;
+        // Before the additions are counted, so a waiting file spends no allowance.
+        let mut removal_waits = RemovalWaits::default();
+        let mut allowed_waits: Vec<String> = Vec::new();
+        let mut waits_new: HashMap<usize, String> = HashMap::new();
+        if let Err(error) = self.core.refuse_removing(crate::store::EVERY_ITEM) {
+            for at in self.new_files(scan, &claims, &waiting) {
+                waits_new.insert(at, error.to_string());
+                waiting.insert(at, String::new());
+            }
+        }
         let held_outside = self.hold_outside(scan, &claims, &waiting)?;
         let held_back = self.hold_additions(scan, &claims, &waiting, &held_outside)?;
         let by_path = bound_by_path(&scan.snapshot);
@@ -1121,6 +1164,11 @@ impl Folder {
                 skipped_keys.push(file.key.clone());
                 continue;
             }
+            if let Some(reason) = waits_new.remove(&at) {
+                waiting.remove(&at);
+                removal_waits.wait(&file.key, reason, report);
+                continue;
+            }
             if let Some(reason) = waiting.remove(&at) {
                 report.flagged.push(Flagged {
                     path: file.key.clone(),
@@ -1141,8 +1189,16 @@ impl Folder {
                 });
                 continue;
             }
+            let claim = match self.rename_held_back(claim)? {
+                Ok(claim) => claim,
+                Err(reason) => {
+                    removal_waits.wait(&file.key, reason, report);
+                    continue;
+                }
+            };
             if file.deferred {
-                self.follow_unread(file, claim, catalog, &withheld, report)?;
+                let followed = self.follow_unread(file, claim, catalog, &withheld, report);
+                removal_waits.of(followed, &file.key, report)?;
                 continue;
             }
             let bytes_item = || -> Result<bool> {
@@ -1165,7 +1221,8 @@ impl Folder {
                     file.mark.clone(),
                     walked.opened.get(&file.path),
                 )?;
-                self.follow_unread(&unread, claim, catalog, &withheld, report)?;
+                let followed = self.follow_unread(&unread, claim, catalog, &withheld, report);
+                removal_waits.of(followed, &file.key, report)?;
                 if settling {
                     report.settling.push(file.key.clone());
                     unsettled.insert(file.key.clone());
@@ -1177,7 +1234,10 @@ impl Folder {
             if let Some(reason) = &file.unreadable
                 && !bytes_item()?
             {
-                self.hold_unreadable(file, claim.as_ref(), reason, &withheld)?;
+                let held = self.hold_unreadable(file, claim.as_ref(), reason, &withheld);
+                if removal_waits.of(held, &file.key, report)?.is_none() {
+                    continue;
+                }
                 report.flagged.push(Flagged::of(
                     &file.key,
                     &format!("{}{reason}", state::UNREADABLE),
@@ -1189,7 +1249,11 @@ impl Folder {
                     item_id,
                     bound: Some(bound),
                 }) if self.core.get(&item_id)?.is_none() => {
-                    if let Some(refused) = bound.writes.refused_state() {
+                    if let Some(refused) = bound
+                        .writes
+                        .refused_state()
+                        .filter(|refused| !held_by_removal(refused))
+                    {
                         report.flagged.push(Flagged {
                             path: file.key.clone(),
                             flag: "refused",
@@ -1212,7 +1276,16 @@ impl Folder {
                         report.lost += usize::from(!pulls);
                         continue;
                     }
-                    self.unbind_if_still(&bound)?;
+                    // Checked and unbound under one lock, so a hold cannot begin between.
+                    {
+                        let conn = self.core.conn()?;
+                        if let Err(error) = crate::store::refuse_removing(&conn, &item_id) {
+                            drop(conn);
+                            removal_waits.wait(&file.key, error.to_string(), report);
+                            continue;
+                        }
+                        Self::unbind_item_at(&conn, &bound.path, &bound.item_id)?;
+                    }
                     report.requeued += 1;
                     None
                 }
@@ -1224,14 +1297,12 @@ impl Folder {
             }) = &mut claim
                 && bound.writes.placement_refused()
             {
-                self.place_created_document(
-                    item_id,
-                    &file.key,
-                    &file.document(),
-                    edge_types,
-                    &withheld,
-                    &mut bound.writes,
-                )?;
+                // A file item's bytes are no document, and carry no form.
+                let form = match bound.blob {
+                    Some(_) => None,
+                    None => self.form_for(item_id, &file.document(), edge_types)?,
+                };
+                self.place_created(item_id, &file.key, form, &withheld, &mut bound.writes)?;
                 state::bind(&*self.core.conn()?, bound)?;
             }
             match claim {
@@ -1239,7 +1310,7 @@ impl Folder {
                     unsettled.insert(file.key.clone());
                 }
                 None => {
-                    if self.queue_create(
+                    let created = self.queue_create(
                         file,
                         (settings, embedded.contains(&file.key)),
                         catalog,
@@ -1247,7 +1318,12 @@ impl Folder {
                         &withheld,
                         &mut work,
                         &mut report.flagged,
-                    )? {
+                    );
+                    let created = removal_waits.of(created, &file.key, report)?;
+                    if created.is_none() {
+                        allowed_waits.push(file.key.clone());
+                    }
+                    if created == Some(true) {
                         report.created += 1;
                         report.warnings.extend(near_limit(
                             &file.key,
@@ -1260,7 +1336,7 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
-                    if self.queue_update(
+                    let updated = self.queue_update(
                         &item_id,
                         None,
                         file,
@@ -1269,15 +1345,19 @@ impl Folder {
                         edge_types,
                         &mut work,
                         &mut report.flagged,
-                    )? {
-                        report.updated += 1;
-                        report
-                            .warnings
-                            .extend(self.size_warning(file, &item_id, catalog)?);
-                    } else {
-                        report.unchanged += 1;
+                    );
+                    match removal_waits.of(updated, &file.key, report)? {
+                        None => continue,
+                        Some(true) => {
+                            report.updated += 1;
+                            report
+                                .warnings
+                                .extend(self.size_warning(file, &item_id, catalog)?);
+                        }
+                        Some(false) => report.unchanged += 1,
                     }
-                    self.place(&item_id, &file.key, &withheld)?;
+                    let placed = self.place(&item_id, &file.key, &withheld);
+                    removal_waits.of(placed, &file.key, report)?;
                 }
                 Some(Claim {
                     item_id,
@@ -1290,8 +1370,10 @@ impl Folder {
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs
                         {
-                            self.queue_update_file(&bound, file, &held, catalog)?;
-                            report.updated += 1;
+                            let updated = self.queue_update_file(&bound, file, &held, catalog);
+                            if removal_waits.of(updated, &file.key, report)?.is_some() {
+                                report.updated += 1;
+                            }
                             continue;
                         }
                         let reread = reread_embeds
@@ -1330,7 +1412,7 @@ impl Folder {
                         }
                         continue;
                     }
-                    if self.queue_update(
+                    let updated = self.queue_update(
                         &item_id,
                         Some(&bound),
                         file,
@@ -1339,22 +1421,31 @@ impl Folder {
                         edge_types,
                         &mut work,
                         &mut report.flagged,
-                    )? {
-                        report.updated += 1;
-                        report
-                            .warnings
-                            .extend(self.size_warning(file, &item_id, catalog)?);
-                        if !file.folded {
-                            state::clear_moved_from(&*self.core.conn()?, &item_id)?;
+                    );
+                    match removal_waits.of(updated, &file.key, report)? {
+                        None => {}
+                        Some(true) => {
+                            report.updated += 1;
+                            report
+                                .warnings
+                                .extend(self.size_warning(file, &item_id, catalog)?);
+                            if !file.folded {
+                                state::clear_moved_from(&*self.core.conn()?, &item_id)?;
+                            }
                         }
-                    } else {
-                        report.unchanged += 1;
+                        Some(false) => report.unchanged += 1,
                     }
                 }
                 Some(Claim {
                     item_id,
                     bound: Some(bound),
                 }) => {
+                    let before = bound.clone();
+                    if let Err(error) = self.core.refuse_removing(&item_id) {
+                        self.keep_renamed_while_held(&before, file)?;
+                        removal_waits.wait(&file.key, error.to_string(), report);
+                        continue;
+                    }
                     self.unbind_if_still(&bound)?;
                     state::note_left(&*self.core.conn()?, &self.folder, &item_id, &bound.path)?;
                     state::clear_moved_from(&*self.core.conn()?, &item_id)?;
@@ -1377,15 +1468,29 @@ impl Folder {
                         let held_for = format!("{LOCAL_ADMISSION_REFUSAL}{error}");
                         report.flagged.push(Flagged::of(&file.key, &held_for));
                         self.bind_held(file, &item_id, Some(&bound), held_for, None)?;
-                        self.place(&item_id, &file.key, &withheld)?;
+                        let placed = self.place(&item_id, &file.key, &withheld);
+                        if removal_waits.of(placed, &file.key, report)?.is_none() {
+                            self.keep_renamed_while_held(&before, file)?;
+                            continue;
+                        }
                         report.renamed += 1;
                         continue;
                     }
                     let mut bound = bound;
-                    if let Some(retitle) = &retitle
-                        && let Some(typed) = &typed
-                        && let Some(id) = self.queue_title(&item_id, retitle, typed, file.line)?
-                    {
+                    let titled = match (&retitle, &typed) {
+                        (Some(retitle), Some(typed)) => {
+                            let queued = self.queue_title(&item_id, retitle, typed, file.line);
+                            match removal_waits.of(queued, &file.key, report)? {
+                                Some(queued) => queued,
+                                None => {
+                                    self.keep_renamed_while_held(&before, file)?;
+                                    continue;
+                                }
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(id) = titled {
                         bound.writes.queued.push(state::Queued {
                             id,
                             save: bound.writes.save + 1,
@@ -1402,7 +1507,7 @@ impl Folder {
                         unsettled.insert(file.key.clone());
                     }
                     let file = rewritten.as_ref().unwrap_or(file);
-                    if self.queue_update(
+                    let updated = self.queue_update(
                         &item_id,
                         Some(&bound),
                         file,
@@ -1411,12 +1516,22 @@ impl Folder {
                         edge_types,
                         &mut work,
                         &mut report.flagged,
-                    )? {
-                        report
+                    );
+                    match removal_waits.of(updated, &file.key, report)? {
+                        None => {
+                            self.keep_renamed_while_held(&before, file)?;
+                            continue;
+                        }
+                        Some(true) => report
                             .warnings
-                            .extend(self.size_warning(file, &item_id, catalog)?);
+                            .extend(self.size_warning(file, &item_id, catalog)?),
+                        Some(false) => {}
                     }
-                    self.place(&item_id, &file.key, &withheld)?;
+                    let placed = self.place(&item_id, &file.key, &withheld);
+                    if removal_waits.of(placed, &file.key, report)?.is_none() {
+                        self.keep_renamed_while_held(&before, file)?;
+                        continue;
+                    }
                     report.renamed += 1;
                 }
             }
@@ -1429,7 +1544,36 @@ impl Folder {
                 .filter(|(at, _)| *at != now)
                 .map(|(_, pending)| pending),
         );
+        unsettled.extend(removal_waits.0.iter().cloned());
         scan.stats.retain(|(key, _)| !unsettled.contains(key));
+        {
+            let scanned: HashSet<&str> = files.iter().map(|file| file.key.as_str()).collect();
+            let conn = self.core.conn()?;
+            // A missing file's delete a hold put off is waited on until the sweep sends it.
+            let journaled: HashSet<String> = state::journaled(&conn)?
+                .into_iter()
+                .map(|row| row.path)
+                .collect();
+            let mut waits: Vec<String> = state::removal_waits(&conn)?
+                .into_iter()
+                .filter(|path| !scanned.contains(path.as_str()))
+                .filter(|path| {
+                    scan.incomplete || scan.seen.contains(path) || journaled.contains(path)
+                })
+                .chain(removal_waits.0)
+                .collect();
+            waits.sort();
+            waits.dedup();
+            state::set_removal_waits(&conn, &waits)?;
+            if !allowed_waits.is_empty() {
+                // Let in once already, so the hold spends none of the allowance.
+                let mut allowed = state::additions_allowed(&conn)?;
+                allowed.extend(allowed_waits);
+                allowed.sort();
+                allowed.dedup();
+                state::set_additions_allowed(&conn, &allowed)?;
+            }
+        }
 
         Ok(ControlFlow::Continue(work))
     }
@@ -1464,6 +1608,9 @@ impl Folder {
                 return judged.map(|_| ());
             }
             let rejudged = judged.is_ok();
+            if judged.as_ref().is_err_and(removal_holds) {
+                state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
+            }
             let outcome = judged.unwrap_or_else(|error| lines::Outcome {
                 links: pending.had_links.clone(),
                 embedded: pending.had_embeds.clone(),
@@ -2260,6 +2407,10 @@ impl Folder {
         };
         let mut writes = bound.writes.clone();
         if bound.path != file.key {
+            if let Err(error) = self.core.refuse_removing(&bound.item_id) {
+                self.keep_renamed_while_held(&bound, file)?;
+                return Err(error);
+            }
             self.unbind_if_still(&bound)?;
             state::note_left(
                 &*self.core.conn()?,
@@ -2271,20 +2422,29 @@ impl Folder {
                 .presentation
                 .as_ref()
                 .and_then(|agreed| line_of(agreed.front()));
-            if let Some(retitle) =
-                self.renamed_title(&bound.item_id, &bound, file, None, catalog)?
-                && retitle.refusal(&retitle.title, catalog).is_none()
-                && let Some(id) =
-                    self.queue_title(&bound.item_id, &retitle, &retitle.title, shown)?
-            {
-                writes.queued.push(state::Queued {
-                    id,
-                    save: writes.save,
-                    line: None,
-                    default: false,
-                });
+            let mut renamed = || -> Result<()> {
+                if let Some(retitle) =
+                    self.renamed_title(&bound.item_id, &bound, file, None, catalog)?
+                    && retitle.refusal(&retitle.title, catalog).is_none()
+                    && let Some(id) =
+                        self.queue_title(&bound.item_id, &retitle, &retitle.title, shown)?
+                {
+                    writes.queued.push(state::Queued {
+                        id,
+                        save: writes.save,
+                        line: None,
+                        default: false,
+                    });
+                }
+                self.place(&bound.item_id, &file.key, withheld)?;
+                Ok(())
+            };
+            if let Err(error) = renamed() {
+                if removal_holds(&error) {
+                    self.keep_renamed_while_held(&bound, file)?;
+                }
+                return Err(error);
             }
-            self.place(&bound.item_id, &file.key, withheld)?;
             report.renamed += 1;
         }
         let recorded = file.recorded_mark();
@@ -2451,9 +2611,30 @@ impl Folder {
     ) -> Result<HashSet<usize>> {
         let conn = self.core.conn()?;
         let confirmed = state::additions_allowed(&conn)?;
-        state::set_additions_allowed(&conn, &[])?;
         let every = self.every_addition.swap(false, Ordering::AcqRel);
         let first_scan = !state::additions_gated(&conn)?;
+        let waited: Vec<&String> = scan
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(at, file)| {
+                claims[*at].is_none()
+                    && (waiting.contains_key(at) || file.deferred || file.unreadable.is_some())
+            })
+            .map(|(_, file)| &file.key)
+            .collect();
+        // A file this pass does not judge keeps what would have let it in, and a pause that held it back.
+        let mut kept: Vec<String> = waited
+            .iter()
+            .filter(|path| every || first_scan || confirmed.contains(path))
+            .map(|path| (*path).clone())
+            .collect();
+        kept.sort();
+        state::set_additions_allowed(&conn, &kept)?;
+        let still_paused: Vec<String> = state::paused_additions(&conn)?
+            .into_iter()
+            .filter(|path| waited.contains(&path) && !kept.contains(path))
+            .collect();
         if first_scan && !super::first::waiting(&conn)? {
             state::gate_additions(&conn)?;
         }
@@ -2476,7 +2657,7 @@ impl Folder {
         let mut held = HashSet::new();
         let mut paths = Vec::new();
         if !first_scan && !counted.is_empty() {
-            let standing = {
+            let standing = !still_paused.is_empty() || {
                 let held = state::paused_additions(&conn)?;
                 counted.iter().any(|at| held.contains(&scan.files[*at].key))
             };
@@ -2488,10 +2669,10 @@ impl Folder {
             } else {
                 lately
             };
-            let exceeded = scan
-                .settings
-                .addition_threshold
-                .exceeded(base + counted.len(), state::bound_count(&conn)?);
+            let exceeded = scan.settings.addition_threshold.exceeded(
+                base + counted.len() + still_paused.len(),
+                state::bound_count(&conn)?,
+            );
             if exceeded {
                 for at in &counted {
                     paths.push(scan.files[*at].key.clone());
@@ -2503,6 +2684,7 @@ impl Folder {
             }
         }
         state::set_additions_sent(&conn, &sent)?;
+        paths.extend(still_paused);
         paths.sort();
         state::set_paused_additions(&conn, &paths)?;
         scan.report.paused_additions = held.len();
@@ -2651,8 +2833,17 @@ impl Folder {
             return Ok(());
         };
         if bound.path != file.key {
+            if let Err(error) = self
+                .core
+                .refuse_removing(&bound.item_id)
+                .and_then(|()| self.place(&bound.item_id, &file.key, withheld))
+            {
+                if removal_holds(&error) {
+                    self.keep_renamed_while_held(bound, file)?;
+                }
+                return Err(error);
+            }
             self.unbind_if_still(bound)?;
-            self.place(&bound.item_id, &file.key, withheld)?;
         }
         let conn = self.core.conn()?;
         state::bind(
@@ -2667,6 +2858,56 @@ impl Folder {
             },
         )?;
         state::journal_clear(&conn, &file.key, &bound.item_id)
+    }
+
+    /// Binds the file at its new path and keeps the path it left, sending nothing until the hold ends.
+    fn keep_renamed_while_held(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+        let mut kept = bound.clone();
+        kept.writes.renamed_from = Some(
+            bound
+                .writes
+                .renamed_from
+                .clone()
+                .unwrap_or_else(|| bound.path.clone()),
+        );
+        kept.path = file.key.clone();
+        kept.identity = file.recorded_mark();
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        if bound.path != file.key {
+            Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        }
+        state::bind(&tx, &kept)?;
+        state::journal_clear(&tx, &file.key, &bound.item_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Reads a binding a hold kept at its new path as the rename once the hold ends; `Err` while it lasts.
+    fn rename_held_back(
+        &self,
+        claim: Option<Claim>,
+    ) -> Result<std::result::Result<Option<Claim>, String>> {
+        let Some(Claim {
+            item_id,
+            bound: Some(mut bound),
+        }) = claim
+        else {
+            return Ok(Ok(claim));
+        };
+        if let Some(from) = bound.writes.renamed_from.clone() {
+            if let Err(error) = self.core.refuse_removing(&item_id) {
+                return Ok(Err(error.to_string()));
+            }
+            if self.core.get(&item_id)?.is_some() {
+                bound.path = from;
+                bound.writes.renamed_from = None;
+            }
+        }
+        Ok(Ok(Some(Claim {
+            item_id,
+            bound: Some(bound),
+        })))
     }
 
     fn follow_refused_state(&self, mut bound: state::Bound, file: &Scanned) -> Result<()> {
@@ -3016,9 +3257,16 @@ impl Folder {
                             return Ok(missing);
                         }
                         // Queued only while the item is as the decision read it, so a change heard meanwhile is decided again.
-                        let delete = || -> Result<bool> {
+                        // A removal out for the item answers for it; the journal keeps the path meanwhile.
+                        let delete = || -> Result<Option<bool>> {
+                            if self.core.refuse_removing(item_id).is_err() {
+                                return Ok(None);
+                            }
                             state::note_left(&*self.core.conn()?, &self.folder, item_id, path)?;
-                            Ok(self.core.delete_item_at(item_id, &seen)?.is_some())
+                            match self.core.delete_item_at(item_id, &seen) {
+                                Err(error) if removal_holds(&error) => Ok(None),
+                                deleted => Ok(Some(deleted?.is_some())),
+                            }
                         };
                         let deleted = if trash {
                             delete()?
@@ -3038,10 +3286,14 @@ impl Folder {
                                 }
                             }
                         };
-                        if deleted {
-                            break Missing::Deleted;
+                        match deleted {
+                            None => {
+                                state::add_removal_wait(&*self.core.conn()?, path)?;
+                                return Ok(Missing::Changed("a removal holds its item"));
+                            }
+                            Some(true) => break Missing::Deleted,
+                            Some(false) => attempts += 1,
                         }
-                        attempts += 1;
                     }
                 }
             }

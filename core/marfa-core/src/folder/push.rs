@@ -3,7 +3,8 @@ use super::{
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
     Retitle, Scanned, Settings, Value, blank, bytes_of, bytes_type, carries_frontmatter, document,
     executable, fields, identity, local_admission_refusal, local_properties_refusal,
-    local_refusal_reason, name_of, names, placement, pull, state, state_conflict, title_of,
+    local_refusal_reason, name_of, names, placement, pull, removal_holds, state, state_conflict,
+    title_of,
 };
 
 fn named_item(queued: crate::model::QueuedWrite, key: &str) -> Result<String> {
@@ -22,7 +23,11 @@ fn record_refused_state(
     let reason = local_refusal_reason(error);
     flagged.push(Flagged {
         path: file.key.clone(),
-        flag: "refused",
+        flag: if removal_holds(error) {
+            "waiting"
+        } else {
+            "refused"
+        },
         reason: reason.clone(),
         item: None,
     });
@@ -387,7 +392,8 @@ impl Folder {
                     line: None,
                     default: false,
                 }),
-                Err(error) if state_conflict(&error) => {
+                // A removal's hold is kept with the refusals, and sent once it ends.
+                Err(error) if state_conflict(&error) || removal_holds(&error) => {
                     record_refused_state(file, ItemState::Archived, &error, &mut writes, flagged);
                 }
                 Err(error) => return Err(error),
@@ -402,14 +408,8 @@ impl Folder {
             flagged,
         )?
         .add_to(&mut writes);
-        self.place_created_document(
-            &item_id,
-            &file.key,
-            &document,
-            edge_types,
-            withheld,
-            &mut writes,
-        )?;
+        let form = self.form_for(&item_id, &document, edge_types)?;
+        self.place_created(&item_id, &file.key, form, withheld, &mut writes)?;
         self.bind_scanned(
             file,
             &item_id,
@@ -424,20 +424,20 @@ impl Folder {
         Ok(true)
     }
 
-    pub(super) fn place_created_document(
+    /// Where a removal holds the new item, or it left the copy's live rows before its first writes, the placement is kept as still to make, so that its file is bound.
+    pub(super) fn place_created(
         &self,
         item_id: &str,
         path: &str,
-        document: &document::Document,
-        edge_types: &EdgeTypes,
+        form: Option<Value>,
         withheld: &placement::Withheld,
         writes: &mut state::Writes,
     ) -> Result<()> {
-        let form = self.form_for(item_id, document, edge_types)?;
         match self.place_with(item_id, path, form, withheld) {
             Err(error)
-                if (writes.refused_state().is_some() || writes.placement_refused())
-                    && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
+                if removal_holds(&error)
+                    || (writes.refused_state().is_some() || writes.placement_refused())
+                        && matches!(&error, CoreError::NotFound { server: None, code, .. } if code == "item_not_found") =>
             {
                 writes.keep_refused(state::Refused {
                     change: state::Change::InitialPlacement,
@@ -449,6 +449,77 @@ impl Folder {
                 .refused
                 .retain(|r| r.change != state::Change::InitialPlacement),
             Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    /// The files to read again once a hold ends.
+    pub(super) fn waiting_on_removals(&self) -> Result<Vec<String>> {
+        let conn = self.core.conn()?;
+        let mut paths = state::removal_waits(&conn)?;
+        paths.extend(
+            state::bound_refused(&conn)?
+                .into_iter()
+                .filter(|bound| bound.writes.refused.iter().any(super::held_by_removal))
+                .map(|bound| bound.path),
+        );
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    /// Sends a state a hold refused once it ends, or drops it where the item is there already or gone.
+    pub(super) fn settle_held_states(&self) -> Result<()> {
+        let bounds = state::bound_refused(&*self.core.conn()?)?;
+        for mut bound in bounds {
+            let Some(refused) = bound
+                .writes
+                .refused
+                .iter()
+                .find(|refused| {
+                    matches!(refused.change, state::Change::State(_))
+                        && super::held_by_removal(refused)
+                })
+                .cloned()
+            else {
+                continue;
+            };
+            let state::Change::State(wanted) = refused.change else {
+                continue;
+            };
+            if self.core.refuse_removing(&bound.item_id).is_err() {
+                continue;
+            }
+            let held = self.core.get(&bound.item_id)?;
+            let sent = match held {
+                Some(held) if held.state != wanted => {
+                    match self
+                        .core
+                        .transition_item_from(&bound.item_id, wanted, Some(held.state))
+                    {
+                        Ok(queued) => Some(Ok(queued.id)),
+                        Err(error) if removal_holds(&error) => continue,
+                        Err(error) if state_conflict(&error) => Some(Err(error)),
+                        Err(error) => return Err(error),
+                    }
+                }
+                _ => None,
+            };
+            bound.writes.refused.retain(|kept| *kept != refused);
+            match sent {
+                Some(Ok(id)) => bound.writes.queued.push(state::Queued {
+                    id,
+                    save: refused.save,
+                    line: None,
+                    default: false,
+                }),
+                Some(Err(error)) => bound.writes.keep_refused(state::Refused {
+                    reason: local_refusal_reason(&error),
+                    ..refused
+                }),
+                None => {}
+            }
+            state::bind(&*self.core.conn()?, &bound)?;
         }
         Ok(())
     }
@@ -495,9 +566,11 @@ impl Folder {
             ..Kept::default()
         };
         self.record_made_outside(&item_id, ItemState::Active, settings)?;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-file-made:{}", file.key));
         self.queue_default_edges(&file.key, &item_id, settings, None, flagged)?
             .add_to(&mut kept.writes);
-        self.place(&item_id, &file.key, withheld)?;
+        self.place_created(&item_id, &file.key, None, withheld, &mut kept.writes)?;
         self.bind_scanned(file, &item_id, Default::default(), Vec::new(), kept)
     }
 

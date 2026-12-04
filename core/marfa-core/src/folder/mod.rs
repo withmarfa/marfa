@@ -360,7 +360,9 @@ impl Flagged {
             .strip_prefix(state::EDGES)
             .or_else(|| held.strip_prefix(state::EDGES_WAITING))
         {
-            ("edges", reason)
+            let held_back = held.starts_with(state::EDGES_WAITING)
+                && reason.contains(crate::store::ITEM_BEING_REMOVED);
+            (if held_back { "waiting" } else { "edges" }, reason)
         } else if let Some(words) = over_limit_words(held) {
             return Flagged {
                 path: path.to_string(),
@@ -1573,6 +1575,16 @@ fn local_admission_refusal(error: &CoreError) -> bool {
         || matches!(error, CoreError::UnknownType { .. })
 }
 
+/// Whether only a trash or a purge out at the server refused the write.
+fn removal_holds(error: &CoreError) -> bool {
+    matches!(error, CoreError::Validation { code, server: None, .. }
+        if code == crate::store::ITEM_BEING_REMOVED)
+}
+
+fn held_by_removal(refused: &state::Refused) -> bool {
+    copy_refused(refused) && refused.reason.contains(crate::store::ITEM_BEING_REMOVED)
+}
+
 fn state_conflict(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, server: None, .. } if code == "state_conflict")
 }
@@ -1743,6 +1755,8 @@ mod reclaim_tests;
 mod refused_edge_tests;
 #[cfg(test)]
 mod relink_tests;
+#[cfg(test)]
+mod removal_hold_tests;
 #[cfg(test)]
 mod same_name_tests;
 #[cfg(test)]

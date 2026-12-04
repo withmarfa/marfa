@@ -1,6 +1,6 @@
 use super::{
     Folder, HashSet, Result, Serialize, Value, WriteKind, default_edges, local_admission_refusal,
-    local_refusal_reason, over_limit_held, over_limit_words, state, waited_on,
+    local_refusal_reason, over_limit_held, over_limit_words, removal_holds, state, waited_on,
 };
 use crate::drain::Cut;
 use crate::model::BlockedReason;
@@ -376,6 +376,11 @@ impl Folder {
                     properties: body["properties"].as_object().cloned().unwrap_or_default(),
                     id: None,
                 });
+                // Left for a later drain, as the move still asks for it.
+                if made_again.as_ref().is_err_and(removal_holds) {
+                    at += 1;
+                    continue;
+                }
                 changed = true;
                 match made_again {
                     Err(error) if local_admission_refusal(&error) => {

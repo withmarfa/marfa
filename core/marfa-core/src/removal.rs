@@ -49,6 +49,13 @@ impl Core {
         self.removing.refuse(item)
     }
 
+    pub(crate) fn on_removal_ended(
+        &self,
+        ended: impl Fn() + Send + 'static,
+    ) -> store::ListeningForEnds {
+        self.removing.on_ended(ended)
+    }
+
     pub(crate) fn exits_of(&self, waiting: &[crate::QueuedWrite]) -> Result<String> {
         let queue = store::queued_writes(&*self.conn()?)?;
         let mut blockers = crate::model::Blockers::new(&queue);

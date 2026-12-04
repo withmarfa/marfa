@@ -485,7 +485,7 @@ impl Folder {
                 .refused_state()
                 .or_else(|| bound.writes.refused.last());
             return Ok(match refused {
-                Some(refused) => entry.because(refused_flag(&refused.change), refused.reason.clone()),
+                Some(refused) => entry.because(refused_flag(refused), refused.reason.clone()),
                 None => match self.refused_create(&bound.item_id)? {
                     Some(reason) => entry.because(
                         "lost",
@@ -511,7 +511,7 @@ impl Folder {
             .rev()
             .find(|refused| !matches!(refused.change, state::Change::DefaultEdge { .. }))
         {
-            return Ok(entry.because("refused", refused.reason.clone()));
+            return Ok(entry.because(refused_flag(refused), refused.reason.clone()));
         }
         let mut named: Vec<&'static str> = Vec::new();
         if changed {
@@ -546,7 +546,7 @@ impl Folder {
         if entry.flag.is_none()
             && let Some(refused) = bound.writes.refused.last()
         {
-            entry = entry.because(refused_flag(&refused.change), refused.reason.clone());
+            entry = entry.because(refused_flag(refused), refused.reason.clone());
         }
         if !named.is_empty() {
             return Ok(waits(entry, named));
@@ -724,8 +724,9 @@ struct Rows<'a> {
     items: Items,
 }
 
-fn refused_flag(change: &state::Change) -> &'static str {
-    match change {
+fn refused_flag(refused: &state::Refused) -> &'static str {
+    match refused.change {
+        _ if super::held_by_removal(refused) => "waiting",
         state::Change::DefaultEdge { .. } => super::DEFAULT_EDGE_REFUSED,
         _ => "refused",
     }

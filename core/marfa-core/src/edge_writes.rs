@@ -74,6 +74,17 @@ fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> R
     )
 }
 
+/// Refuses a held source or new source first: the checks after skip an item in the bin.
+fn refuse_unqueueable_edit(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> Result<()> {
+    if edit.is_empty() {
+        return Ok(());
+    }
+    for source in edit.from_id.iter().chain([&held.from_id]) {
+        store::refuse_removing(conn, source)?;
+    }
+    refuse_edge_move(conn, held, edit)
+}
+
 /// An edge the copy could not take is refused: no event about it would reach the copy, so it would sit there as written for good. So is one the server would refuse for what the copy holds.
 fn refuse_unqueueable_edge(conn: &Connection, draft: &EdgeDraft) -> Result<()> {
     if let Some(id) = &draft.id {
@@ -81,6 +92,7 @@ fn refuse_unqueueable_edge(conn: &Connection, draft: &EdgeDraft) -> Result<()> {
     }
     refuse_self_loop(&draft.edge_type, &draft.from_id, &draft.to_id)?;
     marfa_rules::integers::refuse_in_value(&draft.properties)?;
+    store::refuse_removing(conn, &draft.from_id)?;
     if !store::takes_edge(
         conn,
         &draft.from_id,
@@ -155,14 +167,11 @@ fn update_edge_in(tx: &Connection, id: &str, edit: &EdgeEdit) -> Result<Option<Q
         )));
     }
     let edit = &ends_moved(&held, edit);
-    refuse_edge_move(tx, &held, edit)?;
+    // Queued under the old source, the write also becomes one from the new.
+    refuse_unqueueable_edit(tx, &held, edit)?;
     marfa_rules::integers::refuse_in_value(&edit.properties)?;
     if edit.is_empty() {
         return Ok(None);
-    }
-    // Queued under the old source, the write also becomes one from the new.
-    if let Some(source) = &edit.from_id {
-        store::refuse_removing(tx, source)?;
     }
     let payload = edit.payload(base)?;
     let mut depends_on = store::untaken_create_for_edge(tx, id)?;
@@ -343,7 +352,7 @@ impl Core {
                 ..EdgeEdit::default()
             },
         };
-        refuse_edge_move(&conn, &held, &ends_moved(&held, &edit))
+        refuse_unqueueable_edit(&conn, &held, &ends_moved(&held, &edit))
     }
 
     pub fn delete_edge(&self, id: &str) -> Result<QueuedWrite> {
