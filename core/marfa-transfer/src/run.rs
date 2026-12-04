@@ -1749,7 +1749,7 @@ impl Machine {
         }
     }
 
-    // A read leaves out an item in the bin, which still holds its edges and would let one be removed.
+    // A delete still takes an edge of an item in the bin, and only this read shows the item is gone.
     fn check_removals(&mut self, held: &[Held]) -> Step {
         let read: HashSet<&str> = held.iter().map(|item| item.id.as_str()).collect();
         let gone: Vec<usize> = self

@@ -940,7 +940,7 @@ If an entry of a `POST /edges/bulk` page under `atomic: false` names an edge typ
 
 If the server cannot confirm whether a `POST /edges/bulk` page under `atomic: false` committed, then the server MUST report each entry the page wrote `errored` with `error.details.write_outcome: "unknown"`, counted under `errored` alone, in a `200` answer.
 
-**Reason:** the caller reconciles each of those entries' stored state before retrying it, and does not send the page again, which `POST /edges/bulk` would run a second time: it honors no `Idempotency-Key`.
+**Reason:** the caller cannot take any of those entries as written or not, and `POST /edges/bulk` honors no `Idempotency-Key`, so a page sent again is run again.
 
 **Tests:** `compliance/write-faults.test.ts › reports each entry of an edge page the same way`.
 
