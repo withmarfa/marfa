@@ -9,8 +9,8 @@ export async function pastTheGrace(): Promise<void> {
 }
 
 /**
- * For what a watch does without saying so: a pass, a retry, a look or a beat that finds nothing new.
- * It gives no signal, so only time shows that some went by.
+ * For what a watch does without saying so, such as a pass or a retry that finds nothing new.
+ * Only time shows that some went by; where a later file or request would show it, wait on that.
  */
 export async function pastSilentTurns(ms: number): Promise<void> {
   await sleep(ms);
