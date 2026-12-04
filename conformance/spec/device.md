@@ -7284,7 +7284,7 @@ When the server takes a batch that left a row, a device MUST name the version th
 
 When the server refuses a device's `delete` for its `version`, a device MUST keep the write `refused` in the queue and answer the row as the server holds it.
 
-**Reason:** the other writer's value stands, and the person's delete is kept where they can send it again on what they now see. The device reads the rows the refusal names from the server, since its copy may hold a version no event will move on, which every later delete would name and the server would refuse. Where that read fails, the next refusal reads them again.
+**Reason:** the other writer's value stands, and the person's delete is kept where they can send it again on what they now see. The device reads the rows the refusal names from the server, since its copy may hold a version no event will move on, which every later delete would name and the server would refuse; it sets the rows aside first, where `device/restored-checked-before-clear` says, so a write the server took and then lost to a restore is still found. Where that read fails, the next refusal reads them again.
 
 **Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`, `› reads a row again once its delete is refused, so the next delete is taken`.
 

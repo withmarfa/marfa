@@ -1338,6 +1338,8 @@ pub(crate) fn take_again(
         if !holds_rows(tx, item, table)? {
             return Ok(());
         }
+        // Set aside before a taken write is dropped, so a server restore can still find it.
+        crate::restored_rows::hold_named(tx, Some((item, table)))?;
         for (id, before) in ids.iter().zip(&before) {
             // An event applied while the read was out may be later than it.
             if crate::row_writes::answered_version(tx, item, table, id)? != *before {

@@ -1521,3 +1521,82 @@ fn a_refused_delete_reads_its_row_over_the_devices_own_taken_write() {
         (&theirs["values"], &json!(9))
     );
 }
+
+#[test]
+fn a_restore_before_a_refused_delete_keeps_the_devices_taken_write() {
+    let copy = copy();
+    let id = row(1)["id"].as_str().unwrap().to_string();
+    let answer =
+        |status: u16, body: Value| scripted::certified(scripted::json(status, &body.to_string()));
+    let listed = |row: &Value| answer(200, json!({"data": [row], "next_cursor": null}));
+    let summary = || {
+        answer(
+            200,
+            json!({"data": [{"name": STEPS, "row_count": 1, "bytes": 20}], "next_cursor": null}),
+        )
+    };
+    copy.server.on("/items/n1/tables", vec![summary()]);
+    copy.server.on(ROWS, vec![listed(&row(1))]);
+    copy.core.hold_table(LEDGER, STEPS).unwrap();
+    copy.server.on("/events", vec![events("10", &[], held())]);
+    let write = |op: Value| copy.core.write_rows("n1", STEPS, &[op]).unwrap();
+    let patched = write(json!({"op": "patch", "id": id, "values": {"a": "mine"}}));
+    copy.server.on(
+        ROWS,
+        vec![answer(
+            200,
+            json!({
+                "batch": "019a5b1e-7c41-7d2e-9f3a-0000000000ba",
+                "last_activity_at": "2026-01-02T00:00:00Z",
+                "results": [{"id": id, "outcome": "patched", "version": 5, "previous_version": 1}],
+            }),
+        )],
+    );
+    copy.core.drain().unwrap();
+    let _ = patched;
+
+    // The server is restored to before the patch: the row is back at version 1.
+    let deleted = write(json!({"op": "delete", "id": id}));
+    assert_eq!(deleted.body["operations"][0]["version"], json!(5));
+    copy.server.on(
+        ROWS,
+        vec![
+            answer(
+                409,
+                json!({"error": {
+                    "code": "row_changed",
+                    "message": "A row has changed.",
+                    "details": {"operation": 0, "rows": [{"operation": 0, "id": id, "version": 1}]},
+                }}),
+            ),
+            listed(&row(1)),
+        ],
+    );
+    copy.core.drain().unwrap();
+
+    // The restore is found; the copy is set aside, cleared and filled again.
+    {
+        let mut conn = copy.core.conn().unwrap();
+        let tx = conn.transaction().unwrap();
+        store::restored::hold_copy(&tx).unwrap();
+        crate::tables::owe_again(&tx).unwrap();
+        tx.commit().unwrap();
+    }
+    copy.server.on("/items/n1/tables", vec![summary()]);
+    copy.server.on(ROWS, vec![listed(&row(1))]);
+    copy.core
+        .fill_tables(&AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    let queued = copy.core.queue().unwrap();
+    let kept: Vec<_> = queued
+        .iter()
+        .filter(|write| write.reason.as_deref() == Some("server_restored"))
+        .map(|write| write.body.clone())
+        .collect();
+    assert_eq!(
+        kept.len(),
+        1,
+        "the patch the server lost was not kept: {queued:#?}"
+    );
+}
