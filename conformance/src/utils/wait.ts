@@ -24,9 +24,7 @@ export async function pollUntil<T>(
   }
 }
 
-/**
- * `pollUntil` for a claim the contract states as a time: the runner's budget still ends a wait that never ends, and an answer that comes after `withinMs` fails with how long it took.
- */
+/** `pollUntil` for a claim the contract states as a time: an answer later than `withinMs` fails with how long it took. */
 export async function pollWithin<T>(
   withinMs: number,
   what: string | (() => string),

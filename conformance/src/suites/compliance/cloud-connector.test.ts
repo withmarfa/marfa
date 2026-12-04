@@ -169,7 +169,7 @@ async function bootBare(
   const socket = join(root, controlName);
   const authSecret = randomBytes(32).toString("hex");
   cleanups.push(() => rm(root, { recursive: true, force: true }));
-  async function launch(signal: AbortSignal) {
+  async function launch() {
     const child = spawn(program, [], {
       env: {
         HOME: process.env.HOME,
@@ -214,7 +214,7 @@ async function bootBare(
     );
     return { child, exited };
   }
-  let active = await launch(signal);
+  let active = await launch();
   const call: Linked["call"] = (method, path, body) =>
     controlRequest(socket, path, { method, body });
   return {
@@ -229,7 +229,7 @@ async function bootBare(
       const [, killedBy] = await active.exited;
       expect(killedBy).toBe("SIGKILL");
       await whileStopped();
-      active = await launch(signal);
+      active = await launch();
     },
   };
 }
