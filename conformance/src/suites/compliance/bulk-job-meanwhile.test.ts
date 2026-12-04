@@ -442,6 +442,25 @@ describe("a type move that names the dry run it was agreed from", () => {
   const named = (settings: TypeSetting[] | undefined): string[] =>
     (settings ?? []).map((one) => `${String(one.id)} ${one.field}`).sort();
 
+  function mcpMoves(schema: Awaited<ReturnType<typeof connectMcp>>) {
+    return {
+      previewOf: async (from: string, to: string) =>
+        toolResult(await callTool(schema, "marfa_move_items", { from, to })),
+      startedBy: async (
+        from: string,
+        to: string,
+        confirm: unknown,
+      ): Promise<string> => {
+        const started = toolResult(
+          await callTool(schema, "marfa_move_items", { from, to, confirm }),
+        );
+        const id = (started.job as { id: string }).id;
+        queued.push(id);
+        return id;
+      },
+    };
+  }
+
   it("rewrites only the settings its dry run listed, and answers each one made while it ran", async ({
     signal,
   }) => {
@@ -526,20 +545,7 @@ describe("a type move that names the dry run it was agreed from", () => {
       "/mcp/schema",
     );
     try {
-      const previewOf = async (from: string, to: string) =>
-        toolResult(await callTool(schema, "marfa_move_items", { from, to }));
-      const startedBy = async (
-        from: string,
-        to: string,
-        confirm: unknown,
-      ): Promise<string> => {
-        const started = toolResult(
-          await callTool(schema, "marfa_move_items", { from, to, confirm }),
-        );
-        const id = (started.job as { id: string }).id;
-        queued.push(id);
-        return id;
-      };
+      const { previewOf, startedBy } = mcpMoves(schema);
 
       const types = await oneDeal();
       const shown = await setting("view", { types: [types.deal] });
@@ -684,6 +690,93 @@ describe("a type move that names the dry run it was agreed from", () => {
     });
   });
 
+  it("leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings", async ({
+    signal,
+  }) => {
+    const schema = await connectMcp(
+      server.apiUrl,
+      server.workingKey,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      const { previewOf, startedBy } = mcpMoves(schema);
+      // The folder gains a default of the old type, before the preview or
+      // while the move is held. The folder refuses it beside a query naming
+      // only the new type, unless the preview listed the default too.
+      async function moved(defaultBeforePreview: boolean) {
+        const types = await oneDeal();
+        const view = await setting("view", { types: [types.deal] });
+        const folder = await setting("folder", { types: [types.deal] });
+        const hook = await hookOn(types.deal);
+        const setDefault = async () => {
+          const read = await working.getItem(folder);
+          const changed = await working.updateFolder(folder, {
+            defaults: { type: types.deal },
+            version: read.data.item.version,
+          });
+          expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+        };
+        if (defaultBeforePreview) await setDefault();
+        const preview = await previewOf(types.deal, types.contract);
+        await server.setFault(HOLD.finishing);
+        const id = await startedBy(types.deal, types.contract, preview.confirm);
+        await server.waitForHold(HOLD.finishing, signal);
+        if (!defaultBeforePreview) await setDefault();
+        await server.clearFault();
+        const ended = await working.pollBulkActionToTerminal(id, signal);
+        expect(ended.status, ended.error).toBe("completed");
+        const told = toolResult(
+          await callTool(schema, "marfa_move_items", { job_id: id }),
+        );
+        const result = (told.job as { result: Record<string, unknown> }).result;
+        return { types, view, folder, hook, result };
+      }
+
+      const held = await moved(false);
+      expect(held.result).toMatchObject({
+        succeeded: 1,
+        remaining: 0,
+        settings_rewritten: true,
+      });
+      expect(held.result).not.toHaveProperty("settings_error");
+      expect(named(held.result.settings as TypeSetting[])).toEqual(
+        [`${held.view} query.types`, `${held.hook} type_filter`].sort(),
+      );
+      expect(named(held.result.settings_left as TypeSetting[])).toEqual(
+        [`${held.folder} defaults.type`, `${held.folder} query.types`].sort(),
+      );
+      const refused = refusedOf(held.result.settings_left as TypeSetting[]);
+      expect(named(refused)).toEqual([`${held.folder} query.types`]);
+      expect(refused[0]?.error).toMatchObject({
+        code: "validation_error",
+        details: { errors: [{ path: "defaults.type" }] },
+      });
+      expect((await settingsOf(held.view)).query).toEqual({
+        types: [held.types.contract],
+      });
+      expect(await filterOf(held.hook)).toBe(held.types.contract);
+      expect(await settingsOf(held.folder)).toMatchObject({
+        query: { types: [held.types.deal] },
+        defaults: { type: held.types.deal },
+      });
+
+      // The witness: a default the preview listed moves with the query, so
+      // the same folder refuses nothing.
+      const listed = await moved(true);
+      expect(listed.result).toMatchObject({
+        settings_rewritten: true,
+        settings_left: [],
+      });
+      expect(await settingsOf(listed.folder)).toMatchObject({
+        query: { types: [listed.types.contract] },
+        defaults: { type: listed.types.contract },
+      });
+    } finally {
+      await schema.close();
+    }
+  });
+
   it("leaves a listed view a move can no longer rewrite, and rewrites the other listed settings", async ({
     signal,
   }) => {
@@ -728,6 +821,66 @@ describe("a type move that names the dry run it was agreed from", () => {
       types: [types.contract],
     });
     expect((await settingsOf(changed)).query).toEqual({ filter });
+  });
+
+  it("leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings", async ({
+    signal,
+  }) => {
+    const schema = await connectMcp(
+      server.apiUrl,
+      server.workingKey,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      const { previewOf, startedBy } = mcpMoves(schema);
+      const types = await oneDeal();
+      const shown = await setting("view", { types: [types.deal] });
+      const changed = await setting("view", {
+        filter: `type eq "${types.deal}"`,
+      });
+      const preview = await previewOf(types.deal, types.contract);
+
+      await server.setFault(HOLD.finishing);
+      const id = await startedBy(types.deal, types.contract, preview.confirm);
+      await server.waitForHold(HOLD.finishing, signal);
+      const filter = `type starts_with "${types.deal.slice(0, -1)}"`;
+      const read = await working.getItem(changed);
+      const edited = await working.updateView(changed, {
+        query: { filter },
+        version: read.data.item.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      await server.clearFault();
+
+      const ended = await working.pollBulkActionToTerminal(id, signal);
+      expect(ended.status, ended.error).toBe("completed");
+      const told = toolResult(
+        await callTool(schema, "marfa_move_items", { job_id: id }),
+      );
+      const result = (told.job as { result: Record<string, unknown> }).result;
+      expect(result).toMatchObject({ remaining: 0, settings_rewritten: true });
+      expect(named(result.settings as TypeSetting[])).toEqual([
+        `${shown} query.types`,
+      ]);
+      expect(result.settings_left).toMatchObject([
+        {
+          id: changed,
+          field: "query.filter",
+          reason: "filter_term",
+          error: {
+            code: "type_move_blocked",
+            details: { settings: [{ id: changed, reason: "filter_term" }] },
+          },
+        },
+      ]);
+      expect((await settingsOf(shown)).query).toEqual({
+        types: [types.contract],
+      });
+      expect((await settingsOf(changed)).query).toEqual({ filter });
+    } finally {
+      await schema.close();
+    }
   });
 
   it("takes a second move naming the same confirm while nothing differs, and refuses one once something does", async ({

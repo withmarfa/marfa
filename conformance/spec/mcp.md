@@ -1644,6 +1644,34 @@ When the job a confirmed `marfa_move_items` call started finishes, the server MU
 
 **Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran`.
 
+### `mcp/move-confirm-left-blocks-none`
+
+When a `marfa_move_items` call with a valid `confirm` token starts a move, the server MUST NOT hold back the rewrite of a listed setting because of a setting the preview did not list, unless the folder or view that holds both is refused as `mcp/move-confirm-refused` says.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran`, `› leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings`.
+
+### `mcp/move-confirm-refused`
+
+If the rewrite of a folder, view or webhook that the preview of a confirmed `marfa_move_items` call listed is refused once its job has run, by its own operation or as `types/move-blocked` says, then the server MUST NOT change that folder, view or webhook.
+
+**Reason:** a folder or view can change while the job runs so that rewriting only what the preview showed would break its own checks (`types/move-confirm-refused`).
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings`.
+
+### `mcp/move-confirm-refused-left`
+
+If the rewrite of a folder, view or webhook that the preview of a confirmed `marfa_move_items` call listed is refused once its job has run, as `mcp/move-confirm-refused` says, then the server MUST answer each of its listed settings in `job.result.settings_left`, with the refusal's `code`, `message` and `details` in that entry's `error`.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings`.
+
+### `mcp/move-confirm-refused-others`
+
+If the rewrite of a folder, view or webhook that the preview of a confirmed `marfa_move_items` call listed is refused once its job has run, as `mcp/move-confirm-refused` says, then the server MUST rewrite the other listed settings and set `job.result.settings_rewritten` to `true`.
+
+**Reason:** the person agreed to each setting listed, and one that can't be rewritten says nothing against the rest.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › leaves a listed folder a marfa_move_items move can't rewrite, says why, and rewrites the other listed settings`, `› leaves a listed view a marfa_move_items move can no longer rewrite, and rewrites the other listed settings`.
+
 ## Health and sources
 
 ### `mcp/health-error-withheld`

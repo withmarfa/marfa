@@ -119,15 +119,22 @@ const upsert = (
   sourceId: string,
   edges: string[],
   read: Record<string, Held[]> | undefined,
+  mode?: "create_only",
 ) =>
-  client.createItem(
-    createNote({
+  client.createItem({
+    ...createNote({
       source: ctx.source,
       source_id: sourceId,
       edges: { [edgeType]: edges },
       read_edges: read,
     }),
-  );
+    mode,
+  });
+
+async function binned(id: string): Promise<void> {
+  const r = await client.deleteItem(id);
+  expect(r.ok, JSON.stringify(r.error)).toBe(true);
+}
 
 const entry = (
   sourceId: string,
@@ -255,6 +262,127 @@ describe("a write by natural key that names the edges it read", () => {
     expect(rolled.error?.error.details?.index).toBe(1);
     expect(await targetsOf(goodId)).toEqual([a, b].sort());
     expect(await targetsOf(staleId)).toEqual([a, b, added].sort());
+  });
+});
+
+describe("a write that resolves an item it writes nothing to", () => {
+  it("acknowledges an upsert by natural key that resolves an item in the bin, whatever its read edges name", async () => {
+    const [a, b, added] = [await note(), await note(), await note()];
+    const [liveKey, binKey] = [keyed(), keyed()];
+    const liveId = await note({ [edgeType]: [a, b] }, liveKey);
+    const binId = await note({ [edgeType]: [a, b] }, binKey);
+    const liveRead = await heldOf(liveId);
+    const binRead = await heldOf(binId);
+    await addedByAnother(liveId, added);
+    await addedByAnother(binId, added);
+    await binned(binId);
+    const kept = await targetsOf(binId);
+
+    // The witness: the same stale read, against the same write on an item out of the bin, is refused.
+    const live = await upsert(liveKey, [a], { [edgeType]: liveRead });
+    expect(live.status, JSON.stringify(live.error)).toBe(409);
+    expect(live.error?.error.code).toBe("version_conflict");
+
+    const answered = await upsert(binKey, [a], { [edgeType]: binRead });
+    expect(answered.status, JSON.stringify(answered.error)).toBe(200);
+    expect(answered.data.acknowledged).toBe(true);
+    expect(answered.data.item.id).toBe(binId);
+    expect(answered.data.item.state).toBe("trashed");
+    expect(await targetsOf(binId)).toEqual(kept);
+  });
+
+  it("answers an upsert naming create_only that resolves an item item_exists, whatever its read edges name", async () => {
+    const [a, b, added] = [await note(), await note(), await note()];
+    const sourceId = keyed();
+    const id = await note({ [edgeType]: [a, b] }, sourceId);
+    const read = await heldOf(id);
+    await addedByAnother(id, added);
+    const before = {
+      targets: await targetsOf(id),
+      version: await versionOf(id),
+    };
+
+    // The witness: without create_only the same stale read is refused as version_conflict.
+    const upserted = await upsert(sourceId, [a], { [edgeType]: read });
+    expect(upserted.status, JSON.stringify(upserted.error)).toBe(409);
+    expect(upserted.error?.error.code).toBe("version_conflict");
+
+    const once = await upsert(
+      sourceId,
+      [a],
+      { [edgeType]: read },
+      "create_only",
+    );
+    expect(once.status, JSON.stringify(once.error)).toBe(409);
+    expect(once.error?.error.code).toBe("item_exists");
+    expect(once.error?.error.details?.existing_id).toBe(id);
+    expect(once.error?.error.details?.matched_by).toBe("source_id");
+    expect(await targetsOf(id)).toEqual(before.targets);
+    expect(await versionOf(id)).toBe(before.version);
+  });
+
+  it("skips a bulk entry that resolves an item in the bin as trashed, whatever its read edges name", async () => {
+    const [a, b, added] = [await note(), await note(), await note()];
+    const [liveKey, binKey] = [keyed(), keyed()];
+    const liveId = await note({ [edgeType]: [a, b] }, liveKey);
+    const binId = await note({ [edgeType]: [a, b] }, binKey);
+    const liveRead = await heldOf(liveId);
+    const binRead = await heldOf(binId);
+    await addedByAnother(liveId, added);
+    await addedByAnother(binId, added);
+    await binned(binId);
+    const kept = await targetsOf(binId);
+
+    const sent = await client.bulkItems({
+      items: [
+        // The witness: the same stale read on an item out of the bin is refused.
+        entry(liveKey, [a], { [edgeType]: liveRead }),
+        entry(binKey, [a], { [edgeType]: binRead }),
+      ],
+      atomic: false,
+    });
+    expect(sent.status, JSON.stringify(sent.error)).toBe(200);
+    const [refused, skipped] = sent.data.results;
+    expect(refused?.outcome, JSON.stringify(refused)).toBe("errored");
+    expect(refused?.error?.code).toBe("version_conflict");
+    expect(skipped?.outcome, JSON.stringify(skipped)).toBe("skipped");
+    expect(skipped?.reason).toBe("trashed");
+    expect(skipped?.id).toBe(binId);
+    expect(await targetsOf(binId)).toEqual(kept);
+  });
+
+  it("skips a bulk entry naming create_only that resolves an item as duplicate_source, whatever its read edges name", async () => {
+    const [a, b, added] = [await note(), await note(), await note()];
+    const sourceId = keyed();
+    const id = await note({ [edgeType]: [a, b] }, sourceId);
+    const read = await heldOf(id);
+    await addedByAnother(id, added);
+    const before = {
+      targets: await targetsOf(id),
+      version: await versionOf(id),
+    };
+
+    // The witness: under mode upsert the same entry is refused as version_conflict.
+    const upserted = await client.bulkItems({
+      items: [entry(sourceId, [a], { [edgeType]: read })],
+      atomic: false,
+    });
+    expect(upserted.data.results[0]?.outcome).toBe("errored");
+    expect(upserted.data.results[0]?.error?.code).toBe("version_conflict");
+
+    const once = await client.bulkItems({
+      items: [entry(sourceId, [a], { [edgeType]: read })],
+      mode: "create_only",
+      atomic: false,
+    });
+    expect(once.status, JSON.stringify(once.error)).toBe(200);
+    expect(once.data.results[0]?.outcome, JSON.stringify(once.data)).toBe(
+      "skipped",
+    );
+    expect(once.data.results[0]?.reason).toBe("duplicate_source");
+    expect(once.data.results[0]?.id).toBe(id);
+    expect(await targetsOf(id)).toEqual(before.targets);
+    expect(await versionOf(id)).toBe(before.version);
   });
 });
 
