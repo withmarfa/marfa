@@ -885,19 +885,6 @@ fn reports(recorder: &Recorder) -> usize {
 }
 
 #[cfg(debug_assertions)]
-fn until(recorder: &Recorder, count: usize) {
-    let by = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while reports(recorder) < count {
-        assert!(
-            std::time::Instant::now() < by,
-            "no report number {count} in {:?}",
-            recorder.log()
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
-#[cfg(debug_assertions)]
 #[test]
 fn a_watch_reports_at_its_start_and_again_a_day_later_on_the_clock_it_waits_by() {
     use std::time::Duration;
@@ -907,21 +894,18 @@ fn a_watch_reports_at_its_start_and_again_a_day_later_on_the_clock_it_waits_by()
     let record = crate::folder::WatchRecord::beside(&crate::folder::Registry::at(
         temp.path().join("folders.json"),
     ));
-    let quiet = Duration::from_millis(400);
 
     let recorder = kept_while(&record, |recorder| {
         // Nothing is watched and the wait for a folder has not passed.
-        std::thread::sleep(quiet);
+        record.advance_and_settle(Duration::ZERO);
         assert_eq!(reports(recorder), 0);
-        crate::clock::advance(Duration::from_secs(6));
-        until(recorder, 1);
-        // The day has not passed, so no loop of the watch reports again.
-        crate::clock::advance(Duration::from_secs(23 * 3600));
-        std::thread::sleep(quiet);
+        record.advance_and_settle(Duration::from_secs(6));
         assert_eq!(reports(recorder), 1);
-        crate::clock::advance(Duration::from_secs(2 * 3600));
-        until(recorder, 2);
-        std::thread::sleep(quiet);
+        // The day has not passed, so no loop of the watch reports again.
+        record.advance_and_settle(Duration::from_secs(23 * 3600));
+        assert_eq!(reports(recorder), 1);
+        // Settled between the two moves: one step of 25 hours would count as a day.
+        record.advance_and_settle(Duration::from_secs(2 * 3600));
         assert_eq!(reports(recorder), 2);
     });
     crate::clock::set_manual(false);
