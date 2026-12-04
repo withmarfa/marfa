@@ -4,7 +4,7 @@ use super::classify::{
 use super::ends::ends_taking_an_answer;
 use super::outgoing::Sent;
 use super::rows;
-use super::send::{Pass, park_for_credential, store_fault};
+use super::send::{Pass, answer_fault, park_for_credential};
 use super::settle::{Settled, committed, finish_counted, receipt_key, settle, verdict_of};
 use super::stuck::{Met, Suspect, Turn, count_failure, set_aside};
 use super::walk::{Flow, Going, Step, Walk};
@@ -198,7 +198,7 @@ fn settle_answer(
     turn: &Turn,
 ) -> Result<Settled> {
     let landed = matches!(class, Classified::Landed { .. } | Classified::Delivered);
-    let taken = match store_fault(row) {
+    let taken = match answer_fault(row) {
         Some(error) => Err(error),
         None if row.kind.rows() => {
             rows::settle(pass.core, pass.stop, row, &sent.answer, class, sent.resent)

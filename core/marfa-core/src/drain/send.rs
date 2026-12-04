@@ -223,13 +223,33 @@ pub(super) fn park_for_credential(
     Ok(())
 }
 
-pub(super) fn store_fault(row: &QueuedWrite) -> Option<CoreError> {
+pub(super) fn answer_fault(row: &QueuedWrite) -> Option<CoreError> {
     if crate::fault::named("store-fails-at-answer").as_deref() == Some(row.id.as_str()) {
         return Some(CoreError::Store("disk I/O error".into()));
     }
     if crate::fault::named("store-full-at-answer").as_deref() == Some(row.id.as_str()) {
         return Some(CoreError::StorageFull("database or disk is full".into()));
     }
+    answer_fault_on_this_thread()
+}
+
+#[cfg(debug_assertions)]
+fn answer_fault_on_this_thread() -> Option<CoreError> {
+    if crate::fault::fails(|| "store-fails-at-answer") {
+        return Some(CoreError::Store("disk I/O error".into()));
+    }
+    if crate::fault::fails(|| "store-busy-at-answer") {
+        return Some(CoreError::StoreBusy("database is locked".into()));
+    }
+    if crate::fault::fails(|| "renewal-fails-at-answer") {
+        let offline = CoreError::Network("offline".into());
+        return Some(CoreError::RenewalFailed(Box::new(offline)));
+    }
+    None
+}
+
+#[cfg(not(debug_assertions))]
+fn answer_fault_on_this_thread() -> Option<CoreError> {
     None
 }
 

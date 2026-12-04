@@ -809,3 +809,71 @@ fn a_write_that_joins_a_batch_takes_the_sends_of_the_batchs_key() {
         "a member kept the sends of a key the batch was not sent under"
     );
 }
+
+#[test]
+fn a_stop_while_a_write_is_being_sent_ends_the_pass_and_counts_nothing_against_it() {
+    let server = crate::scripted::Scripted::start();
+    server.on("/items/a", vec![crate::scripted::Answer::Stall]);
+    let (_dir, core) = deleting(&server, &["a", "b"]);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let drain = scope.spawn(|| core.drain_until(&stop));
+        server.wait_for("/items/a", 1, std::time::Duration::from_secs(10));
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(drain.join().unwrap().unwrap_err(), CoreError::Canceled);
+    });
+    assert_eq!(server.seen("/items/b").len(), 0);
+    let queue = core.queue().unwrap();
+    assert_eq!(queue.len(), 2);
+    for write in queue {
+        assert_eq!((write.verdict, write.refusals), (None, 0), "{write:?}");
+    }
+}
+
+// Injected: reads made while taking an answer keep a failed renewal, and a passing busy store cannot be timed.
+#[cfg(debug_assertions)]
+fn drained_failing_to_take_an_answer(point: &str) -> (Result<DrainReport>, QueuedWrite) {
+    let server = crate::scripted::Scripted::start();
+    server.on(
+        "/items/a",
+        vec![crate::scripted::json(200, r#"{"ok":true}"#)],
+    );
+    let (_dir, core) = deleting(&server, &["a"]);
+    let drained = {
+        let _fault = crate::fault::fail_on_this_thread(point);
+        core.drain()
+    };
+    assert_eq!(server.seen("/items/a").len(), 1);
+    let write = core.queue().unwrap().remove(0);
+    (drained, write)
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_store_fault_while_taking_an_answer_is_counted_against_the_write() {
+    let (drained, write) = drained_failing_to_take_an_answer("store-fails-at-answer");
+    drained.unwrap();
+    assert_eq!((write.verdict, write.refusals), (None, 1), "{write:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_busy_store_while_taking_an_answer_is_not_counted_against_the_write() {
+    let (drained, write) = drained_failing_to_take_an_answer("store-busy-at-answer");
+    assert!(
+        matches!(drained, Err(CoreError::StoreBusy(_))),
+        "{drained:?}"
+    );
+    assert_eq!((write.verdict, write.refusals), (None, 0), "{write:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_renewal_failed_for_now_while_taking_an_answer_is_not_counted_against_the_write() {
+    let (drained, write) = drained_failing_to_take_an_answer("renewal-fails-at-answer");
+    assert_eq!(
+        drained.unwrap_err(),
+        CoreError::RenewalFailed(Box::new(CoreError::Network("offline".into())))
+    );
+    assert_eq!((write.verdict, write.refusals), (None, 0), "{write:?}");
+}

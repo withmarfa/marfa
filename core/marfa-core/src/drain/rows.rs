@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use super::address::{Readiness, readiness};
 use super::classify::{Classified, limited_by_server};
 use super::ends::ends_the_pass;
-use super::send::{store_fault, unavailable};
+use super::send::{answer_fault, unavailable};
 use super::settle::{Settled, recorded, same_attempt, verdict_of};
 use crate::error::CoreError;
 use crate::http::{Answer, REQUEST_LIMIT};
@@ -553,7 +553,7 @@ fn taken(
         }
         let mut verdicts = Vec::with_capacity(writes.len());
         for ((write, results), conflicts) in writes.iter().zip(&shares).zip(conflicts) {
-            if let Some(error) = store_fault(write) {
+            if let Some(error) = answer_fault(write) {
                 return Err(error);
             }
             let verdict = if conflicts.is_empty() {
@@ -707,7 +707,7 @@ fn split(core: &Core, writes: &[&QueuedWrite], refused: &Answer, at: usize) -> R
         let tx = conn.transaction()?;
         for write in writes {
             same_attempt(&tx, write)?;
-            if let Some(error) = store_fault(write) {
+            if let Some(error) = answer_fault(write) {
                 return Err(error);
             }
         }
@@ -814,7 +814,7 @@ fn whole(
         let tx = conn.transaction()?;
         for write in writes {
             same_attempt(&tx, write)?;
-            if let Some(error) = store_fault(write) {
+            if let Some(error) = answer_fault(write) {
                 return Err(error);
             }
             store::record_verdict(

@@ -8,7 +8,7 @@ use crate::Result;
 use crate::drain::address::Readiness;
 use crate::drain::address::held_back;
 use crate::drain::address::readiness;
-use crate::drain::send::store_fault;
+use crate::drain::send::answer_fault;
 use crate::http::REQUEST_LIMIT;
 use crate::model::ItemState;
 use crate::model::QueuedWrite;
@@ -57,7 +57,7 @@ pub(super) fn candidates<'a>(
             || !unanswered
             || row.follows.is_some()
             || row.environmental_streak != 0
-            || store_fault(row).is_some()
+            || answer_fault(row).is_some()
             || !store::unsent(&conn, &row.id)?
         {
             continue;
@@ -278,7 +278,7 @@ fn carried<'a>(
             || write.depends_on != [row.id.clone()]
             || write.follows.as_deref() != Some(ahead)
             || write.environmental_streak != 0
-            || store_fault(write).is_some()
+            || answer_fault(write).is_some()
             || tag_of(write).is_none()
             || !store::unsent(conn, &write.id)?
         {
