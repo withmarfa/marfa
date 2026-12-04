@@ -690,7 +690,7 @@ If `DELETE /edges/{id}` is refused `409 version_conflict`, then the server MUST 
 
 ### `edges/delete-version-current`
 
-When `DELETE /edges/{id}` names an edge the key may write by its current `version`, the server MUST delete the edge.
+When `DELETE /edges/{id}` names an edge the key may write by its current `version`, with no `from_version` other than the current one, the server MUST delete the edge.
 
 **Tests:** `compliance/edge-refusals.test.ts › refuses a delete naming a version other than the current one, lower or higher, and keeps the edge, where the current one deletes it`.
 

@@ -393,7 +393,12 @@ fn edges_are_created_between_two_items_and_updated_under_a_version() {
     );
     let moved = edges::update_request("e", None, (None, Some("c".into())), 5).unwrap();
     assert_eq!(body(&moved), &json!({ "to_id": "c", "version": 5 }));
-    assert_eq!(edges::delete_request("e").method, Method::Delete);
+    assert_eq!(edges::delete_request("e", None).method, Method::Delete);
+    assert!(edges::delete_request("e", None).query.is_empty());
+    assert_eq!(
+        edges::delete_request("e", Some(7)).query,
+        vec![("version".to_string(), "7".to_string())]
+    );
     let listed = edges::list_request(&edges::EdgeListArgs {
         type_: Some("about".into()),
         updated_after: Some("t".into()),

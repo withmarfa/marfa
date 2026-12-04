@@ -3696,15 +3696,15 @@ If a write of an import was lost before Marfa saved it, and another writer then 
 
 ### `cli/transfer-refused-failed`
 
-If Marfa answers `403` to the first send of a write of an import, then the CLI MUST report each record of that write as failed and none as unsettled.
+If Marfa answers `403` to a write of an import that no earlier send may have saved, then the CLI MUST report each record of that write as failed and none as unsettled.
 
-**Reason:** a refusal of the first send says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
+**Reason:** such a refusal says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
 
 **Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
 
 ### `cli/transfer-refused-resend`
 
-If Marfa answers a resend of a write of rows or items with `401`, `403`, `412` or a code that begins `idempotency_`, other than `idempotency_key_in_flight`, then the CLI MUST report each record of that write as unsettled.
+If an earlier send of a write of rows or items may have been saved, and Marfa answers its resend with `401`, `403`, `412` or a code that begins `idempotency_`, other than `idempotency_key_in_flight`, then the CLI MUST report each record of that write as unsettled.
 
 **Reason:** such a refusal judges who asks or the key, and says nothing of what the earlier send did.
 

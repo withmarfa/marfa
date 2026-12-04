@@ -1499,6 +1499,7 @@ marfa edges delete [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
+| `--version <VERSION>` | Remove the edge only if it is still at this version; otherwise Marfa keeps it and answers `version_conflict`. |
 | `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
 
 ### marfa edges bulk
