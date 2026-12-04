@@ -236,7 +236,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
     ["workspace", "conformance-offline"],
   ],
   [
-    /^conformance\/src\/utils\/(approval-form|control-request|device-check|fresh-server|server-process|target|temp-folder)\.ts$/,
+    /^conformance\/src\/utils\/(approval-form|control-request|device-check|fresh-server|server-process|target|temp-folder|wait)\.ts$/,
     [...FIXTURES, "restore-drill", "mcp-conformance", RELEASE],
   ],
   [
