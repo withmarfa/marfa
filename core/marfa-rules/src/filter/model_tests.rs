@@ -260,7 +260,7 @@ fn refuses_with_the_servers_message_a_model_the_server_would_refuse() {
     };
     assert_eq!(
         refusal(condition(member, FilterOperator::Contains, text("x")).encode()).1,
-        "Operator \"contains\" is not valid for a member of a list's entries. Use: eq"
+        "Operator \"contains\" is not valid for a member of a list's entries. Use: eq, in"
     );
     assert_eq!(
         refusal(condition(FilterField::StatusGroup, FilterOperator::Eq, text("done")).encode()).1,

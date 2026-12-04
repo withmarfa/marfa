@@ -1224,7 +1224,7 @@
     {
       "description": "a part term with an operator other than eq and neq",
       "text": "part exists",
-      "message": "Operator \"exists\" is not valid for \"part\". Use: eq, neq, with true or false",
+      "message": "Operator \"exists\" is not valid for \"part\". Use: eq, neq, in, with true or false",
       "code": "validation_error"
     },
     {
@@ -1254,25 +1254,25 @@
     {
       "description": "a member compared with an operator other than eq",
       "text": "properties.emails.address contains \"x\"",
-      "message": "Operator \"contains\" is not valid for a member of a list's entries. Use: eq",
+      "message": "Operator \"contains\" is not valid for a member of a list's entries. Use: eq, in",
       "code": "validation_error"
     },
     {
       "description": "a member tested for presence",
       "text": "properties.emails.address exists",
-      "message": "Operator \"exists\" is not valid for a member of a list's entries. Use: eq",
+      "message": "Operator \"exists\" is not valid for a member of a list's entries. Use: eq, in",
       "code": "validation_error"
     },
     {
       "description": "tags compared with eq",
       "text": "tags eq \"x\"",
-      "message": "Operator \"eq\" is not valid for \"tags\". Use: contains, exists, not_exists",
+      "message": "Operator \"eq\" is not valid for \"tags\". Use: contains, in, exists, not_exists",
       "code": "validation_error"
     },
     {
       "description": "an edge compared with gt",
       "text": "edge[about] gt \"x\"",
-      "message": "Operator \"gt\" is not valid for edge references. Use: eq, neq, exists, not_exists",
+      "message": "Operator \"gt\" is not valid for edge references. Use: eq, neq, in, exists, not_exists",
       "code": "validation_error"
     },
     {
@@ -1314,7 +1314,7 @@
     {
       "description": "a status group compared with contains",
       "text": "status_group contains \"completed\"",
-      "message": "Operator \"contains\" is not valid for \"status_group\". Use: eq, neq, exists, not_exists",
+      "message": "Operator \"contains\" is not valid for \"status_group\". Use: eq, neq, in, exists, not_exists",
       "code": "validation_error"
     },
     {

@@ -26,7 +26,7 @@ pub fn definition() -> Definition {
                     "description": "The version of the view you read. Required to change one." },
                 "title": { "type": "string", "minLength": 1, "description": "Required to make a view." },
                 "query": { "type": "object",
-                    "description": "Which items the view lists: types, a filter expression as marfa_find takes, state, tier or beneath (an item ID)." },
+                    "description": "Which items the view lists: types, a filter expression, as marfa_find takes in `filter`, state, tier or beneath (an item ID)." },
                 "sort": { "type": "array", "items": { "type": "object" },
                     "description": "The keys the view sorts by, first key first, each {\"by\": \"properties.due\", \"direction\": \"asc\"}." },
                 "group": { "type": ["object", "null"],

@@ -236,7 +236,7 @@ describe("a working copy answers the part term from what it holds", () => {
         .error.message;
     };
     expect(await refused("part exists")).toContain(
-      'Operator "exists" is not valid for "part". Use: eq, neq, with true or false',
+      'Operator "exists" is not valid for "part". Use: eq, neq, in, with true or false',
     );
     expect(await refused('part eq "true"')).toContain(
       '"part" compares with true or false, not "true", at position 8',

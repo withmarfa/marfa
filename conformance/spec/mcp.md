@@ -496,6 +496,20 @@ If a `marfa_find` call names `tags` that `GET /items` refuses for their number o
 
 **Tests:** `compliance/search-bounds.test.ts › refuses marfa_find tags past the bound, and takes them at it`, `› counts what marfa_find is given as the server does, after trimming and dropping repeats`.
 
+### `mcp/find-filter`
+
+When a `marfa_find` call names a `filter`, the server MUST select the items that `GET /items` selects by that `filter`, and, when the call names a `query` too, only those of them that `GET /search` finds.
+
+**Reason:** an agent that has learned the grammar at one door, groups and `in` included, finds by it here.
+
+**Tests:** `compliance/mcp.test.ts › selects the items that GET /items selects by the same filter, with a query or none`.
+
+### `mcp/find-filter-refused`
+
+If a `marfa_find` call names a `filter` that `GET /items` refuses, then the server MUST answer the call with a tool error carrying `validation_error`.
+
+**Tests:** `compliance/mcp.test.ts › refuses a filter that GET /items refuses, with validation_error`.
+
 ### `mcp/find-next-cursor`
 
 If more items match a `marfa_find` call than it returns, then the server MUST answer a `next_cursor` that, sent as `cursor` in the same call, returns the items after those answered.

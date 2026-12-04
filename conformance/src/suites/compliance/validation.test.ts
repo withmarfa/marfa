@@ -255,7 +255,7 @@ describe("validation edge cases", () => {
     }
   });
 
-  it("refuses a filter that mixes AND with OR, on the listing and the search", async () => {
+  it("refuses a filter that mixes AND with OR at one level, on the listing and the search", async () => {
     const only = (logical: "AND" | "OR") =>
       `type eq "core.note" ${logical} state eq "active" ${logical} source eq "${ctx.source}"`;
     const mixed = `type eq "core.note" AND state eq "active" OR source eq "${ctx.source}"`;
@@ -272,6 +272,12 @@ describe("validation edge cases", () => {
       );
       expect(refused.status, door).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
+      expect(refused.error?.error.message).toMatch(/parenthes/i);
+      // The witness: parentheses give the mix one meaning, which is taken.
+      const grouped = await client.rawRequest<unknown>(
+        `${door}filter=${encodeURIComponent(`(type eq "core.note" AND state eq "active") OR source eq "${ctx.source}"`)}`,
+      );
+      expect(grouped.status, `${door} grouped`).toBe(200);
     }
   });
 

@@ -454,6 +454,7 @@ mod tests {
             filter_operators(FilterField::Tags),
             [
                 FilterOperator::Contains,
+                FilterOperator::In,
                 FilterOperator::Exists,
                 FilterOperator::NotExists
             ]
@@ -467,7 +468,7 @@ mod tests {
                 assert_eq!(code, "validation_error");
                 assert_eq!(
                     message,
-                    "validation (validation_error): Operator \"eq\" is not valid for \"tags\". Use: contains, exists, not_exists"
+                    "validation (validation_error): Operator \"eq\" is not valid for \"tags\". Use: contains, in, exists, not_exists"
                 );
             }
             other => panic!("expected a validation refusal, got {other:?}"),

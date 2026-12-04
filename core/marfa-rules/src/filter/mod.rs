@@ -519,7 +519,7 @@ pub(crate) fn term(field: Field, op: Op) -> Result<Term> {
             Op::NotExists => Term::TagsPresent(false),
             Op::Compare(_) => {
                 return Err(refused(format!(
-                    "Operator \"{}\" is not valid for \"tags\". Use: contains, exists, not_exists",
+                    "Operator \"{}\" is not valid for \"tags\". Use: contains, in, exists, not_exists",
                     op.name()
                 )));
             }
@@ -530,7 +530,7 @@ pub(crate) fn term(field: Field, op: Op) -> Result<Term> {
             }
             Op::Compare(_) => {
                 return Err(refused(format!(
-                    "Operator \"{}\" is not valid for \"{STATUS_GROUP}\". Use: eq, neq, exists, not_exists",
+                    "Operator \"{}\" is not valid for \"{STATUS_GROUP}\". Use: eq, neq, in, exists, not_exists",
                     op.name()
                 )));
             }
@@ -539,7 +539,7 @@ pub(crate) fn term(field: Field, op: Op) -> Result<Term> {
             Op::Compare(compare @ (Compare::Eq | Compare::Neq)) => Term::Part(compare),
             _ => {
                 return Err(refused(format!(
-                    "Operator \"{}\" is not valid for \"{PART}\". Use: eq, neq, with true or false",
+                    "Operator \"{}\" is not valid for \"{PART}\". Use: eq, neq, in, with true or false",
                     op.name()
                 )));
             }
@@ -552,7 +552,7 @@ pub(crate) fn term(field: Field, op: Op) -> Result<Term> {
                 Op::NotExists => (true, false),
                 Op::Compare(_) => {
                     return Err(refused(format!(
-                        "Operator \"{}\" is not valid for edge references. Use: eq, neq, exists, not_exists",
+                        "Operator \"{}\" is not valid for edge references. Use: eq, neq, in, exists, not_exists",
                         op.name()
                     )));
                 }
@@ -578,7 +578,7 @@ pub(crate) fn term(field: Field, op: Op) -> Result<Term> {
             Op::Compare(Compare::Eq) => Term::Entry { field, member },
             _ => {
                 return Err(refused(format!(
-                    "Operator \"{}\" is not valid for a member of a list's entries. Use: eq",
+                    "Operator \"{}\" is not valid for a member of a list's entries. Use: eq, in",
                     op.name()
                 )));
             }
@@ -1218,15 +1218,15 @@ mod tests {
         for (filter, said) in [
             (
                 "part contains true",
-                "Operator \"contains\" is not valid for \"part\". Use: eq, neq, with true or false",
+                "Operator \"contains\" is not valid for \"part\". Use: eq, neq, in, with true or false",
             ),
             (
                 "part exists",
-                "Operator \"exists\" is not valid for \"part\". Use: eq, neq, with true or false",
+                "Operator \"exists\" is not valid for \"part\". Use: eq, neq, in, with true or false",
             ),
             (
                 "part gt true",
-                "Operator \"gt\" is not valid for \"part\". Use: eq, neq, with true or false",
+                "Operator \"gt\" is not valid for \"part\". Use: eq, neq, in, with true or false",
             ),
             (
                 "part eq 1",
