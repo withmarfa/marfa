@@ -1128,7 +1128,6 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         &path("ids.csv"),
         "--yes",
     ]);
-    // Linking, by each way of naming an item, then moving, removing and a block past its first page.
     stand.with_server(|server| {
         for (n, name, code) in [(1, "Herbert", "FH"), (2, "Austen", "JA")] {
             let id = format!("01900000-0000-7000-8000-0000000000b{n}");

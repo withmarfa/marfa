@@ -567,7 +567,7 @@ pub fn report_text(
     }
     if !undo.moved_links.is_empty() {
         lines.push(format!(
-            "Links moved ({}), with the item linked before and now; marfa edges update ID --to-id moves one back:",
+            "Links moved ({}), with the item linked before and now; marfa edges update ID --version N --to-id ITEM moves one back, with the version marfa edges get ID --json prints:",
             undo.moved_links.len()
         ));
         for link in undo.moved_links.iter().take(LISTED_IDS) {

@@ -243,8 +243,7 @@ pub async fn write(app: &App, caller: &Caller, claim: Option<Claim>, asked: Aske
                     operation: operation.clone(),
                 };
                 let entry = Box::new(entry);
-                // A refused entry's needs are dropped: a replay asking for them
-                // would refuse the page for a grant its first answer never had.
+                // Never keep a refused entry's needs, or a replay can refuse the whole page.
                 let apart = noting.as_ref().map(Claim::apart);
                 let change = Change::Entry { entry, note };
                 let done = write::apply(unit, &cache, apart.as_ref(), change)?;
@@ -322,8 +321,7 @@ where
     match (written, answer) {
         (Ok(()), Some(answer)) => Ok(answer.body()),
         (Err(refusal), Some(answer)) if refusal.commit_failed => {
-            // Releases only a claim the commit left in flight, so a page that did land keeps
-            // its answer and one that did not runs when it is sent again.
+            // Releases only an in-flight claim, so a page that did land keeps its answer.
             if let Some(claim) = claim {
                 idempotency::release(app, claim).await;
             }
