@@ -257,10 +257,11 @@ fn command_line(
             }
             ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
                 let refused = named(ContextKind::InvalidArg);
-                let Some(entry) = refused
-                    .first()
-                    .and_then(|refused| given.iter_mut().find(|(name, ..)| name == refused))
-                else {
+                // An argument that is optional on its own reads `[NAME]` here, and `<NAME>` where it was found missing.
+                let Some(entry) = refused.first().and_then(|refused| {
+                    let required = refused.replace('[', "<").replace(']', ">");
+                    given.iter_mut().find(|(name, ..)| *name == required)
+                }) else {
                     return Err(error.to_string());
                 };
                 if let Some(valid) = named(ContextKind::ValidValue).first() {

@@ -78,6 +78,10 @@ const OWNER_TASKS: &[(&str, &[&str])] = &[
         &["plugins pause", "plugins resume", "plugins run"],
     ),
     (
+        "Set how often a connector runs, or return it to its plugin's interval",
+        &["plugins interval"],
+    ),
+    (
         "Sign a plugin's connector in to its service",
         &["plugins sign-in"],
     ),

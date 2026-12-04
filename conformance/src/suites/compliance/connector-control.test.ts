@@ -1169,7 +1169,7 @@ describe("an archive", () => {
       const text = JSON.stringify(lines);
       expect(text).not.toContain("run_requested_at");
       expect(text).not.toContain('"paused"');
-      expect(text).not.toContain("every_minutes");
+      expect(text).not.toContain("run_every_minutes");
       expect(text).not.toContain(preview.id);
     }
 

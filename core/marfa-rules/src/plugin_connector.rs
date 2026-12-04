@@ -52,8 +52,14 @@ const SIGN_IN_KEYS: [&str; 6] = [
 ];
 const SIGN_IN_KINDS: [&str; 1] = ["oauth2"];
 const PROVIDERS: [&str; 1] = ["google"];
-const RUNS_KEYS: [&str; 1] = ["on"];
+const RUNS_KEYS: [&str; 2] = ["on", "every_minutes"];
 const RUNS_ON: [&str; 1] = ["host"];
+/// The fewest minutes between a connector's runs.
+pub const RUN_EVERY_MINUTES_MIN: i64 = 5;
+/// The most minutes between a connector's runs: one day.
+pub const RUN_EVERY_MINUTES_MAX: i64 = 1440;
+/// The minutes between runs of a connector that declares none.
+pub const RUN_EVERY_MINUTES_DEFAULT: i64 = 15;
 const CODE_KEYS: [&str; 3] = ["url", "sha256", "size"];
 /// The longest address a connector's code is fetched from.
 pub const CODE_URL_CAP: usize = 2048;
@@ -454,6 +460,16 @@ impl Judge {
             Some(Value::Object(runs)) => {
                 self.unknown_keys(runs, &at, &RUNS_KEYS);
                 self.word(runs, &at, "on", &RUNS_ON);
+                if let Some(held) = runs.get("every_minutes")
+                    && !held.as_i64().is_some_and(is_run_interval)
+                {
+                    self.wrong(
+                        format!("{at}.every_minutes"),
+                        format!(
+                            "every_minutes must be a whole number from {RUN_EVERY_MINUTES_MIN} to {RUN_EVERY_MINUTES_MAX}"
+                        ),
+                    );
+                }
             }
             Some(_) => self.wrong(at, "runs must be an object"),
         }
@@ -603,6 +619,23 @@ pub fn default_faults(
         }
     }
     problems
+}
+
+/// Whether a number of minutes is one a connector may run every.
+pub fn is_run_interval(minutes: i64) -> bool {
+    (RUN_EVERY_MINUTES_MIN..=RUN_EVERY_MINUTES_MAX).contains(&minutes)
+}
+
+/// The minutes between runs a connector section declares, the default where it declares none, and none where what it declares does not read.
+pub fn run_every_minutes(section: &Obj) -> Option<i64> {
+    let held = section
+        .get("runs")
+        .and_then(Value::as_object)
+        .and_then(|runs| runs.get("every_minutes"));
+    match held {
+        None => Some(RUN_EVERY_MINUTES_DEFAULT),
+        Some(held) => held.as_i64().filter(|minutes| is_run_interval(*minutes)),
+    }
 }
 
 /// The source a checked connector section writes under.
@@ -989,6 +1022,42 @@ mod tests {
             paths(odd),
             ["connector.kinds.0.tags", "connector.kinds.0.favorite"]
         );
+    }
+
+    #[test]
+    fn runs_every_minutes_is_a_whole_number_from_5_to_1440() {
+        for held in [json!(5), json!(15), json!(1440)] {
+            let mut ok = base();
+            ok["runs"]["every_minutes"] = held;
+            assert!(paths(ok).is_empty());
+        }
+        for held in [
+            json!(4),
+            json!(0),
+            json!(-15),
+            json!(1441),
+            json!(30.5),
+            json!(30.0),
+            json!("30"),
+            json!(null),
+            json!(true),
+            json!([30]),
+        ] {
+            let mut odd = base();
+            odd["runs"]["every_minutes"] = held.clone();
+            assert_eq!(paths(odd), ["connector.runs.every_minutes"], "{held}");
+        }
+    }
+
+    #[test]
+    fn the_declared_interval_or_the_default() {
+        assert_eq!(run_every_minutes(&section(base())), Some(15));
+        let mut declared = base();
+        declared["runs"]["every_minutes"] = json!(60);
+        assert_eq!(run_every_minutes(&section(declared)), Some(60));
+        let mut unread = base();
+        unread["runs"]["every_minutes"] = json!("60");
+        assert_eq!(run_every_minutes(&section(unread)), None);
     }
 
     #[test]

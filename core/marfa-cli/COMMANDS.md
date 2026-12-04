@@ -83,6 +83,7 @@ The instance draws no owner console, so each task an owner has is a command. Eac
 | Set a plugin connector's settings and secrets | `marfa plugins settings`, `marfa plugins secret` |
 | Map what a connector brings, preview it, and rewrite its items | `marfa plugins mapping set`, `marfa plugins mapping preview`, `marfa plugins mapping rewrite` |
 | Pause a connector, resume it, or run it now | `marfa plugins pause`, `marfa plugins resume`, `marfa plugins run` |
+| Set how often a connector runs, or return it to its plugin's interval | `marfa plugins interval` |
 | Sign a plugin's connector in to its service | `marfa plugins sign-in` |
 | See what a key can read | `marfa overview` |
 | Read the instance's name and enforcement | `marfa config get` |
@@ -1762,6 +1763,23 @@ marfa plugins resume [OPTIONS] <NAME>
 | Argument | Description |
 | --- | --- |
 | `<NAME>` | The plugin's name. |
+
+### marfa plugins interval
+
+Set how often a plugin's connector runs, in minutes, or return it to the interval the plugin declares with `--default`. The server takes a whole number from 5 to 1440. Requires `connectors.manage`.
+
+```text
+marfa plugins interval [OPTIONS] <NAME> [MINUTES]
+```
+
+| Argument | Description |
+| --- | --- |
+| `<NAME>` | The plugin's name. |
+| `[MINUTES]` | How many minutes the connector's host waits between runs. |
+
+| Option | Description |
+| --- | --- |
+| `--default` | Return to the interval the plugin declares. |
 
 ### marfa plugins run
 

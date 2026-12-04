@@ -589,7 +589,7 @@ pub async fn own(app: &App, caller: &Caller) -> Result<Value> {
                 "key_id": record.key_id.filter(|_| key_minted),
             });
             if let Value::Object(members) = &mut connector {
-                members.extend(connector_control::for_host(unit.tx(), &record.plugin)?);
+                members.extend(connector_control::for_host(unit.tx(), &record.plugin, &installed.manifest)?);
             }
             connectors.push(connector);
         }

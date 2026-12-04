@@ -1128,6 +1128,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/plugins/{name}/connector/interval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a connector's interval
+         * @description Stores how often the owner wants the plugin's connector to run, in minutes, in place of the interval the plugin declares. Returns the connector's state.
+         */
+        put: operations["replacePluginConnectorInterval"];
+        post?: never;
+        /**
+         * Delete a connector's interval
+         * @description Deletes the owner's choice of how often the plugin's connector runs, so the interval the plugin declares applies. Returns the connector's state.
+         */
+        delete: operations["deletePluginConnectorInterval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plugins/{name}/connector/previews": {
         parameters: {
             query?: never;
@@ -10232,6 +10256,11 @@ export interface components {
              * @enum {string}
              */
             on: "host";
+            /**
+             * @description How many minutes the connector's host waits between runs. The owner may choose another interval.
+             * @default 15
+             */
+            every_minutes: number;
         };
         /** @description Where a connector's code is: the address of its code file, the file's SHA-256 and its size. */
         PluginConnectorCode: {
@@ -10461,6 +10490,8 @@ export interface components {
                  * @example 2026-10-03T09:30:00.000Z
                  */
                 run_requested_at: string | null;
+                /** @description How many minutes the host waits between the connector's runs: the owner's choice where there is one, else the interval the installed bundle declares. */
+                run_every_minutes: number;
                 /** @description The highest start sequence accepted for this host credential and connector key, or 0 if there is no report or live key. */
                 sandbox_start_sequence: number;
             }[];
@@ -11004,6 +11035,12 @@ export interface components {
             rewrites: number;
             /** @description How many mapping previews wait on the connector. */
             previews: number;
+            /** @description How many minutes the host waits between the connector's runs: the owner's choice where there is one, else the interval the plugin declares. */
+            run_every_minutes: number;
+            /** @description The interval the installed plugin declares, or 15 where it declares none. */
+            run_every_minutes_default: number;
+            /** @description The interval the owner chose, or `null` where they chose none. */
+            run_every_minutes_set: number | null;
             /** @description The sandbox status reported by the assigned host for the current connector key, or `null` if there is no current report. */
             host_sandbox: components["schemas"]["ConnectorHostSandbox"] | null;
         };
@@ -23117,6 +23154,9 @@ export interface operations {
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
                      *       "previews": 1,
+                     *       "run_every_minutes": 15,
+                     *       "run_every_minutes_default": 15,
+                     *       "run_every_minutes_set": null,
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
@@ -25008,6 +25048,9 @@ export interface operations {
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
                      *       "previews": 1,
+                     *       "run_every_minutes": 15,
+                     *       "run_every_minutes_default": 15,
+                     *       "run_every_minutes_set": null,
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
@@ -25178,6 +25221,9 @@ export interface operations {
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
                      *       "previews": 1,
+                     *       "run_every_minutes": 15,
+                     *       "run_every_minutes_default": 15,
+                     *       "run_every_minutes_set": null,
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
@@ -25348,6 +25394,9 @@ export interface operations {
                      *       "mapping_version": 1,
                      *       "rewrites": 0,
                      *       "previews": 1,
+                     *       "run_every_minutes": 15,
+                     *       "run_every_minutes_default": 15,
+                     *       "run_every_minutes_set": null,
                      *       "host_sandbox": {
                      *         "mode": "off",
                      *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
@@ -25421,6 +25470,362 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConnectorPausedOrInstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    replacePluginConnectorInterval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
+            path: {
+                /** @description The plugin's name. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description How many minutes the host waits between the connector's runs. */
+                    every_minutes: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Returns the connector's state with the interval in force. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "plugin": "rss",
+                     *       "source": "rss",
+                     *       "host": "01a1fa31-0d2e-7c4a-9b51-3f2c8e6d1a07",
+                     *       "registration": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90",
+                     *       "paused": false,
+                     *       "run_requested_at": "2026-10-03T09:30:00.000Z",
+                     *       "mapping_version": 1,
+                     *       "rewrites": 0,
+                     *       "previews": 1,
+                     *       "run_every_minutes": 30,
+                     *       "run_every_minutes_default": 15,
+                     *       "run_every_minutes_set": 30,
+                     *       "host_sandbox": {
+                     *         "mode": "off",
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PluginConnectorControl"];
+                };
+            };
+            /**
+             * @description - `validation_error`: the body has a key other than `every_minutes`, or `every_minutes` is not a whole number from 5 to 1440. A `null` is refused; to go back to the plugin's interval, delete the choice.
+             *     - `validation_error`: the query has a parameter this endpoint doesn't take.
+             */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description `forbidden`: you lack `connectors.manage` (`details.required_scope`). */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /**
+             * @description - `plugin_not_found`: no plugin of this name is installed.
+             *     - `plugin_connector_not_found`: the plugin has no connector.
+             */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginConnectorNotFoundOrPluginNotFoundRefusal"];
+                };
+            };
+            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceChangedRefusal"];
+                };
+            };
+            /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
+            412: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractMismatchRefusal"];
+                };
+            };
+            /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
+            429: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLimitedRefusal"];
+                };
+            };
+            /** @description `internal_error`: Marfa failed in a way it didn't expect, and the request may not have completed. Read what you changed before you repeat a write. */
+            500: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalErrorRefusal"];
+                };
+            };
+            /** @description `write_contention`: the database was busy, and Marfa couldn't complete the request in time. Nothing changed. Try the request again. While a restore runs, `details.reason` is `restore_running`. */
+            503: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Retry-After": components["headers"]["Retry-After"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WriteContentionRefusal"];
+                };
+            };
+            /** @description `insufficient_storage`: the disk that holds the instance's data has no room for the request, or the request would leave less free than the instance keeps in reserve. Nothing changed, unless `details.write_outcome` is `unknown`, which means the write may have landed: read what you changed before you repeat it. Free space on the disk, then try the request again. */
+            507: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsufficientStorageRefusal"];
+                };
+            };
+        };
+    };
+    deletePluginConnectorInterval: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
+                "X-Marfa-Instance-Id"?: string;
+            };
+            path: {
+                /** @description The plugin's name. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Returns the connector's state with the interval in force. */
+            200: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "plugin": "rss",
+                     *       "source": "rss",
+                     *       "host": "01a1fa31-0d2e-7c4a-9b51-3f2c8e6d1a07",
+                     *       "registration": "01a1fa32-7c10-7a55-a0e4-1b8d3f6c2e90",
+                     *       "paused": false,
+                     *       "run_requested_at": "2026-10-03T09:30:00.000Z",
+                     *       "mapping_version": 1,
+                     *       "rewrites": 0,
+                     *       "previews": 1,
+                     *       "run_every_minutes": 15,
+                     *       "run_every_minutes_default": 15,
+                     *       "run_every_minutes_set": null,
+                     *       "host_sandbox": {
+                     *         "mode": "off",
+                     *         "warning": "At its last reported start, this connector ran without the operating-system sandbox. The host's usual limits still applied."
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PluginConnectorControl"];
+                };
+            };
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            400: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                };
+            };
+            /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
+            401: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnauthorizedRefusal"];
+                };
+            };
+            /** @description `forbidden`: you lack `connectors.manage` (`details.required_scope`). */
+            403: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForbiddenRefusal"];
+                };
+            };
+            /**
+             * @description - `plugin_not_found`: no plugin of this name is installed.
+             *     - `plugin_connector_not_found`: the plugin has no connector.
+             */
+            404: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginConnectorNotFoundOrPluginNotFoundRefusal"];
+                };
+            };
+            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. */
+            409: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceChangedRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -27341,6 +27746,7 @@ export interface operations {
                      *           "key_minted": true,
                      *           "paused": false,
                      *           "run_requested_at": null,
+                     *           "run_every_minutes": 15,
                      *           "key_id": "01a1fa31-4b7f-7e21-8c3d-5a9b0f2e6c18",
                      *           "sandbox_start_sequence": 1
                      *         }

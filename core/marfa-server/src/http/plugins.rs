@@ -11,6 +11,7 @@ use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::connector_control;
+use crate::app::connector_hosts;
 use crate::app::mapping;
 use crate::app::plugins::{self, Outcome};
 
@@ -174,6 +175,35 @@ pub async fn run(
     Ok(json_answer(
         StatusCode::OK,
         &connector_control::run(&app, &caller, name).await?,
+    ))
+}
+
+pub async fn set_interval(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(name): Path<String>,
+    uri: Uri,
+    body: JsonBody,
+) -> Answer {
+    query::only(&uri, &[])?;
+    connector_hosts::require_manager(&caller)?;
+    let minutes = connector_control::interval_of(&body.open_object().await?)?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &connector_control::set_interval(&app, &caller, name, minutes).await?,
+    ))
+}
+
+pub async fn clear_interval(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(name): Path<String>,
+    uri: Uri,
+) -> Answer {
+    query::only(&uri, &[])?;
+    Ok(json_answer(
+        StatusCode::OK,
+        &connector_control::clear_interval(&app, &caller, name).await?,
     ))
 }
 

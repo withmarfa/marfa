@@ -2078,7 +2078,7 @@ When `marfa plugins pause`, `marfa plugins resume`, `marfa plugins run` or `marf
 
 When `marfa plugins interval` is given a plugin and a number of minutes, or a plugin and `--default`, the CLI MUST send `PUT /plugins/{name}/connector/interval` with that number as `every_minutes`, or `DELETE /plugins/{name}/connector/interval`, print the connector's state the server answers with the interval in force and whether it is the plugin's default or the owner's choice, and leave a number the server refuses to the server's refusal.
 
-**Reason:** the bounds are the server's (`plugins/interval-invalid`), so the CLI keeps no copy of them.
+**Reason:** the bounds are the server's (`plugins/interval-invalid`), so the CLI checks none of them.
 
 **Tests:** `cli/connector-control.test.ts › sets how often a connector runs, clears it back to the plugin's default, shows which is in force, and prints the server's refusal of a number out of range`.
 
