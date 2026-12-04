@@ -102,13 +102,11 @@ impl Last {
     }
 }
 
-/// Which half of [`Folder::close`] failed.
+/// How each half of [`Folder::close`] went; neither stops the other.
 #[derive(Debug)]
-pub enum Unclosed {
-    /// The outcome was not kept, so the record stays.
-    Unkept(io::Error),
-    /// The outcome was kept, and the record could not be removed.
-    Uncleared(io::Error),
+pub struct Closed {
+    pub kept: io::Result<()>,
+    pub cleared: io::Result<()>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,7 +225,7 @@ impl Folder {
         self.write(LAST, &text)
     }
 
-    /// Keeps how an update ended, and only once that is kept removes its record.
+    /// Keeps how an update ended, then removes its record, even when the outcome could not be kept.
     pub fn close(
         &self,
         at: &str,
@@ -235,11 +233,24 @@ impl Folder {
         release: &str,
         reason: Option<String>,
         attempt: Option<&str>,
-    ) -> Result<(), Unclosed> {
-        // Never the other way round: with no record and no outcome, `last` is an earlier update's.
-        self.end(at, outcome, release, reason, attempt)
-            .map_err(Unclosed::Unkept)?;
-        self.clear_pending().map_err(Unclosed::Uncleared)
+    ) -> Closed {
+        self.close_with(at, outcome, release, reason, attempt, Folder::clear_pending)
+    }
+
+    fn close_with(
+        &self,
+        at: &str,
+        outcome: Outcome,
+        release: &str,
+        reason: Option<String>,
+        attempt: Option<&str>,
+        clear: impl FnOnce(&Folder) -> io::Result<()>,
+    ) -> Closed {
+        // Never the other way round: between the two, `last` would be an earlier update's.
+        let kept = self.end(at, outcome, release, reason, attempt);
+        // Not only when kept: a record left unwritten reads as an update that never settled.
+        let cleared = clear(self);
+        Closed { kept, cleared }
     }
 
     pub fn supervisor_lock(&self) -> io::Result<File> {
@@ -595,6 +606,41 @@ mod tests {
         for file in [SUPERVISOR, PENDING, UPGRADE, LAST] {
             assert_eq!(mode(&record.path().join(file)), 0o600, "{file}");
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_an_update_keeps_its_outcome_before_its_record_goes() {
+        let (dir, record) = scratch("close-order");
+        record.keep_pending(&pending(&dir.join("bin"))).unwrap();
+        let mut at_removal = None;
+        let closed = record.close_with(
+            AT,
+            Outcome::Succeeded,
+            "0.0.75",
+            None,
+            Some("second"),
+            |record| {
+                at_removal = record.last().unwrap();
+                record.clear_pending()
+            },
+        );
+        closed.kept.unwrap();
+        closed.cleared.unwrap();
+        assert_eq!(at_removal.expect("no outcome yet").outcome, "succeeded");
+        assert_eq!(record.pending().unwrap(), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_an_update_removes_its_record_though_its_outcome_cannot_be_kept() {
+        let (dir, record) = scratch("close-unkept");
+        record.keep_pending(&pending(&dir.join("bin"))).unwrap();
+        fs::create_dir(record.path().join("last.json.partial")).unwrap();
+        let closed = record.close(AT, Outcome::Succeeded, "0.0.75", None, Some("second"));
+        assert!(closed.kept.is_err(), "the witness");
+        closed.cleared.unwrap();
+        assert_eq!(record.pending().unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
     }
 

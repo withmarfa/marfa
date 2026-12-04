@@ -476,14 +476,6 @@ If the new release is to stay because the old one cannot be put back, and the ne
 
 **Tests:** `cli/server-run-updates.test.ts › keeps starting the new server with the old marfa when the new marfa cannot be put in place, counting nothing and never putting the old server back`.
 
-### `updates/forward-unkept-runs`
-
-If the new release is to stay and the CLI cannot keep how its update ended, then the CLI MUST run the new release's `marfa-server`.
-
-**Reason:** the record stays while the outcome is unwritten, so a start that ended instead of running the server would be repeated for as long as the write fails.
-
-**Tests:** `cli/server-run-updates.test.ts › runs the new release when it cannot keep how its update ended, at this start and the next`, `› puts the new marfa in place and runs the new release when it cannot keep how its update ended`.
-
 ### `updates/outcome-per-attempt`
 
 If an update to a release ends after an earlier update to the same release has ended, then the server MUST report the later update's own outcome as the last update.
@@ -534,19 +526,11 @@ If an update has already ended as `failed` with its record kept, then the server
 
 ### `updates/settle-outcome-record-stuck`
 
-If the server settles an update and cannot remove its record, then the server MUST answer `GET /update` with how that update ended as the last update.
+If the server keeps how a settled update ended but cannot remove its record, then the server MUST answer `GET /update` with how that update ended as the last update.
 
 **Reason:** the update has ended whether or not its record can be removed, and `last` would otherwise hold an earlier update's outcome.
 
 **Tests:** `cli/server-run-updates.test.ts › keeps how a settled update ended though its record cannot be removed`.
-
-### `updates/settle-record-kept-unwritten`
-
-If the server cannot keep how a settled update ended, then the server MUST NOT remove that update's record.
-
-**Reason:** with the record gone and no outcome kept, `GET /update` shows no update under way and an earlier update's outcome, for good.
-
-**Tests:** `cli/server-run-updates.test.ts › keeps an update's record when how the update ended cannot be kept`.
 
 ### `updates/settle-restart-names-old`
 

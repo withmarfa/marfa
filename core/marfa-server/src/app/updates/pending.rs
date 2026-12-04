@@ -5,11 +5,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use marfa_rules::update_record::Last;
 pub use marfa_rules::update_record::{
     ASK_LIMIT, Folder, LOCK, MARFA, Outcome, Pending, SERVER, cannot_put_back, finish_swap,
     keep_aside, keep_served_release, next_marfa, previous_of, put_back, run_within, sync_folder,
 };
-use marfa_rules::update_record::{Last, Unclosed};
 
 use crate::settings::DatabasePath;
 
@@ -135,10 +135,12 @@ fn close(
     reason: Option<String>,
     attempt: Option<&str>,
 ) {
-    match record.close(at, outcome, release, reason, attempt) {
-        Ok(()) => {}
-        Err(Unclosed::Unkept(error)) => unkept(&error),
-        Err(Unclosed::Uncleared(error)) => uncleared(&error),
+    let closed = record.close(at, outcome, release, reason, attempt);
+    if let Err(error) = closed.kept {
+        unkept(&error);
+    }
+    if let Err(error) = closed.cleared {
+        uncleared(&error);
     }
 }
 

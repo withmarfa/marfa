@@ -565,32 +565,6 @@ echo 'marfa ${REPORTS_OTHER}'
     },
   );
 
-  it("keeps an update's record when how the update ended cannot be kept", async () => {
-    const install = await supervised();
-    await install.swap("serve");
-    // A folder where the outcome is written first, so that nothing but that write fails.
-    const blocked = join(install.dir, "data", "update", "last.json.partial");
-    mkdirSync(blocked);
-    const run = install.run();
-    await install.healthy();
-    // The witness: the settle reached the outcome and could not keep it.
-    await expect
-      .poll(() => install.log(), { timeout: 60_000, interval: 200 })
-      .toContain("outcome of an update could not be kept");
-    // Read once the server has ended, so that no removal is still to come.
-    run.signal("SIGTERM");
-    await run.exited;
-    expect(install.record("pending.json")).not.toBeNull();
-    expect(last(install)).toBeNull();
-
-    rmSync(blocked, { recursive: true });
-    install.run();
-    expect(await settled(install)).toMatchObject({
-      outcome: "succeeded",
-      release: NEW_RELEASE,
-    });
-  });
-
   it("ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back", async () => {
     const install = await supervised();
     await install.swap("serve");
@@ -948,50 +922,6 @@ describe("marfa server run counts and times the starts of a new release", () => 
       expect(install.starts()).toHaveLength(3);
     },
   );
-
-  it("runs the new release when it cannot keep how its update ended, at this start and the next", async () => {
-    const install = await supervised();
-    await install.swap("exit 1");
-    install.replace(".marfa-server.previous", REFUSES);
-    // The new `marfa` cannot take its place, so the old one makes both starts.
-    mkdirSync(join(install.programs, ".marfa.previous", "in-the-way"), {
-      recursive: true,
-    });
-    await endsWith(install, 75);
-    await endsWith(install, 75);
-    mkdirSync(join(install.dir, "data", "update", "last.json.partial"));
-    install.behave("serve");
-    for (const start of ["first", "next"]) {
-      const run = install.run();
-      await install.healthy();
-      const read = (await install.client.getUpdate()).data;
-      expect(read.release, start).toBe(NEW_RELEASE);
-      expect(run.running(), run.said()).toBe(true);
-      expect(run.said(), start).toContain("could not be kept");
-      run.signal("SIGTERM");
-      await run.exited;
-      expect(install.record("pending.json"), start).not.toBeNull();
-    }
-    expect(install.digest(join(install.programs, "marfa"))).toBe(
-      install.before.marfa,
-    );
-  });
-
-  it("puts the new marfa in place and runs the new release when it cannot keep how its update ended", async () => {
-    const install = await supervised();
-    await install.swap("exit 1");
-    install.replace(".marfa-server.previous", REFUSES);
-    await endsWith(install, 75);
-    await endsWith(install, 75);
-    mkdirSync(join(install.dir, "data", "update", "last.json.partial"));
-    install.behave("serve");
-    const run = install.run();
-    await install.healthy();
-    expect((await install.client.getUpdate()).data.release).toBe(NEW_RELEASE);
-    expect(run.running(), run.said()).toBe(true);
-    expectNewPrograms(install);
-    expect(install.record("pending.json")).not.toBeNull();
-  });
 });
 
 describe("what marfa makes under a umask that opens it to the group", () => {
