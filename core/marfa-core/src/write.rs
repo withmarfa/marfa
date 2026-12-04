@@ -128,10 +128,9 @@ pub(crate) fn queue_create(
     };
     if let Some(held) = &target {
         store::refuse_removing(tx, &held.id)?;
-    } else if let (None, Some(source_id)) = (&key_source, &draft.source_id) {
-        for row in store::rows_under_key(tx, source_id, None, None)? {
-            store::refuse_removing(tx, &row)?;
-        }
+    }
+    if let Some(source_id) = &draft.source_id {
+        store::refuse_removing_under_key(tx, source_id, key_source.as_deref())?;
     }
     let unresolved = target
         .as_ref()
@@ -355,6 +354,8 @@ pub(crate) fn queue_update(
 ) -> Result<QueuedWrite> {
     refuse_invalid_names(&[], &edit.properties)?;
     marfa_rules::validation::cleared_names(&edit.clear_properties, &edit.properties)?;
+    // Before the lookups, which skip an item in the bin.
+    store::refuse_removing(tx, id)?;
     let Some(held) = store::item_by_id(tx, id)? else {
         return Err(CoreError::NotFound {
             server: None,
@@ -765,6 +766,7 @@ impl Core {
         let completeness = store::refuse_unless_writable(&conn)?;
         let tx = conn.transaction()?;
         let catalog = crate::catalog::load(&tx)?;
+        store::refuse_removing(&tx, id)?;
         let before = store::item_by_id(&tx, id)?;
         if !store::item_held(&tx, id)? {
             store::refuse_unless_held(completeness)?;
@@ -839,6 +841,7 @@ impl Core {
         // Looked at and queued under one lock, so a row a held stream brings
         // in meanwhile is restored as a held row is.
         let tx = conn.transaction()?;
+        store::refuse_removing(&tx, id)?;
         if !store::items_by_ids(&tx, &[id.to_string()])?.is_empty() {
             drop(tx);
             drop(conn);
@@ -910,6 +913,7 @@ impl Core {
         self.lock.refuse_unless_writer()?;
         let conn = self.conn()?;
         let completeness = store::refuse_unless_writable(&conn)?;
+        store::refuse_removing(&conn, id)?;
         let Some(held) = store::items_by_ids(&conn, &[id.to_string()])?.pop() else {
             store::refuse_unless_held(completeness)?;
             return Err(CoreError::NotFound {
@@ -1017,6 +1021,7 @@ impl Core {
         marfa_rules::validation::tags(admitted)?;
         let mut conn = self.conn()?;
         let completeness = store::refuse_unless_writable(&conn)?;
+        store::refuse_removing(&conn, id)?;
         if !store::item_held(&conn, id)? {
             store::refuse_unless_held(completeness)?;
             return Err(CoreError::NotFound {
@@ -1118,6 +1123,7 @@ impl Core {
         if kind == WriteKind::WriteExtension {
             marfa_rules::integers::refuse_inexact_integers(payload)?;
         }
+        store::refuse_removing(&conn, id)?;
         if !store::item_held(&conn, id)? {
             store::refuse_unless_held(completeness)?;
             return Err(CoreError::NotFound {

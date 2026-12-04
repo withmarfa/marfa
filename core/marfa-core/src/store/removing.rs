@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use rusqlite::Connection;
 use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::CoreError;
 
@@ -13,6 +13,8 @@ pub(crate) const ITEM_BEING_REMOVED: &str = "item_being_removed";
 /// How a store helper reads the holds: through the connection it writes
 /// with, so under that connection's lock.
 const HELD_BY: &str = "marfa_removing";
+
+const HELD_IDS: &str = "marfa_removing_ids";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Removing {
@@ -49,6 +51,10 @@ impl Removals {
         conn.create_scalar_function(HELD_BY, 1, FunctionFlags::SQLITE_UTF8, move |context| {
             let id: String = context.get(0)?;
             Ok(removals.holder(&id).map(Removing::as_str))
+        })?;
+        let removals = Arc::clone(self);
+        conn.create_scalar_function(HELD_IDS, 0, FunctionFlags::SQLITE_UTF8, move |_| {
+            Ok(serde_json::Value::from_iter(removals.held().keys().cloned()).to_string())
         })?;
         Ok(())
     }
@@ -125,6 +131,32 @@ pub(crate) fn refuse_removing(conn: &Connection, item: &str) -> Result<(), CoreE
     match by.as_deref() {
         Some("purge") => Err(being_removed(item, Removing::Purge)),
         Some(_) => Err(being_removed(item, Removing::Trash)),
+        None => Ok(()),
+    }
+}
+
+/// Looked up through the held ids, so its cost grows with the holds, not with the copy.
+pub(super) fn held_under_key() -> String {
+    format!(
+        "SELECT items.id FROM json_each({HELD_IDS}()) AS held
+           CROSS JOIN items ON items.id = held.value
+          WHERE items.source_id = ?1 AND (?2 IS NULL OR items.source = ?2)
+          LIMIT 1"
+    )
+}
+
+/// Refuses while a removal holds an item the copy keeps under this natural key, in the bin or not.
+pub(crate) fn refuse_removing_under_key(
+    conn: &Connection,
+    source_id: &str,
+    source: Option<&str>,
+) -> Result<(), CoreError> {
+    let row: Option<String> = conn
+        .prepare_cached(&held_under_key())?
+        .query_row(params![source_id, source], |row| row.get(0))
+        .optional()?;
+    match row {
+        Some(row) => refuse_removing(conn, &row),
         None => Ok(()),
     }
 }
