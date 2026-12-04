@@ -239,14 +239,13 @@ impl Context {
             }
             expire_for(tx, reason)?;
             if in_place && let Some(cursor) = cursor {
-                store::meta_set(
+                keep_for_refill(
                     tx,
-                    store::META_REFILL,
-                    &serde_json::to_string(&store::Refill {
+                    &store::Refill {
                         instance: self.instance.clone(),
                         reach: self.fence.clone(),
                         cursor,
-                    })?,
+                    },
                 )?;
             }
         }
@@ -349,6 +348,35 @@ pub(crate) fn expire(conn: &Connection) -> Result<()> {
     store::meta_delete(conn, store::META_REFILL)?;
     store::restored::forget_anchor(conn)?;
     store::meta_delete(conn, FENCE)
+}
+
+fn keep_for_refill(conn: &Connection, refill: &store::Refill) -> Result<()> {
+    store::meta_set(conn, store::META_REFILL, &serde_json::to_string(refill)?)
+}
+
+/// Has every item the copy holds read again, keeping them, its queue and its files meanwhile.
+pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
+    // A fill that resumed would skip the pages it had already read.
+    store::meta_delete(conn, store::META_HYDRATE_RESUME)?;
+    if !store::hydrated(conn)? {
+        return Ok(());
+    }
+    let (Some(instance), Some(reach), Some(cursor)) = (
+        store::meta_get(conn, store::META_INSTANCE_ID)?,
+        store::meta_get(conn, FENCE)?,
+        store::meta_get(conn, store::META_EVENT_CURSOR)?,
+    ) else {
+        return Ok(());
+    };
+    expire(conn)?;
+    keep_for_refill(
+        conn,
+        &store::Refill {
+            instance,
+            reach,
+            cursor,
+        },
+    )
 }
 
 const BUILT_UNDER: &str = "reach_built_under";

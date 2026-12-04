@@ -950,21 +950,27 @@ fn a_store_at_an_earlier_version_is_upgraded_in_place_with_its_queue_kept() {
         "ALTER TABLE meta_before RENAME TO meta",
         "SELECT * FROM absent",
     ];
-    assert!(upgrade(&conn, 7, &steps).is_err());
+    assert!(upgrade(&conn, 7, &steps, |_, _| Ok(())).is_err());
     assert_eq!(version(&conn).unwrap(), 7);
     assert!(held_shape(&conn).unwrap().contains_key("meta_before"));
 
     let steps = ["ALTER TABLE meta_before RENAME TO meta", "SELECT 1"];
-    upgrade(&conn, 7, &steps).unwrap();
+    upgrade(&conn, 7, &steps, |_, _| Ok(())).unwrap();
     assert_eq!(version(&conn).unwrap(), 9);
     assert!(held_shape(&conn).unwrap().contains_key("meta"));
     assert_eq!(queued(&path), before, "the upgrade changed the queue");
     // Upgraded already: nothing runs again.
-    upgrade(&conn, 7, &["SELECT * FROM absent", "SELECT * FROM absent"]).unwrap();
+    upgrade(
+        &conn,
+        7,
+        &["SELECT * FROM absent", "SELECT * FROM absent"],
+        |_, _| Ok(()),
+    )
+    .unwrap();
     // A version before the oldest is refused, unchanged.
     conn.pragma_update(None, "user_version", 3).unwrap();
     assert!(matches!(
-        upgrade(&conn, 7, &steps),
+        upgrade(&conn, 7, &steps, |_, _| Ok(())),
         Err(CoreError::WrongSchema { .. })
     ));
     assert_eq!(version(&conn).unwrap(), 3);
@@ -1414,4 +1420,80 @@ fn a_queue_saved_at_schema_14_is_upgraded_with_its_writes_and_no_claim_anchor() 
         !note_in_flight(&conn, "waiting").unwrap(),
         "the upgraded write did not begin a run at its first in-flight answer"
     );
+}
+
+fn built_copy(path: &Path) {
+    let conn = open(path).unwrap();
+    queue_one(&conn);
+    for (key, value) in [
+        (META_INSTANCE_ID, "instance"),
+        (META_EVENT_CURSOR, "7"),
+        (crate::reach::FENCE, &"a".repeat(64)),
+        (META_SLICE_TYPES, r#"["core.note"]"#),
+        (META_SLICE_TIER, "feed"),
+    ] {
+        meta_set(&conn, key, value).unwrap();
+    }
+}
+
+#[test]
+fn a_complete_copy_upgraded_from_schema_16_owes_a_refill_in_place_with_its_queue_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    // The witness: an open at this version owes nothing.
+    let conn = open(&path).unwrap();
+    assert!(hydrated(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
+    drop(conn);
+
+    as_schema_16(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(
+        refill(&conn).unwrap(),
+        Some(Refill {
+            instance: "instance".into(),
+            reach: "a".repeat(64),
+            cursor: "7".into(),
+        })
+    );
+    assert_eq!(meta_get(&conn, META_EVENT_CURSOR).unwrap(), None);
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+}
+
+#[test]
+fn a_fill_interrupted_before_the_upgrade_from_schema_16_starts_from_its_first_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    let conn = open(&path).unwrap();
+    meta_set(&conn, META_HYDRATE_STATE, HYDRATE_IN_PROGRESS).unwrap();
+    meta_set(&conn, META_HYDRATE_RESUME, "{}").unwrap();
+    drop(conn);
+
+    as_schema_16(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(meta_get(&conn, META_HYDRATE_RESUME).unwrap(), None);
+    assert!(!hydration_complete(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+}
+
+#[test]
+fn a_folders_complete_copy_upgraded_from_schema_16_owes_no_refill() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    built_copy(&path);
+    meta_set(
+        &open(&path).unwrap(),
+        crate::folder::settings_file::META_FOLDER,
+        "folder",
+    )
+    .unwrap();
+
+    as_schema_16(&path);
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert!(hydrated(&conn).unwrap());
+    assert_eq!(refill(&conn).unwrap(), None);
 }

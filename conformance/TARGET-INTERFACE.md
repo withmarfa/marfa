@@ -390,6 +390,9 @@ stays because that thing is what it checks.
   writes to the `writer_origin` key. The binding cannot simulate that failure
   or report the origin stored for each queued write, so the fixture reads
   the key and queue directly.
+- `device/restored-at-live.test.ts` and `device/hydration.test.ts` drop a
+  column from a device's store and set its schema version back, to upgrade a
+  copy this build filled: no published release holds the shape yet to dump.
 - `device/store-upgrade.test.ts` loads `fixtures/store-v*.sql`, text dumps of
   stores published releases wrote, into a device's store file, and reads that
   file's version, store id and queue before and after the device opens it. No

@@ -47,11 +47,12 @@ pub enum DeviceCommand {
     /// from the first page, and says why, when another instance answers, the
     /// key's reach, the slice or the catalog has changed since, the server's
     /// event log no longer holds the point it started from or ends before
-    /// it, or the server refuses the page cursor it kept.
+    /// it, or the server refuses the page cursor it kept. It also starts
+    /// again after an upgrade that left items to read again.
     ///
-    /// A copy whose cursor the server's event log no longer holds is filled
-    /// again in place for the same slice, server and key: it keeps
-    /// answering, marked stale, and takes writes to the items it holds and
+    /// A copy whose cursor the server's event log no longer holds, or that
+    /// an upgrade left with items to read again, is filled again in place
+    /// for the same slice, server and key: it keeps answering, marked stale, and takes writes to the items it holds and
     /// new ones, which wait to be sent, until the hydration finishes and
     /// removes the items the server no longer lists. Any other hydration
     /// empties the copy first. Until the copy is whole, a write to an edge is

@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import {
+  asStoreBeforeRestoredAt,
   startHarness,
   readsOf,
   scriptHydration,
@@ -30,6 +31,7 @@ import {
   SCRIPTED_INSTANCE,
   type WireItemOptions,
 } from "../../device/marfa-answers.js";
+import type { CliDevice } from "../../device/cli-adapter.js";
 import type { DeviceUnderTest } from "../../device/protocol.js";
 import {
   BUILT_FOR,
@@ -1007,6 +1009,20 @@ describe("an interrupted hydration", () => {
     } finally {
       await whole.stop();
     }
+  });
+
+  it("starts from the first page after an upgrade of the store from before an item held restored_at", async () => {
+    const { server, device } = await interrupted("resume-upgraded");
+    asStoreBeforeRestoredAt((device as CliDevice).store);
+
+    const again = await device.hydrate(["core.note"], "library");
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    if (!again.ok) return;
+    expect(again.value.resumed).toBe(false);
+    expect(
+      listed(server).slice(3, 4),
+      "the hydration carried on past pages whose items hold no restored_at",
+    ).toEqual([null]);
   });
 
   it("replays an item changed and an item deleted on the server while it was stopped", async () => {

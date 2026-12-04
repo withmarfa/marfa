@@ -952,7 +952,7 @@ When a device hydrates, a device MUST keep its queue and show each write still w
 
 ### `device/hydrate-resumes`
 
-When a device hydrates the same types, tier and edge types as an interrupted hydration, under the same instance, reach and catalog, while the server's event log holds the events after the head that hydration started from, a device MUST read only the listing pages that hydration had not taken.
+When a device hydrates the same types, tier and edge types as an interrupted hydration, under the same instance, reach and catalog, while the server's event log holds the events after the head that hydration started from, and no upgrade of the store has set its pages aside (`device/schema-upgrade-restarts-fill`), a device MUST read only the listing pages that hydration had not taken.
 
 **Reason:** a large slice is read a page at a time, and a device that sleeps, loses its network or is stopped partway through would otherwise read every page again from the first.
 
@@ -4429,6 +4429,22 @@ When a device opens as a writer a store that records an earlier schema version t
 **Reason:** from 0.1, a build opens every store an earlier build of 0.1 or later made, so an app that updates itself never strands the writes its store holds. A store an earlier build made before that version is refused (`device/wrong-schema`), and replaced or removed.
 
 **Tests:** `device/store-upgrade.test.ts › upgrades in place the store release %s wrote, before it reads it`.
+
+### `device/schema-upgrade-refill`
+
+When a device upgrades a store, other than a folder's, whose items held no `restored_at` and whose copy is complete, a device MUST keep the copy as a stale copy (`device/stale-kept`).
+
+**Reason:** an item such a store holds reads `restored_at` as `null`, which says it never left the bin, until the copy reads it again. The refill that follows (`device/refill-in-place`) reads every item again and keeps the queue and the files, and until then the copy says it is stale and a catch-up of it is refused (`device/stale-refused-reason`). A folder writes nothing from `restored_at`, and its scan, which asks the server nothing, goes on working after the upgrade (`folder-setup/older-store-upgraded`).
+
+**Tests:** `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
+
+### `device/schema-upgrade-restarts-fill`
+
+When a device hydrates a store, other than a folder's, upgraded from one whose items held no `restored_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
+
+**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without the field.
+
+**Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`.
 
 ### `device/schema-upgrade-keeps-queue`
 

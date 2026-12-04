@@ -8,7 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
-import { requireBinary } from "./harness.js";
+import { asStoreBeforeRestoredAt, requireBinary } from "./harness.js";
 
 let server: FreshServer;
 let working: MarfaClient;
@@ -87,5 +87,48 @@ describe("restored_at in a working copy", () => {
     value(await copy.catchUp());
     expect((await held(copy, online)).restored_at).toBe(await served(online));
     expect(await served(online)).not.toBe(restoredAt);
+  });
+
+  it("reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run", async () => {
+    const restored = await note("restored before the upgrade");
+    expect((await working.deleteItem(restored)).ok).toBe(true);
+    expect((await working.restoreItem(restored)).status).toBe(200);
+    const restoredAt = await served(restored);
+    expect(restoredAt).toEqual(expect.any(String));
+
+    const copy = device("restored-at-upgrade");
+    value(await copy.hydrate(["core.note"], "feed"));
+    const queued = value(
+      await copy.create({
+        type: "core.note",
+        tier: "feed",
+        properties: { title: "queued before the upgrade", body: "body" },
+      }),
+    );
+    asStoreBeforeRestoredAt(copy.store);
+
+    const status = value(await copy.status());
+    expect(status.hydration).toBe("stale");
+    // The witness: the upgraded copy does not hold the time until it reads the item again.
+    expect((await held(copy, restored)).restored_at).toBeNull();
+    expect(value(await copy.queue()).map((write) => write.id)).toEqual([
+      queued.id,
+    ]);
+    const refused = await copy.catchUp();
+    expect(refused.ok ? refused.value : refused.refusal).toMatchObject({
+      code: "copy_expired",
+      reason: "catchup_too_old",
+    });
+
+    const refill = value(await copy.hydrate(["core.note"], "feed"));
+    expect(refill.in_place).toBe(true);
+    expect((await held(copy, restored)).restored_at).toBe(restoredAt);
+    expect(value(await copy.queue()).map((write) => write.id)).toEqual([
+      queued.id,
+    ]);
+    value(await copy.drain());
+    expect(value(await copy.queue()).map((write) => write.verdict)).toEqual([
+      "accepted",
+    ]);
   });
 });
