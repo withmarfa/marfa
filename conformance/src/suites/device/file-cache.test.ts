@@ -18,6 +18,7 @@ import {
   type Harness,
 } from "./harness.js";
 import { ON_MACOS } from "../../utils/platform.js";
+import { withFault } from "../../utils/device-faults.js";
 
 let harness: Harness | undefined;
 const scratch: string[] = [];
@@ -44,15 +45,6 @@ async function started(label: string): Promise<Harness> {
 
 function ten(name: string): Buffer {
   return Buffer.from(name.padEnd(10, "."));
-}
-
-async function withFault<T>(fault: string, call: () => Promise<T>): Promise<T> {
-  process.env.MARFA_TEST_FAULT = fault;
-  try {
-    return await call();
-  } finally {
-    delete process.env.MARFA_TEST_FAULT;
-  }
 }
 
 function volume(size: number, free: number): string {

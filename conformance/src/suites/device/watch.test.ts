@@ -19,6 +19,7 @@ import {
   type Responder,
 } from "../../device/scripted-server.js";
 import type { Change } from "../../device/protocol.js";
+import { pastSilentTurns } from "../../utils/core-waits.js";
 
 let harness: Harness | undefined;
 
@@ -282,8 +283,8 @@ describe("a watch", () => {
       .reopen({ reader: true })
       .hold(["watch", "--for-seconds", "20"]);
     try {
-      // The helper starts first; the app that writes starts after it.
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      // The helper starts first, and says nothing as it starts; the app that writes starts after it.
+      await pastSilentTurns(1_000);
       const wrote = await device.create({
         type: "core.note",
         properties: { title: "saved", body: "saved" },

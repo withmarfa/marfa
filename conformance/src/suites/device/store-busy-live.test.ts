@@ -1,11 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { MarfaClient } from "../../client/api.js";
@@ -27,6 +21,7 @@ import {
 } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { Gate } from "../../utils/device-faults.js";
 
 // The gate places the competing commit after the transaction's first read.
 
@@ -72,36 +67,14 @@ function scratch(label: string): string {
   return base;
 }
 
-class Gate {
-  readonly path: string;
-
-  constructor(
-    base: string,
-    readonly fault: string,
-  ) {
-    this.path = join(base, fault);
-  }
-
-  get env(): NodeJS.ProcessEnv {
-    return { MARFA_TEST_FAULT: `${this.fault}=${this.path}` };
-  }
-
-  reached(): number {
-    try {
-      return Number(readFileSync(`${this.path}.ready`, "utf8").trim()) || 0;
-    } catch {
-      return 0;
-    }
-  }
-
+/** A gate that times each reach, and writes from outside while the device is held at it. */
+class ContendedGate extends Gate {
   readonly releasedAt = new Map<number, number>();
   readonly seenAt = new Map<number, number>();
 
-  release(through: number): void {
+  override release(through: number): void {
     this.releasedAt.set(through, Date.now());
-    const next = `${this.path}.release.next`;
-    writeFileSync(next, String(through));
-    renameSync(next, `${this.path}.release`);
+    super.release(through);
   }
 
   async contend(store: string, enough: () => boolean): Promise<number> {
@@ -246,7 +219,7 @@ function rewrite(path: string, body: string): void {
 
 it("makes a held stream's write again from fresh reads when another program wrote to the store after it read, and goes on following", async () => {
   const device = await hydratedDevice("busy-once");
-  const gate = new Gate(dirname(device.store), "gate-catalog-adopt");
+  const gate = new ContendedGate(dirname(device.store), "gate-catalog-adopt");
   const following = device.hold(["follow"], "device", gate.env);
   held.push(following);
   await vi.waitFor(() => expect(gate.reached()).toBe(1), WAIT);
@@ -267,7 +240,7 @@ it("makes a held stream's write again from fresh reads when another program wrot
 
 it("ends a held stream store_busy when another program writes to the store at every attempt", async () => {
   const device = await hydratedDevice("busy-always");
-  const gate = new Gate(dirname(device.store), "gate-catalog-adopt");
+  const gate = new ContendedGate(dirname(device.store), "gate-catalog-adopt");
   const following = device.hold(["follow"], "device", gate.env);
   held.push(following);
   const reaches = await gate.contend(device.store, () => !following.running());
@@ -281,7 +254,7 @@ it("ends a held stream store_busy when another program writes to the store at ev
 it("says once that another program kept the watch's follow from writing to the folder's store, goes on watching and takes the server's next change", async () => {
   const title = `Watched follow ${ctx.runId}`;
   const folder = await pushedFolder("busy-follow", title);
-  const gate = new Gate(dirname(folder.dir), "gate-catalog-adopt");
+  const gate = new ContendedGate(dirname(folder.dir), "gate-catalog-adopt");
   const watch = folder.hold(["folders", "watch", folder.dir], gate.env);
   held.push(watch);
   // Two follows refused at each of their attempts, and a third let through.
@@ -311,7 +284,7 @@ it("says once that another program kept the watch's follow from writing to the f
 it("says once that another program kept a watch's pass from writing to the folder's store, goes on watching and sends the edit", async () => {
   const title = `Watched pass ${ctx.runId}`;
   const folder = await pushedFolder("busy-pass", title);
-  const gate = new Gate(dirname(folder.dir), "gate-local-update");
+  const gate = new ContendedGate(dirname(folder.dir), "gate-local-update");
   const watch = folder.hold(["folders", "watch", folder.dir], gate.env);
   held.push(watch);
   rewrite(join(folder.dir, "Note.md"), `edited ${ctx.runId}`);
@@ -351,7 +324,7 @@ async function queued(device: CliDevice, write: string) {
 it("records the server's answer to a write again when another program wrote to the store as the device recorded it", async () => {
   const title = `Recorded ${ctx.runId}`;
   const { device, write } = await queuedNote("busy-receipt", title);
-  const gate = new Gate(dirname(device.store), "gate-drain-receipt");
+  const gate = new ContendedGate(dirname(device.store), "gate-drain-receipt");
   const draining = device.hold(["drain"], "device", gate.env);
   held.push(draining);
   await vi.waitFor(() => expect(gate.reached()).toBe(1), WAIT);
@@ -376,7 +349,7 @@ it("records the server's answer to a write again when another program wrote to t
 it("ends the drain store_busy when another program writes to the store at every attempt to record an answer, counting nothing, and accepts the write on the next drain", async () => {
   const title = `Unrecorded ${ctx.runId}`;
   const { device, write } = await queuedNote("busy-receipt-always", title);
-  const gate = new Gate(dirname(device.store), "gate-drain-receipt");
+  const gate = new ContendedGate(dirname(device.store), "gate-drain-receipt");
   const draining = device.hold(["drain"], "device", gate.env);
   held.push(draining);
   const reaches = await gate.contend(device.store, () => !draining.running());
@@ -418,7 +391,7 @@ it("ends the drain store_busy when another program writes to the store at every 
       ]),
     ),
   ];
-  const gate = new Gate(dirname(device.store), "gate-drain-receipt");
+  const gate = new ContendedGate(dirname(device.store), "gate-drain-receipt");
   const draining = device.hold(["drain"], "device", gate.env);
   held.push(draining);
   const reaches = await gate.contend(device.store, () => !draining.running());
@@ -499,7 +472,7 @@ async function itemWithRows(
 it("makes a fill's page write again from its reads when another program wrote to the store as the device held the page, and holds every row once", async () => {
   const { type, item } = await itemWithRows("rows", 1_500);
   const device = await hydratedDevice("busy-fill", [type]);
-  const gate = new Gate(dirname(device.store), "gate-table-page");
+  const gate = new ContendedGate(dirname(device.store), "gate-table-page");
   const holding = device.hold(
     ["tables", "hold", type, "steps"],
     "device",

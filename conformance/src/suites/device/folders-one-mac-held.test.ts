@@ -54,10 +54,10 @@ import {
   heldAfterMove,
   heldIn,
   keptHeld,
-  pastTheGrace,
   trashHeldFiles,
   oneMacKeeping,
 } from "./folders-one-mac.shared.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;

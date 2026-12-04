@@ -71,9 +71,10 @@ import {
   sentCreates,
   sentTitles,
   sentUpdates,
-  withFault,
 } from "./folders.shared.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { withFault } from "../../utils/device-faults.js";
 
 const DOC_NAMES = ["notes.md", "NOTES.MD", "Notes.Markdown", "Notes.TXT"];
 const MARKDOWN_NAMES = DOC_NAMES.filter(
@@ -5370,7 +5371,6 @@ describe("writing", () => {
     put(harness, "going.md", "---\ntitle: Going\n---\nbody\n");
     expect((await harness.folder.push()).ok).toBe(true);
 
-    const graceStarted = Date.now();
     rmSync(join(harness.dir, "going.md"));
     const scanned = await harness.folder.scan();
     expect(scanned.ok).toBe(true);
@@ -5414,25 +5414,14 @@ describe("writing", () => {
       "the rename completed and the delete went anyway, so the grace records the delete and sends it regardless",
     ).toBe(false);
     // Past the grace, which separates a journal row that was cleared from one still waiting: the scan above only says nothing was sent yet.
-    await vi.waitFor(
-      async () => {
-        const swept = await harness?.folder.scan();
-        expect(swept?.ok).toBe(true);
-        const queue = await harness?.folder.device().queue();
-        expect(queue?.ok).toBe(true);
-        // The grace has run: any journal row left would have become a delete by now.
-        expect(
-          (Date.now() - graceStarted) / 1000,
-          "the grace has not run out yet, so a journal the rename failed to clear would not have become a delete",
-        ).toBeGreaterThan(6);
-        expect(
-          queue?.ok === true &&
-            queue.value.some((row) => row.kind === "delete_item"),
-          "the rename completed and a delete went anyway once the grace ran out, so the journal the rename should have cleared survived it",
-        ).toBe(false);
-      },
-      { timeout: 25_000, interval: 1_000 },
-    );
+    await pastTheGrace();
+    expect((await harness.folder.scan()).ok).toBe(true);
+    const swept = await harness.folder.device().queue();
+    expect(swept.ok).toBe(true);
+    expect(
+      swept.ok && swept.value.some((row) => row.kind === "delete_item"),
+      "the rename completed and a delete went anyway once the grace ran out, so the journal the rename should have cleared survived it",
+    ).toBe(false);
   });
 
   it("takes the old path out of the journal when the file comes back under a new name", async () => {
@@ -5442,7 +5431,6 @@ describe("writing", () => {
     expect((await harness.folder.push()).ok).toBe(true);
 
     // The file leaves, the scan journals its path, and it arrives renamed with that row standing, so the clear in the rename arm is under test; a dot-led directory keeps the identity (`folder-files/identity-rename`) and the walk does not enter it.
-    const graceStarted = Date.now();
     mkdirSync(join(harness.dir, ".stash"), { recursive: true });
     renameSync(
       join(harness.dir, "going.md"),
@@ -5469,24 +5457,14 @@ describe("writing", () => {
     ).toBe(1);
 
     // Past the grace, which is the only thing that tells a journal row that was cleared from one still waiting.
-    await vi.waitFor(
-      async () => {
-        const swept = await harness?.folder.scan();
-        expect(swept?.ok).toBe(true);
-        expect(
-          (Date.now() - graceStarted) / 1000,
-          "the grace has not run out yet, so a journal row the rename failed to clear would not have become a delete",
-        ).toBeGreaterThan(6);
-        const queue = await harness?.folder.device().queue();
-        expect(queue?.ok).toBe(true);
-        expect(
-          queue?.ok === true &&
-            queue.value.some((row) => row.kind === "delete_item"),
-          "the rename left the old path in the journal, so the grace turned a move into a delete of the item that had just moved",
-        ).toBe(false);
-      },
-      { timeout: 25_000, interval: 1_000 },
-    );
+    await pastTheGrace();
+    expect((await harness.folder.scan()).ok).toBe(true);
+    const swept = await harness.folder.device().queue();
+    expect(swept.ok).toBe(true);
+    expect(
+      swept.ok && swept.value.some((row) => row.kind === "delete_item"),
+      "the rename left the old path in the journal, so the grace turned a move into a delete of the item that had just moved",
+    ).toBe(false);
     expect(
       existsSync(join(harness.dir, "arrived.md")),
       "the file is not in the folder, so the assertion above is about a delete that was right",
@@ -5501,7 +5479,6 @@ describe("writing", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     const bound = read(harness, "note.md");
 
-    const graceStarted = Date.now();
     rmSync(join(harness.dir, "note.md"));
     const missing = await harness.folder.scan();
     expect(missing.ok).toBe(true);
@@ -5515,14 +5492,8 @@ describe("writing", () => {
     expect((await harness.folder.scan()).ok).toBe(true);
 
     // Past the grace, and asserted rather than waited for: the scan that sweeps is the one that would send the delete.
-    await vi.waitFor(
-      async () => {
-        const swept = await harness!.folder.scan();
-        expect(swept.ok).toBe(true);
-        expect((Date.now() - graceStarted) / 1000).toBeGreaterThan(6);
-      },
-      { timeout: 20_000, interval: 500 },
-    );
+    await pastTheGrace();
+    expect((await harness.folder.scan()).ok).toBe(true);
 
     const queued = await harness.folder.device().queue();
     expect(queued.ok).toBe(true);

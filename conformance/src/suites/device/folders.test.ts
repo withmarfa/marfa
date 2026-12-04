@@ -51,6 +51,7 @@ import {
 } from "../../device/cli-adapter.js";
 import { BUILT_FOR, ScriptedServer } from "../../device/scripted-server.js";
 import { FolderDoor } from "../../device/folder-door.js";
+import { pastSilentTurns, pastTheGrace } from "../../utils/core-waits.js";
 import { writeSteadily } from "../../device/steady-writer.js";
 import type { FolderHarness } from "./harness.js";
 import type {
@@ -122,6 +123,17 @@ function copiesAsTheyArrive(door: () => FolderDoor | undefined) {
           ),
         );
   };
+}
+
+/** Sends two files one after the other, so a whole pass has run, and said what it says, after the one under test. */
+async function laterPasses(made: FolderHarness): Promise<void> {
+  for (const title of ["Later pass one", "Later pass two"]) {
+    put(made, `${title}.md`, `---\ntitle: ${title}\n---\nbody\n`);
+    await vi.waitFor(() => expect(sentTitles(made)).toContain(title), {
+      timeout: 20_000,
+      interval: 100,
+    });
+  }
 }
 
 describe("what a folder is", () => {
@@ -650,7 +662,10 @@ describe("what a folder is", () => {
 
     const watching = harness.folder.watch();
     try {
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      await vi.waitFor(() => expect(watching.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 100,
+      });
       writeFileSync(
         settingsFile(harness),
         readFileSync(settingsFile(harness), "utf8").replace(
@@ -2406,7 +2421,10 @@ describe("files and items", () => {
     }, 500);
     const watching = harness.folder.watch();
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await vi.waitFor(() => expect(watching.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 100,
+      });
       put(
         harness,
         "other.md",
@@ -2453,7 +2471,10 @@ describe("files and items", () => {
     const watching = harness.folder.watch();
     let whole: Buffer;
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await vi.waitFor(() => expect(watching.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 100,
+      });
       put(harness, "other.md", "---\ntitle: Other\n---\nwritten beside it\n");
       // The witness: a pass ran, and sent a file, while the copy went on.
       await vi.waitFor(
@@ -2465,7 +2486,8 @@ describe("files and items", () => {
         },
         { timeout: 30_000, interval: 100 },
       );
-      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      // Longer than a watch waits for a changing folder to settle, so it passes over the copy.
+      await pastSilentTurns(6_000);
       await writing.stop();
       whole = readFileSync(copying);
       // A stall of the writer longer than the settle window lets the watch send the file part-way, so the whole file is the upload to wait for.
@@ -4377,8 +4399,7 @@ describe("what a folder takes", () => {
           expect(watching.stdout).toContain("Note.md changed in two places"),
         { timeout: 20_000, interval: 100 },
       );
-      // Passes enough for a line said at every one to show more than once.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await laterPasses(harness);
     } finally {
       await watching.stop();
     }
@@ -4409,7 +4430,7 @@ describe("what a folder takes", () => {
       );
       quiet = watching.stdout;
       // Inside the grace, which is five seconds from the pass that finds the file gone: every pass of it finds the file still gone.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await pastSilentTurns(3_000);
       expect(
         watching.stdout,
         "a pass that only waited out the grace was told",
@@ -4440,7 +4461,8 @@ describe("what a folder takes", () => {
         () => expect(watching.stdout).toContain(".env: not taken"),
         { timeout: 20_000, interval: 100 },
       );
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      // The pass under way ends, so the next file has a report of its own.
+      await pastSilentTurns(1_500);
       put(harness, "fresh.md", "---\ntitle: Fresh\n---\nbody\n");
       await vi.waitFor(
         () =>
@@ -4483,7 +4505,7 @@ describe("what a folder takes", () => {
           expect(watching.stdout, watching.stdout).toContain(".env: not taken"),
         { timeout: 20_000, interval: 100 },
       );
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await pastSilentTurns(1_500);
       const passes = () => watching.stdout.split(" created, ").length - 1;
       const before = passes();
       put(harness, "fresh.md", "---\ntitle: Fresh\n---\nbody\n");
@@ -4562,7 +4584,7 @@ describe("what a folder takes", () => {
         interval: 100,
       });
       // A pass that reports something, after the drain that answered it.
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await pastSilentTurns(1_500);
       put(harness!, "fresh.md", "---\ntitle: Fresh\ntags: [kept]\n---\nbody\n");
       await vi.waitFor(
         () => expect(watching.stdout, watching.stdout).toMatch(/1 created/),
@@ -4586,8 +4608,7 @@ describe("what a folder takes", () => {
         () => expect(watching.stdout).toContain(".env: not taken"),
         { timeout: 20_000, interval: 100 },
       );
-      // Passes enough for a line said at every one to show more than once.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await laterPasses(harness);
       quiet = watching.stdout;
       put(harness, "id_ed25519", "not a real key\n");
       await vi.waitFor(
@@ -4779,7 +4800,7 @@ describe("what a folder takes", () => {
     expect((await harness.folder.push()).ok).toBe(true);
     expect(read(harness, "locked/inner.txt")).toBe("changed elsewhere\n");
     expect(existsSync(join(harness.dir, "gone.md"))).toBe(false);
-    await new Promise((resolve) => setTimeout(resolve, 6000));
+    await pastTheGrace();
     const confirmed = await harness.folder.scan();
     expect(confirmed.ok && confirmed.value.deleted).toBe(1);
     const queued = await harness.folder.device().queue();
@@ -5238,7 +5259,6 @@ describe("large removals, status and size", () => {
         request.method === "DELETE" &&
         /^\/items\/[^/]+$/.test(request.pathname),
     );
-  const grace = () => new Promise((resolve) => setTimeout(resolve, 6_000));
 
   /** Six notes pushed, then three deleted from the disk. */
   async function sixLessThree(
@@ -5272,7 +5292,7 @@ describe("large removals, status and size", () => {
     // removal, and the deletes go once the grace runs out.
     const plain = await sixLessThree("folder-removal-plain");
     expect((await plain.folder.push()).ok).toBe(true);
-    await grace();
+    await pastTheGrace();
     expect((await plain.folder.push()).ok).toBe(true);
     expect(deletes(plain)).toHaveLength(3);
     await plain.stop();
@@ -5280,7 +5300,7 @@ describe("large removals, status and size", () => {
     harness = await sixLessThree("folder-removal-disk", tight);
     const first = await harness.folder.push();
     expect(first.ok && first.value.scan.paused).toBe(3);
-    await grace();
+    await pastTheGrace();
     const later = await harness.folder.push();
     expect(later.ok && later.value.scan.paused).toBe(3);
     expect(
@@ -5301,8 +5321,7 @@ describe("large removals, status and size", () => {
         () => expect(watching.stdout).toContain("a large removal waits"),
         { timeout: 20_000, interval: 100 },
       );
-      // Passes enough for a line said at every one to show more than once.
-      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      await laterPasses(harness);
     } finally {
       await watching.stop();
     }
@@ -5327,7 +5346,7 @@ describe("large removals, status and size", () => {
   it("lets a paused removal go once confirmed, or puts it back", async () => {
     harness = await sixLessThree("folder-removal-confirm", tight);
     expect((await harness.folder.push()).ok).toBe(true);
-    await grace();
+    await pastTheGrace();
     const confirmed = await harness.folder.confirm();
     expect(confirmed.ok && confirmed.value.deleted).toBe(3);
     expect((await harness.folder.push()).ok).toBe(true);
@@ -5341,7 +5360,7 @@ describe("large removals, status and size", () => {
     for (let n = 0; n < 3; n += 1) {
       expect(existsSync(join(harness.dir, `note-${String(n)}.md`))).toBe(true);
     }
-    await grace();
+    await pastTheGrace();
     expect((await harness.folder.push()).ok).toBe(true);
     expect(deletes(harness), "a removal put back was still sent").toEqual([]);
   });
@@ -5410,7 +5429,7 @@ describe("large removals, status and size", () => {
       name(0),
     ]);
 
-    await grace();
+    await pastTheGrace();
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
       deletes(harness),
@@ -5543,7 +5562,7 @@ describe("large removals, status and size", () => {
       "restore let a file go without ending its item's placement",
     ).toEqual([rows[0]!.item.id]);
 
-    await grace();
+    await pastTheGrace();
     const later = await harness.folder.scan();
     expect(later.ok).toBe(true);
     if (!later.ok) return;
@@ -5691,7 +5710,6 @@ describe("large removals, status and size", () => {
 });
 
 describe("reading only what changed", () => {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 3_000));
   const idOf = (h: FolderHarness, name: string) =>
     /^marfa_id: "?([^"\n]+)"?$/m.exec(read(h, name))?.[1] ?? "";
 
@@ -5704,7 +5722,7 @@ describe("reading only what changed", () => {
     const updates = sentUpdates(made).length;
     const watching = made.folder.watch();
     try {
-      await settle();
+      await pastSilentTurns(3_000);
       const kept = join(made.dir, "kept.md");
       // Staged outside the folder with the file's own time, and copied in by one `cp -p`, which writes in place and puts the time back at once: a pass between a write and a separate `touch` would see the time moved and read the file.
       const staged = join(tempFolder("marfa-time-"), "kept.md");
@@ -5717,7 +5735,7 @@ describe("reading only what changed", () => {
         () => expect(sentUpdates(made).length).toBeGreaterThan(updates),
         { timeout: 20_000, interval: 100 },
       );
-      await settle();
+      await pastSilentTurns(3_000);
     } finally {
       await watching.stop();
     }
@@ -5756,13 +5774,13 @@ describe("reading only what changed", () => {
     const id = idOf(harness, "note.md");
     const watching = harness.folder.watch();
     try {
-      await settle();
+      await pastSilentTurns(3_000);
       writeFileSync(join(harness.dir, "copy.md"), read(harness, "note.md"));
       await vi.waitFor(() => expect(sentCreates(harness!)).toHaveLength(2), {
         timeout: 20_000,
         interval: 100,
       });
-      await settle();
+      await pastSilentTurns(3_000);
     } finally {
       await watching.stop();
     }
@@ -5806,7 +5824,10 @@ describe("a file's permission", () => {
 
     const watching = harness.folder.watch();
     try {
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await vi.waitFor(() => expect(watching.stderr).toContain("watching"), {
+        timeout: 20_000,
+        interval: 100,
+      });
       chmodSync(join(harness.dir, "run.sh"), 0o644);
       chmodSync(join(harness.dir, "data.bin"), 0o755);
       await vi.waitFor(() => expect(sentUpdates(harness!)).toHaveLength(2), {
@@ -5940,7 +5961,7 @@ describe("a folder that cannot reach the server", () => {
       });
       put(harness, "later.md", "---\ntitle: Later\n---\nstill offline\n");
       // Passes enough for a line repeated each pass to show.
-      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      await pastSilentTurns(4_000);
       await harness.server.online();
       await vi.waitFor(
         () => {
@@ -6416,7 +6437,7 @@ describe("a folder whose server answers as another instance", () => {
     renameSync(join(harness.dir, "Fresh.md"), join(harness.dir, "Fresher.md"));
     expect((await harness.folder.scan()).ok).toBe(true);
     // A missing file's item goes once the folder's grace for a rename passes.
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     expect((await harness.folder.scan()).ok).toBe(true);
     await stopByAnotherInstance(harness);
 
@@ -6496,7 +6517,7 @@ describe("a watch started straight after a folder is added", () => {
     const watching = harness.folder.watch();
     try {
       // Past the watch's first passes, which run while the hydration waits; a watch that ends on one cannot exit while its follow waits on the held read.
-      await new Promise((resolve) => setTimeout(resolve, 2_500));
+      await pastSilentTurns(2_500);
       release();
       await vi.waitFor(
         () =>

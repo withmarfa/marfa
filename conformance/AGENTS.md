@@ -15,6 +15,7 @@ The contract (`spec/`) and the fixtures that hold a server and a device to it (`
 - Reach past the target interface (open the database, the disk store or the log) only where no operation or fault can make the state. List the fixture in `TARGET-INTERFACE.md`, "Fixtures that reach past the target interface", with the reason. Reaching into `marfa.db` binds the contract to a column name.
 - Make every temporary folder with `tempFolder` from `src/utils/temp-folder.ts`, never `mkdtemp` under `os.tmpdir()`. It removes the folder after the file, at exit and on an interrupt, and unlocks it first (immutable flags, deny ACLs, modes). Register a disk image you attach with `detachImageAtCleanup`, and a process you start and hold with `stopChildAtCleanup`. The run fails when a folder is left behind (`src/utils/temp-folder-run.ts`).
 - Give a fixture a title in a double- or single-quoted string. A statement cites a test by its exact title, and `spec-citations.test.ts` cannot read a title in a template literal.
+- A device fixture that waits out the core's rename grace, or something a watch does without saying so, uses the helper in `src/utils/core-waits.ts`, never a bare `setTimeout`. The gate and `MARFA_TEST_FAULT` helpers are in `src/utils/device-faults.ts`.
 
 ## What a new test owes
 

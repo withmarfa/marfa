@@ -34,8 +34,8 @@ import {
   lastReport,
   scriptFolderWrites,
   settingsFile,
-  withFault,
 } from "./folders.shared.js";
+import { withFault } from "../../utils/device-faults.js";
 
 interface Report {
   folder_store_id: string;

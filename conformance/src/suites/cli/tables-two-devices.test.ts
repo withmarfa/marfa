@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { loadavg } from "node:os";
-import { join } from "node:path";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
@@ -27,6 +26,7 @@ import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import { requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { Gate } from "../../utils/device-faults.js";
 
 interface Row {
   id: string;
@@ -616,13 +616,11 @@ describe("one table on two devices", () => {
       ),
     ];
 
-    const gate = join(gateDir, "gate-drain-receipt");
-    const draining = b.hold(["drain"], "device", {
-      MARFA_TEST_FAULT: `gate-drain-receipt=${gate}`,
-    });
+    const gate = new Gate(gateDir, "gate-drain-receipt");
+    const draining = b.hold(["drain"], "device", gate.env);
     held.push(draining);
     const reached = performance.now();
-    while (readReach(gate) < 1) {
+    while (gate.reached() < 1) {
       if (!draining.running()) {
         throw new Error(`the drain ended before its gate: ${draining.stderr}`);
       }
@@ -722,11 +720,3 @@ describe("one table on two devices", () => {
     ).toHaveLength(2);
   });
 });
-
-function readReach(path: string): number {
-  try {
-    return Number(readFileSync(`${path}.ready`, "utf8").trim()) || 0;
-  } catch {
-    return 0;
-  }
-}

@@ -26,6 +26,7 @@ import {
   scriptFolderItem,
 } from "./harness.js";
 import { CliFolder, type HeldCommand } from "../../device/cli-adapter.js";
+import { pastSilentTurns } from "../../utils/core-waits.js";
 import type { FolderHarness, FolderItem } from "./harness.js";
 import type { FolderSettings } from "../../device/cli-adapter.js";
 import { BUILT_FOR } from "../../device/scripted-server.js";
@@ -302,7 +303,7 @@ describe("a watch of every folder", () => {
     put(a, "Goes on.md", "---\ntitle: Goes on\n---\nthe others go on\n");
     await vi.waitFor(() => expect(sentTitles(a)).toContain("Goes on"), WAIT);
     // Past two more tries of each: still said once.
-    await new Promise((resolve) => setTimeout(resolve, 12_000));
+    await pastSilentTurns(12_000);
     for (const dir of [b.dir, waiting.dir]) {
       expect(
         notWatched(dir),
@@ -372,7 +373,7 @@ describe("a watch of every folder", () => {
     put(a, "Goes on.md", "---\ntitle: Goes on\n---\nbeside forty gone\n");
     await vi.waitFor(() => expect(sentTitles(a)).toContain("Goes on"), WAIT);
     // Past several looks at each: still one line, and none of its own.
-    await new Promise((resolve) => setTimeout(resolve, 12_000));
+    await pastSilentTurns(12_000);
     expect(missingLines()).toHaveLength(1);
     expect(
       watch.stdout
@@ -442,7 +443,7 @@ describe("a watch of every folder", () => {
       during.ok && during.value.map((entry) => entry.folder).sort(),
       "the empty directory took the folder off the list",
     ).toEqual([a.settings.id, b.settings.id].sort());
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await pastSilentTurns(2_000);
 
     rmSync(a.dir, { recursive: true });
     renameSync(away, a.dir);
@@ -506,7 +507,7 @@ describe("a watch of every folder", () => {
       linesOf(watch).filter((line) => line.folders === 0);
     await vi.waitFor(() => expect(none(), watch.stderr).toHaveLength(1), WAIT);
     // Past a few reads of the registry: still running, and said once.
-    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    await pastSilentTurns(5_000);
     expect(watch.running(), watch.stderr).toBe(true);
     expect(none()).toHaveLength(1);
 
@@ -759,7 +760,7 @@ describe("a watch of every folder", () => {
       const sent = b.server.requests.length;
       // Ending the sign-in dropped it from the keychain; keeping it again leaves each retry to find the one that ended, held.
       if (keptAgain) keepSignIn(keychain.path, b.server.url);
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await pastSilentTurns(3_000);
       expect(watch.running(), watch.stderr).toBe(true);
       const told = linesFor(watch, b.dir)
         .filter((line) => line.watching === false)
@@ -839,7 +840,7 @@ describe("a watch of every folder", () => {
       put(a, "Goes on.md", "---\ntitle: Goes on\n---\nthe other folder\n");
       await vi.waitFor(() => expect(sentTitles(a)).toContain("Goes on"), WAIT);
       // About fifteen retries of the folder pass while this waits.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await pastSilentTurns(3_000);
       expect(
         b.server.requests.length - sent,
         "the folder another instance answers for was asked again",
@@ -904,8 +905,16 @@ describe("a watch of every folder", () => {
         expect(stopped, watch.stdout).toHaveLength(1);
       }, WAIT);
       const sent = b.server.requests.length;
-      // About fifteen retries of the folder and three looks pass while this waits.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      // Three looks at the root, with about fifteen retries of the folder between them.
+      await vi.waitFor(
+        () =>
+          expect(
+            b.server.requests
+              .slice(sent)
+              .filter((request) => request.pathname === "/").length,
+          ).toBeGreaterThanOrEqual(3),
+        WAIT,
+      );
       const asked = b.server.requests
         .slice(sent)
         .map((request) => `${request.method} ${request.pathname}`);

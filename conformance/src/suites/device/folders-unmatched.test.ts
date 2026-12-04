@@ -25,8 +25,8 @@ import {
   read,
   scriptFolderWrites,
   sentUpdates,
-  withFault,
 } from "./folders.shared.js";
+import { withFault } from "../../utils/device-faults.js";
 
 const execute = promisify(execFile);
 

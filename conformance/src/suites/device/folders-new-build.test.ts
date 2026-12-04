@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { HeldCommand } from "../../device/cli-adapter.js";
+import { pastSilentTurns } from "../../utils/core-waits.js";
 import { KEY, folderHarness, requireBinary } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import { put, scriptFolderWrites, sentTitles } from "./folders.shared.js";
@@ -153,7 +154,7 @@ describe("a watch and a new build at the path it was started by", () => {
       WAIT,
     );
     // The witness: some looks find nothing new, and the watch goes on.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await pastSilentTurns(1_000);
     expect(watch.running()).toBe(true);
     expect(said(watch)).toEqual([]);
 
@@ -228,7 +229,7 @@ describe("a watch and a new build at the path it was started by", () => {
       "---\ntitle: Made while ending\n---\nafter the stop\n",
     );
     // Several looks later, the watch still waits on the create under way.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await pastSilentTurns(1_000);
     expect(watch.running(), watch.stderr).toBe(true);
 
     release();
@@ -247,7 +248,7 @@ describe("a watch and a new build at the path it was started by", () => {
     );
     // Several passes later, nothing has been sent again.
     await watching(harness, after);
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await pastSilentTurns(1_000);
     expect(sentTitles(harness).sort()).toEqual(["Held", "Made while ending"]);
     expect(after.running()).toBe(true);
   });
@@ -323,7 +324,7 @@ describe("a watch and a new build at the path it was started by", () => {
     expect(watch.running()).toBe(true);
 
     retarget(link, requireBinary());
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await pastSilentTurns(1_000);
     expect(said(watch)).toHaveLength(2);
     expect(watch.running()).toBe(true);
 
@@ -361,7 +362,7 @@ describe("a watch and a new build at the path it was started by", () => {
       WAIT,
     );
     // Several looks later, still said once.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await pastSilentTurns(1_000);
     expect(said(watch)).toHaveLength(1);
     expect(watch.running()).toBe(true);
   });

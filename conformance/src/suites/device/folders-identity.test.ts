@@ -48,8 +48,9 @@ import {
   sentTitles,
   sentUpdates,
   settingsFile,
-  withFault,
 } from "./folders.shared.js";
+import { pastSilentTurns, pastTheGrace } from "../../utils/core-waits.js";
+import { withFault } from "../../utils/device-faults.js";
 
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;
@@ -1162,7 +1163,7 @@ describe("identity", () => {
         timeout: 20_000,
         interval: 100,
       });
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await pastSilentTurns(3_000);
       quiet = watching.stdout;
       put(harness, "later.md", "---\ntitle: Later\n---\nallowed\n");
       await vi.waitFor(
@@ -1173,7 +1174,7 @@ describe("identity", () => {
         { timeout: 20_000, interval: 100 },
       );
       // Passes enough for a line printed one pass after the push to show.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await pastSilentTurns(3_000);
       expect(watching.running(), watching.stderr).toBe(true);
     } finally {
       await watching.stop();
@@ -1278,7 +1279,7 @@ describe("what a pull does with a file whose item stops matching", () => {
     ).not.toContain(departed.id);
 
     // A journaled path becomes a delete only after the folder's five-second grace, so the absence is asserted after it.
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     const scanned = await harness.folder.scan();
     expect(scanned.ok).toBe(true);
     if (!scanned.ok) return;
@@ -1431,7 +1432,7 @@ describe("what a pull does with a file whose item stops matching", () => {
     ).toBe(0);
     expect(existsSync(join(harness.dir, "going.md"))).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     const swept = await harness.folder.scan();
     expect(swept.ok).toBe(true);
     if (!swept.ok) return;
@@ -1535,7 +1536,7 @@ describe("what a pull does with a file whose item stops matching", () => {
     const edges = await placedDeparture("folder-deleted-placement");
     rmSync(join(harness!.dir, "going.md"));
     expect((await harness!.folder.push()).ok).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     const swept = await harness!.folder.push();
     expect(swept.ok, JSON.stringify(swept)).toBe(true);
     if (!swept.ok) return;
@@ -1685,7 +1686,7 @@ describe("what a pull does with a file whose item stops matching", () => {
     const edges = await placedDeparture("folder-delete-end-fails");
     rmSync(join(harness!.dir, "going.md"));
     expect((await harness!.folder.push()).ok).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     const failed = await withFault("end-placement-fails", () =>
       harness!.folder.push(),
     );
@@ -1871,7 +1872,7 @@ describe("what a pull does with a file whose item stops matching", () => {
       "the status said a delete waits for a file whose item is already in the bin, and none will be sent",
     ).not.toContain("delete");
 
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     const swept = await harness.folder.scan();
     expect(swept.ok).toBe(true);
     if (!swept.ok) return;
@@ -1932,7 +1933,7 @@ describe("what a pull does with a file whose item stops matching", () => {
     expect(pulled.ok && pulled.value.revived).toBe(1);
     expect(read(harness, "changed.md")).toContain("their edit");
 
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     const swept = await harness.folder.scan();
     expect(swept.ok && swept.value.deleted).toBe(0);
     const queued = await harness.folder.device().queue();
@@ -2009,7 +2010,7 @@ describe("what a pull does with a file whose item stops matching", () => {
       "a version step the file cannot show wrote a deleted file back and dropped the person's delete",
     ).toEqual([0, false]);
 
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     expect((await harness.folder.scan()).ok).toBe(true);
     const queued = await harness.folder.device().queue();
     expect(
@@ -2047,7 +2048,7 @@ describe("what a pull does with a file whose item stops matching", () => {
     expect(pulled.ok && pulled.value.removed).toBe(1);
     expect(existsSync(join(harness.dir, "going.md"))).toBe(false);
 
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     expect((await harness.folder.scan()).ok).toBe(true);
     const queued = await harness.folder.device().queue();
     expect(
@@ -2623,7 +2624,7 @@ describe("what a pull does with a file whose item is purged", () => {
         },
         { timeout: 20_000, interval: 200 },
       );
-      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      await pastSilentTurns(4_000);
       expect(watch.running(), watch.stderr).toBe(true);
       expect(
         watch.stderr.split("the copy changed under the pull").length - 1,
@@ -2873,7 +2874,7 @@ describe("what a folder never does to a person's text", () => {
         { timeout: 30_000, interval: 200 },
       );
       // Well past the rename grace, with a pass every second.
-      await new Promise((resolve) => setTimeout(resolve, 8_000));
+      await pastSilentTurns(8_000);
       expect(
         deleted(),
         "every file read as deleted when the folder's directory went away",
@@ -3128,7 +3129,7 @@ describe("what a folder never does to a person's text", () => {
     ).toBe(0);
     // The witness: the item is still the folder's, and its file is written.
     expect(idIn(harness, "Fresh.md")).toBe(id);
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastTheGrace();
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
       harness.server.requests.filter((request) => request.method === "DELETE"),
@@ -3372,7 +3373,7 @@ describe("what a folder never does to a person's text", () => {
         { timeout: 30_000, interval: 200 },
       );
       rmSync(join(dir, "Note 1.md"));
-      await new Promise((resolve) => setTimeout(resolve, 8_000));
+      await pastSilentTurns(8_000);
       expect(
         deleted(),
         "a file taken out of the copy was sent as a delete from the folder",

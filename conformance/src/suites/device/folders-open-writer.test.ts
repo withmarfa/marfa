@@ -22,8 +22,8 @@ import {
   scriptFolderWrites,
   sentCreates,
   sentUpdates,
-  withFault,
 } from "./folders.shared.js";
+import { withFault } from "../../utils/device-faults.js";
 
 let harness: FolderHarness | undefined;
 let program: number | undefined;
