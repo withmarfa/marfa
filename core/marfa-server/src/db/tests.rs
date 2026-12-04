@@ -3034,6 +3034,62 @@ async fn a_schema_10_database_upgrades_through_11_and_a_preview_goes_with_its_co
 }
 
 #[tokio::test]
+async fn a_schema_28_database_upgrades_through_29_with_no_interval_chosen_and_takes_only_one_a_connector_runs_at()
+ {
+    let place = folder();
+    db_open(&options(&place.file, &MIGRATIONS[..28]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+    Connection::open(&place.file)
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO plugins (name, version, title, description, mark, maker, marfa, manifest, \
+             edge_types, installed_at, updated_at, fingerprint) VALUES ('rss', '1.0.0', 'RSS', \
+             'Feeds.', 'lucide:rss', 'Marfa', '0.0.1', '{\"connector\":{\"source\":\"rss\"}}', \
+             '[]', 'a', 'a', '0000000000000000000000000000000000000000000000000000000000000000'); \
+             INSERT INTO plugin_connectors (plugin, source, created_at, updated_at, id) VALUES \
+             ('rss', 'rss', 'a', 'a', 'install');",
+        )
+        .unwrap();
+
+    db_open(&options(&place.file, &MIGRATIONS[..29]), Arc::default())
+        .map_err(|f| f.message)
+        .unwrap()
+        .close()
+        .await;
+
+    assert_eq!(version_of(&place.file), 29);
+    let conn = Connection::open(&place.file).unwrap();
+    let chosen: Option<i64> = conn
+        .query_row(
+            "SELECT run_every_minutes FROM plugin_connectors WHERE plugin = 'rss'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(chosen, None);
+    for minutes in [5, 1440] {
+        conn.execute(
+            "UPDATE plugin_connectors SET run_every_minutes = ?1",
+            [minutes],
+        )
+        .unwrap();
+    }
+    for minutes in [0, 4, 1441, -5] {
+        assert!(
+            conn.execute(
+                "UPDATE plugin_connectors SET run_every_minutes = ?1",
+                [minutes]
+            )
+            .is_err(),
+            "run_every_minutes took {minutes}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_schema_11_database_upgrades_through_12_keeping_its_link_with_no_origin_port() {
     let place = folder();
     db_open(&options(&place.file, &MIGRATIONS[..11]), Arc::default())

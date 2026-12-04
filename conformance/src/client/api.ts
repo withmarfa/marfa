@@ -799,6 +799,25 @@ export class MarfaClient {
     );
   }
 
+  async setConnectorInterval(
+    name: string,
+    body?: unknown,
+  ): Promise<ApiResponse<Record<string, any>>> {
+    return this.request<Record<string, any>>(
+      `/plugins/${name}/connector/interval`,
+      { method: "PUT", ...(body === undefined ? {} : { body: body as never }) },
+    );
+  }
+
+  async clearConnectorInterval(
+    name: string,
+  ): Promise<ApiResponse<Record<string, any>>> {
+    return this.request<Record<string, any>>(
+      `/plugins/${name}/connector/interval`,
+      { method: "DELETE" },
+    );
+  }
+
   async requestMappingPreview(
     name: string,
     body: unknown,

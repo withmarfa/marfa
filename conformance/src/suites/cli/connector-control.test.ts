@@ -47,6 +47,9 @@ type State = {
   plugin: string;
   paused: boolean;
   run_requested_at: string | null;
+  run_every_minutes: number;
+  run_every_minutes_default: number;
+  run_every_minutes_set: number | null;
 };
 type Preview = {
   id: string;
@@ -145,6 +148,61 @@ describe("a connector's pause, run and preview from the terminal", () => {
     const said = await cli.run(["plugins", "status", plugin.name]);
     expect(said.code, said.stderr).toBe(0);
     expect(said.stdout).toContain(plugin.name);
+  });
+
+  it("sets how often a connector runs, clears it back to the plugin's default, shows which is in force, and prints the server's refusal of a number out of range", async () => {
+    const plugin = await installed(owner);
+    const status = ["plugins", "status", plugin.name];
+    const before = await cli.run(status);
+    expect(before.code, before.stderr).toBe(0);
+    expect(before.stdout).toContain(
+      "runs every 15 minutes (the plugin's default)",
+    );
+
+    const set = await cli.json<State>([
+      "plugins",
+      "interval",
+      plugin.name,
+      "30",
+    ]);
+    expect(set).toMatchObject({
+      run_every_minutes: 30,
+      run_every_minutes_default: 15,
+      run_every_minutes_set: 30,
+    });
+    const chosen = await cli.run(status);
+    expect(chosen.stdout).toContain("runs every 30 minutes (your choice)");
+    expect(await cli.json<State>(status)).toEqual(set);
+    expect((await owner.getConnectorControl(plugin.name)).data).toMatchObject({
+      run_every_minutes: 30,
+      run_every_minutes_set: 30,
+    });
+
+    const refused = await cli.refused([
+      "plugins",
+      "interval",
+      plugin.name,
+      "4",
+    ]);
+    expect(refused.code).toBe(1);
+    expect(refused.envelope.error.server?.code).toBe("validation_error");
+    expect(
+      (await owner.getConnectorControl(plugin.name)).data.run_every_minutes,
+    ).toBe(30);
+
+    const cleared = await cli.json<State>([
+      "plugins",
+      "interval",
+      plugin.name,
+      "--default",
+    ]);
+    expect(cleared).toMatchObject({
+      run_every_minutes: 15,
+      run_every_minutes_set: null,
+    });
+    expect((await cli.run(status)).stdout).toContain(
+      "runs every 15 minutes (the plugin's default)",
+    );
   });
 
   it("asks for a mapping preview with a draft from a YAML file, and with --wait prints the connector's answer or refuses its failure", async () => {

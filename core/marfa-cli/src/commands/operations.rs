@@ -90,6 +90,8 @@ pub const OPERATIONS: &[Operation] = &[
     reached("pausePluginConnector", "plugins pause"),
     reached("resumePluginConnector", "plugins resume"),
     reached("runPluginConnector", "plugins run"),
+    reached("replacePluginConnectorInterval", "plugins interval"),
+    reached("deletePluginConnectorInterval", "plugins interval"),
     reached("createMappingPreview", "plugins mapping preview"),
     reached("getMappingPreview", "plugins mapping preview"),
     reached("listTypes", "types list"),

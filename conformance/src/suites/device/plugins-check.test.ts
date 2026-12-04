@@ -343,6 +343,41 @@ describe("a plugin's source folder from the terminal", () => {
     );
   });
 
+  it("refuses a connector's runs.every_minutes that is not a whole number from 5 to 1440, as installing does", async () => {
+    const declared = (every: unknown) =>
+      source(
+        { "common.issue.json": definition("common.issue") },
+        {
+          connector: {
+            source: "everycheck",
+            source_name: "Everycheck",
+            kinds: [{ name: "issue", type: "common.issue", direction: "in" }],
+            runs: { on: "host", every_minutes: every },
+          },
+        },
+      );
+    // The witness: both bounds pass.
+    for (const edge of [5, 1440]) {
+      const passed = await marfa(
+        ["--json", "plugins", "check", declared(edge)],
+        NO_KEYCHAIN,
+      );
+      expect(passed.code, passed.stdout).toBe(0);
+    }
+    for (const odd of [4, 1441, 30.5, "30", null]) {
+      const refused = await marfa(
+        ["--json", "plugins", "check", declared(odd)],
+        NO_KEYCHAIN,
+      );
+      expect(refused.code, JSON.stringify(odd)).toBe(1);
+      const verdict = JSON.parse(refused.stdout) as Verdict;
+      expect(
+        verdict.problems.map((problem) => problem.path),
+        JSON.stringify(odd),
+      ).toEqual(["plugin.json: connector.runs.every_minutes"]);
+    }
+  });
+
   it("builds a source folder into a bundle stamped with its version, and writes an index naming its SHA-256", async () => {
     const folder = source({
       "common.ticket.json": definition("common.ticket"),

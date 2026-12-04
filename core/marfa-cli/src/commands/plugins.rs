@@ -53,6 +53,8 @@ pub enum PluginsCommand {
         /// The plugin's name.
         name: String,
     },
+    /// Set how often a plugin's connector runs, in minutes, or return it to the interval the plugin declares with `--default`. The server takes a whole number from 5 to 1440. Requires `connectors.manage`.
+    Interval(IntervalArgs),
     /// Ask a plugin's connector to run now. It reads the request and runs, and the run it reports naming that request clears it. A paused connector is refused. Requires `connectors.manage`.
     Run {
         /// The plugin's name.
@@ -168,6 +170,28 @@ pub struct AssignArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct IntervalArgs {
+    /// The plugin's name.
+    pub name: String,
+    /// How many minutes the connector's host waits between runs.
+    #[arg(
+        value_parser = minutes,
+        allow_negative_numbers = true,
+        required_unless_present = "default",
+        conflicts_with = "default"
+    )]
+    pub minutes: Option<serde_json::Number>,
+    /// Return to the interval the plugin declares.
+    #[arg(long)]
+    pub default: bool,
+}
+
+/// Any number: the server judges whether it is one a connector runs at.
+fn minutes(text: &str) -> Result<serde_json::Number, String> {
+    text.parse().map_err(|_| format!("{text} is not a number"))
+}
+
+#[derive(Debug, Args)]
 pub struct SettingsArgs {
     /// The plugin's name.
     pub name: String,
@@ -254,6 +278,14 @@ pub fn save_mapping_request(name: &str, version: i64, kinds: Value) -> Request {
 
 pub fn control_request(name: &str) -> Request {
     Request::get(&["plugins", name, "connector"])
+}
+
+pub fn interval_request(name: &str, minutes: Option<&serde_json::Number>) -> Request {
+    let path = ["plugins", name, "connector", "interval"];
+    match minutes {
+        Some(minutes) => Request::put(&path).json(serde_json::json!({ "every_minutes": minutes })),
+        None => Request::delete(&path),
+    }
 }
 
 pub fn act_request(name: &str, act: &str) -> Request {
@@ -381,6 +413,9 @@ pub fn run(
         PluginsCommand::Pause { name } => act_request(name, "pause"),
         PluginsCommand::Resume { name } => act_request(name, "resume"),
         PluginsCommand::Run { name } => act_request(name, "run"),
+        PluginsCommand::Interval(args) => {
+            interval_request(&args.name, args.minutes.as_ref().filter(|_| !args.default))
+        }
         PluginsCommand::Status { name } => control_request(name),
         PluginsCommand::Mapping { command } => return mapping(command, remote, out),
         PluginsCommand::SignIn(args) => return sign_in(&remote()?, args, out),
@@ -397,6 +432,9 @@ pub fn run(
         | PluginsCommand::Run { name }
         | PluginsCommand::Status { name } => {
             out.report(&answer, |answer| control_words(name, answer))
+        }
+        PluginsCommand::Interval(args) => {
+            out.report(&answer, |answer| control_words(&args.name, answer))
         }
         _ => out.value(&answer),
     }
@@ -620,8 +658,19 @@ fn control_words(name: &str, answer: &Value) -> String {
         "running as scheduled".to_string()
     };
     let host = answer["host"].as_str().unwrap_or("no host");
+    let every = match (
+        answer["run_every_minutes"].as_i64(),
+        answer.get("run_every_minutes_set"),
+    ) {
+        (Some(every), Some(Value::Null)) => {
+            format!("; runs every {every} minutes (the plugin's default)")
+        }
+        (Some(every), Some(_)) => format!("; runs every {every} minutes (your choice)"),
+        (Some(every), None) => format!("; runs every {every} minutes"),
+        (None, _) => String::new(),
+    };
     format!(
-        "{name}'s connector: {state}; host {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
+        "{name}'s connector: {state}{every}; host {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
         answer["mapping_version"].as_i64().unwrap_or_default(),
         answer["rewrites"].as_i64().unwrap_or_default(),
         answer["previews"].as_i64().unwrap_or_default(),

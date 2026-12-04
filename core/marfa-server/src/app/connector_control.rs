@@ -1,4 +1,5 @@
 use marfa_rules::connector::{self, Connector};
+use marfa_rules::plugin_connector;
 use marfa_rules::schema::Problem;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
@@ -21,6 +22,8 @@ pub const ERROR_CAP: usize = 500;
 pub const PAUSED: &str = "connector.pause";
 pub const RESUMED: &str = "connector.resume";
 pub const RUN_REQUESTED: &str = "connector.run_request";
+pub const INTERVAL_SET: &str = "connector.interval";
+pub const INTERVAL_CLEARED: &str = "connector.interval_clear";
 const PREVIEW_REQUESTED: &str = "connector.preview_request";
 const PREVIEW_ANSWERED: &str = "connector.preview_answer";
 const STATUSES: [&str; 3] = ["pending", "ready", "failed"];
@@ -93,6 +96,26 @@ struct Held {
     record: Record,
     paused: bool,
     run_requested_at: Option<String>,
+    declared_every: i64,
+    chosen_every: Option<i64>,
+}
+
+impl Held {
+    fn every(&self) -> i64 {
+        self.chosen_every.unwrap_or(self.declared_every)
+    }
+}
+
+fn declared_every(name: &str, manifest: &Map<String, Value>) -> Result<i64> {
+    manifest
+        .get("connector")
+        .and_then(Value::as_object)
+        .and_then(plugin_connector::run_every_minutes)
+        .ok_or_else(|| {
+            Refusal::unread(&format!(
+                "how often the connector of plugin {name} declares it runs does not read"
+            ))
+        })
 }
 
 fn held(tx: &Transaction<'_>, caller: &Caller, name: &str, door: Door) -> Result<Held> {
@@ -113,32 +136,56 @@ fn held(tx: &Transaction<'_>, caller: &Caller, name: &str, door: Door) -> Result
     let record = connector_hosts::record(tx, &installed.name)?
         .filter(|record| record.source == connector.source)
         .ok_or_else(|| no_connector(name))?;
-    let (paused, run_requested_at) = chosen(tx, &installed.name)?;
+    let owner = chosen(tx, &installed.name)?;
+    let declared_every = declared_every(&installed.name, &installed.manifest)?;
     Ok(Held {
         name: installed.name,
         connector,
         record,
-        paused,
-        run_requested_at,
+        paused: owner.paused,
+        run_requested_at: owner.run_requested_at,
+        declared_every,
+        chosen_every: owner.run_every_minutes,
     })
 }
 
-pub(crate) fn chosen(tx: &Transaction<'_>, plugin: &str) -> Result<(bool, Option<String>)> {
-    let (paused, asked): (i64, Option<String>) = tx
-        .prepare_cached("SELECT paused, run_requested_at FROM plugin_connectors WHERE plugin = ?1")?
-        .query_row([plugin], |row| Ok((row.get(0)?, row.get(1)?)))
+pub(crate) struct Chosen {
+    paused: bool,
+    run_requested_at: Option<String>,
+    run_every_minutes: Option<i64>,
+}
+
+pub(crate) fn chosen(tx: &Transaction<'_>, plugin: &str) -> Result<Chosen> {
+    let (paused, asked, every): (i64, Option<String>, Option<i64>) = tx
+        .prepare_cached(
+            "SELECT paused, run_requested_at, run_every_minutes \
+             FROM plugin_connectors WHERE plugin = ?1",
+        )?
+        .query_row([plugin], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .optional()?
         .ok_or_else(|| no_connector(plugin))?;
     if let Some(asked) = &asked {
         Stamp::read(asked)?;
     }
-    match paused {
-        0 => Ok((false, asked)),
-        1 => Ok((true, asked)),
-        _ => Err(Refusal::unread(&format!(
-            "whether the connector of plugin {plugin} is paused does not read"
-        ))),
+    if every.is_some_and(|every| !plugin_connector::is_run_interval(every)) {
+        return Err(Refusal::unread(&format!(
+            "how often the owner chose the connector of plugin {plugin} runs does not read"
+        )));
     }
+    let paused = match paused {
+        0 => false,
+        1 => true,
+        _ => {
+            return Err(Refusal::unread(&format!(
+                "whether the connector of plugin {plugin} is paused does not read"
+            )));
+        }
+    };
+    Ok(Chosen {
+        paused,
+        run_requested_at: asked,
+        run_every_minutes: every,
+    })
 }
 
 fn pending_count(tx: &Transaction<'_>, plugin: &str, at: &str) -> Result<i64> {
@@ -167,6 +214,9 @@ fn answered(tx: &Transaction<'_>, held: &Held, at: &str) -> Result<Value> {
         "mapping_version": mapping_version,
         "rewrites": rewrites,
         "previews": pending_count(tx, &held.name, at)?,
+        "run_every_minutes": held.every(),
+        "run_every_minutes_default": held.declared_every,
+        "run_every_minutes_set": held.chosen_every,
     }))
 }
 
@@ -215,12 +265,75 @@ pub async fn run(app: &App, caller: &Caller, name: String) -> Result<Value> {
     .await
 }
 
+pub async fn set_interval(app: &App, caller: &Caller, name: String, minutes: i64) -> Result<Value> {
+    app.write(caller, INTERVAL_SET, move |unit| {
+        let mut held = held(unit.tx(), &unit.caller, &name, Door::Owner)?;
+        if held.chosen_every != Some(minutes) {
+            unit.tx().execute(
+                "UPDATE plugin_connectors SET run_every_minutes = ?2, updated_at = ?3 \
+                 WHERE plugin = ?1",
+                params![held.name, minutes, unit.at],
+            )?;
+            unit.audit(
+                "plugin",
+                &held.name,
+                Some(json!({ "every_minutes": minutes })),
+            )?;
+            held.chosen_every = Some(minutes);
+        }
+        answered(unit.tx(), &held, &unit.at)
+    })
+    .await
+}
+
+pub async fn clear_interval(app: &App, caller: &Caller, name: String) -> Result<Value> {
+    app.write(caller, INTERVAL_CLEARED, move |unit| {
+        let mut held = held(unit.tx(), &unit.caller, &name, Door::Owner)?;
+        if held.chosen_every.is_some() {
+            unit.tx().execute(
+                "UPDATE plugin_connectors SET run_every_minutes = NULL, updated_at = ?2 \
+                 WHERE plugin = ?1",
+                params![held.name, unit.at],
+            )?;
+            unit.audit("plugin", &held.name, None)?;
+            held.chosen_every = None;
+        }
+        answered(unit.tx(), &held, &unit.at)
+    })
+    .await
+}
+
+pub fn interval_of(body: &Map<String, Value>) -> Result<i64> {
+    let mut problems: Vec<Problem> = body
+        .keys()
+        .filter(|key| key.as_str() != "every_minutes")
+        .map(|key| problem(key, "The body takes only every_minutes."))
+        .collect();
+    let minutes = body
+        .get("every_minutes")
+        .and_then(Value::as_i64)
+        .filter(|minutes| plugin_connector::is_run_interval(*minutes));
+    if minutes.is_none() {
+        problems.push(problem(
+            "every_minutes",
+            "every_minutes must be a whole number from 5 to 1440. To go back to the plugin's own interval, delete the choice.",
+        ));
+    }
+    match minutes {
+        Some(minutes) if problems.is_empty() => Ok(minutes),
+        _ => Err(invalid(
+            "The interval is not one a connector runs at",
+            &problems,
+        )),
+    }
+}
+
 /// Clears the plugin's run request only when the run names that same instant.
 pub(crate) fn run_reported(tx: &Transaction<'_>, source: &str, acted_on: &str) -> Result<()> {
     let Some(plugin) = connector_hosts::plugin_holding(tx, source)? else {
         return Ok(());
     };
-    let (_, Some(asked)) = chosen(tx, &plugin)? else {
+    let Some(asked) = chosen(tx, &plugin)?.run_requested_at else {
         return Ok(());
     };
     if Stamp::read(acted_on)? == Stamp::read(&asked)? {
@@ -677,10 +790,19 @@ pub async fn answer_preview(
     .await
 }
 
-pub(crate) fn for_host(tx: &Transaction<'_>, plugin: &str) -> Result<Map<String, Value>> {
-    let (paused, asked) = chosen(tx, plugin)?;
+pub(crate) fn for_host(
+    tx: &Transaction<'_>,
+    plugin: &str,
+    manifest: &Map<String, Value>,
+) -> Result<Map<String, Value>> {
+    let owner = chosen(tx, plugin)?;
+    let every = match owner.run_every_minutes {
+        Some(chosen) => chosen,
+        None => declared_every(plugin, manifest)?,
+    };
     let mut members = Map::new();
-    members.insert("paused".into(), paused.into());
-    members.insert("run_requested_at".into(), asked.into());
+    members.insert("paused".into(), owner.paused.into());
+    members.insert("run_requested_at".into(), owner.run_requested_at.into());
+    members.insert("run_every_minutes".into(), every.into());
     Ok(members)
 }

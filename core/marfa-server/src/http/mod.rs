@@ -183,6 +183,10 @@ fn connector_host_doors() -> Routes {
         .route("/plugins/{name}/connector/resume", post(plugins::resume))
         .route("/plugins/{name}/connector/run", post(plugins::run))
         .route(
+            "/plugins/{name}/connector/interval",
+            put(plugins::set_interval).delete(plugins::clear_interval),
+        )
+        .route(
             "/plugins/{name}/connector/previews",
             post(plugins::request_preview).get(plugins::previews),
         )
