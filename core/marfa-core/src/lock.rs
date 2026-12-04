@@ -12,6 +12,8 @@ pub(crate) const DIRECTORY_LOCK: &str = "core.sqlite.writer-lock";
 
 const OPENS: usize = 3;
 
+const RETRY_FOR: std::time::Duration = std::time::Duration::from_millis(500);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Handle {
     Writer,
@@ -116,13 +118,7 @@ impl WriterLock {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         probe.busy_timeout(std::time::Duration::ZERO)?;
-        match probe.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
-            row.get::<_, i64>(0)
-        }) {
-            Ok(_) => Ok(false),
-            Err(error) if is_busy(&error) => Ok(true),
-            Err(error) => Err(error.into()),
-        }
+        exclusively_held(&probe)
     }
 
     fn claim_connection(
@@ -130,25 +126,42 @@ impl WriterLock {
         place: Option<Place<'_>>,
         stat: &dyn Fn() -> std::io::Result<()>,
     ) -> Result<Option<Self>, CoreError> {
-        // Zero: waiting would make a second opener hang instead of being told
-        // it may only read.
+        // Zero: waiting inside SQLite would make a second opener hang
+        // instead of being told it may only read.
         claim.busy_timeout(std::time::Duration::from_millis(0))?;
-        match claim.execute_batch("BEGIN EXCLUSIVE") {
-            Ok(()) if name_moved(&claim, stat)? => Ok(None),
-            Ok(()) => Ok(Some(WriterLock {
-                _claim: Mutex::new(Some(claim)),
-                handle: Handle::Writer,
-                opened_to_read: false,
-                _with: None,
-            })),
-            Err(error) if is_busy(&error) => Ok(Some(WriterLock::reader())),
-            // SQLite reads the name's mode to make the journal, so a name
-            // that is gone fails the claim instead. A failure the name's
-            // absence does not explain is the claim's own.
-            Err(error) => match name_moved(&claim, stat) {
-                Ok(true) => Ok(None),
-                Ok(false) | Err(_) => Err(crate::store::on_volume(error, place)),
-            },
+        let started = std::time::Instant::now();
+        loop {
+            match claim.execute_batch("BEGIN EXCLUSIVE") {
+                Ok(()) if name_moved(&claim, stat)? => return Ok(None),
+                Ok(()) => {
+                    return Ok(Some(WriterLock {
+                        _claim: Mutex::new(Some(claim)),
+                        handle: Handle::Writer,
+                        opened_to_read: false,
+                        _with: None,
+                    }));
+                }
+                // A writer's exclusive lock refuses a read. Another claim
+                // still taking its locks does not, and gives them up in a
+                // moment, so the role is asked for again.
+                Err(error) if is_busy(&error) => {
+                    if exclusively_held(&claim)? || started.elapsed() >= RETRY_FOR {
+                        return Ok(Some(WriterLock::reader()));
+                    }
+                    std::thread::sleep(std::time::Duration::from_micros(
+                        200 + u64::from(started.elapsed().subsec_nanos() % 800),
+                    ));
+                }
+                // SQLite reads the name's mode to make the journal, so a name
+                // that is gone fails the claim instead. A failure the name's
+                // absence does not explain is the claim's own.
+                Err(error) => {
+                    return match name_moved(&claim, stat) {
+                        Ok(true) => Ok(None),
+                        Ok(false) | Err(_) => Err(crate::store::on_volume(error, place)),
+                    };
+                }
+            }
         }
     }
 
@@ -289,6 +302,17 @@ pub(crate) fn moved(_claim: &Connection) -> Result<bool, CoreError> {
     Ok(false)
 }
 
+/// A reader's own lock is shared, so only a lock that refuses a read is the writer's.
+fn exclusively_held(connection: &Connection) -> Result<bool, CoreError> {
+    match connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+        row.get::<_, i64>(0)
+    }) {
+        Ok(_) => Ok(false),
+        Err(error) if is_busy(&error) => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn is_busy(error: &rusqlite::Error) -> bool {
     matches!(
         error.sqlite_error_code(),
@@ -400,8 +424,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn of_two_claims_creating_a_lock_file_at_once_the_writer_holds_it() {
-        let witnessed = std::sync::atomic::AtomicUsize::new(0);
+    fn of_two_claims_creating_a_lock_file_at_once_one_is_the_writer() {
         for _ in 0..200 {
             let (_temp, state) = state();
             let vfs = crate::directory_vfs::DirectoryVfs::new(state.file()).unwrap();
@@ -421,19 +444,12 @@ mod tests {
                 .iter()
                 .filter(|claim| claim.handle() == Handle::Writer)
                 .count();
-            assert!(writers <= 1, "two claims were the writer");
-            if writers == 1 {
-                witnessed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                assert!(
-                    WriterLock::held_named(&vfs, "request-lock").unwrap(),
-                    "a claim reported the writer role without holding the lock"
-                );
-            }
+            assert_eq!(writers, 1, "two claims were not one writer and one reader");
+            assert!(
+                WriterLock::held_named(&vfs, "request-lock").unwrap(),
+                "a claim reported the writer role without holding the lock"
+            );
         }
-        assert!(
-            witnessed.load(std::sync::atomic::Ordering::SeqCst) > 0,
-            "no round had a writer, so nothing was checked"
-        );
     }
 
     #[cfg(unix)]
@@ -749,6 +765,69 @@ mod tests {
 
         assert_eq!(chosen.code(), "reading_handle");
         assert_eq!(lost.code(), "reading_handle");
+    }
+
+    /// A connection holding the shared lock a claim takes first, and nothing more.
+    #[cfg(unix)]
+    fn glancing(store: &Path) -> Connection {
+        let glance = Connection::open(lock_path(store)).unwrap();
+        glance.execute_batch("BEGIN").unwrap();
+        glance
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        glance
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_beside_a_momentary_shared_lock_is_the_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("core.sqlite");
+        drop(WriterLock::claim(Some(&store)).unwrap());
+        let glance = glancing(&store);
+        let claim = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                drop(glance);
+            });
+            WriterLock::claim(Some(&store)).unwrap()
+        });
+        assert_eq!(
+            claim.handle(),
+            Handle::Writer,
+            "a shared lock held for a moment kept the writer role from the only opener"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_beside_a_shared_lock_that_stays_is_a_reader_within_the_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("core.sqlite");
+        drop(WriterLock::claim(Some(&store)).unwrap());
+        let _glance = glancing(&store);
+        let started = std::time::Instant::now();
+        let claim = WriterLock::claim(Some(&store)).unwrap();
+        assert_eq!(claim.handle(), Handle::Reader);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_claim_beside_a_live_writer_is_a_reader_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("core.sqlite");
+        let writer = WriterLock::claim(Some(&store)).unwrap();
+        assert_eq!(writer.handle(), Handle::Writer);
+        let started = std::time::Instant::now();
+        let claim = WriterLock::claim(Some(&store)).unwrap();
+        assert_eq!(claim.handle(), Handle::Reader);
+        assert!(
+            started.elapsed() < RETRY_FOR / 2,
+            "a live writer made the second opener wait"
+        );
     }
 
     #[test]
