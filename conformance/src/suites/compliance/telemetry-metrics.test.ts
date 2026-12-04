@@ -7,11 +7,8 @@ import {
   type FreshServer,
   stopFreshServers,
 } from "../../utils/fresh-server.js";
-import {
-  startFaultSinks,
-  until,
-  type FaultSinks,
-} from "../../utils/fault-sinks.js";
+import { startFaultSinks, type FaultSinks } from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server collects metrics once a minute, which no fixture waits for: a stop sends one last collection, so each case reads what arrived once the server has stopped.
 const receivers: { close(): Promise<void> }[] = [];
@@ -337,7 +334,7 @@ describe("the metrics", () => {
 
   it(
     "send metrics as the stored settings say whatever OTEL_* variables the environment sets",
-    async () => {
+    async ({ signal }) => {
       const sinks = await receiver();
       const planted = await receiver();
       const plantedOrigin =
@@ -359,8 +356,10 @@ describe("the metrics", () => {
       expect(missing.status).toBe(404);
       // A log record of a failed read leaves a second after its request, far past
       // the planted interval of a tenth of a second.
-      await until("the log record", () =>
-        sinks.logRecords.length > 0 ? true : undefined,
+      await pollUntil(
+        "the log record",
+        () => (sinks.logRecords.length > 0 ? true : undefined),
+        signal,
       );
       expect(sinks.metrics).toEqual([]);
       await server.stop();

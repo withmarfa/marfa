@@ -97,26 +97,31 @@ describe("a replication run that is bounded by count", () => {
   const sizes = [100, 200, 400];
   let hashes: string[] = [];
 
-  it("copies at most the batch, answers what it did, and runs again on its own for the rest", async () => {
+  it("copies at most the batch, answers what it did, and runs again on its own for the rest", async ({
+    signal,
+  }) => {
     hashes = await leaveBacklog(
       operator,
       working,
       sizes.map((size) => bytesOf(`blob of ${String(size)}`, size)),
+      signal,
     );
     for (const hash of hashes) {
       expect((await operator.listBlobCopies(hash)).data.data).toHaveLength(1);
     }
 
-    const run = await runJob(operator, "blob-replicate");
+    const run = await runJob(operator, "blob-replicate", signal);
 
     expect(run.result.copied).toBe(2);
     expect(run.result.remaining).toBe(1);
     expect([300, 500, 600]).toContain(run.result.bytes);
 
-    await whenCopied(operator, hashes);
+    await whenCopied(operator, hashes, signal);
   });
 
-  it("checks no more copies than the batch in one run, least recently checked first and across the stores", async () => {
+  it("checks no more copies than the batch in one run, least recently checked first and across the stores", async ({
+    signal,
+  }) => {
     const stores = (await operator.listBlobStores()).data.data;
     const order = [...hashes].sort().flatMap((hash) =>
       stores
@@ -141,7 +146,7 @@ describe("a replication run that is bounded by count", () => {
 
     expect((await stamped()).size).toBe(0);
     for (const [index, copy] of order.entries()) {
-      const run = await runJob(operator, "blob-integrity");
+      const run = await runJob(operator, "blob-integrity", signal);
       expect(run.result).toEqual({
         verified: 1,
         struck: 0,
@@ -161,7 +166,7 @@ describe("a replication run that is bounded by count", () => {
       const before = await stamped();
       const key = `${copy.hash} ${copy.store}`;
       await pastInstant(before.get(key)!);
-      const run = await runJob(operator, "blob-integrity");
+      const run = await runJob(operator, "blob-integrity", signal);
       expect(run.result.verified).toBe(1);
       const after = await stamped();
       expect(after.get(key)! > before.get(key)!).toBe(true);
@@ -203,26 +208,38 @@ describe("a replication run that is bounded by bytes", () => {
     }));
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  it("copies a blob larger than the bound when it is the run's first, and nothing more", async () => {
-    const hashes = await leaveBacklog(operator, working, [
-      bytesOf("a blob larger than the bound", 300),
-    ]);
-    const run = await runJob(operator, "blob-replicate");
+  it("copies a blob larger than the bound when it is the run's first, and nothing more", async ({
+    signal,
+  }) => {
+    const hashes = await leaveBacklog(
+      operator,
+      working,
+      [bytesOf("a blob larger than the bound", 300)],
+      signal,
+    );
+    const run = await runJob(operator, "blob-replicate", signal);
     expect(run.result).toEqual({ copied: 1, bytes: 300, remaining: 0 });
-    await whenCopied(operator, hashes);
+    await whenCopied(operator, hashes, signal);
   });
 
-  it("stops before the blob that would push the copied bytes past the bound", async () => {
-    const hashes = await leaveBacklog(operator, working, [
-      bytesOf("the first of two at the bound", 100),
-      bytesOf("the second of two at the bound", 100),
-      new TextEncoder().encode("x"),
-    ]);
+  it("stops before the blob that would push the copied bytes past the bound", async ({
+    signal,
+  }) => {
+    const hashes = await leaveBacklog(
+      operator,
+      working,
+      [
+        bytesOf("the first of two at the bound", 100),
+        bytesOf("the second of two at the bound", 100),
+        new TextEncoder().encode("x"),
+      ],
+      signal,
+    );
 
-    const run = await runJob(operator, "blob-replicate");
+    const run = await runJob(operator, "blob-replicate", signal);
 
     expect(run.result).toEqual({ copied: 2, bytes: 200, remaining: 1 });
-    await whenCopied(operator, hashes);
+    await whenCopied(operator, hashes, signal);
   });
 });
 
@@ -236,10 +253,13 @@ describe("an integrity run that is bounded by bytes", () => {
     }));
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  async function uploadAndCopy(bytes: Uint8Array): Promise<string> {
+  async function uploadAndCopy(
+    bytes: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<string> {
     const upload = await working.uploadBlob(bytes, "text/plain");
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
-    await whenCopied(operator, [upload.data.hash]);
+    await whenCopied(operator, [upload.data.hash], signal);
     return upload.data.hash;
   }
 
@@ -248,12 +268,15 @@ describe("an integrity run that is bounded by bytes", () => {
     return rows.filter((row) => row.verified_at === null).length;
   }
 
-  it("checks a copy larger than the bound when it is the run's first, and nothing more", async () => {
+  it("checks a copy larger than the bound when it is the run's first, and nothing more", async ({
+    signal,
+  }) => {
     const big = await uploadAndCopy(
       bytesOf("a copy larger than the bound", 300),
+      signal,
     );
     for (const left of [1, 0]) {
-      const run = await runJob(operator, "blob-integrity");
+      const run = await runJob(operator, "blob-integrity", signal);
       expect(run.result).toEqual({
         verified: 1,
         struck: 0,
@@ -264,7 +287,9 @@ describe("an integrity run that is bounded by bytes", () => {
     }
   });
 
-  it("stops before the copy that would push the bytes read past the bound", async () => {
+  it("stops before the copy that would push the bytes read past the bound", async ({
+    signal,
+  }) => {
     const candidates = Array.from({ length: 94 }, (_, i) =>
       new TextEncoder().encode(String.fromCharCode(0x21 + i)),
     );
@@ -274,10 +299,10 @@ describe("an integrity run that is bounded by bytes", () => {
       larger = bytesOf("two copies that read the bound exactly", 100);
       smaller = candidates.find((each) => sha256(each) > sha256(larger));
     }
-    const first = await uploadAndCopy(larger);
-    const second = await uploadAndCopy(smaller);
+    const first = await uploadAndCopy(larger, signal);
+    const second = await uploadAndCopy(smaller, signal);
 
-    const bound = await runJob(operator, "blob-integrity");
+    const bound = await runJob(operator, "blob-integrity", signal);
     expect(bound.result).toEqual({
       verified: 2,
       struck: 0,
@@ -287,7 +312,7 @@ describe("an integrity run that is bounded by bytes", () => {
     expect(await unverified(first)).toBe(0);
     expect(await unverified(second)).toBe(2);
 
-    const rest = await runJob(operator, "blob-integrity");
+    const rest = await runJob(operator, "blob-integrity", signal);
     expect(rest.result).toEqual({
       verified: 2,
       struck: 0,
@@ -301,7 +326,7 @@ describe("an integrity run that is bounded by bytes", () => {
 describe("an integrity run while the disk store cannot be reached", () => {
   it(
     "checks the copies of a store that can answer when another cannot be reached",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot(
         "blob-store-unreachable-others",
         { MARFA_TEST_TUNING: "blob_integrity_batch=3" },
@@ -315,7 +340,7 @@ describe("an integrity run while the disk store cannot be reached", () => {
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         hashes.push(upload.data.hash);
       }
-      await whenCopied(operator, hashes);
+      await whenCopied(operator, hashes, signal);
       const stores = (await operator.listBlobStores()).data.data;
       const disk = stores.find((store) => store.kind === "disk")!;
       const s3 = stores.find((store) => store.kind === "s3")!;
@@ -323,7 +348,7 @@ describe("an integrity run while the disk store cannot be reached", () => {
       await server.setFault("store-check-deadline=200");
       await server.setFault("hold:blob-read");
       try {
-        const run = await runJob(operator, "blob-integrity");
+        const run = await runJob(operator, "blob-integrity", signal);
         expect(run.result).toEqual({
           verified: 3,
           struck: 0,
@@ -354,7 +379,7 @@ describe("an integrity run while the disk store cannot be reached", () => {
 describe("a replication run over a copy that does not hash to its name", () => {
   it(
     "records no copy for bytes that do not hash to the blob's name",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot(
         "blob-store-replicate-verifies",
         {},
@@ -363,15 +388,15 @@ describe("a replication run over a copy that does not hash to its name", () => {
       const upload = await working.uploadBlob(content, "text/plain");
       expect(upload.status, JSON.stringify(upload.error)).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
-      await replicationIdle(operator);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
       const stores = (await operator.listBlobStores()).data.data;
       const s3 = stores.find((store) => store.kind === "s3")!;
       const disk = stores.find((store) => store.kind === "disk")!;
       expect((await operator.deleteBlobCopy(hash, s3.id)).status).toBe(200);
 
       await damageBlobs(server, [hash]);
-      const refused = await runJob(operator, "blob-replicate");
+      const refused = await runJob(operator, "blob-replicate", signal);
       expect(refused.result.copied).toBe(0);
       expect(refused.result.bytes).toBe(0);
       expect(
@@ -383,7 +408,7 @@ describe("a replication run over a copy that does not hash to its name", () => {
       // The witness: the same run with the right bytes on the disk records
       // the object store's copy.
       await server.clearFault("damage:blob");
-      const placed = await runJob(operator, "blob-replicate");
+      const placed = await runJob(operator, "blob-replicate", signal);
       expect(placed.result).toEqual({ copied: 1, bytes: 120, remaining: 0 });
       expect(
         (await operator.listBlobCopies(hash)).data.data
@@ -398,7 +423,7 @@ describe("a replication run over a copy that does not hash to its name", () => {
 describe("an integrity run over the object store's copies", () => {
   it(
     "strikes an object-store copy that is missing or not as long as the blob",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-integrity-s3", {});
       const s3 = await objectStoreOf(operator);
       const { objects } = s3;
@@ -421,8 +446,8 @@ describe("an integrity run over the object store's copies", () => {
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         hashes[name as keyof typeof blobs] = upload.data.hash;
       }
-      await whenCopied(operator, Object.values(hashes));
-      await replicationIdle(operator);
+      await whenCopied(operator, Object.values(hashes), signal);
+      await replicationIdle(operator, signal);
 
       await objects.send(
         new DeleteObjectCommand({
@@ -449,7 +474,7 @@ describe("an integrity run over the object store's copies", () => {
         );
       }
 
-      const run = await runJob(operator, "blob-integrity");
+      const run = await runJob(operator, "blob-integrity", signal);
       expect(run.result).toEqual({
         verified: 7,
         struck: 3,
@@ -491,7 +516,7 @@ describe("an integrity run over the object store's copies", () => {
 describe("an object store's copies of one blob", () => {
   it(
     "writes each object-store copy of a blob to an object of its own",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-object-per-write", {
         MARFA_BLOB_CLEANUP_ENABLED: "false",
       });
@@ -502,15 +527,15 @@ describe("an object store's copies of one blob", () => {
       );
       expect(upload.status, JSON.stringify(upload.error)).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
-      await replicationIdle(operator);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
       const first = await s3.keysOf(hash);
       expect(first).toHaveLength(1);
 
       const dropped = await operator.deleteBlobCopy(hash, s3.id);
       expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
       expect(await s3.keysOf(hash)).toEqual([]);
-      const run = await runJob(operator, "blob-replicate");
+      const run = await runJob(operator, "blob-replicate", signal);
       expect(run.result).toMatchObject({ copied: 1, remaining: 0 });
 
       const second = await s3.keysOf(hash);
@@ -526,7 +551,7 @@ describe("an object store's copies of one blob", () => {
 describe("an object store's answer for an object it did not write", () => {
   it(
     "names the store in each object and takes no answer for an object that does not name it",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-object-writer", {
         MARFA_BLOB_CLEANUP_ENABLED: "false",
       });
@@ -539,8 +564,8 @@ describe("an object store's answer for an object it did not write", () => {
       const upload = await working.uploadBlob(content, "text/plain");
       expect(upload.status, JSON.stringify(upload.error)).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
-      await replicationIdle(operator);
+      await whenCopied(operator, [hash], signal);
+      await replicationIdle(operator, signal);
       const [object] = await s3.keysOf(hash);
       const head = await s3.objects.send(
         new HeadObjectCommand({ Bucket: bucket, Key: object }),
@@ -555,7 +580,7 @@ describe("an object store's answer for an object it did not write", () => {
         (await operator.listBlobCopies(hash)).data.data.find(
           (row) => row.store_id === store,
         );
-      const first = await runJob(operator, "blob-integrity");
+      const first = await runJob(operator, "blob-integrity", signal);
       expect(first.result).toMatchObject({ verified: 2, unreachable: 0 });
       const stamped = (await copyIn(s3.id))?.verified_at;
       expect(stamped).toEqual(expect.any(String));
@@ -566,7 +591,7 @@ describe("an object store's answer for an object it did not write", () => {
       const refused = await operator.deleteBlobCopy(hash, disk.id);
       expect(refused.status, JSON.stringify(refused.error)).toBe(409);
       expect(refused.error?.error.code).toBe("copies_below_minimum");
-      const checked = await runJob(operator, "blob-integrity");
+      const checked = await runJob(operator, "blob-integrity", signal);
       expect(checked.result).toMatchObject({
         verified: 1,
         struck: 0,
@@ -586,7 +611,7 @@ describe("an object store's answer for an object it did not write", () => {
           Metadata: { "marfa-store": s3.id },
         }),
       );
-      const again = await runJob(operator, "blob-integrity");
+      const again = await runJob(operator, "blob-integrity", signal);
       expect(again.result).toMatchObject({
         verified: 2,
         struck: 0,
@@ -604,7 +629,7 @@ describe("an object store's answer for an object it did not write", () => {
 describe("an object store that answers with another store's marker", () => {
   it(
     "changes no copy on the answers of an object store that holds another store's marker",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-not-itself", {
         MARFA_BLOB_CLEANUP_ENABLED: "false",
       });
@@ -619,8 +644,8 @@ describe("an object store that answers with another store's marker", () => {
       );
       expect(kept.status, JSON.stringify(kept.error)).toBe(201);
       const first = kept.data.hash;
-      await whenCopied(operator, [first]);
-      await replicationIdle(operator);
+      await whenCopied(operator, [first], signal);
+      await replicationIdle(operator, signal);
       const [object] = await s3.keysOf(first);
       const marker = await (
         await s3.objects.send(
@@ -646,15 +671,15 @@ describe("an object store that answers with another store's marker", () => {
       );
       expect(later.status, JSON.stringify(later.error)).toBe(201);
       const second = later.data.hash;
-      await replicationIdle(operator);
-      const copied = await runJob(operator, "blob-replicate", "failed");
+      await replicationIdle(operator, signal);
+      const copied = await runJob(operator, "blob-replicate", signal, "failed");
       expect(copied.result).toMatchObject({ copied: 0, remaining: 1 });
       expect(await storesOf(second)).toEqual([disk.id]);
 
       const refused = await operator.deleteBlobCopy(first, disk.id);
       expect(refused.status, JSON.stringify(refused.error)).toBe(409);
       expect(refused.error?.error.code).toBe("copies_below_minimum");
-      const stamped = await runJob(operator, "blob-integrity");
+      const stamped = await runJob(operator, "blob-integrity", signal);
       expect(stamped.result).toMatchObject({ verified: 2, unreachable: 1 });
       const copy = (await operator.listBlobCopies(first)).data.data.find(
         (row) => row.store_id === s3.id,
@@ -664,7 +689,7 @@ describe("an object store that answers with another store's marker", () => {
       await s3.objects.send(
         new DeleteObjectCommand({ Bucket: bucket, Key: object }),
       );
-      const checked = await runJob(operator, "blob-integrity");
+      const checked = await runJob(operator, "blob-integrity", signal);
       expect(checked.result).toMatchObject({ struck: 0, unreachable: 1 });
       expect(await storesOf(first)).toEqual(both);
 
@@ -673,10 +698,10 @@ describe("an object store that answers with another store's marker", () => {
       await s3.objects.send(
         new PutObjectCommand({ Bucket: bucket, Key: s3.marker, Body: marker }),
       );
-      const struck = await runJob(operator, "blob-integrity");
+      const struck = await runJob(operator, "blob-integrity", signal);
       expect(struck.result).toMatchObject({ struck: 1, unreachable: 0 });
       expect(await storesOf(first)).toEqual([disk.id]);
-      const replicated = await runJob(operator, "blob-replicate");
+      const replicated = await runJob(operator, "blob-replicate", signal);
       expect(replicated.result).toMatchObject({ copied: 2, remaining: 0 });
       expect(await storesOf(first)).toEqual(both);
       expect(await storesOf(second)).toEqual(both);

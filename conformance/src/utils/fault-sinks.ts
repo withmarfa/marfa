@@ -45,8 +45,7 @@ export interface FaultSinks {
   close(): Promise<void>;
 }
 
-export const COLLECTOR_BUDGET_MS = 60_000;
-export const COLLECTOR_TEST_TIMEOUT_MS = COLLECTOR_BUDGET_MS + 15_000;
+export const COLLECTOR_TEST_TIMEOUT_MS = 75_000;
 
 export const CAPTURE_V1 = "/i/v1/analytics/events";
 
@@ -219,20 +218,6 @@ export async function startFaultSinks(): Promise<FaultSinks> {
       });
     },
   };
-}
-
-export async function until<T>(
-  what: string,
-  read: () => T | undefined | Promise<T | undefined>,
-  budgetMs = 15_000,
-): Promise<T> {
-  const deadline = Date.now() + budgetMs;
-  for (;;) {
-    const found = await read();
-    if (found !== undefined) return found;
-    if (Date.now() > deadline) throw new Error(`${what} never arrived`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
 }
 
 export function expectFixedFailure(

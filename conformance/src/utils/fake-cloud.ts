@@ -5,7 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { fileURLToPath } from "node:url";
-import { waitFor } from "./wait.js";
+import { pollUntil } from "./wait.js";
 
 /** A stand-in for Marfa Cloud's link API, on loopback. Run on its own with `tsx src/utils/fake-cloud.ts --port <port>`; a test drives it through its methods, or `POST /_fake/<action>`. */
 export interface FakeCloud {
@@ -29,7 +29,7 @@ export interface FakeCloud {
   rotateToken(): string;
   down(): void;
   up(): void;
-  waitFor(path: string, count?: number, timeoutMs?: number): Promise<void>;
+  waitFor(path: string, signal: AbortSignal, count?: number): Promise<void>;
   answers(credential: string): number;
   close(): Promise<void>;
 }
@@ -529,14 +529,14 @@ export async function fakeCloud(
     },
     down: () => control.down!(null),
     up: () => control.up!(null),
-    async waitFor(path, count = 1, timeoutMs = 30_000) {
-      await waitFor(
+    async waitFor(path, signal, count = 1) {
+      await pollUntil(
         `${String(count)} requests to ${path} at the fake Cloud`,
         async () =>
           requests.filter((each) => each.path === path).length >= count
             ? true
             : undefined,
-        timeoutMs,
+        signal,
       );
     },
     answers(credential) {

@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { afterEach, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { bootFreshServer, type FreshServer } from "../../utils/fresh-server.js";
 
 let server: FreshServer | undefined;
@@ -60,22 +60,28 @@ async function delivery(answer: boolean) {
   return { writer, subscription: subscription.data.id, bodies };
 }
 
-it("records a webhook delivery released by shutdown before closing storage", async () => {
+it("records a webhook delivery released by shutdown before closing storage", async ({
+  signal,
+}) => {
   const { writer, subscription, bodies } = await delivery(true);
   // A second event gives the completed first delivery as a witness.
-  await waitFor("the first delivery record", async () => {
-    const first = await writer.listWebhookDeliveries(subscription);
-    return first.data.data.some((row) => row.status === "succeeded")
-      ? true
-      : undefined;
-  });
+  await pollUntil(
+    "the first delivery record",
+    async () => {
+      const first = await writer.listWebhookDeliveries(subscription);
+      return first.data.data.some((row) => row.status === "succeeded")
+        ? true
+        : undefined;
+    },
+    signal,
+  );
   await server!.setFault("hold:webhook:response");
   const item = await writer.createItem({
     type: "core.note",
     properties: { body: "held delivery" },
   });
   expect(item.status).toBe(201);
-  await server!.waitForHold("hold:webhook:response");
+  await server!.waitForHold("hold:webhook:response", signal);
   const before = await writer.listWebhookDeliveries(subscription);
   expect(before.data.data.some((row) => row.status === "succeeded")).toBe(true);
   expect(before.data.data.some((row) => row.status === "pending")).toBe(true);

@@ -6,7 +6,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own: the export spools what it has read into the disk store's `tmp` folder before its first byte, and that counts against the reserve.
 const MiB = 1024 * 1024;
@@ -58,7 +58,9 @@ describe("an archive export held to the reserve", () => {
     expect(names).toContain("items.ndjson.gz");
   });
 
-  it("is refused 507 insufficient_storage before any archive byte, naming the reserve and the room, and leaves nothing on disk", async () => {
+  it("is refused 507 insufficient_storage before any archive byte, naming the reserve and the room, and leaves nothing on disk", async ({
+    signal,
+  }) => {
     const available = RESERVE - 1;
     await server.setFault(`free:blobs=${String(available)}`);
     const response = await exportArchive();
@@ -71,8 +73,10 @@ describe("an archive export held to the reserve", () => {
       reserve_bytes: RESERVE,
       available_bytes: available,
     });
-    await waitFor("the spool to empty", () =>
-      spooled().then((files) => (files.length === 0 ? true : undefined)),
+    await pollUntil(
+      "the spool to empty",
+      () => spooled().then((files) => (files.length === 0 ? true : undefined)),
+      signal,
     );
   });
 });

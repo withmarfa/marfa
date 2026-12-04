@@ -10,7 +10,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { diskHolds, spooled, spooledBytes } from "../../utils/store-faults.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, with the volume room the fixtures choose through the target interface's `free` fault.
 const MiB = 1024 * 1024;
@@ -137,7 +137,9 @@ describe("an upload whose body declares no length", () => {
     expect(await diskHolds(server.controlSocket, blobHash(body))).toBe(true);
   });
 
-  it("is answered 507 insufficient_storage and leaves nothing when the volume falls inside the reserve as the bytes arrive", async () => {
+  it("is answered 507 insufficient_storage and leaves nothing when the volume falls inside the reserve as the bytes arrive", async ({
+    signal: tested,
+  }) => {
     await room({ database: 1024 * MiB, blobs: 1024 * MiB });
     expect(await spooled(server.controlSocket)).toEqual([]);
     const whole = Buffer.concat([
@@ -152,7 +154,7 @@ describe("an upload whose body declares no length", () => {
         for (let part = 0; part < 4; part++) await write(bytes(MiB / 2, 11));
         // Client writes only prove socket progress. Wait for the server to
         // admit this upload and spool its initial bytes before filling the volume.
-        await waitFor(
+        await pollUntil(
           "the upload to spool its initial 2 MiB",
           async () => {
             signal.throwIfAborted();
@@ -160,7 +162,7 @@ describe("an upload whose body declares no length", () => {
               ? true
               : undefined;
           },
-          10_000,
+          tested,
         );
         signal.throwIfAborted();
         await server.setFault(`free:blobs=${String(RESERVE - 1)}`);
@@ -177,8 +179,11 @@ describe("an upload whose body declares no length", () => {
       available_bytes: RESERVE - 1,
     });
 
-    await waitFor("the spool to empty", async () =>
-      (await spooled(server.controlSocket)).length === 0 ? true : undefined,
+    await pollUntil(
+      "the spool to empty",
+      async () =>
+        (await spooled(server.controlSocket)).length === 0 ? true : undefined,
+      tested,
     );
     expect(await diskHolds(server.controlSocket, blobHash(whole))).toBe(false);
   });
@@ -204,7 +209,9 @@ describe("a restore whose archive inflates past the room", () => {
       [{ data: entry, mime_type: "application/octet-stream" }],
     );
 
-  it("is answered 507 insufficient_storage and writes no item and no blob when an entry would take the volume inside the reserve", async () => {
+  it("is answered 507 insufficient_storage and writes no item and no blob when an entry would take the volume inside the reserve", async ({
+    signal,
+  }) => {
     const body = archive();
     // The blob entry needs 6 MiB, and the volume has 5 MiB.
     await room({ database: 1024 * MiB, blobs: 5 * MiB });
@@ -214,8 +221,11 @@ describe("a restore whose archive inflates past the room", () => {
     expect((await working.getItem(itemId)).status).toBe(404);
     expect((await operator.downloadBlob(entryHash)).status).toBe(404);
     expect(await diskHolds(server.controlSocket, entryHash)).toBe(false);
-    await waitFor("the spool to empty", async () =>
-      (await spooled(server.controlSocket)).length === 0 ? true : undefined,
+    await pollUntil(
+      "the spool to empty",
+      async () =>
+        (await spooled(server.controlSocket)).length === 0 ? true : undefined,
+      signal,
     );
   });
 

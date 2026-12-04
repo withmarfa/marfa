@@ -67,7 +67,9 @@ function conditionalList(reachHeader: string, tag: string): Promise<Response> {
 }
 
 describe("a conditional read while a write that changes the reach lands", () => {
-  it("answers 409, or an answer that is wholly before the write or wholly after it", async () => {
+  it("answers 409, or an answer that is wholly before the write or wholly after it", async ({
+    signal,
+  }) => {
     const tag = "coherence";
     const made = await working.createItem({
       type: "core.note",
@@ -86,7 +88,7 @@ describe("a conditional read while a write that changes the reach lands", () => 
 
     await server.setFault("hold:read-snapshot");
     const reading = conditionalList(before, tag);
-    await server.waitForHold("hold:read-snapshot");
+    await server.waitForHold("hold:read-snapshot", signal);
 
     const moved = await working.updateItem(item.id, {
       version: item.version,

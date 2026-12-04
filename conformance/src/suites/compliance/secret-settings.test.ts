@@ -24,7 +24,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { listened } from "../../utils/refused-boot.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
 const SECRET = "object_store_secret_access_key";
@@ -73,7 +73,7 @@ async function config(server: FreshServer): Promise<Record<string, unknown>> {
 describe("a secret setting", () => {
   it(
     "is shown back nowhere: no answer, refusal, audit entry, log, export, backup or database page holds its value, where a setting that is no secret is shown",
-    async () => {
+    async ({ signal }) => {
       const endpoint = process.env.MARFA_OBJECT_STORE_ENDPOINT;
       if (!endpoint) {
         throw new Error(
@@ -176,14 +176,18 @@ describe("a secret setting", () => {
           object_store_bucket: bucket,
           object_store_endpoint: endpoint,
         });
-        await waitFor("the store to be reported unusable", async () => {
-          const said = await clientsFor(server).operator.rawRequest<{
-            backups: Record<string, unknown>;
-          }>("/health");
-          return said.data.backups.reason === "destination_unusable"
-            ? true
-            : undefined;
-        });
+        await pollUntil(
+          "the store to be reported unusable",
+          async () => {
+            const said = await clientsFor(server).operator.rawRequest<{
+              backups: Record<string, unknown>;
+            }>("/health");
+            return said.data.backups.reason === "destination_unusable"
+              ? true
+              : undefined;
+          },
+          signal,
+        );
         const logged = await serverOutput(server.stateDir);
         expect(logged.length).toBeGreaterThan(0);
         expect(logged).toContain(bucket);

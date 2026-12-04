@@ -20,6 +20,7 @@ import {
   runJob,
 } from "../../utils/moved-clock.js";
 import { everythingClient } from "../../utils/own-blob-server.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   createTestContext,
   getManagementClient,
@@ -152,12 +153,12 @@ describe("activity", () => {
 describe("rows and the life of an item", () => {
   it(
     "removes a purged item's rows in pages, answering other requests meanwhile",
-    async () => {
+    async ({ signal }) => {
       // On a server of its own, only this purge can bring the job forward, so
       // a run started after `purgedAt` sees the purge whole.
       const server = await bootFreshServer("rows-purge-pages", QUIET_SCHEDULE);
       const own = await everythingClient(server);
-      await quiet(server, ["table-row-cleanup"]);
+      await quiet(server, ["table-row-cleanup"], signal);
       const type = `user.rows-life-purge-${ctx.runId}`;
       const made = await own.registerType({
         id: type,
@@ -213,39 +214,41 @@ describe("rows and the life of an item", () => {
       })();
       // The purge brings the job forward, so the scheduler may run it before this fixture asks.
       const operator = operatorOf(server);
-      let result: { removed: number; pages: number } | undefined;
-      const deadline = Date.now() + 60_000;
       let asked = false;
+      let result: { removed: number; pages: number };
       try {
-        while (!result && Date.now() < deadline) {
-          const job = (await operator.listHousekeeping()).data.data.find(
-            (row) => row.name === "table-row-cleanup",
-          );
-          if (
-            job?.last_started_at &&
-            job.last_started_at > purgedAt &&
-            job.last_finished_at &&
-            !job.running_since
-          ) {
-            expect(job.last_outcome).toBe("succeeded");
-            result = job.last_result as { removed: number; pages: number };
-          } else if (!asked && !job?.running_since) {
-            asked = true;
-            await operator.runHousekeeping("table-row-cleanup");
-          } else {
-            await new Promise((r) => setTimeout(r, 100));
-          }
-        }
+        result = await pollUntil(
+          "the table-row-cleanup run that sees the purge",
+          async () => {
+            const job = (await operator.listHousekeeping()).data.data.find(
+              (row) => row.name === "table-row-cleanup",
+            );
+            if (
+              job?.last_started_at &&
+              job.last_started_at > purgedAt &&
+              job.last_finished_at &&
+              !job.running_since
+            ) {
+              expect(job.last_outcome).toBe("succeeded");
+              return job.last_result as { removed: number; pages: number };
+            }
+            if (!asked && !job?.running_since) {
+              asked = true;
+              await operator.runHousekeeping("table-row-cleanup");
+            }
+            return undefined;
+          },
+          signal,
+        );
       } finally {
         running = false;
         await reads;
       }
-      expect(result).toBeDefined();
-      expect(result!.removed).toBeGreaterThanOrEqual(30_000);
-      expect(result!.pages).toBeGreaterThan(1);
+      expect(result.removed).toBeGreaterThanOrEqual(30_000);
+      expect(result.pages).toBeGreaterThan(1);
       expect(slowest.ms).toBeLessThan(1_000);
 
-      const again = await runJob(server, "table-row-cleanup");
+      const again = await runJob(server, "table-row-cleanup", signal);
       expect((again.result as { removed: number }).removed).toBe(0);
       expect((await own.listRows(other.id, "lines")).data.data).toHaveLength(1);
     },
@@ -919,7 +922,7 @@ describe("rows and the life of an item", () => {
 
     it(
       "records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile",
-      async () => {
+      async ({ signal }) => {
         // On a server of its own, holding table-row-cleanup delays no other test,
         // and what a key reads while the job is held is what the type change recorded.
         const HELD = "hold:housekeeping:table-row-cleanup";
@@ -1014,7 +1017,7 @@ describe("rows and the life of an item", () => {
               res.data.groups.find((g) => g.key === hidden.item)?.row_count ?? 0
             );
           };
-          await server.waitForHold(HELD);
+          await server.waitForHold(HELD, signal);
           await never();
           expect(await seen()).toBeLessThanOrEqual(1_000);
 

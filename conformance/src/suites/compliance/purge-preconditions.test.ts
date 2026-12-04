@@ -42,11 +42,13 @@ async function trashedIds(tag: string): Promise<string[]> {
 
 async function runToCompletion(
   input: BulkActionInput,
+  signal: AbortSignal,
 ): Promise<BulkActionResponse> {
   const res = await client.bulkAction(input);
   expect(res.status, JSON.stringify(res.error)).toBe(202);
   const final = await client.pollBulkActionToTerminal(
     (res.data as BulkActionJob).id,
+    signal,
   );
   expect(final.status).toBe("completed");
   return final.result!;
@@ -156,7 +158,7 @@ describe("a version that is not a positive whole number", () => {
 });
 
 describe("POST /items/bulk-actions purge with expected_ids", () => {
-  it("does not purge an item trashed after the dry run", async () => {
+  it("does not purge an item trashed after the dry run", async ({ signal }) => {
     const tag = `purge-expected-${ctx.runId}`;
     const seen = [await trashedNote(tag), await trashedNote(tag)];
     const filter = { tags: [tag], state: "trashed" as const };
@@ -174,18 +176,23 @@ describe("POST /items/bulk-actions purge with expected_ids", () => {
     // The witness: the filter now reaches the late item.
     expect(await trashedIds(tag)).toContain(late);
 
-    const result = await runToCompletion({
-      action: "purge",
-      confirm: "PURGE",
-      filter,
-      expected_ids: dryIds,
-    });
+    const result = await runToCompletion(
+      {
+        action: "purge",
+        confirm: "PURGE",
+        filter,
+        expected_ids: dryIds,
+      },
+      signal,
+    );
     expect(result.matched).toBe(2);
     expect(result.succeeded).toBe(2);
     expect(await trashedIds(tag)).toEqual([late]);
   });
 
-  it("does not purge a listed id the filter no longer matches", async () => {
+  it("does not purge a listed id the filter no longer matches", async ({
+    signal,
+  }) => {
     const tag = `purge-expected-unmatched-${ctx.runId}`;
     const inside = await trashedNote(tag);
     const otherTag = `purge-expected-elsewhere-${ctx.runId}`;
@@ -201,12 +208,15 @@ describe("POST /items/bulk-actions purge with expected_ids", () => {
     expect(dry.status).toBe(200);
     expect((dry.data as BulkActionResponse).ids).toEqual([inside]);
 
-    const result = await runToCompletion({
-      action: "purge",
-      confirm: "PURGE",
-      filter: { tags: [tag], state: "trashed" },
-      expected_ids: [inside, outside],
-    });
+    const result = await runToCompletion(
+      {
+        action: "purge",
+        confirm: "PURGE",
+        filter: { tags: [tag], state: "trashed" },
+        expected_ids: [inside, outside],
+      },
+      signal,
+    );
     expect(result.matched).toBe(1);
     expect(await trashedIds(tag)).toEqual([]);
     expect(await trashedIds(otherTag)).toEqual([outside]);
@@ -226,7 +236,9 @@ describe("POST /items/bulk-actions purge with expected_ids", () => {
     expect(await trashedIds(tag)).toEqual([id]);
   });
 
-  it("caps the items the purge takes, not the filter's whole match", async () => {
+  it("caps the items the purge takes, not the filter's whole match", async ({
+    signal,
+  }) => {
     const tag = `purge-expected-cap-${ctx.runId}`;
     const listed = await trashedNote(tag);
     const others = [await trashedNote(tag), await trashedNote(tag)];
@@ -243,13 +255,16 @@ describe("POST /items/bulk-actions purge with expected_ids", () => {
     expect(unnarrowed.status).toBe(400);
     expect(unnarrowed.error?.error.code).toBe("bulk_cap_exceeded");
 
-    const result = await runToCompletion({
-      action: "purge",
-      confirm: "PURGE",
-      filter,
-      max_items: 1,
-      expected_ids: [listed],
-    });
+    const result = await runToCompletion(
+      {
+        action: "purge",
+        confirm: "PURGE",
+        filter,
+        max_items: 1,
+        expected_ids: [listed],
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(1);
     expect((await trashedIds(tag)).sort()).toEqual(others.slice().sort());
   });

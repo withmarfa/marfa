@@ -23,15 +23,18 @@ let server: FreshServer;
 /** Notes enough that each job has dozens of steps between its two holds. */
 const ROWS = 4_000;
 const TAG = "long-job-health";
+const BOOT_HOOK_MS = 900_000;
 
 const working = (): MarfaClient => writerOf(server);
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("long-job-health", {
     ...DISK_ONLY,
     ...tuning(...QUIET_TUNING, `interval.blob-orphans=${NEVER_MS}`),
   });
-  await quiet(server, ["version-thinning", "blob-orphans"]);
+  await quiet(server, ["version-thinning", "blob-orphans"], signal);
   await seed(working(), TAG, ROWS);
   // Three updates each leave three earlier versions, so every note is a
   // candidate for version thinning that its policy keeps whole.
@@ -43,81 +46,101 @@ beforeAll(async () => {
         filter: { tags: [TAG] },
         max_items: ROWS,
       }),
-      { timeoutMs: 600_000 },
+      signal,
     );
     expect(done).toMatchObject({ status: "completed", processed: ROWS });
   }
-}, 900_000);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
 describe("GET /health while a long job runs", () => {
-  it("is answered between two pages of an NDJSON export", async () => {
+  it("is answered between two pages of an NDJSON export", async ({
+    signal,
+  }) => {
     // A page well on in the export, so many turns lie between the holds.
-    const held = await heldWhenHealthAnswered(server, {
-      start: "hold:read-hydration",
-      later: "hold:export-page=30",
-      begin: async () => {
-        const exporting = fetch(`${server.apiUrl}/export`, {
-          headers: { authorization: `Bearer ${server.workingKey}` },
-        }).then(async (answer) => ({
-          status: answer.status,
-          text: await answer.text(),
-        }));
-        return async () => {
-          const exported = await exporting;
-          expect(exported.status, exported.text.slice(0, 200)).toBe(200);
-          expect(
-            exported.text.split("\n").filter((line) => line.includes('"item"'))
-              .length,
-          ).toBeGreaterThanOrEqual(ROWS);
-        };
+    const held = await heldWhenHealthAnswered(
+      server,
+      {
+        start: "hold:read-hydration",
+        later: "hold:export-page=30",
+        begin: async () => {
+          const exporting = fetch(`${server.apiUrl}/export`, {
+            headers: { authorization: `Bearer ${server.workingKey}` },
+          }).then(async (answer) => ({
+            status: answer.status,
+            text: await answer.text(),
+          }));
+          return async () => {
+            const exported = await exporting;
+            expect(exported.status, exported.text.slice(0, 200)).toBe(200);
+            expect(
+              exported.text
+                .split("\n")
+                .filter((line) => line.includes('"item"')).length,
+            ).toBeGreaterThanOrEqual(ROWS);
+          };
+        },
       },
-    });
+      signal,
+    );
     expect(held).toEqual([]);
   }, 600_000);
 
-  it("is answered between two pages of an archive export", async () => {
+  it("is answered between two pages of an archive export", async ({
+    signal,
+  }) => {
     // The last page of the notes, so several pages lie between the holds.
-    const held = await heldWhenHealthAnswered(server, {
-      start: "hold:read-hydration",
-      later: "hold:export-page=8",
-      begin: async () => {
-        const exporting = working().exportArchive();
-        return async () => {
-          expect((await exporting).status).toBe(200);
-        };
+    const held = await heldWhenHealthAnswered(
+      server,
+      {
+        start: "hold:read-hydration",
+        later: "hold:export-page=8",
+        begin: async () => {
+          const exporting = working().exportArchive();
+          return async () => {
+            expect((await exporting).status).toBe(200);
+          };
+        },
       },
-    });
+      signal,
+    );
     expect(held).toEqual([]);
   }, 600_000);
 
-  it("is answered between two chunks of a bulk action", async () => {
+  it("is answered between two chunks of a bulk action", async ({ signal }) => {
     // A hundred items a chunk.
-    const held = await heldWhenHealthAnswered(server, {
-      start: HOLD.claimed,
-      later: `${HOLD.betweenChunks}=38`,
-      begin: async () => {
-        const id = await queue(working(), {
-          action: "update_properties",
-          patch: { pass: 4 },
-          filter: { tags: [TAG] },
-          max_items: ROWS,
-        });
-        return async () => {
-          const done = await working().pollBulkActionToTerminal(id, {
-            timeoutMs: 600_000,
+    const held = await heldWhenHealthAnswered(
+      server,
+      {
+        start: HOLD.claimed,
+        later: `${HOLD.betweenChunks}=38`,
+        begin: async () => {
+          const id = await queue(working(), {
+            action: "update_properties",
+            patch: { pass: 4 },
+            filter: { tags: [TAG] },
+            max_items: ROWS,
           });
-          expect(done).toMatchObject({ status: "completed", processed: ROWS });
-        };
+          return async () => {
+            const done = await working().pollBulkActionToTerminal(id, signal);
+            expect(done).toMatchObject({
+              status: "completed",
+              processed: ROWS,
+            });
+          };
+        },
       },
-    });
+      signal,
+    );
     expect(held).toEqual([]);
   }, 900_000);
 
-  it("is answered between two pages of the blob orphan sweep", async () => {
+  it("is answered between two pages of the blob orphan sweep", async ({
+    signal,
+  }) => {
     // The sweep reads every item, edge, version and pending patch, two
     // hundred a page, before it purges a blob an earlier run reported.
     const uploaded = await working().uploadBlob(
@@ -125,28 +148,34 @@ describe("GET /health while a long job runs", () => {
       "application/octet-stream",
     );
     expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
-    await runJob(server, "blob-orphans");
-    const held = await heldWhenHealthAnswered(server, {
-      start: "hold:housekeeping:blob-orphans",
-      later: "hold:blob-orphans:purge",
-      begin: async () => {
-        const sweeping = operatorOf(server).runHousekeeping("blob-orphans");
-        return async () => {
-          const run = await sweeping;
-          expect(run.status, JSON.stringify(run.error)).toBe(200);
-          const report = await operatorOf(server).listBlobOrphans();
-          expect(report.status, JSON.stringify(report.error)).toBe(200);
-          expect(
-            report.data.data.some((row) => row.hash === uploaded.data.hash),
-            "the sweep purged the orphan",
-          ).toBe(false);
-        };
+    await runJob(server, "blob-orphans", signal);
+    const held = await heldWhenHealthAnswered(
+      server,
+      {
+        start: "hold:housekeeping:blob-orphans",
+        later: "hold:blob-orphans:purge",
+        begin: async () => {
+          const sweeping = operatorOf(server).runHousekeeping("blob-orphans");
+          return async () => {
+            const run = await sweeping;
+            expect(run.status, JSON.stringify(run.error)).toBe(200);
+            const report = await operatorOf(server).listBlobOrphans();
+            expect(report.status, JSON.stringify(report.error)).toBe(200);
+            expect(
+              report.data.data.some((row) => row.hash === uploaded.data.hash),
+              "the sweep purged the orphan",
+            ).toBe(false);
+          };
+        },
       },
-    });
+      signal,
+    );
     expect(held).toEqual([]);
   }, 600_000);
 
-  it("is answered between two pages of version thinning", async () => {
+  it("is answered between two pages of version thinning", async ({
+    signal,
+  }) => {
     // Every note is a candidate its policy keeps whole. The one item the
     // job thins is the last it reaches, by id: created after them, of a
     // type that keeps one version.
@@ -172,18 +201,23 @@ describe("GET /health while a long job runs", () => {
       last.version = updated.data.item.version;
     }
 
-    const held = await heldWhenHealthAnswered(server, {
-      start: "hold:housekeeping:version-thinning",
-      later: "hold:version-thinning:item",
-      begin: async () => {
-        const thinning = operatorOf(server).runHousekeeping("version-thinning");
-        return async () => {
-          const run = await thinning;
-          expect(run.status, JSON.stringify(run.error)).toBe(200);
-          expect(run.data.result).toMatchObject({ pruned: 2 });
-        };
+    const held = await heldWhenHealthAnswered(
+      server,
+      {
+        start: "hold:housekeeping:version-thinning",
+        later: "hold:version-thinning:item",
+        begin: async () => {
+          const thinning =
+            operatorOf(server).runHousekeeping("version-thinning");
+          return async () => {
+            const run = await thinning;
+            expect(run.status, JSON.stringify(run.error)).toBe(200);
+            expect(run.data.result).toMatchObject({ pruned: 2 });
+          };
+        },
       },
-    });
+      signal,
+    );
     expect(held).toEqual([]);
   }, 600_000);
 });

@@ -38,11 +38,13 @@ function testTypeId(label: string): string {
 
 async function runBulkAction(
   input: BulkActionInput,
+  signal: AbortSignal,
 ): Promise<BulkActionResponse> {
   const res = await client.bulkAction(input);
   expect(res.status, JSON.stringify(res.error)).toBe(202);
   const final = await client.pollBulkActionToTerminal(
     (res.data as BulkActionJob).id,
+    signal,
   );
   expect(final.status).toBe("completed");
   expect(final.result).toBeDefined();
@@ -759,7 +761,9 @@ describe("type registry", () => {
     }
   });
 
-  it("refuses a bulk upsert and a bulk action onto an item a forced delete left", async () => {
+  it("refuses a bulk upsert and a bulk action onto an item a forced delete left", async ({
+    signal,
+  }) => {
     const typeId = testTypeId("force-delete-then-bulk");
     const tag = `orphan-bulk-${ctx.runId}`;
     const sourceId = `orphan-bulk-${ctx.runId}`;
@@ -790,11 +794,14 @@ describe("type registry", () => {
     expect(upsert.data.results[0]?.outcome).toBe("errored");
     expect(upsert.data.results[0]?.error?.code).toBe("unknown_type");
 
-    const patched = await runBulkAction({
-      action: "update_properties",
-      patch: { name: "changed" },
-      filter: { tags: [tag] },
-    });
+    const patched = await runBulkAction(
+      {
+        action: "update_properties",
+        patch: { name: "changed" },
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(patched.succeeded).toBe(0);
     expect(patched.errors).toHaveLength(1);
     expect(patched.errors?.[0]?.id).toBe(id);
@@ -811,11 +818,14 @@ describe("type registry", () => {
     expect(resumed.status, JSON.stringify(resumed.error)).toBe(200);
     expect(resumed.data.results[0]?.outcome).toBe("updated");
     expect(resumed.data.results[0]?.id).toBe(id);
-    const applied = await runBulkAction({
-      action: "update_properties",
-      patch: { name: "patched" },
-      filter: { tags: [tag] },
-    });
+    const applied = await runBulkAction(
+      {
+        action: "update_properties",
+        patch: { name: "patched" },
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(applied.errors ?? []).toEqual([]);
     expect(applied.succeeded).toBe(1);
     expect((await client.getItem(id)).data.item.properties.name).toBe(
@@ -823,7 +833,9 @@ describe("type registry", () => {
     );
   });
 
-  it("refuses a change of tier or time to an item a forced delete left, singly and in bulk", async () => {
+  it("refuses a change of tier or time to an item a forced delete left, singly and in bulk", async ({
+    signal,
+  }) => {
     const typeId = testTypeId("force-delete-then-tier");
     const tag = `orphan-tier-${ctx.runId}`;
     const fields = { name: { type: "string" as const } };
@@ -869,10 +881,13 @@ describe("type registry", () => {
         occurred_at: "2026-02-01T00:00:00Z",
       },
     ]) {
-      const result = await runBulkAction({
-        ...action,
-        filter: { tags: [tag] },
-      } as BulkActionInput);
+      const result = await runBulkAction(
+        {
+          ...action,
+          filter: { tags: [tag] },
+        } as BulkActionInput,
+        signal,
+      );
       expect(result.succeeded, action.action).toBe(0);
       expect(result.errors?.[0]?.code, action.action).toBe("unknown_type");
     }

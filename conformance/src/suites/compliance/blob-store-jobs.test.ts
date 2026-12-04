@@ -14,20 +14,23 @@ import {
   DISK_ONLY,
   runJob,
 } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Boots a server of its own: the grace is zero, so a sweep another file asked for between this file's report and its next step would purge or report the blob again. `beforeAll` waits for the sweep's first run, which sets the next one a day away.
 let server: FreshServer | undefined;
 let operator: MarfaClient;
 let working: MarfaClient;
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 60_000;
+
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
   server = await bootFreshServer("blob-store-jobs", {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
   ({ operator, working } = clientsFor(server));
-  await waitFor(
+  await pollUntil(
     "the sweep's first run on its own clock",
     async () => {
       const jobs = await operator.listHousekeeping();
@@ -39,9 +42,9 @@ beforeAll(async () => {
         ? sweep
         : undefined;
     },
-    60_000,
+    signal,
   );
-}, FRESH_SERVER_TIMEOUT_MS + 60_000);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server?.stop();
@@ -63,19 +66,25 @@ function matchesNothing(): { tags: string[] } {
   return { tags: [`no-item-carries-this-${crypto.randomUUID()}`] };
 }
 
-async function reportedAfterEnd(hash: string, ended: string) {
+async function reportedAfterEnd(
+  hash: string,
+  ended: string,
+  signal: AbortSignal,
+) {
   expect(await reported(), ended).not.toContain(hash);
-  await runJob(operator, "blob-orphans");
+  await runJob(operator, "blob-orphans", signal);
   expect(await reported(), ended).toContain(hash);
   expect((await operator.downloadBlob(hash)).status, ended).toBe(200);
-  await runJob(operator, "blob-orphans");
+  await runJob(operator, "blob-orphans", signal);
   expect((await operator.downloadBlob(hash)).status, ended).toBe(404);
 }
 
 describe("a property-update job and the orphan report", () => {
-  it("lifts the report when an update_properties job naming the digest is enqueued", async () => {
+  it("lifts the report when an update_properties job naming the digest is enqueued", async ({
+    signal,
+  }) => {
     const hash = await upload("named by a job's patch");
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect(await reported()).toContain(hash);
 
     // The witness: a digest in the job's filter is no reference, so the
@@ -99,9 +108,11 @@ describe("a property-update job and the orphan report", () => {
 });
 
 describe("a property-update job that has ended", () => {
-  it("reports a blob afresh once the job whose patch named it ends", async () => {
+  it("reports a blob afresh once the job whose patch named it ends", async ({
+    signal,
+  }) => {
     const hash = await upload("named by a job that completes");
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect(await reported()).toContain(hash);
 
     const queued = await working.bulkAction({
@@ -112,10 +123,11 @@ describe("a property-update job that has ended", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await working.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.status).toBe("completed");
 
-    await reportedAfterEnd(hash, "completed");
+    await reportedAfterEnd(hash, "completed", signal);
   });
 
   describe("queued behind a job the worker has taken and not begun", () => {
@@ -123,14 +135,14 @@ describe("a property-update job that has ended", () => {
       await server!.clearFault();
     });
 
-    async function holdTheWorker(): Promise<string> {
+    async function holdTheWorker(signal: AbortSignal): Promise<string> {
       await server!.setFault(HOLD.claimed);
       const id = await queue(working, {
         action: "update_properties",
         patch: { note: "held by the first job" },
         filter: matchesNothing(),
       });
-      await server!.waitForHold(HOLD.claimed);
+      await server!.waitForHold(HOLD.claimed, signal);
       expect((await working.bulkActionStatus(id)).data.status).toBe(
         "in_progress",
       );
@@ -143,19 +155,21 @@ describe("a property-update job that has ended", () => {
       return res.data;
     }
 
-    async function release(id: string): Promise<void> {
+    async function release(id: string, signal: AbortSignal): Promise<void> {
       await server!.clearFault();
-      expect((await operator.pollBulkActionToTerminal(id)).status).toBe(
+      expect((await operator.pollBulkActionToTerminal(id, signal)).status).toBe(
         "completed",
       );
     }
 
-    it("reports a blob afresh once a queued job naming it is canceled", async () => {
+    it("reports a blob afresh once a queued job naming it is canceled", async ({
+      signal,
+    }) => {
       const hash = await upload("named by a job that is canceled");
-      await runJob(operator, "blob-orphans");
+      await runJob(operator, "blob-orphans", signal);
       expect(await reported()).toContain(hash);
 
-      const first = await holdTheWorker();
+      const first = await holdTheWorker(signal);
       const queued = await working.bulkAction({
         action: "update_properties",
         patch: { cover: hash },
@@ -171,13 +185,15 @@ describe("a property-update job that has ended", () => {
       expect((await statusOf(id)).status).toBe("canceled");
       expect((await statusOf(first)).status).toBe("in_progress");
 
-      await release(first);
-      await reportedAfterEnd(hash, "canceled");
+      await release(first, signal);
+      await reportedAfterEnd(hash, "canceled", signal);
     }, 60_000);
 
-    it("reports a blob afresh once a queued job naming it fails", async () => {
+    it("reports a blob afresh once a queued job naming it fails", async ({
+      signal,
+    }) => {
       const hash = await upload("named by a job that fails");
-      await runJob(operator, "blob-orphans");
+      await runJob(operator, "blob-orphans", signal);
       expect(await reported()).toContain(hash);
 
       const minted = await working.createKey({
@@ -199,7 +215,7 @@ describe("a property-update job that has ended", () => {
       });
       expect(note.status, JSON.stringify(note.error)).toBe(201);
 
-      const first = await holdTheWorker();
+      const first = await holdTheWorker(signal);
       const queued = await queuer.bulkAction({
         action: "update_properties",
         patch: { cover: hash },
@@ -217,15 +233,15 @@ describe("a property-update job that has ended", () => {
       expect((await statusOf(id)).status).toBe("queued");
       expect(await reported()).not.toContain(hash);
 
-      await release(first);
-      const job = await operator.pollBulkActionToTerminal(id);
+      await release(first, signal);
+      const job = await operator.pollBulkActionToTerminal(id, signal);
       expect(job.status).toBe("failed");
       expect(job.error).toMatch(/no longer authenticates/);
       expect(
         (await working.getItem(note.data.item.id)).data.item.properties,
       ).toEqual({ body: "left as it was" });
 
-      await reportedAfterEnd(hash, "failed");
+      await reportedAfterEnd(hash, "failed", signal);
     }, 60_000);
   });
 });
@@ -252,20 +268,25 @@ type PropertyUpdate = Extract<BulkActionInput, { action: "update_properties" }>;
 describe("a property-update job that has not ended", () => {
   const queuedHere: string[] = [];
 
-  afterEach(async () => {
+  afterEach(async ({ signal }) => {
     await server!.clearFault();
     for (const id of queuedHere.splice(0)) {
-      await operator.pollBulkActionToTerminal(id);
+      await operator.pollBulkActionToTerminal(id, signal);
     }
   });
 
-  async function holdJob(stage: Stage, input: PropertyUpdate): Promise<string> {
-    return holdBehind(stage, () => queue(working, input));
+  async function holdJob(
+    stage: Stage,
+    input: PropertyUpdate,
+    signal: AbortSignal,
+  ): Promise<string> {
+    return holdBehind(stage, () => queue(working, input), signal);
   }
 
   async function holdBehind(
     stage: Stage,
     enqueue: () => Promise<string>,
+    signal: AbortSignal,
   ): Promise<string> {
     await server!.setFault(HOLD.claimed);
     if (stage === "queued") {
@@ -276,28 +297,29 @@ describe("a property-update job that has not ended", () => {
           filter: matchesNothing(),
         }),
       );
-      await server!.waitForHold(HOLD.claimed);
+      await server!.waitForHold(HOLD.claimed, signal);
     }
     const id = await enqueue();
     queuedHere.push(id);
-    if (stage === "in progress") await server!.waitForHold(HOLD.claimed);
+    if (stage === "in progress")
+      await server!.waitForHold(HOLD.claimed, signal);
     const read = (await working.bulkActionStatus(id)).data.status;
     expect(read).toBe(stage === "queued" ? "queued" : "in_progress");
     return id;
   }
 
-  async function end(): Promise<void> {
+  async function end(signal: AbortSignal): Promise<void> {
     await server!.clearFault();
     for (const id of queuedHere) {
-      expect((await operator.pollBulkActionToTerminal(id)).status).toBe(
+      expect((await operator.pollBulkActionToTerminal(id, signal)).status).toBe(
         "completed",
       );
     }
   }
 
-  async function sweepsTwice(): Promise<void> {
-    await runJob(operator, "blob-orphans");
-    await runJob(operator, "blob-orphans");
+  async function sweepsTwice(signal: AbortSignal): Promise<void> {
+    await runJob(operator, "blob-orphans", signal);
+    await runJob(operator, "blob-orphans", signal);
   }
 
   const SHAPES: [string, (hash: string) => Record<string, unknown>][] = [
@@ -322,77 +344,91 @@ describe("a property-update job that has not ended", () => {
   ];
 
   describe.each(STAGES)("%s", (stage) => {
-    it.each(SHAPES)(
+    it.for(SHAPES)(
       "keeps a blob the patch names as %s",
-      async (_shape, patch) => {
+      { timeout: 60_000 },
+      async ([_shape, patch], { signal }) => {
         const hash = await upload(`named by a patch, ${stage}`);
-        await runJob(operator, "blob-orphans");
+        await runJob(operator, "blob-orphans", signal);
         expect(await reported()).toContain(hash);
 
-        await holdJob(stage, {
-          action: "update_properties",
-          patch: patch(hash),
-          filter: matchesNothing(),
-        });
+        await holdJob(
+          stage,
+          {
+            action: "update_properties",
+            patch: patch(hash),
+            filter: matchesNothing(),
+          },
+          signal,
+        );
         expect(await reported()).not.toContain(hash);
-        await sweepsTwice();
+        await sweepsTwice(signal);
         expect(await reported()).not.toContain(hash);
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
         // The witness: once the job ends its patch holds nothing, and the
         // same two runs report the blob and purge it.
-        await end();
-        await reportedAfterEnd(hash, stage);
+        await end(signal);
+        await reportedAfterEnd(hash, stage, signal);
       },
-      60_000,
     );
 
-    it("keeps a blob a type move's properties name", async () => {
+    it("keeps a blob a type move's properties name", async ({ signal }) => {
       const hash = await upload(`named by a type move, ${stage}`);
-      await runJob(operator, "blob-orphans");
+      await runJob(operator, "blob-orphans", signal);
       expect(await reported()).toContain(hash);
 
       const { from, to } = await registerPair();
-      await holdBehind(stage, async () => {
-        const queued = await working.moveType(from, {
-          to,
-          properties: { covers: [hash] },
-        });
-        expect(queued.status, JSON.stringify(queued.error)).toBe(202);
-        return (queued.data as BulkActionJob).id;
-      });
+      await holdBehind(
+        stage,
+        async () => {
+          const queued = await working.moveType(from, {
+            to,
+            properties: { covers: [hash] },
+          });
+          expect(queued.status, JSON.stringify(queued.error)).toBe(202);
+          return (queued.data as BulkActionJob).id;
+        },
+        signal,
+      );
       expect(await reported()).not.toContain(hash);
-      await sweepsTwice();
+      await sweepsTwice(signal);
       expect(await reported()).not.toContain(hash);
       expect((await operator.downloadBlob(hash)).status).toBe(200);
       expect(await readingDoors(working, hash)).toEqual(UNKNOWN);
 
       // The witness: once the move ends its properties hold nothing.
-      await end();
-      await reportedAfterEnd(hash, stage);
+      await end(signal);
+      await reportedAfterEnd(hash, stage, signal);
     }, 60_000);
 
-    it.each(FILTERS)(
+    it.for(FILTERS)(
       "does not count a digest in %s as a reference",
-      async (_input, filter) => {
+      { timeout: 60_000 },
+      async ([_input, filter], { signal }) => {
         const hash = await upload(`named by a filter, ${stage}`);
-        await runJob(operator, "blob-orphans");
+        await runJob(operator, "blob-orphans", signal);
         expect(await reported()).toContain(hash);
 
-        await holdJob(stage, {
-          action: "update_properties",
-          patch: { note: "no digest here" },
-          filter: filter(hash),
-        });
+        await holdJob(
+          stage,
+          {
+            action: "update_properties",
+            patch: { note: "no digest here" },
+            filter: filter(hash),
+          },
+          signal,
+        );
         expect(await reported()).toContain(hash);
-        await runJob(operator, "blob-orphans");
+        await runJob(operator, "blob-orphans", signal);
         expect((await operator.downloadBlob(hash)).status).toBe(404);
-        await end();
+        await end(signal);
       },
-      60_000,
     );
 
-    it("serves the blob its patch names to no key that did not already hold the bytes", async () => {
+    it("serves the blob its patch names to no key that did not already hold the bytes", async ({
+      signal,
+    }) => {
       const hash = await upload(`retained and not lent, ${stage}`);
       const reader = await working.createKey({
         label: `blob-store-jobs-reader-${stage.replace(" ", "-")}`,
@@ -405,11 +441,15 @@ describe("a property-update job that has not ended", () => {
         apiKey: reader.data.key,
       });
 
-      await holdJob(stage, {
-        action: "update_properties",
-        patch: { cover: hash },
-        filter: matchesNothing(),
-      });
+      await holdJob(
+        stage,
+        {
+          action: "update_properties",
+          patch: { cover: hash },
+          filter: matchesNothing(),
+        },
+        signal,
+      );
       expect(await readingDoors(working, hash)).toEqual(UNKNOWN);
       expect(await readingDoors(other, hash)).toEqual(UNKNOWN);
 
@@ -423,7 +463,7 @@ describe("a property-update job that has not ended", () => {
       expect(file.status, JSON.stringify(file.error)).toBe(201);
       expect(await readingDoors(working, hash)).toEqual(SERVED);
       expect(await readingDoors(other, hash)).toEqual(SERVED);
-      await end();
+      await end(signal);
     }, 60_000);
   });
 });
@@ -459,7 +499,9 @@ const SERVED = {
 };
 
 describe("a property-update job whose patch names a digest no blob holds", () => {
-  it("completes a job whose patch names a digest no blob holds", async () => {
+  it("completes a job whose patch names a digest no blob holds", async ({
+    signal,
+  }) => {
     const unknown = `sha256:${createHash("sha256")
       .update(`held by no blob ${crypto.randomUUID()}`)
       .digest("hex")}`;
@@ -483,6 +525,7 @@ describe("a property-update job whose patch names a digest no blob holds", () =>
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await working.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.status, job.error ?? "").toBe("completed");
     expect(job.result).toMatchObject({ matched: 1, succeeded: 1, errored: 0 });
@@ -493,7 +536,9 @@ describe("a property-update job whose patch names a digest no blob holds", () =>
 });
 
 describe("a type move whose properties name a digest no blob holds", () => {
-  it("completes a type move whose properties name a digest no blob holds", async () => {
+  it("completes a type move whose properties name a digest no blob holds", async ({
+    signal,
+  }) => {
     const unknown = `sha256:${createHash("sha256")
       .update(`held by no blob ${crypto.randomUUID()}`)
       .digest("hex")}`;
@@ -514,6 +559,7 @@ describe("a type move whose properties name a digest no blob holds", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await working.pollBulkActionToTerminal(
       (queued.data as BulkActionJob).id,
+      signal,
     );
     expect(job.status, job.error ?? "").toBe("completed");
     expect(job.result).toMatchObject({ matched: 1, succeeded: 1, errored: 0 });

@@ -39,9 +39,11 @@ afterAll(async () => {
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 describe("stopping the server with runs in flight", () => {
-  it("lets the bulk action and the housekeeping run finish before the storage closes, and exits 0", async () => {
+  it("lets the bulk action and the housekeeping run finish before the storage closes, and exits 0", async ({
+    signal,
+  }) => {
     const clock = movedClock(server);
-    await quiet(server, [THINNING]);
+    await quiet(server, [THINNING], signal);
     const before = (await jobs(server))[THINNING]!;
     expect(before.last_outcome).toBe("succeeded");
 
@@ -83,8 +85,8 @@ describe("stopping the server with runs in flight", () => {
       add: ["stop-waits-done"],
       filter: { tags: ["stop-waits"] },
     });
-    await server.waitForHold(HELD_THINNING);
-    await server.waitForHold(HOLD.betweenChunks);
+    await server.waitForHold(HELD_THINNING, signal);
+    await server.waitForHold(HOLD.betweenChunks, signal);
     const held = await jobOf(writer, id);
     expect(held.status).toBe("in_progress");
     expect(held.processed).toBeLessThan(held.matched);

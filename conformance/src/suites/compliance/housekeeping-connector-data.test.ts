@@ -18,6 +18,8 @@ import {
 } from "../../utils/moved-clock.js";
 import { DISK_ONLY } from "../../utils/own-blob-server.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // The clock moves a year past every retention and each job runs; the binned item that `trash-purge` purges is the witness that the jobs delete.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
@@ -27,13 +29,15 @@ describe("housekeeping and what a connector keeps", () => {
   let clock: ReturnType<typeof movedClock>;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
     server = await bootFreshServer("housekeeping-connector-data", {
       ...DISK_ONLY,
       ...QUIET_SCHEDULE,
     });
     clock = movedClock(server);
-    await quiet(server, ["trash-purge", "credential-cleanup"]);
-  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+    await quiet(server, ["trash-purge", "credential-cleanup"], signal);
+  }, BOOT_HOOK_MS);
 
   async function note(by: MarfaClient, title: string): Promise<string> {
     const created = await by.createItem({
@@ -64,7 +68,7 @@ describe("housekeeping and what a connector keeps", () => {
 
   it(
     "keeps a source's state document and the agreements of its items through every job, and removes an agreement with its purged item",
-    async () => {
+    async ({ signal }) => {
       const process = randomUUID();
       const first = await register(process);
       const kept = await note(first.client, "kept");
@@ -99,7 +103,7 @@ describe("housekeeping and what a connector keeps", () => {
       expect(listed).toContain("trash-purge");
       expect(listed).toContain("credential-cleanup");
       for (const name of listed) {
-        const run = await runJob(server, name);
+        const run = await runJob(server, name, signal);
         expect(run.outcome, `${name}: ${String(run.error)}`).toBe("succeeded");
       }
 

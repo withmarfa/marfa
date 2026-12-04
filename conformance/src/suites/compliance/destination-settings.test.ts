@@ -38,7 +38,7 @@ import {
   storeByName,
   whenCopied,
 } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
 const DISK = {
@@ -131,7 +131,7 @@ function manifests(root: string, instance: string): string[] {
 describe("a destination set through /config", () => {
   it(
     "takes a backup folder set through /config without a restart, and finishes a backup that was running in the folder it began in",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("destination-swap", DISK);
       const first = tempFolder("marfa-destination-first-");
       const second = tempFolder("marfa-destination-second-");
@@ -141,23 +141,30 @@ describe("a destination set through /config", () => {
         const id = await instanceIdOf(server);
         const set = await local.patchConfig({ backup_path: first });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the first folder to be in use", async () =>
-          (await backups(server)).destination === "folder" ? true : undefined,
+        await pollUntil(
+          "the first folder to be in use",
+          async () =>
+            (await backups(server)).destination === "folder" ? true : undefined,
+          signal,
         );
 
         await server.setFault("hold:backup:put");
         const running = owner.runBackup();
-        await server.waitForHold("hold:backup:put");
+        await server.waitForHold("hold:backup:put", signal);
         const moved = await local.patchConfig({ backup_path: second });
         expect(moved.status, JSON.stringify(moved.error)).toBe(200);
-        await waitFor("the second folder to be in use", async () => {
-          const stores = (await operator.listBlobStores()).data.data;
-          return stores.some(
-            (store) => store.locator === join(second, "files", id),
-          )
-            ? true
-            : undefined;
-        });
+        await pollUntil(
+          "the second folder to be in use",
+          async () => {
+            const stores = (await operator.listBlobStores()).data.data;
+            return stores.some(
+              (store) => store.locator === join(second, "files", id),
+            )
+              ? true
+              : undefined;
+          },
+          signal,
+        );
         await server.clearFault();
         const held = await running;
         expect(held.status, JSON.stringify(held.error)).toBe(200);
@@ -179,25 +186,32 @@ describe("a destination set through /config", () => {
 
   it(
     "reports an object store that refuses its secret as unusable, keeps serving files from the disk, and takes the store once the secret is right",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "destination-wrong-secret",
         ownObjectStore(),
       );
       try {
         const { operator, working } = clientsFor(server);
-        await waitFor("the object store to be in use", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the object store to be in use",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
 
         const wrong = await operator.patchConfig({
           object_store_secret_access_key: `wrong-${randomUUID()}`,
         });
         expect(wrong.status, JSON.stringify(wrong.error)).toBe(200);
-        const unusable = await waitFor("the store to be unusable", async () => {
-          const said = await backups(server);
-          return said.reason === "destination_unusable" ? said : undefined;
-        });
+        const unusable = await pollUntil(
+          "the store to be unusable",
+          async () => {
+            const said = await backups(server);
+            return said.reason === "destination_unusable" ? said : undefined;
+          },
+          signal,
+        );
         expect(unusable.status).toBe("failing");
         expect(String(unusable.store_error)).toContain("The object store");
         const concerns = (await attentionOf(server)).filter(
@@ -224,10 +238,17 @@ describe("a destination set through /config", () => {
           object_store_secret_access_key: null,
         });
         expect(mended.status, JSON.stringify(mended.error)).toBe(200);
-        await waitFor("the store to be in use again", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the store to be in use again",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
-        await replicateUntilCaughtUp(operator, "the file's copy in the store");
+        await replicateUntilCaughtUp(
+          operator,
+          "the file's copy in the store",
+          signal,
+        );
         expect(
           (await operator.listBlobCopies(upload.data.hash)).data.data,
         ).toHaveLength(2);
@@ -534,6 +555,7 @@ describe("a stored store setting that does not read", () => {
 
   async function diskServerWithOrphan(
     label: string,
+    signal: AbortSignal,
     env: Record<string, string> = {},
   ) {
     const server = await bootFreshServer(label, {
@@ -546,7 +568,7 @@ describe("a stored store setting that does not read", () => {
     const upload = await working.uploadBlob(bytes, "text/plain");
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
     const stores = (await operator.listBlobStores()).data.data;
-    const first = await runJob(operator, "blob-orphans");
+    const first = await runJob(operator, "blob-orphans", signal);
     expect(first.result).toMatchObject({ purged: 0 });
     return {
       server,
@@ -559,6 +581,7 @@ describe("a stored store setting that does not read", () => {
     server: FreshServer,
     hash: string,
     diskId: string,
+    signal: AbortSignal,
   ) {
     const { operator, working } = clientsFor(server);
     const stores = (await operator.listBlobStores()).data.data;
@@ -589,13 +612,13 @@ describe("a stored store setting that does not read", () => {
     );
     expect(upload.status).toBe(503);
     expect(upload.error?.error.code).toBe("blob_store_unavailable");
-    const sweep = await runJob(operator, "blob-orphans");
+    const sweep = await runJob(operator, "blob-orphans", signal);
     expect(sweep.result).toMatchObject({ purged: 0 });
   }
 
   it(
     "starts, attaches no object store, purges nothing and names the setting without its value while a stored object store setting does not read, and takes the store once it is set again",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("destination-unreadable", {
         ...ownObjectStore(),
         MARFA_BACKUP_INTERVAL_SECONDS: "0",
@@ -603,8 +626,11 @@ describe("a stored store setting that does not read", () => {
       });
       try {
         const before = clientsFor(server);
-        await waitFor("the object store to be in use", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the object store to be in use",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
         const upload = await before.working.uploadBlob(
           bytesOf("nothing names these bytes", 100),
@@ -612,11 +638,11 @@ describe("a stored store setting that does not read", () => {
         );
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
-        await whenCopied(before.operator, [hash]);
+        await whenCopied(before.operator, [hash], signal);
         const stores = (await before.operator.listBlobStores()).data.data;
         const bucket = stores.find((store) => store.kind === "s3")!;
         expect(bucket.detached_at).toBeNull();
-        const first = await runJob(before.operator, "blob-orphans");
+        const first = await runJob(before.operator, "blob-orphans", signal);
         expect(first.result).toMatchObject({ purged: 0 });
 
         await server.restart(() => {
@@ -635,23 +661,27 @@ describe("a stored store setting that does not read", () => {
           destination: "bucket",
           reason: "destination_unusable",
         });
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect(existsSync(diskPath(server, hash))).toBe(true);
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
         const set = await local.patchConfig({ [unreadable.key]: null });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the object store to be in use again", async () => {
-          const said = await backups(server);
-          return said.destination === "bucket" &&
-            said.reason !== "destination_unusable"
-            ? true
-            : undefined;
-        });
+        await pollUntil(
+          "the object store to be in use again",
+          async () => {
+            const said = await backups(server);
+            return said.destination === "bucket" &&
+              said.reason !== "destination_unusable"
+              ? true
+              : undefined;
+          },
+          signal,
+        );
         expect(await storeConcerns(server)).toEqual([]);
         // The witness: with the store back, the same sweep purges the file.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -663,21 +693,24 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "starts over an emptied blob folder while a stored object store setting does not read, answers 503 for the file it held, and serves it once the setting is set again",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("destination-unreadable-empty", {
         ...ownObjectStore(),
         MARFA_BACKUP_INTERVAL_SECONDS: "0",
       });
       try {
         const before = clientsFor(server);
-        await waitFor("the object store to be in use", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the object store to be in use",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
         const bytes = bytesOf("held by the bucket too", 100);
         const upload = await before.working.uploadBlob(bytes, "text/plain");
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
-        await whenCopied(before.operator, [hash]);
+        await whenCopied(before.operator, [hash], signal);
         const disk = (await before.operator.listBlobStores()).data.data.find(
           (store) => store.kind === "disk",
         )!;
@@ -701,10 +734,14 @@ describe("a stored store setting that does not read", () => {
 
         const set = await local.patchConfig({ [unreadable.key]: null });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        const served = await waitFor("the file to be served", async () => {
-          const download = await operator.downloadBlob(hash);
-          return download.status === 200 ? download : undefined;
-        });
+        const served = await pollUntil(
+          "the file to be served",
+          async () => {
+            const download = await operator.downloadBlob(hash);
+            return download.status === 200 ? download : undefined;
+          },
+          signal,
+        );
         expect(
           Buffer.from(served.data as ArrayBuffer).equals(Buffer.from(bytes)),
         ).toBe(true);
@@ -717,7 +754,7 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "purges nothing while the object store the settings name cannot be used, and purges the same file once no store is named",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("destination-unusable-purge", {
         ...DISK,
         MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
@@ -729,8 +766,11 @@ describe("a stored store setting that does not read", () => {
           object_store_endpoint: "http://127.0.0.1:9/",
         });
         expect(named.status, JSON.stringify(named.error)).toBe(200);
-        await waitFor("the store to be unusable", async () =>
-          (await storeConcerns(server)).length === 1 ? true : undefined,
+        await pollUntil(
+          "the store to be unusable",
+          async () =>
+            (await storeConcerns(server)).length === 1 ? true : undefined,
+          signal,
         );
         const upload = await working.uploadBlob(
           bytesOf("nothing names these bytes", 100),
@@ -739,7 +779,7 @@ describe("a stored store setting that does not read", () => {
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
         for (let run = 0; run < 2; run += 1) {
-          const held = await runJob(operator, "blob-orphans");
+          const held = await runJob(operator, "blob-orphans", signal);
           expect(held.result).toMatchObject({ purged: 0 });
         }
         expect((await operator.downloadBlob(hash)).status).toBe(200);
@@ -748,11 +788,14 @@ describe("a stored store setting that does not read", () => {
           object_store_bucket: "",
         });
         expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
-        await waitFor("the store to be let go", async () =>
-          (await storeConcerns(server)).length === 0 ? true : undefined,
+        await pollUntil(
+          "the store to be let go",
+          async () =>
+            (await storeConcerns(server)).length === 0 ? true : undefined,
+          signal,
         );
         // The witness: with no store named, the same sweep purges the file.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -764,7 +807,7 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "tries the object store again when a sweep finds it out of use, and purges the file once it answers, with no restart or settings write",
-    async () => {
+    async ({ signal }) => {
       const door = await storeDoor();
       const server = await bootFreshServer("destination-store-returns", {
         ...ownObjectStore(),
@@ -774,8 +817,11 @@ describe("a stored store setting that does not read", () => {
       });
       try {
         const before = clientsFor(server);
-        await waitFor("the object store to be in use", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the object store to be in use",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
         const upload = await before.working.uploadBlob(
           bytesOf("nothing names these bytes", 100),
@@ -783,19 +829,19 @@ describe("a stored store setting that does not read", () => {
         );
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
-        await whenCopied(before.operator, [hash]);
-        const first = await runJob(before.operator, "blob-orphans");
+        await whenCopied(before.operator, [hash], signal);
+        const first = await runJob(before.operator, "blob-orphans", signal);
         expect(first.result).toMatchObject({ purged: 0 });
 
         await server.restart(() => door.refuse(true));
         const { operator } = clientsFor(server);
         expect(await storeConcerns(server)).toHaveLength(1);
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
         door.refuse(false);
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect(await storeConcerns(server)).toEqual([]);
         expect((await operator.downloadBlob(hash)).status).toBe(404);
@@ -809,9 +855,10 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "starts, purges nothing and names the setting without its value while a stored backup_path does not read, and purges the file once it is set again",
-    async () => {
+    async ({ signal }) => {
       const { server, hash } = await diskServerWithOrphan(
         "destination-path-unreadable",
+        signal,
       );
       try {
         await server.restart(() => {
@@ -826,18 +873,21 @@ describe("a stored store setting that does not read", () => {
         expect(told).toHaveLength(1);
         expect(told[0]!.description).toContain(unreadablePath.key);
         expect(told[0]!.description).not.toContain(unreadablePath.value);
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect(existsSync(diskPath(server, hash))).toBe(true);
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
         const set = await local.patchConfig({ [unreadablePath.key]: null });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the setting to be taken", async () =>
-          (await storeConcerns(server)).length === 0 ? true : undefined,
+        await pollUntil(
+          "the setting to be taken",
+          async () =>
+            (await storeConcerns(server)).length === 0 ? true : undefined,
+          signal,
         );
         // The witness: with the setting read, the same sweep purges the file.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -849,12 +899,13 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "starts over a missing or empty blob folder while a stored backup_path does not read, leaves the folder and its store alone, and serves the files once the folder returns",
-    async () => {
+    async ({ signal }) => {
       // Outside the state folder, where the adapter makes no folder at a boot.
       const folder = join(tempFolder("marfa-destination-disk-"), "blobs");
       const away = `${folder}.away`;
       const { server, hash, diskId } = await diskServerWithOrphan(
         "destination-path-folder-away",
+        signal,
         { MARFA_BLOB_PATH: folder },
       );
       try {
@@ -866,13 +917,13 @@ describe("a stored store setting that does not read", () => {
           );
           renameSync(folder, away);
         });
-        await expectHeldBack(server, hash, diskId);
+        await expectHeldBack(server, hash, diskId, signal);
         expect(existsSync(folder)).toBe(false);
 
         await server.restart(() => {
           mkdirSync(folder);
         });
-        await expectHeldBack(server, hash, diskId);
+        await expectHeldBack(server, hash, diskId, signal);
         expect(readdirSync(folder)).toEqual([]);
 
         rmdirSync(folder);
@@ -884,17 +935,20 @@ describe("a stored store setting that does not read", () => {
           "text/plain",
         );
         expect(later.status, JSON.stringify(later.error)).toBe(201);
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
         const set = await local.patchConfig({ [unreadablePath.key]: null });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the setting to be taken", async () =>
-          (await storeConcerns(server)).length === 0 ? true : undefined,
+        await pollUntil(
+          "the setting to be taken",
+          async () =>
+            (await storeConcerns(server)).length === 0 ? true : undefined,
+          signal,
         );
         // The witness: both files were there to purge all along.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 2 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -906,9 +960,10 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "refuses the next start over that folder once the setting reads again, and starts once the folder returns",
-    async () => {
+    async ({ signal }) => {
       const { server, hash, diskId } = await diskServerWithOrphan(
         "destination-path-next-start",
+        signal,
       );
       const folder = blobFolder(server);
       const away = `${folder}.away`;
@@ -928,8 +983,11 @@ describe("a stored store setting that does not read", () => {
           [unreadablePath.key]: null,
         });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the setting to be taken", async () =>
-          (await storeConcerns(server)).length === 0 ? true : undefined,
+        await pollUntil(
+          "the setting to be taken",
+          async () =>
+            (await storeConcerns(server)).length === 0 ? true : undefined,
+          signal,
         );
         const taken = await server.image();
         image = taken;
@@ -967,7 +1025,7 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "refuses the next start over that folder when the store named since holds none of its copies, and rebuilds it from the store that does",
-    async () => {
+    async ({ signal }) => {
       const store = ownObjectStore();
       const server = await bootFreshServer("destination-other-store", {
         ...store,
@@ -977,8 +1035,11 @@ describe("a stored store setting that does not read", () => {
       let refused: RefusedBoot | undefined;
       try {
         const before = clientsFor(server);
-        await waitFor("the object store to be in use", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the object store to be in use",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
         const upload = await before.working.uploadBlob(
           bytesOf("held by the first store", 100),
@@ -986,7 +1047,7 @@ describe("a stored store setting that does not read", () => {
         );
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
-        await whenCopied(before.operator, [hash]);
+        await whenCopied(before.operator, [hash], signal);
 
         const folder = blobFolder(server);
         await server.restart(() => {
@@ -999,8 +1060,11 @@ describe("a stored store setting that does not read", () => {
           object_store_prefix: `fixture-${randomUUID()}`,
         });
         expect(other.status, JSON.stringify(other.error)).toBe(200);
-        await waitFor("the other store to be in use", async () =>
-          (await storeConcerns(server)).length === 0 ? true : undefined,
+        await pollUntil(
+          "the other store to be in use",
+          async () =>
+            (await storeConcerns(server)).length === 0 ? true : undefined,
+          signal,
         );
         expect((await operator.downloadBlob(hash)).status).toBe(503);
         const taken = await server.image();
@@ -1024,7 +1088,11 @@ describe("a stored store setting that does not read", () => {
         // The witness: the store that holds the copies rebuilds the folder.
         const after = clientsFor(server).operator;
         expect((await after.downloadBlob(hash)).status).toBe(200);
-        await replicateUntilCaughtUp(after, "the folder to be filled again");
+        await replicateUntilCaughtUp(
+          after,
+          "the folder to be filled again",
+          signal,
+        );
         expect(existsSync(diskPath(server, hash))).toBe(true);
       } finally {
         await refused?.stop();
@@ -1037,8 +1105,11 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "refuses to start over an emptied blob folder while the setting that does not read is not one that names the store",
-    async () => {
-      const { server } = await diskServerWithOrphan("destination-still-judged");
+    async ({ signal }) => {
+      const { server } = await diskServerWithOrphan(
+        "destination-still-judged",
+        signal,
+      );
       const folder = blobFolder(server);
       const image = await server.image();
       const refusals: RefusedBoot[] = [];
@@ -1082,21 +1153,24 @@ describe("a stored store setting that does not read", () => {
   );
   it(
     "starts over an emptied blob folder while the stored object store settings cannot make the store's host, names them on the attention list, and takes the store once path style is set again",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("destination-virtual-host-stored", {
         ...ownObjectStore(),
         MARFA_BACKUP_INTERVAL_SECONDS: "0",
       });
       try {
         const before = clientsFor(server);
-        await waitFor("the object store to be in use", async () =>
-          (await backups(server)).destination === "bucket" ? true : undefined,
+        await pollUntil(
+          "the object store to be in use",
+          async () =>
+            (await backups(server)).destination === "bucket" ? true : undefined,
+          signal,
         );
         const bytes = bytesOf("held by a bucket reached by path", 100);
         const upload = await before.working.uploadBlob(bytes, "text/plain");
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
-        await whenCopied(before.operator, [hash]);
+        await whenCopied(before.operator, [hash], signal);
 
         // The run's store is at an IP address, which no host can go after.
         await server.restart(() => {
@@ -1129,10 +1203,14 @@ describe("a stored store setting that does not read", () => {
           object_store_path_style: true,
         });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        const served = await waitFor("the file to be served", async () => {
-          const download = await operator.downloadBlob(hash);
-          return download.status === 200 ? download : undefined;
-        });
+        const served = await pollUntil(
+          "the file to be served",
+          async () => {
+            const download = await operator.downloadBlob(hash);
+            return download.status === 200 ? download : undefined;
+          },
+          signal,
+        );
         expect(
           Buffer.from(served.data as ArrayBuffer).equals(Buffer.from(bytes)),
         ).toBe(true);
@@ -1146,7 +1224,7 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "attaches no object store over a stored endpoint whose host holds an empty label or ends in more than one dot, and takes the longest host with one dot at its end",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("destination-host-dots", {
         ...ownObjectStore(),
         MARFA_BACKUP_INTERVAL_SECONDS: "0",
@@ -1221,13 +1299,17 @@ describe("a stored store setting that does not read", () => {
           object_store_prefix: `fixture-${randomUUID()}`,
         });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the object store to be in use", async () => {
-          const said = await backups(server);
-          return said.destination === "bucket" &&
-            said.reason !== "destination_unusable"
-            ? true
-            : undefined;
-        });
+        await pollUntil(
+          "the object store to be in use",
+          async () => {
+            const said = await backups(server);
+            return said.destination === "bucket" &&
+              said.reason !== "destination_unusable"
+              ? true
+              : undefined;
+          },
+          signal,
+        );
         expect(await storeConcerns(server)).toEqual([]);
       } finally {
         await server.stop();
@@ -1240,7 +1322,7 @@ describe("a stored store setting that does not read", () => {
 describe("the notice addresses set through /config", () => {
   it(
     "lists and sends the heartbeat to a heartbeat_url set through /config, without a restart",
-    async () => {
+    async ({ signal }) => {
       const beats = await beatReceiver();
       const server = await bootFreshServer("notice-heartbeat", DISK);
       try {
@@ -1251,11 +1333,18 @@ describe("the notice addresses set through /config", () => {
 
         const set = await operator.patchConfig({ heartbeat_url: beats.url });
         expect(set.status, JSON.stringify(set.error)).toBe(200);
-        await waitFor("the heartbeat to be listed", async () =>
-          (await listed()).includes("heartbeat") ? true : undefined,
+        await pollUntil(
+          "the heartbeat to be listed",
+          async () =>
+            (await listed()).includes("heartbeat") ? true : undefined,
+          signal,
         );
         const before = beats.count();
-        const run = await runJob<{ ok: boolean }>(operator, "heartbeat");
+        const run = await runJob<{ ok: boolean }>(
+          operator,
+          "heartbeat",
+          signal,
+        );
         expect(run.result.ok).toBe(true);
         expect(beats.count()).toBeGreaterThan(before);
       } finally {

@@ -25,14 +25,14 @@ afterAll(async () => {
 describe("a missing folder beside an object store", () => {
   it(
     "refuses to start over a missing folder beside a bucket the server never kept copies in, and rebuilds the folder from the bucket it did",
-    async () => {
+    async ({ signal }) => {
       server = await bootFreshServer("blob-store-rebuild", ownObjectStore());
       let { operator, working } = clientsFor(server);
       const bytes = bytesOf("rebuilt from the bucket", 120);
       const uploaded = await working.uploadBlob(bytes, "text/plain");
       expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
       const hash = uploaded.data.hash;
-      await whenCopied(operator, [hash]);
+      await whenCopied(operator, [hash], signal);
       const before = (await operator.listBlobStores()).data.data;
       const disk = before.find((store) => store.kind === "disk")!;
 
@@ -70,7 +70,7 @@ describe("a missing folder beside an object store", () => {
       expect(
         Buffer.from(download.data as ArrayBuffer).equals(Buffer.from(bytes)),
       ).toBe(true);
-      const replicated = await runJob(operator, "blob-replicate");
+      const replicated = await runJob(operator, "blob-replicate", signal);
       expect(replicated.result).toMatchObject({ remaining: 0 });
       const rows = (await operator.listBlobCopies(hash)).data.data;
       expect(

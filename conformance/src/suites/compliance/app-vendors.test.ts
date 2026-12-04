@@ -1521,7 +1521,7 @@ describe("vendor bindings an export judges", () => {
   it(
     "ends an export whose credential reads no type under a vendor by the time it sends the vendor's binding",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       // retry: 0 because the test removes the type it relies on.
       const vBB = freshVendor();
       const app = await signedIn(REGISTERS);
@@ -1548,7 +1548,7 @@ describe("vendor bindings an export judges", () => {
             return true;
           }
         })();
-        await server.waitForHold("hold:export-check");
+        await server.waitForHold("hold:export-check", signal);
         const removed = await local.deleteType(`${vBB}.setting`);
         expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
       } finally {

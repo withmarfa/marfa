@@ -7,7 +7,8 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { expectFixedFailure, until } from "../../utils/fault-sinks.js";
+import { expectFixedFailure } from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 import { movedClock, DAY_MS } from "../../utils/moved-clock.js";
 
 // The target fails these (`fail:export-read`, `fail:housekeeping:<job>`): no stored file makes them fail without depending on timing.
@@ -40,7 +41,9 @@ function reportsFailure(entry: Record<string, unknown>): boolean {
 }
 
 describe("a fault that ends a response body after the response began", () => {
-  it("logs a database failure after the response began with its SQLite code, and none of the statement, the driver's message or the values", async () => {
+  it("logs a database failure after the response began with its SQLite code, and none of the statement, the driver's message or the values", async ({
+    signal,
+  }) => {
     // A filter value that only the statement holds: it is bound to the read.
     const sentinel = `source-${randomBytes(9).toString("hex")}`;
     const minted = await controlRequest(server!.controlSocket, "/keys", {
@@ -94,8 +97,10 @@ describe("a fault that ends a response body after the response began", () => {
     );
     expect(acted?.fired).toBe(1);
 
-    const line = await until("the export's log line", async () =>
-      (await logged()).find(reportsFailure),
+    const line = await pollUntil(
+      "the export's log line",
+      async () => (await logged()).find(reportsFailure),
+      signal,
     );
     expect(line.level).toBe("error");
     expectFixedFailure(JSON.stringify(line), CODE, FORBIDDEN);
@@ -106,19 +111,21 @@ describe("a fault that ends a response body after the response began", () => {
 });
 
 describe("a fault in work no request waits on", () => {
-  it("logs a database failure in a scheduled run with its SQLite code, and none of the statement, the driver's message or the values", async () => {
+  it("logs a database failure in a scheduled run with its SQLite code, and none of the statement, the driver's message or the values", async ({
+    signal,
+  }) => {
     const job = "trash-purge";
     await server!.setFault(`fail:housekeeping:${job}`);
     // The job is due once the clock passes its first run, and the scheduler
     // starts it on its own poll: no request asks for the run or waits on it.
     await movedClock(server!).advance(DAY_MS);
-    const line = await until(
+    const line = await pollUntil(
       `the ${job} run's log line`,
       async () =>
         (await logged()).find(
           (entry) => entry.message === `Housekeeping ${job} error`,
         ),
-      30_000,
+      signal,
     );
     const acted = (await server!.faults()).find(
       (fault) => fault.name === `fail:housekeeping:${job}`,

@@ -210,7 +210,9 @@ describe("edge events", () => {
     }
   });
 
-  it("delivers edge.created and edge.deleted to a webhook with a valid signature", async () => {
+  it("delivers edge.created and edge.deleted to a webhook with a valid signature", async ({
+    signal,
+  }) => {
     // A subscription carries no source filter and the shared server takes other files' edges, so the subscriber reads only this run's edge type.
     const edgeType = `mock.edge-events.${ctx.runId}`;
     const registered = await client.registerEdgeType({
@@ -265,8 +267,8 @@ describe("edge events", () => {
       r.path === "/hook/edges" &&
       r.headers["x-marfa-event-type"] === name &&
       r.body.includes(edgeId);
-    const created = await receiver.waitFor(forOurEdge("edge.created"));
-    const deleted = await receiver.waitFor(forOurEdge("edge.deleted"));
+    const created = await receiver.waitFor(forOurEdge("edge.created"), signal);
+    const deleted = await receiver.waitFor(forOurEdge("edge.deleted"), signal);
     for (const delivery of [created, deleted]) {
       expectSignedBy(delivery, subscription.data.secret);
     }

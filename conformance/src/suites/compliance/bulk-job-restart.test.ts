@@ -24,8 +24,10 @@ let learned: { rows: number; chunk: number };
 let counter = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(2 * FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("bulk-job-restart");
-  learned = await rowsAndChunk(working());
+  learned = await rowsAndChunk(working(), signal);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -94,13 +96,11 @@ describe("a bulk-action job the server was killed on", () => {
         patch: { resumed: tag },
         filter: { tags: [tag] },
       });
-      await server.waitForHold(point);
+      await server.waitForHold(point, signal);
       expect((await jobOf(working(), id)).status).toBe("in_progress");
 
       await server.restart({ signal: "SIGKILL" });
-      const ended = await working().pollBulkActionToTerminal(id, {
-        timeoutMs: 60_000,
-      });
+      const ended = await working().pollBulkActionToTerminal(id, signal);
       expect(ended).toMatchObject({
         status: "completed",
         matched: rows,
@@ -134,7 +134,9 @@ describe("a bulk-action job the server was killed on", () => {
   );
 });
 
-it("clears a held job when a fixture times out and stops without hanging", async () => {
+it("clears a held job when a fixture times out and stops without hanging", async ({
+  signal,
+}) => {
   const held = await bootFreshServer("bulk-job-timeout");
   try {
     const client = new MarfaClient({
@@ -148,10 +150,10 @@ it("clears a held job when a fixture times out and stops without hanging", async
       add: ["done"],
       filter: { tags: ["timeout"] },
     });
-    await held.waitForHold(HOLD.inChunk);
-    await expect(held.waitForHold(HOLD.inChunk, 2, 1)).rejects.toThrow(
-      "1 of 2 callers waited",
-    );
+    await held.waitForHold(HOLD.inChunk, signal);
+    await expect(
+      held.waitForHold(HOLD.inChunk, AbortSignal.timeout(1), 2),
+    ).rejects.toThrow("1 of 2 did");
     const started = performance.now();
     await held.stop();
     expect(performance.now() - started).toBeLessThan(8_000);

@@ -26,7 +26,9 @@ afterAll(async () => {
   await server?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-it("waits for an archive whose first byte comes after the usual answer budget, says it is working, and writes the path once the archive ends whole", async () => {
+it("waits for an archive whose first byte comes after the usual answer budget, says it is working, and writes the path once the archive ends whole", async ({
+  signal,
+}) => {
   const source = server!;
   const cli = new Cli(requireBinary(), source.apiUrl, source.workingKey);
   const path = join(dir, "nightly.tar");
@@ -38,7 +40,7 @@ it("waits for an archive whose first byte comes after the usual answer budget, s
     ended = true;
   });
   try {
-    await source.waitForHold("hold:export-page");
+    await source.waitForHold("hold:export-page", signal);
     await new Promise((resolve) =>
       setTimeout(resolve, USUAL_ANSWER_BUDGET_MS + 5_000),
     );

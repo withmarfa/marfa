@@ -604,7 +604,7 @@ describe("searching rows", () => {
 
   it(
     "rebuilds a large table's index through table-row-cleanup, matching nothing by a withdrawn column meanwhile",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "rows-search-rebuild",
         QUIET_SCHEDULE,
@@ -654,16 +654,16 @@ describe("searching rows", () => {
         await change(false);
         expect(await count(w)).toBe(0);
         expect(await count(`kept${w}`)).toBe(0);
-        const run = await runJob(server, "table-row-cleanup");
+        const run = await runJob(server, "table-row-cleanup", signal);
         expect(run.outcome, String(run.error)).toBe("succeeded");
         expect(await count(w)).toBe(0);
         expect(await count(`kept${w}`)).toBe(1_500);
 
         await change(true);
         expect(await count(w)).toBe(0);
-        expect((await runJob(server, "table-row-cleanup")).outcome).toBe(
-          "succeeded",
-        );
+        expect(
+          (await runJob(server, "table-row-cleanup", signal)).outcome,
+        ).toBe("succeeded");
         expect(await count(w)).toBe(1_500);
       } finally {
         await server.stop();

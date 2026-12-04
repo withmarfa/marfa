@@ -44,7 +44,7 @@ describe("GET /health while the credential clean-up runs", () => {
   it(
     "is answered between two grants of the retirement of inactive grants",
     { retry: 0, timeout: 900_000 },
-    async () => {
+    async ({ signal }) => {
       const job = "credential-cleanup";
       const action = "auth.grant.retired";
       // One sign-in serves every grant: the owner's address may make ten
@@ -66,25 +66,31 @@ describe("GET /health while the credential clean-up runs", () => {
       }
       const before = await audited(server, action);
 
-      const held = await heldWhenHealthAnswered(server, {
-        start: `hold:housekeeping:${job}`,
-        // Each grant's retirement is a write of its own, after a turn: the last.
-        later: `hold:write=${action}@${String(GRANTS)}`,
-        begin: async () => {
-          // The move makes the job due, and the scheduler may start it before
-          // this request does: either run waits at the hold.
-          await server.advanceClock(366 * DAY_MS);
-          const retiring = operatorOf(server).runHousekeeping(job);
-          return async () => {
-            const asked = await retiring;
-            if (asked.status !== 200) {
-              expect(asked.error?.error.code).toBe("housekeeping_job_running");
-              await runJob(server, job);
-            }
-            expect((await audited(server, action)) - before).toBe(GRANTS);
-          };
+      const held = await heldWhenHealthAnswered(
+        server,
+        {
+          start: `hold:housekeeping:${job}`,
+          // Each grant's retirement is a write of its own, after a turn: the last.
+          later: `hold:write=${action}@${String(GRANTS)}`,
+          begin: async () => {
+            // The move makes the job due, and the scheduler may start it before
+            // this request does: either run waits at the hold.
+            await server.advanceClock(366 * DAY_MS);
+            const retiring = operatorOf(server).runHousekeeping(job);
+            return async () => {
+              const asked = await retiring;
+              if (asked.status !== 200) {
+                expect(asked.error?.error.code).toBe(
+                  "housekeeping_job_running",
+                );
+                await runJob(server, job, signal);
+              }
+              expect((await audited(server, action)) - before).toBe(GRANTS);
+            };
+          },
         },
-      });
+        signal,
+      );
       expect(held).toEqual([]);
     },
   );

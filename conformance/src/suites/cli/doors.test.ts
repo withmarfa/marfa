@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { pollUntil } from "../../utils/wait.js";
 import { extensionsOf } from "../../client/api.js";
 import {
   cleanup,
@@ -339,7 +340,9 @@ describe("occurrences and the bulk doors", () => {
     expect(ids).not.toContain(outside.item.id);
   });
 
-  it("upserts many items from stdin, reads many by id, and runs a bulk action to its job", async () => {
+  it("upserts many items from stdin, reads many by id, and runs a bulk action to its job", async ({
+    signal,
+  }) => {
     const a = unique("cli-bulk-a");
     const b = unique("cli-bulk-b");
     const upserted = await c.cli.json<{
@@ -395,20 +398,22 @@ describe("occurrences and the bulk doors", () => {
       c.ctx.source,
     ]);
     expect(job.id).toBeTruthy();
-    let read_job = { id: job.id, status: job.status };
-    const started = Date.now();
-    while (
-      !["completed", "failed", "canceled"].includes(read_job.status) &&
-      Date.now() - started < 20_000
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      read_job = await c.cli.json<{ id: string; status: string }>([
-        "items",
-        "bulk-action",
-        "job",
-        job.id,
-      ]);
-    }
+    const read_job = await pollUntil(
+      "the bulk action's job to end",
+      async () => {
+        const read = await c.cli.json<{ id: string; status: string }>([
+          "items",
+          "bulk-action",
+          "job",
+          job.id,
+        ]);
+        return ["completed", "failed", "canceled"].includes(read.status)
+          ? read
+          : undefined;
+      },
+      signal,
+      200,
+    );
     expect(read_job.id).toBe(job.id);
     expect(read_job.status).toBe("completed");
     const swept = await c.cli.json<{ metadata: { tags: string[] } }>([
@@ -507,7 +512,9 @@ describe("links and tombstones", () => {
 });
 
 describe("the event stream", () => {
-  it("delivers a write made while the stream is open, one frame per line", async () => {
+  it("delivers a write made while the stream is open, one frame per line", async ({
+    signal,
+  }) => {
     const stream = c.cli.hold([
       "events",
       "--type",
@@ -524,12 +531,11 @@ describe("the event stream", () => {
       stderr += chunk.toString();
     });
     // The stream announces its cursor first; the write goes out once it has.
-    const opened = Date.now();
-    while (!stdout.includes("stream_cursor") && Date.now() - opened < 5000) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    expect(stdout, "the stream did not open with its cursor").toContain(
-      "stream_cursor",
+    await pollUntil(
+      "the stream to open with its cursor",
+      () => (stdout.includes("stream_cursor") ? true : undefined),
+      signal,
+      50,
     );
     const id = await note(unique("cli-event"));
     const other = await c.cli.json<ItemEnvelope>([

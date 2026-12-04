@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 import { serverProgram } from "../../../scripts/marfa-server.js";
 import { controlRequest } from "../../utils/control-request.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil } from "../../utils/wait.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -84,30 +85,35 @@ async function fixture() {
       child,
       exited,
       output: () => output,
-      async ready() {
-        const deadline = Date.now() + 30_000;
-        while (Date.now() < deadline) {
-          if (child.exitCode !== null || child.signalCode !== null)
-            throw new Error(output);
-          try {
-            if ((await controlRequest(socket, "/health")).status === 200)
-              return;
-          } catch {
-            /* The process has not bound its socket yet. */
-          }
-          await new Promise((done) => setTimeout(done, 25));
-        }
-        throw new Error(`Server did not start: ${output}`);
+      async ready(signal: AbortSignal) {
+        await pollUntil(
+          () => `the server to answer on its control socket: ${output}`,
+          async () => {
+            if (child.exitCode !== null || child.signalCode !== null)
+              throw new Error(output);
+            try {
+              if ((await controlRequest(socket, "/health")).status === 200)
+                return true;
+            } catch {
+              /* The process has not bound its socket yet. */
+            }
+            return undefined;
+          },
+          signal,
+          25,
+        );
       },
     };
   }
   return { socket, start };
 }
 
-it("refuses startup until a closing listener has finished its socket cleanup", async () => {
+it("refuses startup until a closing listener has finished its socket cleanup", async ({
+  signal,
+}) => {
   const { socket, start } = await fixture();
   const first = start();
-  await first.ready();
+  await first.ready(signal);
   const finish = await holdRequest(socket);
   // Answered after the held connection, so the server has taken that one in.
   expect((await controlRequest(socket, "/health")).status).toBe(200);
@@ -131,6 +137,6 @@ it("refuses startup until a closing listener has finished its socket cleanup", a
   expect(await finish()).toBe(400);
   expect(await first.exited).toEqual([0, null]);
   const third = start();
-  await third.ready();
+  await third.ready(signal);
   expect((await controlRequest(socket, "/health")).status).toBe(200);
 }, 60_000);

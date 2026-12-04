@@ -44,7 +44,7 @@ const NOT_RUN = [
 describe("the credential clean-up", () => {
   it(
     "removes a device code ten minutes after it expires, and not before",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "credential-cleanup-device-codes",
         QUIET_SCHEDULE,
@@ -53,12 +53,12 @@ describe("the credential clean-up", () => {
       const removed = await startDeviceFlow(server, ["core.note:read"]);
       // Past the ten minutes a code lives, by less than ten more.
       await server.advanceClock(19 * MINUTE_MS);
-      expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+      expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
         "succeeded",
       );
       expect((await kept.poll()).body.error).toBe("expired_token");
       await server.advanceClock(2 * MINUTE_MS);
-      expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+      expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
         "succeeded",
       );
       expect((await removed.poll()).body.error).toBe("invalid_grant");
@@ -68,7 +68,7 @@ describe("the credential clean-up", () => {
 
   it(
     "lists every job the server runs, and runs the credential clean-up on demand",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "credential-cleanup-listing",
         QUIET_SCHEDULE,
@@ -78,7 +78,7 @@ describe("the credential clean-up", () => {
       const listed = Object.keys(await jobs(server));
       for (const name of ALWAYS_LISTED) expect(listed, name).toContain(name);
 
-      const run = await runJob(server, "credential-cleanup");
+      const run = await runJob(server, "credential-cleanup", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       expect(run.result).toMatchObject({
         deleted: expect.any(Number),
@@ -101,14 +101,14 @@ describe("the credential clean-up", () => {
 
   it(
     "finishes the credential clean-up with the retention settings at the largest value",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("credential-cleanup-widest", {
         ...QUIET_SCHEDULE,
         MARFA_REVOKED_GRANT_RETENTION_DAYS: "36500",
         MARFA_GRANT_INACTIVITY_DAYS: "36500",
         MARFA_UNAPPROVED_APP_RETENTION_HOURS: "876000",
       });
-      const run = await runJob(server, "credential-cleanup");
+      const run = await runJob(server, "credential-cleanup", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       expect((await jobs(server))["credential-cleanup"]?.last_outcome).toBe(
         "succeeded",

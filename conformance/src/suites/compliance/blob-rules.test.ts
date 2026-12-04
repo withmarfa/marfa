@@ -18,7 +18,7 @@ import {
   loseBlobs,
   type FaultTarget,
 } from "../../utils/store-faults.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -131,8 +131,8 @@ async function uploadReferencedText(words: string) {
 }
 
 // The server's own orphan sweep runs thirty seconds after boot, and one landing mid-case would purge the case's blobs; once it has run, the next is a day away.
-async function sweepScheduleSettled(): Promise<void> {
-  await waitFor(
+async function sweepScheduleSettled(signal: AbortSignal): Promise<void> {
+  await pollUntil(
     "the orphan sweep's first scheduled run",
     async () => {
       const listing = await operator.listHousekeeping();
@@ -147,16 +147,20 @@ async function sweepScheduleSettled(): Promise<void> {
         ? true
         : undefined;
     },
-    60_000,
+    signal,
     250,
   );
 }
 
+// The compliance project's hook timeout, named so the wait for the sweep ends with the hook.
+const SWEEP_HOOK_MS = 120_000;
+
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(SWEEP_HOOK_MS);
   ({ ctx, client } = await createTestContext("compliance", "blob-rules"));
   operator = getManagementClient();
-  await sweepScheduleSettled();
-});
+  await sweepScheduleSettled(signal);
+}, SWEEP_HOOK_MS);
 
 afterAll(async () => {
   await cleanup(ctx);
@@ -837,15 +841,21 @@ describe("what the orphan sweep keeps", () => {
 });
 
 describe("how the copies are placed and removed", () => {
-  it("replicates an upload on its own, each copy with its own recorded time", async () => {
+  it("replicates an upload on its own, each copy with its own recorded time", async ({
+    signal,
+  }) => {
     const before = Date.now();
     const hash = await uploadReferencedText("copied with no run asked for");
     // No run is asked for: the housekeeping cadence is an hour, so a second
     // copy can only come from the wake the upload sent.
-    const copies = await waitFor("the object store's copy", async () => {
-      const rows = (await client.listBlobCopies(hash)).data.data;
-      return rows.length === 2 ? rows : undefined;
-    });
+    const copies = await pollUntil(
+      "the object store's copy",
+      async () => {
+        const rows = (await client.listBlobCopies(hash)).data.data;
+        return rows.length === 2 ? rows : undefined;
+      },
+      signal,
+    );
     const after = Date.now();
     expect(kinds(copies)).toEqual(["disk", "s3"]);
     const disk = copies.find((row) => row.kind === "disk")!;

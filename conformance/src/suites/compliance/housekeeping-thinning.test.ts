@@ -23,6 +23,8 @@ import {
   update,
 } from "../../utils/version-history.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // The instance defaults differ from the built-in ones, so a job reading any other value thins differently; the type declaring a field is the witness.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
@@ -60,15 +62,17 @@ describe("version thinning by the instance defaults", () => {
   let clock: ReturnType<typeof movedClock>;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
     server = await bootFreshServer("housekeeping-thinning", DEFAULTS);
     writer = writerOf(server);
     clock = movedClock(server);
-    await quiet(server, ["version-thinning"]);
-  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+    await quiet(server, ["version-thinning"], signal);
+  }, BOOT_HOOK_MS);
 
   it(
     "takes recent_days from the instance default when no type in the chain declares it",
-    async () => {
+    async ({ signal }) => {
       await awayFromMidnight(clock);
       const bare = await register(writer);
       const partial = await register(writer, { max_versions: 100 });
@@ -82,7 +86,7 @@ describe("version thinning by the instance defaults", () => {
 
       // A day and a half on: past the default's day, inside the declared thirty.
       await clock.advance(1.5 * DAY_MS);
-      await thin(server);
+      await thin(server, signal);
 
       // Four snapshots from one day: the default keeps the latest of the day.
       expect(await history(writer, left)).toEqual([4]);
@@ -96,7 +100,7 @@ describe("version thinning by the instance defaults", () => {
 
   it(
     "takes daily_snapshot_days from the instance default when no type in the chain declares it",
-    async () => {
+    async ({ signal }) => {
       // A Monday noon, so the snapshots of a Monday and a Tuesday share a
       // week and differ in day.
       const now = new Date(clock.now());
@@ -122,7 +126,7 @@ describe("version thinning by the instance defaults", () => {
       // Thursday evening: the Tuesday's snapshot is two days and a quarter
       // old, past the default's two days and inside the declared sixty.
       await clock.advance(2.25 * DAY_MS);
-      await thin(server);
+      await thin(server, signal);
 
       // Past the daily window the week keeps one snapshot, the latest.
       expect(await history(writer, left)).toEqual([3]);
@@ -136,7 +140,7 @@ describe("version thinning by the instance defaults", () => {
 
   it(
     "takes weekly_snapshot_days from the instance default when no type in the chain declares it",
-    async () => {
+    async ({ signal }) => {
       await awayFromMidnight(clock);
       const bare = await register(writer);
       const partial = await register(writer, { max_versions: 100 });
@@ -152,7 +156,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(20.5 * DAY_MS);
       for (const id of all) await update(writer, id, 1);
       await clock.advance(0.5 * DAY_MS);
-      await thin(server);
+      await thin(server, signal);
 
       // Beyond the weekly window a snapshot is removed.
       expect(await history(writer, left)).toEqual([3]);
@@ -165,7 +169,7 @@ describe("version thinning by the instance defaults", () => {
 
   it(
     "thins an item whose type is no longer registered by the instance defaults",
-    async () => {
+    async ({ signal }) => {
       await awayFromMidnight(clock);
       const keeping = { recent_days: 3650 };
       const gone = await register(writer, keeping);
@@ -178,7 +182,7 @@ describe("version thinning by the instance defaults", () => {
       expect(removed.status, JSON.stringify(removed.error)).toBe(200);
 
       await clock.advance(1.5 * DAY_MS);
-      await thin(server);
+      await thin(server, signal);
 
       // The defaults keep the latest snapshot of the day.
       expect(await history(writer, orphan)).toEqual([4]);
@@ -191,7 +195,7 @@ describe("version thinning by the instance defaults", () => {
 
   it(
     "thins by day inside the daily window where a type declares only a weekly_snapshot_days of 0",
-    async () => {
+    async ({ signal }) => {
       const bare = await register(writer);
       const weeklyZero = await register(writer, { weekly_snapshot_days: 0 });
       // The witness: a recent window of thirty days holds every snapshot of
@@ -224,7 +228,7 @@ describe("version thinning by the instance defaults", () => {
           for (const id of ids) await update(writer, id, 1);
         }
       }
-      await thin(server);
+      await thin(server, signal);
 
       // The default weekly window of twenty days removes the oldest; the daily window keeps the later of two on one day.
       expect(await history(writer, ids[0])).toEqual([2, 4, 5]);
@@ -237,7 +241,7 @@ describe("version thinning by the instance defaults", () => {
 
   it(
     "keeps every snapshot inside a recent_days a type declares alone, though it is longer than the weekly window",
-    async () => {
+    async ({ signal }) => {
       const bare = await register(writer);
       const declaring = await register(writer, { recent_days: 30 });
       const ids = [await item(writer, bare), await item(writer, declaring)];
@@ -247,7 +251,7 @@ describe("version thinning by the instance defaults", () => {
       await clock.advance(25 * DAY_MS);
       for (const id of ids) await update(writer, id, 1);
       await clock.advance(1_000);
-      await thin(server);
+      await thin(server, signal);
 
       // Twenty-five days old: past the default weekly window, inside the declared recent one, so the type keeps all four.
       expect(await history(writer, ids[0])).toEqual([4]);
@@ -260,13 +264,13 @@ describe("version thinning by the instance defaults", () => {
 describe("version thinning by the default for most versions", () => {
   it(
     "takes max_versions from the instance default when no type in the chain declares it",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("housekeeping-thinning-max", {
         ...QUIET_SCHEDULE,
         MARFA_VERSION_MAX_VERSIONS: "2",
       });
       try {
-        await quiet(server, ["version-thinning"]);
+        await quiet(server, ["version-thinning"], signal);
         const writer = writerOf(server);
         const bare = await register(writer);
         const partial = await register(writer, { recent_days: 30 });
@@ -276,7 +280,7 @@ describe("version thinning by the default for most versions", () => {
         const kept = await item(writer, declaring);
         for (const id of [left, other, kept]) await update(writer, id, 4);
 
-        await thin(server);
+        await thin(server, signal);
 
         expect(await history(writer, left)).toEqual([3, 4]);
         expect(await history(writer, other)).toEqual([3, 4]);
@@ -292,13 +296,13 @@ describe("version thinning by the default for most versions", () => {
 describe("version thinning while a type is replaced", () => {
   it(
     "thins each item by the policy as it stands when its snapshots are removed",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "housekeeping-thinning-race",
         QUIET_SCHEDULE,
       );
       try {
-        await quiet(server, ["version-thinning"]);
+        await quiet(server, ["version-thinning"], signal);
         const writer = writerOf(server);
         const first = await register(writer, { max_versions: 2 });
         const second = await register(writer, { max_versions: 2 });
@@ -309,8 +313,8 @@ describe("version thinning while a type is replaced", () => {
         await update(writer, behind, 6);
 
         await server.setFault("hold:version-thinning:item");
-        const run = runJob(server, "version-thinning");
-        await server.waitForHold("hold:version-thinning:item");
+        const run = runJob(server, "version-thinning", signal);
+        await server.waitForHold("hold:version-thinning:item", signal);
 
         // The job has chosen to thin the first item to two and is holding.
         // Both types are replaced with room for more.

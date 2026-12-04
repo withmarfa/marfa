@@ -556,7 +556,9 @@ describe("a mapping that changes", () => {
     expect(patched.status, JSON.stringify(patched.error)).toBe(200);
   });
 
-  it("decides a write held on the writer by the mapping saved while it waited", async () => {
+  it("decides a write held on the writer by the mapping saved while it waited", async ({
+    signal,
+  }) => {
     const { plugin, key } = await mapped();
     const own = key.client;
     const held = async (version: number, enabled: boolean) => {
@@ -565,7 +567,7 @@ describe("a mapping that changes", () => {
         type: plugin.ticket,
         properties: { title: "held", reporter: "x" },
       });
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       const saved = await owner.saveConnectorMapping(
         plugin.name,
         onTickets(plugin, version, { enabled }),
@@ -1606,7 +1608,9 @@ describe("the agreements on its own items of the target type", () => {
     expect(kept.data.data.map((row) => row.record)).toEqual([{ record: "on" }]);
   });
 
-  it("decides an agreement held on the writer by the mapping saved while it waited", async () => {
+  it("decides an agreement held on the writer by the mapping saved while it waited", async ({
+    signal,
+  }) => {
     const { plugin, key } = await mapped();
     const own = key.client;
     const { id, process } = await holding(own);
@@ -1617,7 +1621,7 @@ describe("the agreements on its own items of the target type", () => {
         process,
         set: [{ item_id: mine.id, waiting: false, record: { version } }],
       });
-      await server.waitForHold("hold:connector-write");
+      await server.waitForHold("hold:connector-write", signal);
       const saved = await owner.saveConnectorMapping(
         plugin.name,
         onTickets(plugin, version, { enabled }),

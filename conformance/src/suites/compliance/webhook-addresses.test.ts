@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { WebhookDelivery } from "../../client/types.js";
 import { createNote } from "../../generators/items.js";
 import {
   bootFreshServer,
@@ -8,6 +7,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { PUBLIC_ONLY } from "../../utils/own-blob-server.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // The run's own server allows private addresses, because every other webhook fixture delivers to a receiver on loopback, so this file boots a server with the setting at its default. A name is checked at registration and again at every attempt; the second is reachable only by registering under a server that allows private addresses and then starting the same data again under one that does not.
@@ -254,7 +254,7 @@ describe("webhook addresses", () => {
 
   it(
     "sends nothing to a name that resolves to loopback, records why, and gives up at once",
-    async () => {
+    async ({ signal }) => {
       const port = new URL(receiver.url).port;
       // Registered under a server that allows it, as a name that resolved
       // elsewhere would have been, and then met by one that does not.
@@ -281,15 +281,16 @@ describe("webhook addresses", () => {
 
       // A delivery is queued before it is attempted, and is settled once it
       // has been.
-      const deadline = Date.now() + 30_000;
-      let delivery: WebhookDelivery | undefined;
-      while (Date.now() < deadline && delivery?.status !== "failed") {
-        const log = await working.listWebhookDeliveries(created.data.id);
-        expect(log.ok).toBe(true);
-        delivery = log.data.data[0];
-        if (delivery?.status !== "failed")
-          await new Promise((r) => setTimeout(r, 100));
-      }
+      const delivery = await pollUntil(
+        "the delivery to be settled as failed",
+        async () => {
+          const log = await working.listWebhookDeliveries(created.data.id);
+          expect(log.ok).toBe(true);
+          const row = log.data.data[0];
+          return row?.status === "failed" ? row : undefined;
+        },
+        signal,
+      );
       expect(delivery).toMatchObject({
         status: "failed",
         error: "The receiver's address is not public.",

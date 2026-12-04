@@ -290,7 +290,9 @@ describe("canonical instants on item writes and filters", () => {
     }
   });
 
-  it("normalizes bulk upserts, queued time updates and restored own time", async () => {
+  it("normalizes bulk upserts, queued time updates and restored own time", async ({
+    signal,
+  }) => {
     const sourceId = "canonical-bulk";
     let id = "";
     for (const [time, expected] of [
@@ -331,7 +333,7 @@ describe("canonical instants on item writes and filters", () => {
       },
     );
     expect(queued.status).toBe(202);
-    const job = await client.pollBulkActionToTerminal(queued.data.id);
+    const job = await client.pollBulkActionToTerminal(queued.data.id, signal);
     expect(job.status).toBe("completed");
     expect(job.result?.succeeded).toBe(1);
     expect((await client.getItem(id)).data.item.occurred_at).toBe(

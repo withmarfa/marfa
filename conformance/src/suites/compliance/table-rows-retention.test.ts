@@ -83,12 +83,12 @@ async function held(
 describe("the change log's retention", () => {
   it(
     "removes the batches older than row_log_retention_days at the next table-row-cleanup run, and keeps the newer",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("rows-retention", {
         ...QUIET_CLEANUP,
         MARFA_ROW_LOG_RETENTION_DAYS: "30",
       });
-      await quiet(server, ["table-row-cleanup"]);
+      await quiet(server, ["table-row-cleanup"], signal);
       const clock = movedClock(server);
       const { writer, item } = await ledger(server);
       const old = await batchOf(writer, item, 1);
@@ -96,13 +96,13 @@ describe("the change log's retention", () => {
       const recent = await batchOf(writer, item, 2);
 
       // The witness: before the clock passes the retention, the run keeps both.
-      expect((await runJob(server, "table-row-cleanup")).outcome).toBe(
+      expect((await runJob(server, "table-row-cleanup", signal)).outcome).toBe(
         "succeeded",
       );
       expect(await held(writer, item)).toEqual([recent, old]);
 
       await clock.advance(11 * DAY_MS);
-      const run = await runJob(server, "table-row-cleanup");
+      const run = await runJob(server, "table-row-cleanup", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       expect(await held(writer, item)).toEqual([recent]);
       const gone = await writer.undoBatch(item, "lines", old);
@@ -118,12 +118,12 @@ describe("the change log's retention", () => {
 
   it(
     "keeps a batch whose stored time does not read and every batch after it, and removes the older batches before it",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("rows-retention-unread", {
         ...QUIET_CLEANUP,
         MARFA_ROW_LOG_RETENTION_DAYS: "30",
       });
-      await quiet(server, ["table-row-cleanup"]);
+      await quiet(server, ["table-row-cleanup"], signal);
       const clock = movedClock(server);
       const { writer, item } = await ledger(server);
       const first = await batchOf(writer, item, 1);
@@ -140,7 +140,7 @@ describe("the change log's retention", () => {
       // "0" sorts before any cutoff, so only reading the time keeps the batch.
       storeAt("0");
 
-      const run = await runJob(server, "table-row-cleanup");
+      const run = await runJob(server, "table-row-cleanup", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       const gone = await writer.undoBatch(item, "lines", first);
       expect(gone.status).toBe(404);
@@ -162,7 +162,7 @@ describe("the change log's retention", () => {
       // The witness: with an old time that reads, the same batch and the one after it go.
       storeAt("2000-01-01T00:00:00.000Z");
       expect(await held(writer, item)).toEqual([after, unread]);
-      const next = await runJob(server, "table-row-cleanup");
+      const next = await runJob(server, "table-row-cleanup", signal);
       expect(next.outcome, String(next.error)).toBe("succeeded");
       expect(await held(writer, item)).toEqual([]);
     },
@@ -171,12 +171,12 @@ describe("the change log's retention", () => {
 
   it(
     "keeps the later batches of every table behind a batch whose stored time does not read",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("rows-retention-tables", {
         ...QUIET_CLEANUP,
         MARFA_ROW_LOG_RETENTION_DAYS: "30",
       });
-      await quiet(server, ["table-row-cleanup"]);
+      await quiet(server, ["table-row-cleanup"], signal);
       const clock = movedClock(server);
       const { writer, item } = await ledger(server);
       await batchOf(writer, item, 1);
@@ -193,7 +193,7 @@ describe("the change log's retention", () => {
       // "0" sorts before any cutoff, so only reading the time keeps the batch.
       storeAt("0");
 
-      const run = await runJob(server, "table-row-cleanup");
+      const run = await runJob(server, "table-row-cleanup", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       expect(await held(writer, item)).toEqual([after]);
       expect(await held(writer, item, "notes")).toEqual([unread]);
@@ -201,7 +201,7 @@ describe("the change log's retention", () => {
       // The witness: with a time that reads, the batch in the other table and the one
       // after it go, so the later batch was kept by the unread one and not by its age.
       storeAt("2000-01-01T00:00:00.000Z");
-      const next = await runJob(server, "table-row-cleanup");
+      const next = await runJob(server, "table-row-cleanup", signal);
       expect(next.outcome, String(next.error)).toBe("succeeded");
       expect(await held(writer, item)).toEqual([]);
       expect(await held(writer, item, "notes")).toEqual([]);
@@ -211,12 +211,12 @@ describe("the change log's retention", () => {
 
   it(
     "keeps every batch while row_log_retention_days is 0, however far the clock moves",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("rows-retention-zero", {
         ...QUIET_CLEANUP,
         MARFA_ROW_LOG_RETENTION_DAYS: "0",
       });
-      await quiet(server, ["table-row-cleanup"]);
+      await quiet(server, ["table-row-cleanup"], signal);
       const clock = movedClock(server);
       const { writer, item } = await ledger(server);
       const first = await batchOf(writer, item, 1);
@@ -224,7 +224,7 @@ describe("the change log's retention", () => {
       expect(await held(writer, item)).toEqual([second, first]);
 
       await clock.advance(3650 * DAY_MS);
-      const run = await runJob(server, "table-row-cleanup");
+      const run = await runJob(server, "table-row-cleanup", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       expect(await held(writer, item)).toEqual([second, first]);
       const undone = await writer.undoBatch(item, "lines", first);

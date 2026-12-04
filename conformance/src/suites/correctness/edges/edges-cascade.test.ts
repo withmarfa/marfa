@@ -582,7 +582,9 @@ describe("edge cascade semantics", () => {
     expect(restored.data.item.state).toBe("active");
   });
 
-  it("a block edge refuses a transition into the bin as it refuses a delete", async () => {
+  it("a block edge refuses a transition into the bin as it refuses a delete", async ({
+    signal,
+  }) => {
     const etId = `mock.block-transition.${ctx.runId}`;
     const reg = await client.registerEdgeType({
       label: "Test edge type",
@@ -624,6 +626,7 @@ describe("edge cascade semantics", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.result?.succeeded).toBe(0);
     expect(job.result?.errors).toEqual([
@@ -635,7 +638,9 @@ describe("edge cascade semantics", () => {
     expect((await client.getItem(source)).data.item.state).toBe("active");
   });
 
-  it("takes what a cascade reaches on a bulk transition into the bin, and brings it back on a restore", async () => {
+  it("takes what a cascade reaches on a bulk transition into the bin, and brings it back on a restore", async ({
+    signal,
+  }) => {
     const tag = `bulk-trash-${ctx.runId}`;
     const parent = await makeItem("bt-parent");
     const child = await makeItem("bt-child");
@@ -656,6 +661,7 @@ describe("edge cascade semantics", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.result?.succeeded).toBe(1);
     expect(job.result?.errors ?? []).toEqual([]);

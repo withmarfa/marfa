@@ -9,7 +9,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { tuning } from "../../utils/tuning.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   expectSignedBy,
   startReceiver,
@@ -191,8 +191,9 @@ const about = (reference: string, label: string) => (received: Received) =>
 
 async function sentFromMemory(
   reference: string,
+  signal: AbortSignal,
 ): Promise<Record<string, unknown>> {
-  return waitFor(
+  return pollUntil(
     `the log line for ${reference} sent from memory`,
     async () =>
       (await server.output())
@@ -203,7 +204,7 @@ async function sentFromMemory(
           (line) =>
             line.message === SENT_FROM_MEMORY && line.reference === reference,
         ),
-    60_000,
+    signal,
   );
 }
 
@@ -216,7 +217,7 @@ it(
   "sends a fault from memory while writes fail, signed, to each webhook that may read it and no other, and not again once writes land",
   // The faults it makes stay listed, so a second run would find none new.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     receiver = await startReceiver();
     good = await subscribe(receiver, "good", [
       "instance.read",
@@ -250,7 +251,7 @@ it(
       await server.clearFault("fail:audit");
     }
     for (const label of ["good", "revoked", "expiring"]) {
-      const logged = await receiver.waitFor(about(witnessed, label));
+      const logged = await receiver.waitFor(about(witnessed, label), signal);
       expect(bodyOf(logged).event_id).toEqual(expect.any(String));
     }
 
@@ -286,7 +287,10 @@ it(
       expect((await faults()).map((entry) => entry.reference)).toContain(
         fromMemory,
       );
-      const delivered = await receiver.waitFor(about(fromMemory, "good"));
+      const delivered = await receiver.waitFor(
+        about(fromMemory, "good"),
+        signal,
+      );
       expectSignedBy(delivered, good.secret);
       expect(delivered.headers["x-marfa-event-type"]).toBe("attention.raised");
       const body = bodyOf(delivered);
@@ -299,7 +303,7 @@ it(
           description: DESCRIPTION,
         },
       });
-      const line = await sentFromMemory(fromMemory);
+      const line = await sentFromMemory(fromMemory, signal);
       expect(line.delivered).toBe(1);
     } finally {
       await server.clearFault("refuse:write");
@@ -338,7 +342,7 @@ it(
     } finally {
       await server.clearFault("fail:audit");
     }
-    await receiver.waitFor(about(sentinel, "good"));
+    await receiver.waitFor(about(sentinel, "good"), signal);
     const told = receiver.received.filter(about(fromMemory, "good"));
     expect(told).toHaveLength(1);
 
@@ -385,12 +389,15 @@ it(
   "sends a fault from memory when the commit of its announcement fails, and not again once writes land",
   // The faults it makes stay listed, so a second run would find none new.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const reference = "database:POST /keys";
     await server.setFault("fail:commit=attention.check@always");
     try {
       await failAt("key.create", mintFails);
-      const delivered = await receiver.waitFor(about(reference, "good"));
+      const delivered = await receiver.waitFor(
+        about(reference, "good"),
+        signal,
+      );
       expectSignedBy(delivered, good.secret);
       const body = bodyOf(delivered);
       expect(Object.keys(body).sort()).toEqual([...ENTRY].sort());
@@ -409,7 +416,7 @@ it(
     await faults();
     const sentinel = "database:PATCH /config";
     await failAt("config.update", configure);
-    const logged = await receiver.waitFor(about(sentinel, "good"));
+    const logged = await receiver.waitFor(about(sentinel, "good"), signal);
     expect(bodyOf(logged).event_id).toEqual(expect.any(String));
     expect(receiver.received.filter(about(reference, "good"))).toHaveLength(1);
   },
@@ -419,7 +426,7 @@ it(
   "sends a fault from memory and once more from the log when the commit of its announcement fails but lands",
   // The faults it makes stay listed, so a second run would find none new.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const reference = "database:POST /webhooks";
     await server.setFault("fail:commit-landed=attention.check@always");
     try {
@@ -437,12 +444,12 @@ it(
         });
         return made.status;
       });
-      await waitFor(
+      await pollUntil(
         "the fault from memory and from the log",
         async () =>
           receiver.received.filter(about(reference, "good")).length >= 2 ||
           undefined,
-        60_000,
+        signal,
       );
     } finally {
       await server.clearFault("fail:commit-landed");
@@ -470,7 +477,7 @@ it(
       });
       return changed.status;
     });
-    await receiver.waitFor(about(sentinel, "good"));
+    await receiver.waitFor(about(sentinel, "good"), signal);
     expect(receiver.received.filter(about(reference, "good"))).toHaveLength(2);
   },
 );
@@ -479,7 +486,7 @@ it(
   "sends the health entry from memory while the database volume is full, and lists no fault for the refused write",
   // It leaves the disk entry recorded and its faults listed.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const refused = "database:DELETE /items/{id}";
     const disk = "disk";
     const deleteNote = async () =>
@@ -515,6 +522,7 @@ it(
                 reference?: string;
               }
             )?.reference === disk,
+          signal,
         );
         expectSignedBy(delivered, good.secret);
         expect(bodyOf(delivered)).toMatchObject({
@@ -538,7 +546,7 @@ it(
       expect((await faults()).map((entry) => entry.reference)).toContain(
         refused,
       );
-      await receiver.waitFor(about(refused, "good"));
+      await receiver.waitFor(about(refused, "good"), signal);
       const told = receiver.received.filter(
         (received) =>
           received.path.endsWith("/good") &&
@@ -556,7 +564,7 @@ it(
   "sends the health entry the attention check finds from memory while every write fails, with nobody reading the list",
   // It leaves the disk entry recorded, so a second run would find nothing new.
   { retry: 0, timeout: 2 * FRESH_SERVER_TIMEOUT_MS },
-  async () => {
+  async ({ signal }) => {
     const disk = "disk";
     const own = await bootFreshServer("attention-check-failing-writes", {
       MARFA_OBJECT_STORE_BUCKET: "",
@@ -586,7 +594,7 @@ it(
       try {
         await own.setFault("free:database=0");
         // Nothing reads the list, and no write lands: only the job can find it.
-        const delivered = await hook.waitFor(toDisk);
+        const delivered = await hook.waitFor(toDisk, signal);
         expectSignedBy(delivered, heard.secret);
         expect(bodyOf(delivered)).toMatchObject({
           event_type: "attention.raised",
@@ -649,17 +657,22 @@ it(
           (bodyOf(received).attention as { reference?: string } | undefined)
             ?.reference === sentinel &&
           "event_id" in bodyOf(received),
+        signal,
       );
       // The job also runs on its own each second, and a run asked for while
       // one is under way is refused.
-      const ran = await waitFor("a run of the attention check", async () => {
-        const asked = await controlRequest(
-          own.controlSocket,
-          "/housekeeping/attention-check/run",
-          { method: "POST" },
-        );
-        return asked.status === 409 ? undefined : asked;
-      });
+      const ran = await pollUntil(
+        "a run of the attention check",
+        async () => {
+          const asked = await controlRequest(
+            own.controlSocket,
+            "/housekeeping/attention-check/run",
+            { method: "POST" },
+          );
+          return asked.status === 409 ? undefined : asked;
+        },
+        signal,
+      );
       expect(ran.status, JSON.stringify(ran.body)).toBe(200);
       // A duplicate queued by that run would arrive before a fault raised
       // after it, so a fault of a third route settles the count.
@@ -680,6 +693,7 @@ it(
           (bodyOf(received).attention as { reference?: string } | undefined)
             ?.reference === settled &&
           "event_id" in bodyOf(received),
+        signal,
       );
       expect(hook.received.filter(toDisk)).toHaveLength(1);
     } finally {
@@ -693,7 +707,7 @@ it(
   "signs a fault sent from memory with the secret a replacement committed before the writes failed",
   // The fault it makes stays listed, so a second run would find none new.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const replaced = await subscribe(receiver, "replaced", [
       "instance.read",
       "webhooks.manage",
@@ -721,9 +735,14 @@ it(
         headers: { authorization: `Bearer ${replaced.key.key}` },
       });
       expect(refused.status).toBe(500);
-      const delivered = await receiver.waitFor(about(reference, "replaced"));
+      const delivered = await receiver.waitFor(
+        about(reference, "replaced"),
+        signal,
+      );
       expectSignedBy(delivered, secret);
-      expect((await sentFromMemory(reference)).delivered).toBeGreaterThan(0);
+      expect(
+        (await sentFromMemory(reference, signal)).delivered,
+      ).toBeGreaterThan(0);
     } finally {
       await server.clearFault("refuse:write");
     }
@@ -739,7 +758,7 @@ it(
   "sends nothing from memory to a receiver whose address is not public",
   // A failed try leaves its fault listed, so a second run would find none new.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const off = await controlRequest(server.controlSocket, "/config", {
       method: "PATCH",
       body: { allow_private_addresses: false },
@@ -756,7 +775,7 @@ it(
           { method: "DELETE" },
         );
         expect(refused.status).toBe(500);
-        const line = await sentFromMemory(reference);
+        const line = await sentFromMemory(reference, signal);
         expect(line.delivered).toBe(0);
       } finally {
         await server.clearFault("refuse:write");

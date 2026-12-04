@@ -131,7 +131,7 @@ async function registrationAudits(keyId: string): Promise<number> {
 describe("source-owned inbound continuity", () => {
   it(
     "survives an interrupted successor registration and a discarded committed reply on the same database",
-    async () => {
+    async ({ signal }) => {
       const { source, oldKey, old, endpoint } = await fixture();
       const bytes = Buffer.from([0, 255, 13, 10, 128]);
       const original = idOf(
@@ -180,7 +180,7 @@ describe("source-owned inbound continuity", () => {
           return 0;
         },
       );
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       expect(completed).toBe(false);
       expect(await registrationsOf(successorKey.id)).toEqual([]);
       expect(await holders(source)).toEqual([old.id]);
@@ -312,7 +312,9 @@ describe("source-owned inbound continuity", () => {
     2 * FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("refuses an already arriving body after a takeover", async () => {
+  it("refuses an already arriving body after a takeover", async ({
+    signal,
+  }) => {
     await server.restart({
       env: {
         MARFA_INBOUND_MAX_BYTES: "2000",
@@ -326,6 +328,7 @@ describe("source-owned inbound continuity", () => {
       endpoint.path,
       1900,
       "h".repeat(1800),
+      signal,
     );
     // The source may hold half of the 4096, which 1900 and 300 each pass, so the probe is refused once the body is counted.
     expect(
@@ -473,10 +476,10 @@ describe("source-owned inbound continuity", () => {
     ).toEqual([receipt]);
   });
   // A failed try can leave a hold set and the clock moved, which the retry would start from.
-  it.each(["revoked", "expired"])(
+  it.for(["revoked", "expired"])(
     "refuses registration when its key becomes %s while the writer is held",
     { retry: 0 },
-    async (standing) => {
+    async (standing, { signal }) => {
       await server.restart({
         env: {
           MARFA_INBOUND_BACKLOG_DELIVERIES: "1000",
@@ -510,7 +513,7 @@ describe("source-owned inbound continuity", () => {
         completed = true;
         return response;
       });
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       expect(completed).toBe(false);
       expect(await registrationsOf(waitingKey.id)).toEqual([]);
       if (standing === "revoked") {
@@ -533,7 +536,7 @@ describe("source-owned inbound continuity", () => {
       const live = await mint(source);
       await server.setFault("hold:write=connector.register");
       const control = register(live.key);
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       await server.clearFault("hold:write");
       const admitted = await control;
       expect(admitted.status).toBe(201);

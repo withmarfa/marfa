@@ -53,7 +53,10 @@ export async function history(
   return versions.data.data.map((v) => v.version);
 }
 
-export async function thin(server: FreshServer): Promise<void> {
-  const run = await runJob(server, "version-thinning");
+export async function thin(
+  server: FreshServer,
+  signal: AbortSignal,
+): Promise<void> {
+  const run = await runJob(server, "version-thinning", signal);
   expect(run.outcome, String(run.error)).toBe("succeeded");
 }

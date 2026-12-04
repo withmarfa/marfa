@@ -1358,7 +1358,9 @@ describe("which write that names a digest lends it", () => {
     });
   });
 
-  it("lends a digest named by a bulk action only when its writer sent the bytes", async () => {
+  it("lends a digest named by a bulk action only when its writer sent the bytes", async ({
+    signal,
+  }) => {
     await expectDoorCredits(async (writer) => {
       prepared += 1;
       const tag = `blob-action-${String(prepared)}-${ctx.runId}`;
@@ -1372,6 +1374,7 @@ describe("which write that names a digest lends it", () => {
         expect(queued.status, JSON.stringify(queued.error)).toBe(202);
         const job = await writer.pollBulkActionToTerminal(
           (queued.data as BulkActionJob).id,
+          signal,
         );
         expect(job.status).toBe("completed");
         expect(job.succeeded).toBe(1);

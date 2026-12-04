@@ -58,7 +58,9 @@ const titles = (archive: Uint8Array) =>
   );
 
 describe("an archive whose selection is read while writes land", () => {
-  it("carries the selection as it stood when the read began, and counts what its line files hold", async () => {
+  it("carries the selection as it stood when the read began, and counts what its line files hold", async ({
+    signal,
+  }) => {
     const a = await note("a as read");
     const b = await note("b");
     const c = await note("c");
@@ -69,7 +71,7 @@ describe("an archive whose selection is read while writes land", () => {
     let later = "";
     let lateEdge = "";
     try {
-      await server.waitForHold("hold:export-page");
+      await server.waitForHold("hold:export-page", signal);
       const updated = await working.updateItem(a.id, {
         version: a.version,
         properties: { title: "a written during the read" },
@@ -110,7 +112,9 @@ describe("an archive whose selection is read while writes land", () => {
     ).toContain(lateEdge);
   });
 
-  it("carries the rows as they stood when the read began, counts them in row_count, and restores them whole", async () => {
+  it("carries the rows as they stood when the read began, counts them in row_count, and restores them whole", async ({
+    signal,
+  }) => {
     const type = "user.export_snapshot_ledger";
     const registered = await working.registerType({
       id: type,
@@ -155,7 +159,7 @@ describe("an archive whose selection is read while writes land", () => {
     const pending = working.exportArchive();
     let added = "";
     try {
-      await server.waitForHold("hold:export-page");
+      await server.waitForHold("hold:export-page", signal);
       [added] = await put(kept.id, [4]);
       const changed = await working.writeRows(kept.id, "lines", {
         operations: [

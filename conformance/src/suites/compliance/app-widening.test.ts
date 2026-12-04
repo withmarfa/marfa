@@ -27,7 +27,7 @@ import {
   type App,
   type TokenAnswer,
 } from "../../utils/signed-in.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // Boots a server of its own: approval needs the instance's one owner, and one case moves its clock.
@@ -64,11 +64,11 @@ beforeAll(async () => {
   cookie = await signIn(server, origin);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-afterEach(async () => {
+afterEach(async ({ signal }) => {
   await server.clearFault();
   for (const id of queued.splice(0)) {
     await operator.bulkActionCancel(id);
-    await operator.pollBulkActionToTerminal(id);
+    await operator.pollBulkActionToTerminal(id, signal);
   }
 }, 120_000);
 
@@ -231,8 +231,8 @@ describe("approving an app again with more access", () => {
     expect(added.status, JSON.stringify(added.body)).toBe(200);
   });
 
-  it("keeps running a job the grant holds", async () => {
-    const held = await heldJob();
+  it("keeps running a job the grant holds", async ({ signal }) => {
+    const held = await heldJob(signal);
     const before = await grantOf(held.app);
 
     await connect(
@@ -245,7 +245,7 @@ describe("approving an app again with more access", () => {
     expect((await grantOf(held.app)).id).toBe(before.id);
     await server.clearFault();
 
-    const ended = await operator.pollBulkActionToTerminal(held.id);
+    const ended = await operator.pollBulkActionToTerminal(held.id, signal);
     expect(ended).toMatchObject({
       status: "completed",
       matched: held.rows,
@@ -254,8 +254,10 @@ describe("approving an app again with more access", () => {
     });
   });
 
-  it("fails a job the grant holds once the grant ends, which the widening above did not do", async () => {
-    const held = await heldJob();
+  it("fails a job the grant holds once the grant ends, which the widening above did not do", async ({
+    signal,
+  }) => {
+    const held = await heldJob(signal);
     const ended = await operator.rawRequest(
       `/grants/${(await grantOf(held.app)).id}`,
       { method: "DELETE" },
@@ -263,12 +265,14 @@ describe("approving an app again with more access", () => {
     expect(ended.status).toBe(200);
     await server.clearFault();
 
-    const failed = await operator.pollBulkActionToTerminal(held.id);
+    const failed = await operator.pollBulkActionToTerminal(held.id, signal);
     expect(failed.status).toBe("failed");
     expect(failed.error).toMatch(/no longer authenticates/);
   });
 
-  it("keeps an app's subscription, its maker and its pending delivery", async () => {
+  it("keeps an app's subscription, its maker and its pending delivery", async ({
+    signal,
+  }) => {
     const app = await registerApp(server, HOOKS);
     const first = await connect(server, origin, cookie, app, HOOKS);
     const subscription = await over(first.access_token!).createWebhook({
@@ -280,7 +284,7 @@ describe("approving an app again with more access", () => {
 
     failing.add("/hook/widen");
     const waiting = await note(fresh("widen-waiting"));
-    const pending = await waitFor(
+    const pending = await pollUntil(
       "the delivery to wait for a retry",
       async () => {
         const rows = await deliveriesOf(id);
@@ -293,6 +297,7 @@ describe("approving an app again with more access", () => {
             ),
         );
       },
+      signal,
     );
     const before = await grantOf(app);
 
@@ -322,18 +327,24 @@ describe("approving an app again with more access", () => {
     await movedClock(server).advance(15 * MINUTE_MS);
     // The moved clock has aged the owner's session, so later cases sign in again.
     cookie = await signIn(server, origin);
-    await waitFor("the delivery that waited to be made", async () =>
-      (await deliveriesOf(id)).find(
-        (row) => row.id === pending.id && row.status === "succeeded",
-      ),
+    await pollUntil(
+      "the delivery that waited to be made",
+      async () =>
+        (await deliveriesOf(id)).find(
+          (row) => row.id === pending.id && row.status === "succeeded",
+        ),
+      signal,
     );
     const after = await note(fresh("widen-after"));
     await receiver.waitFor(
       (r) => r.path === "/hook/widen" && r.body.includes(after),
+      signal,
     );
   });
 
-  it("ends an app's subscriptions when it revokes its refresh token, as a widening does not", async () => {
+  it("ends an app's subscriptions when it revokes its refresh token, as a widening does not", async ({
+    signal,
+  }) => {
     const app = await registerApp(server, HOOKS);
     const issued = await connect(server, origin, cookie, app, HOOKS);
     const subscribed = await over(issued.access_token!).createWebhook({
@@ -347,6 +358,7 @@ describe("approving an app again with more access", () => {
     const before = await note(fresh("revoked-before"));
     await receiver.waitFor(
       (r) => r.path === "/hook/revoked" && r.body.includes(before),
+      signal,
     );
 
     const revoked = await revoke({
@@ -365,6 +377,7 @@ describe("approving an app again with more access", () => {
     const after = await note(fresh("revoked-after"));
     await receiver.waitFor(
       (r) => r.path === "/hook/revoked-sentinel" && r.body.includes(after),
+      signal,
     );
     expect(
       receiver.received.some(
@@ -434,7 +447,9 @@ async function twoSignIns() {
 }
 
 describe("revoking an access token", () => {
-  it("keeps the grant, its other access tokens, its refresh chains and its subscriptions", async () => {
+  it("keeps the grant, its other access tokens, its refresh chains and its subscriptions", async ({
+    signal,
+  }) => {
     const { app, signIns, grantId, subscriptionId } = await twoSignIns();
 
     const revoked = await revoke({
@@ -451,6 +466,7 @@ describe("revoking an access token", () => {
     const after = await note(fresh("access-revoked-after"));
     await receiver.waitFor(
       (r) => r.path === "/hook/access-revoked" && r.body.includes(after),
+      signal,
     );
   });
 
@@ -598,12 +614,12 @@ async function deliveriesOf(webhookId: string): Promise<Delivery[]> {
   return (read.body.data ?? []) as Delivery[];
 }
 
-async function heldJob(): Promise<{
+async function heldJob(signal: AbortSignal): Promise<{
   app: App;
   id: string;
   rows: number;
 }> {
-  learned ??= await rowsAndChunk(working);
+  learned ??= await rowsAndChunk(working, signal);
   const tag = fresh("widen-job");
   await seed(working, tag, learned.rows);
   const app = await registerApp(server, NOTES_WRITE);
@@ -616,7 +632,7 @@ async function heldJob(): Promise<{
     filter: { tags: [tag] },
   });
   queued.push(id);
-  await server.waitForHold(HOLD.betweenChunks);
+  await server.waitForHold(HOLD.betweenChunks, signal);
   const job = await jobOf(holder, id);
   // The witness that a chunk was written and more are left to run.
   expect(job.status).toBe("in_progress");

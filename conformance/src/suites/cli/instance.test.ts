@@ -15,8 +15,9 @@ import { testAuthenticator } from "../../utils/passkey-authenticator.js";
 import { expectSignedBy, startReceiver } from "../../utils/webhook-receiver.js";
 import type { Receiver } from "../../utils/webhook-receiver.js";
 import { cliContext, releaseHeld, unique } from "./harness.js";
-import type { Cli, CliContext, ItemEnvelope } from "./harness.js";
+import type { CliContext, ItemEnvelope } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let c: CliContext;
 let dir: string;
@@ -296,7 +297,9 @@ describe("the instance from the terminal", () => {
     }
   });
 
-  it("mints a key with an expiry, changes and clears it, and a key past it is refused with exit 5", async () => {
+  it("mints a key with an expiry, changes and clears it, and a key past it is refused with exit 5", async ({
+    signal,
+  }) => {
     const DAY_MS = 86_400_000;
     const expiryOf = async (id: string) =>
       (
@@ -452,20 +455,18 @@ describe("the instance from the terminal", () => {
     expect((await holder.json<{ id: string }>(["keys", "current"])).id).toBe(
       brief.id,
     );
-    const deadline = Date.now() + 30_000;
-    let refused: Awaited<ReturnType<Cli["refused"]>> | undefined;
-    while (refused === undefined && Date.now() < deadline) {
-      const outcome = await holder.run(["--json", "keys", "current"]);
-      if (outcome.code === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      } else {
-        refused = await holder.refused(["keys", "current"]);
-      }
-    }
-    expect(refused, "the key was never refused after its expiry").toBeDefined();
-    expect(refused?.code).toBe(5);
-    expect(refused?.envelope.error.code).toBe("unauthorized");
-    expect(refused?.envelope.error.server?.status).toBe(401);
+    const refused = await pollUntil(
+      "the key to be refused after its expiry",
+      async () =>
+        (await holder.run(["--json", "keys", "current"])).code === 0
+          ? undefined
+          : holder.refused(["keys", "current"]),
+      signal,
+      500,
+    );
+    expect(refused.code).toBe(5);
+    expect(refused.envelope.error.code).toBe("unauthorized");
+    expect(refused.envelope.error.server?.status).toBe(401);
   });
 
   it("mints a key claiming a source, and a create under it names that source until the claim is taken away", async () => {
@@ -994,7 +995,9 @@ describe("the instance from the terminal", () => {
     expect(unknown.envelope.error.code).toBe("not_found");
   });
 
-  it("registers, reads, pauses and removes a webhook, and reads its deliveries", async () => {
+  it("registers, reads, pauses and removes a webhook, and reads its deliveries", async ({
+    signal,
+  }) => {
     const created = await c.cli.json<{
       id: string;
       url: string;
@@ -1053,6 +1056,7 @@ describe("the instance from the terminal", () => {
     trackItem(c.ctx, written.item.id);
     await receiver.waitFor(
       (hit) => hit.path === "/hook/cli" && hit.body.includes(written.item.id),
+      signal,
     );
     // The receiver saw the request before the server read its answer, so the
     // row is `pending` until the server records the outcome.
@@ -1135,7 +1139,9 @@ describe("the instance from the terminal", () => {
     ).toBe("not_found");
   });
 
-  it("redelivers a failed webhook delivery and reports permission and state refusals", async () => {
+  it("redelivers a failed webhook delivery and reports permission and state refusals", async ({
+    signal,
+  }) => {
     const failing = await startReceiver({ status: 400 });
     try {
       const hook = await c.cli.json<{ id: string; secret: string }>([
@@ -1156,8 +1162,9 @@ describe("the instance from the terminal", () => {
         JSON.stringify({ title: unique("cli-redeliver"), body: "b" }),
       ]);
       trackItem(c.ctx, item.item.id);
-      const first = await failing.waitFor((hit) =>
-        hit.body.includes(item.item.id),
+      const first = await failing.waitFor(
+        (hit) => hit.body.includes(item.item.id),
+        signal,
       );
       expectSignedBy(first, hook.secret);
       const deliveryId = (JSON.parse(first.body) as { delivery_id: string })
@@ -1226,6 +1233,7 @@ describe("the instance from the terminal", () => {
       const second = await receiver.waitFor(
         (hit) =>
           hit.path === "/hook/redelivered" && hit.body.includes(item.item.id),
+        signal,
       );
       expectSignedBy(second, hook.secret);
       expect(

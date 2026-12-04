@@ -19,7 +19,9 @@ afterEach(async () => {
   await Promise.all([source?.stop(), target?.stop()]);
 }, FRESH_SERVER_TIMEOUT_MS);
 
-it("restores an archive as its selection stood when read, whatever lands while it is read", async () => {
+it("restores an archive as its selection stood when read, whatever lands while it is read", async ({
+  signal,
+}) => {
   const client = new MarfaClient({
     baseUrl: source.apiUrl,
     apiKey: source.workingKey,
@@ -45,7 +47,7 @@ it("restores an archive as its selection stood when read, whatever lands while i
   await source.setFault("hold:export-page=1");
   const pending = client.exportArchive();
   try {
-    await source.waitForHold("hold:export-page");
+    await source.waitForHold("hold:export-page", signal);
     expect(
       (
         await client.updateItem(newest.id, {
@@ -109,7 +111,9 @@ it("restores an archive as its selection stood when read, whatever lands while i
   }
 });
 
-it("restores a custom type retyped away and deleted between archive pages", async () => {
+it("restores a custom type retyped away and deleted between archive pages", async ({
+  signal,
+}) => {
   const client = new MarfaClient({
     baseUrl: source.apiUrl,
     apiKey: source.workingKey,
@@ -143,7 +147,7 @@ it("restores a custom type retyped away and deleted between archive pages", asyn
   await source.setFault("hold:export-page=1");
   const pending = client.exportArchive();
   try {
-    await source.waitForHold("hold:export-page");
+    await source.waitForHold("hold:export-page", signal);
     expect(
       (
         await client.updateItem(made.data.item.id, {

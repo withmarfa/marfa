@@ -13,7 +13,7 @@ import {
   send,
   sendChunked,
 } from "../../utils/inbound-sender.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // The log is the file the fixture's own server writes in its state directory.
 
@@ -50,7 +50,9 @@ async function registration(label: string) {
 }
 
 describe("the server's log", () => {
-  it("writes no address, header, query or body of a receipt, where another door's path is written", async () => {
+  it("writes no address, header, query or body of a receipt, where another door's path is written", async ({
+    signal,
+  }) => {
     const query = sentinel("query");
     const header = sentinel("header");
     const body = sentinel("body");
@@ -137,13 +139,13 @@ describe("the server's log", () => {
       },
     });
     expect(read.status).toBe(200);
-    const log = await waitFor(
+    const log = await pollUntil(
       "the log to hold the marker request",
       async () => {
         const text = await readLog();
         return text.includes(marker) ? text : undefined;
       },
-      10_000,
+      signal,
       25,
     );
 

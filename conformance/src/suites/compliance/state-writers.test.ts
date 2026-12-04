@@ -17,14 +17,18 @@ import {
 } from "../../utils/moved-clock.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 let server: FreshServer;
 let clock: ReturnType<typeof movedClock>;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("state-writers", QUIET_SCHEDULE);
   clock = movedClock(server);
-  await quiet(server, ["feed-expiry", "event-log-cleanup"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(server, ["feed-expiry", "event-log-cleanup"], signal);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server?.stop();
@@ -268,7 +272,9 @@ describe("who made an item's last state move", () => {
     expect((await read(mover.key, parent)).state_writer).toEqual(as(restorer));
   });
 
-  it("names the requester of a bulk trash, a bulk action and a restore that a bulk action runs", async () => {
+  it("names the requester of a bulk trash, a bulk action and a restore that a bulk action runs", async ({
+    signal,
+  }) => {
     const trasher = await mintKey("bulk trasher");
     const archiver = await mintKey("bulk archiver");
     const tag = `state-writers-${String(Date.now())}`;
@@ -290,6 +296,7 @@ describe("who made an item's last state move", () => {
     expect(job.status, JSON.stringify(job.error)).toBe(202);
     const done = await clientOf(archiver).pollBulkActionToTerminal(
       (job.data as { id: string }).id,
+      signal,
     );
     expect(done.status).toBe("completed");
     const moved = await read(trasher.key, b);
@@ -306,6 +313,7 @@ describe("who made an item's last state move", () => {
     expect(restoreJob.status, JSON.stringify(restoreJob.error)).toBe(202);
     const restored = await clientOf(restorer).pollBulkActionToTerminal(
       (restoreJob.data as { id: string }).id,
+      signal,
     );
     expect(restored.status).toBe("completed");
     const back = await read(trasher.key, a);
@@ -313,7 +321,9 @@ describe("who made an item's last state move", () => {
     expect(back.state_writer).toEqual(as(restorer));
   });
 
-  it("answers null for an item the feed-expiry job moved to the bin, and the requester once it is restored", async () => {
+  it("answers null for an item the feed-expiry job moved to the bin, and the requester once it is restored", async ({
+    signal,
+  }) => {
     const operator = writerOf(server);
     const type = `user.state-writers-${String(Date.now())}`;
     const registered = await operator.registerType({
@@ -352,7 +362,7 @@ describe("who made an item's last state move", () => {
     expect((await asKey()).state_writer).toEqual(as(mover));
 
     await clock.advance(3 * DAY_MS);
-    const run = await runJob(server, "feed-expiry");
+    const run = await runJob(server, "feed-expiry", signal);
     expect(run.outcome, String(run.error)).toBe("succeeded");
     const expired = await asKey();
     // The witness: the job moved it.

@@ -9,7 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { inParts, pause, slowPost } from "../../utils/slow-body.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own with an idle limit of 3 seconds, so each part comes well inside it and a stall is ended quickly. The private control socket is the door, because a fixture can hold a request on it longer than its 30-second request deadline without waiting for the public listener's 180. A server that checks a 30-second deadline every 30 seconds cuts the body at the second check, a minute in, so the long case runs 66 seconds, a part every 2 seconds.
 const IDLE_MS = 3000;
@@ -118,7 +118,9 @@ describe("a body that takes longer than the fixed request deadline", () => {
 });
 
 describe("a body that stops arriving", () => {
-  it("ends a restore with 408 request_timeout, writes nothing and removes what it spooled", async () => {
+  it("ends a restore with 408 request_timeout, writes nothing and removes what it spooled", async ({
+    signal,
+  }) => {
     const id = uuidv7();
     const archive = noteArchive(id, "never finished arriving");
     const parts = inParts(archive, 4);
@@ -127,15 +129,19 @@ describe("a body that stops arriving", () => {
     });
     for (const part of parts.slice(0, 3)) await upload.write(part);
     // The witness for the absence below: the part that arrived is on disk.
-    await waitFor("the part of the archive to be spooled", () =>
-      spooled().then((files) => (files.length > 0 ? true : undefined)),
+    await pollUntil(
+      "the part of the archive to be spooled",
+      () => spooled().then((files) => (files.length > 0 ? true : undefined)),
+      signal,
     );
     const answered = await upload.answered;
     expect(answered.status, answered.body).toBe(408);
     expect(JSON.parse(answered.body).error.code).toBe("request_timeout");
     expect((await working.getItem(id)).status).toBe(404);
-    await waitFor("the spool to empty", () =>
-      spooled().then((files) => (files.length === 0 ? true : undefined)),
+    await pollUntil(
+      "the spool to empty",
+      () => spooled().then((files) => (files.length === 0 ? true : undefined)),
+      signal,
     );
 
     // The same archive, whole, restores: it was the stall that stopped it.
@@ -148,7 +154,9 @@ describe("a body that stops arriving", () => {
     expect((await working.getItem(id)).status).toBe(200);
   });
 
-  it("ends a blob upload with 408 request_timeout and stores no blob, neither whole nor as far as it got", async () => {
+  it("ends a blob upload with 408 request_timeout and stores no blob, neither whole nor as far as it got", async ({
+    signal,
+  }) => {
     const bytes = blobOf("a blob that stopped arriving ");
     const parts = inParts(bytes, 4);
     const arrived = Buffer.concat(parts.slice(0, 3));
@@ -158,16 +166,20 @@ describe("a body that stops arriving", () => {
       HEADERS,
     );
     for (const part of parts.slice(0, 3)) await upload.write(part);
-    await waitFor("the part of the blob to be spooled", () =>
-      spooled().then((files) => (files.length > 0 ? true : undefined)),
+    await pollUntil(
+      "the part of the blob to be spooled",
+      () => spooled().then((files) => (files.length > 0 ? true : undefined)),
+      signal,
     );
     const answered = await upload.answered;
     expect(answered.status, answered.body).toBe(408);
     expect(JSON.parse(answered.body).error.code).toBe("request_timeout");
     expect((await management.downloadBlob(blobHash(bytes))).status).toBe(404);
     expect((await management.downloadBlob(blobHash(arrived))).status).toBe(404);
-    await waitFor("the spool to empty", () =>
-      spooled().then((files) => (files.length === 0 ? true : undefined)),
+    await pollUntil(
+      "the spool to empty",
+      () => spooled().then((files) => (files.length === 0 ? true : undefined)),
+      signal,
     );
 
     // The same bytes, whole, are stored: the stall alone kept them out.

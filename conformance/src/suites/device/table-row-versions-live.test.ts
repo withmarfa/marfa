@@ -18,9 +18,11 @@ let working: MarfaClient;
 let counter = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("device-row-versions", QUIET_SCHEDULE);
   ({ working } = clientsFor(server));
-  await quiet(server, ["event-log-cleanup"]);
+  await quiet(server, ["event-log-cleanup"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {

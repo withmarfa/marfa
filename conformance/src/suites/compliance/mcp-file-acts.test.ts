@@ -42,7 +42,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { diskHolds, inspectStores } from "../../utils/store-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { faultFired, faultWaiting } from "../../utils/armed-faults.js";
 
 // Servers of their own, so the clock, the stores' faults and the backup folder can be scripted.
@@ -114,9 +114,12 @@ async function admin(
 }
 
 /** Waits until no blob job runs, and the next run of each is far off. */
-async function jobsIdle(server: FreshServer): Promise<void> {
+async function jobsIdle(
+  server: FreshServer,
+  signal: AbortSignal,
+): Promise<void> {
   const { operator } = clientsFor(server);
-  await waitFor(
+  await pollUntil(
     "the first scheduled run of each blob job",
     async () => {
       const jobs = (await operator.listHousekeeping()).data.data;
@@ -131,13 +134,13 @@ async function jobsIdle(server: FreshServer): Promise<void> {
         ? true
         : undefined;
     },
-    90_000,
+    signal,
   );
 }
 
-async function bootCopies(): Promise<void> {
+async function bootCopies(signal: AbortSignal): Promise<void> {
   copies = await bootFreshServer("mcp-file-acts-copies", copiesStore);
-  await jobsIdle(copies);
+  await jobsIdle(copies, signal);
   const stores = (await clientsFor(copies).operator.listBlobStores()).data.data;
   diskId = stores.find((store) => store.kind === "disk")!.id;
   s3Id = stores.find((store) => store.kind === "s3")!.id;
@@ -149,7 +152,7 @@ async function bootCopies(): Promise<void> {
   ).connection;
 }
 
-async function bootFolder(): Promise<void> {
+async function bootFolder(signal: AbortSignal): Promise<void> {
   mkdirSync(root);
   folder = await bootFreshServer("mcp-file-acts-folder", {
     MARFA_OBJECT_STORE_BUCKET: "",
@@ -157,8 +160,8 @@ async function bootFolder(): Promise<void> {
     MARFA_BACKUP_INTERVAL_SECONDS: "31536000",
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
-  await afterFirstScheduledBackup(folder);
-  await jobsIdle(folder);
+  await afterFirstScheduledBackup(folder, signal);
+  await jobsIdle(folder, signal);
   instanceId = await instanceIdOf(folder);
   const made = await admin(folder, "backups", ["backups.manage"]);
   backupsAdmin = made.connection;
@@ -176,9 +179,12 @@ async function bootFolder(): Promise<void> {
   expect(backup.status, JSON.stringify(backup.error)).toBe(200);
 }
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 120_000;
+
 beforeAll(async () => {
-  await Promise.all([bootCopies(), bootFolder()]);
-}, FRESH_SERVER_TIMEOUT_MS + 120_000);
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+  await Promise.all([bootCopies(signal), bootFolder(signal)]);
+}, BOOT_HOOK_MS);
 
 // The server restored from an export keeps its replication held until its own case clears it.
 afterEach(async () => {
@@ -235,12 +241,16 @@ async function kinds(server: FreshServer, hash: string): Promise<string[]> {
 
 async function replicated(
   words: string,
+  signal: AbortSignal,
 ): Promise<{ hash: string; bytes: Uint8Array }> {
   const file = await fileItem(copies, words);
-  await waitFor(`the object store's copy of ${file.hash}`, async () =>
-    (await kinds(copies, file.hash)).length === 2 ? true : undefined,
+  await pollUntil(
+    `the object store's copy of ${file.hash}`,
+    async () =>
+      (await kinds(copies, file.hash)).length === 2 ? true : undefined,
+    signal,
   );
-  await replicationIdle(clientsFor(copies).operator);
+  await replicationIdle(clientsFor(copies).operator, signal);
   expect(await diskHolds(copies.controlSocket, file.hash)).toBe(true);
   return file;
 }
@@ -293,8 +303,8 @@ function swapFolder(): void {
   mkdirSync(root);
 }
 
-async function loseTheDisk(): Promise<void> {
-  await replicationIdle(clientsFor(folder).operator);
+async function loseTheDisk(signal: AbortSignal): Promise<void> {
+  await replicationIdle(clientsFor(folder).operator, signal);
   swapFolder();
 }
 
@@ -307,8 +317,10 @@ async function marked(): Promise<void> {
 }
 
 describe("marfa_remove_file_copy removes a copy of a file", () => {
-  it("removes nothing without a confirmation, and previews the copy, the copies that stay and what becomes of its bytes", async () => {
-    const { hash } = await replicated("previewed");
+  it("removes nothing without a confirmation, and previews the copy, the copies that stay and what becomes of its bytes", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("previewed", signal);
     const shown = await call(filesAdmin, REMOVE, { hash, store_id: diskId });
     expect(shown).toMatchObject({
       file: { hash, size_bytes: SIZE },
@@ -336,8 +348,10 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(await diskHolds(copies.controlSocket, hash)).toBe(true);
   });
 
-  it("refuses a preview that would leave fewer copies than the instance keeps", async () => {
-    const { hash } = await replicated("the last copy");
+  it("refuses a preview that would leave fewer copies than the instance keeps", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("the last copy", signal);
     const dropped = await clientsFor(copies).operator.deleteBlobCopy(
       hash,
       s3Id,
@@ -351,8 +365,10 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(await kinds(copies, hash)).toEqual(["disk"]);
   });
 
-  it("removes the copy and deletes its bytes with the confirmation the preview gave", async () => {
-    const { hash } = await replicated("removed");
+  it("removes the copy and deletes its bytes with the confirmation the preview gave", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("removed", signal);
     const args = { hash, store_id: diskId };
     const shown = await call(filesAdmin, REMOVE, args);
     const removed = await call(filesAdmin, REMOVE, {
@@ -365,8 +381,10 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(await diskHolds(copies.controlSocket, hash)).toBe(false);
   });
 
-  it("says the bytes are queued when the store cannot delete them yet, and deleted once a later run has", async () => {
-    const { hash } = await replicated("queued");
+  it("says the bytes are queued when the store cannot delete them yet, and deleted once a later run has", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("queued", signal);
     const args = { hash, store_id: diskId };
     const shown = await call(filesAdmin, REMOVE, args);
     await copies.setFault("fail:blob-delete");
@@ -387,7 +405,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
       bytes: "queued",
     });
 
-    await runJob(clientsFor(copies).operator, "blob-integrity");
+    await runJob(clientsFor(copies).operator, "blob-integrity", signal);
     expect(await diskHolds(copies.controlSocket, hash)).toBe(false);
     expect(
       await call(filesAdmin, REMOVE, { ...args, confirm: shown.confirm }),
@@ -399,8 +417,13 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     });
   });
 
-  it("refuses a confirmation once the copy was removed since the preview, without a new preview", async () => {
-    const { hash, bytes } = await replicated("removed and placed again");
+  it("refuses a confirmation once the copy was removed since the preview, without a new preview", async ({
+    signal,
+  }) => {
+    const { hash, bytes } = await replicated(
+      "removed and placed again",
+      signal,
+    );
     const args = { hash, store_id: diskId };
     const shown = await call(filesAdmin, REMOVE, args);
     const dropped = await clientsFor(copies).operator.deleteBlobCopy(
@@ -425,8 +448,10 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(await kinds(copies, hash)).toEqual(["s3"]);
   });
 
-  it("refuses a confirmation once the object store holds the copy in another object since the preview, with a new preview", async () => {
-    const { hash } = await replicated("written again");
+  it("refuses a confirmation once the object store holds the copy in another object since the preview, with a new preview", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("written again", signal);
     const args = { hash, store_id: s3Id };
     const shown = await call(filesAdmin, REMOVE, args);
     expect(shown.bytes).toBe("deleted");
@@ -438,6 +463,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     await replicateUntilCaughtUp(
       clientsFor(copies).operator,
       `the object store's copy of ${hash} again`,
+      signal,
     );
     expect(await kinds(copies, hash)).toEqual(["disk", "s3"]);
 
@@ -458,8 +484,10 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(await kinds(copies, hash)).toEqual(["disk"]);
   });
 
-  it("refuses a confirmation once the copy changed and removing it would leave fewer copies than the instance keeps, without a new preview", async () => {
-    const { hash } = await replicated("changed and alone");
+  it("refuses a confirmation once the copy changed and removing it would leave fewer copies than the instance keeps, without a new preview", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("changed and alone", signal);
     const args = { hash, store_id: s3Id };
     const shown = await call(filesAdmin, REMOVE, args);
     const { operator } = clientsFor(copies);
@@ -468,6 +496,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     await replicateUntilCaughtUp(
       operator,
       `the object store's copy of ${hash} again`,
+      signal,
     );
     await copies.setFault(REPLICATION_HELD);
     const alone = await operator.deleteBlobCopy(hash, diskId);
@@ -485,8 +514,10 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(previewed.code).toBe("copies_below_minimum");
   });
 
-  it("changes nothing more on a confirmation an earlier call used, and says what the copy is now", async () => {
-    const { hash, bytes } = await replicated("repeated");
+  it("changes nothing more on a confirmation an earlier call used, and says what the copy is now", async ({
+    signal,
+  }) => {
+    const { hash, bytes } = await replicated("repeated", signal);
     const args = { hash, store_id: diskId };
     const shown = await call(filesAdmin, REMOVE, args);
     const confirmed = { ...args, confirm: shown.confirm };
@@ -513,9 +544,11 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
     expect(await diskHolds(copies.controlSocket, hash)).toBe(true);
   });
 
-  it("answers a confirmation that does not hold while the stores do not answer, and waits on them for one that holds", async () => {
-    const { hash } = await replicated("asked of the stores");
-    const other = await replicated("another file");
+  it("answers a confirmation that does not hold while the stores do not answer, and waits on them for one that holds", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("asked of the stores", signal);
+    const other = await replicated("another file", signal);
     const args = { hash, store_id: diskId };
     const mine = await call(filesAdmin, REMOVE, args);
     const theirs = await call(otherFilesAdmin, REMOVE, args);
@@ -545,7 +578,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
       ...args,
       confirm: mine.confirm,
     });
-    await copies.waitForHold("hold:blob-has");
+    await copies.waitForHold("hold:blob-has", signal);
     await copies.clearFault("hold:blob-has");
     expect(toolResult(await removing)).toMatchObject({
       removed: true,
@@ -560,8 +593,9 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
   let foundAdmin: McpConnection;
 
   beforeAll(async () => {
-    kept = await replicated("found and kept");
-    rewritten = await replicated("found and written");
+    const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+    kept = await replicated("found and kept", signal);
+    rewritten = await replicated("found and written", signal);
     const archive = await (
       await everythingClient(copies)
     ).exportArchive({ files: "false" });
@@ -569,12 +603,12 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
 
     // Replication would write over each copy it found, so it waits until the case says.
     found = await bootFreshServer("mcp-file-acts-found", copiesStore);
-    await jobsIdle(found);
+    await jobsIdle(found, signal);
     await found.setFault(REPLICATION_HELD);
     const restored = await ownerOf(found).restoreArchive(archive.data);
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.blobs_missing).toEqual([]);
-    await found.waitForHold(REPLICATION_HELD);
+    await found.waitForHold(REPLICATION_HELD, signal);
     for (const file of [kept, rewritten]) {
       expect(await kinds(found, file.hash)).toEqual(["s3"]);
       await placeAgain(found, file.bytes);
@@ -583,7 +617,7 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
     ({ connection: foundAdmin } = await admin(found, "found-files", [
       "blobs.manage",
     ]));
-  }, FRESH_SERVER_TIMEOUT_MS + 120_000);
+  }, BOOT_HOOK_MS);
 
   it("removes a copy the server did not write and keeps its bytes in the store", async () => {
     const args = { hash: kept.hash, store_id: s3Id };
@@ -614,7 +648,9 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
     });
   });
 
-  it("refuses a confirmation once the server wrote the copy it did not write at the preview, with a new preview", async () => {
+  it("refuses a confirmation once the server wrote the copy it did not write at the preview, with a new preview", async ({
+    signal,
+  }) => {
     const args = { hash: rewritten.hash, store_id: s3Id };
     const shown = await call(foundAdmin, REMOVE, args);
     expect(shown).toMatchObject({ copy: { written: false }, bytes: "kept" });
@@ -623,6 +659,7 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
     await replicateUntilCaughtUp(
       clientsFor(found!).operator,
       `the server's own copy of ${rewritten.hash}`,
+      signal,
     );
     const refused = await stale(foundAdmin, REMOVE, {
       ...args,
@@ -649,7 +686,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
 
   it(
     "refuses a preview of a files folder that takes no locks and holds an adopt's claim, naming the claim's file, where a folder that takes locks is previewed",
-    async () => {
+    async ({ signal }) => {
       const preview = async (locks: "takes locks" | "takes no locks") => {
         const dir = tempFolder("marfa-mcp-claimed-");
         const server = await bootFreshServer("mcp-file-acts-claimed", {
@@ -659,7 +696,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
           ...(locks === "takes no locks" ? { MARFA_TEST_NO_LOCKS: dir } : {}),
         });
         try {
-          await afterFirstScheduledBackup(server);
+          await afterFirstScheduledBackup(server, signal);
           const files = join(dir, "files", await instanceIdOf(server));
           rmSync(join(files, ".marfa-store"));
           const claim = join(files, ".marfa-store.pending");
@@ -685,12 +722,14 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     2 * FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("adopts nothing without a confirmation, and previews what adopting forgets and clears", async () => {
+  it("adopts nothing without a confirmation, and previews what adopting forgets and clears", async ({
+    signal,
+  }) => {
     await marked();
     const backup = await ownerOf(folder).runBackup();
     expect(backup.status, JSON.stringify(backup.error)).toBe(200);
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     expect(shown).toMatchObject({
       folder: root,
@@ -717,12 +756,14 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(await lastBackup()).toBe(backup.data.backup.name);
   });
 
-  it("adopts the folder with the confirmation the preview gave, writes its marker and clears the last backup", async () => {
+  it("adopts the folder with the confirmation the preview gave, writes its marker and clears the last backup", async ({
+    signal,
+  }) => {
     await marked();
     const backup = await ownerOf(folder).runBackup();
     expect(backup.status, JSON.stringify(backup.error)).toBe(200);
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     const forgets = shown.forgets as { backups: string[]; file_copies: number };
     const adopted = await call(backupsAdmin, ADOPT, {
@@ -749,13 +790,15 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(await lastBackup()).toBeNull();
   });
 
-  it("says the marker was not written when the files folder refuses it, with the error, and marked once it is writable", async () => {
+  it("says the marker was not written when the files folder refuses it, with the error, and marked once it is writable", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-swap");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-swap");
+    await folder.waitForHold("hold:stores-swap", signal);
     chmodSync(area(), 0o555);
     let adopted: Record<string, unknown>;
     try {
@@ -783,14 +826,16 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBe(adopted.store_id);
   });
 
-  it("says the marker is unknown when the folder does not answer in time, and marked once it has", async () => {
+  it("says the marker is unknown when the folder does not answer in time, and marked once it has", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     // The short deadline reaches only the marker: the claim before it may be slow on a busy disk.
     await folder.setFault("hold:stores-swap");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-swap");
+    await folder.waitForHold("hold:stores-swap", signal);
     await folder.setFault("store-check-deadline=500");
     await folder.setFault("hold:folder-marker");
     await folder.clearFault("hold:stores-swap");
@@ -800,12 +845,16 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBeUndefined();
 
     await folder.clearFault();
-    const now = await waitFor("the marker the adopt wrote", async () => {
-      const again = await call(backupsAdmin, ADOPT, {
-        confirm: shown.confirm,
-      });
-      return again.marked === true ? again : undefined;
-    });
+    const now = await pollUntil(
+      "the marker the adopt wrote",
+      async () => {
+        const again = await call(backupsAdmin, ADOPT, {
+          confirm: shown.confirm,
+        });
+        return again.marked === true ? again : undefined;
+      },
+      signal,
+    );
     expect(now).toMatchObject({
       adopted: true,
       already_done: true,
@@ -814,13 +863,15 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBe(adopted.store_id);
   });
 
-  it("says the folder changed when an entry appeared in it while the marker was written", async () => {
+  it("says the folder changed when an entry appeared in it while the marker was written", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-swap");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-swap");
+    await folder.waitForHold("hold:stores-swap", signal);
     writeFileSync(join(root, "arrived while adopting.txt"), "a person's file");
     await folder.clearFault("hold:stores-swap");
     const adopted = toolResult(await adopting);
@@ -832,10 +883,12 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBe(adopted.store_id);
   });
 
-  it("refuses a confirmation once another folder took the backup folder's path since the preview, with a new preview", async () => {
+  it("refuses a confirmation once another folder took the backup folder's path since the preview, with a new preview", async ({
+    signal,
+  }) => {
     await marked();
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     swapFolder();
     const refused = await stale(backupsAdmin, ADOPT, {
@@ -850,10 +903,12 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect((await folderStore()).id).toBe(old.id);
   });
 
-  it("refuses a confirmation once an entry was added to the folder since the preview", async () => {
+  it("refuses a confirmation once an entry was added to the folder since the preview", async ({
+    signal,
+  }) => {
     await marked();
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     writeFileSync(join(root, "notes.txt"), "a person's file");
     const refused = await stale(backupsAdmin, ADOPT, {
@@ -887,9 +942,11 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect((await folderStore()).id).toBe(old.id);
   });
 
-  it("adopts on a confirmation after the operating system added its own entries to the folder", async () => {
+  it("adopts on a confirmation after the operating system added its own entries to the folder", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     writeFileSync(join(root, ".DS_Store"), "");
     writeFileSync(join(root, "._notes.txt"), "");
@@ -903,7 +960,9 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBe(adopted.store_id);
   });
 
-  it("refuses a confirmation once a copy the replaced store records was removed since the preview", async () => {
+  it("refuses a confirmation once a copy the replaced store records was removed since the preview", async ({
+    signal,
+  }) => {
     await marked();
     const { working, operator } = clientsFor(folder);
     const uploaded = await working.uploadBlob(
@@ -912,9 +971,13 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     );
     expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
     const hash = uploaded.data.hash;
-    await replicateUntilCaughtUp(operator, `the folder's copy of ${hash}`);
+    await replicateUntilCaughtUp(
+      operator,
+      `the folder's copy of ${hash}`,
+      signal,
+    );
     expect(await kinds(folder, hash)).toEqual(["disk", "folder"]);
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     const forgets = shown.forgets as { file_copies: number };
 
@@ -924,8 +987,8 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     renameSync(root, replacement);
     renameSync(old, root);
     try {
-      await runJob(operator, "blob-orphans");
-      await runJob(operator, "blob-orphans");
+      await runJob(operator, "blob-orphans", signal);
+      await runJob(operator, "blob-orphans", signal);
       expect((await operator.listBlobCopies(hash)).status).toBe(404);
     } finally {
       renameSync(root, old);
@@ -941,7 +1004,9 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBeUndefined();
   });
 
-  it("counts the files only the forgotten backups keep, and refuses a confirmation once another one is left to them since the preview", async () => {
+  it("counts the files only the forgotten backups keep, and refuses a confirmation once another one is left to them since the preview", async ({
+    signal,
+  }) => {
     await marked();
     const first = await fileItem(folder, `left to a backup ${randomUUID()}`);
     const second = await fileItem(folder, `left later ${randomUUID()}`);
@@ -955,7 +1020,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
       expect(purged.status, JSON.stringify(purged.error)).toBe(200);
     };
     await purge(first.id);
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     expect(shown.files_to_purge).toBe(1);
 
@@ -970,17 +1035,23 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBeUndefined();
   });
 
-  it("counts the deletions queued in the replaced store and the files that failed to copy to it, and refuses a confirmation once a deletion ran since the preview", async () => {
+  it("counts the deletions queued in the replaced store and the files that failed to copy to it, and refuses a confirmation once a deletion ran since the preview", async ({
+    signal,
+  }) => {
     await marked();
     const store = await folderStore();
     const { operator } = clientsFor(folder);
     const queued = await fileItem(folder, `queued ${randomUUID()}`);
     const failed = await fileItem(folder, `not copied ${randomUUID()}`);
-    await replicateUntilCaughtUp(operator, `the folder's copies of both`);
+    await replicateUntilCaughtUp(
+      operator,
+      `the folder's copies of both`,
+      signal,
+    );
     const removed = await operator.deleteBlobCopy(failed.hash, store.id);
     expect(removed.status, JSON.stringify(removed.error)).toBe(200);
     await folder.setFault("fail:backup-folder-write");
-    await runJob(operator, "blob-replicate", "either");
+    await runJob(operator, "blob-replicate", signal, "either");
     expect(
       await faultFired(folder, "fail:backup-folder-write"),
     ).toBeGreaterThan(0);
@@ -993,7 +1064,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(await faultFired(folder, "fail:blob-delete")).toBe(1);
     await folder.clearFault("fail:blob-delete");
 
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     expect(shown.forgets, JSON.stringify(shown.forgets)).toMatchObject({
       pending_deletions: 1,
@@ -1007,7 +1078,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     renameSync(root, replacement);
     renameSync(old, root);
     try {
-      await runJob(operator, "blob-integrity");
+      await runJob(operator, "blob-integrity", signal);
     } finally {
       renameSync(root, old);
       renameSync(replacement, root);
@@ -1022,10 +1093,12 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBeUndefined();
   });
 
-  it("refuses a confirmation once another store's marker appeared in the files folder since the preview, without a new preview", async () => {
+  it("refuses a confirmation once another store's marker appeared in the files folder since the preview, without a new preview", async ({
+    signal,
+  }) => {
     await marked();
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     const foreign = randomUUID();
     mkdirSync(area(), { recursive: true });
@@ -1046,17 +1119,19 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(adopted).toMatchObject({ adopted: true, marked: true });
   });
 
-  it("answers the refusal, not a stale confirmation, when a confirmation that no longer holds leaves its claim in the folder", async () => {
+  it("answers the refusal, not a stale confirmation, when a confirmation that no longer holds leaves its claim in the folder", async ({
+    signal,
+  }) => {
     await marked();
     const file = await fileItem(folder, `left by a claim ${randomUUID()}`);
     const backup = await ownerOf(folder).runBackup();
     expect(backup.status, JSON.stringify(backup.error)).toBe(200);
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-record");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-record");
+    await folder.waitForHold("hold:stores-record", signal);
     const everything = await everythingClient(folder);
     const trashed = await everything.deleteItem(file.id);
     expect(trashed.status, JSON.stringify(trashed.error)).toBe(200);
@@ -1077,22 +1152,25 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect((await folderStore()).id).toBe(old.id);
 
     // The witness: once the folder takes the claim back, a new preview adopts.
-    const again = await waitFor(
+    const again = await pollUntil(
       "a preview once the claim is gone",
       async () => {
         const looked = await callTool(backupsAdmin, ADOPT, {});
         return looked.isError ? undefined : toolResult(looked);
       },
+      signal,
     );
     expect(existsSync(pending)).toBe(false);
     const adopted = await call(backupsAdmin, ADOPT, { confirm: again.confirm });
     expect(adopted).toMatchObject({ adopted: true, marked: true });
   });
 
-  it("answers that the folder may keep the claim, not a stale confirmation, when the claim does not answer in time, and so does the adopt door", async () => {
+  it("answers that the folder may keep the claim, not a stale confirmation, when the claim does not answer in time, and so does the adopt door", async ({
+    signal,
+  }) => {
     await marked();
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const pending = join(area(), ".marfa-store.pending");
     const claimHeld = async (): Promise<void> => {
       await folder.setFault("store-check-deadline=2000");
@@ -1100,10 +1178,14 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     };
     const claimGone = async (): Promise<Answer> => {
       await folder.clearFault();
-      return waitFor("a preview once the claim is given up", async () => {
-        const looked = await callTool(backupsAdmin, ADOPT, {});
-        return looked.isError ? undefined : toolResult(looked);
-      });
+      return pollUntil(
+        "a preview once the claim is given up",
+        async () => {
+          const looked = await callTool(backupsAdmin, ADOPT, {});
+          return looked.isError ? undefined : toolResult(looked);
+        },
+        signal,
+      );
     };
 
     const shown = await call(backupsAdmin, ADOPT, {});
@@ -1133,16 +1215,18 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(adopted).toMatchObject({ adopted: true, marked: true });
   });
 
-  it("answers already done to a call with a confirmation that another call spent while it waited", async () => {
+  it("answers already done to a call with a confirmation that another call spent while it waited", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-record");
     const first = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-record");
+    await folder.waitForHold("hold:stores-record", signal);
     await folder.setFault("hold:adopt-confirmed");
     const second = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:adopt-confirmed");
+    await folder.waitForHold("hold:adopt-confirmed", signal);
     await folder.clearFault("hold:stores-record");
     const adopted = toolResult(await first);
     expect(adopted).toMatchObject({ adopted: true, marked: true });
@@ -1158,9 +1242,11 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(markerNow()).toBe(adopted.store_id);
   });
 
-  it("changes nothing more on an adopt's confirmation an earlier call used, and reads the folder now", async () => {
+  it("changes nothing more on an adopt's confirmation an earlier call used, and reads the folder now", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     const adopted = await call(backupsAdmin, ADOPT, {
       confirm: shown.confirm,
@@ -1196,13 +1282,15 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect((await folderStore()).id).toBe(adopted.store_id);
   });
 
-  it("records an adopt from the API and from the tool as backup_folder.adopt, of kind settings", async () => {
+  it("records an adopt from the API and from the tool as backup_folder.adopt, of kind settings", async ({
+    signal,
+  }) => {
     await marked();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const fromApi = await backupsRest.adoptBackupFolder();
     expect(fromApi.status, JSON.stringify(fromApi.error)).toBe(200);
 
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const shown = await call(backupsAdmin, ADOPT, {});
     const fromTool = await call(backupsAdmin, ADOPT, {
       confirm: shown.confirm,
@@ -1232,8 +1320,8 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
 });
 
 describe("a confirmation of a removal or an adopt", () => {
-  it("refuses a confirmation another credential got", async () => {
-    const { hash } = await replicated("another credential's");
+  it("refuses a confirmation another credential got", async ({ signal }) => {
+    const { hash } = await replicated("another credential's", signal);
     const args = { hash, store_id: diskId };
     const theirs = await call(otherFilesAdmin, REMOVE, args);
     const refused = await stale(filesAdmin, REMOVE, {
@@ -1245,7 +1333,7 @@ describe("a confirmation of a removal or an adopt", () => {
 
     await marked();
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const theirsAdopt = await call(otherBackupsAdmin, ADOPT, {});
     const refusedAdopt = await stale(backupsAdmin, ADOPT, {
       confirm: theirsAdopt.confirm,
@@ -1255,9 +1343,11 @@ describe("a confirmation of a removal or an adopt", () => {
     expect((await folderStore()).id).toBe(old.id);
   });
 
-  it("refuses a confirmation sent for another file, store or tool", async () => {
-    const { hash } = await replicated("named");
-    const other = await replicated("not named");
+  it("refuses a confirmation sent for another file, store or tool", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("named", signal);
+    const other = await replicated("not named", signal);
     const shown = await call(copiesBoth, REMOVE, { hash, store_id: diskId });
     for (const args of [
       { hash: other.hash, store_id: diskId },
@@ -1280,8 +1370,9 @@ describe("a confirmation of a removal or an adopt", () => {
     await replicateUntilCaughtUp(
       clientsFor(folder).operator,
       `the folder's copy of ${named.hash}`,
+      signal,
     );
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const adopting = await call(folderBoth, ADOPT, {});
     const refused = await stale(folderBoth, REMOVE, {
       hash: named.hash,
@@ -1294,8 +1385,10 @@ describe("a confirmation of a removal or an adopt", () => {
     expect((await folderStore()).id).toBe(old.id);
   });
 
-  it("leaves the copy, the folder and the confirmation as they were when the confirmed change fails, and changes them without the fault", async () => {
-    const { hash } = await replicated("fails partway");
+  it("leaves the copy, the folder and the confirmation as they were when the confirmed change fails, and changes them without the fault", async ({
+    signal,
+  }) => {
+    const { hash } = await replicated("fails partway", signal);
     const args = { hash, store_id: diskId };
     const shown = await call(filesAdmin, REMOVE, args);
     await copies.setFault("fail:audit=blob.copy_dropped");
@@ -1320,7 +1413,7 @@ describe("a confirmation of a removal or an adopt", () => {
     const backup = await ownerOf(folder).runBackup();
     expect(backup.status, JSON.stringify(backup.error)).toBe(200);
     const old = await folderStore();
-    await loseTheDisk();
+    await loseTheDisk(signal);
     const adopting = await call(backupsAdmin, ADOPT, {});
     expect((adopting.forgets as { backups: string[] }).backups).toContain(
       backup.data.backup.name,
@@ -1353,13 +1446,13 @@ describe("a confirmation of a removal or an adopt", () => {
   it(
     "refuses a confirmation once five minutes have passed since the preview",
     { retry: 0 },
-    async () => {
-      const { hash } = await replicated("expired");
+    async ({ signal }) => {
+      const { hash } = await replicated("expired", signal);
       const args = { hash, store_id: diskId };
       const removing = await call(filesAdmin, REMOVE, args);
       await marked();
       const old = await folderStore();
-      await loseTheDisk();
+      await loseTheDisk(signal);
       const adopting = await call(backupsAdmin, ADOPT, {});
 
       await copies.setFault("hold:blob-has");

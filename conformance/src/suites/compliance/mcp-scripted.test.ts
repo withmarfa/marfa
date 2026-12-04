@@ -510,7 +510,9 @@ describe("a tool call's writes", () => {
 });
 
 describe("marfa_update", () => {
-  it("tags nothing when the item changes between the call's read and its tag write", async () => {
+  it("tags nothing when the item changes between the call's read and its tag write", async ({
+    signal,
+  }) => {
     const made = await owner().createItem({
       type: "core.note",
       properties: { body: "one" },
@@ -523,7 +525,7 @@ describe("marfa_update", () => {
       version,
       add_tags: ["late"],
     });
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     const moved = await owner().updateItem(id, {
       version,
       properties: { body: "two" },
@@ -538,7 +540,9 @@ describe("marfa_update", () => {
     });
     expect((await owner().getItem(id)).data.metadata.tags).toEqual([]);
   });
-  it("writes no edge of a reverse name when the item changes between the call's read and its edge write", async () => {
+  it("writes no edge of a reverse name when the item changes between the call's read and its edge write", async ({
+    signal,
+  }) => {
     const save = async (type: string, properties: Record<string, unknown>) => {
       const made = await owner().createItem({ type, properties });
       expect(made.status, JSON.stringify(made.error)).toBe(201);
@@ -563,7 +567,7 @@ describe("marfa_update", () => {
       version: child.version,
       add_edges: [{ edge_type: "child-of", to_id: parent.id }],
     });
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     const moved = await owner().updateItem(child.id, {
       version: child.version,
       properties: { body: "two" },
@@ -578,7 +582,9 @@ describe("marfa_update", () => {
     });
     expect((await owner().listItemBackrefs(child.id)).data.data).toEqual([]);
   });
-  it("adds no edge, by edge type or by reverse name, when the item is trashed between the call's read and its edge write", async () => {
+  it("adds no edge, by edge type or by reverse name, when the item is trashed between the call's read and its edge write", async ({
+    signal,
+  }) => {
     const save = async () => {
       const made = await owner().createItem({
         type: "core.note",
@@ -596,7 +602,7 @@ describe("marfa_update", () => {
           version: item.version,
           add_edges: [{ edge_type: edgeType, to_id: other.id }],
         });
-        await server.waitForHold("hold:write");
+        await server.waitForHold("hold:write", signal);
         if (trash) {
           expect((await owner().deleteItem(item.id)).status).toBe(200);
         }
@@ -627,7 +633,9 @@ describe("marfa_update", () => {
       expect(refused.state, edgeType).toBe("active");
     }
   });
-  it("answers version_conflict when the item changes and the edge goes between the call's read and its removal", async () => {
+  it("answers version_conflict when the item changes and the edge goes between the call's read and its removal", async ({
+    signal,
+  }) => {
     const save = async (type: string, properties: Record<string, unknown>) => {
       const made = await owner().createItem({ type, properties });
       expect(made.status, JSON.stringify(made.error)).toBe(201);
@@ -651,7 +659,7 @@ describe("marfa_update", () => {
           version: item.version,
           remove_edges: [{ edge_type: edgeType, to_id: other.id }],
         });
-        await server.waitForHold("hold:write");
+        await server.waitForHold("hold:write", signal);
         if (change) {
           const moved = await owner().updateItem(item.id, {
             version: item.version,
@@ -683,7 +691,9 @@ describe("marfa_update", () => {
       });
     }
   });
-  it("removes no edge, by edge type or by reverse name, when the item is trashed between the call's read and its removal, and a restore of the host brings the part back", async () => {
+  it("removes no edge, by edge type or by reverse name, when the item is trashed between the call's read and its removal, and a restore of the host brings the part back", async ({
+    signal,
+  }) => {
     const save = async () => {
       const made = await owner().createItem({
         type: "core.note",
@@ -709,7 +719,7 @@ describe("marfa_update", () => {
           version: item.version,
           remove_edges: [{ edge_type: edgeType, to_id: other.id }],
         });
-        await server.waitForHold("hold:write");
+        await server.waitForHold("hold:write", signal);
         if (edit) {
           const edited = await owner().updateItem(item.id, {
             version: item.version,
@@ -752,7 +762,9 @@ describe("marfa_update", () => {
       }
     }
   });
-  it("changes no field and no tag when the item is edited and trashed between the call's read and that write", async () => {
+  it("changes no field and no tag when the item is edited and trashed between the call's read and that write", async ({
+    signal,
+  }) => {
     const steps = [
       {
         action: "item.update",
@@ -777,7 +789,7 @@ describe("marfa_update", () => {
         const { id, version } = made.data.item;
         await server.setFault(`hold:write=${action}@1`);
         const pending = callTool(mcp, "marfa_update", { id, version, ...sent });
-        await server.waitForHold("hold:write");
+        await server.waitForHold("hold:write", signal);
         const edited = await owner().updateItem(id, {
           version,
           properties: { body: "two" },
@@ -804,7 +816,9 @@ describe("marfa_update", () => {
       });
     }
   });
-  it("refuses the state step when the item is trashed between the call's read and its state write", async () => {
+  it("refuses the state step when the item is trashed between the call's read and its state write", async ({
+    signal,
+  }) => {
     const made = await owner().createItem({
       type: "core.note",
       properties: { body: "one" },
@@ -818,7 +832,7 @@ describe("marfa_update", () => {
       state: "archived",
       from: "active",
     });
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     const trashed = await owner().deleteItem(id);
     expect(trashed.status, JSON.stringify(trashed.error)).toBe(200);
     await server.clearFault("hold:write");
@@ -907,7 +921,9 @@ describe("marfa_delete", () => {
       expect((await owner().getItem(id)).status).toBe(404);
     }
   });
-  it("trashes none of the items when a child joins one of them between the confirmation's check and the trash", async () => {
+  it("trashes none of the items when a child joins one of them between the confirmation's check and the trash", async ({
+    signal,
+  }) => {
     const save = async (body: string): Promise<string> => {
       const made = await owner().createItem({
         type: "core.note",
@@ -926,7 +942,7 @@ describe("marfa_delete", () => {
       ids,
       confirm: preview.confirm,
     });
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     const linked = await owner().createEdge({
       from_id: second,
       to_id: late,

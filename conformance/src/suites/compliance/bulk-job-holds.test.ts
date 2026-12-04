@@ -26,6 +26,8 @@ let counter = 0;
 const fresh = (what: string): string => `${what}-${String((counter += 1))}`;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(2 * FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("bulk-job-holds");
   operator = new MarfaClient({
     baseUrl: server.apiUrl,
@@ -35,14 +37,14 @@ beforeAll(async () => {
     baseUrl: server.apiUrl,
     apiKey: server.workingKey,
   });
-  learned = await rowsAndChunk(working);
+  learned = await rowsAndChunk(working, signal);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-afterEach(async () => {
+afterEach(async ({ signal }) => {
   await server.clearFault();
   for (const id of queued.splice(0)) {
     await operator.bulkActionCancel(id);
-    await operator.pollBulkActionToTerminal(id);
+    await operator.pollBulkActionToTerminal(id, signal);
   }
   expect((await operator.updateConfig({})).status).toBe(200);
 }, 120_000);
@@ -81,23 +83,26 @@ async function keyHolding(
   };
 }
 
-async function workerCaughtUp(): Promise<void> {
+async function workerCaughtUp(signal: AbortSignal): Promise<void> {
   const id = await queue(working, {
     action: "update_tags",
     add: ["caught-up"],
     filter: { tags: [fresh("matches-no-item")] },
   });
-  expect((await working.pollBulkActionToTerminal(id)).status).toBe("completed");
+  expect((await working.pollBulkActionToTerminal(id, signal)).status).toBe(
+    "completed",
+  );
 }
 
 async function heldBetweenChunks(
   client: MarfaClient,
   input: (tag: string) => Parameters<typeof queue>[1],
   tag: string,
+  signal: AbortSignal,
 ): Promise<{ id: string; job: BulkActionJob }> {
   await server.setFault(HOLD.betweenChunks);
   const id = await start(client, input(tag));
-  await server.waitForHold(HOLD.betweenChunks);
+  await server.waitForHold(HOLD.betweenChunks, signal);
   const job = await jobOf(client, id);
   expect(job.status).toBe("in_progress");
   // The witness that a chunk was written and more are left to hold between.
@@ -107,7 +112,9 @@ async function heldBetweenChunks(
 }
 
 describe("a job held and released", () => {
-  it("writes every item and ends completed, so what the cases below hold back is the case's own doing", async () => {
+  it("writes every item and ends completed, so what the cases below hold back is the case's own doing", async ({
+    signal,
+  }) => {
     const tag = fresh("released");
     await seed(working, tag, learned.rows);
     const { id, job } = await heldBetweenChunks(
@@ -118,10 +125,11 @@ describe("a job held and released", () => {
         filter: { tags: [t] },
       }),
       tag,
+      signal,
     );
     expect(await idsWith(working, `${tag}-done`)).toHaveLength(job.processed);
     await server.clearFault();
-    const ended = await working.pollBulkActionToTerminal(id);
+    const ended = await working.pollBulkActionToTerminal(id, signal);
     expect(ended).toMatchObject({
       status: "completed",
       matched: learned.rows,
@@ -136,6 +144,7 @@ describe("a job held and released", () => {
 describe("the selection of a job", () => {
   async function selectedWhileMoved(
     lever: ApiKeyRequest["enforcement_override"],
+    signal: AbortSignal,
   ) {
     const tag = fresh("selection");
     await seed(await writerOf(SHOWN), tag, 3);
@@ -150,7 +159,7 @@ describe("the selection of a job", () => {
       add: [`${tag}-done`],
       filter: { tags: [tag] },
     });
-    await server.waitForHold(HOLD.selected);
+    await server.waitForHold(HOLD.selected, signal);
     if (lever !== undefined) {
       const moved = await operator.updateKey(holder.id, {
         enforcement_override: lever,
@@ -163,12 +172,14 @@ describe("the selection of a job", () => {
     return answer;
   }
 
-  it("is let through when nothing moved while it was held", async () => {
-    const answer = await selectedWhileMoved(undefined);
+  it("is let through when nothing moved while it was held", async ({
+    signal,
+  }) => {
+    const answer = await selectedWhileMoved(undefined, signal);
     expect(answer.status, JSON.stringify(answer.error)).toBe(202);
   });
 
-  it.each([
+  it.for([
     [
       "narrows to hide a matched item",
       { source_filter: { types: ["core.note"], sources: ["elsewhere"] } },
@@ -184,8 +195,8 @@ describe("the selection of a job", () => {
     ],
   ] satisfies [string, NonNullable<ApiKeyRequest["enforcement_override"]>][])(
     "is answered 403 forbidden, without a count or ids, when the key's source filter %s while it selects",
-    async (_what, lever) => {
-      const answer = await selectedWhileMoved(lever);
+    async ([_what, lever], { signal }) => {
+      const answer = await selectedWhileMoved(lever, signal);
       expect(answer.status, JSON.stringify(answer.data)).toBe(403);
       expect(answer.error?.error.code).toBe("forbidden");
       expect(Object.keys(answer.data as object)).toEqual(["error"]);
@@ -195,7 +206,9 @@ describe("the selection of a job", () => {
 });
 
 describe("canceling a job", () => {
-  it("ends a job that is queued canceled, and the worker passes it by", async () => {
+  it("ends a job that is queued canceled, and the worker passes it by", async ({
+    signal,
+  }) => {
     const holdTag = fresh("holds-the-worker");
     await seed(working, holdTag, 3);
     await server.setFault(HOLD.claimed);
@@ -204,7 +217,7 @@ describe("canceling a job", () => {
       add: [`${holdTag}-done`],
       filter: { tags: [holdTag] },
     });
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
 
     const tag = fresh("queued-cancel");
     await seed(working, tag, 3);
@@ -222,7 +235,7 @@ describe("canceling a job", () => {
     expect((await jobOf(working, holdId)).status).toBe("in_progress");
 
     await server.clearFault();
-    await workerCaughtUp();
+    await workerCaughtUp(signal);
     // The witness that the worker could have written: the job it held did.
     expect(await idsWith(working, `${holdTag}-done`)).toHaveLength(3);
     expect(await idsWith(working, `${tag}-done`)).toEqual([]);
@@ -232,7 +245,9 @@ describe("canceling a job", () => {
     });
   });
 
-  it("ends a job the worker has taken and not yet written canceled, and it stays so when the worker goes on", async () => {
+  it("ends a job the worker has taken and not yet written canceled, and it stays so when the worker goes on", async ({
+    signal,
+  }) => {
     const tag = fresh("claimed-cancel");
     await seed(working, tag, 3);
     await server.setFault(HOLD.claimed);
@@ -241,7 +256,7 @@ describe("canceling a job", () => {
       add: [`${tag}-done`],
       filter: { tags: [tag] },
     });
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     expect((await jobOf(working, id)).status).toBe("in_progress");
 
     const canceled = await working.bulkActionCancel(id);
@@ -249,7 +264,7 @@ describe("canceling a job", () => {
     expect(canceled.data.status).toBe("canceled");
 
     await server.clearFault();
-    await workerCaughtUp();
+    await workerCaughtUp(signal);
     expect(await jobOf(working, id)).toMatchObject({
       status: "canceled",
       processed: 0,
@@ -258,7 +273,9 @@ describe("canceling a job", () => {
     expect(await idsWith(working, `${tag}-done`)).toEqual([]);
   });
 
-  it("ends a running job canceled, keeps what it wrote, and stays canceled whatever its next chunk would do", async () => {
+  it("ends a running job canceled, keeps what it wrote, and stays canceled whatever its next chunk would do", async ({
+    signal,
+  }) => {
     const tag = fresh("running-cancel");
     await seed(working, tag, learned.rows);
     const { id, job: held } = await heldBetweenChunks(
@@ -269,6 +286,7 @@ describe("canceling a job", () => {
         filter: { tags: [t] },
       }),
       tag,
+      signal,
     );
     const kept = await idsWith(working, `${tag}-done`);
     expect(kept).toHaveLength(held.processed);
@@ -279,7 +297,7 @@ describe("canceling a job", () => {
     expect(await idsWith(working, `${tag}-done`)).toEqual(kept);
 
     await server.clearFault();
-    await workerCaughtUp();
+    await workerCaughtUp(signal);
     const final = await jobOf(working, id);
     expect(final).toMatchObject({
       status: "canceled",
@@ -294,7 +312,9 @@ describe("canceling a job", () => {
 });
 
 describe("a credential that changes while its job runs", () => {
-  it("fails the job, writes nothing more and says the credential no longer authenticates, once the key is revoked", async () => {
+  it("fails the job, writes nothing more and says the credential no longer authenticates, once the key is revoked", async ({
+    signal,
+  }) => {
     const tag = fresh("revoked");
     await seed(working, tag, learned.rows);
     const holder = await keyHolding("revoked", {});
@@ -306,12 +326,13 @@ describe("a credential that changes while its job runs", () => {
         filter: { tags: [t] },
       }),
       tag,
+      signal,
     );
     const revoked = await operator.revokeKey(holder.id);
     expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
     await server.clearFault();
 
-    const failed = await operator.pollBulkActionToTerminal(id);
+    const failed = await operator.pollBulkActionToTerminal(id, signal);
     expect(failed.status).toBe("failed");
     expect(failed.error).toMatch(/credential/i);
     expect(failed.error).toMatch(/no longer authenticates/);
@@ -320,7 +341,9 @@ describe("a credential that changes while its job runs", () => {
     expect(await idsWith(working, `${tag}-done`)).toHaveLength(held.processed);
   });
 
-  it("fails a purge, writes nothing more and says the key no longer holds items.purge, once the permission is taken", async () => {
+  it("fails a purge, writes nothing more and says the key no longer holds items.purge, once the permission is taken", async ({
+    signal,
+  }) => {
     const tag = fresh("purge-lost");
     await seed(working, tag, learned.rows);
     const binned = await working.bulkAction({
@@ -333,6 +356,7 @@ describe("a credential that changes while its job runs", () => {
       (
         await working.pollBulkActionToTerminal(
           (binned.data as BulkActionJob).id,
+          signal,
         )
       ).status,
     ).toBe("completed");
@@ -348,12 +372,13 @@ describe("a credential that changes while its job runs", () => {
         filter: { tags: [t], state: "trashed" },
       }),
       tag,
+      signal,
     );
     const lost = await operator.updateKey(holder.id, { permissions: [] });
     expect(lost.status, JSON.stringify(lost.error)).toBe(200);
     await server.clearFault();
 
-    const failed = await operator.pollBulkActionToTerminal(id);
+    const failed = await operator.pollBulkActionToTerminal(id, signal);
     expect(failed.status).toBe("failed");
     expect(failed.error).toMatch(/items\.purge/);
     expect(failed.succeeded).toBe(held.succeeded);
@@ -378,7 +403,9 @@ describe("a credential that changes while its job runs", () => {
     expect(remaining).toBe(learned.rows - held.succeeded);
   });
 
-  it("ends a failed job with the result it had gathered: the ids it changed, the errors it reported and its counts", async () => {
+  it("ends a failed job with the result it had gathered: the ids it changed, the errors it reported and its counts", async ({
+    signal,
+  }) => {
     const tag = fresh("failed-result");
     const notes = Math.ceil(learned.rows / 4);
     const bookmarks = learned.rows - notes;
@@ -397,13 +424,13 @@ describe("a credential that changes while its job runs", () => {
       add: [`${tag}-done`],
       filter: { tags: [tag] },
     });
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     const narrowed = await operator.updateKey(holder.id, {
       type_permissions: { "core.note": "write", "core.bookmark": "read" },
     });
     expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
     await server.clearFault(HOLD.claimed);
-    await server.waitForHold(HOLD.betweenChunks);
+    await server.waitForHold(HOLD.betweenChunks, signal);
     const held = await jobOf(holder.client, id);
     expect(held.processed).toBeGreaterThan(0);
     expect(held.succeeded).toBeGreaterThan(0);
@@ -412,7 +439,7 @@ describe("a credential that changes while its job runs", () => {
 
     expect((await operator.revokeKey(holder.id)).status).toBe(200);
     await server.clearFault();
-    const failed = await operator.pollBulkActionToTerminal(id);
+    const failed = await operator.pollBulkActionToTerminal(id, signal);
     expect(failed.status).toBe("failed");
 
     const changed = await idsWith(working, `${tag}-done`);
@@ -435,6 +462,7 @@ describe("a credential that changes while its job runs", () => {
 describe("a key's types that change while its job runs", () => {
   async function runWithBookmarks(
     typePermissions: Record<string, string>,
+    signal: AbortSignal,
   ): Promise<{
     job: BulkActionJob;
     noteIds: string[];
@@ -454,13 +482,13 @@ describe("a key's types that change while its job runs", () => {
       add: [marker],
       filter: { tags: [tag] },
     });
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     const changed = await operator.updateKey(holder.id, {
       type_permissions: typePermissions,
     });
     expect(changed.status, JSON.stringify(changed.error)).toBe(200);
     await server.clearFault();
-    const job = await operator.pollBulkActionToTerminal(id);
+    const job = await operator.pollBulkActionToTerminal(id, signal);
     const all = await idsWith(working, tag);
     const bookmarkIds = (
       await working.listItems({
@@ -477,11 +505,16 @@ describe("a key's types that change while its job runs", () => {
     };
   }
 
-  it("reports an item of a type it may still read, and no longer write, as type_not_permitted, and goes on", async () => {
-    const { job, noteIds, bookmarkIds, marker } = await runWithBookmarks({
-      "core.note": "write",
-      "core.bookmark": "read",
-    });
+  it("reports an item of a type it may still read, and no longer write, as type_not_permitted, and goes on", async ({
+    signal,
+  }) => {
+    const { job, noteIds, bookmarkIds, marker } = await runWithBookmarks(
+      {
+        "core.note": "write",
+        "core.bookmark": "read",
+      },
+      signal,
+    );
     expect(job).toMatchObject({
       status: "completed",
       succeeded: 3,
@@ -498,10 +531,15 @@ describe("a key's types that change while its job runs", () => {
     );
   });
 
-  it("reports an item of a type it may no longer read as item_not_found, naming no type, and goes on", async () => {
-    const { job, noteIds, bookmarkIds, marker } = await runWithBookmarks({
-      "core.note": "write",
-    });
+  it("reports an item of a type it may no longer read as item_not_found, naming no type, and goes on", async ({
+    signal,
+  }) => {
+    const { job, noteIds, bookmarkIds, marker } = await runWithBookmarks(
+      {
+        "core.note": "write",
+      },
+      signal,
+    );
     expect(job).toMatchObject({
       status: "completed",
       succeeded: 3,
@@ -546,9 +584,9 @@ const LEVERS: [
 ];
 
 describe("a source filter that comes to hide items while its job runs", () => {
-  it.each(LEVERS)(
+  it.for(LEVERS)(
     "reports a hidden item as item_not_found, naming no type, and goes on (%s lever)",
-    async (_which, narrow) => {
+    async ([_which, narrow], { signal }) => {
       const tag = fresh("source-hidden");
       await seed(await writerOf(SHOWN), tag, 3);
       await seed(await writerOf("hidden"), tag, 3);
@@ -565,12 +603,12 @@ describe("a source filter that comes to hide items while its job runs", () => {
         add: [marker],
         filter: { tags: [tag] },
       });
-      await server.waitForHold(HOLD.claimed);
+      await server.waitForHold(HOLD.claimed, signal);
       const narrowed = await narrow(holder.id);
       expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
       await server.clearFault();
 
-      const job = await operator.pollBulkActionToTerminal(id);
+      const job = await operator.pollBulkActionToTerminal(id, signal);
       expect(job).toMatchObject({
         status: "completed",
         succeeded: 3,
@@ -613,7 +651,9 @@ async function writerOf(name: string): Promise<MarfaClient> {
 describe("a strict mode that is set while its job waits", () => {
   const PATCH = { not_a_real_field: "x" };
 
-  it("is asked of every item the job writes, as it stands then", async () => {
+  it("is asked of every item the job writes, as it stands then", async ({
+    signal,
+  }) => {
     const tag = fresh("strict-set");
     await seed(working, tag, 3);
     // The witness: with the lever off the patch lands, so what refuses the
@@ -623,9 +663,9 @@ describe("a strict mode that is set while its job waits", () => {
       patch: PATCH,
       filter: { tags: [tag] },
     });
-    expect((await working.pollBulkActionToTerminal(before)).status).toBe(
-      "completed",
-    );
+    expect(
+      (await working.pollBulkActionToTerminal(before, signal)).status,
+    ).toBe("completed");
     const first = await working.getItem((await idsWith(working, tag))[0]!);
     expect(first.data.item.properties.not_a_real_field).toBe("x");
 
@@ -637,14 +677,14 @@ describe("a strict mode that is set while its job waits", () => {
       patch: PATCH,
       filter: { tags: [other] },
     });
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     const set = await operator.updateConfig({
       enforcement: { strict_mode: { types: ["core.note"] } },
     });
     expect(set.status, JSON.stringify(set.error)).toBe(200);
     await server.clearFault();
 
-    const job = await working.pollBulkActionToTerminal(id);
+    const job = await working.pollBulkActionToTerminal(id, signal);
     expect(job).toMatchObject({
       status: "completed",
       succeeded: 0,
@@ -661,7 +701,9 @@ describe("a strict mode that is set while its job waits", () => {
     }
   });
 
-  it("is asked for the credential as it stands then, so a key loosened while the job waits writes its items", async () => {
+  it("is asked for the credential as it stands then, so a key loosened while the job waits writes its items", async ({
+    signal,
+  }) => {
     expect(
       (
         await operator.updateConfig({
@@ -678,9 +720,9 @@ describe("a strict mode that is set while its job waits", () => {
       patch: PATCH,
       filter: { tags: [tag] },
     });
-    expect(await holder.client.pollBulkActionToTerminal(refused)).toMatchObject(
-      { status: "completed", succeeded: 0, errored: 3 },
-    );
+    expect(
+      await holder.client.pollBulkActionToTerminal(refused, signal),
+    ).toMatchObject({ status: "completed", succeeded: 0, errored: 3 });
 
     await server.setFault(HOLD.claimed);
     const id = await start(holder.client, {
@@ -688,14 +730,14 @@ describe("a strict mode that is set while its job waits", () => {
       patch: PATCH,
       filter: { tags: [tag] },
     });
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     const loosened = await operator.updateKey(holder.id, {
       enforcement_override: { strict_mode: { types: [] } },
     });
     expect(loosened.status, JSON.stringify(loosened.error)).toBe(200);
     await server.clearFault();
 
-    const job = await holder.client.pollBulkActionToTerminal(id);
+    const job = await holder.client.pollBulkActionToTerminal(id, signal);
     expect(job).toMatchObject({
       status: "completed",
       succeeded: 3,
@@ -710,7 +752,9 @@ describe("a strict mode that is set while its job waits", () => {
 });
 
 describe("a type move held at its claim", () => {
-  it("counts an item of the old type written while it runs as remaining, and rewrites no setting", async () => {
+  it("counts an item of the old type written while it runs as remaining, and rewrites no setting", async ({
+    signal,
+  }) => {
     const ns = fresh("move").replace("-", "");
     for (const id of [`${ns}.deal`, `${ns}.contract`]) {
       const r = await working.registerType({
@@ -738,12 +782,13 @@ describe("a type move held at its claim", () => {
       to: `${ns}.contract`,
     });
     expect(moved.status, JSON.stringify(moved.error)).toBe(202);
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     await write("during");
     await server.clearFault();
 
     const ended = await working.pollBulkActionToTerminal(
       (moved.data as BulkActionJob).id,
+      signal,
     );
     expect(ended.status, ended.error).toBe("completed");
     expect(ended.result).toMatchObject({

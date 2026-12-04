@@ -1237,27 +1237,31 @@ async function seedTagged(count: number, tag: string): Promise<string[]> {
 
 async function runToCompletion(
   input: BulkActionInput,
+  signal: AbortSignal,
 ): Promise<BulkActionResponse> {
   const res = await client.bulkAction(input);
   expect(res.status).toBe(202);
   const queued = res.data as BulkActionJob;
   expect(queued.status).toBe("queued");
-  const final = await client.pollBulkActionToTerminal(queued.id);
+  const final = await client.pollBulkActionToTerminal(queued.id, signal);
   expect(final.status).toBe("completed");
   expect(final.result).toBeDefined();
   return final.result!;
 }
 
 describe("bulk_action", () => {
-  it("transition archives every match (async job path)", async () => {
+  it("transition archives every match (async job path)", async ({ signal }) => {
     const tag = `ba-trans-${ctx.runId}`;
     const ids = await seedTagged(3, tag);
 
-    const result = await runToCompletion({
-      action: "transition",
-      state: "archived",
-      filter: { tags: [tag] },
-    });
+    const result = await runToCompletion(
+      {
+        action: "transition",
+        state: "archived",
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(3);
     expect(result.errored).toBe(0);
 
@@ -1268,7 +1272,9 @@ describe("bulk_action", () => {
     }
   });
 
-  it("restores an item and what its trash took in one transition, counting each item once", async () => {
+  it("restores an item and what its trash took in one transition, counting each item once", async ({
+    signal,
+  }) => {
     const tag = `ba-restore-${ctx.runId}`;
     const [grandchild, child, parent] = await seedTagged(3, tag);
     for (const [from_id, to_id] of [
@@ -1297,11 +1303,14 @@ describe("bulk_action", () => {
     });
     expect((planned.data as BulkActionResponse).ids?.[0]).toBe(parent);
 
-    const result = await runToCompletion({
-      action: "transition",
-      state: "active",
-      filter: { tags: [tag], state: "trashed" },
-    });
+    const result = await runToCompletion(
+      {
+        action: "transition",
+        state: "active",
+        filter: { tags: [tag], state: "trashed" },
+      },
+      signal,
+    );
     expect(result.matched).toBe(3);
     expect(
       [result.succeeded, result.errored],
@@ -1314,18 +1323,21 @@ describe("bulk_action", () => {
     }
   });
 
-  it("purge deletes matching items (with confirm)", async () => {
+  it("purge deletes matching items (with confirm)", async ({ signal }) => {
     const tag = `ba-purge-${ctx.runId}`;
     const ids = await seedTagged(3, tag);
     for (const id of ids) {
       expect((await client.deleteItem(id)).ok).toBe(true);
     }
 
-    const result = await runToCompletion({
-      action: "purge",
-      confirm: "PURGE",
-      filter: { tags: [tag], state: "trashed" },
-    });
+    const result = await runToCompletion(
+      {
+        action: "purge",
+        confirm: "PURGE",
+        filter: { tags: [tag], state: "trashed" },
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(3);
     expect(result.blob_hashes_referenced).toBe(0);
 
@@ -1333,15 +1345,20 @@ describe("bulk_action", () => {
     expect(got.status).toBe(404);
   });
 
-  it("purge leaves a match that is not in the trash, and reports it invalid_transition", async () => {
+  it("purge leaves a match that is not in the trash, and reports it invalid_transition", async ({
+    signal,
+  }) => {
     const tag = `ba-purge-active-${ctx.runId}`;
     const [active] = await seedTagged(1, tag);
 
-    const result = await runToCompletion({
-      action: "purge",
-      confirm: "PURGE",
-      filter: { tags: [tag] },
-    });
+    const result = await runToCompletion(
+      {
+        action: "purge",
+        confirm: "PURGE",
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     // The witness: the filter reached the item.
     expect(result.matched).toBe(1);
     expect(result.succeeded).toBe(0);
@@ -1354,7 +1371,9 @@ describe("bulk_action", () => {
     expect(got.data.item.state).toBe("active");
   });
 
-  it("reports a refused item in a job's errors and goes on to the next", async () => {
+  it("reports a refused item in a job's errors and goes on to the next", async ({
+    signal,
+  }) => {
     const tag = `ba-continue-${ctx.runId}`;
     const [first] = await seedTagged(1, tag);
     const bookmark = await client.createItem(
@@ -1364,11 +1383,14 @@ describe("bulk_action", () => {
     trackItem(ctx, bookmark.data.item.id);
     const [last] = await seedTagged(1, tag);
 
-    const result = await runToCompletion({
-      action: "update_properties",
-      patch: { url: 7 },
-      filter: { tags: [tag] },
-    });
+    const result = await runToCompletion(
+      {
+        action: "update_properties",
+        patch: { url: 7 },
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(result.matched).toBe(3);
     expect(result.succeeded).toBe(2);
     expect(result.errors).toEqual([
@@ -1421,16 +1443,19 @@ describe("bulk_action", () => {
     expect(got.data.item.state).toBe("active");
   });
 
-  it("update_tags adds and removes", async () => {
+  it("update_tags adds and removes", async ({ signal }) => {
     const tag = `ba-tags-${ctx.runId}`;
     const ids = await seedTagged(2, tag);
 
-    const result = await runToCompletion({
-      action: "update_tags",
-      add: [`${tag}-added`],
-      remove: [tag],
-      filter: { tags: [tag] },
-    });
+    const result = await runToCompletion(
+      {
+        action: "update_tags",
+        add: [`${tag}-added`],
+        remove: [tag],
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(2);
 
     const got = await client.getItem(ids[0]!);
@@ -1439,22 +1464,28 @@ describe("bulk_action", () => {
     expect(got.data.metadata.tags).not.toContain(tag);
   });
 
-  it("update_tier and update_properties both land", async () => {
+  it("update_tier and update_properties both land", async ({ signal }) => {
     const tag = `ba-tier-${ctx.runId}`;
     const ids = await seedTagged(1, tag);
 
-    const tier = await runToCompletion({
-      action: "update_tier",
-      tier: "feed",
-      filter: { tags: [tag] },
-    });
+    const tier = await runToCompletion(
+      {
+        action: "update_tier",
+        tier: "feed",
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(tier.succeeded).toBe(1);
 
-    const props = await runToCompletion({
-      action: "update_properties",
-      patch: { extra_bulk_field: "patched" },
-      filter: { tags: [tag] },
-    });
+    const props = await runToCompletion(
+      {
+        action: "update_properties",
+        patch: { extra_bulk_field: "patched" },
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(props.succeeded).toBe(1);
 
     const got = await client.getItem(ids[0]!);
@@ -1466,16 +1497,19 @@ describe("bulk_action", () => {
     ).toBe("patched");
   });
 
-  it("update_occurred_at overrides the item's own time", async () => {
+  it("update_occurred_at overrides the item's own time", async ({ signal }) => {
     const tag = `ba-ts-${ctx.runId}`;
     const ids = await seedTagged(1, tag);
     const newTs = "2001-09-11T08:46:00.000Z";
 
-    const result = await runToCompletion({
-      action: "update_occurred_at",
-      occurred_at: newTs,
-      filter: { tags: [tag] },
-    });
+    const result = await runToCompletion(
+      {
+        action: "update_occurred_at",
+        occurred_at: newTs,
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(1);
 
     const got = await client.getItem(ids[0]!);
@@ -1485,7 +1519,9 @@ describe("bulk_action", () => {
 });
 
 describe("bulk_action async-job lifecycle", () => {
-  it("POST returns 202 with a queued envelope; status terminates completed", async () => {
+  it("POST returns 202 with a queued envelope; status terminates completed", async ({
+    signal,
+  }) => {
     const tag = `ba-lifecycle-${ctx.runId}`;
     await seedTagged(2, tag);
 
@@ -1502,7 +1538,7 @@ describe("bulk_action async-job lifecycle", () => {
     expect(queued.status).toBe("queued");
     expect(queued.matched).toBe(2);
 
-    const final = await client.pollBulkActionToTerminal(queued.id);
+    const final = await client.pollBulkActionToTerminal(queued.id, signal);
     expect(final.status).toBe("completed");
     expect(final.matched).toBe(2);
     expect(final.succeeded).toBe(2);
@@ -1526,7 +1562,9 @@ describe("bulk_action async-job lifecycle", () => {
     expect(res.error?.error.code).toBe("bulk_job_not_found");
   });
 
-  it("cancel on a terminal job answers 200 with its final state unchanged", async () => {
+  it("cancel on a terminal job answers 200 with its final state unchanged", async ({
+    signal,
+  }) => {
     // A local job completes before a second request can land, so queued and in-flight cancellation are unreachable over the wire.
     const tag = `ba-cancel-${ctx.runId}`;
     await seedTagged(5, tag);
@@ -1537,7 +1575,7 @@ describe("bulk_action async-job lifecycle", () => {
     });
     expect(post.status).toBe(202);
     const queued = post.data as BulkActionJob;
-    const final = await client.pollBulkActionToTerminal(queued.id);
+    const final = await client.pollBulkActionToTerminal(queued.id, signal);
     expect(final.status).toBe("completed");
 
     const del = await client.bulkActionCancel(queued.id);
@@ -1553,7 +1591,9 @@ describe("bulk_action async-job lifecycle", () => {
     expect(del.data.succeeded).toBe(final.succeeded);
   });
 
-  it("refuses another credential reading or canceling the job, 403 forbidden", async () => {
+  it("refuses another credential reading or canceling the job, 403 forbidden", async ({
+    signal,
+  }) => {
     const tag = `ba-owner-${ctx.runId}`;
     await seedTagged(1, tag);
     const post = await client.bulkAction({
@@ -1563,7 +1603,7 @@ describe("bulk_action async-job lifecycle", () => {
     });
     expect(post.status).toBe(202);
     const queued = post.data as BulkActionJob;
-    await client.pollBulkActionToTerminal(queued.id);
+    await client.pollBulkActionToTerminal(queued.id, signal);
 
     const other = await createSecondClient(ctx, "bulk-other");
     const read = await other.bulkActionStatus(queued.id);
@@ -1643,7 +1683,9 @@ describe("bulk_action async-job lifecycle", () => {
     expect(different.error?.error.code).toBe("idempotency_key_reused");
   });
 
-  it("runs another credential's own job under a key this one used, and never hands it this job", async () => {
+  it("runs another credential's own job under a key this one used, and never hands it this job", async ({
+    signal,
+  }) => {
     const key = `idem-cross-${ctx.runId}-${Math.random().toString(36).slice(2, 8)}`;
     const taskTag = `ba-idem-cross-task-${ctx.runId}`;
     const task = await client.createItem(
@@ -1690,7 +1732,7 @@ describe("bulk_action async-job lifecycle", () => {
     expect(myJob.id).not.toBe(theirJob.id);
     expect(myJob.matched).toBe(1);
 
-    const final = await noteOnly.pollBulkActionToTerminal(myJob.id);
+    const final = await noteOnly.pollBulkActionToTerminal(myJob.id, signal);
     expect(final.status).toBe("completed");
     const metadata = await noteOnly.getItem(note.data.item.id);
     expect(metadata.data.metadata.tags).toContain(`${noteTag}-done`);

@@ -58,7 +58,9 @@ async function text(id: string): Promise<unknown> {
 }
 
 describe("an item the server was stopped while reading", () => {
-  it("is not offered to the next sweep once its attempts are used, beside an item that reads", async () => {
+  it("is not offered to the next sweep once its attempts are used, beside an item that reads", async ({
+    signal,
+  }) => {
     const upload = await client.uploadBlob(
       docx(longParagraph(64 * 1024)),
       DOCX_MIME,
@@ -70,7 +72,7 @@ describe("an item the server was stopped while reading", () => {
     const sweeping = operator
       .runHousekeeping("enrichment-sweep")
       .catch(() => undefined);
-    await server.waitForHold("hold:blob-read");
+    await server.waitForHold("hold:blob-read", signal);
     await server.restart({ signal: "SIGKILL" });
     await sweeping;
     clients();

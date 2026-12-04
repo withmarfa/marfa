@@ -302,7 +302,7 @@ describe("a time the server keeps", () => {
 
   it(
     "goes on delivering to every other webhook while one webhook's key has a stored expiry that does not read",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("stored-times-webhooks");
       const receiver = await startReceiver({ status: 200 });
       try {
@@ -341,6 +341,7 @@ describe("a time the server keeps", () => {
         const reaches = (label: string, id: string) =>
           receiver.waitFor(
             (r) => r.path === `/hook/${label}` && r.body.includes(id),
+            signal,
           );
 
         // The witness: both webhooks are sent what they subscribe to.
@@ -455,6 +456,7 @@ describe("a time the server keeps", () => {
         const reaches = (id: string) =>
           receiver.waitFor(
             (r) => r.path === "/hook/subscriber" && r.body.includes(id),
+            signal,
           );
         const itemOf = (e: SseEvent): string | undefined =>
           (e.data as { item?: { id?: string } }).item?.id;

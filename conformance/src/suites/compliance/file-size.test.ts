@@ -166,7 +166,9 @@ describe("a file item carries the size of the bytes it names", () => {
     expect(await sizeOf(item.id)).toBeUndefined();
   });
 
-  it("is set by a bulk action's property patch, whatever size the patch carried", async () => {
+  it("is set by a bulk action's property patch, whatever size the patch carried", async ({
+    signal,
+  }) => {
     const first = await upload(7);
     const second = await upload(70);
     const tag = `file-size-${ctx.runId}-action`;
@@ -188,6 +190,7 @@ describe("a file item carries the size of the bytes it names", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.result?.succeeded).toBe(1);
     const after = await client.getItem(made.data.item.id);

@@ -82,6 +82,7 @@ async function waysToTheDatabase(): Promise<string[]> {
 }
 
 async function heldUpload(
+  signal: AbortSignal,
   server: FreshServer = first,
   client: MarfaClient = working,
 ): Promise<{
@@ -91,7 +92,7 @@ async function heldUpload(
   const bytes = new Uint8Array(UPLOAD_BYTES).map((_, at) => at % 251);
   await server.setFault("hold:blob-write");
   const answer = client.uploadBlob(bytes, "application/octet-stream");
-  await server.waitForHold("hold:blob-write");
+  await server.waitForHold("hold:blob-write", signal);
   return { bytes, answer };
 }
 
@@ -169,8 +170,10 @@ describe("a second server on a running server's files", () => {
     FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("leaves the running server's upload in progress, which lands once it is let go", async () => {
-    const { bytes, answer } = await heldUpload();
+  it("leaves the running server's upload in progress, which lands once it is let go", async ({
+    signal,
+  }) => {
+    const { bytes, answer } = await heldUpload(signal);
     const before = await spool();
     expect(before.map((file) => file.size)).toEqual([UPLOAD_BYTES]);
 
@@ -187,8 +190,10 @@ describe("a second server on a running server's files", () => {
     expect(new Uint8Array(read.data)).toEqual(bytes);
   }, 180_000);
 
-  it("is refused on the database and the blob folder once their lock files are removed or replaced, and leaves the upload in progress, which lands", async () => {
-    const { bytes, answer } = await heldUpload();
+  it("is refused on the database and the blob folder once their lock files are removed or replaced, and leaves the upload in progress, which lands", async ({
+    signal,
+  }) => {
+    const { bytes, answer } = await heldUpload(signal);
     const before = await spool();
     const folder = blobFolder(first);
     await rm(`${first.sqlitePath}.server-lock`, { force: true });
@@ -218,8 +223,8 @@ describe("a second server on a running server's files", () => {
 
   it(
     "is not refused once the running server is killed, and empties the spool it left",
-    async () => {
-      const { answer } = await heldUpload();
+    async ({ signal }) => {
+      const { answer } = await heldUpload(signal);
       expect(await spool()).toHaveLength(1);
       const ended = answer.catch(() => undefined);
       const exit = await first.restart({ signal: "SIGKILL" });
@@ -295,7 +300,7 @@ describe("a blob folder that returns to a server started without it", () => {
 
   it(
     "refuses a second server on a returned folder while an upload is in progress there, and the upload lands",
-    async () => {
+    async ({ signal }) => {
       const {
         server,
         folder,
@@ -304,7 +309,7 @@ describe("a blob folder that returns to a server started without it", () => {
       } = await startedWithoutItsFolder("one-server-returning");
       try {
         await rename(away, folder);
-        const { answer } = await heldUpload(server, client);
+        const { answer } = await heldUpload(signal, server, client);
         const before = await spool(server);
         expect(before.map((file) => file.size)).toEqual([UPLOAD_BYTES]);
 

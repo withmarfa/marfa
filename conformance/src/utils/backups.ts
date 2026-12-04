@@ -15,7 +15,7 @@ import { tar } from "./archive.js";
 import { controlRequest } from "./control-request.js";
 import type { FreshServer } from "./fresh-server.js";
 import { clientsFor } from "./own-blob-server.js";
-import { waitFor } from "./wait.js";
+import { pollUntil } from "./wait.js";
 
 export interface Bucket {
   prefix: string;
@@ -195,16 +195,17 @@ export async function instanceIdOf(server: FreshServer): Promise<string> {
 /** Waits for the first scheduled backup run to end, so with a long interval no scheduled run comes during the test that follows. */
 export async function afterFirstScheduledBackup(
   server: FreshServer,
+  signal: AbortSignal,
 ): Promise<void> {
   const { operator } = clientsFor(server);
-  await waitFor(
+  await pollUntil(
     "the first scheduled backup",
     async () => {
       const jobs = await operator.listHousekeeping();
       const backup = jobs.data.data.find((job) => job.name === "backup");
       return backup?.last_finished_at ? true : undefined;
     },
-    60_000,
+    signal,
   );
 }
 

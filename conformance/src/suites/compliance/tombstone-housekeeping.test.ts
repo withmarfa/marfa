@@ -17,6 +17,8 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 const SOURCE = "tombstone-housekeeping";
@@ -28,10 +30,12 @@ let linked: string;
 let serial = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer(SOURCE, QUIET_SCHEDULE);
   writer = writerOf(server);
   clock = movedClock(server);
-  await quiet(server, ["trash-purge"]);
+  await quiet(server, ["trash-purge"], signal);
   const config = (await writer.getConfig()).data as Record<string, unknown>;
   const set = await writer.updateConfig({ ...config, trash_retention_days: 1 });
   expect(set.status, JSON.stringify(set.error)).toBe(200);
@@ -42,7 +46,7 @@ beforeAll(async () => {
     link_field: "vendor_id",
   });
   expect(registered.ok, JSON.stringify(registered.error)).toBe(true);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();
@@ -83,7 +87,7 @@ async function tombstones(link: string, key: string) {
 describe("a tombstone and housekeeping", () => {
   it(
     "is recorded, for the link and the natural key, when the trash-purge job purges an item",
-    async () => {
+    async ({ signal }) => {
       const row = await binned();
       // The witness: an item in the bin holds its link and leaves no tombstone.
       expect(await tombstones(row.link, row.key)).toEqual({
@@ -94,7 +98,7 @@ describe("a tombstone and housekeeping", () => {
 
       await clock.advance(2 * DAY_MS);
       const before = new Date(clock.now()).toISOString();
-      const run = await runJob(server, "trash-purge");
+      const run = await runJob(server, "trash-purge", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       const after = new Date(clock.now()).toISOString();
       expect(run.result).toMatchObject({ deleted: 1 });
@@ -116,10 +120,12 @@ describe("a tombstone and housekeeping", () => {
 
   it(
     "is not removed by any housekeeping job, however far the clock moves",
-    async () => {
+    async ({ signal }) => {
       const row = await binned();
       await clock.advance(2 * DAY_MS);
-      expect((await runJob(server, "trash-purge")).outcome).toBe("succeeded");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "succeeded",
+      );
       const recorded = await tombstones(row.link, row.key);
       // The witness: the tombstones are there to be removed.
       expect(recorded.byLink).toHaveLength(1);
@@ -130,7 +136,7 @@ describe("a tombstone and housekeeping", () => {
       const names = Object.keys(await jobs(server));
       expect(names.length).toBeGreaterThanOrEqual(10);
       for (const name of names) {
-        const run = await runJob(server, name);
+        const run = await runJob(server, name, signal);
         expect(run.name).toBe(name);
       }
       expect(Object.keys(await jobs(server)).sort()).toEqual(names.sort());

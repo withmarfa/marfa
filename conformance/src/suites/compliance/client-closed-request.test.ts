@@ -7,12 +7,11 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
-  COLLECTOR_BUDGET_MS,
   COLLECTOR_TEST_TIMEOUT_MS,
   startFaultSinks,
-  until,
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Boots a server of its own, with error tracking pointed at a receiver the fixture runs.
 let server: FreshServer | undefined;
@@ -97,7 +96,7 @@ function create(requestId: string): Promise<Response> {
 describe("a request whose client closed the connection before the server answered", () => {
   it(
     "is not logged as an unhandled fault, listed in attention or reported to error tracking",
-    async () => {
+    async ({ signal }) => {
       const attempts = await dropUntilLogged("client-closed-request-dropped");
       const dropped = new Set(attempts);
       expect((await logLine(attempts[attempts.length - 1]!))?.status).toBe(499);
@@ -111,11 +110,15 @@ describe("a request whose client closed the connection before the server answere
       } finally {
         await server!.clearFault("fail:audit");
       }
-      await until("the fault's log line", async () =>
-        (await serverLog()).find(
-          (entry) =>
-            entry.message === "Unhandled error" && entry.request_id === faulted,
-        ),
+      await pollUntil(
+        "the fault's log line",
+        async () =>
+          (await serverLog()).find(
+            (entry) =>
+              entry.message === "Unhandled error" &&
+              entry.request_id === faulted,
+          ),
+        signal,
       );
       const listed = await controlRequest(server!.controlSocket, "/attention");
       expect(listed.status).toBe(200);
@@ -124,13 +127,13 @@ describe("a request whose client closed the connection before the server answere
       ).data.filter((entry) => entry.kind === "fault");
       expect(faults).toHaveLength(1);
       expect(faults[0]!.title).toMatch(/, once$/);
-      await until(
+      await pollUntil(
         "the fault's exception in error tracking",
         () =>
           sinks!
             .sentExceptions()
             .find((entry) => entry.properties.request_id === faulted),
-        COLLECTOR_BUDGET_MS,
+        signal,
       );
 
       expect(

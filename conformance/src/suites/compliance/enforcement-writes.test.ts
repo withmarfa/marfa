@@ -457,7 +457,9 @@ describe("the types a source allow-list leaves without a writer", () => {
     }
   });
 
-  it("judges the keys as they stand in the write, after a revoke queued ahead of it", async () => {
+  it("judges the keys as they stand in the write, after a revoke queued ahead of it", async ({
+    signal,
+  }) => {
     const source = fresh("queued");
     const only = await key(source, { "core.note": "write" });
     expect(await writerless(["core.note"], [source])).toBeUndefined();
@@ -472,11 +474,11 @@ describe("the types a source allow-list leaves without a writer", () => {
     let written;
     try {
       try {
-        await server.waitForHold("hold:bulk-page");
+        await server.waitForHold("hold:bulk-page", signal);
         revoked = owner.revokeKey(only.id);
-        await server.waitForQueuedWrite("key.revoke");
+        await server.waitForQueuedWrite("key.revoke", signal);
         written = writerless(["core.note"], [source]);
-        await server.waitForQueuedWrite("config.update");
+        await server.waitForQueuedWrite("config.update", signal);
       } finally {
         await server.clearFault("hold:bulk-page");
       }

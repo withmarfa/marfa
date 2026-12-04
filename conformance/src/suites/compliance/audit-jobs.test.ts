@@ -9,12 +9,16 @@ import {
 } from "../../utils/fresh-server.js";
 import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // Boots a server of its own: a job needs items that would outlive the file, and a claim that a request writes nothing is about the whole log.
 let server: FreshServer | undefined;
 let client: MarfaClient;
 let manager: MarfaClient;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("audit-jobs", QUIET_SCHEDULE);
   client = new MarfaClient({
     baseUrl: server.apiUrl,
@@ -24,8 +28,12 @@ beforeAll(async () => {
     baseUrl: server.apiUrl,
     apiKey: server.managementKey,
   });
-  await quiet(server, ["trash-purge", "event-log-cleanup", "audit-cleanup"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(
+    server,
+    ["trash-purge", "event-log-cleanup", "audit-cleanup"],
+    signal,
+  );
+}, BOOT_HOOK_MS);
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -66,7 +74,9 @@ function queued(response: {
 }
 
 describe("the audit log of a bulk action", () => {
-  it("records the enqueue and each committed chunk of a job, and nothing for a dry run", async () => {
+  it("records the enqueue and each committed chunk of a job, and nothing for a dry run", async ({
+    signal,
+  }) => {
     const tag = "audit-job-chunks";
     await seedTagged(250, tag);
     const filter = { tags: [tag] };
@@ -83,7 +93,7 @@ describe("the audit log of a bulk action", () => {
     const job = queued(
       await client.bulkAction({ action: "update_tags", add: ["run"], filter }),
     );
-    const final = await client.pollBulkActionToTerminal(job.id);
+    const final = await client.pollBulkActionToTerminal(job.id, signal);
     expect(final.status).toBe("completed");
     expect(final.succeeded).toBe(250);
 
@@ -120,7 +130,9 @@ describe("the audit log of a bulk action", () => {
     }
   });
 
-  it("records the cancellation of a queued job, and none for a cancel that changes nothing", async () => {
+  it("records the cancellation of a queued job, and none for a cancel that changes nothing", async ({
+    signal,
+  }) => {
     // The worker takes jobs in turn: the first job is large enough to still be running when the second is cancelled.
     await seedTagged(5000, "audit-job-long");
     await seedTagged(3, "audit-job-short");
@@ -165,9 +177,7 @@ describe("the audit log of a bulk action", () => {
     ).filter((entry) => entry.resource_id === second.id);
     expect(afterAgain).toHaveLength(1);
 
-    const settled = await client.pollBulkActionToTerminal(first.id, {
-      timeoutMs: 120_000,
-    });
+    const settled = await client.pollBulkActionToTerminal(first.id, signal);
     expect(settled.status).toBe("completed");
   }, 300_000);
 });

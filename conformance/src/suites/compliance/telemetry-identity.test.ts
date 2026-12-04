@@ -6,7 +6,11 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { CAPTURE_V1 } from "../../utils/fault-sinks.js";
+import {
+  CAPTURE_V1,
+  COLLECTOR_TEST_TIMEOUT_MS,
+} from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, with a receiver the fixture runs as the OTLP collector and the PostHog host at once.
 let server: FreshServer | undefined;
@@ -79,22 +83,12 @@ afterAll(async () => {
   });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-/** Spans leave on a few seconds' delay and exceptions on a longer one. */
-const COLLECTOR_BUDGET_MS = 60_000;
-const COLLECTOR_TEST_TIMEOUT_MS = COLLECTOR_BUDGET_MS + 15_000;
-
-async function until<T>(
+function until<T>(
   what: string,
+  signal: AbortSignal,
   read: () => T | undefined,
-  budgetMs = COLLECTOR_BUDGET_MS,
 ): Promise<T> {
-  const deadline = Date.now() + budgetMs;
-  for (;;) {
-    const found = read();
-    if (found !== undefined) return found;
-    if (Date.now() > deadline) throw new Error(`${what} never arrived`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  return pollUntil(what, read, signal);
 }
 
 type OtlpAttribute = { key: string; value: { stringValue?: string } };
@@ -141,8 +135,8 @@ type Event = {
   properties: Record<string, string | undefined>;
 };
 
-function exceptionOf(requestId: string): Promise<Event> {
-  return until("the exception sent to error tracking", () =>
+function exceptionOf(requestId: string, signal: AbortSignal): Promise<Event> {
+  return until("the exception sent to error tracking", signal, () =>
     (trackedErrors as unknown as { batch: Event[] }[])
       .flatMap((batch) => batch.batch)
       .find(
@@ -199,13 +193,13 @@ async function instanceId(): Promise<string> {
 describe("what a server's telemetry says of where it came from", () => {
   it(
     "names the instance's id on every log record and span it exports",
-    async () => {
+    async ({ signal }) => {
       const id = await instanceId();
       expect((await fetch(`${server!.apiUrl}/items`)).status).toBe(401);
-      await until("an exported span", () =>
+      await until("an exported span", signal, () =>
         traces.length > 0 ? true : undefined,
       );
-      await until("an exported log record", () =>
+      await until("an exported log record", signal, () =>
         logRecords.length > 0 ? true : undefined,
       );
 
@@ -225,8 +219,8 @@ describe("what a server's telemetry says of where it came from", () => {
 
   it(
     "names the attributes and the service name the operator set, in place of its own",
-    async () => {
-      await until("an exported log record", () =>
+    async ({ signal }) => {
+      await until("an exported log record", signal, () =>
         logRecords.length > 0 ? true : undefined,
       );
       for (const [field, sent] of [
@@ -245,12 +239,12 @@ describe("what a server's telemetry says of where it came from", () => {
 
   it(
     "names the instance and the environment in an exception",
-    async () => {
+    async ({ signal }) => {
       const id = await instanceId();
       const requestId = "telemetry-identity-faulted";
       await faulted(server!, requestId);
 
-      const exception = await exceptionOf(requestId);
+      const exception = await exceptionOf(requestId, signal);
       expect(exception.properties["service.instance.id"]).toBe(id);
       expect(exception.properties["deployment.environment"]).toBe(ENVIRONMENT);
       expect(exception.properties["service.name"]).toBe(SERVICE);
@@ -260,14 +254,14 @@ describe("what a server's telemetry says of where it came from", () => {
 
   it(
     "names its version on every log record, span and exception, unless the operator names one",
-    async () => {
+    async ({ signal }) => {
       const { instance_id: id, version } = await described();
       const requestId = "telemetry-identity-version";
       await faulted(server!, requestId);
-      expect((await exceptionOf(requestId)).properties["service.version"]).toBe(
-        version,
-      );
-      const own = await until("this server's exports", () => {
+      expect(
+        (await exceptionOf(requestId, signal)).properties["service.version"],
+      ).toBe(version);
+      const own = await until("this server's exports", signal, () => {
         const found = resourcesFrom(id);
         return found.some(({ field }) => field === "resourceSpans") &&
           found.some(({ field }) => field === "resourceLogs")
@@ -287,9 +281,11 @@ describe("what a server's telemetry says of where it came from", () => {
         const namedRequest = "telemetry-identity-named-version";
         await faulted(named, namedRequest);
         expect(
-          (await exceptionOf(namedRequest)).properties["service.version"],
+          (await exceptionOf(namedRequest, signal)).properties[
+            "service.version"
+          ],
         ).toBe("9.8.7");
-        const theirs = await until("the named server's exports", () => {
+        const theirs = await until("the named server's exports", signal, () => {
           const found = resourcesFrom(namedId);
           return found.some(({ field }) => field === "resourceSpans") &&
             found.some(({ field }) => field === "resourceLogs")
@@ -308,13 +304,15 @@ describe("what a server's telemetry says of where it came from", () => {
 
   it(
     "names no environment of its own when the operator names none",
-    async () => {
+    async ({ signal }) => {
       // The witness: this fixture's own server names the environment it was
       // given, on what it exports and on the exception.
       const witness = "telemetry-identity-environment-witness";
       await faulted(server!, witness);
       expect(
-        (await exceptionOf(witness)).properties["deployment.environment"],
+        (await exceptionOf(witness, signal)).properties[
+          "deployment.environment"
+        ],
       ).toBe(ENVIRONMENT);
 
       const unnamed = await bootFreshServer("telemetry-identity-unnamed", {
@@ -325,20 +323,24 @@ describe("what a server's telemetry says of where it came from", () => {
         const id = (await described(unnamed)).instance_id;
         const requestId = "telemetry-identity-unnamed";
         await faulted(unnamed, requestId);
-        const exception = await exceptionOf(requestId);
+        const exception = await exceptionOf(requestId, signal);
         expect(exception.properties).not.toHaveProperty(
           "deployment.environment",
         );
         expect(exception.properties).not.toHaveProperty(
           "deployment.environment.name",
         );
-        const exported = await until("the unnamed server's exports", () => {
-          const found = resourcesFrom(id);
-          return found.some(({ field }) => field === "resourceSpans") &&
-            found.some(({ field }) => field === "resourceLogs")
-            ? found
-            : undefined;
-        });
+        const exported = await until(
+          "the unnamed server's exports",
+          signal,
+          () => {
+            const found = resourcesFrom(id);
+            return found.some(({ field }) => field === "resourceSpans") &&
+              found.some(({ field }) => field === "resourceLogs")
+              ? found
+              : undefined;
+          },
+        );
         for (const { field, resource } of exported) {
           expect(resource, field).not.toHaveProperty("deployment.environment");
           expect(resource, field).not.toHaveProperty(
@@ -354,7 +356,7 @@ describe("what a server's telemetry says of where it came from", () => {
 
   it(
     "exports no log record of a health check or a quick read that went well, and does of a failed read and a write",
-    async () => {
+    async ({ signal }) => {
       const ask = (
         path: string,
         requestId: string,
@@ -386,7 +388,7 @@ describe("what a server's telemetry says of where it came from", () => {
       });
       expect(write.status).toBe(201);
 
-      await until("the witnesses' log records", () =>
+      await until("the witnesses' log records", signal, () =>
         ["loud-missing", "loud-write"].every((id) =>
           loggedRequestIds().includes(id),
         )

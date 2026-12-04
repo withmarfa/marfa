@@ -185,11 +185,11 @@ it("sends an extension write and delete naming the revision the caller read, and
 
 it(
   "accepts a guarded extension write and delete sent again after a lost answer, once the server keeps no answer under the key, where the namespace holds what the write leaves",
-  async () => {
+  async ({ signal }) => {
     // A server of its own: it sets the event log's retention and runs its cleanup, which are the instance's.
     fresh = await bootFreshServer("device-extension-revision", QUIET_SCHEDULE);
     const server = fresh;
-    await quiet(server, ["event-log-cleanup"]);
+    await quiet(server, ["event-log-cleanup"], signal);
     const writer = new MarfaClient({
       baseUrl: server.apiUrl,
       apiKey: server.workingKey,
@@ -324,7 +324,7 @@ it(
     const set = await writer.patchConfig({ event_log_retention_days: 1 });
     expect(set.status, JSON.stringify(set.error)).toBe(200);
     await movedClock(server).advance(2 * DAY_MS);
-    const swept = await runJob(server, "event-log-cleanup");
+    const swept = await runJob(server, "event-log-cleanup", signal);
     expect(swept.outcome, String(swept.error)).toBe("succeeded");
     expect(
       (swept.result as { purged_records: number }).purged_records,

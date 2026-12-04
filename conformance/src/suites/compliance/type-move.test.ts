@@ -82,12 +82,16 @@ async function move(
     properties?: Record<string, unknown>;
     confirm?: string;
   },
+  signal: AbortSignal,
   by: MarfaClient = client,
 ): Promise<BulkActionResponse> {
   const r = await by.moveType(from, body);
   expect(r.status, JSON.stringify(r.error)).toBe(202);
   await expectMatchesSchema("POST", "/types/{id}/move", 202, r.data);
-  const job = await by.pollBulkActionToTerminal((r.data as BulkActionJob).id);
+  const job = await by.pollBulkActionToTerminal(
+    (r.data as BulkActionJob).id,
+    signal,
+  );
   expect(job.status, job.error).toBe("completed");
   return job.result!;
 }
@@ -133,13 +137,15 @@ async function webhook(typeFilter: string): Promise<string> {
 }
 
 describe("moving a type's items", () => {
-  it("moves every item of the type in any state, keeping a binned one in the bin", async () => {
+  it("moves every item of the type in any state, keeping a binned one in the bin", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("states");
     const active = await item(deal, { name: "active" });
     const archived = await item(deal, { name: "archived" }, "archived");
     const binned = await item(deal, { name: "binned" }, "trashed");
 
-    const result = await move(deal, { to: contract });
+    const result = await move(deal, { to: contract }, signal);
     expect(result.succeeded).toBe(3);
     expect(result.settings_rewritten).toBe(true);
     expect(await typeOf(active)).toEqual({ type: contract, state: "active" });
@@ -156,7 +162,9 @@ describe("moving a type's items", () => {
     expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
   });
 
-  it("writes nothing on a dry run, and the same move run for real writes", async () => {
+  it("writes nothing on a dry run, and the same move run for real writes", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("dry");
     const id = await item(deal, { name: "kept" });
     const folderId = await folder({ query: { types: [deal] } });
@@ -172,7 +180,7 @@ describe("moving a type's items", () => {
     expect((await typeOf(id)).type).toBe(deal);
     expect((await properties(folderId)).query).toEqual({ types: [deal] });
 
-    await move(deal, { to: contract });
+    await move(deal, { to: contract }, signal);
     expect((await typeOf(id)).type).toBe(contract);
     expect((await properties(folderId)).query).toEqual({ types: [contract] });
   });
@@ -184,14 +192,16 @@ describe("moving a type's items", () => {
     return (dry.data as TypeMoveDryRun).confirm;
   }
 
-  it("moves what a dry run showed when the move names its confirm, with nothing left over", async () => {
+  it("moves what a dry run showed when the move names its confirm, with nothing left over", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("confirmed");
     const id = await item(deal, { name: "seen" });
     const folderId = await folder({ query: { types: [deal] } });
     const confirm = await confirmOf(deal, contract);
     expect(await confirmOf(deal, contract)).toBe(confirm);
 
-    const result = await move(deal, { to: contract, confirm });
+    const result = await move(deal, { to: contract, confirm }, signal);
     expect(result).toMatchObject({
       succeeded: 1,
       settings_rewritten: true,
@@ -203,12 +213,14 @@ describe("moving a type's items", () => {
 
     const plain = await pair("unconfirmed");
     await item(plain.deal, { name: "seen" });
-    expect(await move(plain.deal, { to: plain.contract })).not.toHaveProperty(
-      "settings_left",
-    );
+    expect(
+      await move(plain.deal, { to: plain.contract }, signal),
+    ).not.toHaveProperty("settings_left");
   });
 
-  it("refuses a confirm once the items, the settings or the target differ from its dry run's, moving nothing", async () => {
+  it("refuses a confirm once the items, the settings or the target differ from its dry run's, moving nothing", async ({
+    signal,
+  }) => {
     const { ns, deal, contract } = await pair("stale");
     const other = `${ns}.other`;
     const registered = await client.registerType({
@@ -249,10 +261,14 @@ describe("moving a type's items", () => {
     await refused(confirm);
 
     // The witness: the confirm of what stands now moves.
-    const result = await move(deal, {
-      to: contract,
-      confirm: await confirmOf(deal, contract),
-    });
+    const result = await move(
+      deal,
+      {
+        to: contract,
+        confirm: await confirmOf(deal, contract),
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(2);
 
     const gone = await pair("gone");
@@ -321,7 +337,9 @@ describe("moving a type's items", () => {
     expect((await typeOf(id)).type).toBe(deal);
   });
 
-  it("moves the items of a parent type, leaving its subtypes' items and keeping the folder holding them", async () => {
+  it("moves the items of a parent type, leaving its subtypes' items and keeping the folder holding them", async ({
+    signal,
+  }) => {
     const { ns, deal, contract } = await pair("parent");
     const sub = `${ns}.bigdeal`;
     const registered = await client.registerType({
@@ -344,7 +362,7 @@ describe("moving a type's items", () => {
     ).toMatchObject([{ kind: "webhook", id: hook, reason: "subtypes" }]);
     expect((await client.deleteWebhook(hook)).ok).toBe(true);
 
-    const result = await move(deal, { to: contract });
+    const result = await move(deal, { to: contract }, signal);
     expect(result.succeeded).toBe(1);
     expect(result.settings_rewritten).toBe(true);
     expect((await typeOf(parentItem)).type).toBe(contract);
@@ -358,7 +376,9 @@ describe("moving a type's items", () => {
     expect(deleted.error?.error.code).toBe("type_has_subtypes");
   });
 
-  it("rewrites no setting, and says why, when the folder it rewrites would name more types than a query may", async () => {
+  it("rewrites no setting, and says why, when the folder it rewrites would name more types than a query may", async ({
+    signal,
+  }) => {
     const { ns, deal, contract } = await pair("crowded");
     const sub = `${ns}.bigdeal`;
     const registered = await client.registerType({
@@ -379,7 +399,7 @@ describe("moving a type's items", () => {
     const folderId = await folder({ query });
     const viewId = await view({ types: [deal] });
 
-    const result = await move(deal, { to: contract });
+    const result = await move(deal, { to: contract }, signal);
     expect(result).toMatchObject({
       succeeded: 1,
       remaining: 0,
@@ -390,7 +410,9 @@ describe("moving a type's items", () => {
     expect((await properties(viewId)).query).toEqual({ types: [deal] });
   });
 
-  it("rewrites the folders, views and webhooks that name the type once every item has moved", async () => {
+  it("rewrites the folders, views and webhooks that name the type once every item has moved", async ({
+    signal,
+  }) => {
     const { ns, deal, contract } = await pair("settings");
     await item(deal, { name: "moved" });
     const folderId = await folder({
@@ -408,7 +430,7 @@ describe("moving a type's items", () => {
     const named = await webhook(deal);
     const pattern = await webhook(`${ns}.*`);
 
-    const result = await move(deal, { to: contract });
+    const result = await move(deal, { to: contract }, signal);
     expect(result.settings_rewritten).toBe(true);
     expect(result.settings).toHaveLength(7);
     expect((await client.getWebhook(named)).data.version).toBe(2);
@@ -452,7 +474,7 @@ describe("moving a type's items", () => {
       apiKey,
       { signal },
       async (stream) => {
-        await move(deal, { to: contract });
+        await move(deal, { to: contract }, signal);
         const { events } = await collectUntil(
           stream,
           (evts) => evts.some(isMoved),
@@ -474,6 +496,7 @@ describe("moving a type's items", () => {
     expect(later.status, JSON.stringify(later.error)).toBe(200);
     const delivery = await receiver.waitFor(
       (r) => r.path === "/hook/move-announced" && r.body.includes(id),
+      signal,
     );
     expect(delivery.body).toContain("written later");
     expect(
@@ -485,7 +508,9 @@ describe("moving a type's items", () => {
     expect(deliveries.data.data).toHaveLength(1);
   });
 
-  it("delivers the rewrite of a folder and of a view to a webhook", async () => {
+  it("delivers the rewrite of a folder and of a view to a webhook", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("delivered");
     await item(deal, { name: "moved" });
     const folderId = await folder({ query: { types: [deal] } });
@@ -497,19 +522,22 @@ describe("moving a type's items", () => {
     expect(hook.status, JSON.stringify(hook.error)).toBe(201);
     trackWebhook(ctx, hook.data.id, client);
 
-    const result = await move(deal, { to: contract });
+    const result = await move(deal, { to: contract }, signal);
     expect(result.settings_rewritten).toBe(true);
 
     for (const id of [folderId, viewId]) {
       const delivery = await receiver.waitFor(
         (r) => r.path === "/hook/move-settings" && r.body.includes(id),
+        signal,
       );
       expect(delivery.headers["x-marfa-event-type"]).toBe("item.updated");
       expect(delivery.body).toContain(contract);
     }
   });
 
-  it("moves what the new type accepts, rewrites no setting, and a second run finishes", async () => {
+  it("moves what the new type accepts, rewrites no setting, and a second run finishes", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("partial", {
       name: { type: "string" },
       amount: { type: "number", required: true },
@@ -518,7 +546,7 @@ describe("moving a type's items", () => {
     const unpriced = await item(deal, { name: "unpriced" });
     const folderId = await folder({ query: { types: [deal] } });
 
-    const first = await move(deal, { to: contract });
+    const first = await move(deal, { to: contract }, signal);
     expect(first.succeeded).toBe(1);
     expect(first.errors?.map((e) => e.id)).toEqual([unpriced]);
     expect(first.remaining).toBe(1);
@@ -528,10 +556,14 @@ describe("moving a type's items", () => {
     expect((await typeOf(unpriced)).type).toBe(deal);
     expect((await properties(folderId)).query).toEqual({ types: [deal] });
 
-    const second = await move(deal, {
-      to: contract,
-      properties: { amount: 0 },
-    });
+    const second = await move(
+      deal,
+      {
+        to: contract,
+        properties: { amount: 0 },
+      },
+      signal,
+    );
     expect(second.succeeded).toBe(1);
     expect(second.remaining).toBe(0);
     expect(second.settings_rewritten).toBe(true);
@@ -648,7 +680,9 @@ describe("moving a type's items", () => {
     expect((await typeOf(id)).type).toBe(deal);
   });
 
-  it("lists the first 100 items a move left and counts every one", async () => {
+  it("lists the first 100 items a move left and counts every one", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("cap", {
       name: { type: "string" },
       amount: { type: "number", required: true },
@@ -666,7 +700,7 @@ describe("moving a type's items", () => {
       if (entry.id !== undefined) trackItem(ctx, entry.id);
     expect(made.data.counts.created).toBe(101);
 
-    const result = await move(deal, { to: contract });
+    const result = await move(deal, { to: contract }, signal);
     expect(result.errors).toHaveLength(100);
     expect(result).toMatchObject({
       errored: 101,
@@ -675,7 +709,9 @@ describe("moving a type's items", () => {
     });
   });
 
-  it("moves only the items the key's source filter shows, and says others remain without counting them", async () => {
+  it("moves only the items the key's source filter shows, and says others remain without counting them", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("hidden");
     const shown = await item(deal, { name: "shown" });
     const elsewhere = `${ctx.source}-elsewhere`;
@@ -711,7 +747,7 @@ describe("moving a type's items", () => {
       apiKey: filtered.data.key,
     });
 
-    const first = await move(deal, { to: contract }, narrow);
+    const first = await move(deal, { to: contract }, signal, narrow);
     expect(first).toMatchObject({
       succeeded: 1,
       remaining: 0,
@@ -722,7 +758,7 @@ describe("moving a type's items", () => {
     expect((await typeOf(made.data.item.id)).type).toBe(deal);
 
     // The witness: a key that sees every item moves the rest and finishes.
-    const rest = await move(deal, { to: contract });
+    const rest = await move(deal, { to: contract }, signal);
     expect(rest).toMatchObject({
       succeeded: 1,
       remaining: 0,
@@ -788,7 +824,9 @@ describe("moving a type's items", () => {
     );
   });
 
-  it("names the new type for the items a moved root took into the bin", async () => {
+  it("names the new type for the items a moved root took into the bin", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("cascade");
     const root = await item(deal, { name: "root" });
     const child = await client.createItem({
@@ -826,14 +864,16 @@ describe("moving a type's items", () => {
     expect(await markOf(client)).toMatchObject({ trashed_with: root });
     expect(await markOf(reader)).not.toHaveProperty("trashed_with");
 
-    expect((await move(deal, { to: contract })).succeeded).toBe(1);
+    expect((await move(deal, { to: contract }, signal)).succeeded).toBe(1);
     expect(await markOf(reader)).toMatchObject({
       trashed_by_cascade: true,
       trashed_with: root,
     });
   });
 
-  it("lists the keys whose type map names the type, leaves them as they are, and a delete goes past them", async () => {
+  it("lists the keys whose type map names the type, leaves them as they are, and a delete goes past them", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("grants");
     await item(deal, { name: "moved" });
     const granted = await client.createKey({
@@ -862,7 +902,7 @@ describe("moving a type's items", () => {
       { kind: "key", id: granted.data.id, label: "type-move-granted" },
     ]);
 
-    await move(deal, { to: contract }, manager);
+    await move(deal, { to: contract }, signal, manager);
     const deleted = await manager.deleteType(deal);
     expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
     const kept = await new MarfaClient({

@@ -8,7 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
 // Attaches only the disk store: another store holding the blob would serve it when the first read fails (`archive/archive-blob-any-store`).
@@ -63,34 +63,44 @@ function exportArchive(): Promise<Response> {
 }
 
 describe("an archive export that reads everything", () => {
-  it("answers a whole archive carrying both blobs and leaves nothing in the spool, which is the witness for the cases below", async () => {
+  it("answers a whole archive carrying both blobs and leaves nothing in the spool, which is the witness for the cases below", async ({
+    signal,
+  }) => {
     const response = await exportArchive();
     expect(response.status).toBe(200);
     const archive = new Uint8Array(await response.arrayBuffer());
     const names = listEntries(archive).map((entry) => entry.name);
     for (const hash of hashes) expect(names).toContain(blobEntry(hash));
-    await waitFor("the spool to empty", () =>
-      spooled().then((files) => (files.length === 0 ? true : undefined)),
+    await pollUntil(
+      "the spool to empty",
+      () => spooled().then((files) => (files.length === 0 ? true : undefined)),
+      signal,
     );
   });
 });
 
 describe("an archive export whose read of a page of items fails", () => {
-  it("is answered with an error, not an archive, and leaves nothing of the export on disk", async () => {
+  it("is answered with an error, not an archive, and leaves nothing of the export on disk", async ({
+    signal,
+  }) => {
     // The first page is read and kept in the spool when the next read fails.
     await server.setFault("fail:export-read=2");
     const response = await exportArchive();
     expect(response.status).toBe(500);
     await response.arrayBuffer();
     expect(await faultFired(server, "fail:export-read")).toBe(1);
-    await waitFor("the spool to empty", () =>
-      spooled().then((files) => (files.length === 0 ? true : undefined)),
+    await pollUntil(
+      "the spool to empty",
+      () => spooled().then((files) => (files.length === 0 ? true : undefined)),
+      signal,
     );
   });
 });
 
 describe("an archive export whose read of a blob fails after the body has begun", () => {
-  it("ends the response with an error, so the archive is cut short and cannot be taken for a whole one, and leaves nothing on disk", async () => {
+  it("ends the response with an error, so the archive is cut short and cannot be taken for a whole one, and leaves nothing on disk", async ({
+    signal,
+  }) => {
     // The first blob is read and written into the archive; the second fails.
     await server.setFault("fail:blob-read=2");
     const response = await exportArchive();
@@ -99,8 +109,10 @@ describe("an archive export whose read of a blob fails after the body has begun"
     // the gzip stream without its end is how the cut shows in the bytes.
     await expect(response.arrayBuffer()).rejects.toThrow();
     expect(await faultFired(server, "fail:blob-read")).toBe(1);
-    await waitFor("the spool to empty", () =>
-      spooled().then((files) => (files.length === 0 ? true : undefined)),
+    await pollUntil(
+      "the spool to empty",
+      () => spooled().then((files) => (files.length === 0 ? true : undefined)),
+      signal,
     );
   });
 });

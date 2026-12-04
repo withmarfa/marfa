@@ -7,9 +7,10 @@ import {
 import { jobs, operatorOf, writerOf } from "../../utils/moved-clock.js";
 
 describe("background jobs after the requesting key is revoked", () => {
-  it.each(["enrichment-sweep"])(
+  it.for(["enrichment-sweep"])(
     "finishes and records %s independently of the requesting key",
-    async (name) => {
+    { timeout: 4 * FRESH_SERVER_TIMEOUT_MS },
+    async (name, { signal }) => {
       let server: Awaited<ReturnType<typeof bootFreshServer>> | undefined;
       try {
         server = await bootFreshServer("background-authority", {
@@ -45,7 +46,7 @@ describe("background jobs after the requesting key is revoked", () => {
           await server.setFault(hold);
           const pending = caller.runHousekeeping(name);
           try {
-            await server.waitForHold(hold);
+            await server.waitForHold(hold, signal);
             expect((await jobs(server))[name]?.running_since).not.toBeNull();
             expect((await operator.revokeKey(minted.data.id)).status).toBe(200);
           } finally {
@@ -74,6 +75,5 @@ describe("background jobs after the requesting key is revoked", () => {
         await server?.stop();
       }
     },
-    4 * FRESH_SERVER_TIMEOUT_MS,
   );
 });

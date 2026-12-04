@@ -768,7 +768,9 @@ describe("a link is one item's", () => {
     expect(none.data.data).toEqual([]);
   });
 
-  it("reports a link another item holds per item of a bulk update_properties", async () => {
+  it("reports a link another item holds per item of a bulk update_properties", async ({
+    signal,
+  }) => {
     const taken = v("patch-held");
     const holder = await row({ vendor_id: taken });
     const tag = v("patch-tag");
@@ -783,6 +785,7 @@ describe("a link is one item's", () => {
       expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       const job = await client.pollBulkActionToTerminal(
         (queued.data as { id: string }).id,
+        signal,
       );
       expect(job.status).toBe("completed");
       return job.result;
@@ -975,7 +978,7 @@ describe("a purge's tombstones", () => {
     ]);
   });
 
-  it("leaves tombstones from the bulk purge action", async () => {
+  it("leaves tombstones from the bulk purge action", async ({ signal }) => {
     const link = v("bulk-purged");
     const target = await row({ vendor_id: link });
     const tag = v("bulk-purge-tag");
@@ -991,6 +994,7 @@ describe("a purge's tombstones", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.status).toBe("completed");
     expect((await tombstonesByLink([link])).map((t) => t.key)).toEqual([link]);

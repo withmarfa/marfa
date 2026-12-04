@@ -249,7 +249,9 @@ function partsSuite(make: () => Place, folder: boolean) {
     return server;
   }
 
-  it("stores none of the parts of a backup that holds what the last one held, and not the rows of a large table that did not change, and answers what it sent", async () => {
+  it("stores none of the parts of a backup that holds what the last one held, and not the rows of a large table that did not change, and answers what it sent", async ({
+    signal,
+  }) => {
     const { operator, working } = clientsFor(origin);
     const registered = await working.registerType({
       id: TYPE,
@@ -302,7 +304,8 @@ function partsSuite(make: () => Place, folder: boolean) {
       properties: { blob_ref: uploaded.data.hash, mime_type: "text/plain" },
     });
     expect(file.status, JSON.stringify(file.error)).toBe(201);
-    if (!folder) await replicateUntilCaughtUp(operator, "the file's copy");
+    if (!folder)
+      await replicateUntilCaughtUp(operator, "the file's copy", signal);
 
     // The witness: the first backup stores every part, and says so.
     expect(await place.parts(originId)).toEqual([]);
@@ -611,7 +614,9 @@ function partsSuite(make: () => Place, folder: boolean) {
 
   if (!folder) return;
 
-  it("lists no backup whose manifest was not written, deletes no part while that manifest may still land, and the next run stores only the parts it lacks", async () => {
+  it("lists no backup whose manifest was not written, deletes no part while that manifest may still land, and the next run stores only the parts it lacks", async ({
+    signal,
+  }) => {
     const owner = ownerOf(origin);
     const listed = async () =>
       (await owner.listBackups()).data.data.map((backup) => backup.name);
@@ -621,7 +626,7 @@ function partsSuite(make: () => Place, folder: boolean) {
 
     await origin.setFault("hold:backup:put");
     const failing = owner.runBackup();
-    await origin.waitForHold("hold:backup:put");
+    await origin.waitForHold("hold:backup:put", signal);
     await origin.setFault("fail:backup-folder-write");
     await origin.clearFault("hold:backup:put");
     const failed = await failing;

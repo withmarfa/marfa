@@ -28,6 +28,7 @@ import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { requireBinary, requireModule } from "./harness.js";
 import { Gate } from "../../utils/device-faults.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let server: FreshServer;
 let working: MarfaClient;
@@ -37,10 +38,12 @@ const bindings: BindingDevice[] = [];
 const proxies: RowsProxy[] = [];
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("device-table-writes", QUIET_SCHEDULE);
   ({ working } = clientsFor(server));
   minter = await everythingClient(server);
-  await quiet(server, ["event-log-cleanup"]);
+  await quiet(server, ["event-log-cleanup"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -383,12 +386,14 @@ function told(report: DrainReport, id: string): DrainReport["verdicts"] {
 async function until(
   check: () => Promise<boolean> | boolean,
   what: string,
+  signal: AbortSignal,
 ): Promise<void> {
-  const started = Date.now();
-  while (!(await check())) {
-    if (Date.now() - started > 30_000) throw new Error(`never: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  await pollUntil(
+    what,
+    async () => ((await check()) ? true : undefined),
+    signal,
+    50,
+  );
 }
 
 async function sized(label: string): Promise<{
@@ -925,7 +930,9 @@ describe("a write laid over what the server sends", () => {
 });
 
 describe("what a verdict does to the rows a copy holds", () => {
-  it("keeps an accepted write over a rows.changed the server sent before it and applied after its answer", async () => {
+  it("keeps an accepted write over a rows.changed the server sent before it and applied after its answer", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     const row = uuidv7();
@@ -955,7 +962,11 @@ describe("what a verdict does to the rows a copy holds", () => {
     const follow = await device.follow();
     try {
       await write(item, [{ op: "patch", id: row, values: { count: 5 } }]);
-      await until(() => gate.reached() === 1, "the follow reaching the event");
+      await until(
+        () => gate.reached() === 1,
+        "the follow reaching the event",
+        signal,
+      );
       const mine = value(
         await device.call<QueuedWrite>("writeRows", item, "steps", [
           { op: "patch", id: row, values: { note: "mine" } },
@@ -975,13 +986,18 @@ describe("what a verdict does to the rows a copy holds", () => {
       await until(
         async () => (await shown())[row] !== undefined && gate.reached() >= 2,
         "the follow taking the earlier event and reaching its own",
+        signal,
       );
       expect(await shown()).toEqual({ [row]: { count: 5, note: "mine" } });
       gate.release("all");
-      await until(async () => {
-        const held = value(await device.call<QueuedWrite[]>("queue"));
-        return held.length === 1;
-      }, "the queue holding the answered write");
+      await until(
+        async () => {
+          const held = value(await device.call<QueuedWrite[]>("queue"));
+          return held.length === 1;
+        },
+        "the queue holding the answered write",
+        signal,
+      );
       expect(await shown()).toEqual({ [row]: { count: 5, note: "mine" } });
     } finally {
       gate.release("all");
@@ -1166,7 +1182,9 @@ describe("a drain catches up before it sends row writes", () => {
     });
   });
 
-  it("reports a write conflicted where a held stream drains it once its server is back", async () => {
+  it("reports a write conflicted where a held stream drains it once its server is back", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     const row = uuidv7();
@@ -1202,6 +1220,7 @@ describe("a drain catches up before it sends row writes", () => {
       await until(
         async () => (await answered()) !== undefined,
         "the follow draining the write",
+        signal,
       );
       expect(await answered()).toBe("conflicted");
     } finally {
@@ -1334,7 +1353,9 @@ describe("a drain catches up before it sends row writes", () => {
     });
   });
 
-  it("reports a write conflicted where another writer's batch reaches a following copy after its stream went live", async () => {
+  it("reports a write conflicted where another writer's batch reaches a following copy after its stream went live", async ({
+    signal,
+  }) => {
     const proxy = await proxied();
     const type = await tableType();
     const item = await itemOf(type);
@@ -1367,12 +1388,14 @@ describe("a drain catches up before it sends row writes", () => {
       await until(
         () => gate.reached() === 1,
         "the follow reaching a first event",
+        signal,
       );
       gate.release(1);
       await write(item, [{ op: "patch", id: row, values: { note: "other" } }]);
       await until(
         () => gate.reached() === 2,
         "the follow reaching the overlap",
+        signal,
       );
       const before = proxy.eventRequests;
       const draining = device.call<{
@@ -1385,6 +1408,7 @@ describe("a drain catches up before it sends row writes", () => {
       await until(
         () => proxy.eventRequests > before,
         "the drain reading the head of the log",
+        signal,
       );
       // The batch's own event stays held, so the answer is judged before it.
       gate.release(2);
@@ -1399,7 +1423,9 @@ describe("a drain catches up before it sends row writes", () => {
     }
   });
 
-  it("reports a write conflicted where a following copy applies the write's own rows.changed before the server's answer", async () => {
+  it("reports a write conflicted where a following copy applies the write's own rows.changed before the server's answer", async ({
+    signal,
+  }) => {
     const proxy = await proxied();
     const type = await tableType();
     const item = await itemOf(type);
@@ -1432,10 +1458,18 @@ describe("a drain catches up before it sends row writes", () => {
           change.itemId === item,
       ).length;
     try {
-      await until(() => applied() === 1, "the follow applying the overlap");
+      await until(
+        () => applied() === 1,
+        "the follow applying the overlap",
+        signal,
+      );
       // Only the batch's own event can be applied while its answer is held.
       proxy.holdAnswer = () =>
-        until(() => applied() === 2, "the follow applying the batch first");
+        until(
+          () => applied() === 2,
+          "the follow applying the batch first",
+          signal,
+        );
       const told = value(
         await device.call<{
           verdicts: {
@@ -1460,6 +1494,7 @@ describe("a drain catches up before it sends row writes", () => {
   async function judgedLate(
     label: string,
     later: number,
+    signal: AbortSignal,
     whileHeld: (path: string, row: string) => void = () => {},
   ): Promise<{
     path: string;
@@ -1499,17 +1534,22 @@ describe("a drain catches up before it sends row writes", () => {
           change.itemId === item,
       ).length;
     try {
-      await until(() => applied() === 1, "the follow applying the overlap");
+      await until(
+        () => applied() === 1,
+        "the follow applying the overlap",
+        signal,
+      );
       proxy.holdAnswer = async () => {
         await until(
           () => applied() === 2,
           "the follow applying the batch first",
+          signal,
         );
         for (let made = 1; made <= later; made++) {
           await write(item, [
             { op: "patch", id: row, values: { note: `later ${String(made)}` } },
           ]);
-          await until(() => applied() === 2 + made, "a later batch");
+          await until(() => applied() === 2 + made, "a later batch", signal);
         }
         whileHeld(path, row);
       };
@@ -1551,23 +1591,27 @@ describe("a drain catches up before it sends row writes", () => {
     }
   }
 
-  it("judges a write whose own rows.changed came first by the row its batch replaced while 7 later batches changed the row, and judges no conflict after 8", async () => {
+  it("judges a write whose own rows.changed came first by the row its batch replaced while 7 later batches changed the row, and judges no conflict after 8", async ({
+    signal,
+  }) => {
     // The witness: one batch fewer, and the row the batch replaced is still kept.
-    const seven = await judgedLate("late-seven", 7);
+    const seven = await judgedLate("late-seven", 7, signal);
     expect([seven.told.verdict, seven.told.conflicts]).toEqual([
       "conflicted",
       [{ row: seven.row, column: "count" }],
     ]);
-    const eight = await judgedLate("late-eight", 8);
+    const eight = await judgedLate("late-eight", 8, signal);
     expect([eight.told.verdict, eight.told.conflicts]).toEqual([
       "accepted",
       [],
     ]);
   });
 
-  it("keeps at most 8 earlier states of a row while a write that changes it waits for its answer, and none once no sent write waits", async () => {
+  it("keeps at most 8 earlier states of a row while a write that changes it waits for its answer, and none once no sent write waits", async ({
+    signal,
+  }) => {
     let held: { states: number; batches: number } | null = null;
-    const late = await judgedLate("late-kept", 12, (path, row) => {
+    const late = await judgedLate("late-kept", 12, signal, (path, row) => {
       held = kept(path, row);
     });
     expect(late.told.verdict).toBe("accepted");

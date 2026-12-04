@@ -19,6 +19,9 @@ import {
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { jobs, quiet } from "../../utils/moved-clock.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
+import { pollUntil } from "../../utils/wait.js";
+
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
 
 // A session's age is the server's clock moved forward, which only goes forward, so the oldest session is signed in first; each sign-in uses an address of its own.
 let server: FreshServer;
@@ -34,6 +37,8 @@ let addresses = 0;
 let keysMinted = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("owner-sign-ins", {
     MARFA_TRUSTED_PROXY_HEADER: CLIENT_HEADER,
     MARFA_TRUSTED_PROXY_CIDRS: "127.0.0.0/8",
@@ -45,9 +50,9 @@ beforeAll(async () => {
   });
   // Each job's first run is some seconds after boot, so the scheduler would
   // still make it once the clock has moved; make it now.
-  await quiet(server, Object.keys(await jobs(server)));
+  await quiet(server, Object.keys(await jobs(server)), signal);
   origin = await issuerOrigin(server);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();
@@ -290,16 +295,15 @@ async function refresh(
 
 /** Waits for the listing to show `id` with a last use, which is written
  *  after the request that made it answers. */
-async function listedWithUse(id: string): Promise<SignIn> {
-  const deadline = Date.now() + 10 * SECOND;
-  for (;;) {
-    const row = (await signIns()).find((r) => r.id === id);
-    if (row?.last_used_at || Date.now() > deadline) {
-      expect(row, `${id} is not listed`).toBeDefined();
-      return row!;
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-  }
+async function listedWithUse(id: string, signal: AbortSignal): Promise<SignIn> {
+  return pollUntil(
+    `${id} to be listed with a last use`,
+    async () => {
+      const row = (await signIns()).find((r) => r.id === id);
+      return row?.last_used_at ? row : undefined;
+    },
+    signal,
+  );
 }
 
 async function session(browser: Browser): Promise<object | null> {
@@ -484,7 +488,9 @@ describe("the owner's sign-ins", () => {
 });
 
 describe("every sign-in", () => {
-  it("lists every app and key beside the browsers, each with a name, a kind and its last use", async () => {
+  it("lists every app and key beside the browsers, each with a name, a kind and its last use", async ({
+    signal,
+  }) => {
     const browser = await signIn();
     const signedIn = await approveApp(browser, "Marfa app on the test machine");
     const minted = await mintKey("listed key");
@@ -515,7 +521,7 @@ describe("every sign-in", () => {
     });
     expect(rows.some((row) => row.kind === "browser")).toBe(true);
     for (const id of [appRow!.id, minted.id]) {
-      const used = await listedWithUse(id);
+      const used = await listedWithUse(id, signal);
       expect(Number.isNaN(Date.parse(used.last_used_at))).toBe(false);
     }
     const made = rows.map((row) => Date.parse(row.created_at));

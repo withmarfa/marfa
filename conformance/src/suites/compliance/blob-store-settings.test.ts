@@ -34,7 +34,7 @@ afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 describe("a minimum of copies above the default", () => {
   it(
     "reports the minimum beside the stores and refuses a drop that would leave fewer copies",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-min-copies", {
         ...ownObjectStore(),
         MARFA_BLOB_MIN_COPIES: "2",
@@ -49,7 +49,7 @@ describe("a minimum of copies above the default", () => {
         "text/plain",
       );
       expect(upload.status).toBe(201);
-      await whenCopied(operator, [upload.data.hash]);
+      await whenCopied(operator, [upload.data.hash], signal);
 
       for (const store of stores.data.data) {
         const refused = await operator.deleteBlobCopy(
@@ -77,7 +77,7 @@ describe("a minimum of copies above the default", () => {
 describe("a stored setting that decides a deletion and does not read", () => {
   it(
     "refuses a drop 500 while blob_min_copies does not read, ahead of the minimum's 409, and keeps the copy",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot(
         "blob-store-unreadable-minimum",
         ownObjectStore(),
@@ -88,7 +88,7 @@ describe("a stored setting that decides a deletion and does not read", () => {
       );
       expect(upload.status).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
+      await whenCopied(operator, [hash], signal);
       const stores = await operator.listBlobStores();
       const disk = stores.data.data.find((store) => store.kind === "disk")!;
       const kinds = async () =>
@@ -122,7 +122,7 @@ describe("a stored setting that decides a deletion and does not read", () => {
 
   it(
     "ends a blob-orphans run in error and purges nothing while blob_cleanup_grace_seconds does not read, and purges on the seeded grace once the row is gone",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot(
         "blob-store-unreadable-grace",
         { ...DISK_ONLY, MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0" },
@@ -133,7 +133,7 @@ describe("a stored setting that decides a deletion and does not read", () => {
       );
       expect(upload.status).toBe(201);
       const hash = upload.data.hash;
-      const first = await runJob(operator, "blob-orphans");
+      const first = await runJob(operator, "blob-orphans", signal);
       expect(first.result).toEqual({ reported: 1, purged: 0 });
 
       storeSettingRow(server.sqlitePath, "blob_cleanup_grace_seconds", "soon");
@@ -143,7 +143,7 @@ describe("a stored setting that decides a deletion and does not read", () => {
       expect((await operator.downloadBlob(hash)).status).toBe(200);
 
       storeSettingRow(server.sqlitePath, "blob_cleanup_grace_seconds", null);
-      const purged = await runJob(operator, "blob-orphans");
+      const purged = await runJob(operator, "blob-orphans", signal);
       expect(purged.result).toEqual({ reported: 0, purged: 1 });
       expect((await operator.downloadBlob(hash)).status).toBe(404);
     },
@@ -156,7 +156,7 @@ describe("a positive grace on the orphan sweep", () => {
 
   it(
     "leaves a report's first time alone and purges only once the report is older than the grace",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-grace", {
         ...DISK_ONLY,
         MARFA_BLOB_CLEANUP_GRACE_SECONDS: String(graceMs / 1000),
@@ -171,6 +171,7 @@ describe("a positive grace on the orphan sweep", () => {
       const first = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
+        signal,
       );
       expect(first.result).toEqual({ reported: 1, purged: 0 });
       const reportedAt = (await operator.listBlobOrphans()).data.data[0]!
@@ -181,6 +182,7 @@ describe("a positive grace on the orphan sweep", () => {
       const second = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
+        signal,
       );
       expect(
         Date.parse(second.started_at) - Date.parse(reportedAt),
@@ -199,6 +201,7 @@ describe("a positive grace on the orphan sweep", () => {
       const third = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
+        signal,
       );
       expect(third.result).toEqual({ reported: 0, purged: 1 });
       expect((await operator.listBlobOrphans()).data.data).toEqual([]);
@@ -211,7 +214,7 @@ describe("a positive grace on the orphan sweep", () => {
 describe("an orphan report that holds blobs from more than one run", () => {
   it(
     "lists the orphan report oldest first",
-    async () => {
+    async ({ signal }) => {
       const { operator, working } = await boot("blob-store-orphan-order", {
         ...DISK_ONLY,
         MARFA_BLOB_CLEANUP_GRACE_SECONDS: "600",
@@ -227,7 +230,7 @@ describe("an orphan report that holds blobs from more than one run", () => {
           const upload = await working.uploadBlob(content, "text/plain");
           expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         }
-        return runJob(operator, "blob-orphans");
+        return runJob(operator, "blob-orphans", signal);
       };
       const first = await reportBatch(earlier);
       await pastInstant(first.finished_at);
@@ -260,7 +263,7 @@ describe("an orphan report that holds blobs from more than one run", () => {
 describe("an app's access token", () => {
   it(
     "is refused the management operations on the stores, the report and the jobs, and the copy stays",
-    async () => {
+    async ({ signal }) => {
       const { server, operator, working } = await boot("blob-store-app-token", {
         ...ownObjectStore(),
       });
@@ -274,7 +277,7 @@ describe("an app's access token", () => {
       );
       expect(upload.status).toBe(201);
       const hash = upload.data.hash;
-      await whenCopied(operator, [hash]);
+      await whenCopied(operator, [hash], signal);
       const stores = (await operator.listBlobStores()).data.data;
       const s3 = stores.find((store) => store.kind === "s3")!;
 

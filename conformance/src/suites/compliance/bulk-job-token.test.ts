@@ -23,12 +23,14 @@ let learned: { rows: number; chunk: number };
 const PAST_EXPIRY_MS = 2 * 60 * 60_000;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(2 * FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("bulk-job-token");
   working = new MarfaClient({
     baseUrl: server.apiUrl,
     apiKey: server.workingKey,
   });
-  learned = await rowsAndChunk(working);
+  learned = await rowsAndChunk(working, signal);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -36,7 +38,9 @@ afterAll(async () => {
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
 describe("the job of a signed-in app", () => {
-  it("goes on running after the access token that queued it expires, while the grant stands", async () => {
+  it("goes on running after the access token that queued it expires, while the grant stands", async ({
+    signal,
+  }) => {
     const tag = "token-expiry";
     await seed(working, tag, learned.rows);
     const app = await approvedApp(server, [
@@ -54,7 +58,7 @@ describe("the job of a signed-in app", () => {
       add: [`${tag}-done`],
       filter: { tags: [tag] },
     });
-    await server.waitForHold(HOLD.betweenChunks);
+    await server.waitForHold(HOLD.betweenChunks, signal);
     const held = await jobOf(client, id);
     expect(held.processed).toBeGreaterThan(0);
     expect(held.processed).toBeLessThan(held.matched);
@@ -73,9 +77,7 @@ describe("the job of a signed-in app", () => {
     expect((await refreshed.listItems({ limit: 1 })).status).toBe(200);
     expect((await jobOf(refreshed, id)).status).toBe("in_progress");
     await server.clearFault();
-    const ended = await refreshed.pollBulkActionToTerminal(id, {
-      timeoutMs: 60_000,
-    });
+    const ended = await refreshed.pollBulkActionToTerminal(id, signal);
     expect(ended).toMatchObject({
       status: "completed",
       matched: learned.rows,

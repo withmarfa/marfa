@@ -57,11 +57,12 @@ describe("a backup the object store does not take", () => {
   let server: FreshServer;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
     server = await bootFreshServer("backup-unreachable", {
       ...store,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
-    await afterFirstScheduledBackup(server);
+    await afterFirstScheduledBackup(server, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterAll(async () => {
@@ -138,24 +139,27 @@ describe("a backup cut short", () => {
   let large: { id: string; version: number } | undefined;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
     server = await bootFreshServer("backup-cut-short", {
       ...store,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
       MARFA_TEST_TUNING: "blob_read_idle_ms=1000",
     });
-    await afterFirstScheduledBackup(server);
+    await afterFirstScheduledBackup(server, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterAll(async () => {
     await server?.stop();
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  it("runs one backup at a time, answering a second ask with 409 housekeeping_job_running", async () => {
+  it("runs one backup at a time, answering a second ask with 409 housekeeping_job_running", async ({
+    signal,
+  }) => {
     const owner = ownerOf(server);
     const before = await bucket.backupKeys();
     await server.setFault("hold:backup:put");
     const first = owner.runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     const second = await owner.runBackup();
     expect(second.status, JSON.stringify(second.data)).toBe(409);
     expect(second.error?.error.code).toBe("housekeeping_job_running");
@@ -175,7 +179,9 @@ describe("a backup cut short", () => {
     );
   });
 
-  it("leaves no object and no spool when killed while putting a backup larger than one part", async () => {
+  it("leaves no object and no spool when killed while putting a backup larger than one part", async ({
+    signal,
+  }) => {
     const { working } = clientsFor(server);
     // Text that does not compress, so the items part takes more than two upload parts.
     for (let at = 0; at < 40; at++) {
@@ -192,7 +198,7 @@ describe("a backup cut short", () => {
 
     await server.setFault("hold:backup:put");
     void owner.runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     expect(await bucket.unfinishedUploads()).toHaveLength(1);
     // The witness: the working folder holds the backup's spool while it is put.
     expect(await server.scratch()).not.toEqual([]);
@@ -210,7 +216,7 @@ describe("a backup cut short", () => {
     // The witness: the same backup, let through, is put whole.
     await server.setFault("hold:backup:put");
     const let_through = ownerOf(server).runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     await server.clearFault();
     const done = await let_through;
     expect(done.status, JSON.stringify(done.error)).toBe(200);
@@ -222,7 +228,9 @@ describe("a backup cut short", () => {
     );
   });
 
-  it("puts a backup whole when the object store takes it more slowly than a client download may stall", async () => {
+  it("puts a backup whole when the object store takes it more slowly than a client download may stall", async ({
+    signal,
+  }) => {
     const owner = ownerOf(server);
     // The previous test's large notes: a change to one sends their items part again.
     const changed = await clientsFor(server).working.updateItem(large!.id, {
@@ -235,7 +243,7 @@ describe("a backup cut short", () => {
 
     await server.setFault("hold:backup:put");
     const slow = owner.runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     await new Promise((resolve) => setTimeout(resolve, 3000));
     await server.clearFault();
     const done = await slow;
@@ -247,7 +255,9 @@ describe("a backup cut short", () => {
 });
 
 describe("a file no store can give, in a backup to the object store", () => {
-  it("puts the backup, names the file lost and in health, and clears health with the next backup that loses none", async () => {
+  it("puts the backup, names the file lost and in health, and clears health with the next backup that loses none", async ({
+    signal,
+  }) => {
     const store = ownObjectStore();
     const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
     const server = await bootFreshServer("backup-lost-file", {
@@ -255,7 +265,7 @@ describe("a file no store can give, in a backup to the object store", () => {
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
     try {
-      await afterFirstScheduledBackup(server);
+      await afterFirstScheduledBackup(server, signal);
       await server.setFault("hold:housekeeping:blob-replicate");
       const { working } = clientsFor(server);
       const uploaded = await working.uploadBlob(
@@ -303,12 +313,12 @@ describe("a scheduled run after a backup put without a file", () => {
   let server: FreshServer;
 
   // A server each: a file one test leaves gone would be lost to the next one's backups.
-  beforeEach(async () => {
+  beforeEach(async ({ signal }) => {
     server = await bootFreshServer("backup-lacking", {
       ...store,
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
     });
-    await afterFirstScheduledBackup(server);
+    await afterFirstScheduledBackup(server, signal);
   }, FRESH_SERVER_TIMEOUT_MS);
 
   afterEach(async () => {

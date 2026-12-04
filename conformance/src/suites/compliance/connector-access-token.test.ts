@@ -1146,7 +1146,9 @@ describe("a refresh that outlasts what it answers", () => {
     }
   });
 
-  it("answers 503 unreadable_answer to an answer whose life ran down while its write waited behind another, and answers one released at once", async () => {
+  it("answers 503 unreadable_answer to an answer whose life ran down while its write waited behind another, and answers one released at once", async ({
+    signal,
+  }) => {
     async function holdWriter(): Promise<() => Promise<void>> {
       await server.setFault("hold:bulk-page=2");
       const page = fetch(`${server.apiUrl}/items/bulk`, {
@@ -1165,7 +1167,7 @@ describe("a refresh that outlasts what it answers", () => {
           })),
         }),
       });
-      await server.waitForHold("hold:bulk-page");
+      await server.waitForHold("hold:bulk-page", signal);
       return async () => {
         await server.clearFault("hold:bulk-page");
         expect((await page).status).toBe(200);
@@ -1182,7 +1184,7 @@ describe("a refresh that outlasts what it answers", () => {
       const connector = await signedIn("queued-life");
       const release = await holdWriter();
       const waiting = connector.client.getConnectorAccessToken(connector.id);
-      await server.waitForQueuedWrite("connector.token_refreshed");
+      await server.waitForQueuedWrite("connector.token_refreshed", signal);
       // The wait is real time: the held writer stops the clock's own write too.
       await new Promise((resolve) => setTimeout(resolve, 12_000));
       await release();
@@ -1199,7 +1201,7 @@ describe("a refresh that outlasts what it answers", () => {
       const witness = await signedIn("queued-life-witness");
       const releaseWitness = await holdWriter();
       const asking = witness.client.getConnectorAccessToken(witness.id);
-      await server.waitForQueuedWrite("connector.token_refreshed");
+      await server.waitForQueuedWrite("connector.token_refreshed", signal);
       await releaseWitness();
       const given = await asking;
       expect(given.status, JSON.stringify(given.error)).toBe(200);

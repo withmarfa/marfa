@@ -28,7 +28,7 @@ import {
   quiet,
   writerOf,
 } from "../../utils/moved-clock.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, with a backup folder so the backup doors answer past their access check.
 let server: FreshServer;
@@ -457,7 +457,7 @@ describe("owner tasks", () => {
   it(
     "puts no backup for a key revoked before the backup's upload begins",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       // retry: 0 because a failed try leaves the hold set.
       const backupsNow = async () =>
         ((await local("GET", "/backups")).body.data as { name: string }[])
@@ -471,7 +471,7 @@ describe("owner tasks", () => {
       const before = await backupsNow();
       await server.setFault("hold:backup:read");
       const pending = call(revoked.key, "POST", "/backups");
-      await server.waitForHold("hold:backup:read");
+      await server.waitForHold("hold:backup:read", signal);
       expect((await local("DELETE", `/keys/${revoked.id}`)).status).toBe(200);
       await server.clearFault("hold:backup:read");
       const answer = await pending;
@@ -483,7 +483,7 @@ describe("owner tasks", () => {
   it(
     "records no backup for a key revoked while its backup uploads",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       // retry: 0 because a failed try leaves the hold set.
       const lastBackup = async () =>
         (
@@ -509,7 +509,7 @@ describe("owner tasks", () => {
       const revoked = await mint({ permissions: ["backups.manage"] });
       await server.setFault("hold:backup:put");
       const pending = call(revoked.key, "POST", "/backups");
-      await server.waitForHold("hold:backup:put");
+      await server.waitForHold("hold:backup:put", signal);
       expect((await local("DELETE", `/keys/${revoked.id}`)).status).toBe(200);
       await server.clearFault("hold:backup:put");
       const answer = await pending;
@@ -528,7 +528,7 @@ describe("owner tasks", () => {
   it(
     "counts the failed run when the backup folder fails a backup whose key was revoked while it uploads",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       // retry: 0 because a failed try leaves the hold set.
       const backups = async () =>
         (await local("GET", "/health")).body.backups as {
@@ -548,7 +548,7 @@ describe("owner tasks", () => {
       await server.setFault("hold:backup:put");
       const pending = call(revoked.key, "POST", "/backups");
       try {
-        await server.waitForHold("hold:backup:put");
+        await server.waitForHold("hold:backup:put", signal);
         expect((await local("DELETE", `/keys/${revoked.id}`)).status).toBe(200);
         await server.setFault("fail:backup-folder-write");
       } finally {
@@ -573,7 +573,7 @@ describe("owner tasks", () => {
   it(
     "starts no housekeeping run for a key revoked before the run is claimed",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       // retry: 0 because a failed try leaves the hold set.
       const JOB = "attention-check";
       const started = async () =>
@@ -592,7 +592,7 @@ describe("owner tasks", () => {
       const revoked = await mint({ permissions: ["instance.maintain"] });
       await server.setFault("hold:write=housekeeping.claim@1");
       const pending = call(revoked.key, "POST", `/housekeeping/${JOB}/run`);
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       expect((await local("DELETE", `/keys/${revoked.id}`)).status).toBe(200);
       await server.clearFault("hold:write");
       const answer = await pending;
@@ -1284,7 +1284,9 @@ describe("the owner tasks at /mcp/admin", () => {
     expect(read.connector.read_only_types_left_out).toBeUndefined();
   });
 
-  it("lists a file's copies through the files tool, as the API does", async () => {
+  it("lists a file's copies through the files tool, as the API does", async ({
+    signal,
+  }) => {
     const { key } = await mint({
       ...EVERY_TYPE,
       permissions: ["blobs.manage"],
@@ -1307,10 +1309,16 @@ describe("the owner tasks at /mcp/admin", () => {
       }[];
     // The upload wakes replication, which places the backup folder's copy
     // on its own clock: read once both stores hold one.
-    const settled = await waitFor("the backup folder's copy", async () => {
-      const copies = await copiesOf();
-      return copies.some((copy) => copy.kind === "folder") ? copies : undefined;
-    });
+    const settled = await pollUntil(
+      "the backup folder's copy",
+      async () => {
+        const copies = await copiesOf();
+        return copies.some((copy) => copy.kind === "folder")
+          ? copies
+          : undefined;
+      },
+      signal,
+    );
     const listed = toolResult(
       await callTool(connection, "marfa_files", { hash }),
     ) as { copies: { store_id: string }[] };
@@ -1321,7 +1329,7 @@ describe("the owner tasks at /mcp/admin", () => {
 
   it(
     "runs the trash's retention through the maintenance tool, removing only what the retention makes eligible and no chosen item",
-    async () => {
+    async ({ signal }) => {
       // A server of its own: the item's age is a clock the file's server keeps.
       const own = await bootFreshServer(
         "owner-tasks-retention",
@@ -1347,7 +1355,7 @@ describe("the owner tasks at /mcp/admin", () => {
         connections.push(opened);
         return opened;
       })();
-      await quiet(own, ["trash-purge"]);
+      await quiet(own, ["trash-purge"], signal);
       const writer = writerOf(own);
       const config = (await writer.getConfig()).data as Record<string, unknown>;
       expect(

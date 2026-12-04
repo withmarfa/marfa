@@ -32,7 +32,11 @@ afterAll(async () => {
   await origin?.stop();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-async function namedFile(server: FreshServer, words: string) {
+async function namedFile(
+  server: FreshServer,
+  words: string,
+  signal: AbortSignal,
+) {
   const { operator, working } = clientsFor(server);
   const bytes = bytesOf(words, 4096);
   const uploaded = await working.uploadBlob(bytes, "text/plain");
@@ -46,6 +50,7 @@ async function namedFile(server: FreshServer, words: string) {
     const { result } = await runJob<{ remaining: number }>(
       operator,
       "blob-replicate",
+      signal,
     );
     if (result.remaining === 0) break;
   }
@@ -71,17 +76,19 @@ let keptObjects: string[];
 let backupName: string;
 
 describe("the files a backup names", () => {
-  it("keeps a file a retained backup names once nothing else names it, across a restart, so a fresh server on the bucket restores it whole", async () => {
-    kept = await namedFile(origin, "a file only a backup names");
+  it("keeps a file a retained backup names once nothing else names it, across a restart, so a fresh server on the bucket restores it whole", async ({
+    signal,
+  }) => {
+    kept = await namedFile(origin, "a file only a backup names", signal);
     const run = await ownerOf(origin).runBackup();
     expect(run.status, JSON.stringify(run.error)).toBe(200);
     expect(run.data.outcome).toBe("put");
     backupName = run.data.backup.name;
-    const witness = await namedFile(origin, "a file no backup names");
+    const witness = await namedFile(origin, "a file no backup names", signal);
 
     await unname(origin, kept.item);
     await unname(origin, witness.item);
-    await runJob(clientsFor(origin).operator, "blob-orphans");
+    await runJob(clientsFor(origin).operator, "blob-orphans", signal);
     const report = await clientsFor(origin).operator.listBlobOrphans();
     expect(report.data.data.map((row) => row.hash)).toEqual(
       expect.arrayContaining([kept.hash, witness.hash]),
@@ -89,7 +96,7 @@ describe("the files a backup names", () => {
 
     await origin.restart();
     const { operator } = clientsFor(origin);
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect((await operator.downloadBlob(witness.hash)).status).toBe(404);
     expect(await objectsOf(witness.hash)).toEqual([]);
     expect((await operator.downloadBlob(kept.hash)).status).toBe(200);
@@ -110,12 +117,18 @@ describe("the files a backup names", () => {
     fresh = undefined;
   });
 
-  it("refuses to drop the object store's copy of a file a retained backup names, and drops its disk copy", async () => {
+  it("refuses to drop the object store's copy of a file a retained backup names, and drops its disk copy", async ({
+    signal,
+  }) => {
     const { operator } = clientsFor(origin);
     const stores = (await operator.listBlobStores()).data.data;
     const s3 = stores.find((store) => store.kind === "s3")!;
     const disk = stores.find((store) => store.kind === "disk")!;
-    const witness = await namedFile(origin, "a file no backup holds a copy of");
+    const witness = await namedFile(
+      origin,
+      "a file no backup holds a copy of",
+      signal,
+    );
     const dropped = await operator.deleteBlobCopy(witness.hash, s3.id);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
     expect(await objectsOf(witness.hash)).toEqual([]);
@@ -132,7 +145,9 @@ describe("the files a backup names", () => {
     expect(new Uint8Array(read.data)).toEqual(kept.bytes);
   });
 
-  it("refuses a backup with 409 conflict and puts no object when the object store's copy of a file it names is dropped while it is read", async () => {
+  it("refuses a backup with 409 conflict and puts no object when the object store's copy of a file it names is dropped while it is read", async ({
+    signal,
+  }) => {
     const { operator } = clientsFor(origin);
     const s3 = (await operator.listBlobStores()).data.data.find(
       (store) => store.kind === "s3",
@@ -140,13 +155,14 @@ describe("the files a backup names", () => {
     const named = await namedFile(
       origin,
       "a file dropped during a backup read",
+      signal,
     );
     const before = await bucket.backupKeys();
     const owner = ownerOf(origin);
 
     await origin.setFault("hold:backup:read");
     const running = owner.runBackup();
-    await origin.waitForHold("hold:backup:read");
+    await origin.waitForHold("hold:backup:read", signal);
     const dropped = await operator.deleteBlobCopy(named.hash, s3.id);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
     await origin.clearFault();
@@ -157,9 +173,11 @@ describe("the files a backup names", () => {
     await unname(origin, named.item);
   });
 
-  it("purges a file once thinning has deleted every backup that names it", async () => {
+  it("purges a file once thinning has deleted every backup that names it", async ({
+    signal,
+  }) => {
     const { operator } = clientsFor(origin);
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect((await operator.downloadBlob(kept.hash)).status).toBe(200);
 
     await origin.pauseClock(true);
@@ -177,7 +195,7 @@ describe("the files a backup names", () => {
       }
       expect((await bucket.backupKeys()).sort()).toEqual(later.sort());
 
-      await runJob(operator, "blob-orphans");
+      await runJob(operator, "blob-orphans", signal);
       expect((await operator.downloadBlob(kept.hash)).status).toBe(404);
       const left = await objectsOf(kept.hash);
       for (const key of keptObjects) expect(left).not.toContain(key);

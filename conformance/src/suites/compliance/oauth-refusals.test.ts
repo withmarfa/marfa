@@ -92,9 +92,11 @@ describe("GET /auth/device/consent", () => {
     return { origin, cookie: cookie! };
   }
 
-  it("answers 400 invalid_client for a pending code whose client is no longer registered", async () => {
+  it("answers 400 invalid_client for a pending code whose client is no longer registered", async ({
+    signal,
+  }) => {
     const server = clients!;
-    await quiet(server, ["credential-cleanup"]);
+    await quiet(server, ["credential-cleanup"], signal);
     const discovery = (await (
       await fetch(`${server.apiUrl}/.well-known/oauth-authorization-server`)
     ).json()) as {
@@ -146,7 +148,7 @@ describe("GET /auth/device/consent", () => {
     const consentUrl = (user: string) =>
       `${origin}/auth/device/consent?user_code=${encodeURIComponent(user)}`;
 
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     await checkDeviceCode(origin, origin, cookie, code.user_code);

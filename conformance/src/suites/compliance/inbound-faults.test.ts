@@ -3,13 +3,12 @@ import { connectorOn } from "../../utils/registered-connector.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import {
-  COLLECTOR_BUDGET_MS,
   COLLECTOR_TEST_TIMEOUT_MS,
   expectFixedFailure,
   startFaultSinks,
-  until,
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -21,19 +20,23 @@ import { idOf, send } from "../../utils/inbound-sender.js";
 import { DAY_MS, QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // The target fails the statement through `fail:inbound-receipt` and `fail:inbound-cleanup`, so the receipt's content is among the bound values.
 let server: FreshServer;
 let sinks: FaultSinks;
 let serial = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   sinks = await startFaultSinks();
   server = await bootFreshServer("inbound-faults", {
     ...sinks.serverEnv(),
     ...QUIET_SCHEDULE,
   });
-  await quiet(server, ["inbound-delivery-cleanup"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(server, ["inbound-delivery-cleanup"], signal);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();
@@ -118,6 +121,7 @@ describe("a receipt whose storing fails on a database fault", () => {
   async function receiptFails(
     which: "metadata" | "body",
     reach: "1" | "2",
+    signal: AbortSignal,
   ): Promise<void> {
     const { client, id, path } = await endpoint();
     const content = {
@@ -192,16 +196,19 @@ describe("a receipt whose storing fails on a database fault", () => {
     };
     const forbidden = ["Failed query", "params", "disk I/O error"];
 
-    const log = await until("the fault's log line", async () =>
-      (await serverOutput(server.stateDir))
-        .split("\n")
-        .filter((text) => text.startsWith("{"))
-        .map((text) => JSON.parse(text) as Record<string, unknown>)
-        .find(
-          (entry) =>
-            entry.message === "Unhandled error" &&
-            entry.request_id === requestId,
-        ),
+    const log = await pollUntil(
+      "the fault's log line",
+      async () =>
+        (await serverOutput(server.stateDir))
+          .split("\n")
+          .filter((text) => text.startsWith("{"))
+          .map((text) => JSON.parse(text) as Record<string, unknown>)
+          .find(
+            (entry) =>
+              entry.message === "Unhandled error" &&
+              entry.request_id === requestId,
+          ),
+      signal,
     );
     expectFixedFailure(JSON.stringify(log), "SQLITE_IOERR", forbidden);
     holdsNone(await serverOutput(server.stateDir));
@@ -214,7 +221,7 @@ describe("a receipt whose storing fails on a database fault", () => {
     expect(faults.length).toBeGreaterThan(0);
     holdsNone(JSON.stringify(attention.body));
 
-    const record = await until(
+    const record = await pollUntil(
       "the fault's telemetry log record",
       () =>
         sinks
@@ -224,18 +231,18 @@ describe("a receipt whose storing fails on a database fault", () => {
               entry.body === "Unhandled error" &&
               entry.attributes.request_id === requestId,
           ),
-      COLLECTOR_BUDGET_MS,
+      signal,
     );
     expectFixedFailure(JSON.stringify(record), "SQLITE_IOERR", forbidden);
     holdsNone(JSON.stringify(sinks.logRecords));
 
-    const span = await until(
+    const span = await pollUntil(
       "the faulted request's span",
       () =>
         sinks
           .sentSpans()
           .find((entry) => entry.attributes["marfa.request_id"] === requestId),
-      COLLECTOR_BUDGET_MS,
+      signal,
     );
     const exception = span.events.find((event) => event.name === "exception");
     expectFixedFailure(
@@ -245,13 +252,13 @@ describe("a receipt whose storing fails on a database fault", () => {
     );
     holdsNone(JSON.stringify(sinks.traces));
 
-    const tracked = await until(
+    const tracked = await pollUntil(
       "the exception sent to error tracking",
       () =>
         sinks
           .sentExceptions()
           .find((entry) => entry.properties.request_id === requestId),
-      COLLECTOR_BUDGET_MS,
+      signal,
     );
     expectFixedFailure(
       (tracked.properties.$exception_list ?? [])
@@ -265,13 +272,13 @@ describe("a receipt whose storing fails on a database fault", () => {
 
   it(
     "keeps the address, headers, query and body out of every report when the statement storing its metadata fails",
-    () => receiptFails("metadata", "1"),
+    ({ signal }) => receiptFails("metadata", "1", signal),
     COLLECTOR_TEST_TIMEOUT_MS,
   );
 
   it(
     "keeps the address, headers, query and body out of every report when the statement storing its body fails",
-    () => receiptFails("body", "2"),
+    ({ signal }) => receiptFails("body", "2", signal),
     COLLECTOR_TEST_TIMEOUT_MS,
   );
 });

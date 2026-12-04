@@ -8,12 +8,11 @@ import {
 import { connectorOn } from "../../utils/registered-connector.js";
 import { controlRequest } from "../../utils/control-request.js";
 import {
-  COLLECTOR_BUDGET_MS,
   COLLECTOR_TEST_TIMEOUT_MS,
   startFaultSinks,
-  until,
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // The PostHog host is a receiver the fixture runs, on a server of its own.
 let server: FreshServer;
@@ -73,7 +72,7 @@ const connectorReports = () =>
 
 it(
   "sends one ConnectorRunFailed report for a connector's failed run, naming nothing of it, and none for problems or silence",
-  async () => {
+  async ({ signal }) => {
     const troubled = await connector(`Troubled ${randomUUID()}`);
     const held = await call(
       troubled.key,
@@ -117,10 +116,10 @@ it(
     expect(run.status).toBe(201);
     await listed(failing.id);
 
-    const report = await until(
+    const report = await pollUntil(
       "the ConnectorRunFailed report",
       () => connectorReports()[0],
-      COLLECTOR_BUDGET_MS,
+      signal,
     );
     // The entries for problems and silence were announced first, so a report
     // of either would have come before this one.

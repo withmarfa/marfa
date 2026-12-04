@@ -185,12 +185,12 @@ const revoke: Change = async (key) => {
   expect(revoked.status, JSON.stringify(revoked.error)).toBe(200);
 };
 
-async function held(door: Door, change: Change | null) {
+async function held(door: Door, change: Change | null, signal: AbortSignal) {
   const key = await writer();
   const { send, written } = await door.prepare(key.client);
   await server.setFault(`hold:write=${door.action}@1`);
   const pending = send();
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   if (change) await change(key);
   await server.clearFault("hold:write");
   return { answer: await pending, written };
@@ -199,18 +199,19 @@ async function held(door: Door, change: Change | null) {
 async function refusedAfter(
   door: Door,
   change: Change,
+  signal: AbortSignal,
   status: number,
   code: string,
   detailsCode?: string,
 ): Promise<void> {
-  const witness = await held(door, null);
+  const witness = await held(door, null, signal);
   expect(
     witness.answer.status,
     JSON.stringify(witness.answer.error),
   ).toBeLessThan(300);
   expect(await witness.written(), "the witness write did not land").toBe(true);
 
-  const refused = await held(door, change);
+  const refused = await held(door, change, signal);
   expect(refused.answer.status).toBe(status);
   expect(refused.answer.error?.error.code).toBe(code);
   if (detailsCode !== undefined) {
@@ -230,41 +231,57 @@ const ROLLED_BACK = [
 const REVOKED = [401, "unauthorized"] as const;
 const HIDDEN = [404, "item_not_found"] as const;
 
-it("refuses a create 403 type_not_permitted when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(create, narrow, ...NARROWED);
+it("refuses a create 403 type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(create, narrow, signal, ...NARROWED);
 });
 
-it("refuses an update 403 type_not_permitted when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(update, narrow, ...NARROWED);
+it("refuses an update 403 type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(update, narrow, signal, ...NARROWED);
 });
 
-it("refuses a delete 403 type_not_permitted when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(remove, narrow, ...NARROWED);
+it("refuses a delete 403 type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(remove, narrow, signal, ...NARROWED);
 });
 
-it("refuses a purge 403 type_not_permitted when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(purge, narrow, ...NARROWED);
+it("refuses a purge 403 type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(purge, narrow, signal, ...NARROWED);
 });
 
-it("refuses a restore 403 type_not_permitted when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(restore, narrow, ...NARROWED);
+it("refuses a restore 403 type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(restore, narrow, signal, ...NARROWED);
 });
 
-it("refuses a transition 403 type_not_permitted when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(transition, narrow, ...NARROWED);
+it("refuses a transition 403 type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(transition, narrow, signal, ...NARROWED);
 });
 
-it("refuses an atomic bulk page 403 bulk_atomic_rollback with type_not_permitted in details.code when its key is narrowed to read after the write is held", async () => {
-  await refusedAfter(bulk(true), narrow, ...ROLLED_BACK);
+it("refuses an atomic bulk page 403 bulk_atomic_rollback with type_not_permitted in details.code when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(bulk(true), narrow, signal, ...ROLLED_BACK);
 });
 
-it("errors a best-effort bulk entry type_not_permitted when its key is narrowed to read after the write is held", async () => {
+it("errors a best-effort bulk entry type_not_permitted when its key is narrowed to read after the write is held", async ({
+  signal,
+}) => {
   const door = bulk(false);
-  const witness = await held(door, null);
+  const witness = await held(door, null, signal);
   expect(witness.answer.status).toBe(200);
   expect(await witness.written(), "the witness write did not land").toBe(true);
 
-  const refused = await held(door, narrow);
+  const refused = await held(door, narrow, signal);
   expect(refused.answer.status).toBe(200);
   const { results } = refused.answer.data as {
     results: { outcome: string; error?: { code: string } }[];
@@ -274,54 +291,80 @@ it("errors a best-effort bulk entry type_not_permitted when its key is narrowed 
   expect(await refused.written()).toBe(false);
 });
 
-it("refuses an update 404 item_not_found when its key loses read on the item's type after the write is held", async () => {
-  await refusedAfter(update, hide, ...HIDDEN);
+it("refuses an update 404 item_not_found when its key loses read on the item's type after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(update, hide, signal, ...HIDDEN);
 });
 
-it("refuses a delete 404 item_not_found when its key loses read on the item's type after the write is held", async () => {
-  await refusedAfter(remove, hide, ...HIDDEN);
+it("refuses a delete 404 item_not_found when its key loses read on the item's type after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(remove, hide, signal, ...HIDDEN);
 });
 
-it("refuses a purge 404 item_not_found when its key loses read on the item's type after the write is held", async () => {
-  await refusedAfter(purge, hide, ...HIDDEN);
+it("refuses a purge 404 item_not_found when its key loses read on the item's type after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(purge, hide, signal, ...HIDDEN);
 });
 
-it("refuses a restore 404 item_not_found when its key loses read on the item's type after the write is held", async () => {
-  await refusedAfter(restore, hide, ...HIDDEN);
+it("refuses a restore 404 item_not_found when its key loses read on the item's type after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(restore, hide, signal, ...HIDDEN);
 });
 
-it("refuses a transition 404 item_not_found when its key loses read on the item's type after the write is held", async () => {
-  await refusedAfter(transition, hide, ...HIDDEN);
+it("refuses a transition 404 item_not_found when its key loses read on the item's type after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(transition, hide, signal, ...HIDDEN);
 });
 
-it("refuses a create 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(create, revoke, ...REVOKED);
+it("refuses a create 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(create, revoke, signal, ...REVOKED);
 });
 
-it("refuses an update 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(update, revoke, ...REVOKED);
+it("refuses an update 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(update, revoke, signal, ...REVOKED);
 });
 
-it("refuses a delete 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(remove, revoke, ...REVOKED);
+it("refuses a delete 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(remove, revoke, signal, ...REVOKED);
 });
 
-it("refuses a purge 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(purge, revoke, ...REVOKED);
+it("refuses a purge 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(purge, revoke, signal, ...REVOKED);
 });
 
-it("refuses a restore 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(restore, revoke, ...REVOKED);
+it("refuses a restore 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(restore, revoke, signal, ...REVOKED);
 });
 
-it("refuses a transition 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(transition, revoke, ...REVOKED);
+it("refuses a transition 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(transition, revoke, signal, ...REVOKED);
 });
 
-it("refuses an atomic bulk page 401 when its key is revoked after the write is held", async () => {
-  await refusedAfter(bulk(true), revoke, ...REVOKED);
+it("refuses an atomic bulk page 401 when its key is revoked after the write is held", async ({
+  signal,
+}) => {
+  await refusedAfter(bulk(true), revoke, signal, ...REVOKED);
 });
 
-it("refuses a best-effort bulk page 401 when its key is revoked before it is written", async () => {
-  await refusedAfter(bulk(false), revoke, ...REVOKED);
+it("refuses a best-effort bulk page 401 when its key is revoked before it is written", async ({
+  signal,
+}) => {
+  await refusedAfter(bulk(false), revoke, signal, ...REVOKED);
 });

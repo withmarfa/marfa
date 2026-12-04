@@ -497,7 +497,7 @@ describe("webhook host-name lookups", () => {
     await server.setFault("hold:webhook:connected");
     try {
       await write("written while its connection waits");
-      await server.waitForHold("hold:webhook:connected", 3);
+      await server.waitForHold("hold:webhook:connected", signal, 3);
       expect((await owner().revokeKey(revoked.id)).ok).toBe(true);
       const narrowing = await owner().updateKey(narrowed.id, {
         permissions: [],
@@ -536,7 +536,7 @@ describe("webhook host-name lookups", () => {
     await server.setFault("hold:webhook:connected");
     try {
       await write("written while its check outlasts the bound");
-      await server.waitForHold("hold:webhook:connected", 1);
+      await server.waitForHold("hold:webhook:connected", signal);
       const began = Date.now();
       const timedOut = await pollUntil(
         "the attempt to be recorded as not answered in time",
@@ -562,7 +562,7 @@ describe("webhook host-name lookups", () => {
     await server.setFault("hold:webhook:connected");
     try {
       await write("written while its check waits a short while");
-      await server.waitForHold("hold:webhook:connected", 1);
+      await server.waitForHold("hold:webhook:connected", signal);
       await new Promise((resolve) => setTimeout(resolve, 1_000));
     } finally {
       await server.clearFault("hold:webhook:connected");

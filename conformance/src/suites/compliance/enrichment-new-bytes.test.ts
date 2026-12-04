@@ -100,7 +100,10 @@ async function readText(): Promise<{
 
 const doors: {
   name: string;
-  replace: (file: Awaited<ReturnType<typeof readText>>) => Promise<void>;
+  replace: (
+    file: Awaited<ReturnType<typeof readText>>,
+    signal: AbortSignal,
+  ) => Promise<void>;
 }[] = [
   {
     name: "an update",
@@ -156,7 +159,7 @@ const doors: {
   },
   {
     name: "a bulk action",
-    replace: async (file) => {
+    replace: async (file, signal) => {
       const tag = `new-bytes-${randomUUID()}`;
       const tagged = await client.addTags(file.id, [tag]);
       expect(tagged.status, JSON.stringify(tagged.error)).toBe(200);
@@ -168,6 +171,7 @@ const doors: {
       expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       const job = await client.pollBulkActionToTerminal(
         (queued.data as { id: string }).id,
+        signal,
       );
       expect(job.result?.succeeded).toBe(1);
     },
@@ -190,11 +194,12 @@ const doors: {
 ];
 
 describe("a file item whose bytes are replaced", () => {
-  it.each(doors)(
+  it.for(doors)(
     "has the text of the new bytes after $name replaces the old",
-    async ({ replace }) => {
+    { timeout: 120_000 },
+    async ({ replace }, { signal }) => {
       const file = await readText();
-      await replace(file);
+      await replace(file, signal);
 
       const replaced = await properties(file.id);
       expect(replaced.blob_ref).toBe(file.newHash);
@@ -202,7 +207,6 @@ describe("a file item whose bytes are replaced", () => {
       await sweep();
       expect((await properties(file.id)).extracted_text).toBe(file.newText);
     },
-    120_000,
   );
 
   it("has the size and length of the new bytes, not of the old", async () => {

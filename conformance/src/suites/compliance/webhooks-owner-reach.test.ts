@@ -292,7 +292,9 @@ describe("local authority", () => {
 });
 
 describe("a maker that no longer stands", () => {
-  it("deletes a revoked key's subscription, after which a type move it blocked goes through", async () => {
+  it("deletes a revoked key's subscription, after which a type move it blocked goes through", async ({
+    signal,
+  }) => {
     const ownerClient = new MarfaClient({
       baseUrl: server.apiUrl,
       apiKey: owner,
@@ -350,6 +352,7 @@ describe("a maker that no longer stands", () => {
     expect(moved.status, JSON.stringify(moved.error)).toBe(202);
     const job = await ownerClient.pollBulkActionToTerminal(
       (moved.data as BulkActionJob).id,
+      signal,
     );
     expect(job.status, job.error).toBe("completed");
     const item = await ownerClient.getItem(created.data.item.id);

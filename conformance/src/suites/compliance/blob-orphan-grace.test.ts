@@ -37,7 +37,7 @@ describe("an upload that nothing references, at the default grace", () => {
 
   it(
     "stays for a day after its upload, and a run after that day purges it",
-    async () => {
+    async ({ signal }) => {
       const upload = await working.uploadBlob(
         bytesOf(`nothing names these bytes ${String(Date.now())}`, 100),
         "text/plain",
@@ -48,6 +48,7 @@ describe("an upload that nothing references, at the default grace", () => {
       const first = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
+        signal,
       );
       expect(first.result.purged).toBe(0);
       expect(
@@ -58,6 +59,7 @@ describe("an upload that nothing references, at the default grace", () => {
       const within = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
+        signal,
       );
       expect(within.result.purged).toBe(0);
       expect((await operator.downloadBlob(hash)).status).toBe(200);
@@ -66,6 +68,7 @@ describe("an upload that nothing references, at the default grace", () => {
       const past = await runJob<{ reported: number; purged: number }>(
         operator,
         "blob-orphans",
+        signal,
       );
       expect(past.result.purged).toBeGreaterThanOrEqual(1);
       expect((await operator.downloadBlob(hash)).status).toBe(404);

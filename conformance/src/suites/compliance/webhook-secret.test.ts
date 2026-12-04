@@ -10,7 +10,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   expectSignedBy,
   startReceiver,
@@ -122,7 +122,9 @@ async function remove(...ids: string[]): Promise<void> {
 }
 
 describe("replacing a webhook's signing secret", () => {
-  it("replaces the secret, answers the new one once and signs what is sent afterwards with it", async () => {
+  it("replaces the secret, answers the new one once and signs what is sent afterwards with it", async ({
+    signal,
+  }) => {
     const receiver = await startReceiver();
     const hook = await subscribe(receiver.hookUrl("answers"));
     try {
@@ -135,7 +137,7 @@ describe("replacing a webhook's signing secret", () => {
       );
 
       const id = await note("after the replacement");
-      const sent = await receiver.waitFor((r) => r.body.includes(id));
+      const sent = await receiver.waitFor((r) => r.body.includes(id), signal);
       expectSignedBy(sent, replaced.secret);
       expect(signedBy(sent, hook.secret)).toBe(false);
     } finally {
@@ -144,7 +146,9 @@ describe("replacing a webhook's signing secret", () => {
     }
   });
 
-  it("uses a secret the caller names, refuses one shorter than 32 characters and keeps the old one", async () => {
+  it("uses a secret the caller names, refuses one shorter than 32 characters and keeps the old one", async ({
+    signal,
+  }) => {
     const receiver = await startReceiver();
     const hook = await subscribe(receiver.hookUrl("supplied"));
     try {
@@ -164,14 +168,19 @@ describe("replacing a webhook's signing secret", () => {
       expect((await replace(hook.id, { secret: named })).version).toBe(2);
 
       const id = await note("signed with the secret the caller named");
-      expectSignedBy(await receiver.waitFor((r) => r.body.includes(id)), named);
+      expectSignedBy(
+        await receiver.waitFor((r) => r.body.includes(id), signal),
+        named,
+      );
     } finally {
       await remove(hook.id);
       await receiver.close();
     }
   });
 
-  it("keeps the subscription's configuration, pending deliveries and history, inactive or not", async () => {
+  it("keeps the subscription's configuration, pending deliveries and history, inactive or not", async ({
+    signal,
+  }) => {
     const receiver = await startReceiver({ status: 503 });
     const created = await as(makerKey).createWebhook({
       url: receiver.hookUrl("keeps"),
@@ -182,7 +191,7 @@ describe("replacing a webhook's signing secret", () => {
     const id = created.data.id;
     try {
       await note("pending across the replacement");
-      await receiver.waitFor((r) => r.path === "/hook/keeps");
+      await receiver.waitFor((r) => r.path === "/hook/keeps", signal);
       const configured = await held(id);
       const queued = await rows(id);
       expect(queued.map((row) => row.status)).toEqual(["pending"]);
@@ -306,7 +315,9 @@ describe("replacing a webhook's signing secret", () => {
     }
   });
 
-  it("signs a request with a secret replaced before its check on the ready connection, and sends none under the old one", async () => {
+  it("signs a request with a secret replaced before its check on the ready connection, and sends none under the old one", async ({
+    signal,
+  }) => {
     const receiver = await startReceiver();
     const hook = await subscribe(receiver.hookUrl("connected"));
     try {
@@ -314,15 +325,21 @@ describe("replacing a webhook's signing secret", () => {
       let replaced;
       try {
         await note("replaced while its connection waits");
-        await server.waitForHold(CONNECTED, 1);
+        await server.waitForHold(CONNECTED, signal);
         replaced = await replace(hook.id);
         expect(receiver.received).toEqual([]);
       } finally {
         await server.clearFault(CONNECTED);
       }
-      expectSignedBy(await receiver.waitFor(() => true), replaced.secret);
-      await waitFor("the delivery to settle", async () =>
-        (await rows(hook.id))[0]?.status === "succeeded" ? true : undefined,
+      expectSignedBy(
+        await receiver.waitFor(() => true, signal),
+        replaced.secret,
+      );
+      await pollUntil(
+        "the delivery to settle",
+        async () =>
+          (await rows(hook.id))[0]?.status === "succeeded" ? true : undefined,
+        signal,
       );
       expect(receiver.received).toHaveLength(1);
       expect((await rows(hook.id))[0]).toMatchObject({ attempt: 1 });
@@ -332,7 +349,9 @@ describe("replacing a webhook's signing secret", () => {
     }
   });
 
-  it("leaves a request already sent as it was signed, and signs its retry and a redelivery with the new secret", async () => {
+  it("leaves a request already sent as it was signed, and signs its retry and a redelivery with the new secret", async ({
+    signal,
+  }) => {
     let status = 503;
     const receiver = await startReceiver({ status: () => status });
     const hook = await subscribe(receiver.hookUrl("sent"));
@@ -341,19 +360,25 @@ describe("replacing a webhook's signing secret", () => {
       let second;
       try {
         await note("replaced once it was sent");
-        const first = await receiver.waitFor(() => true);
+        const first = await receiver.waitFor(() => true, signal);
         expectSignedBy(first, hook.secret);
-        await server.waitForHold(RESPONSE, 1);
+        await server.waitForHold(RESPONSE, signal);
         second = await replace(hook.id);
         status = 400;
       } finally {
         await server.clearFault(RESPONSE);
       }
-      const retry = await receiver.waitFor((r) => r !== receiver.received[0]);
+      const retry = await receiver.waitFor(
+        (r) => r !== receiver.received[0],
+        signal,
+      );
       expectSignedBy(retry, second.secret);
 
-      const failed = await waitFor("the delivery to be given up", async () =>
-        (await rows(hook.id)).find((row) => row.status === "failed"),
+      const failed = await pollUntil(
+        "the delivery to be given up",
+        async () =>
+          (await rows(hook.id)).find((row) => row.status === "failed"),
+        signal,
       );
       const third = await replace(hook.id);
       status = 200;
@@ -362,8 +387,10 @@ describe("replacing a webhook's signing secret", () => {
         { method: "POST" },
       );
       expect(redelivered.status).toBe(202);
-      await waitFor("the redelivery", async () =>
-        receiver.received.length >= 3 ? true : undefined,
+      await pollUntil(
+        "the redelivery",
+        async () => (receiver.received.length >= 3 ? true : undefined),
+        signal,
       );
       expectSignedBy(receiver.received[2]!, third.secret);
     } finally {
@@ -412,7 +439,9 @@ describe("replacing a webhook's signing secret", () => {
     }
   });
 
-  it("holds one secret after two replacements at once, and each answer names its version", async () => {
+  it("holds one secret after two replacements at once, and each answer names its version", async ({
+    signal,
+  }) => {
     const receiver = await startReceiver();
     const hook = await subscribe(receiver.hookUrl("twice"));
     try {
@@ -423,7 +452,7 @@ describe("replacing a webhook's signing secret", () => {
 
       const id = await note("after both");
       expectSignedBy(
-        await receiver.waitFor((r) => r.body.includes(id)),
+        await receiver.waitFor((r) => r.body.includes(id), signal),
         holds.secret,
       );
     } finally {

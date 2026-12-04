@@ -7,7 +7,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { controlRequest, localFetch } from "../../utils/control-request.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 let server: FreshServer;
 let receiver: Receiver;
 let fail = true;
@@ -168,7 +168,9 @@ it("refuses an owner's browser session on every webhook door with 401", async ()
   );
 });
 
-it("retries a failed delivery through local authority without exposing its frame", async () => {
+it("retries a failed delivery through local authority without exposing its frame", async ({
+  signal,
+}) => {
   expect(
     (
       await credential("/items", server.workingKey, "POST", {
@@ -178,23 +180,33 @@ it("retries a failed delivery through local authority without exposing its frame
     ).status,
   ).toBe(201);
   const path = `/webhooks/${ids[0]!}/deliveries`;
-  const failed = await waitFor("failed delivery", async () => {
-    const response = await local(path);
-    expect(response.status).toBe(200);
-    const body = await response.text();
-    expect(body).not.toContain(privateBody);
-    const page = JSON.parse(body) as { data: { id: string; status: string }[] };
-    return page.data.find((d) => d.status === "failed");
-  });
+  const failed = await pollUntil(
+    "failed delivery",
+    async () => {
+      const response = await local(path);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).not.toContain(privateBody);
+      const page = JSON.parse(body) as {
+        data: { id: string; status: string }[];
+      };
+      return page.data.find((d) => d.status === "failed");
+    },
+    signal,
+  );
   expect(receiver.received.some((r) => r.body.includes(privateBody))).toBe(
     true,
   );
-  const localFailed = await waitFor("second failed delivery", async () => {
-    const page = (await (
-      await local(`/webhooks/${ids[1]!}/deliveries`)
-    ).json()) as { data: { id: string; status: string }[] };
-    return page.data.find((d) => d.status === "failed");
-  });
+  const localFailed = await pollUntil(
+    "second failed delivery",
+    async () => {
+      const page = (await (
+        await local(`/webhooks/${ids[1]!}/deliveries`)
+      ).json()) as { data: { id: string; status: string }[] };
+      return page.data.find((d) => d.status === "failed");
+    },
+    signal,
+  );
   fail = false;
   expect(
     (
@@ -210,7 +222,7 @@ it("retries a failed delivery through local authority without exposing its frame
   });
   expect(response.status).toBe(202);
   expect(await response.text()).not.toContain(privateBody);
-  await waitFor(
+  await pollUntil(
     "retried delivery",
     async () => {
       const page = (await (await local(path)).json()) as {
@@ -220,7 +232,7 @@ it("retries a failed delivery through local authority without exposing its frame
         (d) => d.id === failed.id && d.status === "succeeded",
       );
     },
-    60_000,
+    signal,
   );
   expect(
     receiver.received.filter(
@@ -229,7 +241,9 @@ it("retries a failed delivery through local authority without exposing its frame
   ).toHaveLength(2);
 });
 
-it("reads a full last delivery page through local authority", async () => {
+it("reads a full last delivery page through local authority", async ({
+  signal,
+}) => {
   for (let i = 0; i < 11; i++)
     expect(
       (
@@ -239,12 +253,16 @@ it("reads a full last delivery page through local authority", async () => {
         })
       ).status,
     ).toBe(201);
-  await waitFor("all delivery rows", async () => {
-    const page = (await (
-      await local(`/webhooks/${ids[0]!}/deliveries?limit=20`)
-    ).json()) as { data: unknown[] };
-    return page.data.length === 12 ? true : undefined;
-  });
+  await pollUntil(
+    "all delivery rows",
+    async () => {
+      const page = (await (
+        await local(`/webhooks/${ids[0]!}/deliveries?limit=20`)
+      ).json()) as { data: unknown[] };
+      return page.data.length === 12 ? true : undefined;
+    },
+    signal,
+  );
   const first = (await (
     await local(`/webhooks/${ids[0]!}/deliveries?limit=6`)
   ).json()) as { data: { id: string }[]; next_cursor: string };
@@ -260,7 +278,9 @@ it("reads a full last delivery page through local authority", async () => {
   expect(new Set([...first.data, ...last.data].map((d) => d.id)).size).toBe(12);
 });
 
-it("names a maker that no longer holds webhooks.manage as the reason a local redelivery is refused", async () => {
+it("names a maker that no longer holds webhooks.manage as the reason a local redelivery is refused", async ({
+  signal,
+}) => {
   fail = true;
   expect(
     (
@@ -271,12 +291,16 @@ it("names a maker that no longer holds webhooks.manage as the reason a local red
     ).status,
   ).toBe(201);
   const path = `/webhooks/${ids[1]!}/deliveries`;
-  const failed = await waitFor("a failed delivery", async () => {
-    const page = (await (await local(path)).json()) as {
-      data: { id: string; status: string }[];
-    };
-    return page.data.find((d) => d.status === "failed");
-  });
+  const failed = await pollUntil(
+    "a failed delivery",
+    async () => {
+      const page = (await (await local(path)).json()) as {
+        data: { id: string; status: string }[];
+      };
+      return page.data.find((d) => d.status === "failed");
+    },
+    signal,
+  );
 
   // The witness: while the maker holds the permission the local request is
   // accepted, so the refusal below is about the maker.
@@ -284,12 +308,16 @@ it("names a maker that no longer holds webhooks.manage as the reason a local red
     method: "POST",
   });
   expect(accepted.status).toBe(202);
-  const failedAgain = await waitFor("the delivery to fail again", async () => {
-    const page = (await (await local(path)).json()) as {
-      data: { id: string; status: string }[];
-    };
-    return page.data.find((d) => d.id === failed.id && d.status === "failed");
-  });
+  const failedAgain = await pollUntil(
+    "the delivery to fail again",
+    async () => {
+      const page = (await (await local(path)).json()) as {
+        data: { id: string; status: string }[];
+      };
+      return page.data.find((d) => d.id === failed.id && d.status === "failed");
+    },
+    signal,
+  );
 
   const current = (await (
     await credential("/keys/current", second)

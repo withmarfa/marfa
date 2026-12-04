@@ -12,7 +12,7 @@ import {
   runJob,
 } from "../../utils/own-blob-server.js";
 import { diskHolds } from "../../utils/store-faults.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: the shared server's sweep runs on its own clock, and a run between two steps would purge what the file means to report. `beforeAll` waits for the sweep's first run, thirty seconds after boot.
@@ -20,13 +20,16 @@ let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 60_000;
+
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
   server = await bootFreshServer("blob-purge-faults", {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
   ({ operator, working } = clientsFor(server));
-  await waitFor(
+  await pollUntil(
     "the sweep's first run on its own clock",
     async () => {
       const jobs = await operator.listHousekeeping();
@@ -38,9 +41,9 @@ beforeAll(async () => {
         ? sweep
         : undefined;
     },
-    60_000,
+    signal,
   );
-}, FRESH_SERVER_TIMEOUT_MS + 60_000);
+}, BOOT_HOOK_MS);
 
 afterEach(async () => {
   await server.clearFault();
@@ -66,9 +69,12 @@ async function reported(): Promise<string[]> {
   return (await operator.listBlobOrphans()).data.data.map((row) => row.hash);
 }
 
-async function reportedBlob(words: string): Promise<Bytes> {
+async function reportedBlob(
+  words: string,
+  signal: AbortSignal,
+): Promise<Bytes> {
   const blob = await unreferenced(words);
-  await runJob(operator, "blob-orphans");
+  await runJob(operator, "blob-orphans", signal);
   expect(await reported()).toContain(blob.hash);
   return blob;
 }
@@ -85,10 +91,16 @@ async function listed(hash: string): Promise<boolean> {
 }
 
 describe("an orphan purge that nothing stops", () => {
-  it("purges the blob on the run after the report, from the registry and from the disk, which is the witness for the cases below", async () => {
-    const blob = await reportedBlob("purged without a fault");
+  it("purges the blob on the run after the report, from the registry and from the disk, which is the witness for the cases below", async ({
+    signal,
+  }) => {
+    const blob = await reportedBlob("purged without a fault", signal);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
-    const run = await runJob<{ purged: number }>(operator, "blob-orphans");
+    const run = await runJob<{ purged: number }>(
+      operator,
+      "blob-orphans",
+      signal,
+    );
     expect(run.result.purged).toBe(1);
     expect(await listed(blob.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(false);
@@ -96,10 +108,16 @@ describe("an orphan purge that nothing stops", () => {
 });
 
 describe("an orphan purge cut short after the blob left the registry", () => {
-  it("finishes removing the bytes on the next run, and answers the run that was cut short ok", async () => {
-    const blob = await reportedBlob("purge cut short at the delete");
+  it("finishes removing the bytes on the next run, and answers the run that was cut short ok", async ({
+    signal,
+  }) => {
+    const blob = await reportedBlob("purge cut short at the delete", signal);
     await server.setFault("fail:blob-delete");
-    const cut = await runJob<{ purged: number }>(operator, "blob-orphans");
+    const cut = await runJob<{ purged: number }>(
+      operator,
+      "blob-orphans",
+      signal,
+    );
     expect(await faultFired(server, "fail:blob-delete")).toBe(1);
     expect(cut.result.purged).toBe(1);
 
@@ -107,21 +125,27 @@ describe("an orphan purge cut short after the blob left the registry", () => {
     expect(await reported()).not.toContain(blob.hash);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
 
-    const finished = await runJob<{ purged: number }>(operator, "blob-orphans");
+    const finished = await runJob<{ purged: number }>(
+      operator,
+      "blob-orphans",
+      signal,
+    );
     expect(finished.result.purged).toBe(0);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(false);
     expect(await listed(blob.hash)).toBe(false);
   });
 
-  it("does not take the bytes of a blob an upload has stored again since", async () => {
-    const blob = await reportedBlob("purge cut short, then sent again");
+  it("does not take the bytes of a blob an upload has stored again since", async ({
+    signal,
+  }) => {
+    const blob = await reportedBlob("purge cut short, then sent again", signal);
     await server.setFault("fail:blob-delete");
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
 
     const again = await working.uploadBlob(blob.data, "text/plain");
     expect(again.status, JSON.stringify(again.error)).toBe(201);
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     const read = await operator.downloadBlob(blob.hash);
     expect(read.status).toBe(200);
     expect(new Uint8Array(read.data)).toEqual(blob.data);
@@ -129,10 +153,15 @@ describe("an orphan purge cut short after the blob left the registry", () => {
 });
 
 describe("an orphan purge that is cut short", () => {
-  it("leaves no blob listed or linked with its bytes gone, whether it is cut before the registry lets go or after", async () => {
-    const before = await reportedBlob("cut short before the registry lets go");
+  it("leaves no blob listed or linked with its bytes gone, whether it is cut before the registry lets go or after", async ({
+    signal,
+  }) => {
+    const before = await reportedBlob(
+      "cut short before the registry lets go",
+      signal,
+    );
     await server.setFault("fail:audit=blob.purge");
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect(await faultFired(server, "fail:audit")).toBe(1);
     expect(await listed(before.hash)).toBe(true);
     expect(await diskHolds(server.controlSocket, before.hash)).toBe(true);
@@ -142,16 +171,19 @@ describe("an orphan purge that is cut short", () => {
     expect((await fetch(link.data.url)).status).toBe(200);
     expect(await reported()).toContain(before.hash);
 
-    const after = await reportedBlob("cut short after the registry lets go");
+    const after = await reportedBlob(
+      "cut short after the registry lets go",
+      signal,
+    );
     await server.setFault("fail:blob-delete");
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect(await faultFired(server, "fail:blob-delete")).toBe(1);
     expect(await listed(after.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, after.hash)).toBe(true);
 
     await server.clearFault();
-    await runJob(operator, "blob-orphans");
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
+    await runJob(operator, "blob-orphans", signal);
     for (const blob of [before, after]) {
       expect(await listed(blob.hash)).toBe(false);
       expect(await diskHolds(server.controlSocket, blob.hash)).toBe(false);
@@ -160,10 +192,10 @@ describe("an orphan purge that is cut short", () => {
 });
 
 describe("an orphan purge that a write names the blob under", () => {
-  async function runHeldAt(between: () => Promise<void>) {
+  async function runHeldAt(between: () => Promise<void>, signal: AbortSignal) {
     await server.setFault("hold:blob-orphans:purge");
     const sweep = operator.runHousekeeping("blob-orphans");
-    await server.waitForHold("hold:blob-orphans:purge");
+    await server.waitForHold("hold:blob-orphans:purge", signal);
     await between();
     await server.clearFault("hold:blob-orphans:purge");
     const run = await sweep;
@@ -172,18 +204,25 @@ describe("an orphan purge that a write names the blob under", () => {
     return run.data.result as { purged: number };
   }
 
-  it("purges a blob that nothing names by the time the run reaches it, which is the witness for the case below", async () => {
-    const blob = await reportedBlob("reported and left alone");
+  it("purges a blob that nothing names by the time the run reaches it, which is the witness for the case below", async ({
+    signal,
+  }) => {
+    const blob = await reportedBlob("reported and left alone", signal);
     const result = await runHeldAt(async () => {
       expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
-    });
+    }, signal);
     expect(result.purged).toBe(1);
     expect(await listed(blob.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(false);
   });
 
-  it("keeps the blob when a write that names it commits after the run chose it and before the run purges it", async () => {
-    const blob = await reportedBlob("reported, then named while the run waits");
+  it("keeps the blob when a write that names it commits after the run chose it and before the run purges it", async ({
+    signal,
+  }) => {
+    const blob = await reportedBlob(
+      "reported, then named while the run waits",
+      signal,
+    );
     let itemId = "";
     const result = await runHeldAt(async () => {
       const created = await working.createItem({
@@ -192,7 +231,7 @@ describe("an orphan purge that a write names the blob under", () => {
       });
       expect(created.status, JSON.stringify(created.error)).toBe(201);
       itemId = created.data.item.id;
-    });
+    }, signal);
     expect(result.purged).toBe(0);
 
     const read = await operator.downloadBlob(blob.hash);
@@ -201,7 +240,7 @@ describe("an orphan purge that a write names the blob under", () => {
     expect(await diskHolds(server.controlSocket, blob.hash)).toBe(true);
     expect((await working.getItem(itemId)).status).toBe(200);
     expect(await reported()).not.toContain(blob.hash);
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     expect((await operator.downloadBlob(blob.hash)).status).toBe(200);
   });
 });

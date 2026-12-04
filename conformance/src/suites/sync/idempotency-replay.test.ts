@@ -547,7 +547,9 @@ describe("a retained answer after its credential is narrowed", () => {
     expectReplay(await ask(), first);
   });
 
-  it("refuses a bulk-action replay once the key may no longer write the matched items, naming none of them", async () => {
+  it("refuses a bulk-action replay once the key may no longer write the matched items, naming none of them", async ({
+    signal,
+  }) => {
     const actor = await mint();
     const tag = `replay-job-${ctx.runId}`;
     const rows = [
@@ -567,6 +569,7 @@ describe("a retained answer after its credential is narrowed", () => {
     for (const row of rows) expect(text(first)).not.toContain(row.id);
     await actor.client.pollBulkActionToTerminal(
       (first.data as BulkActionJob).id,
+      signal,
     );
     expectReplay(await ask(), first);
 

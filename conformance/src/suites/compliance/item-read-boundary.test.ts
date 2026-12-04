@@ -106,7 +106,9 @@ async function makePrivate(
   ).toBe(200);
 }
 
-it("keeps item and metadata reads in the state that authorized them during a retype", async () => {
+it("keeps item and metadata reads in the state that authorized them during a retype", async ({
+  signal,
+}) => {
   for (const surface of ["item", "metadata", "list", "feed", "bulk"] as const) {
     const item = await note(surface === "feed" ? "feed" : "library");
     const path =
@@ -130,7 +132,7 @@ it("keeps item and metadata reads in the state that authorized them during a ret
     await server.setFault("hold:read-hydration");
     const pending = read();
     try {
-      await server.waitForHold("hold:read-hydration");
+      await server.waitForHold("hold:read-hydration", signal);
       await makePrivate(item);
     } finally {
       await server.clearFault();
@@ -149,7 +151,9 @@ it("keeps item and metadata reads in the state that authorized them during a ret
   }
 });
 
-it("authorizes hydrated occurrences after a concurrent retype", async () => {
+it("authorizes hydrated occurrences after a concurrent retype", async ({
+  signal,
+}) => {
   const created = await call("POST", "/items", {
     type: "core.event",
     properties: {
@@ -173,7 +177,7 @@ it("authorizes hydrated occurrences after a concurrent retype", async () => {
   await server.setFault("hold:read-hydration");
   const pending = read();
   try {
-    await server.waitForHold("hold:read-hydration");
+    await server.waitForHold("hold:read-hydration", signal);
     await makePrivate(item, "fixture.private_event");
   } finally {
     await server.clearFault();
@@ -189,7 +193,9 @@ it("authorizes hydrated occurrences after a concurrent retype", async () => {
   expect(await witness.text()).toContain("private-body");
 });
 
-it("authorizes occurrence parent relationships with their source state", async () => {
+it("authorizes occurrence parent relationships with their source state", async ({
+  signal,
+}) => {
   const createEvent = async (properties: Record<string, unknown>) => {
     const response = await call("POST", "/items", {
       type: "core.event",
@@ -223,7 +229,7 @@ it("authorizes occurrence parent relationships with their source state", async (
   await server.setFault("hold:read-hydration");
   const pending = read();
   try {
-    await server.waitForHold("hold:read-hydration");
+    await server.waitForHold("hold:read-hydration", signal);
     await makePrivate(series, "fixture.private_event");
     const created = await call("POST", "/edges", {
       from_id: series.id,
@@ -346,7 +352,7 @@ it("withholds occurrence fields derived from an unreadable relationship", async 
 it(
   "keeps extensions, history, lookup and edge hydration in the authorized state",
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     for (const surface of [
       "extensions",
       "extension",
@@ -408,7 +414,7 @@ it(
       await server.setFault("hold:read-hydration");
       const pending = read();
       try {
-        await server.waitForHold("hold:read-hydration");
+        await server.waitForHold("hold:read-hydration", signal);
         await makePrivate(beforeItem);
         expect(
           (

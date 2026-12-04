@@ -133,7 +133,7 @@ describe("an Idempotency-Key repeated while its first request is still being ser
   it(
     "answers 409 idempotency_key_in_flight and writes nothing, until the claim is past its lease",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       const request = { type: "core.note", properties: { body: "once" } };
       const before = await liveItems();
 
@@ -153,7 +153,7 @@ describe("an Idempotency-Key repeated while its first request is still being ser
       const key = `in-flight-claim-${randomUUID()}`;
       await server!.setFault("hold:write=item.create@1");
       const first = send("POST", "/items", request, { "Idempotency-Key": key });
-      await server!.waitForHold("hold:write");
+      await server!.waitForHold("hold:write", signal);
 
       // Ten seconds inside the 60-second lease, so that the bound is what holds
       // the key and not the claim being new.

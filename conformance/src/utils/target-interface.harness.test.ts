@@ -40,15 +40,18 @@ afterAll(async () => {
   rmSync(scratch, { recursive: true, force: true });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-async function serverNow(target: FreshServer = server): Promise<number> {
-  const run = await runJob(target, "audit-cleanup");
+async function serverNow(
+  signal: AbortSignal,
+  target: FreshServer = server,
+): Promise<number> {
+  const run = await runJob(target, "audit-cleanup", signal);
   return Date.parse(run.started_at);
 }
 
 describe("the clock", () => {
   it(
     "keeps an advanced boot offset across clean and forced restarts",
-    async () => {
+    async ({ signal: tested }) => {
       const day = 24 * HOUR_MS;
       const own = await bootFreshServer("clock-boot-restart", {
         MARFA_TEST_CLOCK_OFFSET_MS: String(day),
@@ -58,7 +61,7 @@ describe("the clock", () => {
         await own.advanceClock(HOUR_MS);
         for (const signal of ["SIGTERM", "SIGKILL"] as const) {
           await own.restart({ signal });
-          const started = await serverNow(own);
+          const started = await serverNow(tested, own);
           expect(started - Date.now()).toBeGreaterThan(day + HOUR_MS - 10_000);
           expect(started - Date.now()).toBeLessThan(day + HOUR_MS + 10_000);
         }
@@ -69,30 +72,40 @@ describe("the clock", () => {
     2 * FRESH_SERVER_TIMEOUT_MS,
   );
 
-  it("moves forward, refuses a step back, and survives a restart", async () => {
+  it("moves forward, refuses a step back, and survives a restart", async ({
+    signal,
+  }) => {
     // The witness: the server reads the system clock until it is moved.
-    expect(Math.abs((await serverNow()) - Date.now())).toBeLessThan(10_000);
+    expect(Math.abs((await serverNow(signal)) - Date.now())).toBeLessThan(
+      10_000,
+    );
 
     await server.advanceClock(HOUR_MS);
-    expect((await serverNow()) - Date.now()).toBeGreaterThan(HOUR_MS - 10_000);
+    expect((await serverNow(signal)) - Date.now()).toBeGreaterThan(
+      HOUR_MS - 10_000,
+    );
 
     await expect(server.advanceClock(-1)).rejects.toThrow(/a whole number/);
     await expect(server.advanceClock(1.5)).rejects.toThrow(/a whole number/);
-    expect((await serverNow()) - Date.now()).toBeLessThan(HOUR_MS + 10_000);
+    expect((await serverNow(signal)) - Date.now()).toBeLessThan(
+      HOUR_MS + 10_000,
+    );
 
     await expect(server.advanceClock(3_153_600_000_000)).rejects.toThrow(
       /ahead/,
     );
-    expect((await serverNow()) - Date.now()).toBeLessThan(HOUR_MS + 10_000);
+    expect((await serverNow(signal)) - Date.now()).toBeLessThan(
+      HOUR_MS + 10_000,
+    );
 
     await server.restart();
-    const after = (await serverNow()) - Date.now();
+    const after = (await serverNow(signal)) - Date.now();
     expect(after).toBeGreaterThan(HOUR_MS - 10_000);
     expect(after).toBeLessThan(HOUR_MS + 10_000);
 
     await server.advanceClock(HOUR_MS);
     await server.restart({ signal: "SIGKILL" });
-    expect((await serverNow()) - Date.now()).toBeGreaterThan(
+    expect((await serverNow(signal)) - Date.now()).toBeGreaterThan(
       2 * HOUR_MS - 10_000,
     );
   });
@@ -158,7 +171,9 @@ describe("a fault", () => {
     ]);
   });
 
-  it("is gone after a restart, and a held run is waited for until it is cleared", async () => {
+  it("is gone after a restart, and a held run is waited for until it is cleared", async ({
+    signal,
+  }) => {
     // The witness: the fault is armed before the restart.
     expect(await server.faults()).not.toEqual([]);
     await server.restart();
@@ -169,7 +184,7 @@ describe("a fault", () => {
       method: "POST",
       headers: { Authorization: `Bearer ${server.managementKey}` },
     });
-    await server.waitForHold("hold:housekeeping:audit-cleanup");
+    await server.waitForHold("hold:housekeeping:audit-cleanup", signal);
     await server.clearFault();
     expect((await held).status).toBe(200);
     expect(await server.faults()).toEqual([]);

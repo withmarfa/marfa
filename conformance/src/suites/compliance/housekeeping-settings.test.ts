@@ -121,7 +121,7 @@ describe("a retention setting inside its range", () => {
 
   it(
     "finishes each cleanup job that reads a retention setting at the largest value with last_outcome succeeded",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("retention-settings-widest", {
         ...WIDEST,
         ...QUIET_SCHEDULE,
@@ -138,7 +138,7 @@ describe("a retention setting inside its range", () => {
           expect(Object.keys(listed), name).toContain(name);
         }
         for (const name of readers) {
-          const run = await runJob(server, name);
+          const run = await runJob(server, name, signal);
           expect(run.outcome, `${name}: ${String(run.error)}`).toBe(
             "succeeded",
           );

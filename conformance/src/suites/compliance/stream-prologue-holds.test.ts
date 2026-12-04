@@ -14,6 +14,8 @@ import {
   type StreamTap,
 } from "../../utils/stream-tap.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // The case that moves the clock runs last.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -22,6 +24,8 @@ let server: FreshServer;
 let working: MarfaClient;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("stream-prologue-holds", QUIET_SCHEDULE);
   working = new MarfaClient({
     baseUrl: server.apiUrl,
@@ -29,8 +33,8 @@ beforeAll(async () => {
   });
   // A job's first run comes some seconds after boot whatever its interval, so
   // it is made before the case that runs the job by hand.
-  await quiet(server, ["event-log-cleanup"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(server, ["event-log-cleanup"], signal);
+}, BOOT_HOOK_MS);
 
 const taps: StreamTap[] = [];
 afterEach(async () => {
@@ -123,13 +127,15 @@ const live = (events: SseEvent[]): { cursor: string | null } =>
   };
 
 describe("a replay judges each page when it reads the page", () => {
-  it("sends a frame the credential has come to read by the time its page is read", async () => {
+  it("sends a frame the credential has come to read by the time its page is read", async ({
+    signal,
+  }) => {
     const reader = await viewer("page-widens", ["core.note"]);
     const before = await streamHead(server.apiUrl, server.workingKey);
     await note("page-widens-fodder");
     await server.setFault("hold:stream-replay");
     const tap = await open({ lastEventId: before }, reader.key);
-    await server.waitForHold("hold:stream-replay");
+    await server.waitForHold("hold:stream-replay", signal);
 
     const widened = await task("page-widened");
     await reader.reads(["core.note", "core.task"]);
@@ -140,14 +146,16 @@ describe("a replay judges each page when it reads the page", () => {
     expect(events.find(announces(widened))!.id).toBeDefined();
   });
 
-  it("withholds a frame the credential has come to lose by the time its page is read, and covers it with stream_live", async () => {
+  it("withholds a frame the credential has come to lose by the time its page is read, and covers it with stream_live", async ({
+    signal,
+  }) => {
     const reader = await viewer("page-narrows", ["core.note", "core.task"]);
     const observer = await observe();
     const before = await streamHead(server.apiUrl, server.workingKey);
     await note("page-narrows-fodder");
     await server.setFault("hold:stream-replay");
     const tap = await open({ lastEventId: before }, reader.key);
-    await server.waitForHold("hold:stream-replay");
+    await server.waitForHold("hold:stream-replay", signal);
 
     const narrowed = await task("page-narrowed");
     const eventId = await eventIdOf(observer, narrowed);
@@ -159,12 +167,14 @@ describe("a replay judges each page when it reads the page", () => {
     expect(BigInt(live(events).cursor!)).toBeGreaterThanOrEqual(eventId);
   });
 
-  it("withholds a frame the credential never read, and sends the key's readable frames after it", async () => {
+  it("withholds a frame the credential never read, and sends the key's readable frames after it", async ({
+    signal,
+  }) => {
     const reader = await viewer("page-withholds", ["core.note"]);
     const before = await streamHead(server.apiUrl, server.workingKey);
     await server.setFault("hold:stream-replay");
     const tap = await open({ lastEventId: before }, reader.key);
-    await server.waitForHold("hold:stream-replay");
+    await server.waitForHold("hold:stream-replay", signal);
     const withheld = await task("page-withheld");
     const sent = await note("page-sent");
     await server.clearFault("hold:stream-replay");
@@ -178,12 +188,14 @@ describe("a replay judges each page when it reads the page", () => {
 });
 
 describe("a stream sends no id twice", () => {
-  it("sends an event written while the replay waited once, and none at or below an id it has sent", async () => {
+  it("sends an event written while the replay waited once, and none at or below an id it has sent", async ({
+    signal,
+  }) => {
     const before = await streamHead(server.apiUrl, server.workingKey);
     const fodder = await note("once-fodder");
     await server.setFault("hold:stream-replay");
     const tap = await open({ lastEventId: before });
-    await server.waitForHold("hold:stream-replay");
+    await server.waitForHold("hold:stream-replay", signal);
     const sent = await note("once-written-while-held");
     await server.clearFault("hold:stream-replay");
 
@@ -238,17 +250,17 @@ describe("a replay the retention sweep overtakes", () => {
   it(
     "ends with catchup_too_old instead of replaying over the gap",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       const before = await streamHead(server.apiUrl, server.workingKey);
       await server.setFault("hold:stream-replay");
       const tap = await open({ lastEventId: before });
-      await server.waitForHold("hold:stream-replay");
+      await server.waitForHold("hold:stream-replay", signal);
 
       await note("retired-first");
       await note("retired-second");
       await server.advanceClock(31 * DAY_MS);
       const kept = await note("kept");
-      expect((await runJob(server, "event-log-cleanup")).outcome).toBe(
+      expect((await runJob(server, "event-log-cleanup", signal)).outcome).toBe(
         "succeeded",
       );
 

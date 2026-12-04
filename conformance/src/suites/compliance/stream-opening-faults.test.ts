@@ -68,11 +68,13 @@ function incomplete(events: SseEvent[]): { reason: string; cursor: unknown } {
 }
 
 describe("a stream held after it reads the head of the log", () => {
-  it("announces the head it read and delivers what is written while it waits", async () => {
+  it("announces the head it read and delivers what is written while it waits", async ({
+    signal,
+  }) => {
     const before = await streamHead(server.apiUrl, server.workingKey);
     await server.setFault("hold:stream-head");
     const tap = await open();
-    await server.waitForHold("hold:stream-head");
+    await server.waitForHold("hold:stream-head", signal);
     const written = await note("written-while-held-at-the-head");
     await server.clearFault();
 

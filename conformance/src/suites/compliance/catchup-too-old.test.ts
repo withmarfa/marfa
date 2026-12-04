@@ -38,49 +38,10 @@ afterAll(async () => {
   await stopFreshServers();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-// Bounded: a stream that replays and then goes live never closes on its own.
-async function readUntil(
-  response: Response,
-  done: (events: SseEvent[]) => boolean,
-  budgetMs = 30_000,
-): Promise<{ text: string; closed: boolean }> {
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-  const outOfTime = Symbol("out of time");
-  let text = "";
-  // Parsed as frames complete: a replay from the log's start can carry
-  // megabytes, and re-parsing all of it per chunk outruns the budget.
-  const events: SseEvent[] = [];
-  let pending = "";
-  const deadline = Date.now() + budgetMs;
-  for (;;) {
-    if (done(events)) return { text, closed: false };
-    const remaining = deadline - Date.now();
-    const next = await Promise.race([
-      reader.read(),
-      new Promise<typeof outOfTime>((resolve) =>
-        setTimeout(() => resolve(outOfTime), Math.max(remaining, 0)),
-      ),
-    ]);
-    if (next === outOfTime) {
-      throw new Error(
-        `the stream delivered nothing that satisfied the read within ${String(budgetMs)}ms; it had sent:\n${text.slice(-2000)}`,
-      );
-    }
-    if (next.done) return { text, closed: true };
-    const chunk = decoder.decode(next.value, { stream: true });
-    text += chunk;
-    pending += chunk;
-    const end = pending.lastIndexOf("\n\n");
-    if (end >= 0) {
-      events.push(...parseSse(pending.slice(0, end + 2)));
-      pending = pending.slice(end + 2);
-    }
-  }
-}
-
 describe("the cursor a catch-up resumes from", () => {
-  it("replays from a cursor of zero when the log begins at one", async () => {
+  it("replays from a cursor of zero when the log begins at one", async ({
+    signal,
+  }) => {
     // `Last-Event-ID: 0` is what a device holds after hydrating an instance whose log was empty, so resuming from it has missed nothing.
     const seed = await client.createItem(
       createNote({ source: ctx.source, properties: { body: "catchup-seed" } }),
@@ -96,13 +57,17 @@ describe("the cursor a catch-up resumes from", () => {
     // Closed whatever the read did, so a read that ran out of time does not leave the subscription open into the next file.
     let text: string;
     try {
-      ({ text } = await readUntil(stream.response, (events) =>
-        events.some(
-          (e) =>
-            (e.event === "item.created" &&
-              (e.data as { item?: { id?: string } }).item?.id === seededId) ||
-            e.event === "catchup_too_old",
-        ),
+      ({ raw: text } = await collectUntil(
+        stream,
+        (events) =>
+          events.some(
+            (e) =>
+              (e.event === "item.created" &&
+                (e.data as { item?: { id?: string } }).item?.id === seededId) ||
+              e.event === "catchup_too_old",
+          ),
+        "the replay from cursor 0 to reach the seeded item or end as too old",
+        signal,
       ));
     } finally {
       await stream.close();
@@ -131,7 +96,7 @@ describe("a cursor behind the oldest event the log keeps", () => {
       // the server's clock moves past the window between the third note and
       // the fourth, and the sweep retires the first three.
       const fresh = server!;
-      await quiet(fresh, ["event-log-cleanup"]);
+      await quiet(fresh, ["event-log-cleanup"], signal);
       const writer = new MarfaClient({
         baseUrl: fresh.apiUrl,
         apiKey: fresh.workingKey,
@@ -168,7 +133,7 @@ describe("a cursor behind the oldest event the log keeps", () => {
         },
       );
       const oldest = ids[3]!;
-      expect((await runJob(fresh, "event-log-cleanup")).outcome).toBe(
+      expect((await runJob(fresh, "event-log-cleanup", signal)).outcome).toBe(
         "succeeded",
       );
 

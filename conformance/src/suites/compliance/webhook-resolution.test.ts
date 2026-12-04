@@ -8,7 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { PUBLIC_ONLY } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 // A fault `resolve:<hostname>=<answers>` scripts a name lookup, the last answer repeating; `<checked>><connected>` is an address the check judges and the socket reaches elsewhere.
@@ -56,8 +56,9 @@ async function write(body: string): Promise<void> {
 async function deliveryAt(
   webhookId: string,
   attempt: number,
+  signal: AbortSignal,
 ): Promise<WebhookDelivery> {
-  return waitFor(
+  return pollUntil(
     `attempt ${String(attempt)} of ${webhookId} to be recorded`,
     async () => {
       const rows = await owner().listWebhookDeliveries(webhookId);
@@ -65,25 +66,29 @@ async function deliveryAt(
       const row = rows.data.data[0];
       return row !== undefined && row.attempt >= attempt ? row : undefined;
     },
-    60_000,
+    signal,
   );
 }
 
 describe("webhook address resolution", () => {
-  it("reaches the receiver by a name the target resolves to loopback, where private addresses are allowed", async () => {
+  it("reaches the receiver by a name the target resolves to loopback, where private addresses are allowed", async ({
+    signal,
+  }) => {
     // The witness for the case below: this name does reach the receiver.
     await server.setFault("resolve:moved.test=127.0.0.1");
     const id = await subscribe("moved.test", "witness");
     try {
       await write("witness");
-      await receiver.waitFor((r) => r.path === "/hook/witness");
+      await receiver.waitFor((r) => r.path === "/hook/witness", signal);
     } finally {
       await owner().deleteWebhook(id);
       await server.clearFault();
     }
   });
 
-  it("connects to the address it checked and does not resolve the name again", async () => {
+  it("connects to the address it checked and does not resolve the name again", async ({
+    signal,
+  }) => {
     const id = await subscribe("rebind.test", "rebind");
     // The target boots again with private addresses refused, as a production
     // instance runs, and stays so until the file ends.
@@ -97,9 +102,9 @@ describe("webhook address resolution", () => {
     );
     try {
       await write("rebind");
-      const sent = await deliveryAt(id, 1);
+      const sent = await deliveryAt(id, 1, signal);
       expect(sent.status).toBe("succeeded");
-      await receiver.waitFor((r) => r.path === "/hook/rebind");
+      await receiver.waitFor((r) => r.path === "/hook/rebind", signal);
       expect(
         receiver.received.filter((r) => r.path === "/hook/rebind"),
         "one attempt, one delivery",

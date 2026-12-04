@@ -8,7 +8,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { movedClock } from "../../utils/moved-clock.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   startReceiver,
   type Receiver,
@@ -106,8 +106,9 @@ async function attemptRecorded(
   webhookId: string,
   n: number,
   status: WebhookDelivery["status"],
+  signal: AbortSignal,
 ): Promise<WebhookDelivery> {
-  return waitFor(
+  return pollUntil(
     `attempt ${String(n)} of ${label} to be recorded as ${status}`,
     async () => {
       const rows = await deliveries(webhookId);
@@ -118,7 +119,7 @@ async function attemptRecorded(
         ? rows[0]
         : undefined;
     },
-    60_000,
+    signal,
   );
 }
 
@@ -127,6 +128,7 @@ async function waitOut(
   label: string,
   n: number,
   notBeforeMs: number,
+  signal: AbortSignal,
 ): Promise<void> {
   await clock.advance(notBeforeMs - 1);
   await settle();
@@ -135,10 +137,10 @@ async function waitOut(
     `attempt ${String(n + 1)} came before ${String(notBeforeMs)} ms`,
   ).toBe(n);
   await clock.advance(1);
-  await waitFor(
+  await pollUntil(
     `attempt ${String(n + 1)} of ${label} at its deadline`,
     async () => (arrivals(label).length > n ? true : undefined),
-    60_000,
+    signal,
   );
   expect(arrivals(label)).toHaveLength(n + 1);
   // The server signs with its own clock, which stands at the deadline. The
@@ -159,22 +161,24 @@ async function end(webhookId: string): Promise<void> {
 }
 
 describe("webhook retry waits", () => {
-  it("makes eight attempts with the seven waits of the schedule, then records failed", async () => {
+  it("makes eight attempts with the seven waits of the schedule, then records failed", async ({
+    signal,
+  }) => {
     const failures = [500, 503, 429, 408, 502, 504, 500, 503];
     const id = await begin("schedule", (n) => ({
       status: failures[n - 1] ?? 503,
     }));
     try {
       for (let n = 1; n <= SCHEDULE.length; n += 1) {
-        await attemptRecorded("schedule", id, n, "pending");
+        await attemptRecorded("schedule", id, n, "pending", signal);
         if (n === 2) {
           // Time passing on the host must not consume the next wait.
           await new Promise((resolve) => setTimeout(resolve, 6000));
           expect(arrivals("schedule")).toHaveLength(n);
         }
-        await waitOut("schedule", n, SCHEDULE[n - 1]!);
+        await waitOut("schedule", n, SCHEDULE[n - 1]!, signal);
       }
-      const last = await attemptRecorded("schedule", id, 8, "failed");
+      const last = await attemptRecorded("schedule", id, 8, "failed", signal);
       expect(last.status_code).toBe(503);
       expect(arrivals("schedule")).toHaveLength(8);
       const ids = new Set(
@@ -194,7 +198,9 @@ describe("webhook retry waits", () => {
     }
   });
 
-  it("waits five minutes for a longer Retry-After in seconds, and the ordinary wait where that is longer", async () => {
+  it("waits five minutes for a longer Retry-After in seconds, and the ordinary wait where that is longer", async ({
+    signal,
+  }) => {
     // Attempt 1: ordinary wait 1 s, Retry-After 1 hour, so 5 minutes.
     // Attempt 2: ordinary 5 s, Retry-After 2 minutes, so 2 minutes.
     // Attempts 3 and 4 name none, so 25 s and 125 s.
@@ -213,14 +219,21 @@ describe("webhook retry waits", () => {
     );
     try {
       for (const [index, wait] of waits.entries()) {
-        await attemptRecorded("retry-after-seconds", id, index + 1, "pending");
-        await waitOut("retry-after-seconds", index + 1, wait);
+        await attemptRecorded(
+          "retry-after-seconds",
+          id,
+          index + 1,
+          "pending",
+          signal,
+        );
+        await waitOut("retry-after-seconds", index + 1, wait, signal);
       }
       const done = await attemptRecorded(
         "retry-after-seconds",
         id,
         6,
         "succeeded",
+        signal,
       );
       expect(done.succeeded).toBe(true);
     } finally {
@@ -228,7 +241,9 @@ describe("webhook retry waits", () => {
     }
   });
 
-  it("reads a Retry-After given as a date against the server's clock, and caps it", async () => {
+  it("reads a Retry-After given as a date against the server's clock, and caps it", async ({
+    signal,
+  }) => {
     // Attempt 1 names a date 3 minutes ahead, which is a wait of a little
     // under 3 minutes (the date has no fraction of a second). Attempt 2 names
     // a date an hour ahead, which is capped at 5 minutes.
@@ -240,29 +255,29 @@ describe("webhook retry waits", () => {
           : { status: 200 },
     );
     try {
-      await attemptRecorded("retry-after-date", id, 1, "pending");
+      await attemptRecorded("retry-after-date", id, 1, "pending", signal);
       const dateWait = Date.parse(dateAhead(180 * SECOND)) - clock.now();
-      await waitOut("retry-after-date", 1, dateWait);
-      await attemptRecorded("retry-after-date", id, 2, "pending");
-      await waitOut("retry-after-date", 2, 300 * SECOND);
-      await attemptRecorded("retry-after-date", id, 3, "succeeded");
+      await waitOut("retry-after-date", 1, dateWait, signal);
+      await attemptRecorded("retry-after-date", id, 2, "pending", signal);
+      await waitOut("retry-after-date", 2, 300 * SECOND, signal);
+      await attemptRecorded("retry-after-date", id, 3, "succeeded", signal);
     } finally {
       await end(id);
     }
   });
 
-  it.each(["SIGTERM", "SIGKILL"] as const)(
+  it.for(["SIGTERM", "SIGKILL"] as const)(
     "keeps a delivery's wait across a restart by %s, and attempts it once when the wait ends",
-    async (signal) => {
+    async (killWith, { signal }) => {
       await clock.resume();
-      const label = `restart-${signal.toLowerCase()}`;
+      const label = `restart-${killWith.toLowerCase()}`;
       const id = await begin(label, (n) =>
         n === 1 ? { status: 503, retryAfter: "120" } : { status: 200 },
       );
       try {
-        await attemptRecorded(label, id, 1, "pending");
+        await attemptRecorded(label, id, 1, "pending", signal);
         const arrived = arrivals(label)[0]!;
-        await server.restart({ signal });
+        await server.restart({ signal: killWith });
         await settle();
         if (clock.now() - arrived.at < 120 * SECOND) {
           expect(
@@ -272,7 +287,7 @@ describe("webhook retry waits", () => {
         }
 
         await clock.advance(120 * SECOND);
-        await attemptRecorded(label, id, 2, "succeeded");
+        await attemptRecorded(label, id, 2, "succeeded", signal);
         await settle();
         expect(arrivals(label), "a restart sent an attempt twice").toHaveLength(
           2,
@@ -291,7 +306,7 @@ describe("webhook retry waits", () => {
   it(
     "queues each event once for each subscription entitled to it when the server stops while it schedules",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       plans.set("queued-a", () => ({ status: 200 }));
       plans.set("queued-b", () => ({ status: 200 }));
       plans.set("queued-c", () => ({ status: 200 }));
@@ -314,7 +329,7 @@ describe("webhook retry waits", () => {
         }
         await server.setFault("hold:webhook-schedule:queued");
         await server.clearFault("hold:webhook-schedule");
-        await server.waitForHold("hold:webhook-schedule:queued");
+        await server.waitForHold("hold:webhook-schedule:queued", signal);
 
         await server.restart({ signal: "SIGKILL" });
 
@@ -322,13 +337,13 @@ describe("webhook retry waits", () => {
           arrivals(label).map(
             (r) => (JSON.parse(r.body) as { event_id: string }).event_id,
           );
-        await waitFor(
+        await pollUntil(
           "three deliveries to each entitled subscription",
           async () =>
             sent("queued-a").length >= 3 && sent("queued-b").length >= 3
               ? true
               : undefined,
-          60_000,
+          signal,
         );
         // Time for a second scheduling of the same events to show.
         await settle();

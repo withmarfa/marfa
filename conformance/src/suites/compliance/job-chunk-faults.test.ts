@@ -35,9 +35,10 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-async function run(tag: string, marker: string) {
+async function run(tag: string, marker: string, signal: AbortSignal) {
   const job = await client.pollBulkActionToTerminal(
     await mark(client, tag, marker),
+    signal,
   );
   return { job, errors: job.result?.errors ?? [] };
 }
@@ -46,13 +47,15 @@ describe("a fault that ends a job's write partway through a chunk", () => {
   /** The items the chunk had reached when `fail:job-row=2` ended it. */
   const TRIED = 2;
 
-  it("reports the chunk's unwritten items in the job's errors with the fault's own cause, and goes on to the next chunk", async () => {
-    const { rows, chunk } = await rowsAndChunk(client);
+  it("reports the chunk's unwritten items in the job's errors with the fault's own cause, and goes on to the next chunk", async ({
+    signal,
+  }) => {
+    const { rows, chunk } = await rowsAndChunk(client, signal);
     const tag = "chunk-fault";
     await seed(client, tag, rows);
 
     await server.setFault("fail:job-row=2");
-    const { job, errors } = await run(tag, "written");
+    const { job, errors } = await run(tag, "written", signal);
     // The witness that the fault acted once, on an item.
     expect(await faultFired(server, "fail:job-row")).toBe(1);
 
@@ -85,12 +88,14 @@ describe("a fault that stops a job's write", () => {
   /** About twice the time the last case takes to end its job failed. */
   const OUTLASTS_TRIES_MS = 10_000;
 
-  it("tries the write again from the job's checkpoint, unasked, and the job ends completed", async () => {
+  it("tries the write again from the job's checkpoint, unasked, and the job ends completed", async ({
+    signal,
+  }) => {
     const tag = "finish-once";
     await seed(client, tag, 3);
 
     await server.setFault(FINISH);
-    const { job, errors } = await run(tag, `${tag}-written`);
+    const { job, errors } = await run(tag, `${tag}-written`, signal);
     // The witness that the job's last step failed once before it ended.
     expect(await faultFired(server, "fail:commit")).toBe(1);
     expect(job.status, job.error).toBe("completed");
@@ -116,7 +121,7 @@ describe("a fault that stops a job's write", () => {
     }
     await server.clearFault();
 
-    const job = await client.pollBulkActionToTerminal(id);
+    const job = await client.pollBulkActionToTerminal(id, signal);
     expect(job.status, job.error).toBe("completed");
     expect(await idsWith(client, `${tag}-written`)).toHaveLength(3);
   });
@@ -129,7 +134,7 @@ describe("a fault that stops a job's write", () => {
 
     await server.setFault(HOLD.selected);
     const queued = mark(client, tag, `${tag}-written`);
-    await server.waitForHold(HOLD.selected);
+    await server.waitForHold(HOLD.selected, signal);
     await server.setFault("refuse:read");
     await server.clearFault(HOLD.selected);
     const id = await queued;
@@ -140,17 +145,19 @@ describe("a fault that stops a job's write", () => {
     );
     await server.clearFault("refuse:read");
 
-    const job = await client.pollBulkActionToTerminal(id);
+    const job = await client.pollBulkActionToTerminal(id, signal);
     expect(job.status, job.error).toBe("completed");
     expect(await idsWith(client, `${tag}-written`)).toHaveLength(3);
   }, 120_000);
 
-  it("ends the job failed, with an error and the result it gathered, when the write fails every time it is tried", async () => {
+  it("ends the job failed, with an error and the result it gathered, when the write fails every time it is tried", async ({
+    signal,
+  }) => {
     const tag = "finish-always";
     await seed(client, tag, 3);
 
     await server.setFault(`${FINISH}@always`);
-    const { job } = await run(tag, `${tag}-written`);
+    const { job } = await run(tag, `${tag}-written`, signal);
     expect(await faultFired(server, "fail:commit")).toBeGreaterThan(1);
     expect(job.status).toBe("failed");
     expect(job.error).toEqual(expect.any(String));
@@ -203,13 +210,18 @@ describe("a fault that stops the last write of a type move", () => {
     return { from, to, types };
   }
 
-  async function move(from: string, to: string) {
+  async function move(from: string, to: string, signal: AbortSignal) {
     const queued = await client.moveType(from, { to });
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
-    return client.pollBulkActionToTerminal((queued.data as { id: string }).id);
+    return client.pollBulkActionToTerminal(
+      (queued.data as { id: string }).id,
+      signal,
+    );
   }
 
-  it("rewrites no setting while the last write of a type move fails every time, and every one in the move run after it", async () => {
+  it("rewrites no setting while the last write of a type move fails every time, and every one in the move run after it", async ({
+    signal,
+  }) => {
     const { from, to, types } = await named("always");
     const before = await types();
     expect(before).toEqual({
@@ -219,7 +231,7 @@ describe("a fault that stops the last write of a type move", () => {
     });
 
     await server.setFault(`${FINISH}@always`);
-    const failed = await move(from, to);
+    const failed = await move(from, to, signal);
     expect(await faultFired(server, "fail:commit")).toBeGreaterThan(1);
     expect(failed.status).toBe("failed");
     expect(failed.result?.settings_rewritten).not.toBe(true);
@@ -227,7 +239,7 @@ describe("a fault that stops the last write of a type move", () => {
 
     // The witness: with the fault gone, the same move rewrites all three.
     await server.clearFault();
-    const finished = await move(from, to);
+    const finished = await move(from, to, signal);
     expect(finished.status, finished.error).toBe("completed");
     expect(finished.result?.settings_rewritten).toBe(true);
     expect(await types()).toEqual({
@@ -237,10 +249,12 @@ describe("a fault that stops the last write of a type move", () => {
     });
   });
 
-  it("rewrites every setting when a retry of the last write of a type move lands", async () => {
+  it("rewrites every setting when a retry of the last write of a type move lands", async ({
+    signal,
+  }) => {
     const { from, to, types } = await named("once");
     await server.setFault(FINISH);
-    const job = await move(from, to);
+    const job = await move(from, to, signal);
     // The witness that the last write failed once before the job ended.
     expect(await faultFired(server, "fail:commit")).toBe(1);
     expect(job.status, job.error).toBe("completed");

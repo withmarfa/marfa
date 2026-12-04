@@ -25,6 +25,7 @@ export async function heldWhenHealthAnswered(
     later: string;
     begin: () => Promise<() => Promise<void>>;
   },
+  signal: AbortSignal,
 ): Promise<string[]> {
   const release = `release:${nameOf(job.start).slice("hold:".length)}`;
   let finish: (() => Promise<void>) | undefined;
@@ -34,14 +35,14 @@ export async function heldWhenHealthAnswered(
     await server.setFault(job.start);
     await server.setFault(job.later);
     finish = await job.begin();
-    await server.waitForHold(nameOf(job.start));
+    await server.waitForHold(nameOf(job.start), signal);
     await health(server);
     await server.setFault(release);
     await health(server);
     recorded = (await server.faults()).find((fault) => fault.name === release);
     expect(recorded?.fired, `${release} released the job`).toBe(1);
     expect(recorded?.held_when_answered, "/health answered").toBeDefined();
-    await server.waitForHold(nameOf(job.later));
+    await server.waitForHold(nameOf(job.later), signal);
     await server.clearFault();
     await finish();
     finished = true;

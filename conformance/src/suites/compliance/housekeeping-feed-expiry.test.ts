@@ -18,6 +18,8 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // Nothing a request does ages an item, so each case moves the clock and runs the job. The clock only moves forward, so the cases share one server.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
@@ -29,12 +31,14 @@ let clock: ReturnType<typeof movedClock>;
 let sequence = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("housekeeping-feed-expiry", QUIET_SCHEDULE);
   writer = writerOf(server);
   operator = operatorOf(server);
   clock = movedClock(server);
-  await quiet(server, ["feed-expiry", "event-log-cleanup"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(server, ["feed-expiry", "event-log-cleanup"], signal);
+}, BOOT_HOOK_MS);
 
 type Registration = Parameters<MarfaClient["registerType"]>[0];
 
@@ -90,8 +94,10 @@ async function stateOf(type: string, id: string): Promise<string | undefined> {
   return (await statesOf(type))[id];
 }
 
-async function expire(): Promise<{ moved: number; held: number }> {
-  const run = await runJob(server, "feed-expiry");
+async function expire(
+  signal: AbortSignal,
+): Promise<{ moved: number; held: number }> {
+  const run = await runJob(server, "feed-expiry", signal);
   expect(run.outcome, String(run.error)).toBe("succeeded");
   return run.result as { moved: number; held: number };
 }
@@ -104,13 +110,15 @@ async function justAfter(): Promise<void> {
 }
 
 describe("the feed-expiry job", () => {
-  it("reports the number of items it moved to the bin and the number it held back", async () => {
+  it("reports the number of items it moved to the bin and the number it held back", async ({
+    signal,
+  }) => {
     // First, so that only this case's types have a window to act on.
     const type = await register({ feed_days: 2 });
     const ids = [await add(type), await add(type), await add(type)];
 
     await clock.advance(3 * DAY_MS);
-    const result = await expire();
+    const result = await expire(signal);
     expect(result.moved).toBe(3);
     expect(result.held).toBe(0);
     const states = await statesOf(type);
@@ -123,23 +131,27 @@ describe("the feed-expiry job", () => {
     expect(listed?.last_result).toMatchObject({ moved: 3, held: 0 });
 
     // The witness: with nothing left to move, the same run reports none.
-    expect((await expire()).moved).toBe(0);
+    expect((await expire(signal)).moved).toBe(0);
   });
 
-  it("moves a feed item to the bin once its type's days have passed since it arrived, and not before", async () => {
+  it("moves a feed item to the bin once its type's days have passed since it arrived, and not before", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 10 });
     const id = await add(type);
 
     await justBefore(10);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("active");
 
     await justAfter();
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
   });
 
-  it("counts from arrival, which a natural-key upsert keeps", async () => {
+  it("counts from arrival, which a natural-key upsert keeps", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 10 });
     const id = await add(type, { source_id: "arrival/entry-1" });
 
@@ -158,38 +170,44 @@ describe("the feed-expiry job", () => {
     );
 
     await clock.advance(3 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
   });
 
-  it("judges an item moved from the library to the feed by its arrival, at the next run", async () => {
+  it("judges an item moved from the library to the feed by its arrival, at the next run", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 10 });
     const id = await add(type, { tier: "library" });
 
     await clock.advance(100 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("active");
 
     const moved = await writer.updateItem(id, { tier: "feed", version: 1 });
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
     expect((await writer.restoreItem(id)).status).toBe(200);
   });
 
-  it("keeps a library item past the window, and the feed item beside it goes", async () => {
+  it("keeps a library item past the window, and the feed item beside it goes", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 2 });
     const library = await add(type, { tier: "library" });
     const feed = await add(type);
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     const states = await statesOf(type);
     expect(states[feed]).toBe("trashed");
     expect(states[library]).toBe("active");
   });
 
-  it("keeps the items of a type whose window is absent or null, and a child's own window applies", async () => {
+  it("keeps the items of a type whose window is absent or null, and a child's own window applies", async ({
+    signal,
+  }) => {
     const bare = await register();
     const expiring = await register({ feed_days: 5 });
     const keeping = await register({ feed_days: null }, expiring);
@@ -208,7 +226,7 @@ describe("the feed-expiry job", () => {
     ] as const;
 
     await clock.advance(10 * DAY_MS);
-    await expire();
+    await expire(signal);
     for (const [type, id] of kept)
       expect(await stateOf(type, id)).toBe("active");
     for (const [type, id] of goes) {
@@ -216,7 +234,9 @@ describe("the feed-expiry job", () => {
     }
   });
 
-  it("takes a child's window from its parent, and a grandchild's from the chain", async () => {
+  it("takes a child's window from its parent, and a grandchild's from the chain", async ({
+    signal,
+  }) => {
     const parent = await register({ feed_days: 10 });
     const child = await register(undefined, parent);
     const grandchild = await register(undefined, child);
@@ -229,25 +249,27 @@ describe("the feed-expiry job", () => {
     };
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(sooner, ids.sooner)).toBe("trashed");
     expect(await stateOf(parent, ids.parent)).toBe("active");
     expect(await stateOf(child, ids.child)).toBe("active");
     expect(await stateOf(grandchild, ids.grandchild)).toBe("active");
 
     await clock.advance(6 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(parent, ids.parent)).toBe("trashed");
     expect(await stateOf(child, ids.child)).toBe("trashed");
     expect(await stateOf(grandchild, ids.grandchild)).toBe("trashed");
   });
 
-  it("applies the window a type has at the next run when it is changed after the items arrived", async () => {
+  it("applies the window a type has at the next run when it is changed after the items arrived", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 30 });
     const id = await add(type);
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("active");
 
     const current = await writer.getType(type);
@@ -256,11 +278,13 @@ describe("the feed-expiry job", () => {
       retention_policy: { feed_days: 1 },
     });
     expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
   });
 
-  it("keeps a feed item a person archived, and the active one beside it goes", async () => {
+  it("keeps a feed item a person archived, and the active one beside it goes", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 2 });
     const archived = await add(type);
     const active = await add(type);
@@ -269,13 +293,15 @@ describe("the feed-expiry job", () => {
     );
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     const states = await statesOf(type);
     expect(states[archived]).toBe("archived");
     expect(states[active]).toBe("trashed");
   });
 
-  it("leaves an item already in the bin where it is, with no second announcement", async () => {
+  it("leaves an item already in the bin where it is, with no second announcement", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 2 });
     const binned = await add(type);
     const live = await add(type);
@@ -283,7 +309,7 @@ describe("the feed-expiry job", () => {
     const cursor = await cursorNow();
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     const states = await statesOf(type);
     expect(states[binned]).toBe("trashed");
     expect(states[live]).toBe("trashed");
@@ -296,13 +322,15 @@ describe("the feed-expiry job", () => {
     expect(events.filter((e) => itemOf(e) === binned)).toEqual([]);
   });
 
-  it("does not move an item again that was brought back from the bin, by restore or by transition", async () => {
+  it("does not move an item again that was brought back from the bin, by restore or by transition", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 2 });
     const viaRestore = await add(type);
     const viaTransition = await add(type);
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     const first = await statesOf(type);
     expect(first[viaRestore]).toBe("trashed");
     expect(first[viaTransition]).toBe("trashed");
@@ -313,7 +341,7 @@ describe("the feed-expiry job", () => {
     );
 
     await clock.advance(10 * DAY_MS);
-    await expire();
+    await expire(signal);
     const second = await statesOf(type);
     expect(second[viaRestore]).toBe("active");
     expect(second[viaTransition]).toBe("active");
@@ -321,17 +349,19 @@ describe("the feed-expiry job", () => {
     // The witness: a fresh item of the type is moved by the same run.
     const fresh = await add(type);
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, fresh)).toBe("trashed");
     expect((await statesOf(type))[viaRestore]).toBe("active");
   });
 
-  it("keeps an item brought back from the bin through an archive restored into a new instance", async () => {
+  it("keeps an item brought back from the bin through an archive restored into a new instance", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 2 });
     const restored = await add(type);
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, restored)).toBe("trashed");
     const brought = await writer.restoreItem(restored);
     expect(brought.status).toBe(200);
@@ -354,11 +384,11 @@ describe("the feed-expiry job", () => {
     const imported = await owner.restoreArchive(archive.data);
     expect(imported.ok, JSON.stringify(imported.error)).toBe(true);
     expect(imported.data.imported).toBe(2);
-    await quiet(target, ["feed-expiry"]);
+    await quiet(target, ["feed-expiry"], signal);
 
     // The target's clock is behind the source's; carry it a window past both.
     await target.advanceClock(clock.now() - Date.now() + 5 * DAY_MS);
-    const run = await runJob(target, "feed-expiry");
+    const run = await runJob(target, "feed-expiry", signal);
     expect(run.outcome, String(run.error)).toBe("succeeded");
     const read = (id: string) => writerOf(target).getItem(id);
     const kept = (await read(restored)).data.item;
@@ -367,14 +397,16 @@ describe("the feed-expiry job", () => {
     expect((await read(never)).status).toBe(404);
   });
 
-  it("keeps the items of a type that was force-deleted, and judges them once it is registered again", async () => {
+  it("keeps the items of a type that was force-deleted, and judges them once it is registered again", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 2 });
     const id = await add(type);
     const removed = await writer.deleteType(type, true);
     expect(removed.status, JSON.stringify(removed.error)).toBe(200);
 
     await clock.advance(5 * DAY_MS);
-    await expire();
+    await expire(signal);
     const kept = await writer.getItem(id);
     expect(kept.status, JSON.stringify(kept.error)).toBe(200);
     expect(kept.data.item.state).toBe("active");
@@ -385,11 +417,11 @@ describe("the feed-expiry job", () => {
       retention_policy: { feed_days: 2 },
     } as Registration);
     expect(again.status, JSON.stringify(again.error)).toBe(201);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
   });
 
-  it("moves every expired item however many there are", async () => {
+  it("moves every expired item however many there are", async ({ signal }) => {
     const type = await register({ feed_days: 1 });
     const created = await writer.bulkItems({
       items: Array.from({ length: 250 }, (_, n) => ({
@@ -401,7 +433,7 @@ describe("the feed-expiry job", () => {
     expect(created.status, JSON.stringify(created.error)).toBeLessThan(300);
 
     await clock.advance(3 * DAY_MS);
-    const result = await expire();
+    const result = await expire(signal);
     expect(result.moved).toBeGreaterThanOrEqual(250);
     const states = Object.values(await statesOf(type));
     expect(states).toHaveLength(250);
@@ -410,7 +442,7 @@ describe("the feed-expiry job", () => {
 });
 
 describe("what the move to the bin is", () => {
-  async function expiredOne(): Promise<{
+  async function expiredOne(signal: AbortSignal): Promise<{
     type: string;
     id: string;
     cursor: string;
@@ -419,21 +451,23 @@ describe("what the move to the bin is", () => {
     const id = await add(type);
     const cursor = await cursorNow();
     await clock.advance(3 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
     return { type, id, cursor };
   }
 
-  it("keeps an expired item in the bin, where a restore brings it back active", async () => {
-    const { type, id } = await expiredOne();
+  it("keeps an expired item in the bin, where a restore brings it back active", async ({
+    signal,
+  }) => {
+    const { type, id } = await expiredOne(signal);
     const restored = await writer.restoreItem(id);
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.item.state).toBe("active");
     expect(await stateOf(type, id)).toBe("active");
   });
 
-  it("announces item.trashed for an expired item", async () => {
-    const { id, cursor } = await expiredOne();
+  it("announces item.trashed for an expired item", async ({ signal }) => {
+    const { id, cursor } = await expiredOne(signal);
     const events = await readFrom(cursor, (seen) =>
       seen.some((e) => e.event === "item.trashed" && itemOf(e) === id),
     );
@@ -444,8 +478,10 @@ describe("what the move to the bin is", () => {
     expect(frames[0]!.id).toBeDefined();
   });
 
-  it("records an audit entry naming the type and the items it moved", async () => {
-    const { type, id } = await expiredOne();
+  it("records an audit entry naming the type and the items it moved", async ({
+    signal,
+  }) => {
+    const { type, id } = await expiredOne(signal);
     const audit = await operator.listAudit({ action: "items.feed_expired" });
     expect(audit.status, JSON.stringify(audit.error)).toBe(200);
     const entry = audit.data.data.find(
@@ -458,7 +494,9 @@ describe("what the move to the bin is", () => {
     expect(entry!.details.moved).toBe(1);
   });
 
-  it("leaves a library item linked from a feed item by derived-from active and unchanged", async () => {
+  it("leaves a library item linked from a feed item by derived-from active and unchanged", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 1 });
     const feed = await add(type);
     const copy = await writer.createItem({
@@ -476,7 +514,7 @@ describe("what the move to the bin is", () => {
     const before = (await writer.getItem(copy.data.item.id)).data.item;
 
     await clock.advance(3 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, feed)).toBe("trashed");
     const after = (await writer.getItem(copy.data.item.id)).data.item;
     expect(after).toEqual(before);
@@ -500,20 +538,24 @@ describe("what the move to the bin takes with it", () => {
     expect(type).toBeDefined();
   }
 
-  it("takes a parent with its children when all of them are expired feed items", async () => {
+  it("takes a parent with its children when all of them are expired feed items", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 3 });
     const parent = await add(type);
     const child = await add(type);
     await parentOf(type, parent, child);
 
     await clock.advance(5 * DAY_MS);
-    expect((await expire()).moved).toBe(2);
+    expect((await expire(signal)).moved).toBe(2);
     const states = await statesOf(type);
     expect(states[parent]).toBe("trashed");
     expect(states[child]).toBe("trashed");
   });
 
-  it("holds back a parent whose children include an item that has not expired or is in the library", async () => {
+  it("holds back a parent whose children include an item that has not expired or is in the library", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 10 });
     const parent = await add(type);
     const old = await add(type);
@@ -526,7 +568,7 @@ describe("what the move to the bin takes with it", () => {
     await parentOf(type, parent, library);
 
     await clock.advance(5 * DAY_MS);
-    const first = await expire();
+    const first = await expire(signal);
     expect(first.held).toBeGreaterThanOrEqual(1);
     let states = await statesOf(type);
     expect(states[old]).toBe("trashed");
@@ -537,14 +579,16 @@ describe("what the move to the bin takes with it", () => {
     // The witness: the young child comes of age, and the library item is the
     // one thing left that holds the parent.
     await clock.advance(6 * DAY_MS);
-    await expire();
+    await expire(signal);
     states = await statesOf(type);
     expect(states[young]).toBe("trashed");
     expect(states[parent]).toBe("active");
     expect(states[library]).toBe("active");
   });
 
-  it("holds back an item whose delete an edge with cascade_on_delete block refuses", async () => {
+  it("holds back an item whose delete an edge with cascade_on_delete block refuses", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 1 });
     const edgeType = `user.feed-expiry-block-${String(Date.now())}-${String(++sequence)}`;
     const registered = await writer.registerEdgeType({
@@ -571,7 +615,7 @@ describe("what the move to the bin takes with it", () => {
     expect(edge.status, JSON.stringify(edge.error)).toBe(201);
 
     await clock.advance(3 * DAY_MS);
-    const result = await expire();
+    const result = await expire(signal);
     expect(result.held).toBeGreaterThanOrEqual(1);
     const states = await statesOf(type);
     expect(states[held]).toBe("active");
@@ -580,15 +624,17 @@ describe("what the move to the bin takes with it", () => {
 });
 
 describe("the event log's retention", () => {
-  it("is the event log's own, whatever window a type names", async () => {
+  it("is the event log's own, whatever window a type names", async ({
+    signal,
+  }) => {
     const type = await register({ feed_days: 1 });
     const cursor = await cursorNow();
     const id = await add(type);
     await clock.advance(3 * DAY_MS);
-    await expire();
+    await expire(signal);
     expect(await stateOf(type, id)).toBe("trashed");
 
-    const cleanup = await runJob(server, "event-log-cleanup");
+    const cleanup = await runJob(server, "event-log-cleanup", signal);
     expect(cleanup.outcome, String(cleanup.error)).toBe("succeeded");
     const events = await readFrom(cursor, (seen) =>
       seen.some((e) => e.event === "item.trashed" && itemOf(e) === id),
@@ -601,7 +647,7 @@ describe("the event log's retention", () => {
     // The witness: the log's own window passes, and its cleanup then removes
     // the same events, so the same cursor is too old.
     await clock.advance(30 * DAY_MS);
-    const later = await runJob(server, "event-log-cleanup");
+    const later = await runJob(server, "event-log-cleanup", signal);
     expect(later.outcome, String(later.error)).toBe("succeeded");
     expect((later.result as { deleted: number }).deleted).toBeGreaterThan(0);
     const refused = await readFrom(cursor, (seen) =>

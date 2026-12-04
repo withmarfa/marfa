@@ -122,7 +122,7 @@ interface Kept {
 describe("the clean-up jobs while the clock is far ahead", () => {
   it(
     "deletes nothing at 2, 31, 61, 91 and 400 days ahead, and cleans up by its rules once the owner confirms the clock",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("clock-hold-run", QUIET_SCHEDULE);
       const writer = writerOf(server);
       const operator = operatorOf(server);
@@ -227,7 +227,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
         set = days * DAY_MS;
         const held = days > 7;
         for (const name of HELD_JOBS) {
-          const run = await runJob(server, name);
+          const run = await runJob(server, name, signal);
           expect(run.outcome, `${name} at ${String(days)} days`).toBe(
             held ? "held" : "succeeded",
           );
@@ -235,7 +235,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
         }
         if (held) {
           for (const name of RUNNING_JOBS) {
-            expect((await runJob(server, name)).outcome, name).toBe(
+            expect((await runJob(server, name, signal)).outcome, name).toBe(
               "succeeded",
             );
           }
@@ -277,7 +277,9 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       expect((await health(server)).housekeeping.held).toBeNull();
       expect(await clockConcerns(server)).toEqual([]);
       for (const name of HELD_JOBS) {
-        expect((await runJob(server, name)).outcome, name).toBe("succeeded");
+        expect((await runJob(server, name, signal)).outcome, name).toBe(
+          "succeeded",
+        );
       }
       expect(await read()).toEqual({
         binned: 0,
@@ -294,7 +296,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
 
   it(
     "holds an instance whose trusted time is six months old for a day after it starts, then cleans up by its rules",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("clock-hold-asleep", QUIET_SCHEDULE);
       const writer = writerOf(server);
       const made = await writer.createItem(
@@ -308,16 +310,22 @@ describe("the clean-up jobs while the clock is far ahead", () => {
         env: { MARFA_TEST_CLOCK_OFFSET_MS: String(182 * DAY_MS) },
       });
       server.clockOffsetMs = 182 * DAY_MS;
-      expect((await runJob(server, "trash-purge")).outcome).toBe("held");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "held",
+      );
       expect((await health(server)).housekeeping.held?.reason).toBe(
         "clock_ahead",
       );
       await server.advanceClock(23 * HOUR_MS);
-      expect((await runJob(server, "trash-purge")).outcome).toBe("held");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "held",
+      );
       expect(await binned()).toBe(1);
 
       await server.advanceClock(HOUR_MS);
-      expect((await runJob(server, "trash-purge")).outcome).toBe("succeeded");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "succeeded",
+      );
       expect((await health(server)).housekeeping.held).toBeNull();
       expect(await binned()).toBe(0);
     },
@@ -326,7 +334,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
 
   it(
     "counts the day it holds clean-up across a restart, and ends the hold a day after it began",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "clock-hold-restarted",
         QUIET_SCHEDULE,
@@ -342,15 +350,21 @@ describe("the clean-up jobs while the clock is far ahead", () => {
         env: { MARFA_TEST_CLOCK_OFFSET_MS: String(182 * DAY_MS) },
       });
       server.clockOffsetMs = 182 * DAY_MS;
-      expect((await runJob(server, "trash-purge")).outcome).toBe("held");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "held",
+      );
       await server.advanceClock(12 * HOUR_MS);
 
       await server.restart();
-      expect((await runJob(server, "trash-purge")).outcome).toBe("held");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "held",
+      );
       expect(await binnedOn(server)).toBe(1);
 
       await server.advanceClock(12 * HOUR_MS);
-      expect((await runJob(server, "trash-purge")).outcome).toBe("succeeded");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "succeeded",
+      );
       expect((await health(server)).housekeeping.held).toBeNull();
       expect(await binnedOn(server)).toBe(0);
     },
@@ -359,7 +373,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
 
   it(
     "keeps clean-up held after a restart with the clock moved further ahead while it was stopped",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("clock-hold-moved", QUIET_SCHEDULE);
       const writer = writerOf(server);
       const made = await writer.createItem(
@@ -369,13 +383,17 @@ describe("the clean-up jobs while the clock is far ahead", () => {
       expect((await writer.trashItems([made.data.item.id])).status).toBe(200);
 
       await jump(server, 30 * DAY_MS);
-      expect((await runJob(server, "trash-purge")).outcome).toBe("held");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "held",
+      );
 
       await server.restart({
         env: { MARFA_TEST_CLOCK_OFFSET_MS: String(32 * DAY_MS) },
       });
       server.clockOffsetMs = 32 * DAY_MS;
-      expect((await runJob(server, "trash-purge")).outcome).toBe("held");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "held",
+      );
       const held = (await health(server)).housekeeping.held;
       expect(held?.reason).toBe("clock_ahead");
       expect(
@@ -390,7 +408,7 @@ describe("the clean-up jobs while the clock is far ahead", () => {
 describe("the server's time while the clock is behind", () => {
   it(
     "runs its jobs on schedule while the clock is a day behind",
-    async () => {
+    async ({ signal }) => {
       const beats = await beatReceiver();
       try {
         const server = await bootFreshServer("clock-hold-behind-jobs", {
@@ -398,13 +416,17 @@ describe("the server's time while the clock is behind", () => {
           MARFA_HEARTBEAT_URL: beats.url,
         });
         // The witness: the heartbeat runs every second with the clock right.
-        await beats.more(2, "two heartbeats with the clock right");
+        await beats.more(2, "two heartbeats with the clock right", signal);
 
         await jump(server, -DAY_MS);
         expect((await clockConcerns(server)).map((c) => c.reference)).toEqual([
           "clock_behind",
         ]);
-        await beats.more(3, "three heartbeats with the clock a day behind");
+        await beats.more(
+          3,
+          "three heartbeats with the clock a day behind",
+          signal,
+        );
       } finally {
         await beats.close();
       }
@@ -462,7 +484,7 @@ describe("the server's time while the clock is behind", () => {
 describe("the times the server stamps", () => {
   it(
     "stamps by the clock when it is set back, and keeps the trusted time through a crash",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("clock-hold-stamps", QUIET_SCHEDULE);
 
       const first = await created(writerOf(server), "before the step back");
@@ -486,7 +508,9 @@ describe("the times the server stamps", () => {
       expect(Math.abs(Date.parse(restarted) - Date.now())).toBeLessThan(
         HOUR_MS,
       );
-      expect((await runJob(server, "trash-purge")).outcome).toBe("succeeded");
+      expect((await runJob(server, "trash-purge", signal)).outcome).toBe(
+        "succeeded",
+      );
 
       await confirm(server);
       expect(await clockConcerns(server)).toEqual([]);

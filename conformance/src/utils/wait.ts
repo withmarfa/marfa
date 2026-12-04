@@ -24,19 +24,21 @@ export async function pollUntil<T>(
   }
 }
 
-export async function waitFor<T>(
-  what: string,
-  probe: () => Promise<T | undefined>,
-  timeoutMs = 20_000,
+/** `pollUntil` for a claim the contract states as a time: an answer later than `withinMs` fails with how long it took. */
+export async function pollWithin<T>(
+  withinMs: number,
+  what: string | (() => string),
+  probe: () => T | undefined | Promise<T | undefined>,
+  signal: AbortSignal,
   intervalMs = 100,
 ): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const found = await probe();
-    if (found !== undefined) return found;
-    if (Date.now() >= deadline) {
-      throw new Error(`${what} did not happen within ${String(timeoutMs)}ms`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  const started = performance.now();
+  const found = await pollUntil(what, probe, signal, intervalMs);
+  const took = Math.round(performance.now() - started);
+  if (took > withinMs) {
+    throw new Error(
+      `${typeof what === "string" ? what : what()} took ${String(took)}ms, over the ${String(withinMs)}ms allowed`,
+    );
   }
+  return found;
 }

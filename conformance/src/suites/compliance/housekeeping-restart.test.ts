@@ -35,12 +35,14 @@ function startRun(server: FreshServer, name: string): Promise<Response> {
 describe("the schedule across a restart", () => {
   it(
     "does not move a job's next_run_at later than it was",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("housekeeping-restart");
       try {
         // One job has run, so its schedule is an interval from its finish; the
         // rest have not, so theirs is a delay from the first boot.
-        expect((await runJob(server, OTHER_PROBE)).outcome).toBe("succeeded");
+        expect((await runJob(server, OTHER_PROBE, signal)).outcome).toBe(
+          "succeeded",
+        );
         for (const signal of ["SIGTERM", "SIGKILL"] as const) {
           const before = await jobs(server);
           await server.restart({ signal });
@@ -79,7 +81,7 @@ describe("the schedule across a restart", () => {
 describe("a run the last process left unfinished", () => {
   it(
     "is cleared when the server starts, and the job runs again when asked",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("housekeeping-unfinished");
       try {
         const held = [PROBE, OTHER_PROBE];
@@ -87,7 +89,7 @@ describe("a run the last process left unfinished", () => {
         const runs = held.map((name) =>
           startRun(server, name).catch(() => undefined),
         );
-        for (const name of held) await server.waitForHold(HELD(name));
+        for (const name of held) await server.waitForHold(HELD(name), signal);
         const running = await jobs(server);
         for (const name of held) {
           expect(running[name]?.running_since, name).not.toBeNull();
@@ -108,7 +110,9 @@ describe("a run the last process left unfinished", () => {
         }
         expect(await server.faults()).toEqual([]);
         for (const name of held) {
-          expect((await runJob(server, name)).outcome, name).toBe("succeeded");
+          expect((await runJob(server, name, signal)).outcome, name).toBe(
+            "succeeded",
+          );
         }
       } finally {
         await server.stop();
@@ -123,7 +127,7 @@ describe("a run that outlives its deadline", () => {
 
   it(
     "is recorded with last_outcome failed and a last_error saying it did not finish in time",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "housekeeping-deadline",
         QUIET_SCHEDULE,
@@ -132,10 +136,10 @@ describe("a run that outlives its deadline", () => {
         // The witness: with the deadline shortened and nothing holding the
         // run, the job finishes inside it.
         await server.setFault(SHORT);
-        expect((await runJob(server, PROBE)).outcome).toBe("succeeded");
+        expect((await runJob(server, PROBE, signal)).outcome).toBe("succeeded");
 
         await server.setFault(HELD(PROBE));
-        const run = await runJob(server, PROBE);
+        const run = await runJob(server, PROBE, signal);
         expect(run).toMatchObject({
           name: PROBE,
           outcome: "failed",
@@ -159,13 +163,13 @@ describe("a run that outlives its deadline", () => {
 
   it(
     "frees the job, so it runs again when asked rather than answering 409 housekeeping_job_running",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("housekeeping-deadline-frees");
       try {
         await server.setFault(HELD(PROBE));
         await server.setFault(`deadline:${PROBE}=8000`);
         const first = startRun(server, PROBE);
-        await server.waitForHold(HELD(PROBE));
+        await server.waitForHold(HELD(PROBE), signal);
 
         // The witness: inside its deadline the run holds the job.
         const refused = await operatorOf(server).runHousekeeping(PROBE);
@@ -201,7 +205,7 @@ describe("a run that outlives its deadline", () => {
       );
       try {
         const writer = writerOf(server);
-        await quiet(server, ["trash-purge"]);
+        await quiet(server, ["trash-purge"], signal);
         const config = (await writer.getConfig()).data as Record<
           string,
           unknown
@@ -233,7 +237,7 @@ describe("a run that outlives its deadline", () => {
 
         await server.setFault(HELD("trash-purge"));
         await server.setFault("deadline:trash-purge=300");
-        const run = await runJob(server, "trash-purge");
+        const run = await runJob(server, "trash-purge", signal);
         expect(run.outcome).toBe("failed");
         const recorded = (await jobs(server))["trash-purge"];
         expect(recorded).toMatchObject({
@@ -261,7 +265,7 @@ describe("a run that outlives its deadline", () => {
         // The witness: a run that finishes in time records what it did.
         const next = await bin("in time");
         await clock.advance(2 * DAY_MS);
-        const ok = await runJob(server, "trash-purge");
+        const ok = await runJob(server, "trash-purge", signal);
         expect(ok).toMatchObject({
           outcome: "succeeded",
           result: { deleted: 1 },

@@ -24,12 +24,13 @@ let working: MarfaClient;
 let backups: string;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
   server = await bootFreshServer("archive-line-cap", {
     MARFA_OBJECT_STORE_BUCKET: "",
     MARFA_BACKUP_PATH: folder,
     MARFA_BACKUP_INTERVAL_SECONDS: "31536000",
   });
-  await afterFirstScheduledBackup(server);
+  await afterFirstScheduledBackup(server, signal);
   backups = join(folder, "backups", await instanceIdOf(server));
   working = clientsFor(server).working;
 }, FRESH_SERVER_TIMEOUT_MS);

@@ -1,5 +1,6 @@
 import { createFetch, ofetch, type FetchOptions } from "ofetch";
 import { localFetch } from "../utils/control-request.js";
+import { pollUntil } from "../utils/wait.js";
 import type {
   ApiResponse,
   RowBatch,
@@ -1101,33 +1102,27 @@ export class MarfaClient {
 
   async pollBulkActionToTerminal(
     jobId: string,
-    options: { intervalMs?: number; timeoutMs?: number } = {},
+    signal: AbortSignal,
+    options: { intervalMs?: number } = {},
   ): Promise<BulkActionJob> {
-    const intervalMs = options.intervalMs ?? 100;
-    const timeoutMs = options.timeoutMs ?? 30_000;
-    const start = Date.now();
-    for (;;) {
-      const res = await this.bulkActionStatus(jobId);
-      if (!res.ok || !res.data) {
-        throw new Error(
-          `pollBulkActionToTerminal: GET failed with status ${String(res.status)}`,
-        );
-      }
-      const job = res.data;
-      if (
-        job.status === "completed" ||
-        job.status === "failed" ||
-        job.status === "canceled"
-      ) {
-        return job;
-      }
-      if (Date.now() - start >= timeoutMs) {
-        throw new Error(
-          `pollBulkActionToTerminal: job ${jobId} did not terminate within ${String(timeoutMs)}ms (last status: ${job.status})`,
-        );
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, intervalMs));
-    }
+    let last = "not yet read";
+    return pollUntil(
+      () => `bulk job ${jobId} to end (last status: ${last})`,
+      async () => {
+        const res = await this.bulkActionStatus(jobId);
+        if (!res.ok || !res.data) {
+          throw new Error(
+            `pollBulkActionToTerminal: GET failed with status ${String(res.status)}`,
+          );
+        }
+        last = res.data.status;
+        return last === "completed" || last === "failed" || last === "canceled"
+          ? res.data
+          : undefined;
+      },
+      signal,
+      options.intervalMs ?? 100,
+    );
   }
 
   async restoreArchive(
