@@ -97,10 +97,6 @@ fn operations(sent: &[Value]) -> Result<Vec<Op>> {
         .into_iter()
         .enumerate()
         .map(|(index, op)| match op {
-            rows::Op::Put { id, values } => Ok(Op::Put {
-                id: id.unwrap_or_else(|| Uuid::now_v7().to_string()),
-                values,
-            }),
             rows::Op::Patch {
                 expect: Some(_), ..
             }
@@ -111,8 +107,33 @@ fn operations(sent: &[Value]) -> Result<Vec<Op>> {
                 "expect",
                 "A device judges a write against the rows it holds, so it sends no expect.",
             )),
+            rows::Op::Put { read: Some(_), .. } | rows::Op::Patch { read: Some(_), .. } => {
+                Err(refused_at(
+                    index,
+                    "version",
+                    "A device judges a put or a patch against the rows it holds, so it names no version.",
+                ))
+            }
+            rows::Op::Delete {
+                read: Some(rows::Read {
+                    fingerprint: Some(_),
+                    ..
+                }),
+                ..
+            } => Err(refused_at(
+                index,
+                "fingerprint",
+                "A device judges a delete against the version it holds, so it names no fingerprint.",
+            )),
+            rows::Op::Put { id, values, .. } => Ok(Op::Put {
+                id: id.unwrap_or_else(|| Uuid::now_v7().to_string()),
+                values,
+            }),
             rows::Op::Patch { id, values, .. } => Ok(Op::Patch { id, values }),
-            rows::Op::Delete { id, version, .. } => Ok(Op::Delete { id, version }),
+            rows::Op::Delete { id, read, .. } => Ok(Op::Delete {
+                id,
+                version: read.map(|read| read.version),
+            }),
         })
         .collect()
 }

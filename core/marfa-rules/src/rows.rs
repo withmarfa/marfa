@@ -3,13 +3,14 @@
 use serde_json::{Map, Value};
 
 use crate::error::RuleError;
+use crate::fingerprint::{self, Digest};
 use crate::integers;
 
 pub const MAX_OPERATIONS: usize = 1000;
 /// The most bytes a row's values hold, written as JSON.
 pub const MAX_ROW_BYTES: usize = 65_536;
 
-const OP_MEMBERS: [&str; 5] = ["op", "id", "values", "expect", "version"];
+const OP_MEMBERS: [&str; 6] = ["op", "id", "values", "expect", "version", "fingerprint"];
 /// The largest row version, which a JSON number carries exactly.
 pub const MAX_VERSION: i64 = 9_007_199_254_740_991;
 
@@ -18,17 +19,26 @@ pub enum Op {
     Put {
         id: Option<String>,
         values: Map<String, Value>,
+        read: Option<Read>,
     },
     Patch {
         id: String,
         values: Map<String, Value>,
         expect: Option<Map<String, Value>>,
+        read: Option<Read>,
     },
     Delete {
         id: String,
         expect: Option<Map<String, Value>>,
-        version: Option<i64>,
+        read: Option<Read>,
     },
+}
+
+/// The row an operation's writer read: its `version`, `0` for a `put` of a row read as absent, and the `fingerprint` read with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub version: i64,
+    pub fingerprint: Option<Digest>,
 }
 
 /// A batch refusal has no operation index and names the `operations` path.
@@ -107,21 +117,45 @@ fn expect_of(index: usize, value: Option<&Value>) -> Result<Option<Map<String, V
     }
 }
 
-/// The row version a delete was made against.
-fn version_of(index: usize, value: Option<&Value>) -> Result<Option<i64>, Refused> {
-    match value {
-        None => Ok(None),
-        Some(value) => value
-            .as_i64()
-            .filter(|version| (1..=MAX_VERSION).contains(version))
-            .map(Some)
-            .ok_or_else(|| {
-                Refused::at(
-                    index,
-                    "version",
-                    format!("version is a whole number from 1 to {MAX_VERSION}."),
-                )
-            }),
+fn read_of(index: usize, entry: &Map<String, Value>, put: bool) -> Result<Option<Read>, Refused> {
+    let least = i64::from(!put);
+    let version = match entry.get("version") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_i64()
+                .filter(|version| (least..=MAX_VERSION).contains(version))
+                .ok_or_else(|| {
+                    let message = if put {
+                        format!("version is 0 for a row read as absent, or a whole number from 1 to {MAX_VERSION}.")
+                    } else {
+                        format!("version is a whole number from 1 to {MAX_VERSION}.")
+                    };
+                    Refused::at(index, "version", message)
+                })?,
+        ),
+    };
+    let fingerprint = match entry.get("fingerprint") {
+        None => None,
+        Some(value) => Some(value.as_str().and_then(fingerprint::parse).ok_or_else(|| {
+            Refused::at(
+                index,
+                "fingerprint",
+                "fingerprint is the scheme number 1, a colon and 64 lowercase hexadecimal digits.",
+            )
+        })?),
+    };
+    match (version, fingerprint) {
+        (None, Some(_)) | (Some(0), Some(_)) => Err(Refused::at(
+            index,
+            "fingerprint",
+            "fingerprint names the content of a row version of 1 or more beside it.",
+        )),
+        (None, None) => Ok(None),
+        (Some(version), fingerprint) => Ok(Some(Read {
+            version,
+            fingerprint,
+        })),
     }
 }
 
@@ -152,15 +186,10 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 return Err(Refused::at(
                     index,
                     unknown,
-                    "An operation names op, id, values, expect and version.",
+                    "An operation names op, id, values, expect, version and fingerprint.",
                 ));
             }
             match entry.get("op").and_then(Value::as_str) {
-                Some("put" | "patch") if entry.contains_key("version") => Err(Refused::at(
-                    index,
-                    "version",
-                    "Only a delete names a version; a patch can name expect.",
-                )),
                 Some("put") if entry.contains_key("expect") => Err(Refused::at(
                     index,
                     "expect",
@@ -169,11 +198,13 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 Some("put") => Ok(Op::Put {
                     id: row_id(index, entry.get("id"), false)?,
                     values: values_of(index, entry.get("values"))?,
+                    read: read_of(index, entry, true)?,
                 }),
                 Some("patch") => Ok(Op::Patch {
                     id: row_id(index, entry.get("id"), true)?.unwrap_or_default(),
                     values: values_of(index, entry.get("values"))?,
                     expect: expect_of(index, entry.get("expect"))?,
+                    read: read_of(index, entry, false)?,
                 }),
                 Some("delete") if entry.contains_key("values") => {
                     Err(Refused::at(index, "values", "A delete sends no values."))
@@ -181,7 +212,7 @@ pub fn batch(sent: &[Value], most: usize) -> Result<Vec<Op>, Refused> {
                 Some("delete") => Ok(Op::Delete {
                     id: row_id(index, entry.get("id"), true)?.unwrap_or_default(),
                     expect: expect_of(index, entry.get("expect"))?,
-                    version: version_of(index, entry.get("version"))?,
+                    read: read_of(index, entry, false)?,
                 }),
                 _ => Err(Refused::at(index, "op", "op is put, patch or delete.")),
             }
@@ -341,31 +372,69 @@ mod tests {
     }
 
     #[test]
-    fn a_delete_alone_names_a_version_a_whole_number_from_1() {
+    fn each_operation_names_the_row_it_read_by_version_and_fingerprint() {
+        let print = format!("1:{}", "ab".repeat(32));
         let sent = json!([
-            { "op": "delete", "id": ID, "version": 7 },
+            { "op": "delete", "id": ID, "version": 7, "fingerprint": print },
             { "op": "delete", "id": ID },
+            { "op": "put", "values": {}, "version": 0 },
+            { "op": "patch", "id": ID, "values": {}, "version": 3 },
         ]);
         let ops = operations(Some(&sent), MAX_OPERATIONS).unwrap();
-        assert!(matches!(
-            &ops[0],
-            Op::Delete {
-                version: Some(7),
-                ..
-            }
-        ));
-        assert!(matches!(&ops[1], Op::Delete { version: None, .. }));
-        for sent in [
-            json!([{ "op": "delete", "id": ID, "version": 0 }]),
-            json!([{ "op": "delete", "id": ID, "version": "7" }]),
-            json!([{ "op": "delete", "id": ID, "version": 1.5 }]),
-            json!([{ "op": "delete", "id": ID, "version": null }]),
-            json!([{ "op": "delete", "id": ID, "version": MAX_VERSION + 1 }]),
-            json!([{ "op": "patch", "id": ID, "values": {}, "version": 7 }]),
-            json!([{ "op": "put", "values": {}, "version": 7 }]),
+        let read = |op: &Op| match op {
+            Op::Put { read, .. } | Op::Patch { read, .. } | Op::Delete { read, .. } => *read,
+        };
+        assert_eq!(
+            read(&ops[0]),
+            Some(Read {
+                version: 7,
+                fingerprint: Some([0xab; 32]),
+            })
+        );
+        assert_eq!(read(&ops[1]), None);
+        assert_eq!(read(&ops[2]).map(|read| read.version), Some(0));
+        assert_eq!(read(&ops[3]).map(|read| read.version), Some(3));
+        for (sent, member) in [
+            (json!({ "op": "delete", "id": ID, "version": 0 }), "version"),
+            (
+                json!({ "op": "patch", "id": ID, "values": {}, "version": 0 }),
+                "version",
+            ),
+            (
+                json!({ "op": "delete", "id": ID, "version": "7" }),
+                "version",
+            ),
+            (
+                json!({ "op": "delete", "id": ID, "version": 1.5 }),
+                "version",
+            ),
+            (
+                json!({ "op": "delete", "id": ID, "version": null }),
+                "version",
+            ),
+            (
+                json!({ "op": "put", "values": {}, "version": -1 }),
+                "version",
+            ),
+            (
+                json!({ "op": "delete", "id": ID, "version": MAX_VERSION + 1 }),
+                "version",
+            ),
+            (
+                json!({ "op": "delete", "id": ID, "fingerprint": print }),
+                "fingerprint",
+            ),
+            (
+                json!({ "op": "put", "values": {}, "version": 0, "fingerprint": print }),
+                "fingerprint",
+            ),
+            (
+                json!({ "op": "patch", "id": ID, "values": {}, "version": 2, "fingerprint": "2:00" }),
+                "fingerprint",
+            ),
         ] {
-            let refused = operations(Some(&sent), MAX_OPERATIONS).unwrap_err();
-            assert_eq!(refused.path, "operations.0.version", "{sent}");
+            let refused = operations(Some(&json!([sent])), MAX_OPERATIONS).unwrap_err();
+            assert_eq!(refused.path, format!("operations.0.{member}"), "{sent}");
         }
     }
 

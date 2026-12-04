@@ -78,7 +78,11 @@ pub fn text(digest: &Digest) -> String {
 /// The digest a fingerprint in the answered form names, or `None` for any other text, another scheme included.
 pub fn parse(text: &str) -> Option<Digest> {
     let digits = text.strip_prefix(SCHEME)?;
-    if digits.len() != 64 || !digits.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+    if digits.len() != 64
+        || !digits
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return None;
     }
     let mut digest = [0u8; 32];
