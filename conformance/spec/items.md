@@ -766,7 +766,7 @@ If a write names a well-formed type identifier that nothing registered, and the 
 
 ### `items/create-type-not-permitted`
 
-If a key writes an item of a type its type map does not grant write on, other than as `plugins/reach-target-own-source` allows, then the server MUST answer `403 type_not_permitted`.
+If a key writes an item of a type its type map does not grant write on, other than as `plugins/reach-target-own-source` or `plugins/reach-owner-write` allows, then the server MUST answer `403 type_not_permitted`.
 
 **Tests:** `compliance/error-codes.test.ts › rejects creation of out-of-scope type`.
 
@@ -946,7 +946,7 @@ When a key sends `POST /items/titles`, the server MUST read an item's title from
 
 When a key sends `POST /items/titles`, the server MUST leave out every item that the key could not list through `GET /items` in any state.
 
-**Reason:** a title lookup reveals only items the key can list. A connector mapping gives the key access to its own source on the current target type (`plugins/reach-list-own`) and on a former target type during its rewrite (`plugins/reach-former-read`).
+**Reason:** a title lookup reveals only items the key can list. A connector mapping gives the key access to its own source on the current target type (`plugins/reach-list-own`), to the owner's items there where the owner chose it (`plugins/reach-owner-read`), and to its own source on a former target type during its rewrite (`plugins/reach-former-read`).
 
 **Tests:** `compliance/item-titles.test.ts › leaves out an item whose type the key may not read, and refuses a key that reads no type`, `compliance/connector-reach.test.ts › finds its own items of the mapped type by bytes and by title and none of the owner's, and on the former target type only while a rewrite is open`.
 
@@ -1274,11 +1274,11 @@ When the revocation of a key commits before an item write bearing that key begin
 
 ### `items/idempotency-operations`
 
-The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk-actions` and the two doors `tables/rows-keyed` names, and on no other operation.
+The server MUST honor an `Idempotency-Key` on `POST /items`, `PATCH /items/{id}`, `DELETE /items/{id}`, `POST /items/trash`, `POST /items/trash-named`, `POST /items/{id}/purge`, `POST /items/{id}/transition`, `POST /items/{id}/restore`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}`, `PUT /items/{id}/tags`, `PUT /items/{id}/extensions/{namespace}`, `DELETE /items/{id}/extensions/{namespace}`, `POST /edges`, `PATCH /edges/{id}`, `DELETE /edges/{id}`, `POST /folders`, `PATCH /folders/{id}`, `POST /folders/{id}/revoke`, `POST /views`, `PATCH /views/{id}`, `DELETE /views/{id}`, `POST /items/bulk-actions` and the two doors `tables/rows-keyed` names, and on no other operation.
 
 **Reason:** a client resends a write whose answer it lost. A tag or extension write checks what its sender read only when it names it, so one applied a second time would undo a change made between the two sends.
 
-**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`.
+**Tests:** `sync/idempotency-replay.test.ts › guards the replay on every idempotent write operation`, `› takes no Idempotency-Key on the operations that do not list it, and runs each repeat`, `› a metadata or extension write sent again under its key`, `compliance/edge-move.test.ts › answers a move repeated under one Idempotency-Key from its record`, `compliance/views.test.ts › answers a view create repeated under one Idempotency-Key once`, `compliance/table-rows-keyed.test.ts › answers a batch sent again under its key from the record, keeping a change made between the two`, `compliance/trash-named.test.ts › replays a repeated key without trashing again, and refuses the key for another body`.
 
 ### `items/idempotency-replay`
 
@@ -1674,7 +1674,7 @@ If a delete or a transition into the bin would move an item that a `block` edge 
 
 When the server refuses a move into the bin with `edge_constraint_violation`, the server MUST name in `details.blocking_edges` no edge the key may not read.
 
-**Tests:** `compliance/edge-hidden-limits.test.ts › refuses a delete held by a blocking edge it cannot see, naming no hidden id`, `correctness/edges/edges-cascade.test.ts › a block edge refuses a transition into the bin as it refuses a delete`.
+**Tests:** `compliance/edge-hidden-limits.test.ts › refuses a delete held by a blocking edge it cannot see, naming no hidden id`, `correctness/edges/edges-cascade.test.ts › a block edge refuses a transition into the bin as it refuses a delete`, `compliance/trash-named.test.ts › names no blocking edge the key may not read`.
 
 ### `items/trash-blocked-bulk`
 
@@ -1783,6 +1783,98 @@ When the trash a preview describes would move an item whose type the key may not
 If `DELETE /items/{id}` would be refused with `400 edge_constraint_violation`, `400 validation_error`, `403 type_not_permitted` or `404 item_not_found` for an item `POST /items/trash-preview` names, then the server MUST answer the preview with the same refusal.
 
 **Tests:** `compliance/trash-preview.test.ts › refuses with the same edge_constraint_violation a delete is refused with, where a block edge holds the item`, `› refuses a key that may only read the item's type with 403 type_not_permitted`, `› answers 404 item_not_found for an item in the trash, and 400 invalid_id for an ID that is not one`.
+
+### `items/trash-named`
+
+When `POST /items/trash-named` names items, the server MUST move into the bin each distinct item its `items` name and no other item.
+
+**Reason:** an app removes its own item without taking what hangs from it, so the cascades of `items/trash-cascade` and the parts of `edges/parts-trash` do not apply, even where every host of a part is named.
+
+**Tests:** `compliance/trash-named.test.ts › bins exactly the named items, leaving cascade children and parts as they were`, `› bins a named item once however often it is named`.
+
+### `items/trash-named-edges`
+
+When `POST /items/trash-named` moves an item into the bin, the server MUST keep every edge the item holds.
+
+**Tests:** `compliance/trash-named.test.ts › bins exactly the named items, leaving cascade children and parts as they were`.
+
+### `items/trash-named-atomic`
+
+If the server refuses an entry of `POST /items/trash-named`, then the server MUST leave every item the request names as it was.
+
+**Tests:** `compliance/trash-named.test.ts › refuses a stale version and leaves every named item as it was`, `› refuses the whole request for a block edge on either end, and between two named items`.
+
+### `items/trash-named-version`
+
+If an entry of `POST /items/trash-named` names a `version` other than the one its item holds, then the server MUST answer `409 version_conflict` with the item's state under `current`.
+
+**Reason:** each version is judged in the write that moves the items, so an item changed since the caller read it is never binned unseen.
+
+**Tests:** `compliance/trash-named.test.ts › refuses a stale version and leaves every named item as it was`.
+
+### `items/trash-named-access`
+
+If `DELETE /items/{id}` would be refused with `403 type_not_permitted` or `404 item_not_found` for an item `POST /items/trash-named` names, then the server MUST answer the request with the same refusal.
+
+**Tests:** `compliance/trash-named.test.ts › refuses a named item the key may not write, read or find out of the bin, as a delete does`.
+
+### `items/trash-named-blocked`
+
+If a `block` edge holds an item `POST /items/trash-named` names, as its from item or its to item, including an edge between two named items, then the server MUST answer `400 edge_constraint_violation`.
+
+**Tests:** `compliance/trash-named.test.ts › refuses the whole request for a block edge on either end, and between two named items`.
+
+### `items/trash-named-beneath-block`
+
+When a `block` edge holds no item `POST /items/trash-named` names, the server MUST NOT refuse the request for that edge, even where the edge holds an item a cascade would reach from a named one.
+
+**Reason:** the cascade does not move that item, so nothing the edge holds goes to the bin.
+
+**Tests:** `compliance/trash-named.test.ts › is not refused for a block edge on a child it leaves in place`.
+
+### `items/trash-named-repeat`
+
+If two entries of `POST /items/trash-named` name one item with different `version` values, an entry that names none counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
+
+**Tests:** `compliance/trash-named.test.ts › refuses one item named with two versions, or with a version and without`, `› bins a named item once however often it is named`.
+
+### `items/trash-named-bounds`
+
+If `items` on `POST /items/trash-named` holds no entry or more than 20, then the server MUST answer `400 validation_error` naming `items`.
+
+**Tests:** `compliance/trash-named.test.ts › takes 1 to 20 entries and refuses none or 21`.
+
+### `items/trash-named-malformed`
+
+If an entry of `POST /items/trash-named` holds a member other than `id` and `version`, no `id`, or a `version` that is not a positive whole number, then the server MUST answer `400`.
+
+**Tests:** `compliance/trash-named.test.ts › refuses an entry that does not read, binning nothing`.
+
+### `items/trash-named-marks`
+
+When `POST /items/trash-named` moves an item into the bin, the server MUST answer it with no `trashed_by_cascade` or `trashed_with`.
+
+**Reason:** each named item went on its own, so a restore of one brings back no other item the request named.
+
+**Tests:** `compliance/trash-named.test.ts › bins exactly the named items, leaving cascade children and parts as they were`.
+
+### `items/trash-named-announced`
+
+When `POST /items/trash-named` moves items into the bin, the server MUST announce an `item.trashed` for each of them.
+
+**Tests:** `compliance/trash-named.test.ts › announces item.trashed for each named item and for no other`.
+
+### `items/trash-named-restore`
+
+When a restore brings back an item `POST /items/trash-named` moved into the bin, the server MUST leave in the bin every other item that request moved.
+
+**Tests:** `compliance/trash-named.test.ts › brings back one named item at a time, and leaves what an earlier trash took where it is`.
+
+### `items/trash-named-earlier-marks`
+
+When a restore brings back an item `POST /items/trash-named` moved into the bin, the server MUST leave in the bin each item an earlier trash moved there without marking it `trashed_with` that item.
+
+**Tests:** `compliance/trash-named.test.ts › brings back one named item at a time, and leaves what an earlier trash took where it is`.
 
 ### `items/cascade-mark`
 
@@ -3054,19 +3146,59 @@ If a write under `?conflict=auto` would resolve into a keep-both copy of an item
 
 ### `items/conflicted-copy-references`
 
-When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST have written, by the time it answers the write, a `references` edge from the copy to each item that a link in the copy's body names (`items/conflicted-copy-link-names`), once each, where the writer may write that edge.
+When the server writes a keep-both copy of an item (`versions/copy-written`), the server MUST have written, by the time it answers the write, a `references` edge from the copy to each item that a link (`items/conflicted-copy-link-names`) or an embed (`items/conflicted-copy-embed-names`) in the copy's body names, once each, where the writer may write that edge.
 
 **Reason:** a device writes the edges of a body it sends to the item, and takes them out of the queue when the write lands in a copy (`device/body-edge-followed-copy`), so nothing else links the copy to what its body names.
 
-**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› links a conflicted copy to each file its body embeds, by name or path, and to no note`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
 
 ### `items/conflicted-copy-link-names`
 
-When the server reads a link in the body of a keep-both copy, the server MUST read `[[name]]`, `[[name|shown]]` and `[[name#part]]` as naming only the item whose ID is `name`, outside the bin, that the writer may read, or, where `name` is not an ID, the one item outside the bin that the writer may list and that holds the title `name`, ignoring case and Unicode form, among the items outside the hidden types (`items/hidden-types`), and as naming no item where the link is in code or a comment, or has no `name`, where `name` is a title more than one item holds, where `name` is the ID or the title of the item the copy was written from or of the copy, or where the whole text between the brackets, holding a `#` or a `|`, is a title that names another item, more than one, or the item the copy was written from.
+When the server reads a link in the body of a keep-both copy, the server MUST read `[[name]]`, `[[name|shown]]` and `[[name#part]]` as naming only the item whose ID is `name`, outside the bin, that the writer may read, or, where `name` is not an ID, the one item that answers to `name` (`items/conflicted-copy-name-answers`), and as naming no item where the link is in code or a comment, or has no `name`, where more than one item answers to `name`, where `name` is the ID of the item the copy was written from or of the copy, or a name either answers to, or where the whole text between the brackets, holding a `#` or a `|`, is a name that another item, more than one, or the item the copy was written from answers to.
 
-**Reason:** a device reads the same body on the item it is written to by the same rules (`device/body-link`, `device/body-link-forms`, `device/body-link-text` and `device/body-link-self`), so the copy gets the edges the device would have queued, except where a device also reads a name as the path or file name of a file placed in a folder, or makes an edge of an embed. The server reads neither, so a link by a placed file's path or file name and an embed give no edge here, and a title that a placed file's path or file name also answers names its one titled item here, where a device finds it ambiguous.
+**Reason:** a device reads the same body on the item it is written to by the same rules (`device/body-link`, `device/body-link-forms`, `device/body-link-text` and `device/body-link-self`), so the copy gets the edges the device would have queued.
 
 **Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each item its body names, once each, by title, id, alias or heading`, `› does not link a conflicted copy to a link in code or a comment, a heading alone, or a title no item holds`, `› does not link a conflicted copy to a title more than one item holds, whole or before its heading`, `› does not link a conflicted copy to its original, by id or by the title they share`, `› does not link a conflicted copy by a title it holds that has a heading or an alias mark`, `› links a conflicted copy by id to an item of a hidden type, which no title names`, `› does not link a conflicted copy to an item in the bin, or to one its writer may not read`.
+
+### `items/conflicted-copy-name-answers`
+
+When the server looks up a name for a link in the body of a keep-both copy, the server MUST count as answering to it, ignoring case and Unicode form, each item outside the bin that holds it as a title and that the writer may list, outside the hidden types (`items/hidden-types`), and each item outside the bin that the writer may read and that an `in-folder` edge the writer may read places at a path whose whole text or file name, with or without its extension, is that name.
+
+**Reason:** a device resolves a link against each placed file's path and name as well as against titles, so `[[Projects/Plan]]`, which Obsidian writes where two titles collide, names one file, and a title that a placed file's name also answers is ambiguous.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy by the path or file name of a placed file, with or without its extension`, `› does not link a conflicted copy to a title a placed file's name also answers, or to a name two placed files answer`, `› reads a placed name as the placement stands, through a move, the bin, a restore and its removal`, `› reads no placed name for a writer that may not read in-folder edges`.
+
+### `items/conflicted-copy-referenced-first`
+
+If an item that the original of a keep-both copy has a `references` edge to answers to a name in a body, by its ID, its title or a path it is placed at, then the server MUST read a link of that name among the items the original references alone.
+
+**Reason:** a device reads a link among the items its item already references before it asks about any other (`device/body-link-by-title`), so a link it made stays the same item's when another item takes the name.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › reads a link among the items its original references before any other`.
+
+### `items/conflicted-copy-embed-names`
+
+When the server reads an `![[name]]` or `![](path)` embed in the body of a keep-both copy, the server MUST read it as naming only the one file item with bytes, outside the bin, that the writer may read and that holds the embed's file name as its title or is placed at a file of that name, ignoring case and Unicode form, and as naming no item where more than one does, or where the embed is of a `.md`, `.markdown` or `.txt` file, a web address or a Markdown path holding a space.
+
+**Reason:** a device makes a `references` edge of an embed of a file (`device/body-embed`) and reads an embed of a note as text (`device/body-embed-note`).
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each file its body embeds, by name or path, and to no note`.
+
+### `items/conflicted-copy-embed-path`
+
+If the path of an `![](path)`, `![[./path]]` or `![[../path]]` embed in the body of a keep-both copy, read from the folder of a path the original is placed at, is the path a file is placed at, then the server MUST read the embed among the files placed there alone.
+
+**Reason:** a device reads such a path from where the document is, so two files of one name in different folders each have an embed that names them.
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each file its body embeds, by name or path, and to no note`.
+
+### `items/conflicted-copy-embed-own-files`
+
+If a file attached to the original of a keep-both copy, or else a file the original references, answers to an embed in the copy's body, then the server MUST read the embed among those files alone.
+
+**Reason:** a device reads an embed against its item's attachments first, then the files it references (`device/embed-attached-first`).
+
+**Tests:** `compliance/conflicted-copy-references.test.ts › links a conflicted copy to each file its body embeds, by name or path, and to no note`, `› gives a conflicted copy no references edge to a file its body no longer embeds`.
 
 ### `items/tombstone`
 

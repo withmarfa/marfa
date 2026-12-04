@@ -6,6 +6,7 @@ use super::{Definition, step_up};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::config::{self, Mode, Request};
+use crate::app::refusal::Code;
 use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list};
 use crate::settings::registry::{ENTRIES, SIGN_IN_ADDRESS};
 
@@ -33,6 +34,7 @@ pub fn read_definition() -> Definition {
                 "instance_id": { "type": "string" },
                 "name": { "type": "string" },
                 "enforcement": { "type": "object" },
+                "enforcement_revision": { "type": "string" },
                 "settings": { "type": "array", "items": { "type": "object" } },
                 "start_only": { "type": "array", "items": { "type": "object" } },
                 "left_out": { "type": "integer" },
@@ -48,13 +50,15 @@ pub fn change_definition() -> Definition {
     Definition {
         name: CHANGE_NAME,
         title: "Change the instance's settings",
-        description: "Use to change the instance's name, its enforcement levers or its settings, as PATCH /config does: a value sets it, null returns it to its default. Changing whether the instance reaches private addresses, where it keeps files or where it backs up needs the person to have signed in to this app recently; if they have not, ask them to sign in to this app's connection again (re-authenticate it, not only reconnect). Moving sign_in_address is not offered here.",
+        description: "Use to change the instance's name, its enforcement levers or its settings, as PATCH /config does: a value sets it, null returns it to its default. To change enforcement, read marfa_settings first and send its enforcement_revision, so a change made meanwhile is not undone. A source allow-list is stored even where nothing may write a listed type; the answer's types_without_writer names them, so tell the person. Changing whether the instance reaches private addresses, where it keeps files or where it backs up needs the person to have signed in to this app recently; if they have not, ask them to sign in to this app's connection again (re-authenticate it, not only reconnect). Moving sign_in_address is not offered here.",
         input: json!({
             "type": "object",
             "properties": {
                 "name": { "type": ["string", "null"], "description": "The instance's name; null removes it." },
                 "enforcement": { "type": ["object", "null"],
                     "description": "The enforcement levers: strict_mode, source_allowlist and source_filter; null removes them." },
+                "enforcement_revision": { "type": "string",
+                    "description": "The enforcement_revision marfa_settings answered with the enforcement you are changing. Refused if the enforcement has changed since." },
                 "settings": { "type": "object",
                     "description": "Setting keys, as marfa_settings lists them, to their new values; null returns one to its default." },
             },
@@ -66,6 +70,8 @@ pub fn change_definition() -> Definition {
                 "instance_id": { "type": "string" },
                 "name": { "type": "string" },
                 "enforcement": { "type": "object" },
+                "enforcement_revision": { "type": "string" },
+                "types_without_writer": { "type": "array", "items": { "type": "string" } },
             },
         }),
         annotations: json!({
@@ -85,7 +91,7 @@ pub async fn read(app: &Arc<App>, caller: &Caller) -> Outcome {
     let lines = listed["data"].as_array().cloned().unwrap_or_default();
     let (kept, left_out) = fit_list(lines, ROOM);
     let mut answer = Map::new();
-    for name in ["instance_id", "name", "enforcement"] {
+    for name in ["instance_id", "name", "enforcement", "enforcement_revision"] {
         if let Some(value) = document.get(name) {
             answer.insert(name.into(), value.clone());
         }
@@ -124,11 +130,18 @@ pub async fn change(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
             "Name what to change: name, enforcement or settings.",
         ));
     }
-    let mut allowed = vec!["name", "enforcement"];
+    let mut allowed = vec!["name", "enforcement", config::ENFORCEMENT_REVISION];
     allowed.extend(ENTRIES.iter().map(|entry| entry.key));
+    if let Some(revision) = arguments.get(config::ENFORCEMENT_REVISION) {
+        body.insert(config::ENFORCEMENT_REVISION.into(), revision.clone());
+    }
     let request = Request::from_body(Mode::Patch, &body, &allowed, app.settings.sealer())?;
     match config::update(app, caller, request).await {
         Ok(answer) => Ok(answer),
+        Err(refusal) if refusal.code == Code::VersionConflict => Err(Stop::refused(refusal).with(
+            "hint",
+            "Read the settings again with marfa_settings, decide whether your change still applies, and send the enforcement_revision it answers.",
+        )),
         Err(refusal) => Err(step_up::refused(app, caller, refusal).await),
     }
 }

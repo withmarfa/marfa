@@ -1820,7 +1820,12 @@ describe("a moved occurrence whose series the credential may not read", () => {
     seeded += 1;
     const current = await client.getConfig();
     expect(current.status, JSON.stringify(current.error)).toBe(200);
-    const originalConfig = current.data as Record<string, unknown>;
+    // Putting it back is meant to overwrite what the test set, so it names no revision.
+    const { enforcement_revision, ...originalConfig } = current.data as Record<
+      string,
+      unknown
+    >;
+    expect(enforcement_revision).toBeDefined();
 
     const writer = async (label: string): Promise<MarfaClient> => {
       const minted = await client.createKey({

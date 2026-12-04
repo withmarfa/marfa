@@ -1643,10 +1643,12 @@ describe("an app signed in again, or on another computer", () => {
 
     expect(await reads(second.token, item)).toBe(true);
     expect(await listed(second.token, `${vendor}.setting`, item)).toBe(true);
+    const read = await answer(second.token, `/types/${vendor}.setting`);
     const replaced = await answer(second.token, `/types/${vendor}.setting`, {
       method: "PUT",
       body: {
         id: `${vendor}.setting`,
+        revision: read.body.revision,
         version: 2,
         fields: { title: { type: "string" }, note: { type: "string" } },
       },

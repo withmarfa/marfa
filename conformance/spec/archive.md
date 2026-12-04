@@ -530,11 +530,11 @@ When `POST /restore` stores a `connector_mapping` line's mapping, the server MUS
 
 ### `archive/restore-connector-mapping-current`
 
-When `POST /restore` stores a `connector_mapping` line whose `kinds` holds an entry for a kind that the plugin's connector no longer names, or `tags` or `favorite` for a kind that no longer declares it, the server MUST leave that entry or member out of the stored mapping and store the rest.
+When `POST /restore` stores a `connector_mapping` line whose `kinds` holds an entry for a kind that the plugin's connector no longer names, `tags` or `favorite` for a kind that no longer declares it, or `owner_items` for a kind whose `direction` is no longer `both`, the server MUST leave that entry or member out of the stored mapping and store the rest.
 
-**Reason:** a newer version of a plugin may stop declaring a member or a kind, and the owner's own export of such an instance must restore. The server answers no choice the plugin does not offer (`plugins/mapping-kinds-from-plugin`, `plugins/mapping-tags-absent`), so an entry it leaves out loses nothing the owner could see.
+**Reason:** a newer version of a plugin may stop declaring a member or a kind, and the owner's own export of such an instance must restore. The server answers no choice the plugin does not offer (`plugins/mapping-kinds-from-plugin`, `plugins/mapping-tags-absent`, `plugins/mapping-owner-items-absent`), so an entry it leaves out loses nothing the owner could see.
 
-**Tests:** `compliance/connector-mapping-choices.test.ts › restores the mapping of a plugin whose newer version no longer declares a stored member or kind, leaving those out and keeping the rest`.
+**Tests:** `compliance/connector-mapping-choices.test.ts › restores the mapping of a plugin whose newer version no longer declares a stored member or kind, leaving those out and keeping the rest`, `compliance/connector-reach-owner.test.ts › keeps the choice through an export and a restore, refusing a line the save would refuse and leaving it out of a kind no longer two-way`.
 
 ### `archive/restore-connector-mapping-refused`
 
@@ -546,15 +546,15 @@ If `POST /restore` reads a `connector_mapping` line naming a plugin neither the 
 
 If `POST /restore` would store a `connector_mapping` line whose `kinds` `PUT /plugins/{name}/connector/mapping` would refuse from the restoring caller, judged against the types as the restore leaves them, then the server MUST answer `400 validation_error` with `details.entry` `instance.ndjson.gz`, `details.line` the line's number, `details.plugin` and `details.errors` naming each fault as a save names it, and restore nothing of the archive.
 
-**Reason:** a restored mapping gives the connector's key the same reach a saved one does (`plugins/reach-target-own-source`), so it passes the same judgment.
+**Reason:** a restored mapping gives the connector's key the same reach a saved one does (`plugins/reach-target-own-source`, and `plugins/reach-owner-write` for `owner_items`), so it passes the same judgment.
 
-**Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose mapping the types as restored would refuse, naming its line, and restores nothing`.
+**Tests:** `compliance/connector-mapping.test.ts › refuses a restore whose mapping the types as restored would refuse, naming its line, and restores nothing`, `compliance/connector-reach-owner.test.ts › keeps the choice through an export and a restore, refusing a line the save would refuse and leaving it out of a kind no longer two-way`.
 
 ### `archive/restore-connector-mapping-permission`
 
 If a caller without `connectors.manage` sends `POST /restore` with an archive holding a `connector_mapping` line, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage` and `details.connector_mappings` naming the plugin of each such line, and restore nothing of the archive.
 
-**Reason:** a mapping decides what a connector's key may write (`plugins/reach-target-own-source`), which only a caller holding `connectors.manage` sets.
+**Reason:** a mapping decides what a connector's key may write (`plugins/reach-target-own-source`, `plugins/reach-owner-write`), which only a caller holding `connectors.manage` sets.
 
 **Tests:** `compliance/connector-mapping.test.ts › keeps the mapping through an export and a restore, restores a version 2 archive, and refuses a mapping line to a key without connectors.manage`.
 

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
-use super::{Changed, unrecorded};
+use super::{Changed, Named, unrecorded};
 use crate::app::access::Caller;
 use crate::app::events::Event;
 use crate::app::items::Host;
@@ -14,8 +14,9 @@ use crate::app::unit::Unit;
 pub const ROWS_CHANGED: &str = "rows.changed";
 
 pub(super) const VALUES_CAP: usize = 65_536;
-/// Kept in the log beside a row's values; a frame never carries it.
+// Kept in the log beside a row's values; a frame carries neither.
 const ITEM_TYPES: &str = "item_types";
+const ITEM_SOURCES: &str = "item_sources";
 
 pub(super) struct Announced<'a> {
     pub host: &'a Host,
@@ -24,7 +25,7 @@ pub(super) struct Announced<'a> {
     pub undoes: Option<&'a str>,
     pub at: &'a str,
     pub changed: &'a [(String, Changed)],
-    pub referenced: &'a HashMap<String, Option<String>>,
+    pub referenced: &'a HashMap<String, Option<Named>>,
     pub items: &'a [&'a str],
     pub ids_only: bool,
 }
@@ -47,22 +48,31 @@ fn logged_rows(announced: &Announced<'_>) -> (Vec<Value>, bool) {
                 let mut row = Map::new();
                 row.insert("id".into(), id.clone().into());
                 row.insert("values".into(), Value::Object(values.clone()));
-                let mut named: Map<String, Value> = refs
-                    .iter()
-                    .filter_map(|(column, target)| {
-                        let type_id = announced
-                            .referenced
-                            .get(target.as_str()?)
-                            .cloned()
-                            .flatten();
-                        Some((column.clone(), type_id.map_or(Value::Null, Value::String)))
-                    })
-                    .collect();
+                let mut named = Map::new();
+                let mut sources = Map::new();
+                for (column, target) in refs {
+                    let Some(target) = target.as_str() else {
+                        continue;
+                    };
+                    let found = announced.referenced.get(target).cloned().flatten();
+                    match found {
+                        Some((type_id, source)) => {
+                            named.insert(column.clone(), type_id.into());
+                            sources.insert(column.clone(), source.into());
+                        }
+                        None => {
+                            named.insert(column.clone(), Value::Null);
+                        }
+                    }
+                }
                 for column in unrecorded(announced.items, values, refs) {
                     named.insert(column.to_string(), Value::Null);
                 }
                 if !named.is_empty() {
                     row.insert(ITEM_TYPES.into(), Value::Object(named));
+                }
+                if !sources.is_empty() {
+                    row.insert(ITEM_SOURCES.into(), Value::Object(sources));
                 }
                 Value::Object(row)
             }
@@ -102,7 +112,11 @@ pub(super) fn announce(unit: &Unit<'_, '_>, announced: &Announced<'_>) -> Result
     })
 }
 
-pub fn judged(caller: &Caller, mut body: Map<String, Value>) -> Option<Map<String, Value>> {
+pub fn judged(
+    caller: &Caller,
+    own: bool,
+    mut body: Map<String, Value>,
+) -> Option<Map<String, Value>> {
     body.get("item")?.get("type")?.as_str()?;
     body.get("table")?.as_str()?;
     let Some(Value::Array(rows)) = body.get_mut("rows") else {
@@ -111,6 +125,11 @@ pub fn judged(caller: &Caller, mut body: Map<String, Value>) -> Option<Map<Strin
     for row in rows {
         let row = row.as_object_mut()?;
         row.get("id")?.as_str()?;
+        let sources = match row.remove(ITEM_SOURCES) {
+            None => Map::new(),
+            Some(Value::Object(sources)) => sources,
+            Some(_) => return None,
+        };
         let named = match row.remove(ITEM_TYPES) {
             None => continue,
             Some(Value::Object(named)) => named,
@@ -119,9 +138,11 @@ pub fn judged(caller: &Caller, mut body: Map<String, Value>) -> Option<Map<Strin
         let mut withheld = Vec::new();
         if let Some(Value::Object(values)) = row.get_mut("values") {
             for (column, type_id) in named {
-                let sees = match type_id.as_str() {
-                    Some(type_id) => caller.may_read_type(type_id),
-                    None => caller.may_read_every_type(),
+                let source = sources.get(&column).and_then(Value::as_str);
+                let sees = match (type_id.as_str(), source) {
+                    (Some(type_id), Some(source)) if own => caller.may_read_item(type_id, source),
+                    (Some(type_id), _) => caller.may_read_type(type_id),
+                    (None, _) => caller.may_read_every_type(),
                 };
                 if !sees {
                     values.remove(&column);

@@ -24,6 +24,8 @@ const STATES: [&str; 3] = ["active", "archived", "trashed"];
 const TRANSITION_FIELDS: [&str; 2] = ["state", "from"];
 const PREVIEW_FIELDS: [&str; 1] = ["ids"];
 const TRASH_FIELDS: [&str; 2] = ["ids", "digest"];
+const TRASH_NAMED_FIELDS: [&str; 1] = ["items"];
+const NAMED_FIELDS: [&str; 2] = ["id", "version"];
 const MAX_TRASH_IDS: usize = 20;
 const MAX_QUERY_CHARS: usize = 500;
 const SUMMARIES_PAGE: i64 = 50;
@@ -196,6 +198,59 @@ pub async fn trash(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> A
         let ids = trash_ids(&sent)?;
         let digest = digest_of(&sent)?;
         write::run(&door, &who, claim, Change::Trash { ids, digest }).await
+    })
+    .await
+}
+
+fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<i64>)>> {
+    let unread = || invalid_field("items", "items must be a list of objects with an id.");
+    let Some(listed) = sent.get("items") else {
+        return Err(missing_field("items"));
+    };
+    let Some(listed) = listed.as_array() else {
+        return Err(unread());
+    };
+    if listed.is_empty() || listed.len() > MAX_TRASH_IDS {
+        return Err(invalid_field(
+            "items",
+            format!("items names from 1 to {MAX_TRASH_IDS} items."),
+        ));
+    }
+    let mut named: Vec<(String, Option<i64>)> = Vec::with_capacity(listed.len());
+    for entry in listed {
+        let Value::Object(entry) = entry else {
+            return Err(unread());
+        };
+        let entry = only_declared(entry.clone(), &NAMED_FIELDS)?;
+        let id = entry.get("id").and_then(Value::as_str).ok_or_else(unread)?;
+        check_item_id(id)?;
+        let version = match entry.get("version") {
+            None => None,
+            Some(value) => Some(value.as_i64().filter(|version| *version > 0).ok_or_else(
+                || invalid_field("items", "version must be a positive whole number."),
+            )?),
+        };
+        match named.iter().find(|(held, _)| held == id) {
+            None => named.push((id.to_string(), version)),
+            Some((_, held)) if *held != version => {
+                return Err(invalid_field(
+                    "items",
+                    "items names one item with two versions.",
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(named)
+}
+
+pub async fn trash_named(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> Answer {
+    let (door, who) = (app.clone(), caller.clone());
+    keyed(&app, &caller, sent, |claim, uri, body| async move {
+        query::only(&uri, &[])?;
+        let sent = only_declared(body.object(Bag::Whole)?, &TRASH_NAMED_FIELDS)?;
+        let named = named_items(&sent)?;
+        write::run(&door, &who, claim, Change::TrashNamed { named }).await
     })
     .await
 }

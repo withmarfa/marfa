@@ -272,7 +272,11 @@ pub async fn manage(app: &Arc<App>, caller: &Caller, arguments: Map<String, Valu
         ));
     };
     let body = Map::from_iter([("active".to_string(), active.clone())]);
-    let update = Update::from_body(&body)?;
+    let mut update = Update::from_body(&body)?;
+    update.version = hooks::get(app, caller, id.clone())
+        .await?
+        .get("version")
+        .and_then(Value::as_i64);
     let changed = hooks::update(app, caller, id, update).await?;
     let mut shown = changed;
     if let Some(object) = shown.as_object_mut() {

@@ -1204,15 +1204,31 @@ If `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` is refused with `409 v
 
 ### `events/webhook-version-current`
 
-When `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names the subscription's current `version`, the server MUST apply the change as one that names none.
+When `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names the subscription's current `version`, the server MUST apply the change.
 
 **Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
-### `events/webhook-version-unchecked`
+### `events/webhook-version-required`
 
-When `PATCH /webhooks/{id}` or `POST /webhooks/{id}/secret` names no `version`, the server MUST apply the change whatever the subscription's version.
+If `PATCH /webhooks/{id}` names no `version`, then the server MUST answer `400 missing_required_field` with `details.field` `version`.
 
-**Tests:** `compliance/webhook-delivery.test.ts › changes a subscription whose version the change names, and refuses a stale version with 409 version_conflict, changing nothing`, `compliance/webhooks.test.ts › updates the url, events, type filter and active flag in place`, `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
+**Reason:** a writer that names none can overwrite another writer's change without either being told.
+
+**Tests:** `compliance/webhook-delivery.test.ts › refuses a change that names no version with 400 missing_required_field, changing nothing`.
+
+### `events/webhook-version-required-unchanged`
+
+If the server refuses a `PATCH /webhooks/{id}` because it names no `version`, then the server MUST leave the subscription as it was.
+
+**Tests:** `compliance/webhook-delivery.test.ts › refuses a change that names no version with 400 missing_required_field, changing nothing`.
+
+### `events/webhook-secret-version-absent`
+
+When `POST /webhooks/{id}/secret` names no `version`, the server MUST replace the secret whatever the subscription's version.
+
+**Reason:** a replacement changes only the secret, and an owner whose secret leaked must be able to replace it without first reading the subscription.
+
+**Tests:** `compliance/webhook-secret.test.ts › advances the version, refuses a stale one with 409 version_conflict and takes one that names none`.
 
 ### `events/webhook-version-invalid`
 
@@ -2290,6 +2306,7 @@ Each entry names what it records in `action`. The first table gives the `action`
 | `item.transition`            | A transition moves an item to another state.                                    | `data`         |
 | `item.delete`                | A delete moves an item to the bin.                                              | `data`         |
 | `items.trash`                | A request moves items to the bin by their IDs.                                  | `data`         |
+| `items.trash_named`          | A request moves only the items it names to the bin.                             | `data`         |
 | `item.restore`               | A restore takes an item out of the bin.                                         | `data`         |
 | `item.purge`                 | A purge destroys an item.                                                       | `data`         |
 | `items.bulk`                 | A write of `POST /items/bulk` commits an entry or an atomic page.               | `data`         |

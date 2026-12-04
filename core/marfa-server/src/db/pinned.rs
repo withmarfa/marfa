@@ -138,8 +138,13 @@ const PINS: &[Pin] = &[
     },
     Pin {
         version: 26,
+        file: "9e51ec8824ca811d51e9187b5a492edd01338bbd07602328b68a8d3217e485df",
+        holds: "a9fa22635f00a1316c08453bddb37c4cdb392423b20ee01ae4c787caa28eed2e",
+    },
+    Pin {
+        version: 27,
         file: "8c5119e5847eb0218e18d5c3ceab3e91801249af4614dddc1d03981d72b45a29",
-        holds: "aa5017a99c57b41ee035e988a45a3b5f831c730baf79f7c330bc09ddde0e9db0",
+        holds: "23cf03049251941db57cecc2345e658b5c916da7467f742dddef447fdcff8adc",
     },
 ];
 
@@ -275,11 +280,13 @@ fn a_migration_without_done_is_caught_when_it_cannot_run_twice() {
         version: 99,
         sql: "ALTER TABLE a ADD COLUMN b TEXT;",
         done: None,
+        fill: None,
     };
     let made = Migration {
         version: 98,
         sql: "-- note\nCREATE INDEX a_b ON a (b); /* x */",
         done: None,
+        fill: None,
     };
     let safe = Migration {
         version: 97,
@@ -287,26 +294,31 @@ fn a_migration_without_done_is_caught_when_it_cannot_run_twice() {
               /* RENAME\n   DROP COLUMN */\nCREATE  INDEX\n  IF NOT EXISTS c ON a (b);\n\
               DROP INDEX IF EXISTS c;",
         done: None,
+        fill: None,
     };
     let renamed = Migration {
         version: 96,
         sql: "ALTER TABLE a RENAME TO b;",
         done: None,
+        fill: None,
     };
     let dropped = Migration {
         version: 95,
         sql: "DROP TRIGGER t;",
         done: None,
+        fill: None,
     };
     let quoted = Migration {
         version: 94,
         sql: "UPDATE a SET b = 'https://*.example -- x', renamed_at = 1;\nCREATE TABLE c (d TEXT);",
         done: None,
+        fill: None,
     };
     let named = Migration {
         version: 93,
         sql: "UPDATE a SET renamed_at = '/* ADD COLUMN */';",
         done: None,
+        fill: None,
     };
     assert_eq!(
         missing_done(&[added, made, safe, renamed, dropped, quoted, named]),

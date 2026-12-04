@@ -1,5 +1,6 @@
 pub mod bulk;
 mod placed;
+mod placement_names;
 mod read;
 mod rows;
 pub mod write;
@@ -14,6 +15,7 @@ use super::items::with_properties;
 use super::refusal::{Code, Refusal, Result};
 
 pub use placed::{Directory, Tree, directories, under_names};
+pub(crate) use placement_names::{Named, fill as fill_placement_names, paths_of, placed_as};
 pub use read::{Blocks, ItemListing, Listing, Reach, get, list, of_item};
 pub(crate) use read::{counts, hydrate};
 pub use rows::End;
@@ -116,6 +118,16 @@ pub fn from_type_and_source(tx: &Transaction<'_>, id: &str) -> Result<Option<(St
 
 pub fn count_of_type(tx: &Transaction<'_>, edge_type: &str) -> Result<i64> {
     rows::count_of_type(tx, edge_type)
+}
+
+pub(crate) fn targets_of(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Result<Vec<String>> {
+    let found = rows::leaving(tx, id, edge_type)?;
+    Ok(found.into_iter().map(|edge| edge.to_id).collect())
+}
+
+pub(crate) fn sources_of(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Result<Vec<String>> {
+    let found = rows::arriving(tx, id, edge_type)?;
+    Ok(found.into_iter().map(|edge| edge.from_id).collect())
 }
 
 pub fn to_types(tx: &Transaction<'_>, edge_type: &str) -> Result<Vec<String>> {

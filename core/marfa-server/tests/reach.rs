@@ -360,11 +360,16 @@ async fn a_type_registered_given_another_parent_or_deleted_moves_the_reach() {
             Some(simple("acme.leaf", Some("acme.top"))),
         )
         .await;
+    let revision = async || {
+        let read = instance.local(Method::GET, "/types/acme.leaf", None).await;
+        read.body["revision"].clone()
+    };
     assert!(
         !instance
             .moves(async {
                 let mut kept = simple("acme.leaf", Some("acme.top"));
                 kept["label"] = json!("Leaf");
+                kept["revision"] = revision().await;
                 instance
                     .local(Method::PUT, "/types/acme.leaf", Some(kept))
                     .await;
@@ -375,12 +380,10 @@ async fn a_type_registered_given_another_parent_or_deleted_moves_the_reach() {
     assert!(
         instance
             .moves(async {
+                let mut moved = simple("acme.leaf", Some("acme.other"));
+                moved["revision"] = revision().await;
                 instance
-                    .local(
-                        Method::PUT,
-                        "/types/acme.leaf",
-                        Some(simple("acme.leaf", Some("acme.other"))),
-                    )
+                    .local(Method::PUT, "/types/acme.leaf", Some(moved))
                     .await;
             })
             .await,
@@ -389,9 +392,9 @@ async fn a_type_registered_given_another_parent_or_deleted_moves_the_reach() {
     assert!(
         instance
             .moves(async {
-                instance
-                    .local(Method::DELETE, "/types/acme.leaf", None)
-                    .await;
+                let read = revision().await;
+                let path = format!("/types/acme.leaf?revision={}", read.as_str().unwrap());
+                instance.local(Method::DELETE, &path, None).await;
             })
             .await,
         "a deletion"

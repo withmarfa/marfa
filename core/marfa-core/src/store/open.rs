@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 15;
+pub const SCHEMA_VERSION: i64 = 16;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -22,7 +22,22 @@ pub(super) const UPGRADES: &[&str] = &[
     HOLDS_WAIT_ON,
     MADE_FOR_AND_ORDER,
     CLAIM_ANCHOR,
+    TRASH_NAMED_KIND,
 ];
+
+// SQLite cannot alter a CHECK; editing the stored statement is its own way to
+// loosen one (https://www.sqlite.org/lang_altertable.html). The table made and
+// dropped after moves the schema cookie, so other connections read it again.
+const TRASH_NAMED_KIND: &str = "
+PRAGMA writable_schema = ON;
+UPDATE sqlite_schema
+  SET sql = replace(sql, '''delete_item'',', '''delete_item'',
+      ''trash_named_item'',')
+  WHERE type = 'table' AND name = 'queue';
+PRAGMA writable_schema = RESET;
+CREATE TABLE schema_moved (only INTEGER);
+DROP TABLE schema_moved;
+";
 
 const JOURNAL_BY_ITEM: &str = "
 ALTER TABLE folder_journal RENAME TO folder_journal_before;
@@ -127,7 +142,7 @@ ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if found == SCHEMA_VERSION {
+    if found == SCHEMA_VERSION || found == 15 {
         Some((&[], ""))
     } else if found == 14 {
         Some((&["unanswered_sent_at", "claim_anchor"], ""))

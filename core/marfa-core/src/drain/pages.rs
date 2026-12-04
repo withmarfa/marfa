@@ -356,7 +356,7 @@ fn led<'a>(standing: &Standing<'a, '_>) -> HashSet<&'a str> {
                 links.insert((from, to, kind));
             }
         } else {
-            bins |= row.kind == WriteKind::DeleteItem
+            bins |= row.kind.deletes_item()
                 || (row.kind == WriteKind::TransitionItem
                     && row.body.get("state").and_then(serde_json::Value::as_str)
                         == Some(ItemState::Trashed.as_str()));

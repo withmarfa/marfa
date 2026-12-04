@@ -28,6 +28,8 @@ pub enum WebhooksCommand {
         id: String,
     },
     /// Change a subscription's URL, events, type filter or whether it is active.
+    ///
+    /// The change names the version of the subscription it was made over, and is refused if the subscription has changed since. Without `--version`, the command reads it just before it writes.
     Update(WebhookUpdateArgs),
     /// Replace a subscription's signing secret. The new one is answered once.
     ///
@@ -121,6 +123,9 @@ pub struct WebhookUpdateArgs {
     /// Pause deliveries.
     #[arg(long)]
     pub inactive: bool,
+    /// The version of the subscription you read.
+    #[arg(long)]
+    pub version: Option<i64>,
 }
 
 pub fn create_request(args: &WebhookCreateArgs) -> Request {
@@ -155,6 +160,7 @@ pub fn update_request(args: &WebhookUpdateArgs) -> Request {
     if args.inactive {
         body.insert("active".into(), Value::Bool(false));
     }
+    insert_opt(&mut body, "version", args.version);
     Request::patch(&["webhooks", &args.id]).json(Value::Object(body))
 }
 
@@ -180,7 +186,15 @@ pub fn redeliver_request(id: &str, delivery_id: &str) -> Request {
     Request::post(&["webhooks", id, "deliveries", delivery_id, "redeliver"])
 }
 
-pub fn run(command: WebhooksCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
+pub fn run(mut command: WebhooksCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
+    if let WebhooksCommand::Update(args) = &mut command
+        && args.version.is_none()
+    {
+        args.version = remote
+            .json(&get_request(&args.id))?
+            .get("version")
+            .and_then(Value::as_i64);
+    }
     let request = match &command {
         WebhooksCommand::Create(args) => create_request(args),
         WebhooksCommand::List => list_request(),

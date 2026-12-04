@@ -216,12 +216,11 @@ async function answer(path: string, response: ServerResponse): Promise<void> {
     send(200, latest(), "application/json");
   } else if (plan.files?.[path] !== undefined) {
     send(200, plan.files[path], "application/octet-stream");
-  } else if (path.startsWith("/repos/withmarfa/marfa/attestations/")) {
-    const proof =
-      plan.proof ??
-      (path === proofPath(plan.checksums)
-        ? { status: 200, body: proofOf(plan.made, plan.checksums) }
-        : { status: 404, body: "" });
+  } else if (path === proofPath(RELEASE)) {
+    const proof = plan.proof ?? {
+      status: 200,
+      body: proofOf(plan.made, plan.checksums),
+    };
     if (proof.location === undefined) {
       send(proof.status, proof.body, "application/json");
     } else {
@@ -551,7 +550,7 @@ it(
     // before the archive.
     expect(paths.filter((path) => path !== "/latest")).toEqual([
       `${DOWNLOADS}/marfa-${RELEASE}-checksums.txt`,
-      proofPath(made.checksums),
+      proofPath(RELEASE),
       `${DOWNLOADS}/${archiveName()}`,
     ]);
   },
@@ -700,26 +699,21 @@ it(
   async () => {
     const install = await failing();
     const answers: [string, { status: number; body: string }, RegExp][] = [
-      ["no attestation", { status: 404, body: "" }, /has no proof/],
+      ["no proof file", { status: 404, body: "" }, /has no proof/],
+      ["an empty file", { status: 200, body: "" }, /does not hold/],
       [
-        "an empty list",
-        { status: 200, body: `{"attestations":[]}` },
-        /has no proof/,
+        "a file that is not a proof",
+        { status: 200, body: "{}" },
+        /does not hold/,
       ],
-      [
-        "a proof given only as a link",
-        {
-          status: 200,
-          body: `{"attestations":[{"bundle":null,"bundle_url":"${origin()}/elsewhere"}]}`,
-        },
-        /does not carry the proof itself/,
-      ],
+      ["a page", { status: 200, body: "<html>" }, /does not hold/],
     ];
     for (const [what, proof, reason] of answers) {
       await offer(install, GOOD, { proof });
+      paths = [];
       await refusedUnrun(install, reason, what);
+      expect(paths, what).toContain(proofPath(RELEASE));
       expect(archiveRequests(), what).toBe(0);
-      expect(paths, what).not.toContain("/elsewhere");
     }
     await provenReaches(install);
   },
@@ -764,24 +758,7 @@ it(
     };
     await refusedUnrun(install, /not a record of how a build/, "a predicate");
 
-    // The witness: one proof that passes is enough beside one that does not.
-    await offer(install, { ...GOOD, canOpen: "refuses" });
-    const passing = JSON.parse(proofOf(plan.made)) as {
-      attestations: unknown[];
-    };
-    const branch = JSON.parse(
-      proofOf(plan.made, undefined, wrong["a branch"]),
-    ) as { attestations: unknown[] };
-    plan.proof = {
-      status: 200,
-      body: JSON.stringify({
-        attestations: [...branch.attestations, ...passing.attestations],
-      }),
-    };
-    paths = [];
-    const reached = await endsFailed(install);
-    expect(reached.reason).toMatch(/will not run on this server's settings/);
-    expect(archiveRequests()).toBe(1);
+    await provenReaches(install);
   },
   FRESH_SERVER_TIMEOUT_MS,
 );
@@ -824,11 +801,10 @@ it(
   async () => {
     const install = await failing();
     const answers: [number, string, RegExp][] = [
-      [403, "", /asked it too often/],
-      [429, "", /asked it too often/],
+      [403, "", /could not be fetched.*answered 403/],
+      [429, "", /could not be fetched.*answered 429/],
       [500, "", /could not be fetched.*answered 500/],
       [200, " ".repeat((4 << 20) + 1), /larger than a proof is/],
-      [200, "<html>", /was not a list of proofs/],
     ];
     for (const [status, body, reason] of answers) {
       await offer(install, GOOD, { proof: { status, body } });
@@ -859,7 +835,7 @@ it(
 );
 
 it(
-  "verifies the proof GitHub holds for a published release with Sigstore, and refuses a checksum file it does not cover",
+  "verifies a published release's proof with Sigstore, and refuses a checksum file it does not cover",
   async () => {
     // A server of its own, with no stand-in for Sigstore.
     const install = await installed("updates-swap-sigstore", "sigstore");
@@ -874,10 +850,7 @@ it(
       );
     const published = "0.0.121";
     const sums = recorded(`release-${published}-checksums.txt`);
-    const proof = {
-      status: 200,
-      body: recorded(`release-${published}-attestations.json`),
-    };
+    const proof = recorded(`release-${published}-checksums.txt.sigstore.json`);
     const downloads = `/withmarfa/marfa/releases/download/v${published}`;
     const sumsPath = `${downloads}/marfa-${published}-checksums.txt`;
     const archivePath = `${downloads}/marfa-${published}-${platformName()}.tar.gz`;
@@ -885,8 +858,11 @@ it(
       await offer(install, GOOD, {
         announce: published,
         checksums,
-        proof,
-        files: { [sumsPath]: checksums, [archivePath]: "not the archive" },
+        files: {
+          [sumsPath]: checksums,
+          [proofPath(published)]: proof,
+          [archivePath]: "not the archive",
+        },
       });
       paths = [];
       const previous = await finishedAt(install);
@@ -900,7 +876,7 @@ it(
     // The proof holds, so the archive is downloaded, and it is not the one the
     // release published.
     expect(await serve(sums)).toMatch(/does not match the release's checksum/);
-    expect(paths).toContain(proofPath(sums));
+    expect(paths).toContain(proofPath(published));
     expect(paths).toContain(archivePath);
 
     const altered = sums.replace(/^[0-9a-f]/, (first) =>
@@ -908,7 +884,7 @@ it(
     );
     expect(altered).not.toBe(sums);
     expect(await serve(altered)).toMatch(/proof .* does not hold/);
-    expect(paths).toContain(proofPath(altered));
+    expect(paths).toContain(proofPath(published));
     expect(paths).not.toContain(archivePath);
     expectUnchanged(install, "a proof that does not hold");
     expect(install.runs()).toEqual([]);

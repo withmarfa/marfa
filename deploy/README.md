@@ -20,7 +20,7 @@ The two programs must be the same release. `marfa` finds `marfa-server` only bes
 
 ## Verify a download
 
-Each release has a build attestation for its three archives and its checksum file: a signed statement that the release workflow of this repository built the file from the release's commit. The checksum file comes from the same release as the archives, so it shows that a download is intact but not who built it. Verify the archive with the [GitHub CLI](https://cli.github.com/), in the folder that holds it:
+Each release has a build attestation for its three archives and its checksum file: a signed statement that the release workflow of this repository built the file from the release's commit. The release also publishes that attestation's Sigstore bundle as `marfa-<version>-checksums.txt.sigstore.json`, which a server's own update verifies. The checksum file comes from the same release as the archives, so it shows that a download is intact but not who built it. Verify the archive with the [GitHub CLI](https://cli.github.com/), in the folder that holds it:
 
 ```bash
 gh attestation verify marfa-<version>-linux-x86_64.tar.gz \

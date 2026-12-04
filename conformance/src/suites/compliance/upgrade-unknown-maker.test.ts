@@ -529,11 +529,17 @@ describe("a key of unknown maker after an upgrade", () => {
         label: "Guided",
         ...(guidance === undefined ? {} : { guidance }),
       });
-      const put = (server: Upgraded, guidance?: string) =>
-        server.answer(WORKING_KEY, `/types/${GUIDED}`, {
+      const put = async (server: Upgraded, guidance?: string) => {
+        const read = await server.answer(WORKING_KEY, `/types/${GUIDED}`);
+        return server.answer(WORKING_KEY, `/types/${GUIDED}`, {
           method: "PUT",
-          body: { id: GUIDED, ...body(guidance) },
+          body: {
+            id: GUIDED,
+            revision: read.body.revision,
+            ...body(guidance),
+          },
         });
+      };
       const add = (server: Upgraded, id: string, guidance?: string) =>
         server.answer(WORKING_KEY, "/types", {
           method: "POST",

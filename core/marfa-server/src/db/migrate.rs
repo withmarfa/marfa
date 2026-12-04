@@ -9,6 +9,8 @@ pub struct Migration {
     pub sql: &'static str,
     /// A query that returns true when an unfinished file already has this migration's changes.
     pub done: Option<&'static str>,
+    // Run after `sql`, in its transaction, for what SQL cannot compute.
+    pub fill: Option<fn(&Connection) -> rusqlite::Result<()>>,
 }
 
 pub const MIGRATIONS: &[Migration] = &[
@@ -16,6 +18,7 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         sql: include_str!("migrations/0001_baseline.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 2,
@@ -24,17 +27,20 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('oauth_consents') \
              WHERE name = 'login_after')",
         ),
+        fill: None,
     },
     // Removing a key twice changes nothing, so no `done` check.
     Migration {
         version: 3,
         sql: include_str!("migrations/0003_remove_compatible_with.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 4,
         sql: include_str!("migrations/0004_plugins.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'plugins')"),
+        fill: None,
     },
     Migration {
         version: 5,
@@ -43,6 +49,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('api_keys') \
              WHERE name = 'made_by_client')",
         ),
+        fill: None,
     },
     Migration {
         version: 6,
@@ -51,6 +58,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('api_keys') \
              WHERE name = 'made_by_host')",
         ),
+        fill: None,
     },
     Migration {
         version: 7,
@@ -58,22 +66,26 @@ pub const MIGRATIONS: &[Migration] = &[
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'plugin_connector_settings')",
         ),
+        fill: None,
     },
     // Every statement names IF NOT EXISTS, so running it twice changes nothing.
     Migration {
         version: 8,
         sql: include_str!("migrations/0008_connector_mappings.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 9,
         sql: include_str!("migrations/0009_cloud_link.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 10,
         sql: include_str!("migrations/0010_connector_sign_ins.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'connector_sign_ins')"),
+        fill: None,
     },
     Migration {
         version: 11,
@@ -82,6 +94,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugin_connectors') \
              WHERE name = 'paused')",
         ),
+        fill: None,
     },
     Migration {
         version: 12,
@@ -90,11 +103,13 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') \
              WHERE name IN ('origin_port', 'origin_socket'))",
         ),
+        fill: None,
     },
     Migration {
         version: 13,
         sql: include_str!("migrations/0013_connector_former_targets.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 14,
@@ -103,6 +118,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('oauth_device_codes') \
              WHERE name = 'checked_by')",
         ),
+        fill: None,
     },
     Migration {
         version: 15,
@@ -111,11 +127,13 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') \
              WHERE name = 'failing_since')",
         ),
+        fill: None,
     },
     Migration {
         version: 16,
         sql: include_str!("migrations/0016_table_row_keys.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 17,
@@ -124,11 +142,13 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') \
              WHERE name = 'state_writer_kind')",
         ),
+        fill: None,
     },
     Migration {
         version: 18,
         sql: include_str!("migrations/0018_blob_holders.sql"),
         done: None,
+        fill: None,
     },
     Migration {
         version: 19,
@@ -137,6 +157,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('webhooks') \
              WHERE name = 'version')",
         ),
+        fill: None,
     },
     Migration {
         version: 20,
@@ -145,6 +166,7 @@ pub const MIGRATIONS: &[Migration] = &[
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugin_connectors') \
              WHERE name = 'sandbox_start_sequence')",
         ),
+        fill: None,
     },
     Migration {
         version: 21,
@@ -152,6 +174,7 @@ pub const MIGRATIONS: &[Migration] = &[
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('cloud_link') WHERE name = 'origin_socket')",
         ),
+        fill: None,
     },
     Migration {
         version: 22,
@@ -159,11 +182,13 @@ pub const MIGRATIONS: &[Migration] = &[
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('backup_state') WHERE name = 'lost')",
         ),
+        fill: None,
     },
     Migration {
         version: 23,
         sql: include_str!("migrations/0023_archived_copies.sql"),
         done: Some("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'archived_manifests')"),
+        fill: None,
     },
     Migration {
         version: 24,
@@ -171,20 +196,30 @@ pub const MIGRATIONS: &[Migration] = &[
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'connector_sign_in_refusals')",
         ),
+        fill: None,
     },
     // Every statement names IF NOT EXISTS, so running it twice changes nothing.
     Migration {
         version: 25,
         sql: include_str!("migrations/0025_table_rows_recording.sql"),
         done: None,
+        fill: None,
     },
+    // Every statement names IF NOT EXISTS, and the fill replaces what it already wrote.
     Migration {
         version: 26,
-        sql: include_str!("migrations/0026_app_vendor_identity.sql"),
+        sql: include_str!("migrations/0026_placement_names.sql"),
+        done: None,
+        fill: Some(crate::app::edges::fill_placement_names),
+    },
+    Migration {
+        version: 27,
+        sql: include_str!("migrations/0027_app_vendor_identity.sql"),
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('app_vendors') \
              WHERE name = 'software_id')",
         ),
+        fill: None,
     },
 ];
 
@@ -450,6 +485,9 @@ fn in_one_transaction<'a>(
             continue;
         }
         tx.execute_batch(migration.sql)?;
+        if let Some(fill) = migration.fill {
+            fill(&tx)?;
+        }
     }
     let dangling: Vec<(String, String, i64)> = tx
         .prepare(

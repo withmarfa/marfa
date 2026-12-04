@@ -160,6 +160,61 @@ describe("types and edge types", () => {
     expect(gone.envelope.error.code).toBe("not_found");
   });
 
+  it("moves only what a dry run showed, by the confirm it printed", async () => {
+    const name = unique("climove").replace(/-/g, "");
+    const from = `user.${name}from`;
+    const to = `user.${name}to`;
+    for (const id of [from, to]) {
+      await c.cli.json([
+        "types",
+        "register",
+        "--body",
+        JSON.stringify({ id, fields: { title: { type: "string" } } }),
+      ]);
+      trackType(c.ctx, id);
+    }
+    const create = async () => {
+      const made = await c.cli.json<ItemEnvelope>([
+        "items",
+        "create",
+        "--type",
+        from,
+        "--properties",
+        JSON.stringify({ title: "t" }),
+      ]);
+      trackItem(c.ctx, made.item.id);
+    };
+    const printed = async () => {
+      const dry = await c.cli.run(["types", "move", from, to, "--dry-run"]);
+      expect(dry.code, dry.stderr).toBe(0);
+      const confirm = /--confirm ([0-9a-f]{64})/.exec(dry.stdout)?.[1];
+      expect(confirm, dry.stdout).toBeDefined();
+      return confirm!;
+    };
+
+    await create();
+    const stale = await printed();
+    await create();
+    const refused = await c.cli.refused([
+      "types",
+      "move",
+      from,
+      to,
+      "--confirm",
+      stale,
+    ]);
+    expect(refused.envelope.error.server?.code).toBe("confirmation_stale");
+    const moved = await c.cli.json<{ result: { succeeded: number } }>([
+      "types",
+      "move",
+      from,
+      to,
+      "--confirm",
+      await printed(),
+    ]);
+    expect(moved.result.succeeded).toBe(2);
+  });
+
   it("lists the shipped edge types and registers and removes one of its own", async () => {
     const listed = await c.cli.json<unknown>(["edge-types", "list"]);
     expect(JSON.stringify(listed)).toContain("references");

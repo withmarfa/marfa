@@ -207,18 +207,23 @@ describe("a type's revision", () => {
     expect(await revisionOf(child)).not.toBe(before);
   });
 
-  it("is never stored: a write answers the same revision whether or not it names one, and a revision in the body is dropped", async () => {
+  it("is never stored: a write that names it leaves the revision the same content has without it, and a revision in the body is dropped", async () => {
     const id = await register();
     const read = await revisionOf(id);
 
     const named = await withDescription(id, "Same.", read);
     expect(named.status, JSON.stringify(named.error)).toBe(200);
-    const bare = await withDescription(id, "Same.");
-    expect(bare.status, JSON.stringify(bare.error)).toBe(200);
-    expect(bare.data.revision).toBe(named.data.revision);
     expect(named.data.revision).not.toBe(read);
-    expect("revision" in (await client.getType(id)).data).toBe(true);
-    expect((await client.getType(id)).data.revision).toBe(bare.data.revision);
+    expect(await revisionOf(id)).toBe(named.data.revision);
+
+    // The registered content again, in a body that names a revision it did not have then.
+    const back = await client.replaceType(id, {
+      id,
+      fields: { heading: { type: "string" } },
+      revision: named.data.revision,
+    });
+    expect(back.status, JSON.stringify(back.error)).toBe(200);
+    expect(back.data.revision).toBe(read);
 
     const blank = await withDescription(id, "Same.", "");
     expect(blank.status).toBe(409);
@@ -230,13 +235,43 @@ describe("a type's revision", () => {
     expect(numeric.error?.error.code).toBe("validation_error");
   });
 
-  it("is not checked when a write names none", async () => {
+  it("refuses a replacement and a delete that name no revision with 400 missing_required_field, changing nothing", async () => {
     const id = await register();
     const read = await revisionOf(id);
-    expect((await withDescription(id, "One.", read)).status).toBe(200);
-    const unconditional = await withDescription(id, "Two.");
-    expect(unconditional.status, JSON.stringify(unconditional.error)).toBe(200);
-    expect((await client.getType(id)).data.description).toBe("Two.");
+    const definition = {
+      id,
+      description: "Unread.",
+      fields: { heading: { type: "string" } },
+    };
+
+    for (const [method, path] of [
+      ["PUT", `/types/${id}`],
+      ["PUT", `/types/${id}?force=true`],
+      ["DELETE", `/types/${id}`],
+      ["DELETE", `/types/${id}?force=true`],
+    ] as const) {
+      const refused = await client.rawRequest(path, {
+        method,
+        ...(method === "PUT" && { body: definition }),
+      });
+      expect(refused.status, `${method} ${path}`).toBe(400);
+      expect(refused.error?.error.code).toBe("missing_required_field");
+      expect(refused.error?.error.details?.field).toBe("revision");
+      await expectMatchesSchema(method, "/types/{id}", 400, refused.error);
+    }
+    expect(await revisionOf(id)).toBe(read);
+
+    // The witness: the same writes naming it are taken.
+    const replaced = await client.rawRequest<TypeSchema>(`/types/${id}`, {
+      method: "PUT",
+      body: { ...definition, revision: read },
+    });
+    expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
+    const removed = await client.rawRequest(
+      `/types/${id}?revision=${replaced.data.revision}`,
+      { method: "DELETE" },
+    );
+    expect(removed.status, JSON.stringify(removed.error)).toBe(200);
   });
 
   it("makes DELETE /types/{id} refuse a stale revision and keep the type, and delete on the current one", async () => {

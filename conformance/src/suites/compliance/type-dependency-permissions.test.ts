@@ -14,7 +14,16 @@ afterAll(async () => {
   await server?.stop();
 });
 
-async function send(key: string, method: string, path: string, body?: unknown) {
+async function send(key: string, method: string, path: string, body?: object) {
+  // A replacement or a delete names the `revision` the type has now, as the command line reads it.
+  if ((method === "PUT" || method === "DELETE") && path.startsWith("/types/")) {
+    const read = await fetch(`${server.apiUrl}${path}`, {
+      headers: { Authorization: `Bearer ${server.workingKey}` },
+    });
+    const { revision } = (await read.json()) as { revision?: string };
+    if (method === "PUT") body = { ...body, revision };
+    else if (revision !== undefined) path = `${path}?revision=${revision}`;
+  }
   const response = await fetch(`${server.apiUrl}${path}`, {
     method,
     headers: {

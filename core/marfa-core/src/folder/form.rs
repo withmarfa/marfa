@@ -9,11 +9,11 @@ use super::edge_types::EdgeTypes;
 use super::placement::{self, PLACEMENT_EDGE, Withheld};
 use super::{BoundFiles, Folder, Scanned, fields, preserve, state};
 use crate::Result;
-use crate::body::embed::carries_frontmatter;
 use crate::body::resolve::Names;
 use crate::model::{EdgeEdit, WriteKind};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::number::same_value;
+use marfa_rules::resolve::carries_frontmatter;
 
 pub(super) const FORM_PROPERTY: &str = "form";
 

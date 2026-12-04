@@ -179,6 +179,9 @@ pub enum Change {
         ids: Vec<String>,
         digest: Option<String>,
     },
+    TrashNamed {
+        named: Vec<(String, Option<i64>)>,
+    },
     Restore {
         id: String,
         version: Option<i64>,
@@ -238,6 +241,7 @@ impl Change {
                 ..
             } => "item.delete",
             Change::Trash { .. } => "items.trash",
+            Change::TrashNamed { .. } => "items.trash_named",
             Change::Restore { .. }
             | Change::Owner {
                 act: OwnerAct::Restore,
@@ -953,6 +957,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             } => self.transition(&id, &state, from.as_deref(), version),
             Change::Delete { id, version } => self.delete(id, version),
             Change::Trash { ids, digest } => self.trash(ids, digest.as_deref()),
+            Change::TrashNamed { named } => self.trash_named(named),
             Change::Restore { id, version } => self.restore(&id, version),
             Change::Purge { id, version } => self.purge(id, version),
             Change::Owner { act, id, version } => {
@@ -1020,11 +1025,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             disclosed: true,
             import,
         });
-        if caller.holds_source(name)
-            || (import
-                && caller.names_imports()
-                && !sources::import_held(self.unit.tx(), name, &self.unit.at)?)
-        {
+        if caller.may_name_source(self.unit.tx(), name, &self.unit.at)? {
             return Ok(name.to_string());
         }
         Err(source_forbidden(name, true))
@@ -1044,12 +1045,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn refuse_unlisted_source(&self, type_id: &str, source: &str) -> Result<()> {
-        let Some(allowed) = self.caller().levers()?.allowed_sources(type_id) else {
-            return Ok(());
-        };
-        if allowed.iter().any(|name| name == source) {
+        let holding = self.caller().levers()?;
+        if holding.admits(type_id, source) {
             return Ok(());
         }
+        let allowed = holding.allowed_sources(type_id).unwrap_or_default();
         Err(Refusal::new(
             Code::Forbidden,
             format!("Source \"{source}\" is not in the allow-list for type {type_id}"),
@@ -1331,6 +1331,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             }
             return self.acknowledge(&row);
         }
+        self.caller().require_item_creation(&put.type_id, &source)?;
         self.refuse_unlisted_source(&put.type_id, &source)?;
         refuse_version_missing(&put)?;
         self.create(put, &source)
@@ -1459,8 +1460,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let moving = to.is_some_and(|declared| declared != row.type_id);
         if moving {
             if let Some(destination) = update.type_id.as_deref() {
-                self.gate()
-                    .type_gate_under(destination, Some(&row.source))?;
+                self.gate().moving_to(&row, destination)?;
             }
         } else if let Some(declared) = update.type_id.as_deref() {
             require_declared(declared, &row)?;
@@ -2422,6 +2422,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             stale_read_tags(self.unit.tx(), None, read)?;
         }
         refuse_uncreatable(&put)?;
+        self.caller().require_item_creation(&put.type_id, source)?;
         Ok(Entered::Created(self.created(put, source)?.id))
     }
 
@@ -2435,8 +2436,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     ) -> Result<Landing> {
         let moving = retype && put.type_id != row.type_id;
         if moving {
-            self.gate()
-                .type_gate_under(&put.type_id, Some(&row.source))?;
+            self.gate().moving_to(&row, &put.type_id)?;
         } else {
             refuse_other_type(&row, &put.type_id, named_by_id)?;
         }
@@ -2611,6 +2611,24 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done_ok())
     }
 
+    fn trash_named(&self, named: Vec<(String, Option<i64>)>) -> Result<Done> {
+        let asked: Vec<Asked> = named
+            .into_iter()
+            .map(|(id, version)| Asked { id, version })
+            .collect();
+        let plan = plan::plan(&self.gate(), Act::BinAlone, &asked)?;
+        let moved = self.moved_to_bin(&plan.moving)?;
+        for item in &moved {
+            self.announce("item.trashed", item)?;
+        }
+        let ids: Vec<&str> = asked.iter().map(|asked| asked.id.as_str()).collect();
+        self.unit.audit_set(
+            "items.trash_named",
+            Some(json!({ "ids": ids, "trashed": moved.len() })),
+        )?;
+        Ok(done_ok())
+    }
+
     fn restore(&self, id: &str, version: Option<i64>) -> Result<Done> {
         let row = self.lifecycle_row(id, version)?;
         if row.state != "trashed" {
@@ -2766,7 +2784,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let gate = self.gate();
         let row = gate.readable_row(&selected.id)?;
         gate.row_gate(&row)?;
-        gate.type_gate_under(to, Some(&row.source))?;
+        gate.moving_to(&row, to)?;
         self.change_row(
             row,
             Writing {
@@ -2835,8 +2853,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
 
     fn settle(&self, type_id: &str, keys: &Keys, settled_at: &str) -> Result<Done> {
         check_keys(&self.catalog, type_id, Some(keys))?;
+        // A tombstone is settled under the key's own source, so only that source takes the mapping.
         let under = match keys {
-            Keys::Natural { source, .. } => Some(source.as_str()),
+            Keys::Natural { source, .. } => {
+                Some(source.as_str()).filter(|source| *source == self.caller().own_source())
+            }
             Keys::Links(_) => None,
         };
         self.gate().type_gate_under(type_id, under)?;

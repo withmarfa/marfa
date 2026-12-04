@@ -2182,7 +2182,7 @@ When `marfa types register`, `marfa types replace` or `marfa types normalize` re
 
 ### `cli/types-guidance-no-file`
 
-When `marfa types register` or `marfa types replace` reads its definition from `--body` or from `--file -`, or from `--file PATH.json` with no entry named exactly `PATH.md` beside it (in a folder the CLI can list, a file `PATH.MD` is not that entry, on any file system), the CLI MUST send the definition as it is.
+When `marfa types register` or `marfa types replace` reads its definition from `--body` or from `--file -`, or from `--file PATH.json` with no entry named exactly `PATH.md` beside it (in a folder the CLI can list, a file `PATH.MD` is not that entry, on any file system), the CLI MUST send the definition as it is, but for the `revision` a replacement names (`cli/types-replace-revision`, `cli/types-replace-revision-given`).
 
 **Reason:** a replacement without guidance removes it (`types/guidance-replace-permission`), so the command adds nothing the author did not write.
 
@@ -2227,6 +2227,82 @@ If the entry `PATH.md` beside `--file PATH.json` cannot be read, is not UTF-8, s
 When `marfa types get` reads a type that has guidance or ancestors that carry guidance, the CLI MUST print the type's `guidance` and its `ancestor_guidance`, as JSON members under `--json` and as text otherwise.
 
 **Tests:** `device/types-guidance-live.test.ts › prints a type's guidance and its ancestors' as members under --json and as text otherwise`.
+
+## Writes that name what they change
+
+The server takes a type replacement or delete only with the type's `revision` (`types/revision-required`), and a webhook change only with its `version` (`events/webhook-version-required`).
+
+### `cli/types-replace-revision`
+
+When `marfa types replace` is given no `--revision` and a definition that names no `revision`, the CLI MUST send as the definition's `revision` the one `GET /types/{id}` answers it just before.
+
+**Tests:** `device/contract.test.ts › reads a type's revision before replacing it or removing it, and sends one it is given without reading`.
+
+### `cli/types-replace-revision-given`
+
+Where `marfa types replace` is given `--revision` or a definition that names a `revision`, the CLI MUST send that one, `--revision` before the definition's, without reading the type.
+
+**Reason:** the revision a person read, such as the one `types get --json` printed into the file they edited, guards against every change since then.
+
+**Tests:** `device/contract.test.ts › reads a type's revision before replacing it or removing it, and sends one it is given without reading`.
+
+### `cli/types-delete-revision`
+
+When `marfa types delete` is given no `--revision`, the CLI MUST send as the `revision` query parameter the one `GET /types/{id}` answers it just before.
+
+**Tests:** `device/contract.test.ts › reads a type's revision before replacing it or removing it, and sends one it is given without reading`.
+
+### `cli/types-revision-unread`
+
+If the read `marfa types replace` or `marfa types delete` makes is answered `409 type_chain_unresolvable` or `404 type_not_found`, then the CLI MUST send the write with no `revision`.
+
+**Reason:** such a type has none. These commands are how a type that does not read is repaired or removed (`types/revision-unread`), and the server's answer to the write says why a missing one cannot be changed.
+
+**Tests:** `device/contract.test.ts › sends the write with no revision for a type that does not read or is not there`.
+
+### `cli/webhooks-update-version`
+
+When `marfa webhooks update` is given no `--version`, the CLI MUST send as `version` the one `GET /webhooks/{id}` answers it just before.
+
+**Tests:** `device/contract.test.ts › reads a webhook's version before changing it, and sends one it is given without reading`.
+
+### `cli/webhooks-update-version-given`
+
+Where `marfa webhooks update` is given `--version`, the CLI MUST send that one without reading the webhook.
+
+**Tests:** `device/contract.test.ts › reads a webhook's version before changing it, and sends one it is given without reading`.
+
+### `cli/types-move-confirm`
+
+Where `marfa types move` is given `--confirm`, the CLI MUST send its value as the move's `confirm`.
+
+**Tests:** `cli/doors.test.ts › moves only what a dry run showed, by the confirm it printed`.
+
+### `cli/types-move-confirm-printed`
+
+When `marfa types move --dry-run` prints its answer as text, the CLI MUST print the answer's `confirm`.
+
+**Tests:** `cli/doors.test.ts › moves only what a dry run showed, by the confirm it printed`.
+
+### `cli/types-move-left-printed`
+
+When `marfa types move` prints as text a job that answers settings in `result.settings_left`, the CLI MUST name each of them.
+
+**Tests:** `device/contract.test.ts › names each setting a confirmed move left as it was`.
+
+### `cli/types-move-refused-printed`
+
+When `marfa types move` prints as text a job that answers an `error` on a setting in `result.settings_left`, the CLI MUST print that `error`'s `code` beside the setting.
+
+**Tests:** `device/contract.test.ts › says why a confirmed move left a setting its dry run showed, and exits with an error`.
+
+### `cli/types-move-refused-exit`
+
+If a job `marfa types move` waited for answers an `error` on a setting in `result.settings_left`, then the CLI MUST exit with an error.
+
+**Reason:** the person agreed to that setting's rewrite, and it still names the old type.
+
+**Tests:** `device/contract.test.ts › says why a confirmed move left a setting its dry run showed, and exits with an error`.
 
 ## Normalizing a type definition
 
@@ -2425,6 +2501,12 @@ When a caller runs `marfa --socket PATH items bin empty --confirm PURGE` and no 
 If a batch of `marfa --socket PATH items bin empty --confirm PURGE` lists a deletion that could not be confirmed, then the CLI MUST exit with a code other than `0`.
 
 **Tests:** `cli/item-summaries.test.ts › stops an uncertain bin emptying and exposes its outcome through the real socket CLI`.
+
+### `cli/trash-named-cli`
+
+When `marfa items trash-named` names items, the CLI MUST send them to `POST /items/trash-named`, giving a version to each item named as `ID@VERSION` and to no other.
+
+**Tests:** `cli/items.test.ts › trashes only the items trash-named names, judging the version after an @`.
 
 ## An app's data
 

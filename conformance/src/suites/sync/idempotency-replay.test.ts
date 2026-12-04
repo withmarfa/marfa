@@ -888,6 +888,7 @@ const DOORS = [
   "PATCH /items/{id}",
   "DELETE /items/{id}",
   "POST /items/trash",
+  "POST /items/trash-named",
   "POST /items/{id}/purge",
   "POST /items/{id}/transition",
   "POST /items/{id}/restore",
@@ -959,6 +960,12 @@ async function prepare(door: string): Promise<Prepared> {
         method,
         path: template,
         body: { ids: [(await note()).id, (await note()).id] },
+      };
+    case "POST /items/trash-named":
+      return {
+        method,
+        path: template,
+        body: { items: [{ id: (await note()).id }, { id: (await note()).id }] },
       };
     case "POST /items/{id}/purge":
       return { method, path: `/items/${(await trashed()).id}/purge` };

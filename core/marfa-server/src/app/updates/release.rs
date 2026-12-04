@@ -53,6 +53,11 @@ pub fn checksums_name(version: &str) -> String {
     format!("marfa-{version}-checksums.txt")
 }
 
+/// The Sigstore bundle the release workflow publishes beside the checksum file.
+pub fn proof_name(version: &str) -> String {
+    format!("{}.sigstore.json", checksums_name(version))
+}
+
 pub const DOWNLOADS: &str = "https://github.com";
 
 pub fn download_url(origin: &str, version: &str, name: &str) -> String {

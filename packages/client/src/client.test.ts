@@ -7,6 +7,7 @@ import {
   createClient,
   pages,
   type Page,
+  type components,
 } from "./index.js";
 
 interface Answer {
@@ -724,4 +725,37 @@ it("sends the published app grant operations and reads the disconnect answer", a
     ["DELETE", "/grants/app-1", "?revoke_keys=true"],
   ]);
   expect(await seen[1]!.json()).toEqual(choice);
+});
+
+describe("the types it gives", () => {
+  // openapi-typescript 7 types a property with a `default` as always present.
+  it("types a mapping kind's tags and favorite as optional, since a kind that declares neither answers neither", async () => {
+    const kind: components["schemas"]["ConnectorMappingKind"] = {
+      enabled: true,
+      target_type: "core.bookmark",
+      tier: "feed",
+      status_overrides: {},
+      fields: {},
+    };
+    expect(kind).not.toHaveProperty("tags");
+    const document = JSON.parse(
+      await readFile(new URL("../../../openapi.json", import.meta.url), "utf8"),
+    ) as {
+      components: {
+        schemas: Record<
+          string,
+          {
+            required?: string[];
+            properties: Record<string, { default?: unknown }>;
+          }
+        >;
+      };
+    };
+    const schema = document.components.schemas.ConnectorMappingKind!;
+    for (const member of ["tags", "favorite"]) {
+      expect(schema.properties[member]).toBeDefined();
+      expect(schema.required ?? []).not.toContain(member);
+      expect(schema.properties[member]).not.toHaveProperty("default");
+    }
+  });
 });

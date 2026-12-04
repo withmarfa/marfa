@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use super::*;
 use crate::app::faults::Faults;
 
-const ANSWER: &str = include_str!("release-0.0.121-attestations.json");
+const PROOF: &str = include_str!("release-0.0.121-checksums.txt.sigstore.json");
 const CHECKSUMS: &str = include_str!("release-0.0.121-checksums.txt");
 const VERSION: &str = "0.0.121";
 
@@ -27,9 +27,9 @@ fn listed(name: &str) -> String {
         .unwrap()
 }
 
-fn judged(answer: &[u8], version: &str, sha256: &str) -> Result<Vouched, String> {
-    judge_answer(
-        answer,
+fn judged(proof: &[u8], version: &str, sha256: &str) -> Result<Vouched, String> {
+    judge_proof(
+        proof,
         ReleaseProof::Sigstore,
         &MARFA_RELEASES,
         version,
@@ -38,13 +38,13 @@ fn judged(answer: &[u8], version: &str, sha256: &str) -> Result<Vouched, String>
 }
 
 fn real() -> Result<Vouched, String> {
-    judged(ANSWER.as_bytes(), VERSION, &digest(CHECKSUMS.as_bytes()))
+    judged(PROOF.as_bytes(), VERSION, &digest(CHECKSUMS.as_bytes()))
 }
 
 fn changed(change: impl FnOnce(&mut Value)) -> Vec<u8> {
-    let mut answer: Value = serde_json::from_str(ANSWER).unwrap();
-    change(&mut answer["attestations"][0]["bundle"]);
-    answer.to_string().into_bytes()
+    let mut bundle: Value = serde_json::from_str(PROOF).unwrap();
+    change(&mut bundle);
+    bundle.to_string().into_bytes()
 }
 
 fn refused(answer: &[u8]) -> String {
@@ -90,7 +90,7 @@ fn a_checksum_file_the_proof_was_not_made_for_is_refused() {
     let replaced = CHECKSUMS.replace(&listed(&linux), &digest(b"a replaced archive"));
     assert_ne!(replaced, CHECKSUMS);
     for sums in [replaced, format!("{CHECKSUMS}\n"), String::new()] {
-        let why = judged(ANSWER.as_bytes(), VERSION, &digest(sums.as_bytes())).unwrap_err();
+        let why = judged(PROOF.as_bytes(), VERSION, &digest(sums.as_bytes())).unwrap_err();
         assert!(why.contains("does not hold"), "{why}");
     }
     real().unwrap();
@@ -100,7 +100,7 @@ fn a_checksum_file_the_proof_was_not_made_for_is_refused() {
 fn the_proof_of_a_subject_that_is_not_the_checksum_file_is_refused() {
     // The proof names every archive too, so only the name tells the checksum file apart.
     let linux = release::archive_name(VERSION, "linux-x86_64");
-    let why = judged(ANSWER.as_bytes(), VERSION, &listed(&linux)).unwrap_err();
+    let why = judged(PROOF.as_bytes(), VERSION, &listed(&linux)).unwrap_err();
     assert!(why.contains("does not name this"), "{why}");
 }
 
@@ -108,7 +108,7 @@ fn the_proof_of_a_subject_that_is_not_the_checksum_file_is_refused() {
 fn the_proof_of_one_release_does_not_vouch_for_another() {
     let sums = digest(CHECKSUMS.as_bytes());
     for other in ["0.0.120", "0.0.122", "0.0.12"] {
-        let why = judged(ANSWER.as_bytes(), other, &sums).unwrap_err();
+        let why = judged(PROOF.as_bytes(), other, &sums).unwrap_err();
         assert!(why.contains("does not hold"), "{other}: {why}");
     }
     real().unwrap();
@@ -118,8 +118,8 @@ fn the_proof_of_one_release_does_not_vouch_for_another() {
 fn a_proof_signed_by_another_repository_owner_workflow_or_run_is_refused() {
     let sums = digest(CHECKSUMS.as_bytes());
     let under = |signer: Signer| {
-        judge_answer(
-            ANSWER.as_bytes(),
+        judge_proof(
+            PROOF.as_bytes(),
             ReleaseProof::Sigstore,
             &signer,
             VERSION,
@@ -301,46 +301,31 @@ fn a_proof_without_its_transparency_log_is_refused() {
 }
 
 #[test]
-fn an_answer_with_no_proof_in_it_is_refused() {
+fn a_file_that_is_not_one_proof_is_refused() {
     let sums = digest(CHECKSUMS.as_bytes());
-    for answer in [
-        r#"{"attestations":[]}"#,
-        r#"{"attestations":[{"bundle":null}]}"#,
-        r#"{"attestations":[{"bundle_url":"https://example.com/proof"}]}"#,
-        r#"{"attestations":[{"bundle":{}}]}"#,
-        r#"{"attestations":[{"bundle":"a bundle"}]}"#,
-        r#"{"attestations":null}"#,
+    let listed = format!(r#"{{"attestations":[{{"bundle":{PROOF}}}]}}"#);
+    let twice = format!("{PROOF}{PROOF}");
+    for file in [
+        "{}",
+        "null",
+        r#""a bundle""#,
         r#"{"message":"Not Found"}"#,
         "<html>unavailable</html>",
         "",
+        &listed,
+        &twice,
     ] {
-        judged(answer.as_bytes(), VERSION, &sums).unwrap_err();
+        let why = judged(file.as_bytes(), VERSION, &sums).unwrap_err();
+        assert!(why.contains("does not hold"), "{file:.40}: {why}");
     }
-    let none = judged(br#"{"attestations":[]}"#, VERSION, &sums).unwrap_err();
-    assert!(none.contains("has no proof"), "{none}");
-    let linked = judged(br#"{"attestations":[{"bundle":null}]}"#, VERSION, &sums).unwrap_err();
-    assert!(linked.contains("does not carry"), "{linked}");
-}
-
-#[test]
-fn one_proof_that_passes_is_enough_whatever_else_the_answer_holds() {
-    let mut answer: Value = serde_json::from_str(ANSWER).unwrap();
-    let proofs = answer["attestations"].as_array_mut().unwrap();
-    proofs.insert(0, json!({ "bundle": null }));
-    proofs.insert(0, json!({ "bundle": {} }));
-    judged(
-        answer.to_string().as_bytes(),
-        VERSION,
-        &digest(CHECKSUMS.as_bytes()),
-    )
-    .unwrap();
+    real().unwrap();
 }
 
 #[test]
 fn a_stand_ins_proof_is_not_one_without_its_fault() {
     let run = MARFA_RELEASES.run(VERSION);
     let sums = digest(CHECKSUMS.as_bytes());
-    let stated = json!({ "attestations": [{ "bundle": {
+    let stated = json!({
         "claims": {
             "identity": run, "issuer": MARFA_RELEASES.issuer,
             "repository": MARFA_RELEASES.repository,
@@ -354,11 +339,11 @@ fn a_stand_ins_proof_is_not_one_without_its_fault() {
             "predicateType": PREDICATE_TYPE,
             "subject": [{ "name": release::checksums_name(VERSION), "digest": { "sha256": sums } }],
         },
-    } }] })
+    })
     .to_string();
     refused(stated.as_bytes());
     assert_eq!(Faults::default().release_proof(), ReleaseProof::Sigstore);
-    judge_answer(
+    judge_proof(
         stated.as_bytes(),
         ReleaseProof::StandIn,
         &MARFA_RELEASES,
@@ -368,18 +353,24 @@ fn a_stand_ins_proof_is_not_one_without_its_fault() {
     .unwrap();
 }
 
-fn github(status: &'static str, body: Vec<u8>) -> (Arc<Faults>, Arc<Mutex<Vec<String>>>) {
+type Asked = Arc<Mutex<Vec<String>>>;
+
+/// Answers each request with what `answer` gives for the stand-in's port and the path asked.
+fn github(
+    answer: impl Fn(u16, &str) -> (String, Vec<u8>) + Send + 'static,
+) -> (Arc<Faults>, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked = Asked::default();
     let kept = asked.clone();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut head = [0u8; 4096];
             let read = stream.read(&mut head).unwrap_or(0);
-            kept.lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&head[..read]).to_ascii_lowercase());
+            let head = String::from_utf8_lossy(&head[..read]).to_ascii_lowercase();
+            let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+            kept.lock().unwrap().push(head);
+            let (status, body) = answer(port, &path);
             let _ = stream.write_all(
                 format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -400,30 +391,35 @@ fn github(status: &'static str, body: Vec<u8>) -> (Arc<Faults>, Arc<Mutex<Vec<St
     (faults, asked)
 }
 
-async fn asked_of(faults: Arc<Faults>) -> Result<Vouched, String> {
+fn answering(status: &'static str, body: Vec<u8>) -> (Arc<Faults>, Asked) {
+    github(move |_, _| (status.to_string(), body.clone()))
+}
+
+fn proof_file() -> String {
+    format!(
+        "/withmarfa/marfa/releases/download/v{VERSION}/marfa-{VERSION}-checksums.txt.sigstore.json"
+    )
+}
+
+async fn asked_about(faults: Arc<Faults>, sha256: String) -> Result<Vouched, String> {
     let feed = Feed::new(faults);
-    let sums = digest(CHECKSUMS.as_bytes());
-    tokio::task::spawn_blocking(move || vouch(&feed, VERSION, &sums))
+    tokio::task::spawn_blocking(move || vouch(&feed, VERSION, &sha256))
         .await
         .unwrap()
 }
 
+async fn asked_of(faults: Arc<Faults>) -> Result<Vouched, String> {
+    asked_about(faults, digest(CHECKSUMS.as_bytes())).await
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn the_proof_is_asked_by_the_checksums_digest_in_the_version_that_carries_it() {
-    let (faults, asked) = github("200 OK", ANSWER.as_bytes().to_vec());
+async fn the_proof_is_read_from_the_releases_own_file_and_nothing_else_is_asked() {
+    let (faults, asked) = answering("200 OK", PROOF.as_bytes().to_vec());
     asked_of(faults).await.unwrap();
     let asked = asked.lock().unwrap();
     assert_eq!(asked.len(), 1);
-    let sums = digest(CHECKSUMS.as_bytes());
     assert!(
-        asked[0].starts_with(&format!(
-            "get /repos/withmarfa/marfa/attestations/sha256:{sums}?per_page=100 "
-        )),
-        "{}",
-        asked[0]
-    );
-    assert!(
-        asked[0].contains("x-github-api-version: 2022-11-28\r\n"),
+        asked[0].starts_with(&format!("get {} ", proof_file())),
         "{}",
         asked[0]
     );
@@ -431,16 +427,26 @@ async fn the_proof_is_asked_by_the_checksums_digest_in_the_version_that_carries_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_answer_github_does_not_give_whole_is_a_refusal_that_says_why() {
-    let oversized = vec![b' '; (MAX_ANSWER_BYTES + 1) as usize];
+async fn the_releases_proof_of_a_different_digest_is_refused() {
+    let (faults, _) = answering("200 OK", PROOF.as_bytes().to_vec());
+    let why = asked_about(faults.clone(), digest(b"other checksums"))
+        .await
+        .unwrap_err();
+    assert!(why.contains("does not hold"), "{why}");
+    asked_of(faults).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proof_file_that_is_not_given_whole_is_a_refusal_that_says_why() {
+    let oversized = vec![b' '; (MAX_PROOF_BYTES + 1) as usize];
     for (status, body, words) in [
         ("404 Not Found", Vec::new(), "has no proof"),
-        ("403 Forbidden", Vec::new(), "asked it too often"),
-        ("429 Too Many Requests", Vec::new(), "asked it too often"),
+        ("403 Forbidden", Vec::new(), "answered 403"),
+        ("429 Too Many Requests", Vec::new(), "answered 429"),
         ("500 Internal Server Error", Vec::new(), "answered 500"),
         ("200 OK", oversized, "larger than a proof"),
     ] {
-        let (faults, _) = github(status, body);
+        let (faults, _) = answering(status, body);
         let why = asked_of(faults).await.unwrap_err();
         assert!(why.contains(words), "{status}: {why}");
         assert!(why.contains("nothing was changed"), "{status}: {why}");
@@ -448,12 +454,28 @@ async fn an_answer_github_does_not_give_whole_is_a_refusal_that_says_why() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_proof_given_only_as_a_link_is_not_followed() {
-    let linked = br#"{"attestations":[{"bundle":null,"bundle_url":"/elsewhere"}]}"#.to_vec();
-    let (faults, asked) = github("200 OK", linked);
+async fn a_redirect_of_the_proof_off_the_hosts_allowed_is_not_followed() {
+    let redirected = |host: &'static str| {
+        github(move |port, path| {
+            if path == "/moved" {
+                ("200 OK".to_string(), PROOF.as_bytes().to_vec())
+            } else {
+                (
+                    format!("302 Found\r\nLocation: http://{host}:{port}/moved"),
+                    Vec::new(),
+                )
+            }
+        })
+    };
+    let (faults, asked) = redirected("localhost");
     let why = asked_of(faults).await.unwrap_err();
-    assert!(why.contains("does not carry"), "{why}");
+    assert!(why.contains("redirected"), "{why}");
     assert_eq!(asked.lock().unwrap().len(), 1);
+
+    // The witness: the same redirect on the address asked leads to the proof.
+    let (faults, asked) = redirected("127.0.0.1");
+    asked_of(faults).await.unwrap();
+    assert_eq!(asked.lock().unwrap().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -477,7 +499,7 @@ async fn a_proof_that_cannot_be_reached_or_never_comes_is_refused() {
     let feed = Feed::new(faults);
     let url = Url::parse(&address).unwrap();
     let waited = tokio::task::spawn_blocking(move || {
-        feed.proof(&url, 1024, Duration::from_millis(200), &CHECK_HOSTS)
+        feed.document(&url, 1024, Duration::from_millis(200), &RELEASE_HOSTS)
     })
     .await
     .unwrap();

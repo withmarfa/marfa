@@ -93,6 +93,7 @@ fn notes(answer: &serde_json::Value) -> Vec<String> {
             skipped.join(", ")
         ));
     }
+    notes.extend(super::config::writerless(answer));
     if let Some(message) = answer
         .pointer("/previous_instance/message")
         .and_then(serde_json::Value::as_str)
@@ -157,6 +158,7 @@ mod tests {
             "settings_without_receiver": ["heartbeat_enabled"],
             "enforcement_added": ["source_filter"],
             "enforcement_skipped": ["strict_mode", "source_allowlist"],
+            "types_without_writer": ["core.note", "core.task"],
             "previous_instance": {
                 "instance_id": "0190a1b2-0000-7000-8000-000000000001",
                 "destination": "folder",
@@ -174,6 +176,7 @@ mod tests {
                 "Stored heartbeat_enabled, which sends nothing until its receiver is set.",
                 "Restored the archive's enforcement settings: source_filter.",
                 "Kept this instance's own enforcement settings instead of the archive's: strict_mode, source_allowlist.",
+                "No key or app may create items of these types under a source the allow-list names: core.note, core.task",
                 "Previous instance line.",
                 "Sign-in line.",
                 "Endpoints line.",

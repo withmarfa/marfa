@@ -1,6 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
-import type { BulkActionJob } from "../../client/types.js";
+import type {
+  BulkActionJob,
+  TypeMoveDryRun,
+  TypeSetting,
+} from "../../client/types.js";
 import { HOLD, queue } from "../../utils/bulk-jobs.js";
 import {
   bootFreshServer,
@@ -347,6 +351,288 @@ describe("a type move held before its last step", () => {
     expect(kept.ok, JSON.stringify(kept.error)).toBe(true);
     expect(kept.data.type_filter).toBe(types.deal);
     expect((await working.deleteWebhook(hook.data.id)).ok).toBe(true);
+  });
+});
+
+describe("a type move that names the dry run it was agreed from", () => {
+  async function setting(
+    kind: "view" | "folder",
+    query: Record<string, unknown>,
+  ): Promise<string> {
+    const body = { title: fresh("setting"), query };
+    const r =
+      kind === "view"
+        ? await working.createView(body)
+        : await working.createFolder(body);
+    expect(r.status, JSON.stringify(r.error)).toBe(201);
+    return r.data.item.id;
+  }
+
+  async function hookOn(type: string): Promise<string> {
+    const r = await working.createWebhook({
+      url: "http://127.0.0.1:9/hook",
+      events: ["item.updated"],
+      type_filter: type,
+    });
+    expect(r.status, JSON.stringify(r.error)).toBe(201);
+    return r.data.id;
+  }
+
+  async function settingsOf(id: string): Promise<Record<string, unknown>> {
+    const r = await working.getItem(id);
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    return r.data.item.properties;
+  }
+
+  async function filterOf(hook: string): Promise<string | null | undefined> {
+    const r = await working.getWebhook(hook);
+    expect(r.ok, JSON.stringify(r.error)).toBe(true);
+    return r.data.type_filter;
+  }
+
+  async function oneDeal() {
+    const types = await dealTypes();
+    const made = await working.createItem({
+      type: types.deal,
+      properties: { name: "deal" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    return types;
+  }
+
+  async function confirmOf(from: string, to: string): Promise<string> {
+    const dry = await working.moveType(from, { to, dry_run: true });
+    expect(dry.status, JSON.stringify(dry.error)).toBe(200);
+    return (dry.data as TypeMoveDryRun).confirm;
+  }
+
+  async function start(
+    from: string,
+    to: string,
+    confirm?: string,
+  ): Promise<string> {
+    const moved = await working.moveType(from, { to, confirm });
+    expect(moved.status, JSON.stringify(moved.error)).toBe(202);
+    const id = (moved.data as BulkActionJob).id;
+    queued.push(id);
+    return id;
+  }
+
+  const named = (settings: TypeSetting[] | undefined): string[] =>
+    (settings ?? []).map((one) => `${String(one.id)} ${one.field}`).sort();
+
+  it("rewrites only the settings its dry run listed, and answers each one made while it ran", async () => {
+    const types = await oneDeal();
+    const shown = await setting("view", { types: [types.deal] });
+    const folder = await setting("folder", { types: [types.deal] });
+    const hook = await hookOn(types.deal);
+    const confirm = await confirmOf(types.deal, types.contract);
+
+    await server.setFault(HOLD.finishing);
+    const id = await start(types.deal, types.contract, confirm);
+    await server.waitForHold(HOLD.finishing);
+    const lateView = await setting("view", { types: [types.deal] });
+    const lateHook = await hookOn(types.deal);
+    // A term no move can rewrite, which would stop every setting if it were listed.
+    const blocking = await setting("view", {
+      filter: `type starts_with "${types.deal.slice(0, -1)}"`,
+    });
+    const read = await working.getItem(folder);
+    const placed = await working.updateFolder(folder, {
+      first_placement: { [types.deal]: "Deals" },
+      version: read.data.item.version,
+    });
+    expect(placed.ok, JSON.stringify(placed.error)).toBe(true);
+    await server.clearFault();
+
+    const ended = await working.pollBulkActionToTerminal(id);
+    expect(ended.status, ended.error).toBe("completed");
+    expect(ended.result).toMatchObject({
+      succeeded: 1,
+      remaining: 0,
+      settings_rewritten: true,
+    });
+    expect(named(ended.result?.settings)).toEqual(
+      [
+        `${shown} query.types`,
+        `${folder} query.types`,
+        `${hook} type_filter`,
+      ].sort(),
+    );
+    expect(named(ended.result?.settings_left)).toEqual(
+      [
+        `${lateView} query.types`,
+        `${lateHook} type_filter`,
+        `${blocking} query.filter`,
+        `${folder} first_placement`,
+      ].sort(),
+    );
+    expect((await settingsOf(shown)).query).toEqual({
+      types: [types.contract],
+    });
+    expect(await settingsOf(folder)).toMatchObject({
+      query: { types: [types.contract] },
+      first_placement: { [types.deal]: "Deals" },
+    });
+    expect(await filterOf(hook)).toBe(types.contract);
+    expect((await settingsOf(lateView)).query).toEqual({
+      types: [types.deal],
+    });
+    expect(await filterOf(lateHook)).toBe(types.deal);
+
+    // The witness: a move that names no `confirm` rewrites a setting made while it runs.
+    const plain = await oneDeal();
+    await server.setFault(HOLD.finishing);
+    const unconfirmed = await start(plain.deal, plain.contract);
+    await server.waitForHold(HOLD.finishing);
+    const met = await setting("view", { types: [plain.deal] });
+    await server.clearFault();
+    const done = await working.pollBulkActionToTerminal(unconfirmed);
+    expect(done.status, done.error).toBe("completed");
+    expect(done.result).not.toHaveProperty("settings_left");
+    expect((await settingsOf(met)).query).toEqual({ types: [plain.contract] });
+  });
+
+  const refusedOf = (settings: TypeSetting[] | undefined) =>
+    (settings ?? []).filter((one) => one.error !== undefined);
+
+  it("leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings", async () => {
+    // The folder gains a default of the old type while the move is held,
+    // which the folder refuses beside a query naming only the new one.
+    async function movedPastADefault(confirmed: boolean) {
+      const types = await oneDeal();
+      const view = await setting("view", { types: [types.deal] });
+      const folder = await setting("folder", { types: [types.deal] });
+      const hook = await hookOn(types.deal);
+      const confirm = confirmed
+        ? await confirmOf(types.deal, types.contract)
+        : undefined;
+      await server.setFault(HOLD.finishing);
+      const id = await start(types.deal, types.contract, confirm);
+      await server.waitForHold(HOLD.finishing);
+      const read = await working.getItem(folder);
+      const changed = await working.updateFolder(folder, {
+        defaults: { type: types.deal },
+        version: read.data.item.version,
+      });
+      expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+      await server.clearFault();
+      const ended = await working.pollBulkActionToTerminal(id);
+      expect(ended.status, ended.error).toBe("completed");
+      return { types, view, folder, hook, ended };
+    }
+
+    const held = await movedPastADefault(true);
+    expect(held.ended.result).toMatchObject({
+      succeeded: 1,
+      remaining: 0,
+      settings_rewritten: true,
+    });
+    expect(held.ended.result).not.toHaveProperty("settings_error");
+    expect(named(held.ended.result?.settings)).toEqual(
+      [`${held.view} query.types`, `${held.hook} type_filter`].sort(),
+    );
+    expect(named(held.ended.result?.settings_left)).toEqual(
+      [`${held.folder} defaults.type`, `${held.folder} query.types`].sort(),
+    );
+    const refused = refusedOf(held.ended.result?.settings_left);
+    expect(named(refused)).toEqual([`${held.folder} query.types`]);
+    expect(refused[0]?.error).toMatchObject({
+      code: "validation_error",
+      details: { errors: [{ path: "defaults.type" }] },
+    });
+    expect((await settingsOf(held.view)).query).toEqual({
+      types: [held.types.contract],
+    });
+    expect(await filterOf(held.hook)).toBe(held.types.contract);
+    expect(await settingsOf(held.folder)).toMatchObject({
+      query: { types: [held.types.deal] },
+      defaults: { type: held.types.deal },
+    });
+
+    // The witness: with no `confirm` the default moves with the query, so
+    // the same change refuses nothing.
+    const plain = await movedPastADefault(false);
+    expect(plain.ended.result).toMatchObject({ settings_rewritten: true });
+    expect(await settingsOf(plain.folder)).toMatchObject({
+      query: { types: [plain.types.contract] },
+      defaults: { type: plain.types.contract },
+    });
+  });
+
+  it("leaves a listed view a move can no longer rewrite, and rewrites the other listed settings", async () => {
+    const types = await oneDeal();
+    const shown = await setting("view", { types: [types.deal] });
+    const changed = await setting("view", {
+      filter: `type eq "${types.deal}"`,
+    });
+    const confirm = await confirmOf(types.deal, types.contract);
+
+    await server.setFault(HOLD.finishing);
+    const id = await start(types.deal, types.contract, confirm);
+    await server.waitForHold(HOLD.finishing);
+    const filter = `type starts_with "${types.deal.slice(0, -1)}"`;
+    const read = await working.getItem(changed);
+    const edited = await working.updateView(changed, {
+      query: { filter },
+      version: read.data.item.version,
+    });
+    expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+    await server.clearFault();
+
+    const ended = await working.pollBulkActionToTerminal(id);
+    expect(ended.status, ended.error).toBe("completed");
+    expect(ended.result).toMatchObject({
+      remaining: 0,
+      settings_rewritten: true,
+    });
+    expect(named(ended.result?.settings)).toEqual([`${shown} query.types`]);
+    expect(ended.result?.settings_left).toMatchObject([
+      {
+        id: changed,
+        field: "query.filter",
+        reason: "filter_term",
+        error: {
+          code: "type_move_blocked",
+          details: { settings: [{ id: changed, reason: "filter_term" }] },
+        },
+      },
+    ]);
+    expect((await settingsOf(shown)).query).toEqual({
+      types: [types.contract],
+    });
+    expect((await settingsOf(changed)).query).toEqual({ filter });
+  });
+
+  it("takes a second move naming the same confirm while nothing differs, and refuses one once something does", async () => {
+    const types = await oneDeal();
+    const shown = await setting("view", { types: [types.deal] });
+    const confirm = await confirmOf(types.deal, types.contract);
+
+    await server.setFault(HOLD.claimed);
+    const first = await start(types.deal, types.contract, confirm);
+    await server.waitForHold(HOLD.claimed);
+    const second = await start(types.deal, types.contract, confirm);
+    const late = await setting("view", { types: [types.deal] });
+    const third = await working.moveType(types.deal, {
+      to: types.contract,
+      confirm,
+    });
+    expect(third.status, JSON.stringify(third.data)).toBe(409);
+    expect(third.error?.error.code).toBe("confirmation_stale");
+    await server.clearFault();
+
+    for (const id of [first, second]) {
+      const ended = await working.pollBulkActionToTerminal(id);
+      expect(ended.status, ended.error).toBe("completed");
+      expect(named(ended.result?.settings_left)).toEqual([
+        `${late} query.types`,
+      ]);
+    }
+    expect((await settingsOf(shown)).query).toEqual({
+      types: [types.contract],
+    });
+    expect((await settingsOf(late)).query).toEqual({ types: [types.deal] });
   });
 });
 
