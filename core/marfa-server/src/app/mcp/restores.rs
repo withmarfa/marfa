@@ -34,7 +34,11 @@ impl Restores {
     }
 
     fn sweep(held: &mut HashMap<String, Entry>, now_ms: i64) {
-        held.retain(|_, entry| entry.outcome.borrow().is_none() || entry.keep_until_ms > now_ms);
+        held.retain(|_, entry| match entry.outcome.borrow().as_ref() {
+            Some(_) => entry.keep_until_ms > now_ms,
+            // The restore's task ended without an outcome: a panic or a shutdown.
+            None => entry.outcome.has_changed().is_ok(),
+        });
     }
 
     pub fn find(&self, key: &str, now_ms: i64) -> Option<Watching> {
@@ -68,8 +72,15 @@ impl Restores {
         }
     }
 
-    pub fn forget(&self, key: &str) {
-        self.held().remove(key);
+    pub fn forget(&self, key: &str, watched: &Watching) {
+        // Only the restore `watched` watches: another may have started under the key since.
+        let mut held = self.held();
+        if held
+            .get(key)
+            .is_some_and(|entry| entry.outcome.same_channel(watched))
+        {
+            held.remove(key);
+        }
     }
 }
 
@@ -102,12 +113,58 @@ mod tests {
         ));
     }
 
+    fn started(restores: &Restores) -> watch::Sender<Option<Outcome>> {
+        let Begun::Started(sender) = restores.begin("a", 1_000, 0) else {
+            panic!("the restore did not start");
+        };
+        sender
+    }
+
     #[test]
     fn a_forgotten_restore_lets_its_key_start_again() {
         let restores = Restores::default();
-        let _sender = restores.begin("a", 1_000, 0);
-        restores.forget("a");
+        let sender = started(&restores);
+        restores.forget("a", &sender.subscribe());
         assert!(restores.find("a", 0).is_none());
         assert!(matches!(restores.begin("a", 1_000, 0), Begun::Started(_)));
+    }
+
+    #[test]
+    fn forgetting_a_refused_restore_leaves_the_one_started_after_it() {
+        let restores = Restores::default();
+        let first = started(&restores);
+        let x = restores.find("a", 0).unwrap();
+        let y = restores.find("a", 0).unwrap();
+        first
+            .send(Some(Arc::new(Err(crate::app::refusal::Refusal::internal(
+                "refused",
+            )))))
+            .unwrap();
+        restores.forget("a", &x);
+        let _second = started(&restores);
+        restores.forget("a", &y);
+        assert!(
+            matches!(restores.begin("a", 1_000, 0), Begun::Running(_)),
+            "a watcher of the refused restore removed the running one"
+        );
+    }
+
+    #[test]
+    fn a_restore_whose_task_ended_without_an_outcome_is_swept() {
+        let restores = Restores::default();
+        drop(started(&restores));
+        assert!(restores.find("a", 0).is_none());
+    }
+
+    #[test]
+    fn a_finished_restore_is_kept_after_its_task_ends() {
+        let restores = Restores::default();
+        let sender = started(&restores);
+        sender
+            .send(Some(Arc::new(Ok(Restoring::Done(json!({}))))))
+            .unwrap();
+        restores.finished("a", 0);
+        drop(sender);
+        assert!(restores.find("a", 1).is_some());
     }
 }

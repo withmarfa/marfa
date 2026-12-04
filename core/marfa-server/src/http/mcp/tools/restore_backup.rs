@@ -246,7 +246,7 @@ async fn answered(
     watching: Watching,
     started: bool,
 ) -> Outcome {
-    let Some(finished) = waited(app, watching).await else {
+    let Some(finished) = waited(app, watching.clone()).await else {
         return Ok(json!({
             "status": "running",
             "restored": false,
@@ -275,11 +275,11 @@ async fn answered(
             Ok(answer)
         }
         Ok(Restoring::Halted(halt)) => {
-            app.mcp.restores.forget(key);
+            app.mcp.restores.forget(key, &watching);
             halted(app, caller, asked, *halt).await
         }
         Err(refused) => {
-            app.mcp.restores.forget(key);
+            app.mcp.restores.forget(key, &watching);
             Err(step_up::refused(app, caller, refused.clone()).await)
         }
     }
