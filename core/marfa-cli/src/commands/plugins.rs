@@ -658,14 +658,19 @@ fn control_words(name: &str, answer: &Value) -> String {
         "running as scheduled".to_string()
     };
     let host = answer["host"].as_str().unwrap_or("no host");
-    let every = answer["run_every_minutes"].as_i64().unwrap_or_default();
-    let whose = if answer["run_every_minutes_set"].is_null() {
-        "the plugin's default"
-    } else {
-        "your choice"
+    let every = match (
+        answer["run_every_minutes"].as_i64(),
+        answer.get("run_every_minutes_set"),
+    ) {
+        (Some(every), Some(Value::Null)) => {
+            format!("; runs every {every} minutes (the plugin's default)")
+        }
+        (Some(every), Some(_)) => format!("; runs every {every} minutes (your choice)"),
+        (Some(every), None) => format!("; runs every {every} minutes"),
+        (None, _) => String::new(),
     };
     format!(
-        "{name}'s connector: {state}; runs every {every} minutes ({whose}); host {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
+        "{name}'s connector: {state}{every}; host {host}; mapping version {}; {} rewrites and {} previews waiting\nhost sandbox: {}",
         answer["mapping_version"].as_i64().unwrap_or_default(),
         answer["rewrites"].as_i64().unwrap_or_default(),
         answer["previews"].as_i64().unwrap_or_default(),

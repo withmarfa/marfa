@@ -2034,7 +2034,7 @@ When a caller holding `connectors.manage` sends `DELETE /plugins/{name}/connecto
 
 ### `plugins/interval-invalid`
 
-If a caller sends `PUT /plugins/{name}/connector/interval` with an `every_minutes` that is not a whole number from 5 to 1440, a `null`, a member other than `every_minutes`, or no body, then the server MUST answer `400 validation_error` with `details.errors` naming each path, and store nothing.
+If a caller sends `PUT /plugins/{name}/connector/interval` with an `every_minutes` that is not a whole number from 5 to 1440, a `null`, a member other than `every_minutes`, or no body, then the server MUST answer `400 validation_error`, with `details.errors` naming each path when it reads a body, and store nothing.
 
 **Reason:** clearing the choice is `DELETE`, so a `null` is refused.
 
