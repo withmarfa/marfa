@@ -1216,7 +1216,7 @@ impl Folder {
             },
         )?;
         drop(conn);
-        self.move_folder_if_asked();
+        landing::move_folder_if_asked(&self.root);
         // Expiry and rebuild take this same lock. Keep authority stable through
         // the filesystem commit and its binding, not only the preceding check.
         let conn = self.core.conn()?;
@@ -1404,7 +1404,7 @@ impl Folder {
         // where the file is going, and the next pull finishes the move rather
         // than moving it back.
         let placed = self.place(&item.id, want, withheld)?;
-        self.move_folder_if_asked();
+        landing::move_folder_if_asked(&self.root);
         let renamed = self.inside(to.parent()).and_then(|()| {
             let (from_dir, from_name) = self.location(&from, false)?;
             let (to_dir, to_name) = self.location(&to, true)?;
@@ -1445,25 +1445,9 @@ impl Folder {
                 version: item.version,
             },
         )?;
-        if landing::named_for(&to, "move-record-fails") {
-            return Err(CoreError::Store(
-                "the move's record failed as MARFA_TEST_FAULT asks".into(),
-            ));
-        }
+        landing::refuse_move_record(&to)?;
         swap.commit()?;
         Ok(Some((moved, placed)))
-    }
-
-    fn move_folder_if_asked(&self) {
-        if crate::fault::named("move-folder-before-write").is_some() {
-            let _ = std::fs::rename(
-                &self.root,
-                self.root.with_file_name(format!(
-                    "{}-away",
-                    self.root.file_name().unwrap_or_default().to_string_lossy()
-                )),
-            );
-        }
     }
 
     fn document_hosts<'a>(

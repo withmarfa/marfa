@@ -3,9 +3,14 @@ use crate::directory::Directory;
 use crate::directory::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, Metadata};
-use std::io::{self, Read, Seek, Write};
+#[cfg(test)]
+use std::io::Write;
+use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod hooks;
+pub(crate) use hooks::*;
 
 #[derive(Debug)]
 pub(crate) enum Unlanded {
@@ -253,15 +258,7 @@ fn land_flushed(
             keep_attributes(&read.file, &file);
         }
         fill(&mut file, &beside)?;
-        if crate::fault::named("sync-failure").is_some_and(|name| {
-            target
-                .file_name()
-                .is_some_and(|file| file.to_string_lossy() == name)
-        }) {
-            return Err(Unlanded::Failed(io::Error::other(
-                "sync refused by fixture",
-            )));
-        }
+        refuse_sync(target).map_err(Unlanded::Failed)?;
         match flush {
             Flush::Full => {
                 count(Counted::Full);
@@ -821,13 +818,7 @@ pub(crate) fn discard_checked(
         }
     };
     if unchanged {
-        let removed = if failing_here("discard-unlink-refused")
-            || named_for(name, "discard-unlink-refused")
-        {
-            Err(io::Error::from(io::ErrorKind::PermissionDenied))
-        } else {
-            discard(dir, &private)
-        };
+        let removed = refuse_discard(name).and_then(|()| discard(dir, &private));
         return match removed {
             Ok(()) => {
                 free();
@@ -854,37 +845,8 @@ pub(crate) fn discard_checked(
 }
 
 fn exchange_at(from_dir: &Directory, from: &Path, to_dir: &Directory, to: &Path) -> io::Result<()> {
-    if failing_here("rename-exchange-unsupported")
-        || crate::fault::named("rename-exchange-unsupported").is_some_and(|name| {
-            name.is_empty()
-                || to
-                    .file_name()
-                    .is_some_and(|file| file.to_string_lossy() == name)
-        })
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "an atomic swap is unavailable in fixture",
-        ));
-    }
+    refuse_exchange(to)?;
     from_dir.exchange(from, to_dir, to)
-}
-
-pub(crate) fn stop_if_asked(target: &Path, point: &str) {
-    crash_if_named(target, point);
-    if failing_here(point) {
-        panic!("stopped at {point} as the test asks");
-    }
-}
-
-fn failing_here(point: &str) -> bool {
-    #[cfg(debug_assertions)]
-    return crate::fault::fails(|| point);
-    #[cfg(not(debug_assertions))]
-    {
-        let _ = point;
-        false
-    }
 }
 
 fn replace(
@@ -982,14 +944,8 @@ fn without_exchange(
         guard.ledger.clear(displacement);
         return Err(error.into());
     }
-    let withdrawn = if named_for(target, "rename-new-unsupported") {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "no-replace rename unavailable in fixture",
-        ))
-    } else {
-        rename_new_at(dir, target, guard.aside, &aside)
-    };
+    let withdrawn =
+        refuse_aside(target).and_then(|()| rename_new_at(dir, target, guard.aside, &aside));
     if let Err(error) = withdrawn {
         guard.aside.unlink(&waiting)?;
         guard.ledger.clear(displacement);
@@ -1247,12 +1203,7 @@ pub(crate) fn rename_new_at(
     to_dir: &Directory,
     to: &Path,
 ) -> io::Result<()> {
-    if failing_here("rename-new-unsupported") || named_for(to, "rename-new-unsupported") {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "no-replace publication unavailable in fixture",
-        ));
-    }
+    refuse_publication(to)?;
     from_dir.rename(from, to_dir, to, true)
 }
 
@@ -1327,12 +1278,9 @@ pub(crate) fn withdraw_at(
         .ledger
         .record(&displacement)
         .map_err(RemoveError::Remove)?;
+    // Asked of `target`, the name a fixture knows: the rename itself asks only of `aside`.
     let moved =
-        if failing_here("rename-new-unsupported") || named_for(target, "rename-new-unsupported") {
-            Err(io::Error::from(io::ErrorKind::Unsupported))
-        } else {
-            rename_new_at(dir, target, guard.aside, &aside)
-        };
+        refuse_publication(target).and_then(|()| rename_new_at(dir, target, guard.aside, &aside));
     if let Err(error) = moved {
         guard.ledger.clear(&displacement);
         return match error.kind() {
@@ -1345,11 +1293,7 @@ pub(crate) fn withdraw_at(
         };
     }
     stop_if_asked(target, "crash-after-withdraw");
-    if failing_here("withdraw-look-refused") || named_for(target, "withdraw-look-refused") {
-        return Err(RemoveError::Remove(io::Error::from(
-            io::ErrorKind::PermissionDenied,
-        )));
-    }
+    refuse_withdraw_look(target).map_err(RemoveError::Remove)?;
     let known = Known::Held {
         ours: None,
         read: Some(&read),
@@ -1375,44 +1319,6 @@ pub(crate) fn withdraw_at(
     .map_err(RemoveError::Remove)?;
     guard.ledger.clear(&displacement);
     Ok(withdrawn)
-}
-
-pub(crate) fn crash_if_named(target: &Path, fault: &str) {
-    if named_for(target, fault) {
-        eprintln!("crashing at {} as MARFA_TEST_FAULT asks", target.display());
-        std::process::abort();
-    }
-}
-
-pub(crate) fn named_for(target: &Path, fault: &str) -> bool {
-    crate::fault::named(fault).is_some_and(|name| {
-        target
-            .file_name()
-            .is_some_and(|file| file.to_string_lossy() == name)
-    })
-}
-
-pub(crate) fn appear_at(dir: &Directory, target: &Path, fault: &str) -> io::Result<()> {
-    #[cfg(unix)]
-    if fault == "create-before-rename"
-        && crate::fault::named("symlink-before-rename").is_some_and(|name| {
-            target
-                .file_name()
-                .is_some_and(|file| file.to_string_lossy() == name)
-        })
-    {
-        return rustix::fs::symlinkat("absent-fixture-target", dir.file(), target)
-            .map_err(Into::into);
-    }
-    if failing_here(fault) || named_for(target, fault) {
-        dir.open_file(
-            target,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
-            Mode::from_raw_mode(0o666),
-        )?
-        .write_all(b"appeared meanwhile\n")?;
-    }
-    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1460,88 +1366,6 @@ fn running(pid: i32) -> bool {
 #[cfg(not(unix))]
 fn running(_pid: i32) -> bool {
     true
-}
-
-pub(crate) fn save_meanwhile(dir: &Directory, target: &Path) {
-    if crate::fault::named("save-before-last-look").is_some()
-        && target
-            .extension()
-            .is_some_and(|extension| extension == "md")
-        && dir.entry_metadata(target).is_ok()
-    {
-        let _ = dir
-            .open_file(target, OFlags::WRONLY | OFlags::APPEND, Mode::empty())
-            .and_then(|mut file| file.write_all(b"saved meanwhile\n"));
-    }
-}
-
-fn save_after_last_look(dir: &Directory, target: &Path) {
-    save_over(
-        dir,
-        target,
-        "save-after-last-look",
-        b"saved after the last look\n",
-    );
-}
-
-fn save_during_put_back(dir: &Directory, target: &Path) {
-    save_over(dir, target, "save-during-put-back", b"saved again\n");
-}
-
-pub(crate) fn write_before_discard(dir: &Directory, name: &Path) {
-    if asked_for(dir, name, "write-before-discard") {
-        let _ = dir
-            .open_file(name, OFlags::WRONLY | OFlags::APPEND, Mode::empty())
-            .and_then(|mut file| file.write_all(b"written before the discard\n"));
-    }
-}
-
-fn write_after_last_look(dir: &Directory, target: &Path) {
-    if asked_for(dir, target, "write-after-last-look") {
-        let _ = dir
-            .open_file(target, OFlags::WRONLY | OFlags::APPEND, Mode::empty())
-            .and_then(|mut file| file.write_all(b"written after the last look\n"));
-    }
-}
-
-fn asked_for(dir: &Directory, target: &Path, fault: &str) -> bool {
-    let asked = failing_here(fault)
-        || crate::fault::named(fault).is_some_and(|name| {
-            if name.is_empty() {
-                target
-                    .extension()
-                    .is_some_and(|extension| extension == "md")
-            } else {
-                target
-                    .file_name()
-                    .is_some_and(|file| file.to_string_lossy() == name)
-            }
-        });
-    asked && dir.entry_identity(target).is_ok()
-}
-
-fn save_over(dir: &Directory, target: &Path, fault: &str, line: &[u8]) {
-    if !asked_for(dir, target, fault) {
-        return;
-    }
-    let mut bytes = dir.read(target).unwrap_or_default();
-    if target
-        .extension()
-        .is_some_and(|extension| extension == "yaml")
-    {
-        bytes.extend_from_slice(b"# ");
-    }
-    bytes.extend_from_slice(line);
-    let staged = PathBuf::from(format!(".{}.saving", target.display()));
-    let _ = dir.unlink(&staged);
-    let _ = dir
-        .open_file(
-            &staged,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
-            Mode::from_raw_mode(0o666),
-        )
-        .and_then(|mut file| file.write_all(&bytes))
-        .and_then(|()| dir.rename(&staged, dir, target, false));
 }
 
 fn aside_name() -> PathBuf {

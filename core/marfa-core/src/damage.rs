@@ -8,6 +8,7 @@ use rusqlite::{Connection, config::DbConfig, types::Value};
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
+use crate::fault::stop_setting_aside_if_asked as stop_if_asked;
 use crate::model::{Verdict, WriteKind};
 use crate::store::{self, SCHEMA_VERSION};
 
@@ -785,21 +786,6 @@ fn answer(path: &Path) -> Result<Option<SetAside>, CoreError> {
         [META_SET_ASIDE_TO, META_SET_ASIDE],
     )?;
     Ok(Some(done))
-}
-
-#[allow(unused_variables)]
-fn stop_if_asked(named: &str) -> Result<(), CoreError> {
-    #[cfg(debug_assertions)]
-    {
-        if crate::fault::named("set-aside-crash").as_deref() == Some(named) {
-            eprintln!("crashing after setting aside {named} as MARFA_TEST_FAULT asks");
-            std::process::abort();
-        }
-        if crate::fault::fails(|| format!("set-aside-stop:{named}")) {
-            return Err(CoreError::Store(format!("set-aside-stop:{named}")));
-        }
-    }
-    Ok(())
 }
 
 /// Fills the queue columns an older store lacked, as an upgrade would, from its `meta`.

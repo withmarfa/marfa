@@ -59,6 +59,23 @@ pub fn gate(fault: &str) {
 }
 
 #[cfg(debug_assertions)]
+pub(crate) fn stop_setting_aside_if_asked(step: &str) -> Result<(), crate::CoreError> {
+    if named("set-aside-crash").as_deref() == Some(step) {
+        eprintln!("crashing after setting aside {step} as MARFA_TEST_FAULT asks");
+        std::process::abort();
+    }
+    if fails(|| format!("set-aside-stop:{step}")) {
+        return Err(crate::CoreError::Store(format!("set-aside-stop:{step}")));
+    }
+    Ok(())
+}
+
+#[cfg(not(debug_assertions))]
+pub(crate) fn stop_setting_aside_if_asked(_step: &str) -> Result<(), crate::CoreError> {
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
 #[inline]
 pub fn hold<S: AsRef<str>>(point: impl FnOnce() -> S) {
     if holds::active() {
