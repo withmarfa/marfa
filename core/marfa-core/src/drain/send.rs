@@ -777,19 +777,7 @@ pub(super) fn send_queue(
                     }
                     return Err(error);
                 }
-                if matches!(
-                    error,
-                    CoreError::Redirected { .. }
-                        | CoreError::ContractMismatch { .. }
-                        | CoreError::RenewalFailed(_)
-                        | CoreError::SignedOut { .. }
-                        | CoreError::NoKeychain(_)
-                        | CoreError::StorageFull(_)
-                        | CoreError::StoreBusy(_)
-                        | CoreError::CopyExpired { .. }
-                        | CoreError::StreamIncomplete { .. }
-                        | CoreError::Canceled
-                ) {
+                if ends_the_settling(&error) {
                     return Err(error);
                 }
                 let reason = format!("the copy could not take the answer: {error}");
@@ -1077,14 +1065,30 @@ impl Lookups {
     }
 }
 
-enum Failed {
+pub(super) fn ends_the_settling(error: &CoreError) -> bool {
+    matches!(
+        error,
+        CoreError::Redirected { .. }
+            | CoreError::ContractMismatch { .. }
+            | CoreError::RenewalFailed(_)
+            | CoreError::SignedOut { .. }
+            | CoreError::NoKeychain(_)
+            | CoreError::StorageFull(_)
+            | CoreError::StoreBusy(_)
+            | CoreError::CopyExpired { .. }
+            | CoreError::StreamIncomplete { .. }
+            | CoreError::Canceled
+    )
+}
+
+pub(super) enum Failed {
     Fatal(CoreError),
     Unanswered(CoreError),
     /// For good. `true` where a smaller request might be answered.
     Refused(bool),
 }
 
-fn failed(error: CoreError) -> Failed {
+pub(super) fn failed(error: CoreError) -> Failed {
     match error {
         CoreError::Redirected { .. }
         | CoreError::ContractMismatch { .. }
