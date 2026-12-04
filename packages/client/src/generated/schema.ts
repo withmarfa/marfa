@@ -4760,6 +4760,11 @@ export interface components {
             type: string;
             /** @description The item's version. */
             version: number;
+            /**
+             * @description The item's fingerprint at this version, as the item's `fingerprint` gives it. `null` where Marfa withholds it from you or hasn't computed it yet.
+             * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+             */
+            fingerprint: string | null;
             /** @description The other items you can read that trashing the named items would take into the trash with this item, leaves first, at most 100: what a cascading edge such as `parent-of` reaches, and each comment or attachment whose hosts would all be in the trash. */
             takes: components["schemas"]["TrashPreviewEntry"][];
             /** @description How many items you can read that trashing the named items would move to the trash with this item, the item itself included. */
@@ -4784,6 +4789,11 @@ export interface components {
             type: string;
             /** @description The item's version. */
             version: number;
+            /**
+             * @description The item's fingerprint at this version, as the item's `fingerprint` gives it. `null` where Marfa withholds it from you or hasn't computed it yet.
+             * @example 1:9f2c7f1c0e64b1f6a3d0c2b8e5a7d4f1c3b6e9a2d5f8c1b4e7a0d3f6c9b2e5a8
+             */
+            fingerprint: string | null;
         };
         /** @description An error response. */
         EdgeConstraintViolationOrInvalidIdOrMissingRequiredFieldOrValidationErrorRefusal: {
@@ -12823,11 +12833,13 @@ export interface operations {
                      *           "id": "01a1011a-c2a3-78ab-88fe-01dda6454da2",
                      *           "type": "acme.contact",
                      *           "version": 1,
+                     *           "fingerprint": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124",
                      *           "takes": [
                      *             {
                      *               "id": "01a1012b-f1d2-7b86-a3e9-0c5d7e4b2a69",
                      *               "type": "core.comment",
-                     *               "version": 1
+                     *               "version": 1,
+                     *               "fingerprint": "1:9f2c7f1c0e64b1f6a3d0c2b8e5a7d4f1c3b6e9a2d5f8c1b4e7a0d3f6c9b2e5a8"
                      *             }
                      *           ],
                      *           "count": 2

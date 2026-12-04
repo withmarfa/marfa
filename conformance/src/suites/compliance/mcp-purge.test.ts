@@ -172,14 +172,23 @@ describe("marfa_purge previews and purges", () => {
     const edge = await attach(part, host);
     const other = await note("named beside the host");
     const left = await note("left in the trash");
+    const prints = new Map<string, string | null>();
+    for (const id of [host, part, other]) {
+      prints.set(id, (await owner().getItem(id)).data.item.fingerprint);
+    }
     await trash(host, other, left);
     const ids = [host, other];
 
     const shown = await preview({ ids });
     expect(shown.total).toBe(3);
-    expect(
-      (shown.items as { id: string }[]).map((item) => item.id).sort(),
-    ).toEqual([host, part, other].sort());
+    const items = shown.items as { id: string; fingerprint: string | null }[];
+    expect(items.map((item) => item.id).sort()).toEqual(
+      [host, part, other].sort(),
+    );
+    for (const item of items) {
+      expect(item.fingerprint, item.id).toMatch(/^1:[0-9a-f]{64}$/);
+      expect(item.fingerprint, item.id).toBe(prints.get(item.id));
+    }
     expect(shown.edges).toBe(1);
     expect(shown.hidden).toEqual({ items: 0, edges: 0 });
     const held = shown.goes_with as Record<string, number>;

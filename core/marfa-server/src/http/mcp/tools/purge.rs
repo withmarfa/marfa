@@ -62,10 +62,11 @@ pub fn definition() -> Definition {
                         "type": { "type": "string" },
                         "title": { "type": "string" },
                         "version": { "type": "integer" },
+                        "fingerprint": { "type": ["string", "null"] },
                         "web_url": { "type": "string" },
                         "app_url": { "type": "string" },
                     },
-                    "required": ["id", "type", "title", "version", "web_url", "app_url"],
+                    "required": ["id", "type", "title", "version", "fingerprint", "web_url", "app_url"],
                 } },
                 "left_out": { "type": "integer" },
                 "hidden": { "type": "object", "properties": {
@@ -129,6 +130,7 @@ fn preview_body(
                 "type": going.type_id,
                 "title": going.name,
                 "version": going.version,
+                "fingerprint": going.fingerprint,
                 "web_url": links.web_url(&going.id),
                 "app_url": links.app_url(&going.id),
             })

@@ -387,7 +387,13 @@ export class MarfaClient {
         id: string;
         type: string;
         version: number;
-        takes: { id: string; type: string; version: number }[];
+        fingerprint: string | null;
+        takes: {
+          id: string;
+          type: string;
+          version: number;
+          fingerprint: string | null;
+        }[];
         count: number;
         truncated?: true;
       }[];
