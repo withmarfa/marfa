@@ -419,8 +419,9 @@ describe("a redelivery whose audit entry cannot be recorded", () => {
         tags: [tag],
       });
       expect(created.status).toBe(201);
-      const first = await refusal.waitFor((received) =>
-        received.body.includes(created.data.item.id),
+      const first = await refusal.waitFor(
+        (received) => received.body.includes(created.data.item.id),
+        signal,
       );
       const deliveryId = (JSON.parse(first.body) as { delivery_id: string })
         .delivery_id;

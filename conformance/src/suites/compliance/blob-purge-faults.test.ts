@@ -20,8 +20,10 @@ let server: FreshServer;
 let operator: MarfaClient;
 let working: MarfaClient;
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 60_000;
+
 beforeAll(async () => {
-  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 60_000);
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
   server = await bootFreshServer("blob-purge-faults", {
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
@@ -41,7 +43,7 @@ beforeAll(async () => {
     },
     signal,
   );
-}, FRESH_SERVER_TIMEOUT_MS + 60_000);
+}, BOOT_HOOK_MS);
 
 afterEach(async () => {
   await server.clearFault();

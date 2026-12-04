@@ -474,6 +474,7 @@ describe("moving a type's items", () => {
     expect(later.status, JSON.stringify(later.error)).toBe(200);
     const delivery = await receiver.waitFor(
       (r) => r.path === "/hook/move-announced" && r.body.includes(id),
+      signal,
     );
     expect(delivery.body).toContain("written later");
     expect(
@@ -485,7 +486,9 @@ describe("moving a type's items", () => {
     expect(deliveries.data.data).toHaveLength(1);
   });
 
-  it("delivers the rewrite of a folder and of a view to a webhook", async () => {
+  it("delivers the rewrite of a folder and of a view to a webhook", async ({
+    signal,
+  }) => {
     const { deal, contract } = await pair("delivered");
     await item(deal, { name: "moved" });
     const folderId = await folder({ query: { types: [deal] } });
@@ -503,6 +506,7 @@ describe("moving a type's items", () => {
     for (const id of [folderId, viewId]) {
       const delivery = await receiver.waitFor(
         (r) => r.path === "/hook/move-settings" && r.body.includes(id),
+        signal,
       );
       expect(delivery.headers["x-marfa-event-type"]).toBe("item.updated");
       expect(delivery.body).toContain(contract);

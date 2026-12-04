@@ -296,8 +296,10 @@ describe("a positive retention", () => {
 });
 
 describe("a bin holding more than one run of trash-purge removes", () => {
+  // The claim is a time bound, and a failed try leaves its trash and a moved clock behind.
   it(
     "empties it without waiting the job's interval for each batch, and audits every run",
+    { retry: 0, timeout: 4 * FRESH_SERVER_TIMEOUT_MS },
     async ({ signal }) => {
       // The interval is out of reach and the scheduler polls, so every run
       // after the one this case asks for is one the server scheduled for
@@ -383,7 +385,6 @@ describe("a bin holding more than one run of trash-purge removes", () => {
       expect(deletedByRun.reduce((sum, n) => sum + n, 0)).toBe(total);
       expect(deletedByRun).toContain(removed);
     },
-    4 * FRESH_SERVER_TIMEOUT_MS,
   );
 });
 

@@ -4,6 +4,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, because no request reaches a failed statement: the target fails one. A value read back from rows stored before the fault is the witness.
 let server: FreshServer | undefined;
@@ -45,7 +46,9 @@ describe("the health answer to a write that fails", () => {
     return { httpStatus: res.status, ...((await res.json()) as Health) };
   }
 
-  it("names a database failure with its SQLite code, and none of the statement, the driver's message or the values the probe write was bound to", async () => {
+  it("names a database failure with its SQLite code, and none of the statement, the driver's message or the values the probe write was bound to", async ({
+    signal,
+  }) => {
     // The witness: the probe's write commits while its table is there.
     const before = await health();
     expect(before.httpStatus).toBe(200);
@@ -54,15 +57,17 @@ describe("the health answer to a write that fails", () => {
     await server!.setFault("fail:health-write");
     // A committed probe answers for the callers after it for a few seconds,
     // so the fault is waited for rather than assumed.
-    const deadline = Date.now() + 30_000;
-    let down = await health();
-    while (
-      down.components.database_write?.status === "ok" &&
-      Date.now() < deadline
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      down = await health();
-    }
+    const down = await pollUntil(
+      "the health write probe to fail",
+      async () => {
+        const answer = await health();
+        return answer.components.database_write?.status === "ok"
+          ? undefined
+          : answer;
+      },
+      signal,
+      250,
+    );
 
     const write = down.components.database_write;
     expect(down.status).toBe("down");
@@ -111,7 +116,11 @@ describe("a housekeeping run whose statement fails", () => {
 });
 
 describe("a bulk action whose writes fail", () => {
-  async function act(tag: string, marker: string): Promise<unknown> {
+  async function act(
+    tag: string,
+    marker: string,
+    signal: AbortSignal,
+  ): Promise<unknown> {
     const queued = await fetch(`${server!.apiUrl}/items/bulk-actions`, {
       method: "POST",
       headers: {
@@ -126,23 +135,26 @@ describe("a bulk action whose writes fail", () => {
     });
     expect(queued.status).toBe(202);
     const { id } = (await queued.json()) as { id: string };
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      const read = await fetch(
-        `${server!.apiUrl}/items/bulk-actions/jobs/${id}`,
-        {
-          headers: { Authorization: `Bearer ${server!.workingKey}` },
-        },
-      );
-      expect(read.status).toBe(200);
-      const job = (await read.json()) as { status: string };
-      if (["completed", "failed"].includes(job.status)) return job;
-      expect(Date.now(), "the job never ended").toBeLessThan(deadline);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    return pollUntil(
+      "the bulk action job to end",
+      async () => {
+        const read = await fetch(
+          `${server!.apiUrl}/items/bulk-actions/jobs/${id}`,
+          {
+            headers: { Authorization: `Bearer ${server!.workingKey}` },
+          },
+        );
+        expect(read.status).toBe(200);
+        const job = (await read.json()) as { status: string };
+        return ["completed", "failed"].includes(job.status) ? job : undefined;
+      },
+      signal,
+    );
   }
 
-  it("names a database failure with its SQLite code in each entry's error, and none of the statement, the driver's message or the values its write was bound to", async () => {
+  it("names a database failure with its SQLite code in each entry's error, and none of the statement, the driver's message or the values its write was bound to", async ({
+    signal,
+  }) => {
     const marker = `marker-${Date.now().toString(36)}`;
     const body = `body ${marker}`;
     const ids: string[] = [];
@@ -167,7 +179,7 @@ describe("a bulk action whose writes fail", () => {
     // carry the tag and the properties, which are what the failing write is
     // bound to.
     const tagged = `tagged-${marker}`;
-    const landed = (await act(tagged, marker)) as {
+    const landed = (await act(tagged, marker, signal)) as {
       succeeded: number;
       errored: number;
     };
@@ -184,7 +196,7 @@ describe("a bulk action whose writes fail", () => {
 
     const refused = `refused-${marker}`;
     await server!.setFault("fail:job-row");
-    const failed = (await act(refused, marker)) as {
+    const failed = (await act(refused, marker, signal)) as {
       succeeded: number;
       errored: number;
       result: { errors: { id: string; code: string; message: string }[] };

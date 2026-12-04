@@ -172,7 +172,9 @@ describe("the number of read_only_types", () => {
 });
 
 describe("read_only on items", () => {
-  it("reads an item read only while its connector declares the type, and editable once the declaration is gone", async () => {
+  it("reads an item read only while its connector declares the type, and editable once the declaration is gone", async ({
+    signal,
+  }) => {
     const tag = `read-only-${ctx.runId}`;
     const note = await write(conn, "core.note", tag);
     const task = await write(conn, "core.task", tag);
@@ -223,7 +225,7 @@ describe("read_only on items", () => {
           item?: { id?: string; properties?: { body?: string } };
         };
         return sent.item?.id === note.id && sent.item.properties?.body === body;
-      });
+      }, signal);
       return JSON.parse(received.body);
     };
     let version = note.version;

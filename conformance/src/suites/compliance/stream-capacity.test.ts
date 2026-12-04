@@ -5,6 +5,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { openEventStream } from "../../utils/sse.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own: the run's server leaves the cap off, and with it on every file that opens a stream would meet it.
 let server: FreshServer | undefined;
@@ -37,33 +38,35 @@ async function refusedStream(
 }
 
 // A client disconnect reaches the server asynchronously.
-async function admittedStream(): Promise<
-  Awaited<ReturnType<typeof openEventStream>>
-> {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    const stream = await openEventStream(server!.apiUrl, server!.workingKey, {
-      connectTimeoutMs: 30_000,
-    });
-    if (stream.response.status === 200) return stream;
-    const status = stream.response.status;
-    const code = stream.response.headers.get("X-Error-Code");
-    await stream.close();
-    if (status !== 503 || code !== "stream_capacity_exhausted") {
-      throw new Error(
-        `a viewer was refused with ${status} ${code ?? "and no error code"}, not by the cap`,
-      );
-    }
-    if (Date.now() >= deadline) {
-      throw new Error("the server never admitted a viewer after the last left");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+function admittedStream(
+  signal: AbortSignal,
+): Promise<Awaited<ReturnType<typeof openEventStream>>> {
+  return pollUntil(
+    "the server to admit a viewer after the last left",
+    async () => {
+      const stream = await openEventStream(server!.apiUrl, server!.workingKey, {
+        connectTimeoutMs: 30_000,
+      });
+      if (stream.response.status === 200) return stream;
+      const status = stream.response.status;
+      const code = stream.response.headers.get("X-Error-Code");
+      await stream.close();
+      if (status !== 503 || code !== "stream_capacity_exhausted") {
+        throw new Error(
+          `a viewer was refused with ${status} ${code ?? "and no error code"}, not by the cap`,
+        );
+      }
+      return undefined;
+    },
+    signal,
+  );
 }
 
 describe("GET /events on an instance that caps its live viewers", () => {
-  it("answers 503 stream_capacity_exhausted to the viewer past the cap, on either stream, and admits one again once a viewer leaves", async () => {
-    const first = await admittedStream();
+  it("answers 503 stream_capacity_exhausted to the viewer past the cap, on either stream, and admits one again once a viewer leaves", async ({
+    signal,
+  }) => {
+    const first = await admittedStream(signal);
     try {
       expect(first.response.status).toBe(200);
       expect(first.response.headers.get("Content-Type")).toContain(
@@ -89,12 +92,14 @@ describe("GET /events on an instance that caps its live viewers", () => {
 
     // The witness: the refusal was the cap and not the credential or the
     // door, because the same request is admitted when the viewer has left.
-    const admitted = await admittedStream();
+    const admitted = await admittedStream(signal);
     expect(admitted.response.status).toBe(200);
     await admitted.close();
   });
-  it("answers the fault in a request ahead of 503, so a viewer past the cap learns of a fault it can fix", async () => {
-    const first = await admittedStream();
+  it("answers the fault in a request ahead of 503, so a viewer past the cap learns of a fault it can fix", async ({
+    signal,
+  }) => {
+    const first = await admittedStream(signal);
     try {
       expect(first.response.status).toBe(200);
 

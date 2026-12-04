@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { loadavg } from "node:os";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { pollUntil } from "../../utils/wait.js";
 import { MarfaClient } from "../../client/api.js";
 import {
   CliDevice,
@@ -61,7 +62,6 @@ const [r1, r2, r3, r4, r5, r6, r7, r8, r9] = Array.from({ length: 9 }, () =>
 );
 
 const POLL_MS = 10;
-const WAIT_MS = 30_000;
 
 let server: FreshServer;
 let everything: MarfaClient;
@@ -182,21 +182,25 @@ async function serverBatches(): Promise<
   return answer.data.data;
 }
 
-async function converged(device: CliDevice, what: string): Promise<void> {
+async function converged(
+  device: CliDevice,
+  what: string,
+  signal: AbortSignal,
+): Promise<void> {
   const reader = device.reopen({ reader: true });
-  const started = performance.now();
-  for (;;) {
-    const [expected, actual] = [await serverRows(), await copyRows(reader)];
-    if (JSON.stringify(expected) === JSON.stringify(actual)) {
-      return;
-    }
-    if (performance.now() - started > WAIT_MS) {
-      expect(actual, `${what}: the copy never matched the server`).toEqual(
-        expected,
-      );
-    }
-    await sleep(POLL_MS);
-  }
+  let seen = "";
+  await pollUntil(
+    () => `${what}: the copy never matched the server: ${seen}`,
+    async () => {
+      const [expected, actual] = [await serverRows(), await copyRows(reader)];
+      seen = `copy ${JSON.stringify(actual)}, server ${JSON.stringify(expected)}`;
+      return JSON.stringify(expected) === JSON.stringify(actual)
+        ? true
+        : undefined;
+    },
+    signal,
+    POLL_MS,
+  );
 }
 
 function valuesById(rows: Row[]): Record<string, Record<string, unknown>> {
@@ -216,20 +220,21 @@ function rowsChanged(command: HeldCommand): Change[] {
 async function toldRowsChanged(
   command: HeldCommand,
   count: number,
+  signal: AbortSignal,
 ): Promise<number> {
-  const started = performance.now();
-  while (rowsChanged(command).length < count) {
-    if (!command.running()) {
-      throw new Error(`the follow ended: ${command.stderr}`);
-    }
-    if (performance.now() - started > WAIT_MS) {
-      throw new Error(
-        `the follow told ${String(rowsChanged(command).length)} of ${String(count)} rows.changed: ${command.stdout}`,
-      );
-    }
-    await sleep(POLL_MS);
-  }
-  return performance.now();
+  return pollUntil(
+    () =>
+      `the follow to tell ${String(count)} rows.changed, told ${String(rowsChanged(command).length)}: ${command.stdout}`,
+    () => {
+      if (rowsChanged(command).length >= count) return performance.now();
+      if (!command.running()) {
+        throw new Error(`the follow ended: ${command.stderr}`);
+      }
+      return undefined;
+    },
+    signal,
+    POLL_MS,
+  );
 }
 
 // A follow owns the store's writer, so only the other device may write.
@@ -295,7 +300,9 @@ describe("one table on two devices", () => {
     expect(copy.properties.columns).toEqual(COLUMNS);
   });
 
-  it("shows each device the rows the other wrote while both are online, through rows.changed", async () => {
+  it("shows each device the rows the other wrote while both are online, through rows.changed", async ({
+    signal,
+  }) => {
     const watching = follow(b);
     await sleep(1_000);
     const first = value(
@@ -324,7 +331,7 @@ describe("one table on two devices", () => {
     expect(verdictOf(value(await a.drain()), first).verdict).toBe("accepted");
     mark(
       "a_rows_reach_b_follow_ms",
-      (await toldRowsChanged(watching, 1)) - sentAt,
+      (await toldRowsChanged(watching, 1, signal)) - sentAt,
     );
     await endFollow(watching);
     value(await a.catchUp());
@@ -363,7 +370,7 @@ describe("one table on two devices", () => {
     }
     mark(
       "b_rows_reach_a_follow_ms",
-      (await toldRowsChanged(watchingA, 1)) - sentSecond,
+      (await toldRowsChanged(watchingA, 1, signal)) - sentSecond,
     );
     await endFollow(watchingA);
     value(await b.catchUp());
@@ -480,7 +487,9 @@ describe("one table on two devices", () => {
 
   let resent: string;
 
-  it("sends device B's edits once it can reach the server, telling each write what became of it", async () => {
+  it("sends device B's edits once it can reach the server, telling each write what became of it", async ({
+    signal,
+  }) => {
     const watching = follow(a);
     await sleep(1_000);
     const before = rowsChanged(watching).length;
@@ -530,9 +539,10 @@ describe("one table on two devices", () => {
       ).toBe(resent);
     }
 
-    const reached = (await toldRowsChanged(watching, before + 1)) - backAt;
+    const reached =
+      (await toldRowsChanged(watching, before + 1, signal)) - backAt;
     mark("b_back_to_a_follow_ms", reached);
-    await converged(a, "after device B came back");
+    await converged(a, "after device B came back", signal);
     mark("b_back_to_a_copy_ms", performance.now() - backAt);
     await endFollow(watching);
     value(await b.catchUp());
@@ -561,7 +571,9 @@ describe("one table on two devices", () => {
     expect(ledger.map((batch) => batch.rows).reverse()).toEqual([3, 3, 4, 4]);
   });
 
-  it("puts back what device B's batch changed when device A undoes it, on the server and on both copies", async () => {
+  it("puts back what device B's batch changed when device A undoes it, on the server and on both copies", async ({
+    signal,
+  }) => {
     const undo = value(await a.undoRows(item, "table", resent));
     const watching = follow(b);
     await sleep(1_000);
@@ -570,7 +582,7 @@ describe("one table on two devices", () => {
     expect(verdictOf(value(await a.drain()), undo).verdict).toBe("accepted");
     mark(
       "a_undo_reaches_b_follow_ms",
-      (await toldRowsChanged(watching, before + 1)) - undoneAt,
+      (await toldRowsChanged(watching, before + 1, signal)) - undoneAt,
     );
     await endFollow(watching);
     value(await a.catchUp());
@@ -597,7 +609,9 @@ describe("one table on two devices", () => {
     expect(latest?.undoes).toBe(resent);
   });
 
-  it("answers a batch device B's process was killed in the middle of sending once, never writing it twice", async () => {
+  it("answers a batch device B's process was killed in the middle of sending once, never writing it twice", async ({
+    signal,
+  }) => {
     const batchesBefore = (await serverBatches()).length;
     const tableBefore = valuesById(await serverRows());
     value(await b.catchUp());
@@ -619,18 +633,20 @@ describe("one table on two devices", () => {
     const gate = new Gate(gateDir, "gate-drain-receipt");
     const draining = b.hold(["drain"], "device", gate.env);
     held.push(draining);
-    const reached = performance.now();
-    while (gate.reached() < 1) {
-      if (!draining.running()) {
-        throw new Error(`the drain ended before its gate: ${draining.stderr}`);
-      }
-      if (performance.now() - reached > WAIT_MS) {
-        throw new Error(
-          "the drain never reached its gate; the device must be a debug build",
-        );
-      }
-      await sleep(POLL_MS);
-    }
+    await pollUntil(
+      "the drain to reach its gate; the device must be a debug build",
+      () => {
+        if (gate.reached() >= 1) return true;
+        if (!draining.running()) {
+          throw new Error(
+            `the drain ended before its gate: ${draining.stderr}`,
+          );
+        }
+        return undefined;
+      },
+      signal,
+      POLL_MS,
+    );
     await draining.stop();
 
     expect(await serverBatches()).toHaveLength(batchesBefore + 1);

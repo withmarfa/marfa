@@ -159,7 +159,9 @@ const sentTo = (label: string) =>
   receiver.received.filter((r) => r.path === `/hook/${label}`);
 
 describe("a subscription whose credential stops standing", () => {
-  it("deletes an app's subscriptions when its grant is revoked", async () => {
+  it("deletes an app's subscriptions when its grant is revoked", async ({
+    signal,
+  }) => {
     const app = await approvedApp(server!, [
       "core.note:read",
       "webhooks.manage",
@@ -175,6 +177,7 @@ describe("a subscription whose credential stops standing", () => {
     const before = await note("grant-before");
     await receiver.waitFor(
       (r) => r.path === "/hook/grant-app" && r.body.includes(before),
+      signal,
     );
 
     const operator = client(server!.workingKey);
@@ -199,6 +202,7 @@ describe("a subscription whose credential stops standing", () => {
     const after = await note("grant-after");
     await receiver.waitFor(
       (r) => r.path === "/hook/grant-sentinel" && r.body.includes(after),
+      signal,
     );
     expect(
       sentTo("grant-app").some((r) => r.body.includes(after)),
@@ -230,6 +234,7 @@ describe("a subscription whose credential stops standing", () => {
     const before = await note("expiry-before");
     await receiver.waitFor(
       (r) => r.path === "/hook/expiry-live" && r.body.includes(before),
+      signal,
     );
     // A delivery of the expiring key that is waiting on a retry when the key
     // expires: the receiver fails it until the file says otherwise.
@@ -266,6 +271,7 @@ describe("a subscription whose credential stops standing", () => {
     const after = await note("expiry-after");
     await receiver.waitFor(
       (r) => r.path === "/hook/expiry-sentinel" && r.body.includes(after),
+      signal,
     );
     await pollUntil(
       "the waiting retry to settle",
@@ -391,6 +397,7 @@ describe("a subscription whose credential stops standing", () => {
       const after = await note("unread-after");
       await receiver.waitFor(
         (r) => r.path === "/hook/unread-hook" && r.body.includes(after),
+        signal,
       );
     } finally {
       failing.delete("/hook/unread-hook");

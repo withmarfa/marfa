@@ -100,12 +100,14 @@ function owner(): MarfaClient {
   });
 }
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 90_000;
+
 beforeAll(async () => {
-  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 90_000);
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
   server = await bootFreshServer("blob-store-silent", ownObjectStore());
   ({ operator, working } = clientsFor(server));
   await jobsIdle(signal);
-}, FRESH_SERVER_TIMEOUT_MS + 90_000);
+}, BOOT_HOOK_MS);
 
 afterEach(async () => {
   await server.clearFault();

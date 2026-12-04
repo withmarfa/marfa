@@ -1327,12 +1327,25 @@ function refusesConnections(url: string): Promise<boolean> {
   });
 }
 
-// The bound is the claim of `cloud/tunnel-listener-closed-failed`: a poll a minute apart does not close it in time.
+async function listenerClosed(url: string): Promise<true | undefined> {
+  return (await refusesConnections(url)) ? true : undefined;
+}
+
 function closedAt(url: string, signal: AbortSignal): Promise<true> {
+  return pollUntil(
+    `nothing to listen at ${url}`,
+    () => listenerClosed(url),
+    signal,
+    100,
+  );
+}
+
+// The bound is the claim of `cloud/tunnel-listener-closed-failed`: a poll a minute apart does not close it in time.
+function closedWithin(url: string, signal: AbortSignal): Promise<true> {
   return pollWithin(
     10_000,
     `nothing to listen at ${url}`,
-    async () => ((await refusesConnections(url)) ? true : undefined),
+    () => listenerClosed(url),
     signal,
     100,
   );
@@ -1925,8 +1938,10 @@ describe("the tunnel listener", () => {
     FRESH_SERVER_TIMEOUT_MS,
   );
 
+  // The claim is a time bound, and a failed try leaves the link failed and the clock moved.
   it(
     "stops listening as soon as a link that is linking is denied, and as soon as one is refused",
+    { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
     async ({ signal }) => {
       // Polls a minute apart, so only a step taken at once closes the listener in time.
       const linked = await boot(
@@ -1951,10 +1966,9 @@ describe("the tunnel listener", () => {
           (s) => s.state === "failed",
           signal,
         );
-        await closedAt(tunnel, signal);
+        await closedWithin(tunnel, signal);
       }
     },
-    FRESH_SERVER_TIMEOUT_MS,
   );
 
   it(

@@ -38,6 +38,7 @@ import {
   stopServer,
 } from "../../../scripts/marfa-server.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { pollUntil } from "../../utils/wait.js";
 
 const NOTE = "core.note";
 
@@ -311,13 +312,9 @@ describe("copying the data directory one file after another while the instance w
   async function until(
     what: string,
     done: () => boolean,
-    budgetMs = 60_000,
+    signal: AbortSignal,
   ): Promise<void> {
-    const deadline = Date.now() + budgetMs;
-    while (!done()) {
-      if (Date.now() > deadline) throw new Error(`never reached: ${what}`);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    await pollUntil(what, () => (done() ? true : undefined), signal, 20);
   }
 
   async function bootImage(image: string): Promise<MarfaClient | undefined> {
@@ -336,13 +333,15 @@ describe("copying the data directory one file after another while the instance w
 
   it(
     "restores every write acknowledged before the first read from a copy taken file by file under a held read transaction, and loses writes from the same copy without one",
-    async () => {
+    async ({ signal }) => {
       const writer = writeUntilStopped(
         new MarfaClient({ baseUrl: server.apiUrl, apiKey: server.workingKey }),
       );
-      await until("a log with writes in it", () => {
-        return writer.acknowledged.length >= 10;
-      });
+      await until(
+        "a log with writes in it",
+        () => writer.acknowledged.length >= 10,
+        signal,
+      );
 
       async function copyOneAfterAnother(
         between: (copied: string) => Promise<void>,
@@ -412,6 +411,7 @@ describe("copying the data directory one file after another while the instance w
             await until(
               "a checkpoint that restarts the log",
               () => logSalt(server.sqlitePath) !== saltAtDatabase,
+              signal,
             );
             needed = Math.max(needed, writer.written() - writtenAtDatabase);
           } else {
@@ -419,6 +419,7 @@ describe("copying the data directory one file after another while the instance w
             await until(
               "more writes",
               () => writer.acknowledged.length >= target,
+              signal,
             );
           }
         });
@@ -440,12 +441,14 @@ describe("copying the data directory one file after another while the instance w
             await until(
               "writes enough to checkpoint twice over",
               () => writer.written() >= target,
+              signal,
             );
           } else {
             const target = writer.acknowledged.length + 3;
             await until(
               "more writes",
               () => writer.acknowledged.length >= target,
+              signal,
             );
           }
         });

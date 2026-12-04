@@ -16,6 +16,7 @@ import { itemsArchive } from "../../utils/archive.js";
 import { createNote, createTask } from "../../generators/items.js";
 import { withStream, collectUntil } from "../../utils/stream.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   expectSignedBy,
   startReceiver,
@@ -72,7 +73,9 @@ describe("outbound webhooks", () => {
     expect(mine?.secret).not.toBe(created.data.secret);
   });
 
-  it("redelivers a retained failed delivery to the current address with stable identity", async () => {
+  it("redelivers a retained failed delivery to the current address with stable identity", async ({
+    signal,
+  }) => {
     const refusal = await startReceiver({ status: 400 });
     let subscriptionId: string | undefined;
     try {
@@ -91,34 +94,30 @@ describe("outbound webhooks", () => {
       );
       expect(item.ok).toBe(true);
       trackItem(ctx, item.data.item.id);
-      const first = await refusal.waitFor((r) =>
-        r.body.includes(item.data.item.id),
+      const first = await refusal.waitFor(
+        (r) => r.body.includes(item.data.item.id),
+        signal,
       );
       expectSignedBy(first, created.data.secret);
-      let failed = (
-        await client.listWebhookDeliveries(created.data.id)
-      ).data.data.find(
-        (d) =>
-          d.id ===
-          (JSON.parse(first.body) as { delivery_id: string }).delivery_id,
+      const deliveryId = (JSON.parse(first.body) as { delivery_id: string })
+        .delivery_id;
+      const failed = await pollUntil(
+        "the refused delivery to be recorded as failed",
+        async () => {
+          const row = (
+            await client.listWebhookDeliveries(created.data.id)
+          ).data.data.find((d) => d.id === deliveryId);
+          return row?.status === "failed" ? row : undefined;
+        },
+        signal,
+        25,
       );
-      const deadline = Date.now() + 10000;
-      while (failed?.status !== "failed" && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-        failed = (
-          await client.listWebhookDeliveries(created.data.id)
-        ).data.data.find(
-          (d) =>
-            d.id ===
-            (JSON.parse(first.body) as { delivery_id: string }).delivery_id,
-        );
-      }
       expect(failed).toMatchObject({
         status: "failed",
         status_code: 400,
         attempt: 1,
       });
-      const path = `/webhooks/${created.data.id}/deliveries/${failed!.id}/redeliver`;
+      const path = `/webhooks/${created.data.id}/deliveries/${failed.id}/redeliver`;
       const missing = await client.rawRequest(
         `/webhooks/${created.data.id}/deliveries/missing-delivery/redeliver`,
         { method: "POST" },
@@ -135,32 +134,30 @@ describe("outbound webhooks", () => {
         reason: "webhook_inactive",
       });
       const retained = await client.listWebhookDeliveries(created.data.id);
-      expect(retained.data.data.find((d) => d.id === failed!.id)).toMatchObject(
-        {
-          status: "failed",
-          attempt: 1,
-          status_code: 400,
-        },
-      );
+      expect(retained.data.data.find((d) => d.id === failed.id)).toMatchObject({
+        status: "failed",
+        attempt: 1,
+        status_code: 400,
+      });
       const updated = await client.updateWebhook(created.data.id, {
         active: true,
         url: receiver.hookUrl("redelivered"),
       });
       expect(updated.ok).toBe(true);
       const response = await fetch(
-        `${apiUrl}/webhooks/${created.data.id}/deliveries/${failed!.id}/redeliver`,
+        `${apiUrl}/webhooks/${created.data.id}/deliveries/${failed.id}/redeliver`,
         { method: "POST", headers: { Authorization: `Bearer ${apiKey}` } },
       );
       expect(response.status).toBe(202);
       const audit = await client.listAudit({
         action: "webhook.delivery.redeliver",
-        resource_id: failed!.id,
+        resource_id: failed.id,
       });
       expect(audit.status).toBe(200);
       expect(audit.data.data).toHaveLength(1);
       expect(audit.data.data[0]).toMatchObject({
         resource_type: "webhook_delivery",
-        resource_id: failed!.id,
+        resource_id: failed.id,
         details: { webhook_id: created.data.id },
       });
       const queued = (await response.json()) as {
@@ -170,7 +167,7 @@ describe("outbound webhooks", () => {
         status_code: number;
       };
       expect(queued).toMatchObject({
-        id: failed!.id,
+        id: failed.id,
         status: "pending",
         attempt: 1,
         status_code: 400,
@@ -184,6 +181,7 @@ describe("outbound webhooks", () => {
       const received = await receiver.waitFor(
         (r) =>
           r.path === "/hook/redelivered" && r.body.includes(item.data.item.id),
+        signal,
       );
       expectSignedBy(received, created.data.secret);
       const a = JSON.parse(first.body) as {
@@ -225,6 +223,7 @@ describe("outbound webhooks", () => {
 
       const delivery = await receiver.waitFor(
         (r) => r.path === "/hook/signed" && r.body.includes(item.data.item.id),
+        signal,
       );
       expect(delivery.method).toBe("POST");
       expect(delivery.headers["x-marfa-event-type"]).toBe("item.created");
@@ -338,7 +337,9 @@ describe("outbound webhooks", () => {
     }
   });
 
-  it("pages its delivery log by cursor, every delivery once", async () => {
+  it("pages its delivery log by cursor, every delivery once", async ({
+    signal,
+  }) => {
     const created = await client.createWebhook({
       url: receiver.hookUrl("paged"),
       events: ["item.created"],
@@ -360,6 +361,7 @@ describe("outbound webhooks", () => {
     for (const id of ids) {
       await receiver.waitFor(
         (r) => r.path === "/hook/paged" && r.body.includes(id),
+        signal,
       );
     }
     // The delivery is logged after the receiver answers, so the log is
@@ -388,7 +390,9 @@ describe("outbound webhooks", () => {
     ).toBe(3);
   });
 
-  it("refuses a wildcard subscription while a named one on the same event is delivered", async () => {
+  it("refuses a wildcard subscription while a named one on the same event is delivered", async ({
+    signal,
+  }) => {
     // Asserting the refusal alone would pass on a server that had stopped
     // delivering altogether, so the named subscription on the same event is
     // here as the proof that dispatch still works with `*` gone.
@@ -421,6 +425,7 @@ describe("outbound webhooks", () => {
       (r) =>
         r.path === "/hook/wildcard-control" &&
         r.body.includes(item.data.item.id),
+      signal,
     );
     expect(delivered.headers["x-marfa-event-type"]).toBe("item.created");
     expectSignedBy(delivered, named.data.secret);
@@ -480,7 +485,9 @@ describe("outbound webhooks", () => {
     expect(accepted.data.events).toEqual(["item.updated"]);
   });
 
-  it("calls out for a bulk write only when the call asks for fan-out", async () => {
+  it("calls out for a bulk write only when the call asks for fan-out", async ({
+    signal,
+  }) => {
     // `enable_fanout` governs the outbound call and nothing else: it is off unless the caller says otherwise, and the event log is not conditional on it.
     const created = await client.createWebhook({
       url: receiver.hookUrl("fanout"),
@@ -513,6 +520,7 @@ describe("outbound webhooks", () => {
 
     const delivery = await receiver.waitFor(
       (r) => r.path === "/hook/fanout" && r.body.includes(loudId),
+      signal,
     );
     expect(delivery.headers["x-marfa-event-type"]).toBe("item.created");
 
@@ -539,7 +547,9 @@ describe("outbound webhooks", () => {
     expect(read.ok).toBe(true);
   });
 
-  it("calls out for a bulk edge write only when the call asks for fan-out", async () => {
+  it("calls out for a bulk edge write only when the call asks for fan-out", async ({
+    signal,
+  }) => {
     const created = await client.createWebhook({
       url: receiver.hookUrl("edge-fanout"),
       events: ["edge.created"],
@@ -576,6 +586,7 @@ describe("outbound webhooks", () => {
 
     const delivery = await receiver.waitFor(
       (r) => r.path === "/hook/edge-fanout" && r.body.includes(loudId),
+      signal,
     );
     expect(delivery.headers["x-marfa-event-type"]).toBe("edge.created");
     expect(
@@ -591,7 +602,9 @@ describe("outbound webhooks", () => {
     expect((await client.getEdge(quietId)).ok).toBe(true);
   });
 
-  it("calls out for a bulk action only when the call asks for fan-out", async () => {
+  it("calls out for a bulk action only when the call asks for fan-out", async ({
+    signal,
+  }) => {
     const created = await client.createWebhook({
       url: receiver.hookUrl("action-fanout"),
       events: ["item.state_changed"],
@@ -629,6 +642,7 @@ describe("outbound webhooks", () => {
 
     const delivery = await receiver.waitFor(
       (r) => r.path === "/hook/action-fanout" && r.body.includes(loudId),
+      signal,
     );
     expect(delivery.headers["x-marfa-event-type"]).toBe("item.state_changed");
     expect(
@@ -643,7 +657,7 @@ describe("outbound webhooks", () => {
     ).toBe(1);
   });
 
-  it("never calls out for an archive restore", async () => {
+  it("never calls out for an archive restore", async ({ signal }) => {
     const created = await client.createWebhook({
       url: receiver.hookUrl("restore-fanout"),
       events: ["item.created"],
@@ -677,6 +691,7 @@ describe("outbound webhooks", () => {
       (r) =>
         r.path === "/hook/restore-fanout" &&
         r.body.includes(sentinel.data.item.id),
+      signal,
     );
     expect(
       receiver.received.filter(
@@ -686,7 +701,9 @@ describe("outbound webhooks", () => {
     expect((await client.getItem(restoredId)).ok).toBe(true);
   });
 
-  it("does not deliver an event outside the subscription", async () => {
+  it("does not deliver an event outside the subscription", async ({
+    signal,
+  }) => {
     const created = await client.createWebhook({
       url: receiver.hookUrl("deleted-only"),
       events: ["item.trashed"],
@@ -709,6 +726,7 @@ describe("outbound webhooks", () => {
         r.path === "/hook/deleted-only" &&
         r.headers["x-marfa-event-type"] === "item.trashed" &&
         r.body.includes(item.data.item.id),
+      signal,
     );
     expect(sentinel).toBeDefined();
     const toThisHook = receiver.received.filter(
@@ -865,7 +883,9 @@ describe("outbound webhooks", () => {
     );
   });
 
-  it("delivers only the events whose item type a type_filter selects, declared subtypes and dotted children included", async () => {
+  it("delivers only the events whose item type a type_filter selects, declared subtypes and dotted children included", async ({
+    signal,
+  }) => {
     const subtype = `user.${ctx.runId}-hook-sub`;
     const root = `user.${ctx.runId}-hook-root`;
     const leaf = `${root}.leaf`;
@@ -924,6 +944,7 @@ describe("outbound webhooks", () => {
     const arrived = (label: string, id: string) =>
       receiver.waitFor(
         (r) => r.path === `/hook/${label}` && r.body.includes(id),
+        signal,
       );
     for (const id of [note, child, noteTwo]) await arrived("filter-note", id);
     for (const id of [leafOne, leafTwo]) await arrived("filter-dotted", id);
@@ -1026,7 +1047,9 @@ describe("outbound webhooks", () => {
     };
   }
 
-  it("delivers to a credential that reads part of what is stored only that part", async () => {
+  it("delivers to a credential that reads part of what is stored only that part", async ({
+    signal,
+  }) => {
     const narrow = await keyWith("partial-reader", {
       type_permissions: { "core.note": "read" },
     });
@@ -1053,6 +1076,7 @@ describe("outbound webhooks", () => {
     await receiver.waitFor(
       (r) =>
         r.path === "/hook/partial-reader" && r.body.includes(note.data.item.id),
+      signal,
     );
     const toThisHook = receiver.received.filter(
       (r) => r.path === "/hook/partial-reader",
@@ -1065,7 +1089,9 @@ describe("outbound webhooks", () => {
     expect(rows.data.data).toHaveLength(1);
   });
 
-  it("delivers only the extension namespaces the credential may read", async () => {
+  it("delivers only the extension namespaces the credential may read", async ({
+    signal,
+  }) => {
     const reader = await keyWith("alpha-reader", {
       type_permissions: { "*": "read" },
       extension_permissions: { "webhook.alpha": "read" },
@@ -1097,6 +1123,7 @@ describe("outbound webhooks", () => {
         receiver.received.filter(
           (x) => x.path === "/hook/alpha-reader" && x.body.includes(id),
         ).length === 2,
+      signal,
     );
     const last = receiver.received
       .filter((r) => r.path === "/hook/alpha-reader" && r.body.includes(id))
@@ -1141,7 +1168,9 @@ describe("outbound webhooks", () => {
     expect(owned.data.url).toBe(receiver.hookUrl("owned"));
   });
 
-  it("stops delivering once the credential that registered it is revoked", async () => {
+  it("stops delivering once the credential that registered it is revoked", async ({
+    signal,
+  }) => {
     const owner = await keyWith("revoked-owner", {
       type_permissions: { "*": "read" },
     });
@@ -1161,6 +1190,7 @@ describe("outbound webhooks", () => {
       (r) =>
         r.path === "/hook/revoked-owner" &&
         r.body.includes(before.data.item.id),
+      signal,
     );
 
     expect((await client.revokeKey(owner.id)).ok).toBe(true);
@@ -1187,6 +1217,7 @@ describe("outbound webhooks", () => {
       (r) =>
         r.path === "/hook/revoke-sentinel" &&
         r.body.includes(last.data.item.id),
+      signal,
     );
     expect(
       receiver.received.some(

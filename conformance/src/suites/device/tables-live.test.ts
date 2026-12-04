@@ -20,6 +20,7 @@ import {
 } from "../../utils/moved-clock.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { tapStream } from "../../utils/stream-tap.js";
+import { pollUntil } from "../../utils/wait.js";
 import { requireBinary, requireModule } from "./harness.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -215,12 +216,14 @@ const WAITING_FOR_FILL = "stream-waiting-for-fill";
 async function fillHeld(
   device: BindingDevice,
   type: string,
+  signal: AbortSignal,
 ): Promise<{ held: Call<{ fill: unknown }> }> {
   await device.hooks.hold(FILL_CLAIMED);
   const held = device.call<{ fill: unknown }>("holdTable", type, "steps");
   await until(
     async () => held.settled || (await device.hooks.waiting(FILL_CLAIMED)) > 0,
     "the hold's fill taking the stream",
+    signal,
   );
   expect(held.settled, "the hold did not wait at its fill").toBe(false);
   // A `Call` is a thenable, which an async function would await.
@@ -230,12 +233,14 @@ async function fillHeld(
 async function until(
   check: () => Promise<boolean> | boolean,
   what: string,
+  signal: AbortSignal,
 ): Promise<void> {
-  const started = Date.now();
-  while (!(await check())) {
-    if (Date.now() - started > 20_000) throw new Error(`never: ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  await pollUntil(
+    what,
+    async () => ((await check()) ? true : undefined),
+    signal,
+    50,
+  );
 }
 
 function stateOf(
@@ -287,17 +292,18 @@ async function reached(
   state: string,
   rows: number,
   what: string,
+  signal: AbortSignal,
 ): Promise<void> {
-  const started = Date.now();
-  for (;;) {
-    const held = stateOf(value(await device.heldTables()), item);
-    if (held?.state === state && held.rows === rows) return;
-    if (Date.now() - started > 60_000) {
-      expect(held, what).toMatchObject({ state, rows });
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+  let held: ReturnType<typeof stateOf>;
+  await pollUntil(
+    () =>
+      `${what}: held ${JSON.stringify(held)}, not ${state} with ${String(rows)} rows`,
+    async () => {
+      held = stateOf(value(await device.heldTables()), item);
+      return held?.state === state && held.rows === rows ? true : undefined;
+    },
+    signal,
+  );
 }
 
 describe("which tables a device holds", () => {
@@ -517,7 +523,9 @@ describe("how a device fills a table", () => {
     });
   }, 240_000);
 
-  it("fills a table again each time a follow sees it come back within the cap", async () => {
+  it("fills a table again each time a follow sees it come back within the cap", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     await filled(item, 100_001);
@@ -532,16 +540,18 @@ describe("how a device fills a table", () => {
         const first = (await serverPage(item, { limit: "1" })).data[0]!;
         await write(item, [{ op: "delete", id: first.id }]);
         const at = `round ${String(round)}`;
-        await reached(reader, item, "whole", 100_000, `${at}: within`);
+        await reached(reader, item, "whole", 100_000, `${at}: within`, signal);
         await write(item, [{ op: "put", values: { count: -round } }]);
-        await reached(reader, item, "online", 0, `${at}: past`);
+        await reached(reader, item, "online", 0, `${at}: past`, signal);
       }
     } finally {
       await follow.stop();
     }
   }, 300_000);
 
-  it("fills a table held while a follow holds the stream, with no event to wake the follow, and tells the follow's caller it filled it", async () => {
+  it("fills a table held while a follow holds the stream, with no event to wake the follow, and tells the follow's caller it filled it", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     await filled(item, 1500);
@@ -555,16 +565,21 @@ describe("how a device fills a table", () => {
             (change) => change.kind === "applied" && change.itemId === seen,
           ),
         "the follow applying an event",
+        signal,
       );
       const held = value(
         await device.call<{ fill: unknown }>("holdTable", type, "steps"),
       );
       expect(held.fill, "the follow holds the stream").toBeNull();
-      await until(async () => {
-        const tables = value(await device.call<HeldTables>("heldTables"));
-        const state = stateOf(tables, item);
-        return state?.state === "whole" && state.rows === 1500;
-      }, "the follow filling the table");
+      await until(
+        async () => {
+          const tables = value(await device.call<HeldTables>("heldTables"));
+          const state = stateOf(tables, item);
+          return state?.state === "whole" && state.rows === 1500;
+        },
+        "the follow filling the table",
+        signal,
+      );
       await until(
         () =>
           follow.changes.some(
@@ -574,6 +589,7 @@ describe("how a device fills a table", () => {
               change.table === "steps",
           ),
         "the follow telling its caller it filled the table",
+        signal,
       );
       // Later events let the listener drain fill notices already queued.
       for (const round of [1, 2]) {
@@ -585,6 +601,7 @@ describe("how a device fills a table", () => {
                 change.kind === "applied" && change.itemId === sentinel,
             ),
           `the follow applying sentinel ${String(round)}`,
+          signal,
         );
       }
       expect(
@@ -598,7 +615,9 @@ describe("how a device fills a table", () => {
     }
   });
 
-  it("leaves its tables to the follow, answering null, when asked to fill them while a follow holds the stream", async () => {
+  it("leaves its tables to the follow, answering null, when asked to fill them while a follow holds the stream", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     await filled(item, 1500);
@@ -617,6 +636,7 @@ describe("how a device fills a table", () => {
             (change) => change.kind === "applied" && change.itemId === seen,
           ),
         "the follow applying an event",
+        signal,
       );
       // A hold is the only way to owe a table to a running follow, and it
       // wakes the follow itself, so this shows the answer and the table the
@@ -630,11 +650,15 @@ describe("how a device fills a table", () => {
         value(await device.call<TableFill | null>("fillTables")),
         "the call was answered with a report while the follow held the stream",
       ).toBeNull();
-      await until(async () => {
-        const tables = value(await device.call<HeldTables>("heldTables"));
-        const state = stateOf(tables, item);
-        return state?.state === "whole" && state.rows === 1500;
-      }, "the follow filling the table");
+      await until(
+        async () => {
+          const tables = value(await device.call<HeldTables>("heldTables"));
+          const state = stateOf(tables, item);
+          return state?.state === "whole" && state.rows === 1500;
+        },
+        "the follow filling the table",
+        signal,
+      );
       await until(
         () =>
           follow.changes.some(
@@ -644,6 +668,7 @@ describe("how a device fills a table", () => {
               change.table === "steps",
           ),
         "the follow telling its caller it filled the table",
+        signal,
       );
       for (const round of [1, 2]) {
         const sentinel = await itemOf(type);
@@ -654,6 +679,7 @@ describe("how a device fills a table", () => {
                 change.kind === "applied" && change.itemId === sentinel,
             ),
           `the follow applying sentinel ${String(round)}`,
+          signal,
         );
       }
       expect(
@@ -667,12 +693,14 @@ describe("how a device fills a table", () => {
     }
   });
 
-  it("waits for a hold's fill, then follows, when a follow starts while the fill runs", async () => {
+  it("waits for a hold's fill, then follows, when a follow starts while the fill runs", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     await filled(item, 3);
     const device = await hydratedBinding([type], "fill-then-follow");
-    const { held } = await fillHeld(device, type);
+    const { held } = await fillHeld(device, type, signal);
     const before = await device.hooks.reached(WAITING_FOR_FILL);
     const follow = await device.follow();
     try {
@@ -681,6 +709,7 @@ describe("how a device fills a table", () => {
           follow.isOver ||
           (await device.hooks.reached(WAITING_FOR_FILL)) > before,
         "the follow waiting for the fill",
+        signal,
       );
       expect(
         follow.isOver ? await follow.ended : "waiting",
@@ -695,6 +724,7 @@ describe("how a device fills a table", () => {
             (change) => change.kind === "applied" && change.itemId === seen,
           ),
         "the follow applying an event once the fill ended",
+        signal,
       );
       expect(follow.isOver).toBe(false);
       expect(await follow.stop()).toBeNull();
@@ -704,9 +734,9 @@ describe("how a device fills a table", () => {
     }
   });
 
-  it.each(["catches up", "hydrates"] as const)(
+  it.for(["catches up", "hydrates"] as const)(
     "waits for a hold's fill, then %s, when one starts while the fill runs",
-    async (call) => {
+    async (call, { signal }) => {
       const type = await tableType();
       const item = await itemOf(type);
       await filled(item, 3);
@@ -714,7 +744,7 @@ describe("how a device fills a table", () => {
         [type],
         call === "catches up" ? "fill-then-catch-up" : "fill-then-hydrate",
       );
-      const { held } = await fillHeld(device, type);
+      const { held } = await fillHeld(device, type, signal);
       const before = await device.hooks.reached(WAITING_FOR_FILL);
       const moving =
         call === "catches up"
@@ -726,6 +756,7 @@ describe("how a device fills a table", () => {
             moving.settled ||
             (await device.hooks.reached(WAITING_FOR_FILL)) > before,
           "the call waiting for the fill",
+          signal,
         );
         expect(
           moving.settled ? await moving : "waiting",
@@ -742,7 +773,9 @@ describe("how a device fills a table", () => {
     },
   );
 
-  it("fills every other table, and ends no catch-up or follow, while one table's page read keeps failing", async () => {
+  it("fills every other table, and ends no catch-up or follow, while one table's page read keeps failing", async ({
+    signal,
+  }) => {
     const type = await tableType({ broken: STEPS, steps: STEPS });
     const item = await itemOf(type);
     await write(item, [{ op: "put", values: { count: 1 } }], "broken");
@@ -773,14 +806,18 @@ describe("how a device fills a table", () => {
       const follow = device.holdFollow(60);
       const reader = device.reopen({ reader: true });
       try {
-        await until(async () => {
-          const state = stateOf(
-            value(await reader.heldTables()),
-            later,
-            "steps",
-          );
-          return state?.state === "whole" && state.rows === 3;
-        }, "the follow filling the later item's steps past its broken table");
+        await until(
+          async () => {
+            const state = stateOf(
+              value(await reader.heldTables()),
+              later,
+              "steps",
+            );
+            return state?.state === "whole" && state.rows === 3;
+          },
+          "the follow filling the later item's steps past its broken table",
+          signal,
+        );
       } finally {
         await follow.stop();
       }
@@ -834,7 +871,9 @@ describe("how a device fills a table", () => {
     expect(again.tables.failure ?? null).toBeNull();
   });
 
-  it("fills a table again on the same stream once a read that failed for it is answered, after 30 seconds and then twice as long", async () => {
+  it("fills a table again on the same stream once a read that failed for it is answered, after 30 seconds and then twice as long", async ({
+    signal,
+  }) => {
     const type = await tableType({ steps: STEPS, other: STEPS });
     const item = await itemOf(type);
     await write(item, [{ op: "put", values: { count: 1 } }]);
@@ -853,6 +892,7 @@ describe("how a device fills a table", () => {
       await until(
         async () => (await held("other"))?.rows === others,
         "the follow applying the row of other",
+        signal,
       );
     };
     await device.clock.manual();
@@ -862,6 +902,7 @@ describe("how a device fills a table", () => {
       await until(
         async () => (await device.hooks.reached("follow-stream-had")) === 1,
         "the follow having its stream",
+        signal,
       );
       expect(
         value(await device.call<{ fill: unknown }>("holdTable", type, "steps"))
@@ -871,11 +912,13 @@ describe("how a device fills a table", () => {
       await until(
         async () => (await failures()) === 1,
         "the stream's fill reading steps",
+        signal,
       );
       await pass(30_000);
       await until(
         async () => (await failures()) === 2,
         "the stream reading steps again 30 seconds after it failed",
+        signal,
       );
       await pass(30_000);
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -885,10 +928,14 @@ describe("how a device fills a table", () => {
       ).toBe(2);
       await server.clearFault();
       await pass(30_000);
-      await until(async () => {
-        const steps = await held("steps");
-        return steps?.state === "whole" && steps.rows === 1;
-      }, "the stream filling steps once its read was answered");
+      await until(
+        async () => {
+          const steps = await held("steps");
+          return steps?.state === "whole" && steps.rows === 1;
+        },
+        "the stream filling steps once its read was answered",
+        signal,
+      );
       expect(
         await device.hooks.reached("follow-stream-had"),
         "the table was filled by a stream opened again, not the one whose read failed",
@@ -902,7 +949,9 @@ describe("how a device fills a table", () => {
 });
 
 describe("applying rows.changed", () => {
-  it("applies each rows.changed a follow reads, rows put, patched and deleted", async () => {
+  it("applies each rows.changed a follow reads, rows put, patched and deleted", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     const device = await hydrated([type], "follow");
@@ -911,28 +960,27 @@ describe("applying rows.changed", () => {
     const reader = device.reopen({ reader: true });
     const settled = async (what: string) => {
       const expected = await serverRows(item);
-      const started = Date.now();
-      for (;;) {
-        const read = await reader.tableRead<Page>([
-          "list",
-          item,
-          "steps",
-          "--limit",
-          "1000",
-        ]);
-        if (
-          read.ok &&
-          read.value.held &&
-          JSON.stringify(read.value.data) === JSON.stringify(expected)
-        ) {
-          return;
-        }
-        if (Date.now() - started > 20_000) {
-          expect(read.ok ? read.value.data : read, what).toEqual(expected);
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      let read: Awaited<ReturnType<typeof reader.tableRead<Page>>> | undefined;
+      await pollUntil(
+        () =>
+          `${what}: the copy read ${JSON.stringify(read)}, not ${JSON.stringify(expected)}`,
+        async () => {
+          read = await reader.tableRead<Page>([
+            "list",
+            item,
+            "steps",
+            "--limit",
+            "1000",
+          ]);
+          return read.ok &&
+            read.value.held &&
+            JSON.stringify(read.value.data) === JSON.stringify(expected)
+            ? true
+            : undefined;
+        },
+        signal,
+        50,
+      );
     };
     try {
       const [kept, gone] = await write(item, [
@@ -948,22 +996,14 @@ describe("applying rows.changed", () => {
       await settled("the row deleted");
       const later = await itemOf(type);
       await write(later, [{ op: "put", values: { count: 9 } }]);
-      const started = Date.now();
-      for (;;) {
-        const held = value(await reader.heldTables());
-        if (
-          stateOf(held, later)?.state === "whole" &&
-          stateOf(held, later)?.rows === 1
-        )
-          break;
-        if (Date.now() - started > 20_000) {
-          expect(stateOf(held, later)).toMatchObject({
-            state: "whole",
-            rows: 1,
-          });
-        }
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await reached(
+        reader,
+        later,
+        "whole",
+        1,
+        "the later item's table",
+        signal,
+      );
     } finally {
       await follow.stop();
     }
@@ -1145,7 +1185,9 @@ describe("applying rows.changed", () => {
     expect((await deviceRows(everyDevice, item)).rows).toEqual(every);
   });
 
-  it("tells a follow rows.changed for each table that reading rows again after a purge changes", async () => {
+  it("tells a follow rows.changed for each table that reading rows again after a purge changes", async ({
+    signal,
+  }) => {
     const type = await tableType({ steps: NAMED });
     const item = await itemOf(type);
     const unchanged = await itemOf(type);
@@ -1167,6 +1209,7 @@ describe("applying rows.changed", () => {
               change.itemId === item,
           ),
         "rows.changed told for the item whose row names the purged note",
+        signal,
       );
       const page = value(
         await device.call<Page & { held: boolean }>("tableRows", item, "steps"),
@@ -1258,7 +1301,9 @@ describe("applying rows.changed", () => {
     ).toMatchObject({ state: "whole", rows: 101 });
   });
 
-  it("empties a table it cannot read again after a purge, fills it again, and goes on following", async () => {
+  it("empties a table it cannot read again after a purge, fills it again, and goes on following", async ({
+    signal,
+  }) => {
     const type = await tableType({ unread: NAMED, steps: STEPS });
     const item = await itemOf(type);
     const named = await note("purged while unreadable");
@@ -1283,14 +1328,18 @@ describe("applying rows.changed", () => {
       await purge(named);
       later = await itemOf(type);
       await write(later, [{ op: "put", values: { count: 7 } }]);
-      await until(async () => {
-        const state = stateOf(
-          value(await device.call<HeldTables>("heldTables")),
-          later,
-          "steps",
-        );
-        return state?.state === "whole" && state.rows === 1;
-      }, "the follow going on past the purge");
+      await until(
+        async () => {
+          const state = stateOf(
+            value(await device.call<HeldTables>("heldTables")),
+            later,
+            "steps",
+          );
+          return state?.state === "whole" && state.rows === 1;
+        },
+        "the follow going on past the purge",
+        signal,
+      );
       expect(
         follow.changes.some(
           (change) =>

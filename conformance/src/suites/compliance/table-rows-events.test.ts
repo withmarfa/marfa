@@ -102,7 +102,9 @@ interface RowsFrame {
 }
 
 describe("announcing rows", () => {
-  it("announces one rows.changed per batch to a stream and a webhook", async () => {
+  it("announces one rows.changed per batch to a stream and a webhook", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     const hook = await client.createWebhook({
@@ -159,6 +161,7 @@ describe("announcing rows", () => {
         (r) =>
           r.body.includes(written.data.batch!) &&
           r.headers["x-marfa-event-type"] === "rows.changed",
+        signal,
       );
       expect(JSON.parse(delivered.body)).toMatchObject({
         event_type: "rows.changed",
@@ -268,7 +271,9 @@ describe("announcing rows", () => {
     }
   });
 
-  it("sends rows.changed only where a type filter selects the item", async () => {
+  it("sends rows.changed only where a type filter selects the item", async ({
+    signal,
+  }) => {
     const chosen = await tableType();
     const other = await tableType();
     const chosenItem = await itemOf(chosen);
@@ -297,7 +302,7 @@ describe("announcing rows", () => {
         "the chosen item's frame",
       );
       expect(events.filter(rowsFor(otherItem))).toEqual([]);
-      await receiver.waitFor((r) => r.body.includes(sent.data.batch!));
+      await receiver.waitFor((r) => r.body.includes(sent.data.batch!), signal);
       expect(
         receiver.received.filter(
           (r) =>

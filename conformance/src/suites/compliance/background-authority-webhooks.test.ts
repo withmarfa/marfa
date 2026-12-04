@@ -27,7 +27,9 @@ function client(key: string): MarfaClient {
 }
 
 describe("background work after the requesting key is revoked", () => {
-  it("sends the delivery a write woke after the key that made the write is revoked", async () => {
+  it("sends the delivery a write woke after the key that made the write is revoked", async ({
+    signal,
+  }) => {
     const admin = client(server.workingKey);
     const hook = await admin.createWebhook({
       url: receiver.hookUrl("woken"),
@@ -59,6 +61,7 @@ describe("background work after the requesting key is revoked", () => {
       const sent = await receiver.waitFor(
         (r) =>
           r.path === "/hook/woken" && r.body.includes(created.data.item.id),
+        signal,
       );
       expect(sent.body).toContain(created.data.item.id);
     } finally {

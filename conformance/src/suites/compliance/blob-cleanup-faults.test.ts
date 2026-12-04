@@ -44,8 +44,10 @@ async function jobsIdle(signal: AbortSignal): Promise<void> {
   );
 }
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 90_000;
+
 beforeAll(async () => {
-  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 90_000);
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
   server = await bootFreshServer("blob-cleanup-faults", {
     ...ownObjectStore(),
     MARFA_TEST_TUNING: "blob_integrity_batch=1",
@@ -54,7 +56,7 @@ beforeAll(async () => {
   await jobsIdle(signal);
   const stores = (await operator.listBlobStores()).data.data;
   diskStoreId = stores.find((store) => store.kind === "disk")!.id;
-}, FRESH_SERVER_TIMEOUT_MS + 90_000);
+}, BOOT_HOOK_MS);
 
 afterEach(async () => {
   await server.clearFault();

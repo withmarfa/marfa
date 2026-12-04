@@ -5,13 +5,12 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
-  COLLECTOR_BUDGET_MS,
   COLLECTOR_TEST_TIMEOUT_MS,
   expectFixedFailure as expectFixed,
   startFaultSinks,
-  until,
   type FaultSinks,
 } from "../../utils/fault-sinks.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, with telemetry settings naming a receiver the fixture runs: its OTLP endpoint takes logs and spans, its PostHog host the exception.
 let server: FreshServer | undefined;
@@ -90,18 +89,23 @@ function faulted(): Promise<Fault> {
 }
 
 describe("an unhandled fault in which a statement failed", () => {
-  it("is logged as a database failure with its SQLite code, and none of the statement, the driver's message or the values", async () => {
+  it("is logged as a database failure with its SQLite code, and none of the statement, the driver's message or the values", async ({
+    signal,
+  }) => {
     const { marker, requestId } = await faulted();
-    const line = await until("the fault's log line", async () =>
-      (await serverLog())
-        .split("\n")
-        .filter((text) => text.startsWith("{"))
-        .map((text) => JSON.parse(text) as Record<string, unknown>)
-        .find(
-          (entry) =>
-            entry.message === "Unhandled error" &&
-            entry.request_id === requestId,
-        ),
+    const line = await pollUntil(
+      "the fault's log line",
+      async () =>
+        (await serverLog())
+          .split("\n")
+          .filter((text) => text.startsWith("{"))
+          .map((text) => JSON.parse(text) as Record<string, unknown>)
+          .find(
+            (entry) =>
+              entry.message === "Unhandled error" &&
+              entry.request_id === requestId,
+          ),
+      signal,
     );
 
     expect(line.level).toBe("error");
@@ -117,9 +121,9 @@ describe("an unhandled fault in which a statement failed", () => {
 
   it(
     "is carried by the log record sent to the telemetry collector as a database failure with its SQLite code, and none of the statement, the driver's message or the values",
-    async () => {
+    async ({ signal }) => {
       const { marker, requestId } = await faulted();
-      const record = await until(
+      const record = await pollUntil(
         "the fault's log record",
         () =>
           sinks!
@@ -129,7 +133,7 @@ describe("an unhandled fault in which a statement failed", () => {
                 entry.body === "Unhandled error" &&
                 entry.attributes.request_id === requestId,
             ),
-        COLLECTOR_BUDGET_MS,
+        signal,
       );
 
       expectFixedFailure(String(record.attributes.error));
@@ -143,9 +147,9 @@ describe("an unhandled fault in which a statement failed", () => {
 
   it(
     "is carried by the exception event on the request's span as a database failure with its SQLite code, and none of the statement, the driver's message or the values",
-    async () => {
+    async ({ signal }) => {
       const { marker, requestId } = await faulted();
-      const span = await until(
+      const span = await pollUntil(
         "the faulted request's span",
         () =>
           sinks!
@@ -153,7 +157,7 @@ describe("an unhandled fault in which a statement failed", () => {
             .find(
               (entry) => entry.attributes["marfa.request_id"] === requestId,
             ),
-        COLLECTOR_BUDGET_MS,
+        signal,
       );
 
       expect(span.attributes["http.response.status_code"]).toBe(500);
@@ -172,7 +176,7 @@ describe("an unhandled fault in which a statement failed", () => {
 
   it(
     "is sent to error tracking as a database failure with its SQLite code, and none of the statement, the driver's message or the values",
-    async () => {
+    async ({ signal }) => {
       const { marker, requestId } = await faulted();
       type Event = {
         event: string;
@@ -183,7 +187,7 @@ describe("an unhandled fault in which a statement failed", () => {
           $exception_list?: { type: string; value: string }[];
         };
       };
-      const sent = await until(
+      const sent = await pollUntil(
         "the exception sent to error tracking",
         () =>
           (sinks!.trackedErrors as unknown as { batch: Event[] }[])
@@ -193,7 +197,7 @@ describe("an unhandled fault in which a statement failed", () => {
                 entry.event === "$exception" &&
                 entry.properties.request_id === requestId,
             ),
-        COLLECTOR_BUDGET_MS,
+        signal,
       );
 
       expect(sent.properties.method).toBe("POST");
@@ -231,9 +235,9 @@ describe("a warning about an event stream that cannot be read", () => {
   async function newWarnings(
     what: string,
     before: number,
-    timeoutMs?: number,
+    signal: AbortSignal,
   ): Promise<void> {
-    const added = await until(
+    const added = await pollUntil(
       what,
       async () => {
         const now = (await warnings())
@@ -243,7 +247,7 @@ describe("a warning about an event stream that cannot be read", () => {
           ? now
           : undefined;
       },
-      timeoutMs,
+      signal,
     );
     expectFixedFailure(
       added.find((text) => text.includes("Database operation failed"))!,
@@ -279,7 +283,7 @@ describe("a warning about an event stream that cannot be read", () => {
 
   it(
     "names a database failure with its SQLite code and none of the statement or the credential's values, for the head of the log, a catch-up and the credential",
-    async () => {
+    async ({ signal }) => {
       // The witness: a stream is served while the log and the keys are there,
       // and says where it is.
       const served = await openStream();
@@ -296,7 +300,7 @@ describe("a warning about an event stream that cannot be read", () => {
       );
       expect(headStream).not.toContain("stream_cursor");
       expect(headStream).toContain('"reason":"read_failed"');
-      await newWarnings("the head's warning", before);
+      await newWarnings("the head's warning", before, signal);
 
       before = (await warnings()).length;
       await server!.setFault("fail:stream-replay");
@@ -304,7 +308,7 @@ describe("a warning about an event stream that cannot be read", () => {
         (await openStream({ "Last-Event-ID": "0" })).body!.getReader(),
       );
       expect(catchUp).toContain('"reason":"read_failed"');
-      await newWarnings("the catch-up's warning", before);
+      await newWarnings("the catch-up's warning", before, signal);
 
       const current = await fetch(`${server!.apiUrl}/keys/current`, {
         headers: { Authorization: `Bearer ${server!.workingKey}` },
@@ -318,11 +322,7 @@ describe("a warning about an event stream that cannot be read", () => {
       await server!.setFault("fail:stream-credential");
       const ended = await readToEnd(liveReader);
       expect(ended).toContain('"reason":"read_failed"');
-      await newWarnings(
-        "the credential's warning",
-        before,
-        HEARTBEAT_BUDGET_MS,
-      );
+      await newWarnings("the credential's warning", before, signal);
       const credential = JSON.stringify((await warnings()).slice(before));
       expect(credential).not.toContain("api_keys");
       expect(credential).not.toContain(currentKey);

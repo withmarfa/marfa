@@ -159,7 +159,7 @@ async function trashSummaryPage(): Promise<Read> {
   };
 }
 
-const seeds: Record<string, () => Promise<Read>> = {
+const seeds: Record<string, (signal: AbortSignal) => Promise<Read>> = {
   "GET /folders": async () => {
     const server = await bootFreshServer("full-last-page-folders");
     const writer = new MarfaClient({
@@ -390,7 +390,7 @@ const seeds: Record<string, () => Promise<Read>> = {
     return async (page) =>
       answered(await client.listViewItems(view.data.item.id, page)) as Page;
   },
-  "GET /webhooks/{id}/deliveries": async () => {
+  "GET /webhooks/{id}/deliveries": async (signal) => {
     const itemType = `mock.lastpage.${ctx.runId}`;
     answered(await client.registerType({ id: itemType, fields: {} }));
     const hook = answered(
@@ -422,6 +422,7 @@ const seeds: Record<string, () => Promise<Read>> = {
     for (const id of ids) {
       await receiver.waitFor(
         (r) => r.path === "/hook/full-last-page" && r.body.includes(id),
+        signal,
       );
     }
     // The delivery is logged after the receiver answers, and the hook is
@@ -497,10 +498,11 @@ describe("a full last page answers a null cursor", () => {
   });
 
   const seededDoors = Object.keys(seeds);
-  it.each(seededDoors)(
+  it.for(seededDoors)(
     "%s answers null when the items fill the page exactly",
-    async (door) => {
-      const read = await seeds[door]!();
+    { timeout: FRESH_SERVER_TIMEOUT_MS + 120_000 },
+    async (door, { signal }) => {
+      const read = await seeds[door]!(signal);
 
       const short = await read({ limit: LIMIT - 1 });
       expect(short.data, door).toHaveLength(LIMIT - 1);
@@ -513,6 +515,5 @@ describe("a full last page answers a null cursor", () => {
       expect(full.data, door).toHaveLength(LIMIT);
       expect(full.next_cursor, door).toBeNull();
     },
-    FRESH_SERVER_TIMEOUT_MS + 120_000,
   );
 });

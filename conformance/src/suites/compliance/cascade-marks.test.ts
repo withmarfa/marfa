@@ -1146,7 +1146,9 @@ describe("a purge says which edges it took, a conflicted copy's link among them"
 });
 
 describe("a webhook delivery carries the marks", () => {
-  it("delivers the item.trashed of an item a cascade trashed with its mark, and the item trashed's own without one", async () => {
+  it("delivers the item.trashed of an item a cascade trashed with its mark, and the item trashed's own without one", async ({
+    signal,
+  }) => {
     const subscription = await client.createWebhook({
       url: receiver.hookUrl("cascade-marks"),
       events: ["item.trashed"],
@@ -1168,6 +1170,7 @@ describe("a webhook delivery carries the marks", () => {
           r.path === "/hook/cascade-marks" &&
           r.headers["x-marfa-event-type"] === "item.trashed" &&
           itemOf(r.body)?.id === id,
+        signal,
       );
       return itemOf(hit.body) as MarfaItem;
     };

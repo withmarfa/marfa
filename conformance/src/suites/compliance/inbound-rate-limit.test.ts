@@ -94,34 +94,39 @@ describe("the inbound rate window", () => {
     expect(codeOf(retired)).toBe("not_found");
   });
 
-  it("ends a window after rate_limit_window_seconds, and tells a refused sender how long is left", async ({
-    signal,
-  }) => {
-    const { endpoint } = await liveEndpoint();
-    for (let i = 0; i < REQUESTS; i++) {
-      idOf(await send(server.apiUrl, endpoint.path, "x"));
-    }
-    const spent = await send(server.apiUrl, endpoint.path, "x");
-    expect(spent.status).toBe(429);
-    const retryAfter = Number(spent.headers["retry-after"]);
-    expect(retryAfter).toBeGreaterThanOrEqual(1);
-    expect(retryAfter).toBeLessThanOrEqual(Math.ceil(WINDOW_MS / 1000));
+  // The claim is the window's length, and the retry would meet a window the first try spent.
+  it(
+    "ends a window after rate_limit_window_seconds, and tells a refused sender how long is left",
+    {
+      retry: 0,
+    },
+    async ({ signal }) => {
+      const { endpoint } = await liveEndpoint();
+      for (let i = 0; i < REQUESTS; i++) {
+        idOf(await send(server.apiUrl, endpoint.path, "x"));
+      }
+      const spent = await send(server.apiUrl, endpoint.path, "x");
+      expect(spent.status).toBe(429);
+      const retryAfter = Number(spent.headers["retry-after"]);
+      expect(retryAfter).toBeGreaterThanOrEqual(1);
+      expect(retryAfter).toBeLessThanOrEqual(Math.ceil(WINDOW_MS / 1000));
 
-    await pollWithin(
-      4 * WINDOW_MS,
-      "the window to end",
-      async () =>
-        (await send(server.apiUrl, endpoint.path, "x")).status === 202
-          ? true
-          : undefined,
-      signal,
-      50,
-    );
-    for (let i = 0; i < REQUESTS - 1; i++) {
-      idOf(await send(server.apiUrl, endpoint.path, "x"));
-    }
-    expect((await send(server.apiUrl, endpoint.path, "x")).status).toBe(429);
-  });
+      await pollWithin(
+        4 * WINDOW_MS,
+        "the window to end",
+        async () =>
+          (await send(server.apiUrl, endpoint.path, "x")).status === 202
+            ? true
+            : undefined,
+        signal,
+        50,
+      );
+      for (let i = 0; i < REQUESTS - 1; i++) {
+        idOf(await send(server.apiUrl, endpoint.path, "x"));
+      }
+      expect((await send(server.apiUrl, endpoint.path, "x")).status).toBe(429);
+    },
+  );
 
   it("holds each endpoint to its own rate window", async () => {
     const { client, connectorId, endpoint: first } = await liveEndpoint();

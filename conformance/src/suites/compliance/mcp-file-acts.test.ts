@@ -179,10 +179,12 @@ async function bootFolder(signal: AbortSignal): Promise<void> {
   expect(backup.status, JSON.stringify(backup.error)).toBe(200);
 }
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 120_000;
+
 beforeAll(async () => {
-  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 120_000);
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
   await Promise.all([bootCopies(signal), bootFolder(signal)]);
-}, FRESH_SERVER_TIMEOUT_MS + 120_000);
+}, BOOT_HOOK_MS);
 
 // The server restored from an export keeps its replication held until its own case clears it.
 afterEach(async () => {
@@ -591,7 +593,7 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
   let foundAdmin: McpConnection;
 
   beforeAll(async () => {
-    const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS + 120_000);
+    const signal = AbortSignal.timeout(BOOT_HOOK_MS);
     kept = await replicated("found and kept", signal);
     rewritten = await replicated("found and written", signal);
     const archive = await (
@@ -615,7 +617,7 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
     ({ connection: foundAdmin } = await admin(found, "found-files", [
       "blobs.manage",
     ]));
-  }, FRESH_SERVER_TIMEOUT_MS + 120_000);
+  }, BOOT_HOOK_MS);
 
   it("removes a copy the server did not write and keeps its bytes in the store", async () => {
     const args = { hash: kept.hash, store_id: s3Id };

@@ -251,7 +251,7 @@ it(
       await server.clearFault("fail:audit");
     }
     for (const label of ["good", "revoked", "expiring"]) {
-      const logged = await receiver.waitFor(about(witnessed, label));
+      const logged = await receiver.waitFor(about(witnessed, label), signal);
       expect(bodyOf(logged).event_id).toEqual(expect.any(String));
     }
 
@@ -287,7 +287,10 @@ it(
       expect((await faults()).map((entry) => entry.reference)).toContain(
         fromMemory,
       );
-      const delivered = await receiver.waitFor(about(fromMemory, "good"));
+      const delivered = await receiver.waitFor(
+        about(fromMemory, "good"),
+        signal,
+      );
       expectSignedBy(delivered, good.secret);
       expect(delivered.headers["x-marfa-event-type"]).toBe("attention.raised");
       const body = bodyOf(delivered);
@@ -339,7 +342,7 @@ it(
     } finally {
       await server.clearFault("fail:audit");
     }
-    await receiver.waitFor(about(sentinel, "good"));
+    await receiver.waitFor(about(sentinel, "good"), signal);
     const told = receiver.received.filter(about(fromMemory, "good"));
     expect(told).toHaveLength(1);
 
@@ -386,12 +389,15 @@ it(
   "sends a fault from memory when the commit of its announcement fails, and not again once writes land",
   // The faults it makes stay listed, so a second run would find none new.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const reference = "database:POST /keys";
     await server.setFault("fail:commit=attention.check@always");
     try {
       await failAt("key.create", mintFails);
-      const delivered = await receiver.waitFor(about(reference, "good"));
+      const delivered = await receiver.waitFor(
+        about(reference, "good"),
+        signal,
+      );
       expectSignedBy(delivered, good.secret);
       const body = bodyOf(delivered);
       expect(Object.keys(body).sort()).toEqual([...ENTRY].sort());
@@ -410,7 +416,7 @@ it(
     await faults();
     const sentinel = "database:PATCH /config";
     await failAt("config.update", configure);
-    const logged = await receiver.waitFor(about(sentinel, "good"));
+    const logged = await receiver.waitFor(about(sentinel, "good"), signal);
     expect(bodyOf(logged).event_id).toEqual(expect.any(String));
     expect(receiver.received.filter(about(reference, "good"))).toHaveLength(1);
   },
@@ -471,7 +477,7 @@ it(
       });
       return changed.status;
     });
-    await receiver.waitFor(about(sentinel, "good"));
+    await receiver.waitFor(about(sentinel, "good"), signal);
     expect(receiver.received.filter(about(reference, "good"))).toHaveLength(2);
   },
 );
@@ -480,7 +486,7 @@ it(
   "sends the health entry from memory while the database volume is full, and lists no fault for the refused write",
   // It leaves the disk entry recorded and its faults listed.
   { retry: 0 },
-  async () => {
+  async ({ signal }) => {
     const refused = "database:DELETE /items/{id}";
     const disk = "disk";
     const deleteNote = async () =>
@@ -516,6 +522,7 @@ it(
                 reference?: string;
               }
             )?.reference === disk,
+          signal,
         );
         expectSignedBy(delivered, good.secret);
         expect(bodyOf(delivered)).toMatchObject({
@@ -539,7 +546,7 @@ it(
       expect((await faults()).map((entry) => entry.reference)).toContain(
         refused,
       );
-      await receiver.waitFor(about(refused, "good"));
+      await receiver.waitFor(about(refused, "good"), signal);
       const told = receiver.received.filter(
         (received) =>
           received.path.endsWith("/good") &&
@@ -587,7 +594,7 @@ it(
       try {
         await own.setFault("free:database=0");
         // Nothing reads the list, and no write lands: only the job can find it.
-        const delivered = await hook.waitFor(toDisk);
+        const delivered = await hook.waitFor(toDisk, signal);
         expectSignedBy(delivered, heard.secret);
         expect(bodyOf(delivered)).toMatchObject({
           event_type: "attention.raised",
@@ -650,6 +657,7 @@ it(
           (bodyOf(received).attention as { reference?: string } | undefined)
             ?.reference === sentinel &&
           "event_id" in bodyOf(received),
+        signal,
       );
       // The job also runs on its own each second, and a run asked for while
       // one is under way is refused.
@@ -685,6 +693,7 @@ it(
           (bodyOf(received).attention as { reference?: string } | undefined)
             ?.reference === settled &&
           "event_id" in bodyOf(received),
+        signal,
       );
       expect(hook.received.filter(toDisk)).toHaveLength(1);
     } finally {
@@ -726,7 +735,10 @@ it(
         headers: { authorization: `Bearer ${replaced.key.key}` },
       });
       expect(refused.status).toBe(500);
-      const delivered = await receiver.waitFor(about(reference, "replaced"));
+      const delivered = await receiver.waitFor(
+        about(reference, "replaced"),
+        signal,
+      );
       expectSignedBy(delivered, secret);
       expect(
         (await sentFromMemory(reference, signal)).delivered,

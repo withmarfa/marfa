@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ChildProcess } from "node:child_process";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { pollUntil } from "../../utils/wait.js";
 import { cleanup } from "../../utils/setup.js";
 import { cliContext, once, releaseHeld } from "./harness.js";
 import type { Cli, CliContext } from "./harness.js";
@@ -115,14 +116,13 @@ class Listener {
     return `${scheme}://${host}:${String(this.port)}`;
   }
 
-  async arrival(count = 1): Promise<void> {
-    const started = Date.now();
-    while (this.arrivals.length < count) {
-      if (Date.now() - started > 15_000) {
-        throw new Error("nothing reached the listener");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+  async arrival(signal: AbortSignal, count = 1): Promise<void> {
+    await pollUntil(
+      "a request to reach the listener",
+      () => (this.arrivals.length >= count ? true : undefined),
+      signal,
+      20,
+    );
   }
 
   close(): Promise<void> {
@@ -160,11 +160,13 @@ function lines(stderr: string): string[] {
 const WARNING = /^marfa: warning: (\S+) is plain http\b/;
 
 describe("a key sent over plain http", () => {
-  it("warns before it sends a key to a plain http address on another host, and then sends it", async () => {
+  it("warns before it sends a key to a plain http address on another host, and then sends it", async ({
+    signal,
+  }) => {
     const listener = await Listener.start("0.0.0.0", 1500);
     const origin = listener.origin(otherHost());
     const run = watched(c.cli.at(origin).hold(["items", "list"]));
-    await listener.arrival();
+    await listener.arrival(signal);
     await settle();
 
     expect(run.running(), "the command is still waiting for the answer").toBe(
@@ -183,7 +185,9 @@ describe("a key sent over plain http", () => {
     expect(run.stderr()).not.toContain(c.apiKey);
   });
 
-  it("warns before a working copy sends a key to a plain http address on another host", async () => {
+  it("warns before a working copy sends a key to a plain http address on another host", async ({
+    signal,
+  }) => {
     const listener = await Listener.start("0.0.0.0", 1500, true);
     const origin = listener.origin(otherHost());
     const run = watched(
@@ -200,7 +204,7 @@ describe("a key sent over plain http", () => {
           "library",
         ]),
     );
-    await listener.arrival(2);
+    await listener.arrival(signal, 2);
     await settle();
 
     expect(run.running()).toBe(true);
@@ -217,13 +221,15 @@ describe("a key sent over plain http", () => {
     ).toHaveLength(1);
   });
 
-  it("warns before a sign-in sends anything to a plain http address on another host", async () => {
+  it("warns before a sign-in sends anything to a plain http address on another host", async ({
+    signal,
+  }) => {
     const listener = await Listener.start("0.0.0.0", 1500);
     const origin = listener.origin(otherHost());
     const run = watched(
       c.cli.as(undefined).at(origin).hold(["login", "--no-browser"]),
     );
-    await listener.arrival();
+    await listener.arrival(signal);
     await settle();
 
     expect(run.running()).toBe(true);

@@ -336,10 +336,13 @@ describe("approving an app again with more access", () => {
     const after = await note(fresh("widen-after"));
     await receiver.waitFor(
       (r) => r.path === "/hook/widen" && r.body.includes(after),
+      signal,
     );
   });
 
-  it("ends an app's subscriptions when it revokes its refresh token, as a widening does not", async () => {
+  it("ends an app's subscriptions when it revokes its refresh token, as a widening does not", async ({
+    signal,
+  }) => {
     const app = await registerApp(server, HOOKS);
     const issued = await connect(server, origin, cookie, app, HOOKS);
     const subscribed = await over(issued.access_token!).createWebhook({
@@ -353,6 +356,7 @@ describe("approving an app again with more access", () => {
     const before = await note(fresh("revoked-before"));
     await receiver.waitFor(
       (r) => r.path === "/hook/revoked" && r.body.includes(before),
+      signal,
     );
 
     const revoked = await revoke({
@@ -371,6 +375,7 @@ describe("approving an app again with more access", () => {
     const after = await note(fresh("revoked-after"));
     await receiver.waitFor(
       (r) => r.path === "/hook/revoked-sentinel" && r.body.includes(after),
+      signal,
     );
     expect(
       receiver.received.some(
@@ -440,7 +445,9 @@ async function twoSignIns() {
 }
 
 describe("revoking an access token", () => {
-  it("keeps the grant, its other access tokens, its refresh chains and its subscriptions", async () => {
+  it("keeps the grant, its other access tokens, its refresh chains and its subscriptions", async ({
+    signal,
+  }) => {
     const { app, signIns, grantId, subscriptionId } = await twoSignIns();
 
     const revoked = await revoke({
@@ -457,6 +464,7 @@ describe("revoking an access token", () => {
     const after = await note(fresh("access-revoked-after"));
     await receiver.waitFor(
       (r) => r.path === "/hook/access-revoked" && r.body.includes(after),
+      signal,
     );
   });
 

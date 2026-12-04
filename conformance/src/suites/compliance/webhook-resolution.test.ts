@@ -71,13 +71,15 @@ async function deliveryAt(
 }
 
 describe("webhook address resolution", () => {
-  it("reaches the receiver by a name the target resolves to loopback, where private addresses are allowed", async () => {
+  it("reaches the receiver by a name the target resolves to loopback, where private addresses are allowed", async ({
+    signal,
+  }) => {
     // The witness for the case below: this name does reach the receiver.
     await server.setFault("resolve:moved.test=127.0.0.1");
     const id = await subscribe("moved.test", "witness");
     try {
       await write("witness");
-      await receiver.waitFor((r) => r.path === "/hook/witness");
+      await receiver.waitFor((r) => r.path === "/hook/witness", signal);
     } finally {
       await owner().deleteWebhook(id);
       await server.clearFault();
@@ -102,7 +104,7 @@ describe("webhook address resolution", () => {
       await write("rebind");
       const sent = await deliveryAt(id, 1, signal);
       expect(sent.status).toBe("succeeded");
-      await receiver.waitFor((r) => r.path === "/hook/rebind");
+      await receiver.waitFor((r) => r.path === "/hook/rebind", signal);
       expect(
         receiver.received.filter((r) => r.path === "/hook/rebind"),
         "one attempt, one delivery",

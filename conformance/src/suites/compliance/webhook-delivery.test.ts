@@ -25,64 +25,71 @@ let ctx: TestContext;
 let apiUrl: string;
 let receiver: Receiver;
 
-it("delivers promptly while eight other subscriptions never answer", async ({
-  signal,
-}) => {
-  let received = 0;
-  const stalled = createServer((req) => {
-    req.resume();
-    received++;
-  });
-  await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
-  const address = stalled.address();
-  if (!address || typeof address === "string")
-    throw new Error("no receiver port");
-  const ids: string[] = [];
-  try {
-    for (let i = 0; i < 8; i++) {
+// The claim is a delivery time bound, and the retry would find the first run's deliveries at the shared receiver.
+it(
+  "delivers promptly while eight other subscriptions never answer",
+  {
+    retry: 0,
+  },
+  async ({ signal }) => {
+    let received = 0;
+    const stalled = createServer((req) => {
+      req.resume();
+      received++;
+    });
+    await new Promise<void>((resolve) =>
+      stalled.listen(0, "127.0.0.1", resolve),
+    );
+    const address = stalled.address();
+    if (!address || typeof address === "string")
+      throw new Error("no receiver port");
+    const ids: string[] = [];
+    try {
+      for (let i = 0; i < 8; i++) {
+        const hook = await client.createWebhook({
+          url: `http://127.0.0.1:${address.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        ids.push(hook.data.id);
+      }
       const hook = await client.createWebhook({
-        url: `http://127.0.0.1:${address.port}/${i}`,
+        url: receiver.hookUrl("unblocked"),
         events: ["item.created"],
       });
       expect(hook.status).toBe(201);
       ids.push(hook.data.id);
+      await makeNote("unblocked");
+      await pollWithin(
+        2_000,
+        "healthy delivery beside stalled subscriptions",
+        async () => receiver.received.find((r) => r.path === "/hook/unblocked"),
+        signal,
+      );
+      await pollWithin(
+        2_000,
+        "all stalled receivers to have a request",
+        async () => (received === 8 ? true : undefined),
+        signal,
+      );
+      const second = await makeNote("unblocked-again");
+      await pollWithin(
+        2_000,
+        "a second healthy delivery beside stalled subscriptions",
+        async () =>
+          receiver.received.find(
+            (r) => r.path === "/hook/unblocked" && r.body.includes(second),
+          ),
+        signal,
+      );
+      expect(received).toBe(8);
+    } finally {
+      for (const id of ids) await client.deleteWebhook(id);
+      stalled.closeAllConnections();
+      await new Promise<void>((resolve) => stalled.close(() => resolve()));
     }
-    const hook = await client.createWebhook({
-      url: receiver.hookUrl("unblocked"),
-      events: ["item.created"],
-    });
-    expect(hook.status).toBe(201);
-    ids.push(hook.data.id);
-    await makeNote("unblocked");
-    await pollWithin(
-      2_000,
-      "healthy delivery beside stalled subscriptions",
-      async () => receiver.received.find((r) => r.path === "/hook/unblocked"),
-      signal,
-    );
-    await pollWithin(
-      2_000,
-      "all stalled receivers to have a request",
-      async () => (received === 8 ? true : undefined),
-      signal,
-    );
-    const second = await makeNote("unblocked-again");
-    await pollWithin(
-      2_000,
-      "a second healthy delivery beside stalled subscriptions",
-      async () =>
-        receiver.received.find(
-          (r) => r.path === "/hook/unblocked" && r.body.includes(second),
-        ),
-      signal,
-    );
-    expect(received).toBe(8);
-  } finally {
-    for (const id of ids) await client.deleteWebhook(id);
-    stalled.closeAllConnections();
-    await new Promise<void>((resolve) => stalled.close(() => resolve()));
-  }
-});
+  },
+);
 
 async function stallingReceiver(): Promise<{
   server: Server;
@@ -128,227 +135,255 @@ async function closeStalled(server: Server): Promise<void> {
   await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 
-it("delivers promptly to a second maker while one maker's subscriptions never answer", async ({
-  signal,
-}) => {
-  const stalled = await stallingReceiver();
-  const slow = await keyWith("slow-maker", reads);
-  const other = await keyWith("other-maker", reads);
-  const made: { id: string; client: MarfaClient }[] = [];
-  try {
-    for (let i = 0; i < 70; i++) {
-      const hook = await slow.client.createWebhook({
-        url: `http://127.0.0.1:${stalled.port}/${i}`,
+// The claim is a delivery time bound, and the retry would find the first run's deliveries at the shared receiver.
+it(
+  "delivers promptly to a second maker while one maker's subscriptions never answer",
+  {
+    retry: 0,
+  },
+  async ({ signal }) => {
+    const stalled = await stallingReceiver();
+    const slow = await keyWith("slow-maker", reads);
+    const other = await keyWith("other-maker", reads);
+    const made: { id: string; client: MarfaClient }[] = [];
+    try {
+      for (let i = 0; i < 70; i++) {
+        const hook = await slow.client.createWebhook({
+          url: `http://127.0.0.1:${stalled.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        made.push({ id: hook.data.id, client: slow.client });
+      }
+      const hook = await other.client.createWebhook({
+        url: receiver.hookUrl("other-maker"),
         events: ["item.created"],
       });
       expect(hook.status).toBe(201);
-      made.push({ id: hook.data.id, client: slow.client });
+      made.push({ id: hook.data.id, client: other.client });
+      await makeNote("other-maker");
+      await pollWithin(
+        5_000,
+        "the second maker's delivery beside a maker whose receiver never answers",
+        async () =>
+          receiver.received.find((r) => r.path === "/hook/other-maker"),
+        signal,
+      );
+    } finally {
+      await removeAll(made);
+      await closeStalled(stalled.server);
     }
-    const hook = await other.client.createWebhook({
-      url: receiver.hookUrl("other-maker"),
-      events: ["item.created"],
-    });
-    expect(hook.status).toBe(201);
-    made.push({ id: hook.data.id, client: other.client });
-    await makeNote("other-maker");
-    await pollWithin(
-      5_000,
-      "the second maker's delivery beside a maker whose receiver never answers",
-      async () => receiver.received.find((r) => r.path === "/hook/other-maker"),
-      signal,
-    );
-  } finally {
-    await removeAll(made);
-    await closeStalled(stalled.server);
-  }
-});
+  },
+);
 
-it("starts no ninth attempt of one maker while another maker's delivery is due", async ({
-  signal,
-}) => {
-  const stalled = await stallingReceiver();
-  const alsoStalled = await stallingReceiver();
-  const slow = await keyWith("share-slow-maker", reads);
-  const other = await keyWith("share-other-maker", reads);
-  const made: { id: string; client: MarfaClient }[] = [];
-  try {
-    for (let i = 0; i < 70; i++) {
-      const hook = await slow.client.createWebhook({
-        url: `http://127.0.0.1:${stalled.port}/${i}`,
+// The claim is a delivery time bound, and the retry would find the first run's deliveries at the shared receiver.
+it(
+  "starts no ninth attempt of one maker while another maker's delivery is due",
+  {
+    retry: 0,
+  },
+  async ({ signal }) => {
+    const stalled = await stallingReceiver();
+    const alsoStalled = await stallingReceiver();
+    const slow = await keyWith("share-slow-maker", reads);
+    const other = await keyWith("share-other-maker", reads);
+    const made: { id: string; client: MarfaClient }[] = [];
+    try {
+      for (let i = 0; i < 70; i++) {
+        const hook = await slow.client.createWebhook({
+          url: `http://127.0.0.1:${stalled.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        made.push({ id: hook.data.id, client: slow.client });
+      }
+      const hook = await other.client.createWebhook({
+        url: `http://127.0.0.1:${alsoStalled.port}/other`,
         events: ["item.created"],
       });
       expect(hook.status).toBe(201);
-      made.push({ id: hook.data.id, client: slow.client });
+      made.push({ id: hook.data.id, client: other.client });
+      await makeNote("share");
+      await pollWithin(
+        5_000,
+        "the second maker's delivery to be attempted",
+        async () => (alsoStalled.received() === 1 ? true : undefined),
+        signal,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(stalled.received()).toBe(8);
+    } finally {
+      await removeAll(made);
+      await closeStalled(stalled.server);
+      await closeStalled(alsoStalled.server);
     }
-    const hook = await other.client.createWebhook({
-      url: `http://127.0.0.1:${alsoStalled.port}/other`,
-      events: ["item.created"],
-    });
-    expect(hook.status).toBe(201);
-    made.push({ id: hook.data.id, client: other.client });
-    await makeNote("share");
-    await pollWithin(
-      5_000,
-      "the second maker's delivery to be attempted",
-      async () => (alsoStalled.received() === 1 ? true : undefined),
-      signal,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(stalled.received()).toBe(8);
-  } finally {
-    await removeAll(made);
-    await closeStalled(stalled.server);
-    await closeStalled(alsoStalled.server);
-  }
-});
+  },
+);
 
-it("lets a maker no other maker waits behind hold more than eight attempts in flight", async ({
-  signal,
-}) => {
-  const stalled = await stallingReceiver();
-  const slow = await keyWith("alone-slow-maker", reads);
-  const made: { id: string; client: MarfaClient }[] = [];
-  try {
-    for (let i = 0; i < 12; i++) {
-      const hook = await slow.client.createWebhook({
-        url: `http://127.0.0.1:${stalled.port}/${i}`,
-        events: ["item.created"],
-      });
-      expect(hook.status).toBe(201);
-      made.push({ id: hook.data.id, client: slow.client });
+// The claim is a delivery time bound, and the retry would find the first run's deliveries at the shared receiver.
+it(
+  "lets a maker no other maker waits behind hold more than eight attempts in flight",
+  {
+    retry: 0,
+  },
+  async ({ signal }) => {
+    const stalled = await stallingReceiver();
+    const slow = await keyWith("alone-slow-maker", reads);
+    const made: { id: string; client: MarfaClient }[] = [];
+    try {
+      for (let i = 0; i < 12; i++) {
+        const hook = await slow.client.createWebhook({
+          url: `http://127.0.0.1:${stalled.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        made.push({ id: hook.data.id, client: slow.client });
+      }
+      await makeNote("alone");
+      await pollWithin(
+        5_000,
+        "all twelve of the maker's subscriptions to be attempted",
+        async () => (stalled.received() === 12 ? true : undefined),
+        signal,
+      );
+    } finally {
+      await removeAll(made);
+      await closeStalled(stalled.server);
     }
-    await makeNote("alone");
-    await pollWithin(
-      5_000,
-      "all twelve of the maker's subscriptions to be attempted",
-      async () => (stalled.received() === 12 ? true : undefined),
-      signal,
-    );
-  } finally {
-    await removeAll(made);
-    await closeStalled(stalled.server);
-  }
-});
+  },
+);
 
-it("starts a later maker's delivery at once while one maker holds every attempt it may", async ({
-  signal,
-}) => {
-  const stalled = await stallingReceiver();
-  const slow = await keyWith("later-slow-maker", reads);
-  const later = await keyWith("later-other-maker", reads);
-  const made: { id: string; client: MarfaClient }[] = [];
-  try {
-    for (let i = 0; i < 70; i++) {
-      const hook = await slow.client.createWebhook({
-        url: `http://127.0.0.1:${stalled.port}/${i}`,
+// The claim is a delivery time bound, and the retry would find the first run's deliveries at the shared receiver.
+it(
+  "starts a later maker's delivery at once while one maker holds every attempt it may",
+  {
+    retry: 0,
+  },
+  async ({ signal }) => {
+    const stalled = await stallingReceiver();
+    const slow = await keyWith("later-slow-maker", reads);
+    const later = await keyWith("later-other-maker", reads);
+    const made: { id: string; client: MarfaClient }[] = [];
+    try {
+      for (let i = 0; i < 70; i++) {
+        const hook = await slow.client.createWebhook({
+          url: `http://127.0.0.1:${stalled.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        made.push({ id: hook.data.id, client: slow.client });
+      }
+      await makeNote("later-first");
+      await pollWithin(
+        5_000,
+        "the first maker to hold the attempts it may",
+        async () => (stalled.received() >= 56 ? true : undefined),
+        signal,
+      );
+      const hook = await later.client.createWebhook({
+        url: receiver.hookUrl("later-maker"),
         events: ["item.created"],
       });
       expect(hook.status).toBe(201);
-      made.push({ id: hook.data.id, client: slow.client });
+      made.push({ id: hook.data.id, client: later.client });
+      await makeNote("later-second");
+      await pollWithin(
+        5_000,
+        "the later maker's delivery beside a maker holding the attempts it may",
+        async () =>
+          receiver.received.find((r) => r.path === "/hook/later-maker"),
+        signal,
+      );
+      expect(stalled.received()).toBe(56);
+    } finally {
+      await removeAll(made);
+      await closeStalled(stalled.server);
     }
-    await makeNote("later-first");
-    await pollWithin(
-      5_000,
-      "the first maker to hold the attempts it may",
-      async () => (stalled.received() >= 56 ? true : undefined),
-      signal,
-    );
-    const hook = await later.client.createWebhook({
-      url: receiver.hookUrl("later-maker"),
-      events: ["item.created"],
-    });
-    expect(hook.status).toBe(201);
-    made.push({ id: hook.data.id, client: later.client });
-    await makeNote("later-second");
-    await pollWithin(
-      5_000,
-      "the later maker's delivery beside a maker holding the attempts it may",
-      async () => receiver.received.find((r) => r.path === "/hook/later-maker"),
-      signal,
-    );
-    expect(stalled.received()).toBe(56);
-  } finally {
-    await removeAll(made);
-    await closeStalled(stalled.server);
-  }
-});
+  },
+);
 
-it("starts a third maker's delivery only when an attempt ends once two makers hold every attempt", async ({
-  signal,
-}) => {
-  const first = await stallingReceiver();
-  const second = await stallingReceiver();
-  const firstMaker = await keyWith("third-first-maker", reads);
-  const secondMaker = await keyWith("third-second-maker", reads);
-  const thirdMaker = await keyWith("third-third-maker", reads);
-  const made: { id: string; client: MarfaClient }[] = [];
-  const secondMade: { id: string; client: MarfaClient }[] = [];
-  try {
-    for (let i = 0; i < 70; i++) {
-      const hook = await firstMaker.client.createWebhook({
-        url: `http://127.0.0.1:${first.port}/${i}`,
+// The claim is a delivery time bound, and the retry would find the first run's deliveries at the shared receiver.
+it(
+  "starts a third maker's delivery only when an attempt ends once two makers hold every attempt",
+  {
+    retry: 0,
+  },
+  async ({ signal }) => {
+    const first = await stallingReceiver();
+    const second = await stallingReceiver();
+    const firstMaker = await keyWith("third-first-maker", reads);
+    const secondMaker = await keyWith("third-second-maker", reads);
+    const thirdMaker = await keyWith("third-third-maker", reads);
+    const made: { id: string; client: MarfaClient }[] = [];
+    const secondMade: { id: string; client: MarfaClient }[] = [];
+    try {
+      for (let i = 0; i < 70; i++) {
+        const hook = await firstMaker.client.createWebhook({
+          url: `http://127.0.0.1:${first.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        made.push({ id: hook.data.id, client: firstMaker.client });
+      }
+      await makeNote("third-first");
+      await pollWithin(
+        5_000,
+        "the first maker to hold the attempts it may",
+        async () => (first.received() >= 56 ? true : undefined),
+        signal,
+      );
+      for (let i = 0; i < 8; i++) {
+        const hook = await secondMaker.client.createWebhook({
+          url: `http://127.0.0.1:${second.port}/${i}`,
+          events: ["item.created"],
+        });
+        expect(hook.status).toBe(201);
+        secondMade.push({ id: hook.data.id, client: secondMaker.client });
+      }
+      await makeNote("third-second");
+      await pollWithin(
+        5_000,
+        "the second maker to hold the attempts left over",
+        async () => (second.received() === 8 ? true : undefined),
+        signal,
+      );
+      const hook = await thirdMaker.client.createWebhook({
+        url: receiver.hookUrl("third-maker"),
         events: ["item.created"],
       });
       expect(hook.status).toBe(201);
-      made.push({ id: hook.data.id, client: firstMaker.client });
+      made.push({ id: hook.data.id, client: thirdMaker.client });
+      await makeNote("third-third");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(
+        receiver.received.some((r) => r.path === "/hook/third-maker"),
+      ).toBe(false);
+      expect(first.received()).toBe(56);
+      // Removed first, so the second maker's later deliveries do not take the freed attempts.
+      await removeAll(secondMade);
+      secondMade.length = 0;
+      expect(
+        receiver.received.some((r) => r.path === "/hook/third-maker"),
+      ).toBe(false);
+      expect(first.open()).toBe(56);
+      expect(second.open()).toBe(8);
+      second.server.closeAllConnections();
+      await pollWithin(
+        5_000,
+        "the third maker's delivery once the second maker's attempts end",
+        async () =>
+          receiver.received.find((r) => r.path === "/hook/third-maker"),
+        signal,
+      );
+      expect(first.received()).toBe(56);
+    } finally {
+      await removeAll(made);
+      await removeAll(secondMade);
+      await closeStalled(first.server);
+      await closeStalled(second.server);
     }
-    await makeNote("third-first");
-    await pollWithin(
-      5_000,
-      "the first maker to hold the attempts it may",
-      async () => (first.received() >= 56 ? true : undefined),
-      signal,
-    );
-    for (let i = 0; i < 8; i++) {
-      const hook = await secondMaker.client.createWebhook({
-        url: `http://127.0.0.1:${second.port}/${i}`,
-        events: ["item.created"],
-      });
-      expect(hook.status).toBe(201);
-      secondMade.push({ id: hook.data.id, client: secondMaker.client });
-    }
-    await makeNote("third-second");
-    await pollWithin(
-      5_000,
-      "the second maker to hold the attempts left over",
-      async () => (second.received() === 8 ? true : undefined),
-      signal,
-    );
-    const hook = await thirdMaker.client.createWebhook({
-      url: receiver.hookUrl("third-maker"),
-      events: ["item.created"],
-    });
-    expect(hook.status).toBe(201);
-    made.push({ id: hook.data.id, client: thirdMaker.client });
-    await makeNote("third-third");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(receiver.received.some((r) => r.path === "/hook/third-maker")).toBe(
-      false,
-    );
-    expect(first.received()).toBe(56);
-    // Removed first, so the second maker's later deliveries do not take the freed attempts.
-    await removeAll(secondMade);
-    secondMade.length = 0;
-    expect(receiver.received.some((r) => r.path === "/hook/third-maker")).toBe(
-      false,
-    );
-    expect(first.open()).toBe(56);
-    expect(second.open()).toBe(8);
-    second.server.closeAllConnections();
-    await pollWithin(
-      5_000,
-      "the third maker's delivery once the second maker's attempts end",
-      async () => receiver.received.find((r) => r.path === "/hook/third-maker"),
-      signal,
-    );
-    expect(first.received()).toBe(56);
-  } finally {
-    await removeAll(made);
-    await removeAll(secondMade);
-    await closeStalled(first.server);
-    await closeStalled(second.server);
-  }
-});
+  },
+);
 
 beforeAll(async () => {
   ({ ctx, client, apiUrl } = await createTestContext(
@@ -546,7 +581,9 @@ async function purge(itemId: string): Promise<void> {
 }
 
 describe("outbound webhook delivery", () => {
-  it("sends no edge.deleted for an edge a purge took to an owner who may not read the purged item's type, and sends it for a type the owner reads", async () => {
+  it("sends no edge.deleted for an edge a purge took to an owner who may not read the purged item's type, and sends it for a type the owner reads", async ({
+    signal,
+  }) => {
     const edgeType = await registerEdgeType("purged-source");
     const owner = await keyWith("purged-source-owner", {
       type_permissions: { "core.note": "read" },
@@ -580,6 +617,7 @@ describe("outbound webhook delivery", () => {
 
     const delivered = await receiver.waitFor(
       (r) => r.path === "/hook/purged-narrow" && r.body.includes(noteEdge),
+      signal,
     );
     expect(delivered.headers["x-marfa-event-type"]).toBe("edge.deleted");
     expect(JSON.parse(delivered.body)).toMatchObject({
@@ -589,9 +627,11 @@ describe("outbound webhook delivery", () => {
     });
     await receiver.waitFor(
       (r) => r.path === "/hook/purged-wide" && r.body.includes(taskEdge),
+      signal,
     );
     await receiver.waitFor(
       (r) => r.path === "/hook/purged-wide" && r.body.includes(noteEdge),
+      signal,
     );
 
     expect(
@@ -1863,7 +1903,9 @@ describe("outbound webhook delivery", () => {
     }
   });
 
-  it("delivers an edge event under a type_filter that selects neither of its items", async () => {
+  it("delivers an edge event under a type_filter that selects neither of its items", async ({
+    signal,
+  }) => {
     const edgeType = await registerEdgeType("filtered-edge");
     const created = await client.createWebhook({
       url: receiver.hookUrl("filtered-edge"),
@@ -1878,11 +1920,14 @@ describe("outbound webhook delivery", () => {
     const edgeId = await link(source, target, edgeType);
     const delivered = await receiver.waitFor(
       (r) => r.path === "/hook/filtered-edge" && r.body.includes(edgeId),
+      signal,
     );
     expect(delivered.headers["x-marfa-event-type"]).toBe("edge.created");
   });
 
-  it("delivers an edge event only where the key may read the edge's kind", async () => {
+  it("delivers an edge event only where the key may read the edge's kind", async ({
+    signal,
+  }) => {
     const seenKind = await registerEdgeType("kind-seen");
     const unseenKind = await registerEdgeType("kind-unseen");
     const owner = await keyWith("kind-owner", {
@@ -1914,10 +1959,12 @@ describe("outbound webhook delivery", () => {
     for (const edge of [hidden, readable]) {
       await receiver.waitFor(
         (r) => r.path === "/hook/kind-wide" && r.body.includes(edge),
+        signal,
       );
     }
     const delivered = await receiver.waitFor(
       (r) => r.path === "/hook/kind-narrow" && r.body.includes(readable),
+      signal,
     );
     expect(delivered.headers["x-marfa-event-type"]).toBe("edge.created");
     expect(
@@ -1976,11 +2023,13 @@ describe("outbound webhook delivery", () => {
     for (const edge of [hidden, readable]) {
       const delivered = await receiver.waitFor(
         (r) => r.path === "/hook/source-witness" && r.body.includes(edge),
+        signal,
       );
       expect(delivered.headers["x-marfa-event-type"]).toBe("edge.created");
     }
     await receiver.waitFor(
       (r) => r.path === "/hook/source-narrow" && r.body.includes(readable),
+      signal,
     );
     expect(
       receiver.received.filter(
@@ -2158,6 +2207,7 @@ describe("outbound webhook delivery", () => {
       for (const label of ["source-filter-filtered", "source-filter-witness"]) {
         await receiver.waitFor(
           (r) => r.path === `/hook/${label}` && r.body.includes(sentinel),
+          signal,
         );
       }
       // The witness: every event was deliverable.

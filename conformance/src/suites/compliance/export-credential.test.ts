@@ -9,6 +9,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // Socket buffers can absorb the whole export before revocation, so hold it at a check.
 const NOTES = 800;
@@ -17,7 +18,6 @@ const BLOB_BYTES = 24 * 1024 * 1024;
 const FIRST_PART = 256 * 1024;
 // Leave a readable prefix and unsent data on either side of the hold.
 const HELD_AT = { ndjson: 1, archive: 8, blob: 10 } as const;
-const FIRST_PART_MS = 10_000;
 const TEST_MS = 180_000;
 
 let server: FreshServer;
@@ -132,17 +132,23 @@ async function readToEnd(
   }
 }
 
-async function firstPartTaken(chunks: Buffer[]): Promise<void> {
-  const deadline = Date.now() + FIRST_PART_MS;
-  while (chunks.reduce((sum, chunk) => sum + chunk.length, 0) < FIRST_PART) {
-    if (Date.now() > deadline) {
-      throw new Error("the export was held before its first part arrived");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+async function firstPartTaken(
+  chunks: Buffer[],
+  signal: AbortSignal,
+): Promise<void> {
+  await pollUntil(
+    "the export's first part to arrive before the hold",
+    () =>
+      chunks.reduce((sum, chunk) => sum + chunk.length, 0) >= FIRST_PART
+        ? true
+        : undefined,
+    signal,
+    20,
+  );
 }
 
 async function takeAcross(
+  signal: AbortSignal,
   opened: () => Promise<Response>,
   heldAt: number,
   change: () => Promise<unknown>,
@@ -155,7 +161,7 @@ async function takeAcross(
     expect(response.status).toBe(200);
     reading = readToEnd(response.body!.getReader(), chunks);
     await server.waitForHold("hold:export-check");
-    await firstPartTaken(chunks);
+    await firstPartTaken(chunks, signal);
     await change();
   } finally {
     await server.clearFault("hold:export-check");
@@ -178,9 +184,12 @@ function archivedNotes(bytes: Buffer): number {
 }
 
 describe("an ndjson export held partway", () => {
-  it("arrives whole when its credential stands, which is the witness for the cases below", async () => {
+  it("arrives whole when its credential stands, which is the witness for the cases below", async ({
+    signal,
+  }) => {
     const { key } = await readsNotes();
     const taken = await takeAcross(
+      signal,
       () => open("ndjson", "core.note", key),
       HELD_AT.ndjson,
       standing,
@@ -191,9 +200,10 @@ describe("an ndjson export held partway", () => {
 
   it(
     "ends with an error when its key is revoked",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("ndjson", "core.note", key),
         HELD_AT.ndjson,
         async () => {
@@ -208,9 +218,10 @@ describe("an ndjson export held partway", () => {
 
   it(
     "ends with an error when the app that opened it is disconnected",
-    async () => {
+    async ({ signal }) => {
       const app = await connectedApp();
       const taken = await takeAcross(
+        signal,
         () => open("ndjson", "core.note", app.token),
         HELD_AT.ndjson,
         app.disconnect,
@@ -223,13 +234,14 @@ describe("an ndjson export held partway", () => {
 
   it(
     "ends with an error when its key passes its expiry",
-    async () => {
+    async ({ signal }) => {
       const hour = 60 * 60 * 1000;
       const { key } = await mint(
         { "core.note": "read" },
         new Date(Date.now() + server.clockOffsetMs + hour).toISOString(),
       );
       const taken = await takeAcross(
+        signal,
         () => open("ndjson", "core.note", key),
         HELD_AT.ndjson,
         async () => {
@@ -244,9 +256,10 @@ describe("an ndjson export held partway", () => {
 
   it(
     "ends with an error when its key is narrowed to types the export does not carry",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("ndjson", "core.note", key),
         HELD_AT.ndjson,
         async () => {
@@ -264,9 +277,10 @@ describe("an ndjson export held partway", () => {
 
   it(
     "arrives whole when its key is narrowed to what the export still carries",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("ndjson", "core.note", key),
         HELD_AT.ndjson,
         async () => {
@@ -286,9 +300,10 @@ describe("an ndjson export held partway", () => {
 describe("an archive export held partway", () => {
   it(
     "arrives whole when its credential stands, which is the witness for the cases below",
-    async () => {
+    async ({ signal }) => {
       const { key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.note", key),
         HELD_AT.archive,
         standing,
@@ -301,9 +316,10 @@ describe("an archive export held partway", () => {
 
   it(
     "ends with an error when its key is revoked",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.note", key),
         HELD_AT.archive,
         async () => {
@@ -318,9 +334,10 @@ describe("an archive export held partway", () => {
 
   it(
     "ends with an error when the app that opened it is disconnected",
-    async () => {
+    async ({ signal }) => {
       const app = await connectedApp();
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.note", app.token),
         HELD_AT.archive,
         app.disconnect,
@@ -333,13 +350,14 @@ describe("an archive export held partway", () => {
 
   it(
     "ends with an error when its key passes its expiry",
-    async () => {
+    async ({ signal }) => {
       const hour = 60 * 60 * 1000;
       const { key } = await mint(
         { "core.note": "read" },
         new Date(Date.now() + server.clockOffsetMs + hour).toISOString(),
       );
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.note", key),
         HELD_AT.archive,
         async () => {
@@ -354,9 +372,10 @@ describe("an archive export held partway", () => {
 
   it(
     "ends with an error when its key is narrowed to types the export does not carry",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.note", key),
         HELD_AT.archive,
         async () => {
@@ -374,9 +393,10 @@ describe("an archive export held partway", () => {
 
   it(
     "arrives whole when its key is narrowed to what the export still carries",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.note", key),
         HELD_AT.archive,
         async () => {
@@ -394,9 +414,10 @@ describe("an archive export held partway", () => {
 
   it(
     "ends with an error when its key is revoked while a blob is being sent",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await mint({ "core.file": "read" });
       const witness = await takeAcross(
+        signal,
         () => open("archive", "core.file", key),
         HELD_AT.blob,
         standing,
@@ -405,6 +426,7 @@ describe("an archive export held partway", () => {
       expect(witness.bytes.length).toBeGreaterThan(BLOB_BYTES);
 
       const taken = await takeAcross(
+        signal,
         () => open("archive", "core.file", key),
         HELD_AT.blob,
         async () => {

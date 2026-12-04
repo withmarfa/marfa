@@ -27,7 +27,7 @@ import { signIn } from "../../utils/signed-in.js";
 import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import { pollUntil } from "../../utils/wait.js";
+import { pollUntil, pollWithin } from "../../utils/wait.js";
 import { collectToSentinel } from "../../utils/sentinel.js";
 
 // Every test boots a server and a fake Cloud of its own: a link moves the sign-in address and ends the server's sessions.
@@ -1514,8 +1514,10 @@ describe("unlinking", () => {
     FRESH_SERVER_TIMEOUT_MS,
   );
 
+  // The claim is a time bound, and a failed try leaves the clock moved a day.
   it(
     "keeps an untold unlink past a day and a restart, and tells Marfa Cloud soon after the start",
+    { retry: 0, timeout: FRESH_SERVER_TIMEOUT_MS },
     async ({ signal }) => {
       const linkable = await boot("cloud-unlink-kept");
       await linkedKeeping(linkable, signal);
@@ -1529,10 +1531,17 @@ describe("unlinking", () => {
         service_told: false,
       });
       linkable.cloud.up();
-      await linkable.cloud.waitFor("/link/unlink", signal, 1);
+      await pollWithin(
+        60_000,
+        "Marfa Cloud to be told of the unlink after the start",
+        () =>
+          linkable.cloud.requests.some((r) => r.path === "/link/unlink")
+            ? true
+            : undefined,
+        signal,
+      );
       expect(linkable.cloud.latest().unlinked).toBe(true);
     },
-    FRESH_SERVER_TIMEOUT_MS,
   );
 
   it(

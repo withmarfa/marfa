@@ -5,6 +5,7 @@ import type { MarfaClient } from "../../client/api.js";
 import type { TestContext } from "../../client/types.js";
 import { cleanup, createTestContext } from "../../utils/setup.js";
 import { measure } from "../../utils/timing.js";
+import { pollUntil } from "../../utils/wait.js";
 import { benchMarker, record, seedCorpus, warmTarget } from "./bench.js";
 import { getLoadProfile } from "./profiles.js";
 import { computeMetrics, type LoadMetrics } from "./results.js";
@@ -18,26 +19,25 @@ const SAMPLES_PER_SHAPE = Math.max(3, Math.round(readSamples / 6));
 /** Comfortably above the expected marked-item count so nothing is truncated. */
 const SEARCH_LIMIT = Math.max(50, corpusItems);
 
-// Newly written items can take a moment to become visible to search, so this polls for the expected count before measuring, and throws naming the query, the count observed and the wait: a returned number a caller compares would report only a wrong count.
+// Newly written items can take a moment to become visible to search, so this polls for the expected count before measuring, and names the query and the count observed when the test ends first: a returned number a caller compares would report only a wrong count.
 async function waitForIndexedCount(
   client: MarfaClient,
   query: string,
   expected: number,
-  timeoutMs = 30_000,
+  signal: AbortSignal,
 ): Promise<number> {
-  const deadline = Date.now() + timeoutMs;
   let observed = 0;
-  for (;;) {
-    const response = await client.search(query, { limit: SEARCH_LIMIT });
-    observed = response.ok ? response.data.data.length : 0;
-    if (observed >= expected) return observed;
-    if (Date.now() >= deadline) {
-      throw new Error(
-        `search index only surfaced ${observed} of ${expected} items matching "${query}" after ${timeoutMs}ms`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
+  return pollUntil(
+    () =>
+      `the search index to surface ${String(expected)} items matching "${query}", ${String(observed)} surfaced`,
+    async () => {
+      const response = await client.search(query, { limit: SEARCH_LIMIT });
+      observed = response.ok ? response.data.data.length : 0;
+      return observed >= expected ? observed : undefined;
+    },
+    signal,
+    500,
+  );
 }
 
 describe("search at scale", () => {
@@ -77,8 +77,15 @@ describe("search at scale", () => {
     await cleanup(ctx);
   });
 
-  it("returns every item carrying the run-unique marker", async () => {
-    const observed = await waitForIndexedCount(client, marker, markedCount);
+  it("returns every item carrying the run-unique marker", async ({
+    signal,
+  }) => {
+    const observed = await waitForIndexedCount(
+      client,
+      marker,
+      markedCount,
+      signal,
+    );
     expect(observed).toBe(markedCount);
   });
 

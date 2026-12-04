@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { expect } from "vitest";
+import { pollUntil } from "./wait.js";
 
 export interface Received {
   at: number;
@@ -14,12 +15,12 @@ export interface Receiver {
   url: string;
   hookUrl: (label: string) => string;
   received: Received[];
-  waitFor: (matches: (r: Received) => boolean) => Promise<Received>;
+  waitFor: (
+    matches: (r: Received) => boolean,
+    signal: AbortSignal,
+  ) => Promise<Received>;
   close: () => Promise<void>;
 }
-
-/** Half the file timeout, so a delivery that never comes is reported by this wait and not by vitest cutting the case off. */
-const WAIT_MS = 60_000;
 
 export type ReceiverStatus = number | ((received: Received) => number);
 
@@ -63,21 +64,21 @@ export async function startReceiver(
     url,
     hookUrl: (label) => `${url}/${label}`,
     received,
-    waitFor: async (matches) => {
-      const deadline = Date.now() + WAIT_MS;
-      while (Date.now() < deadline) {
-        const hit = received.find(matches);
-        if (hit) return hit;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      const arrived = received
-        .map((r) => `${r.path} ${r.body.slice(0, 120)}`)
-        .join("\n  ");
-      throw new Error(
-        `no delivery matched within ${String(WAIT_MS / 1000)}s; ${String(received.length)} arrived` +
-          (arrived ? `:\n  ${arrived}` : ""),
-      );
-    },
+    waitFor: (matches, signal) =>
+      pollUntil(
+        () => {
+          const arrived = received
+            .map((r) => `${r.path} ${r.body.slice(0, 120)}`)
+            .join("\n  ");
+          return (
+            `a delivery that matches; ${String(received.length)} arrived` +
+            (arrived ? `:\n  ${arrived}` : "")
+          );
+        },
+        () => received.find(matches),
+        signal,
+        50,
+      ),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
