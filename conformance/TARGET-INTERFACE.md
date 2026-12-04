@@ -546,12 +546,15 @@ name>` line) and on the names the server uses in the programs folder:
 
 - `cli/server-run-updates.test.ts` runs `marfa server run` over an install
   `marfa server install` made behind stand-in service managers. It reads the
-  record of the update (`pending.json`, `upgrade.json`, `last.json`) and the
-  programs, replaces `.marfa.next` and `.marfa-server.previous` to leave a swap
+  record of the update (`pending.json`, `upgrade.json`, `last.json` and the
+  `ended-<outcome>.json` a record is renamed to when its outcome cannot be
+  written) and the programs, replaces `.marfa.next` and `.marfa-server.previous` to leave a swap
   half done or an old release that will not open the database, takes the record
   folder's write bit or makes the server program or `pending.json` immutable so
   that a start cannot be counted, a program moved or a settled update's record
-  removed, puts a folder where the old `marfa` is kept aside so that the new one
+  removed, puts a folder at `last.json.partial` or `pending.json.partial` so
+  that writing the outcome or the record fails as it does on a full disk, puts a
+  folder where the old `marfa` is kept aside so that the new one
   cannot take its place, moves the data folder
   away and removes the log folder so that `marfa server run` makes them again,
   writes bytes that do not read over

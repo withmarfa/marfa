@@ -135,6 +135,24 @@ async function settled(install: Supervised): Promise<Last> {
   return last(install)!;
 }
 
+// A folder where a record file's partial write goes makes writing that file fail, as a full disk does.
+function unwritable(install: Supervised, name: string): string {
+  const partial = join(install.dir, "data", "update", `${name}.partial`);
+  mkdirSync(partial, { recursive: true, mode: 0o700 });
+  return partial;
+}
+
+// The update's record, renamed for how the update ended when that could not be written.
+const markerOf = (install: Supervised, ended: string) =>
+  install.record<{ to: string }>(`ended-${ended}.json`);
+
+async function marked(install: Supervised, ended: string): Promise<Last> {
+  await expect
+    .poll(() => markerOf(install, ended), { timeout: 60_000, interval: 100 })
+    .not.toBeNull();
+  return (await install.client.getUpdate()).data.last as Last;
+}
+
 const LATER_RELEASE = "9.9.10";
 
 async function startsAudited(install: Supervised): Promise<number> {
@@ -565,6 +583,99 @@ echo 'marfa ${REPORTS_OTHER}'
     },
   );
 
+  // The claim is an elapsed time, so a second run is not the same test.
+  it(
+    "keeps a success it cannot write as the last update, never ends or puts back that release, and refuses a start until it is written",
+    { retry: 0 },
+    async () => {
+      const install = await supervised();
+      await install.swap("serve");
+      const partial = unwritable(install, "last.json");
+      const began = Date.now();
+      const limit = 30_000;
+      const run = install.run({
+        env: { MARFA_TEST_TRIAL_LIMIT_MS: String(limit) },
+      });
+      await install.healthy();
+      await marked(install, "succeeded");
+      expect(install.record("pending.json")).toBeNull();
+      expect(last(install)).toBeNull();
+      const read = (await install.client.getUpdate()).data;
+      expect(read.release).toBe(NEW_RELEASE);
+      expect(read.last).toMatchObject({
+        outcome: "succeeded",
+        release: NEW_RELEASE,
+      });
+      expect(read.progress).toEqual({ state: "idle", release: null });
+      expectNewPrograms(install);
+
+      // A start that settled is not ended when its limit passes, nor put back.
+      await sleep(Math.max(0, began + limit + 3_000 - Date.now()));
+      expect(run.running(), run.said()).toBe(true);
+      await install.healthy();
+      expectNewPrograms(install);
+
+      install.announce(LATER_RELEASE);
+      await install.check();
+      const before = await startsAudited(install);
+      const refused = await refusedStart(install);
+      expect(refused.details.release).toBe(NEW_RELEASE);
+      expect(refused.details.step).toBe(
+        `On this server's host, free disk space where ${join(install.dir, "data", "update")} is, then start the update again.`,
+      );
+      expect(await startsAudited(install)).toBe(before);
+      expect(markerOf(install, "succeeded")).not.toBeNull();
+
+      // The witness: once the outcome can be written, the start writes it and is taken.
+      rmSync(partial, { recursive: true });
+      const begun = await install.client.startUpdate();
+      expect(begun.status, JSON.stringify(begun.error)).toBe(202);
+      expect(await startsAudited(install)).toBe(before + 1);
+      expect(markerOf(install, "succeeded")).toBeNull();
+      expect(last(install)).not.toBeNull();
+    },
+  );
+
+  it("starts on a full disk, answers how the last update ended, and writes it once the disk has room", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    const unwritten = unwritable(install, "last.json");
+    const run = install.run();
+    await install.healthy();
+    const ended = await marked(install, "succeeded");
+    // With the record's writes failing too, nothing but renames and removals can be done there.
+    const uncounted = unwritable(install, "pending.json");
+    run.signal("SIGTERM");
+    await run.exited;
+
+    const again = install.run();
+    await install.healthy();
+    const read = (await install.client.getUpdate()).data;
+    expect(read.release).toBe(NEW_RELEASE);
+    expect(read.last).toMatchObject({
+      outcome: "succeeded",
+      release: NEW_RELEASE,
+      finished_at: ended.finished_at,
+    });
+    expect(read.progress).toEqual({ state: "idle", release: null });
+    expect(markerOf(install, "succeeded")).not.toBeNull();
+    expect(last(install)).toBeNull();
+    again.signal("SIGTERM");
+    await again.exited;
+
+    rmSync(unwritten, { recursive: true });
+    rmSync(uncounted, { recursive: true });
+    install.run();
+    await install.healthy();
+    expect(last(install)).toMatchObject({
+      outcome: "succeeded",
+      release: NEW_RELEASE,
+      finished_at: ended.finished_at,
+    });
+    expect(markerOf(install, "succeeded")).toBeNull();
+    expectNewPrograms(install);
+  });
+
   it("ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back", async () => {
     const install = await supervised();
     await install.swap("serve");
@@ -864,6 +975,21 @@ describe("marfa server run counts and times the starts of a new release", () => 
     expect(ended.outcome).toBe("rolled_back");
     expect(ended.reason).toContain("exit status 78");
     expect(install.record("pending.json")).toBeNull();
+    expectOldPrograms(install);
+    await expectOldRuns(install, "rolled_back");
+  });
+
+  it("keeps a put-back it cannot write as the last update", async () => {
+    const install = await supervised();
+    await install.swap("exit 78");
+    unwritable(install, "last.json");
+    await endsWith(install, 75);
+    expect(install.starts()).toHaveLength(1);
+    expect(markerOf(install, "rolled_back")).toMatchObject({
+      to: NEW_RELEASE,
+    });
+    expect(install.record("pending.json")).toBeNull();
+    expect(last(install)).toBeNull();
     expectOldPrograms(install);
     await expectOldRuns(install, "rolled_back");
   });
