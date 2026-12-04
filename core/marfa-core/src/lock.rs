@@ -141,9 +141,7 @@ impl WriterLock {
                         _with: None,
                     }));
                 }
-                // A writer's exclusive lock refuses a read. Another claim
-                // still taking its locks does not, and gives them up in a
-                // moment, so the role is asked for again.
+                // Only a PENDING or EXCLUSIVE lock refuses a read (sqlite.org/lockingv3.html); another claim's SHARED or RESERVED lock goes in a moment.
                 Err(error) if is_busy(&error) => {
                     if exclusively_held(&claim)? || started.elapsed() >= RETRY_FOR {
                         return Ok(Some(WriterLock::reader()));
@@ -302,7 +300,6 @@ pub(crate) fn moved(_claim: &Connection) -> Result<bool, CoreError> {
     Ok(false)
 }
 
-/// A reader's own lock is shared, so only a lock that refuses a read is the writer's.
 fn exclusively_held(connection: &Connection) -> Result<bool, CoreError> {
     match connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
         row.get::<_, i64>(0)
@@ -767,7 +764,7 @@ mod tests {
         assert_eq!(lost.code(), "reading_handle");
     }
 
-    /// A connection holding the shared lock a claim takes first, and nothing more.
+    // Holds the SHARED lock a claim takes first, and nothing more.
     #[cfg(unix)]
     fn glancing(store: &Path) -> Connection {
         let glance = Connection::open(lock_path(store)).unwrap();
