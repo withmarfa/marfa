@@ -401,26 +401,37 @@ fn unproven(read: Option<&Read>, found: Option<&Found>) -> bool {
     }
 }
 
-fn changed_entry(index: usize, id: &str, before: &HashMap<String, Stamped>) -> Value {
-    let held = before.get(id);
-    json!({
-        "operation": index,
-        "id": id,
-        "version": held.map(|held| held.version),
-        "fingerprint": answered_digest(held.and_then(|held| held.fingerprint.as_ref())),
-    })
-}
+// Each refused operation's index, the row it names and that row as the batch found it.
+type Refused<'a> = (usize, Option<&'a str>, Option<&'a Stamped>);
 
-fn row_changed(rows: Vec<Value>) -> Result<()> {
-    match rows.first().and_then(|first| first.get("operation")).cloned() {
-        None => Ok(()),
-        Some(first) => Err(Refusal::new(
-            Code::RowChanged,
-            "A row is not in the state an operation names as read, so nothing of the batch was written. Read the row again.",
-        )
-        .with_detail("operation", first)
-        .with_detail("rows", rows)),
+fn row_changed(refused: &[Refused<'_>], claim: Option<&Claim>) -> Result<()> {
+    let Some(&(first, ..)) = refused.first() else {
+        return Ok(());
+    };
+    if let Some(claim) = claim {
+        for (at, (.., held)) in refused.iter().enumerate() {
+            if let Some(held) = held {
+                held.keep(claim, format!("/error/details/rows/{at}/fingerprint"));
+            }
+        }
     }
+    let rows: Vec<Value> = refused
+        .iter()
+        .map(|(index, id, held)| {
+            json!({
+                "operation": index,
+                "id": id,
+                "version": held.map(|held| held.version),
+                "fingerprint": answered_digest(held.and_then(|held| held.fingerprint.as_ref())),
+            })
+        })
+        .collect();
+    Err(Refusal::new(
+        Code::RowChanged,
+        "A row is not in the state an operation names as read, so nothing of the batch was written. Read the row again.",
+    )
+    .with_detail("operation", first)
+    .with_detail("rows", rows))
 }
 
 // What no later operation can make right: a delete of another state, a fingerprint named for a
@@ -429,6 +440,7 @@ fn refuse_unproven(
     ops: &[Op],
     found: &HashMap<String, Found>,
     before: &HashMap<String, Stamped>,
+    claim: Option<&Claim>,
 ) -> Result<()> {
     let mut unproven = Vec::new();
     for (index, op) in ops.iter().enumerate() {
@@ -439,12 +451,7 @@ fn refuse_unproven(
         } = op
             && read.version != 0
         {
-            unproven.push(json!({
-                "operation": index,
-                "id": null,
-                "version": null,
-                "fingerprint": null,
-            }));
+            unproven.push((index, None, None));
             continue;
         }
         let Some((id, read)) = read_of(op) else {
@@ -457,10 +464,10 @@ fn refuse_unproven(
             _ => false,
         };
         if refused {
-            unproven.push(changed_entry(index, id, before));
+            unproven.push((index, Some(id), before.get(id)));
         }
     }
-    row_changed(unproven)
+    row_changed(&unproven, claim)
 }
 
 pub(crate) struct Sight {
@@ -531,6 +538,7 @@ pub(crate) fn refs_text(refs: &Map<String, Value>) -> Option<String> {
 struct Judged<'a> {
     found: &'a HashMap<String, Found>,
     before: &'a HashMap<String, Stamped>,
+    claim: Option<&'a Claim>,
 }
 
 impl Judged<'_> {
@@ -538,7 +546,7 @@ impl Judged<'_> {
         if !unproven(read, self.found.get(id)) {
             return Ok(());
         }
-        row_changed(vec![changed_entry(index, id, self.before)])
+        row_changed(&[(index, Some(id), self.before.get(id))], self.claim)
     }
 }
 
@@ -1155,10 +1163,11 @@ pub async fn write(
         let before = batch.stamps_held(&ops)?;
         refuse_stale(&ops, &before, claim.as_ref())?;
         let found = batch.found(&ops)?;
-        refuse_unproven(&ops, &found, &before)?;
+        refuse_unproven(&ops, &found, &before, claim.as_ref())?;
         let judged = Judged {
             found: &found,
             before: &before,
+            claim: claim.as_ref(),
         };
         let mut results = Vec::with_capacity(ops.len());
         // Noted only once every operation has landed: a refused batch keeps no `/results` answer to withhold from.

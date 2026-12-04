@@ -9007,7 +9007,7 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
-             * @description The row's version you read. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed`, unless the operation leaves the row as it is. `0` on a `put` means you read no row. Deleting a row that isn't there is `absent`.
+             * @description The row's version you read, or `0` on a `put` for a row you read as absent. If the row has another version, Marfa refuses the batch with `row_changed`, unless the operation leaves the row as it is. Deleting a missing row is `absent`.
              * @example 1791019800000
              */
             version?: number;
@@ -11972,9 +11972,9 @@ export interface operations {
             /**
              * @description - `item_exists`: `create_only` found an item holding the `source_id` or `id`.
              *     - `id_reused`: `id` names an item of another type, or one you can't read.
-             *     - `link_taken`: another item holds this link. `details.existing_id` names it.
+             *     - `link_taken`: another item holds this link (`details.existing_id`).
              *     - `type_mismatch`: `source_id` matches an item of another type.
-             *     - `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`, or a `fingerprint` that isn't that version's.
+             *     - `version_conflict`, `ancestor_unavailable`: a stale `version`, `fingerprint` or `read_edges`.
              */
             409: {
                 headers: {
@@ -12702,12 +12702,12 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: a stale write or stale `read_edges`. `current` is the item now.
-             *     - `ancestor_unavailable`: no readable snapshot of `version`, or `fingerprint` isn't that version's.
-             *     - `source_id_conflict`: another item under the source holds `source_id`.
-             *     - `link_taken`: another item of the type holds the link.
+             * @description - `version_conflict`: a stale write or `read_edges`. `current` holds the item.
+             *     - `ancestor_unavailable`: `version` has no readable snapshot, or `fingerprint` differs.
+             *     - `source_id_conflict`: an item of the source holds `source_id`.
+             *     - `link_taken`: an item of the type holds the link.
              *     - `type_mismatch`: `type` differs without `retype: true`.
-             *     - `type_move_blocked`: rows hold a table the new type lacks.
+             *     - `type_move_blocked`: rows fill a table the type lacks.
              */
             409: {
                 headers: {
@@ -19355,7 +19355,10 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now. For `version` or `fingerprint`, `details.rows` gives each row's `version` and `fingerprint`. - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry. */
+            /**
+             * @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now. For `version` or `fingerprint`, `details.rows` gives each row's `version` and `fingerprint`.
+             *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
