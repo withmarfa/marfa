@@ -524,6 +524,14 @@ If an update has already ended as `failed` with its record kept, then the server
 
 **Tests:** `cli/server-run-updates.test.ts › keeps starting the new server with the old marfa when the new marfa cannot be put in place, counting nothing and never putting the old server back`.
 
+### `updates/settle-outcome-record-stuck`
+
+If the server keeps how a settled update ended but cannot remove its record, then the server MUST answer `GET /update` with how that update ended as the last update.
+
+**Reason:** the update has ended whether or not its record can be removed, and `last` would otherwise hold an earlier update's outcome.
+
+**Tests:** `cli/server-run-updates.test.ts › keeps how a settled update ended though its record cannot be removed`.
+
 ### `updates/settle-restart-names-old`
 
 When the server ends to start the old programs it has put back, the server MUST answer `GET /update` with `progress.state` as `restarting` and `progress.release` as the release it is going back to.

@@ -124,6 +124,17 @@ async function outcome(install: Supervised, expected: string): Promise<Last> {
   return last(install)!;
 }
 
+// For an update whose record goes: the outcome is kept first, so it is there once the record is not.
+async function settled(install: Supervised): Promise<Last> {
+  await expect
+    .poll(() => install.record("pending.json"), {
+      timeout: 60_000,
+      interval: 100,
+    })
+    .toBeNull();
+  return last(install)!;
+}
+
 const LATER_RELEASE = "9.9.10";
 
 async function startsAudited(install: Supervised): Promise<number> {
@@ -241,13 +252,7 @@ echo '{"schema":1,"standing":"current"}'
     renameSync(newMarfa, join(install.programs, "marfa"));
     install.run();
     await install.healthy();
-    await expect
-      .poll(() => install.record("pending.json"), {
-        timeout: 60_000,
-        interval: 100,
-      })
-      .toBeNull();
-    expect(last(install)?.outcome).toBe("succeeded");
+    expect((await settled(install)).outcome).toBe("succeeded");
     await install.check();
     const begun = await install.client.startUpdate();
     expect(begun.status, JSON.stringify(begun.error)).toBe(202);
@@ -276,7 +281,7 @@ echo '{"schema":1,"standing":"current"}'
     expect(await startsAudited(install)).toBe(before);
 
     // The witness: once it has settled, the same start is taken.
-    await outcome(install, "succeeded");
+    expect((await settled(install)).outcome).toBe("succeeded");
     const begun = await install.client.startUpdate();
     expect(begun.status, JSON.stringify(begun.error)).toBe(202);
     expect(await startsAudited(install)).toBe(before + 1);
@@ -394,7 +399,10 @@ describe("the new release's server settles the update", () => {
       );
       expect(existsSync(next(install))).toBe(true);
 
-      expect((await outcome(install, "succeeded")).release).toBe(NEW_RELEASE);
+      expect(await settled(install)).toMatchObject({
+        outcome: "succeeded",
+        release: NEW_RELEASE,
+      });
       expect(Date.now() - began).toBeGreaterThanOrEqual(20_000);
       expectNewPrograms(install);
       for (const name of ["marfa", "marfa-server"]) {
@@ -403,7 +411,6 @@ describe("the new release's server settles the update", () => {
         });
         expect(asked.stdout.trim()).toBe(`${name} ${NEW_RELEASE}`);
       }
-      expect(install.record("pending.json")).toBeNull();
       expect(await progress(install)).toEqual({ state: "idle", release: null });
 
       // A start that settled is not ended when its limit passes.
@@ -520,6 +527,43 @@ echo 'marfa ${REPORTS_OTHER}'
     expectOldPrograms(install);
     await expectOldRuns(install, "rolled_back");
   });
+
+  it(
+    "keeps how a settled update ended though its record cannot be removed",
+    ON_MACOS,
+    async () => {
+      const install = await supervised();
+      await install.swap("serve");
+      install.run();
+      await install.healthy();
+      // Locked only once the start is counted, so that nothing but the removal fails.
+      const record = join(install.dir, "data", "update", "pending.json");
+      expect(spawnSync("chflags", ["uchg", record]).status).toBe(0);
+      try {
+        // The witness: the removal was tried and failed.
+        await expect
+          .poll(() => install.log(), { timeout: 60_000, interval: 200 })
+          .toContain("update's record could not be cleared");
+        expect(install.record("pending.json")).not.toBeNull();
+        const read = (await install.client.getUpdate()).data;
+        expect(read.last).toMatchObject({
+          outcome: "succeeded",
+          release: NEW_RELEASE,
+        });
+        expect(read.progress).toEqual({ state: "idle", release: null });
+        install.announce(LATER_RELEASE);
+        await install.check();
+        const refused = await refusedStart(install);
+        expect(refused.details.release).toBe(NEW_RELEASE);
+        expect(refused.message).toContain(
+          "succeeded, but its record could not be removed",
+        );
+        expect(refused.details.step).toContain(`remove ${record}`);
+      } finally {
+        spawnSync("chflags", ["nouchg", record]);
+      }
+    },
+  );
 
   it("ends a half-swapped update as failed with the step for the host when the old release cannot be put back, and puts the old marfa back", async () => {
     const install = await supervised();

@@ -549,9 +549,10 @@ name>` line) and on the names the server uses in the programs folder:
   record of the update (`pending.json`, `upgrade.json`, `last.json`) and the
   programs, replaces `.marfa.next` and `.marfa-server.previous` to leave a swap
   half done or an old release that will not open the database, takes the record
-  folder's write bit or makes the server program immutable so that a start
-  cannot be counted or a program moved, puts a folder where the old `marfa` is
-  kept aside so that the new one cannot take its place, moves the data folder
+  folder's write bit or makes the server program or `pending.json` immutable so
+  that a start cannot be counted, a program moved or a settled update's record
+  removed, puts a folder where the old `marfa` is kept aside so that the new one
+  cannot take its place, moves the data folder
   away and removes the log folder so that `marfa server run` makes them again,
   writes bytes that do not read over
   `pending.json` or `last.json`, and writes the database's schema version, loads

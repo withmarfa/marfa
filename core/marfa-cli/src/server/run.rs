@@ -250,6 +250,18 @@ enum Start {
     Plain(String),
 }
 
+fn unkept(sink: &Sink, error: &std::io::Error) {
+    sink.say(&format!(
+        "The outcome of the update could not be kept: {error}"
+    ));
+}
+
+fn uncleared(sink: &Sink, error: &std::io::Error) {
+    sink.say(&format!(
+        "The update's record could not be cleared: {error}"
+    ));
+}
+
 struct Install {
     record: record::Folder,
     database: PathBuf,
@@ -267,17 +279,27 @@ impl Install {
             .record
             .end(&now(), outcome, &pending.to, Some(reason), attempt)
         {
-            sink.say(&format!(
-                "The outcome of the update could not be kept: {error}"
-            ));
+            unkept(sink, &error);
         }
     }
 
     fn clear(&self, sink: &Sink) {
         if let Err(error) = self.record.clear_pending() {
-            sink.say(&format!(
-                "The update's record could not be cleared: {error}"
-            ));
+            uncleared(sink, &error);
+        }
+    }
+
+    fn close(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
+        sink.say(&reason);
+        let attempt = pending.attempt.as_deref();
+        let closed = self
+            .record
+            .close(&now(), outcome, &pending.to, Some(reason), attempt);
+        if let Err(error) = closed.kept {
+            unkept(sink, &error);
+        }
+        if let Err(error) = closed.cleared {
+            uncleared(sink, &error);
         }
     }
 
@@ -399,8 +421,7 @@ impl Install {
         match put_back(programs, OWN == to.as_str()) {
             Ok(()) => {
                 self.name_release(sink, from);
-                self.clear(sink);
-                self.end(
+                self.close(
                     sink,
                     pending,
                     Outcome::RolledBack,
@@ -425,15 +446,12 @@ impl Install {
     fn finish_forward(&self, sink: &Sink, pending: &Pending, why: &str, stays: &str) -> ! {
         let (from, to) = (&pending.from, &pending.to);
         match finish_swap(&pending.programs) {
-            Ok(()) => {
-                self.clear(sink);
-                self.end(
-                    sink,
-                    pending,
-                    Outcome::Failed,
-                    format!("{why}. Release {to} stays{stays}"),
-                );
-            }
+            Ok(()) => self.close(
+                sink,
+                pending,
+                Outcome::Failed,
+                format!("{why}. Release {to} stays{stays}"),
+            ),
             Err(error) => self.end(
                 sink,
                 pending,
@@ -466,7 +484,6 @@ impl Install {
                 .and_then(|()| record::drop_next(programs))
                 .and_then(|()| record::sync_folder(programs));
             self.name_release(sink, from);
-            self.clear(sink);
             let (outcome, reason) = match restored {
                 Ok(()) => (
                     Outcome::RolledBack,
@@ -481,20 +498,22 @@ impl Install {
                     ),
                 ),
             };
-            self.end(sink, pending, outcome, reason);
+            self.close(sink, pending, outcome, reason);
             std::process::exit(RESTART);
         } else {
             let _ = record::drop_next(programs);
-            Some((
-                Outcome::Failed,
-                format!(
-                    "The programs were replaced with release {theirs} before release {to} settled, so the update to release {to} ended."
-                ),
-            ))
+            (!ended_already).then(|| {
+                (
+                    Outcome::Failed,
+                    format!(
+                        "The programs were replaced with release {theirs} before release {to} settled, so the update to release {to} ended."
+                    ),
+                )
+            })
         };
-        self.clear(sink);
-        if let Some((outcome, reason)) = reason {
-            self.end(sink, pending, outcome, reason);
+        match reason {
+            Some((outcome, reason)) => self.close(sink, pending, outcome, reason),
+            None => self.clear(sink),
         }
         false
     }
@@ -826,6 +845,39 @@ mod tests {
         assert!(!trying(&pending, "0.0.75", "0.0.74"));
         assert!(!trying(&pending, "0.0.74", "0.0.76"));
         assert!(!trying(&pending, "0.0.73", "0.0.75"));
+    }
+
+    #[test]
+    fn programs_of_another_release_do_not_turn_a_success_into_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = Install {
+            record: record_of(dir.path()),
+            database: dir.path().join("marfa.db"),
+            environment: Vec::new(),
+            server_locks: Vec::new(),
+            lock: None,
+        };
+        let pending = Pending {
+            from: "0.0.74".into(),
+            to: "0.0.75".into(),
+            schema: Some(1),
+            starts: 1,
+            programs: dir.path().to_path_buf(),
+            attempt: Some("attempt".into()),
+            limit_ended: None,
+        };
+        let reconciled = || {
+            install.record.keep_pending(&pending).unwrap();
+            install.reconcile(&Sink::Inherit, &pending, "0.0.76");
+            assert_eq!(install.record.pending().unwrap(), None);
+            install.record.last().unwrap().unwrap().outcome
+        };
+        assert_eq!(reconciled(), "failed", "the witness");
+        install
+            .record
+            .end(&now(), Outcome::Succeeded, "0.0.75", None, Some("attempt"))
+            .unwrap();
+        assert_eq!(reconciled(), "succeeded");
     }
 
     #[test]

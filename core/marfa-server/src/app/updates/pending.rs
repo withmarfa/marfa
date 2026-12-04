@@ -2,8 +2,10 @@
 //! release's starts and puts the old one back when it does not stay up.
 
 use std::fs;
+use std::io;
 use std::path::Path;
 
+use marfa_rules::update_record::Last;
 pub use marfa_rules::update_record::{
     ASK_LIMIT, Folder, LOCK, MARFA, Outcome, Pending, SERVER, cannot_put_back, finish_swap,
     keep_aside, keep_served_release, next_marfa, previous_of, put_back, run_within, sync_folder,
@@ -61,6 +63,13 @@ pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     };
     let to = &pending.to;
     let (what, step) = match record.last() {
+        Ok(Some(last)) if succeeded(&last, &pending) => (
+            format!("The update to release {to} succeeded, but its record could not be removed"),
+            format!(
+                "On this server's host, remove {}, then {restart}.",
+                record.path().join("pending.json").display()
+            ),
+        ),
         Ok(Some(last)) if last.ends(&pending) => (
             format!("The update to release {to} ended and its record is kept"),
             if running == to {
@@ -92,6 +101,18 @@ pub fn kept(record: &Folder, programs: &Path, running: &str) -> Option<Kept> {
     })
 }
 
+fn succeeded(last: &Last, pending: &Pending) -> bool {
+    last.ends(pending) && last.outcome == Outcome::Succeeded.word()
+}
+
+fn unkept(error: &io::Error) {
+    tracing::warn!("The outcome of an update could not be kept: {error}");
+}
+
+fn uncleared(error: &io::Error) {
+    tracing::warn!("The ended update's record could not be cleared: {error}");
+}
+
 /// A record that cannot be written is logged, since the update has already ended either way.
 pub fn end(
     record: &Folder,
@@ -102,7 +123,24 @@ pub fn end(
     attempt: Option<&str>,
 ) {
     if let Err(error) = record.end(at, outcome, release, reason, attempt) {
-        tracing::warn!("The outcome of an update could not be kept: {error}");
+        unkept(&error);
+    }
+}
+
+fn close(
+    record: &Folder,
+    at: &str,
+    outcome: Outcome,
+    release: &str,
+    reason: Option<String>,
+    attempt: Option<&str>,
+) {
+    let closed = record.close(at, outcome, release, reason, attempt);
+    if let Err(error) = closed.kept {
+        unkept(&error);
+    }
+    if let Err(error) = closed.cleared {
+        uncleared(&error);
     }
 }
 
@@ -134,6 +172,13 @@ pub fn settle(
             return Settled::Nothing;
         }
     };
+    // Only the removal is left: writing the outcome again would move when the update ended.
+    if last.as_ref().is_some_and(|last| succeeded(last, &pending)) {
+        if let Err(error) = record.clear_pending() {
+            uncleared(&error);
+        }
+        return Settled::Succeeded;
+    }
     let (from, to, programs) = (&pending.from, &pending.to, &pending.programs);
     let attempt = pending.attempt.as_deref();
     let waiting = next_marfa(programs).exists();
@@ -145,11 +190,7 @@ pub fn settle(
         .iter()
         .all(|(name, said)| said.as_deref() == Some(format!("{name} {to}").as_str()));
     if finished.is_ok() && whole {
-        if let Err(error) = record.clear_pending() {
-            tracing::warn!("The settled update's record could not be cleared: {error}");
-            return Settled::Nothing;
-        }
-        end(record, at, Outcome::Succeeded, to, None, attempt);
+        close(record, at, Outcome::Succeeded, to, None, attempt);
         return Settled::Succeeded;
     }
     let problem = match finished {
@@ -203,16 +244,13 @@ pub fn settle(
     let marfa_replaced = marfa_moved || marfa_reports_new;
     match put_back(programs, marfa_replaced) {
         Ok(()) => {
-            if let Err(error) = record.clear_pending() {
-                tracing::warn!("The update's record could not be cleared: {error}");
-            }
             // Release `from` said it opens the database, and may keep no record of its own.
             if let Some(Err(error)) = database.map(|file| keep_served_release(file, from)) {
                 tracing::warn!(
                     "The release put back could not be named beside the database: {error}"
                 );
             }
-            end(
+            close(
                 record,
                 at,
                 Outcome::RolledBack,
@@ -501,6 +539,47 @@ mod tests {
             assert!(step.ends_with(ends), "{running}: {step}");
             assert!(!step.contains("upgrade"), "{running}: {step}");
         }
+    }
+
+    #[test]
+    fn a_success_whose_record_stayed_is_only_cleared_at_the_next_settle() {
+        let case = Case::new("succeeded-kept");
+        finish_swap(&case.bin()).unwrap();
+        case.record
+            .end(AT, Outcome::Succeeded, "0.0.75", None, Some("attempt"))
+            .unwrap();
+        let settled = settle(
+            &case.record,
+            None,
+            "0.0.75",
+            "2030-01-02T04:00:00.000Z",
+            &|_| None,
+            &|program| fs::read_to_string(program).ok(),
+        );
+        assert_eq!(settled, Settled::Succeeded);
+        assert_eq!(case.record.pending().unwrap(), None);
+        assert_eq!(case.record.last().unwrap().unwrap().finished_at, AT);
+    }
+
+    #[test]
+    fn the_step_over_a_success_whose_record_stayed_names_the_record_to_remove() {
+        let case = Case::new("succeeded-step");
+        case.record
+            .end(AT, Outcome::Succeeded, "0.0.75", None, Some("attempt"))
+            .unwrap();
+        let kept = kept(&case.record, &case.bin(), "0.0.75").unwrap();
+        assert_eq!(
+            kept.step,
+            format!(
+                "On this server's host, remove {}, then restart this server's service.",
+                case.record.path().join("pending.json").display()
+            )
+        );
+        let words = kept.words();
+        assert!(
+            words.contains("succeeded, but its record could not be removed"),
+            "{words}"
+        );
     }
 
     #[test]
