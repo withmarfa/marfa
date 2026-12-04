@@ -585,8 +585,7 @@ describe("a conflicted copy's references", () => {
     const item = await note(named("moving"));
     const edge = await place(item, into, `${old}.md`);
     const body = `[[${old}]] [[${moved}]]`;
-    const linked = async () =>
-      typed((await conflict(body)).copy, "references");
+    const linked = async () => typed((await conflict(body)).copy, "references");
 
     expect(await linked()).toEqual([item]);
 
@@ -595,8 +594,9 @@ describe("a conflicted copy's references", () => {
       version: edge.version,
     });
     expect(renamed.ok, JSON.stringify(renamed.error)).toBe(true);
-    expect(await typed((await conflict(`[[${old}]]`)).copy, "references"))
-      .toEqual([]);
+    expect(
+      await typed((await conflict(`[[${old}]]`)).copy, "references"),
+    ).toEqual([]);
     expect(await linked()).toEqual([item]);
 
     expect((await client.deleteItem(item)).ok).toBe(true);
@@ -689,9 +689,7 @@ describe("a conflicted copy's references", () => {
     expect(namesake).not.toBe(attached);
 
     // Two files answer each bare name, and nothing of the original's picks one.
-    const ambiguous = await conflict(
-      `![[${twinName}]] ![[${attachedName}]]`,
-    );
+    const ambiguous = await conflict(`![[${twinName}]] ![[${attachedName}]]`);
     expect(await typed(ambiguous.copy, "references")).toEqual([]);
 
     const rooted = await conflict(`![alt](/other/${twinName})`, {
@@ -705,8 +703,7 @@ describe("a conflicted copy's references", () => {
   it("gives a conflicted copy no references edge to a file its body no longer embeds", async () => {
     const name = `${slug("dropped")}.png`;
     const embedded = await file(name);
-    const before = (original: string) =>
-      link(original, "references", embedded);
+    const before = (original: string) => link(original, "references", embedded);
 
     const kept = await conflict(`![[${name}]] edited`, {
       base: `![[${name}]]`,
