@@ -1,5 +1,5 @@
 use super::drain::moved_line;
-use super::test_support::{BINNED_SHELF, SHELF, folder_beside_shelves, queued_kinds};
+use super::test_support::{BINNED_SHELF, SHELF, ScannedDir, folder_beside_shelves, queued_kinds};
 use super::*;
 
 #[test]
@@ -72,7 +72,7 @@ fn a_move_of_an_edge_whose_stored_properties_cannot_be_read_still_names_its_type
     assert_eq!(line.to.edge_type, "parent-of");
 }
 
-fn flagged_at<'a>(report: &'a ScanReport, path: &str, flag: &str) -> Vec<&'a str> {
+pub(super) fn flagged_at<'a>(report: &'a ScanReport, path: &str, flag: &str) -> Vec<&'a str> {
     report
         .flagged
         .iter()
@@ -137,9 +137,9 @@ fn a_default_edge_the_copy_refuses_flags_the_file_and_its_item_is_made_once() {
     );
 }
 
-const FOLDER_ID: &str = "01a00000-0000-7000-8000-000000000001";
+pub(super) const FOLDER_ID: &str = "01a00000-0000-7000-8000-000000000001";
 
-fn default_refusals(folder: &Folder, path: &str) -> Vec<state::Refused> {
+pub(super) fn default_refusals(folder: &Folder, path: &str) -> Vec<state::Refused> {
     state::bound_at(&folder.core.conn().unwrap(), path)
         .unwrap()
         .unwrap_or_else(|| panic!("{path} is not bound"))
@@ -150,7 +150,7 @@ fn default_refusals(folder: &Folder, path: &str) -> Vec<state::Refused> {
         .collect()
 }
 
-fn status_of_file(folder: &Folder, path: &str) -> status::FileStatus {
+pub(super) fn status_of_file(folder: &Folder, path: &str) -> status::FileStatus {
     folder
         .status()
         .unwrap()
@@ -160,7 +160,7 @@ fn status_of_file(folder: &Folder, path: &str) -> status::FileStatus {
         .unwrap_or_else(|| panic!("no status for {path}"))
 }
 
-fn put_shelf(folder: &Folder, state: &str) {
+pub(super) fn put_shelf(folder: &Folder, state: &str) {
     crate::store::upsert_item(
         &folder.core.conn().unwrap(),
         &crate::store::testing::wire_item(
@@ -355,7 +355,7 @@ fn a_refused_default_edge_is_cleared_by_a_line_in_the_file_or_by_defaults_that_s
     assert_eq!(edges_to(&folder, BINNED_SHELF), 0);
 }
 
-fn item_of(folder: &Folder, path: &str) -> String {
+pub(super) fn item_of(folder: &Folder, path: &str) -> String {
     state::bound_at(&folder.core.conn().unwrap(), path)
         .unwrap()
         .unwrap_or_else(|| panic!("{path} is not bound"))
@@ -915,11 +915,12 @@ fn a_line_taken_out_with_a_retype_another_edge_refuses_stays_taken_out() {
     assert_eq!(queued_kinds(&folder, WriteKind::DeleteEdge), 1);
 }
 
-#[test]
-fn an_edge_remade_after_its_move_found_it_gone_is_held_where_the_copy_refuses_it() {
-    const NOTE: &str = "01a00000-0000-7000-8000-0000000000e1";
-    const FIRST: &str = "01a00000-0000-7000-8000-0000000000e2";
-    const SECOND: &str = "01a00000-0000-7000-8000-0000000000e3";
+pub(super) const NOTE: &str = "01a00000-0000-7000-8000-0000000000e1";
+const FIRST: &str = "01a00000-0000-7000-8000-0000000000e2";
+pub(super) const SECOND: &str = "01a00000-0000-7000-8000-0000000000e3";
+
+/// A note whose file moved its `in-thread` edge to `SECOND`, the answer that another machine deleted the edge first, and the move's write.
+pub(super) fn move_that_found_its_edge_gone() -> (ScannedDir, Folder, crate::model::QueuedWrite) {
     let (dir, folder) = folder_beside_shelves(serde_json::json!({ "query": {} }));
     let held = |id: &str, title: &str, state: &str| {
         let mut item = crate::store::testing::note(id, title, "", "2026-01-01T00:00:00Z");
@@ -965,7 +966,21 @@ fn an_edge_remade_after_its_move_found_it_gone_is_held_where_the_copy_refuses_it
             [&moved.id],
         )
         .unwrap();
-    held(SECOND, "second", "trashed");
+    (dir, folder, moved)
+}
+
+#[test]
+fn an_edge_remade_after_its_move_found_it_gone_is_held_where_the_copy_refuses_it() {
+    let (_dir, folder, moved) = move_that_found_its_edge_gone();
+    let mut second = crate::store::testing::note(SECOND, "second", "", "2026-01-01T00:00:00Z");
+    second.state = "trashed".into();
+    crate::store::put_server_item(
+        &folder.core.conn().unwrap(),
+        &second,
+        None,
+        &marfa_rules::catalog::Catalog::empty(),
+    )
+    .unwrap();
 
     assert_eq!(folder.make_edges_gone_before_their_move().unwrap(), 0);
     let bound = state::bound_at(&folder.core.conn().unwrap(), "a.md")

@@ -48,6 +48,9 @@ pub struct Writes {
     pub refused_lookups: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unattached: Vec<String>,
+    /// The path the file left while a removal held its item: the rename is sent once the hold ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
 }
 
 impl Writes {
@@ -1224,6 +1227,17 @@ pub fn paused_additions(conn: &Connection) -> Result<Vec<String>, CoreError> {
 
 pub fn set_paused_additions(conn: &Connection, paths: &[String]) -> Result<(), CoreError> {
     set_list(conn, PAUSED_ADDITIONS, paths)
+}
+
+const REMOVAL_WAITS: &str = "folder_removal_waits";
+
+/// Files left waiting because a trash or a purge held what their writes name.
+pub fn removal_waits(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    list(conn, REMOVAL_WAITS)
+}
+
+pub fn set_removal_waits(conn: &Connection, paths: &[String]) -> Result<(), CoreError> {
+    set_list(conn, REMOVAL_WAITS, paths)
 }
 
 const HELD_OUTSIDE: &str = "folder_held_outside";

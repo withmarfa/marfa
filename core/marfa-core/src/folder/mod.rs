@@ -1573,6 +1573,16 @@ fn local_admission_refusal(error: &CoreError) -> bool {
         || matches!(error, CoreError::UnknownType { .. })
 }
 
+/// Whether a trash or a purge now out at the server is all that refused the write, which is taken once that is answered.
+fn removal_holds(error: &CoreError) -> bool {
+    matches!(error, CoreError::Validation { code, server: None, .. }
+        if code == crate::store::ITEM_BEING_REMOVED)
+}
+
+fn held_by_removal(refused: &state::Refused) -> bool {
+    copy_refused(refused) && refused.reason.contains(crate::store::ITEM_BEING_REMOVED)
+}
+
 fn state_conflict(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, server: None, .. } if code == "state_conflict")
 }
@@ -1743,6 +1753,8 @@ mod reclaim_tests;
 mod refused_edge_tests;
 #[cfg(test)]
 mod relink_tests;
+#[cfg(test)]
+mod removal_hold_tests;
 #[cfg(test)]
 mod same_name_tests;
 #[cfg(test)]

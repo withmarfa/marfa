@@ -226,6 +226,7 @@ enum Wake {
     Limited(Option<Duration>),
     Ended(CoreError),
     Asked,
+    HoldEnded,
 }
 
 impl Folder {
@@ -264,6 +265,12 @@ impl Folder {
         let refill = AtomicBool::new(false);
         let asked = AtomicBool::new(false);
         let (sender, wakes) = mpsc::channel::<Wake>();
+        let _holds = self.core.on_removal_ended({
+            let wakes = sender.clone();
+            move || {
+                let _ = wakes.send(Wake::HoldEnded);
+            }
+        });
         let health = Mutex::new(FollowHealth::default());
         std::thread::scope(|scope| {
             let server_wakes = sender.clone();
@@ -453,6 +460,16 @@ impl Folder {
                 }
                 Ok(Wake::Ended(error)) => return Err(self.follow_ended(error)),
                 Ok(Wake::Asked) => continue,
+                Ok(Wake::HoldEnded) => {
+                    let waits = self.waiting_on_removals()?;
+                    if waits.is_empty() {
+                        continue;
+                    }
+                    touched.name(dir, waits.iter().map(|path| dir.join(path)));
+                    changed = true;
+                    backoff.reset();
+                    gate.changed(crate::clock::now());
+                }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }

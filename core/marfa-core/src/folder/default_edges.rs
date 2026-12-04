@@ -1,6 +1,6 @@
 use super::{
     Flagged, Folder, Map, Result, Settings, Value, local_admission_refusal, local_refusal_reason,
-    state,
+    removal_holds, state,
 };
 use marfa_rules::catalog::End;
 
@@ -140,7 +140,10 @@ impl Folder {
             edge_type: line.edge_type.clone(),
             ..Default::default()
         }) {
-            Err(error) if local_admission_refusal(&error) => Ok(Err(local_refusal_reason(&error))),
+            // A removal's hold is kept as the copy's refusal, which a later scan sends again.
+            Err(error) if local_admission_refusal(&error) || removal_holds(&error) => {
+                Ok(Err(local_refusal_reason(&error)))
+            }
             Err(error) => Err(error),
             Ok(queued) => Ok(Ok(queued.id)),
         }

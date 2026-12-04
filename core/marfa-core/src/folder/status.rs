@@ -511,7 +511,12 @@ impl Folder {
             .rev()
             .find(|refused| !matches!(refused.change, state::Change::DefaultEdge { .. }))
         {
-            return Ok(entry.because("refused", refused.reason.clone()));
+            let flag = if super::held_by_removal(refused) {
+                "waiting"
+            } else {
+                "refused"
+            };
+            return Ok(entry.because(flag, refused.reason.clone()));
         }
         let mut named: Vec<&'static str> = Vec::new();
         if changed {

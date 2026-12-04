@@ -245,7 +245,11 @@ fn unarchive_while_changed(
 }
 
 #[cfg(debug_assertions)]
-fn scan_while_held(folder: &Folder, point: &str, change: impl Fn() + Sync) -> Result<ScanReport> {
+pub(super) fn scan_while_held(
+    folder: &Folder,
+    point: &str,
+    change: impl Fn() + Sync,
+) -> Result<ScanReport> {
     crate::fault::arm(point);
     std::thread::scope(|scope| {
         let following = scope.spawn(|| {

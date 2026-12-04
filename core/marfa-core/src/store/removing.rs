@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::functions::FunctionFlags;
@@ -34,11 +35,36 @@ impl Removing {
 /// In memory, not in the store: a hold ends with its request however that ends, and none outlives the process. Taken only under the connection's
 /// lock, which every write to the queue also holds.
 #[derive(Default)]
-pub(crate) struct Removals(Mutex<HashMap<String, Removing>>);
+pub(crate) struct Removals {
+    held: Mutex<HashMap<String, Removing>>,
+    listeners: Mutex<Vec<(u64, Listener)>>,
+    next_listener: AtomicU64,
+}
+
+type Listener = Box<dyn Fn() + Send>;
 
 impl Removals {
     fn held(&self) -> MutexGuard<'_, HashMap<String, Removing>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn listeners(&self) -> MutexGuard<'_, Vec<(u64, Listener)>> {
+        self.listeners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Calls `ended` each time a hold ends, until the guard is dropped.
+    pub(crate) fn on_ended(
+        self: &Arc<Self>,
+        ended: impl Fn() + Send + 'static,
+    ) -> ListeningForEnds {
+        let id = self.next_listener.fetch_add(1, Ordering::Relaxed);
+        self.listeners().push((id, Box::new(ended)));
+        ListeningForEnds {
+            removals: Arc::clone(self),
+            id,
+        }
     }
 
     fn holder(&self, id: &str) -> Option<Removing> {
@@ -101,10 +127,26 @@ pub(crate) struct HeldRemoving {
 
 impl Drop for HeldRemoving {
     fn drop(&mut self) {
-        let mut held = self.removals.held();
-        for id in &self.ids {
-            held.remove(id);
+        {
+            let mut held = self.removals.held();
+            for id in &self.ids {
+                held.remove(id);
+            }
         }
+        for (_, ended) in self.removals.listeners().iter() {
+            ended();
+        }
+    }
+}
+
+pub(crate) struct ListeningForEnds {
+    removals: Arc<Removals>,
+    id: u64,
+}
+
+impl Drop for ListeningForEnds {
+    fn drop(&mut self) {
+        self.removals.listeners().retain(|(id, _)| *id != self.id);
     }
 }
 
