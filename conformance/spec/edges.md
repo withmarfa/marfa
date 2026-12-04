@@ -978,11 +978,11 @@ When `PATCH /items/{id}` names an empty list for an edge type under `edges`, the
 
 ### `edges/inline-read-stale`
 
-If `PATCH /items/{id}` names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not, by `id` and `version`, the edges listed, then the server MUST answer `409 version_conflict` with the item now in `current`, whatever `conflict` the request names and whether or not the write would change the item or its edges.
+If `PATCH /items/{id}` names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not the same set, by `id` and `version`, as the edges listed, then the server MUST answer `409 version_conflict` with the item now in `current`, whatever `conflict` the request names and whether or not the write would change the item or its edges.
 
-**Reason:** an edge another writer added, removed, moved or changed since the read would otherwise be replaced unseen. A write that would change nothing is refused too, so a writer is always told that the list it read is gone.
+**Reason:** an edge another writer added, removed, moved or changed since the read would otherwise be replaced unseen. A write that would change nothing is refused too, so a writer is always told that the list it read is gone. An edge named at two versions is two entries of the set, and the item holds one of them at most.
 
-**Tests:** `compliance/edge-inline-read.test.ts › refuses the write when another writer added an edge since the read, and changes nothing`, `› refuses the write when another writer removed an edge since the read, and changes nothing`, `› refuses the write when another writer moved an edge since the read, and changes nothing`, `› refuses the write when another writer changed an edge's properties since the read, and changes nothing`, `› lands an empty list named as read against an item with no edges of the type, and refuses it once the item holds one`, `› refuses a stale read where the write would otherwise change nothing`, `› answers a stale edge set named as read before a collision, and under conflict=auto`.
+**Tests:** `compliance/edge-inline-read.test.ts › refuses the write when another writer added an edge since the read, and changes nothing`, `› refuses the write when another writer removed an edge since the read, and changes nothing`, `› refuses the write when another writer moved an edge since the read, and changes nothing`, `› refuses the write when another writer changed an edge's properties since the read, and changes nothing`, `› lands an empty list named as read against an item with no edges of the type, and refuses it once the item holds one`, `› refuses a stale read where the write would otherwise change nothing`, `› refuses an edge named at two versions as read, and lands one named twice at its version`, `› answers a stale edge set named as read before a collision, and under conflict=auto`.
 
 ### `edges/inline-read-stale-keeps`
 
@@ -998,9 +998,9 @@ If the server refuses `PATCH /items/{id}` under `edges/inline-read-stale`, then 
 
 ### `edges/inline-read-match`
 
-When `PATCH /items/{id}` names under `read_edges`, for each edge type it lists there, exactly the item's outbound edges of that type by `id` and `version`, in any order, the server MUST write the update as it writes one that names no `read_edges`.
+When `PATCH /items/{id}` names under `read_edges`, for each edge type it lists there, the same set of edges as the item's outbound edges of that type, by `id` and `version`, whatever their order and however often one is named, the server MUST write the update as it writes one that names no `read_edges`.
 
-**Tests:** `compliance/edge-inline-read.test.ts › replaces the edges when the edges named as read are the item's, in any order`, `› lands an empty list named as read against an item with no edges of the type, and refuses it once the item holds one`, `› refuses a stale read where the write would otherwise change nothing`.
+**Tests:** `compliance/edge-inline-read.test.ts › replaces the edges when the edges named as read are the item's, in any order`, `› lands an empty list named as read against an item with no edges of the type, and refuses it once the item holds one`, `› refuses a stale read where the write would otherwise change nothing`, `› refuses an edge named at two versions as read, and lands one named twice at its version`.
 
 ### `edges/inline-read-unreplaced`
 

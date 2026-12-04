@@ -252,6 +252,35 @@ describe("an edges list that names the edges it read", () => {
     expect(fresh.data.acknowledged).toBe(true);
   });
 
+  it("refuses an edge named at two versions as read, and lands one named twice at its version", async () => {
+    const [a, b, c] = [await note(), await note(), await note()];
+    const id = await note({ [edgeType]: [a, b] });
+    const read = await heldOf(id);
+    const [first] = read;
+    expect(first).toBeDefined();
+    const held = first ?? { id: "", version: 0 };
+
+    // The same edge named twice at its version is the set the item holds.
+    const patched = await client.updateItem(id, {
+      version: 1,
+      edges: { [edgeType]: [b, c] },
+      read_edges: { [edgeType]: [...read, held, held] },
+    });
+    expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+    expect(await targetsOf(id)).toEqual([b, c].sort());
+
+    // One edge named at two versions is not: the item holds it at one.
+    const split = await note({ [edgeType]: [a, b] });
+    const twice = await heldOf(split);
+    const [one] = twice;
+    expect(one).toBeDefined();
+    await refusedStale(
+      split,
+      [...twice, { id: one?.id ?? "", version: (one?.version ?? 0) + 1 }],
+      [a],
+    );
+  });
+
   it("refuses an edge type named as read that the write does not replace, with 400 validation_error naming it", async () => {
     const [a, b] = [await note(), await note()];
     const otherType = await edgeTypeOf("many-to-many");
