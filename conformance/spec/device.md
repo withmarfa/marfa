@@ -1924,6 +1924,14 @@ When the server answers a write released under `device/restored-edge-release` `4
 
 **Tests:** waiting on #3833.
 
+### `device/restored-edge-gone`
+
+If the server answers `404 edge_not_found` to an update released under `device/restored-edge-release`, then a device MUST keep the write blocked with the reason `server_restored`, and send it on its next release as the create `device/restored-kept` queues for an edge the copy held that the server lacks.
+
+**Reason:** another writer removed the edge after the person inspected it, and an update of an edge the server does not hold is refused whatever it names, so the person's edge would be lost. The next release puts it back as a new edge, which the person can withdraw. A released delete answered `404` has done what the person asked.
+
+**Tests:** waiting on #3833.
+
 ### `device/restored-release-same`
 
 When a person releases the writes queued under `device/restored-kept` for an item, and the server's item holds, at any version, the fingerprint the copy holds for the item, a device MUST withdraw those of them that change the item's `type`, `tier`, `occurred_at`, `source_id` or `properties`, send none of them, and take the server's values of those fields.
@@ -2008,7 +2016,7 @@ If the server answers a create `device/restored-original-absent` sends `409 item
 
 When a person releases again writes kept blocked under `device/restored-original-occupied`, or under `device/restored-release-refused` for a `404`, and a read with the bin included finds the item `details.existing_id` named or the item at the ID, a device MUST release the writes under `device/restored-release-same` where that item holds the copy's fingerprint, under `device/restored-release-copy` where it is in the bin, and otherwise as `device/restored-release-exact`, `device/restored-release-merge`, `device/receipt-chain-broken` and `device/restored-release-copy` give.
 
-**Reason:** the item there is compared as any original is, so content it already holds is withdrawn and other content is kept beside it. An item in the bin takes no edit, so the work goes beside it as a copy (`versions/copy-asked-in-bin`). A read that finds no item sends the release down `device/restored-original-absent` again.
+**Reason:** the item there is compared as any original is, so content it already holds is withdrawn and other content is kept beside it. An item in the bin takes no edit, so the work goes beside it as a copy (`versions/copy-asked-in-bin`). A read that finds no item sends the release down `device/restored-original-absent` again; where an item the key may not read holds the ID, that create is refused `409 id_reused` again and the writes stay blocked until the person withdraws them, because no copy can be asked for beside an original the key cannot read (`versions/copy-asked-missing`).
 
 **Tests:** waiting on #3833.
 
@@ -2016,7 +2024,7 @@ When a person releases again writes kept blocked under `device/restored-original
 
 When a device keeps content as a conflicted copy, a device MUST ask the server for it with `POST /items` naming `conflicted_copy_of` with the original's ID, an ID the device made and recorded before it sent the request, the content it keeps, and the tags of what it keeps.
 
-**Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the authorization of an update of the original into the type (`versions/copy-asked-authorized`), so a key that may edit the original may ask for its copy, of the type the device held even where the original has moved to another (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it (`folder-files/unproven-copy-bound`).
+**Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the right to write the copy's type under the original's source (`versions/copy-asked-authorized`), so a key that may write the type the device held under that source may ask for the copy, even where the original is in the bin or has moved to another type (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it (`folder-files/unproven-copy-bound`).
 
 **Tests:** waiting on #3833.
 

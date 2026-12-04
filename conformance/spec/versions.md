@@ -1500,7 +1500,7 @@ A client that holds content it cannot prove was based on the server's version ke
 
 When `POST /items` names `conflicted_copy_of` with the `id` of an item that the credential may read, a `type` that `versions/copy-asked-authorized` lets it write, and an `id` no item holds, the server MUST answer `201` with a conflicted copy of that item under that `id`, of the request's `type` and holding the request's `tier`, `occurred_at` and `properties`.
 
-**Reason:** the copy is written under the original's source (`versions/copy-source`), so the credential needs read on the original and what an update of it into the request's type needs, and nothing more. The server judges the properties as it judges a create of that type (`versions/copy-judged`), and the copy meets its type's link and edge rules. The type may differ from the original's, because a device keeps content of the type it held, and the original may have moved to another type since; a copy refused for that alone would be refused on every release.
+**Reason:** the copy is written under the original's source (`versions/copy-source`), so the credential needs read on the original and the right to write the request's type under that source (`versions/copy-asked-authorized`), and nothing more. The server judges the properties as it judges a create of that type (`versions/copy-judged`), and the copy meets its type's link and edge rules. The type may differ from the original's, because a device keeps content of the type it held, and the original may have moved to another type since; a copy refused for that alone would be refused on every release.
 
 **Tests:** waiting on #3832.
 
@@ -1514,9 +1514,9 @@ When `POST /items` names `conflicted_copy_of` with the `id` of an item the crede
 
 ### `versions/copy-asked-connector`
 
-If `POST /items` names `conflicted_copy_of` and the credential is a plugin's connector key that reaches the original only through `plugins/reach-owner-write`, then the server MUST answer `403 type_not_permitted` as `plugins/reach-create-own-source` answers.
+If `POST /items` names `conflicted_copy_of`, the credential is a plugin's connector key, the original's `source` is not the key's own, and the key's type map does not grant write on the request's `type`, then the server MUST answer `403 type_not_permitted` as `plugins/reach-create-own-source` answers.
 
-**Reason:** the copy goes under the original's source (`versions/copy-source`), and a connector key creates under its own source only. A type map that opens the owner's items to the key for writing an edit does not let it make an item under the owner's source.
+**Reason:** the copy goes under the original's source (`versions/copy-source`), and a connector key creates under a source other than its own only with a write its type map grants. A mapping that opens the owner's items of a type to the key for editing (`plugins/reach-owner-write`) does not let it make an item of that type under the owner's source, whatever type the original is.
 
 **Tests:** waiting on #3832.
 
