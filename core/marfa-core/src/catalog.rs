@@ -70,10 +70,33 @@ fn held_types(conn: &Connection) -> Result<HashMap<String, Map<String, Value>>, 
 }
 
 pub(crate) fn lineage(conn: &Connection, id: &str) -> Result<Option<Lineage>, CoreError> {
-    if !store::catalog_held(conn)? {
-        return Ok(None);
+    // One snapshot, so a catalog replaced between two rows cannot splice two chains.
+    store::catalog_scope(conn, |conn| {
+        if !store::catalog_held(conn)? {
+            return Ok(None);
+        }
+        Ok(lineage_of(&chain_types(conn, id)?, id))
+    })
+}
+
+fn chain_types(
+    conn: &Connection,
+    id: &str,
+) -> Result<HashMap<String, Map<String, Value>>, CoreError> {
+    let mut chain = HashMap::new();
+    let mut next = Some(id.to_string());
+    while let Some(at) = next.filter(|at| !chain.contains_key(at)) {
+        let Some(json) = store::type_row(conn, &at)? else {
+            break;
+        };
+        let row = object(&at, &json)?;
+        next = row
+            .get("parent")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        chain.insert(at, row);
     }
-    Ok(lineage_of(&held_types(conn)?, id))
+    Ok(chain)
 }
 
 fn resolved(
@@ -1675,5 +1698,132 @@ mod tests {
         tx.rollback().unwrap();
         assert!(load(&reading).unwrap().known("acme.b"));
         assert!(load(&writing).unwrap().known("acme.b"));
+    }
+
+    type Told = Option<(Vec<String>, Vec<String>, bool)>;
+
+    fn told(lineage: Option<Lineage>) -> Told {
+        lineage.map(|lineage| (lineage.ancestors, lineage.roles, lineage.whole))
+    }
+
+    fn lineage_over_every_type(conn: &Connection, id: &str) -> Told {
+        told(
+            store::catalog_held(conn)
+                .unwrap()
+                .then(|| lineage_of(&held_types(conn).unwrap(), id))
+                .flatten(),
+        )
+    }
+
+    #[test]
+    fn a_lineage_is_the_one_a_read_of_every_type_gives() {
+        let mut types = vec![
+            json!({ "id": "acme.root", "roles": ["container"] }),
+            json!({ "id": "acme.mid", "parent": "acme.root", "roles": ["extra"] }),
+            json!({ "id": "acme.leaf", "parent": "acme.mid", "roles": ["container"] }),
+            json!({ "id": "acme.orphan", "parent": "acme.gone", "roles": ["container"] }),
+            json!({ "id": "acme.under_orphan", "parent": "acme.orphan" }),
+            json!({ "id": "acme.self", "parent": "acme.self" }),
+            json!({ "id": "acme.a", "parent": "acme.b" }),
+            json!({ "id": "acme.b", "parent": "acme.a", "roles": ["container"] }),
+            json!({ "id": "acme.into_loop", "parent": "acme.a" }),
+            json!({ "id": "acme.d0", "roles": ["container"] }),
+        ];
+        // Longer than a parent walk goes, so the cut is compared too.
+        types.extend((1..70).map(
+            |at| json!({ "id": format!("acme.d{at}"), "parent": format!("acme.d{}", at - 1) }),
+        ));
+        let ids: Vec<String> = types
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap().to_string())
+            .chain(["acme.unknown".into(), "acme.gone".into()])
+            .collect();
+        let conn = held(Value::Array(types), json!([]));
+        for id in &ids {
+            assert_eq!(
+                told(lineage(&conn, id).unwrap()),
+                lineage_over_every_type(&conn, id),
+                "{id}"
+            );
+        }
+
+        let of = |id: &str| told(lineage(&conn, id).unwrap());
+        let (ancestors, roles, whole) = of("acme.leaf").unwrap();
+        assert_eq!(ancestors, ["acme.leaf", "acme.mid", "acme.root"]);
+        assert_eq!(roles, ["container", "extra"]);
+        assert!(whole);
+        let (ancestors, _, whole) = of("acme.under_orphan").unwrap();
+        assert_eq!(ancestors, ["acme.under_orphan", "acme.orphan", "acme.gone"]);
+        assert!(!whole);
+        let (ancestors, _, whole) = of("acme.into_loop").unwrap();
+        assert_eq!(ancestors, ["acme.into_loop", "acme.a", "acme.b"]);
+        assert!(!whole);
+        let (ancestors, roles, whole) = of("acme.d69").unwrap();
+        assert_eq!((ancestors.len(), roles.len(), whole), (64, 0, false));
+        assert_eq!(of("acme.unknown"), None);
+
+        let empty = store::open_in_memory().unwrap();
+        assert_eq!(told(lineage(&empty, "acme.leaf").unwrap()), None);
+        assert_eq!(lineage_over_every_type(&empty, "acme.leaf"), None);
+    }
+
+    #[test]
+    fn a_lineage_is_read_in_one_snapshot() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sqlite");
+        let writing = store::open(&path).unwrap();
+        let under = |root: &str| marfa_rules::wire::WireCatalog {
+            types: serde_json::from_value(json!([
+                { "id": root },
+                { "id": "acme.leaf", "parent": root }
+            ]))
+            .unwrap(),
+            edge_types: Vec::new(),
+        };
+        store::replace_catalog(&writing, &under("acme.old")).unwrap();
+        let mut reading = store::open(&path).unwrap();
+        let mut changed = false;
+        // Replaces the catalog after the read has begun and before it takes a type's row.
+        reading
+            .authorizer(Some(move |ctx: AuthContext<'_>| {
+                if matches!(
+                    ctx.action,
+                    AuthAction::Read {
+                        table_name: "types",
+                        column_name: "json"
+                    }
+                ) && !std::mem::replace(&mut changed, true)
+                {
+                    store::replace_catalog(&writing, &under("acme.new")).unwrap();
+                }
+                Authorization::Allow
+            }))
+            .unwrap();
+
+        let ancestors = |conn| lineage(conn, "acme.leaf").unwrap().unwrap().ancestors;
+        assert_eq!(ancestors(&reading), ["acme.leaf", "acme.old"]);
+        // The witness: the replacement did commit while that read ran.
+        assert_eq!(ancestors(&reading), ["acme.leaf", "acme.new"]);
+    }
+
+    #[test]
+    fn a_lineage_reads_no_type_outside_its_chain() {
+        let conn = held(
+            json!([
+                { "id": "acme.root" },
+                { "id": "acme.leaf", "parent": "acme.root" },
+                { "id": "acme.other" }
+            ]),
+            json!([]),
+        );
+        conn.execute("UPDATE types SET json = '[]' WHERE id = 'acme.other'", [])
+            .unwrap();
+        // The witness: a read that takes in that row is refused.
+        assert!(held_types(&conn).is_err());
+
+        let (ancestors, _, whole) = told(lineage(&conn, "acme.leaf").unwrap()).unwrap();
+        assert_eq!(ancestors, ["acme.leaf", "acme.root"]);
+        assert!(whole);
     }
 }
