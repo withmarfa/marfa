@@ -95,7 +95,7 @@ fn claimed_elsewhere(vendor: &str) -> Refusal {
     Refusal::new(
         Code::Forbidden,
         format!(
-            "Another app registered the first type under {vendor}.*, so only it registers there."
+            "An app holds {vendor}.* and this one has not been approved to share it, so it cannot register there."
         ),
     )
     .with_detail("namespace", vendor)
@@ -127,9 +127,15 @@ pub(super) fn unknown_maker(action: &str) -> Refusal {
     )
 }
 
+fn holds(tx: &Connection, vendor: &str, client: &str) -> Result<bool> {
+    Ok(vendors::of_client(tx, client)?
+        .iter()
+        .any(|held| held == vendor))
+}
+
 fn registrable(tx: &Connection, vendor: &str, client: &str) -> Result<bool> {
     match vendors::holder_of(tx, vendor)? {
-        Some(Holder::App(holder)) if holder == client => Ok(true),
+        Some(Holder::App(_)) if holds(tx, vendor, client)? => Ok(true),
         Some(Holder::App(_)) => Err(claimed_elsewhere(vendor)),
         Some(Holder::Owner) => Err(held_for_owner(vendor)),
         None => Ok(false),
@@ -233,13 +239,18 @@ impl Caller {
             )
             .with_detail("vendor", vendor)
         })?;
-        self.require_vendor_reach(vendor, &holder)?;
+        self.require_vendor_reach(tx, vendor, &holder)?;
         Ok(holder)
     }
 
-    pub fn require_vendor_reach(&self, vendor: &str, holder: &Holder) -> Result<()> {
+    pub fn require_vendor_reach(
+        &self,
+        tx: &Connection,
+        vendor: &str,
+        holder: &Holder,
+    ) -> Result<()> {
         if let Some(client) = self.app_client() {
-            if *holder != Holder::App(client.to_string()) {
+            if !holds(tx, vendor, client)? {
                 return Err(Refusal::new(
                     Code::Forbidden,
                     format!(

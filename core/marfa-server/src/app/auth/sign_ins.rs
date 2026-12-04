@@ -12,7 +12,7 @@ use crate::app::access::{Caller, Permission};
 use crate::app::catalog::Catalog;
 use crate::app::clock::Stamp;
 use crate::app::keys::{self, Key};
-use crate::app::oauth::grants::{self, Ending};
+use crate::app::oauth::grants::{self, Ended, Ending};
 use crate::app::oauth::store::Consent;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -218,7 +218,7 @@ pub(crate) fn end_in(
     id: &str,
     ending: Ending,
     visit: &Visit,
-) -> Result<usize> {
+) -> Result<Ended> {
     unit.caller.require(Permission::SignInsManage)?;
     if ending.remove_data {
         unit.caller.require(Permission::ItemsPurge)?;
@@ -233,9 +233,9 @@ pub(crate) fn end_in(
             &session.owner_id,
             false,
         )
-        .map(|()| 0),
+        .map(|()| Ended::default()),
         Named::App(consent) => grants::withdraw(unit, cache, &consent, ending),
-        Named::Key(key) => keys::end_for_owner(unit, &key.id).map(|()| 0),
+        Named::Key(key) => keys::end_for_owner(unit, &key.id).map(|()| Ended::default()),
         Named::Nothing => Err(no_such_sign_in()),
     }
 }
@@ -246,7 +246,7 @@ pub async fn end(
     id: String,
     ending: Ending,
     visit: Visit,
-) -> Result<()> {
+) -> Result<Ended> {
     let asking = caller.clone();
     let looked_for = id.clone();
     let at = app.clock.stamp();
@@ -264,14 +264,15 @@ pub async fn end(
         })
         .await?;
     let cache = app.catalog_handle();
-    app.write(caller, action, move |unit| {
-        end_in(unit, &cache, &id, ending, &visit).map(drop)
-    })
-    .await?;
+    let ended = app
+        .write(caller, action, move |unit| {
+            end_in(unit, &cache, &id, ending, &visit)
+        })
+        .await?;
     if ending.remove_data {
         app.publish_catalog().await;
     }
-    Ok(())
+    Ok(ended)
 }
 
 fn to_rename(tx: &Transaction<'_>, id: &str, at: &str) -> Result<Named> {

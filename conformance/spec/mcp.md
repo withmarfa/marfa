@@ -1826,11 +1826,11 @@ Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true
 
 ### `mcp/end-sign-in-data-changed`
 
-Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
+Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
 
 **Reason:** a confirmation shown for a few items must not remove more written in between.
 
-**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`.
+**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
 
 ### `mcp/end-sign-in-data-cap`
 
@@ -1845,6 +1845,20 @@ If a `marfa_end_sign_in` call sets `remove_data` to `true` for an app that holds
 If a confirmation from a `marfa_end_sign_in` preview that did not set `remove_data` is sent with `remove_data` set to `true`, then the server MUST refuse the call with the tool error code `confirmation_stale` and end nothing.
 
 **Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`.
+
+### `mcp/end-sign-in-data-users`
+
+Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true`, the server MUST name under `still_used_by`, for each vendor under `data`, the clients and keys `keys-and-oauth/app-data-end-users` names.
+
+**Reason:** the person confirms a removal that another sign-in of the app finds out about, so sees it before agreeing.
+
+**Tests:** `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
+
+### `mcp/end-sign-in-data-users-answer`
+
+When a call confirming a `marfa_end_sign_in` preview that set `remove_data` to `true` ends the app, the server MUST answer under `data` what `keys-and-oauth/app-data-end-users` states.
+
+**Tests:** `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
 
 ### `mcp/end-sign-in-data-purge`
 

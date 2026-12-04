@@ -212,6 +212,15 @@ pub const MIGRATIONS: &[Migration] = &[
         done: None,
         fill: Some(crate::app::edges::fill_placement_names),
     },
+    Migration {
+        version: 27,
+        sql: include_str!("migrations/0027_app_vendor_identity.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('app_vendors') \
+             WHERE name = 'software_id')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

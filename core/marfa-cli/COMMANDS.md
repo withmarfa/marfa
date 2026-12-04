@@ -432,7 +432,7 @@ marfa apps revoke [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--revoke-keys` | Also revoke every key the app minted, and every key those keys minted, but an owner's key. |
-| `--remove-data` | Also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces the app holds, as `marfa apps vendors data delete` does. Run `marfa backups run` first: only a backup taken before brings them back. Refused, ending nothing, above 1,000 items. |
+| `--remove-data` | Also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces the app holds, as `marfa apps vendors data delete` does. Run `marfa backups run` first: only a backup taken before brings them back. Refused, ending nothing, above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
 | `--confirm <WORD>` | Confirm --remove-data with `PURGE`. One of `PURGE`. |
 
 ### marfa apps vendors
@@ -445,7 +445,7 @@ marfa apps vendors [OPTIONS] <COMMAND>
 
 ### marfa apps vendors list
 
-List each vendor and the client ID of the app that holds it, or `null` for one the owner holds and has not given to an app.
+List each vendor with the client ID it was last given to, or `null` for one the owner holds and has not given to an app, and the `software_id` it is bound to. A client that registers that `software_id` holds it too, once the owner approves it.
 
 ```text
 marfa apps vendors list [OPTIONS]
@@ -453,7 +453,7 @@ marfa apps vendors list [OPTIONS]
 
 ### marfa apps vendors move
 
-Give a vendor to an app, such as one that registered again and got a new client ID, or one the owner holds. The app named then reaches the vendor's items in place of whoever held it. Only the owner's own credentials may: an app's sign-in or a key an app made is refused.
+Give a vendor to an app, such as one with a new identity, or one the owner holds. The vendor is bound to the `software_id` the client registered, or to the client where it registered none, and the app named reaches its items in place of whoever held it. Only the owner's own credentials may: an app's sign-in or a key an app made is refused.
 
 ```text
 marfa apps vendors move [OPTIONS] <VENDOR> <CLIENT_ID>
@@ -552,7 +552,7 @@ marfa sign-ins end [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--revoke-keys` | For an app, also revoke every key it minted, and every key those keys minted, but an owner's key. Refused for a browser or a key. |
-| `--remove-data` | For an app, also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces it holds. Run `marfa backups run` first: only a backup taken before brings them back. Refused for a browser or a key, and above 1,000 items. |
+| `--remove-data` | For an app, also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces it holds. Run `marfa backups run` first: only a backup taken before brings them back. Refused for a browser or a key, and above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
 | `--confirm <WORD>` | Confirm --remove-data with `PURGE`. One of `PURGE`. |
 
 ### marfa sign-ins end-all

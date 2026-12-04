@@ -87,6 +87,6 @@ pub async fn revoke(
     if ending.remove_data {
         caller.require(Permission::ItemsPurge)?;
     }
-    grants::revoke(&app, &caller, id, ending).await?;
-    Ok(json_answer(StatusCode::OK, &json!({ "ok": true })))
+    let ended = grants::revoke(&app, &caller, id, ending).await?;
+    Ok(json_answer(StatusCode::OK, &ended.answer()))
 }

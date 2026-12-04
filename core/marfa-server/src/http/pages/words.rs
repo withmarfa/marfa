@@ -1,5 +1,5 @@
 use crate::app::access::{Level, Permission};
-use crate::app::oauth::offer::{AdminLevel, AppShown, LevelRow, Reach};
+use crate::app::oauth::offer::{AdminLevel, AppShown, HolderShown, LevelRow, Reach};
 
 pub fn level(level: Level) -> &'static str {
     match level {
@@ -80,6 +80,27 @@ pub fn app_line(app: &AppShown) -> Option<String> {
         ));
     }
     (!sentences.is_empty()).then(|| sentences.join(" "))
+}
+
+pub fn vendors_line(vendors: &[String]) -> Option<String> {
+    let named: Vec<&str> = vendors.iter().map(String::as_str).collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "It says it's the app that keeps data under {}. Allowing it also lets it reach that data.",
+            and_list(&named)
+        )
+    })
+}
+
+pub const HOLDERS_LINE: &str = "These sign-ins have that data now:";
+
+pub fn holder_place(holder: &HolderShown) -> String {
+    let hosts: Vec<&str> = holder.destinations.iter().map(String::as_str).collect();
+    match (hosts.is_empty(), holder.command_line) {
+        (false, _) => and_list(&hosts),
+        (true, true) => "the command line".to_string(),
+        (true, false) => "a device".to_string(),
+    }
 }
 
 fn and_list(items: &[&str]) -> String {

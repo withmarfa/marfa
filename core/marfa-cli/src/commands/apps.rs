@@ -2,6 +2,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use super::PageArgs;
+use super::sign_ins::with_still_used;
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
 use crate::remote::{Remote, request::Request};
@@ -38,6 +39,9 @@ pub enum AppsCommand {
         /// `app.<vendor>` namespaces the app holds, as `marfa apps vendors data
         /// delete` does. Run `marfa backups run` first: only a backup taken
         /// before brings them back. Refused, ending nothing, above 1,000 items.
+        /// It goes ahead while another sign-in of the app uses that data, and
+        /// then names the sign-ins and keys that did. `marfa apps list` shows
+        /// beforehand which grants hold the same namespaces.
         #[arg(long, requires = "confirm")]
         remove_data: bool,
         /// Confirm --remove-data with `PURGE`.
@@ -56,13 +60,16 @@ pub enum AppsCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum VendorsCommand {
-    /// List each vendor and the client ID of the app that holds it, or `null`
-    /// for one the owner holds and has not given to an app.
+    /// List each vendor with the client ID it was last given to, or `null`
+    /// for one the owner holds and has not given to an app, and the
+    /// `software_id` it is bound to. A client that registers that
+    /// `software_id` holds it too, once the owner approves it.
     List,
-    /// Give a vendor to an app, such as one that registered again and got a
-    /// new client ID, or one the owner holds. The app named then reaches the
-    /// vendor's items in place of whoever held it. Only the owner's own
-    /// credentials may: an app's sign-in or a key an app made is refused.
+    /// Give a vendor to an app, such as one with a new identity, or one the
+    /// owner holds. The vendor is bound to the `software_id` the client
+    /// registered, or to the client where it registered none, and the app
+    /// named reaches its items in place of whoever held it. Only the owner's
+    /// own credentials may: an app's sign-in or a key an app made is refused.
     Move {
         /// The namespace, such as `app.acme`.
         vendor: String,
@@ -302,9 +309,9 @@ pub fn run(command: AppsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             ..
         } => {
             let answer = remote.json(&revoke_request(&id, revoke_keys, remove_data))?;
-            out.report(&answer, |_| {
+            out.report(&answer, |answer| {
                 if remove_data {
-                    format!("revoked the app {id} and deleted its data")
+                    with_still_used(format!("revoked the app {id} and deleted its data"), answer)
                 } else {
                     format!("revoked the app {id}")
                 }
