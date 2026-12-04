@@ -14,6 +14,7 @@ export interface MarfaItem {
   occurred_at: string | null;
   tier?: "library" | "feed";
   version: number;
+  fingerprint: string | null;
   schema_version: number;
   capture_latitude: number | null;
   capture_longitude: number | null;
@@ -35,6 +36,7 @@ export interface MarfaVersion {
   id: string;
   item_id: string;
   version: number;
+  fingerprint: string | null;
   properties: Record<string, unknown>;
   type: string;
   tier: "library" | "feed";
@@ -58,6 +60,7 @@ export interface MarfaEdge {
   created_at: string;
   updated_at: string;
   version: number;
+  fingerprint: string | null;
 }
 
 export interface EdgeTypeRegistration {
@@ -526,6 +529,7 @@ export interface MergePolicy {
 export interface ConflictSnapshot {
   id: string;
   version: number;
+  fingerprint: string | null;
   properties: Record<string, unknown>;
   tier: "library" | "feed";
   occurred_at: string;
@@ -887,6 +891,7 @@ export interface TableRow {
   values: Record<string, unknown>;
   updated_at: string;
   version: number;
+  fingerprint: string | null;
   withheld?: string[];
 }
 
@@ -917,7 +922,9 @@ export interface RowBatchAnswer {
     outcome:
       "created" | "replaced" | "patched" | "unchanged" | "deleted" | "absent";
     version?: number;
+    fingerprint?: string | null;
     previous_version?: number;
+    previous_fingerprint?: string | null;
   }[];
 }
 
