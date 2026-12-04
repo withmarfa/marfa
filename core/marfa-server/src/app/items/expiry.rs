@@ -116,7 +116,7 @@ fn move_one(
 ) -> Result<Option<Vec<String>>> {
     let asked = Asked {
         id: id.to_string(),
-        version: None,
+        base: None,
     };
     let moving = plan(gate, Act::Bin, &[asked])?.moving;
     for row in &moving {

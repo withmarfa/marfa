@@ -4,17 +4,18 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
-use marfa_rules::validation;
+use marfa_rules::{fingerprint, validation};
 use serde_json::{Map, Value, json};
 
 use super::answer::{Answer, text_answer};
 use super::body::{Bag, JsonBody, only_declared};
 use super::items::{
-    Named, Sent, check_item_id, finished, invalid_field, keyed, named_version, text_of,
+    Named, Sent, check_item_id, finished, invalid_field, keyed, named_base, named_version, text_of,
 };
 use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
+use crate::app::base::Base;
 use crate::app::items::write::{self, Change, OwnerAct};
 use crate::app::items::{self, Listing};
 use crate::app::refusal::{Code, Refusal, Result};
@@ -25,7 +26,7 @@ const TRANSITION_FIELDS: [&str; 2] = ["state", "from"];
 const PREVIEW_FIELDS: [&str; 1] = ["ids"];
 const TRASH_FIELDS: [&str; 2] = ["ids", "digest"];
 const TRASH_NAMED_FIELDS: [&str; 1] = ["items"];
-const NAMED_FIELDS: [&str; 2] = ["id", "version"];
+const NAMED_FIELDS: [&str; 3] = ["id", "version", "fingerprint"];
 const MAX_TRASH_IDS: usize = 20;
 const MAX_QUERY_CHARS: usize = 500;
 const SUMMARIES_PAGE: i64 = 50;
@@ -41,7 +42,7 @@ pub async fn transition(
 ) -> Answer {
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, body| async move {
-        let version = named_version(&uri)?;
+        let base = named_base(&uri)?;
         let sent = only_declared(body.object(Bag::Whole)?, &TRANSITION_FIELDS)?;
         check_item_id(&id)?;
         let Some(state) = text_of(&sent, "state")? else {
@@ -64,7 +65,7 @@ pub async fn transition(
             id,
             state,
             from,
-            version,
+            base,
         };
         write::run(&door, &who, claim, change).await
     })
@@ -83,9 +84,9 @@ pub async fn delete(
     }
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, _| async move {
-        let version = named_version(&uri)?;
+        let base = named_base(&uri)?;
         check_item_id(&id)?;
-        write::run(&door, &who, claim, Change::Delete { id, version }).await
+        write::run(&door, &who, claim, Change::Delete { id, base }).await
     })
     .await
 }
@@ -102,9 +103,9 @@ pub async fn restore(
     }
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, _| async move {
-        let version = named_version(&uri)?;
+        let base = named_base(&uri)?;
         check_item_id(&id)?;
-        write::run(&door, &who, claim, Change::Restore { id, version }).await
+        write::run(&door, &who, claim, Change::Restore { id, base }).await
     })
     .await
 }
@@ -122,9 +123,9 @@ pub async fn purge(
     caller.require(Permission::ItemsPurge)?;
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, _| async move {
-        let version = named_version(&uri)?;
+        let base = named_base(&uri)?;
         check_item_id(&id)?;
-        write::run(&door, &who, claim, Change::Purge { id, version }).await
+        write::run(&door, &who, claim, Change::Purge { id, base }).await
     })
     .await
 }
@@ -202,7 +203,7 @@ pub async fn trash(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> A
     .await
 }
 
-fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<i64>)>> {
+fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<Base>)>> {
     let unread = || invalid_field("items", "items must be a list of objects with an id.");
     let Some(listed) = sent.get("items") else {
         return Err(missing_field("items"));
@@ -216,7 +217,7 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<i64>)>> 
             format!("items names from 1 to {MAX_TRASH_IDS} items."),
         ));
     }
-    let mut named: Vec<(String, Option<i64>)> = Vec::with_capacity(listed.len());
+    let mut named: Vec<(String, Option<Base>)> = Vec::with_capacity(listed.len());
     for entry in listed {
         let Value::Object(entry) = entry else {
             return Err(unread());
@@ -230,12 +231,36 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<i64>)>> 
                 || invalid_field("items", "version must be a positive whole number."),
             )?),
         };
-        match named.iter().find(|(held, _)| held == id) {
-            None => named.push((id.to_string(), version)),
-            Some((_, held)) if *held != version => {
+        let fingerprint = match entry.get("fingerprint") {
+            None => None,
+            Some(value) => Some(value.as_str().and_then(fingerprint::parse).ok_or_else(|| {
+                invalid_field(
+                    "items",
+                    "fingerprint is the scheme number 1, a colon and 64 lowercase hexadecimal \
+                     digits.",
+                )
+            })?),
+        };
+        let base = match (version, fingerprint) {
+            (None, Some(_)) => {
                 return Err(invalid_field(
                     "items",
-                    "items names one item with two versions.",
+                    "fingerprint names the content of the version beside it, so it needs a \
+                     version.",
+                ));
+            }
+            (None, None) => None,
+            (Some(version), fingerprint) => Some(Base {
+                version,
+                fingerprint,
+            }),
+        };
+        match named.iter().find(|(held, _)| held == id) {
+            None => named.push((id.to_string(), base)),
+            Some((_, held)) if *held != base => {
+                return Err(invalid_field(
+                    "items",
+                    "items names one item with two versions or two fingerprints.",
                 ));
             }
             Some(_) => {}

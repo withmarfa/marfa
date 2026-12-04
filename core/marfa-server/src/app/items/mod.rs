@@ -325,6 +325,14 @@ impl Item {
         }
     }
 
+    /// The stored fingerprint, or the one its content gives where the fill has not reached it.
+    pub(crate) fn known_fingerprint(&self) -> Result<Digest> {
+        match self.fingerprint {
+            Some(digest) => Ok(digest),
+            None => self.content_digest(),
+        }
+    }
+
     fn content_digest(&self) -> Result<Digest> {
         rows::content_digest(
             &self.type_id,

@@ -29,7 +29,12 @@ fn edge_of(row: &Row<'_>) -> rusqlite::Result<Edge> {
     })
 }
 
-fn content_digest(edge_type: &str, from_id: &str, to_id: &str, properties: &str) -> Result<Digest> {
+pub(super) fn content_digest(
+    edge_type: &str,
+    from_id: &str,
+    to_id: &str,
+    properties: &str,
+) -> Result<Digest> {
     let properties = serde_json::from_str(properties)
         .map_err(|_| Refusal::internal("an edge's properties do not read"))?;
     Ok(fingerprint::edge(edge_type, from_id, to_id, properties))

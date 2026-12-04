@@ -75,6 +75,17 @@ pub fn text(digest: &Digest) -> String {
     text
 }
 
+/// The digest a fingerprint in the answered form names, or `None` for any other text, another scheme included.
+pub fn parse(text: &str) -> Option<Digest> {
+    let digits = text.strip_prefix(SCHEME)?;
+    if digits.len() != 64 || !digits.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut digest = [0u8; 32];
+    hex::decode_to_slice(digits, &mut digest).ok()?;
+    Some(digest)
+}
+
 fn length(hash: &mut Sha256, tag: u8, count: usize) {
     hash.update([tag]);
     hash.update((count as u64).to_be_bytes());
@@ -257,5 +268,23 @@ mod tests {
             note(None, json!({"count": -0.0})),
             note(None, json!({"count": 0}))
         );
+    }
+
+    #[test]
+    fn only_the_answered_form_of_scheme_1_parses() {
+        let digest = row(&Map::new());
+        assert_eq!(parse(&text(&digest)), Some(digest));
+        let digits = &text(&digest)[2..];
+        for refused in [
+            digits.to_string(),
+            format!("2:{digits}"),
+            format!("1:{}", digits.to_uppercase()),
+            format!("1:{}", &digits[1..]),
+            format!("1:{digits}0"),
+            format!(" 1:{digits}"),
+            format!("1:{}g", &digits[1..]),
+        ] {
+            assert_eq!(parse(&refused), None, "{refused}");
+        }
     }
 }

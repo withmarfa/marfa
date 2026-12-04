@@ -7,6 +7,7 @@ pub mod attention;
 pub mod audit;
 pub mod auth;
 pub mod backups;
+pub mod base;
 pub mod blobs;
 pub mod catalog;
 pub mod clock;

@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::{Definition, item_id, parsed, text, texts};
 use crate::app::App;
+use crate::app::base::Base;
 use crate::app::access::Caller;
 use crate::app::edges::write::{Named, Op};
 use crate::app::items::write::{self, Change, Settle};
@@ -345,7 +346,7 @@ pub async fn run(
                 id: id.clone(),
                 state: "active".to_string(),
                 from: Some(from),
-                version: Some(version),
+                base: Some(Base::at(version)),
             };
             let done = write::run(app, caller, None, change)
                 .await
@@ -448,7 +449,7 @@ pub async fn run(
             id: id.clone(),
             state: wanted.clone(),
             from: Some(from),
-            version: Some(version),
+            base: Some(Base::at(version)),
         };
         let done = write::run(app, caller, None, change)
             .await
@@ -463,7 +464,7 @@ pub async fn run(
         let change = Change::AddTags {
             id: id.clone(),
             tags,
-            version: Some(version),
+            base: Some(Base::at(version)),
         };
         write::run(app, caller, None, change)
             .await
@@ -475,7 +476,7 @@ pub async fn run(
         let change = Change::RemoveTag {
             id: id.clone(),
             tag: tag.clone(),
-            version: Some(version),
+            base: Some(Base::at(version)),
         };
         write::run(app, caller, None, change)
             .await

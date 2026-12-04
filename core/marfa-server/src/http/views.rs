@@ -6,7 +6,9 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::Bag;
-use super::items::{Named, Sent, check_item_id, invalid_field, keyed, version_of};
+use super::items::{
+    Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, version_of,
+};
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;
@@ -44,13 +46,15 @@ pub(super) fn creating(sent: Map<String, Value>) -> Result<ViewChange> {
 
 pub(super) fn updating(id: String, sent: Map<String, Value>) -> Result<ViewChange> {
     let mut allowed = SETTINGS.to_vec();
-    allowed.push("version");
+    allowed.extend(["version", "fingerprint"]);
     let mut settings = declared(sent, &allowed)?;
     if !settings.contains_key("version") {
         return Err(missing_field("version"));
     }
     let version = version_of(&settings)?.unwrap_or_default();
+    let fingerprint = fingerprint_of(&settings, "fingerprint", "version")?;
     settings.remove("version");
+    settings.remove("fingerprint");
     let clear = if settings.get("group").is_some_and(Value::is_null) {
         settings.remove("group");
         vec!["group".to_string()]
@@ -66,6 +70,7 @@ pub(super) fn updating(id: String, sent: Map<String, Value>) -> Result<ViewChang
         settings,
         clear,
         version,
+        fingerprint,
     })
 }
 

@@ -712,7 +712,7 @@ pub async fn trash_preview(app: &App, caller: &Caller, ids: Vec<String>) -> Resu
         };
         let asked: Vec<Asked> = ids
             .into_iter()
-            .map(|id| Asked { id, version: None })
+            .map(|id| Asked { id, base: None })
             .collect();
         let plan = plan::plan(&gate, Act::Bin, &asked)?;
         let shown: HashMap<&str, &Item> = plan

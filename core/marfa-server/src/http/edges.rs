@@ -8,11 +8,13 @@ use serde_json::{Map, Value};
 use super::answer::{Answer, text_answer};
 use super::body::{Bag, JsonBody, ReadBody, only_declared};
 use super::items::{
-    Named, Sent, check_item_id, invalid_field, keyed, properties_of, text_of, version_of,
+    Named, Sent, base_in, check_item_id, fingerprint_of, invalid_field, keyed, properties_of,
+    text_of, version_of,
 };
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::base::Base;
 use crate::app::edges::bulk::{self, Asked, Entry};
 use crate::app::edges::write::{self, Create, Delete, Op, Update};
 use crate::app::edges::{self, ItemListing, Listing, Reach};
@@ -23,15 +25,16 @@ use crate::app::types::missing_field;
 use crate::app::whole::{LARGEST, whole_range};
 
 const CREATE_FIELDS: [&str; 5] = ["id", "from_id", "to_id", "edge_type", "properties"];
-const UPDATE_FIELDS: [&str; 4] = ["version", "from_id", "to_id", "properties"];
+const UPDATE_FIELDS: [&str; 5] = ["version", "fingerprint", "from_id", "to_id", "properties"];
 const PAGE_FIELDS: [&str; 4] = ["edges", "atomic", "mode", "enable_fanout"];
-const ENTRY_FIELDS: [&str; 6] = [
+const ENTRY_FIELDS: [&str; 7] = [
     "id",
     "from_id",
     "to_id",
     "edge_type",
     "properties",
     "version",
+    "fingerprint",
 ];
 const LIST_PARAMETERS: [&str; 5] = [
     "edge_type",
@@ -41,8 +44,8 @@ const LIST_PARAMETERS: [&str; 5] = [
     "limit",
 ];
 const ITEM_PARAMETERS: [&str; 3] = ["edge_type", "cursor", "limit"];
-const FROM_VERSION: [&str; 1] = ["from_version"];
-const DELETE_PARAMETERS: [&str; 2] = ["version", "from_version"];
+const FROM_VERSION: [&str; 2] = ["from_version", "from_fingerprint"];
+const DELETE_PARAMETERS: [&str; 4] = ["version", "fingerprint", "from_version", "from_fingerprint"];
 const MAX_ENTRIES: usize = 5000;
 const MAX_EDGE_TYPES: usize = 10;
 const MAX_LIMIT: i64 = 500;
@@ -59,13 +62,13 @@ fn check_edge_id(field: &str, id: &str) -> Result<()> {
     validation::id(field, id).map_err(ruled)
 }
 
-fn from_version_of(uri: &Uri) -> Result<Option<i64>> {
+fn from_version_of(uri: &Uri) -> Result<Option<Base>> {
     query::only(uri, &FROM_VERSION)?;
     from_version_in(&query::pairs(uri)?)
 }
 
-fn from_version_in(pairs: &[(String, String)]) -> Result<Option<i64>> {
-    named(pairs, "from_version")
+fn from_version_in(pairs: &[(String, String)]) -> Result<Option<Base>> {
+    let version = named(pairs, "from_version")
         .map(|value| {
             value
                 .parse::<i64>()
@@ -78,7 +81,8 @@ fn from_version_in(pairs: &[(String, String)]) -> Result<Option<i64>> {
                     )
                 })
         })
-        .transpose()
+        .transpose()?;
+    base_in(pairs, version, "from_fingerprint", "from_version")
 }
 
 fn delete_of(id: String, uri: &Uri) -> Result<Op> {
@@ -93,6 +97,7 @@ fn delete_of(id: String, uri: &Uri) -> Result<Op> {
                 .ok_or_else(|| invalid_field("version", whole_range("version", 0)))
         })
         .transpose()?;
+    let version = base_in(&pairs, version, "fingerprint", "version")?;
     Ok(Op::Delete(Delete {
         id,
         version,
@@ -147,6 +152,10 @@ fn update_of(id: String, body: &ReadBody) -> Result<Op> {
     body.refuse_inexact_numbers(Bag::Properties)?;
     let Some(version) = version_of(&sent)? else {
         return Err(missing_field("version"));
+    };
+    let version = Base {
+        version,
+        fingerprint: fingerprint_of(&sent, "fingerprint", "version")?,
     };
     let properties = properties_of(&mut sent)?;
     Ok(Op::Update(Update {
@@ -290,6 +299,15 @@ pub async fn backrefs(
     of_item(&app, &caller, id, &uri, Reach::Inbound).await
 }
 
+fn base_in_body(sent: &Map<String, Value>) -> Result<Option<Base>> {
+    let version = version_of(sent)?;
+    let fingerprint = fingerprint_of(sent, "fingerprint", "version")?;
+    Ok(version.map(|version| Base {
+        version,
+        fingerprint,
+    }))
+}
+
 fn declared_entry(value: Value) -> Result<Map<String, Value>> {
     match value {
         Value::Object(entry) => only_declared(entry, &ENTRY_FIELDS),
@@ -305,7 +323,7 @@ fn entry_of(mut sent: Map<String, Value>) -> Result<Entry> {
         to_id: required(&sent, "to_id")?,
         edge_type: required(&sent, "edge_type")?,
         properties,
-        version: version_of(&sent)?,
+        version: base_in_body(&sent)?,
     })
 }
 

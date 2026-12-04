@@ -9,7 +9,7 @@ use super::answer::Answer;
 use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
     Sent, declared_type, inline_of, invalid_field, keyed, properties_of, strings_of, tags_of,
-    text_of, time_of, version_of,
+    text_of, time_of, version_of, fingerprint_of,
 };
 use super::query;
 use crate::app::App;
@@ -20,7 +20,7 @@ use crate::app::refusal::{Refusal, Result};
 use crate::app::types::missing_field;
 
 const PAGE_FIELDS: [&str; 5] = ["mode", "atomic", "retype", "enable_fanout", "items"];
-const ENTRY_FIELDS: [&str; 14] = [
+const ENTRY_FIELDS: [&str; 15] = [
     "id",
     "type",
     "properties",
@@ -31,6 +31,7 @@ const ENTRY_FIELDS: [&str; 14] = [
     "source",
     "source_id",
     "version",
+    "fingerprint",
     "tags",
     "read_tags",
     "edges",
@@ -99,6 +100,7 @@ fn entry_of(mut sent: Map<String, Value>, create_only: bool) -> Result<Entry> {
             source_id: text_of(&sent, "source_id")?,
             create_only,
             version: version_of(&sent)?,
+            fingerprint: fingerprint_of(&sent, "fingerprint", "version")?,
             tier: text_of(&sent, "tier")?,
             tags: sent.get("tags").map(tags_of).transpose()?,
             read_tags: sent

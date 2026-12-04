@@ -59,6 +59,19 @@ impl Edge {
         self.printed(Some(answered_digest(self.fingerprint.as_ref())))
     }
 
+    /// The stored fingerprint, or the one its content gives where the fill has not reached it.
+    pub(crate) fn known_fingerprint(&self) -> Result<Digest> {
+        match self.fingerprint {
+            Some(digest) => Ok(digest),
+            None => rows::content_digest(
+                &self.edge_type,
+                &self.from_id,
+                &self.to_id,
+                &self.properties,
+            ),
+        }
+    }
+
     pub fn archive_line(&self) -> Result<String> {
         self.printed(None)
     }

@@ -8,9 +8,10 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::write::stale_bare;
+use super::write::stale_base;
 use super::{Door, Item, Mark, is_system, not_found, parsed, rows};
 use crate::app::access::{Caller, Level, Permission};
+use crate::app::base::Base;
 use crate::app::catalog::Catalog;
 use crate::app::connectors;
 use crate::app::edges::write::touching;
@@ -246,7 +247,7 @@ impl<'c> Gate<'_, 'c> {
 
     fn binnable(&self, asked: &Asked) -> Result<Item> {
         let row = self.writable_row(&asked.id)?;
-        require_version(&row, asked.version)?;
+        require_version(&row, asked.base)?;
         Ok(row)
     }
 
@@ -262,7 +263,7 @@ impl<'c> Gate<'_, 'c> {
         if !binned && is_system(&row.type_id) {
             return Err(reserved(&row.type_id));
         }
-        require_version(&row, asked.version)?;
+        require_version(&row, asked.base)?;
         if !binned {
             return Err(invalid_transition(&row.state, "purged"));
         }
@@ -270,9 +271,11 @@ impl<'c> Gate<'_, 'c> {
     }
 }
 
-pub(crate) fn require_version(row: &Item, named: Option<i64>) -> Result<()> {
+pub(crate) fn require_version(row: &Item, named: Option<Base>) -> Result<()> {
     match named {
-        Some(named) if named != row.version => Err(stale_bare(row, named)?),
+        Some(named) if !named.holds(row.version, row.fingerprint.as_ref()) => {
+            Err(stale_base(row, named)?)
+        }
         _ => Ok(()),
     }
 }
@@ -286,7 +289,7 @@ pub(super) enum Act {
 
 pub(super) struct Asked {
     pub id: String,
-    pub version: Option<i64>,
+    pub base: Option<Base>,
 }
 
 pub(super) struct Moving {
@@ -309,15 +312,17 @@ pub(super) struct Plan {
     pub digest: String,
 }
 
-fn digest_of<'a>(items: impl Iterator<Item = &'a Item>) -> String {
-    let mut counted: Vec<(&str, i64)> =
-        items.map(|item| (item.id.as_str(), item.version)).collect();
+fn digest_of<'a>(items: impl Iterator<Item = &'a Item>) -> Result<String> {
+    let mut counted = items
+        .map(|item| Ok((item.id.as_str(), item.version, item.known_fingerprint()?)))
+        .collect::<Result<Vec<(&str, i64, [u8; 32])>>>()?;
     counted.sort_unstable();
     let mut digest = Sha256::new();
-    for (id, version) in counted {
-        digest.update(format!("{id}\0{version}\n").as_bytes());
+    for (id, version, fingerprint) in counted {
+        let fingerprint = hex::encode(fingerprint);
+        digest.update(format!("{id}\0{version}\0{fingerprint}\n").as_bytes());
     }
-    hex::encode(digest.finalize())
+    Ok(hex::encode(digest.finalize()))
 }
 
 fn out_of_bin(tx: &Transaction<'_>, closure: &Closure) -> Result<Vec<Item>> {
@@ -479,7 +484,7 @@ fn binned(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
         moved
             .iter()
             .filter(|row| gate.caller.may_read_type(&row.type_id)),
-    );
+    )?;
     let moving = moved
         .into_iter()
         .map(|row| {
@@ -507,7 +512,7 @@ fn binned_alone(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
         if from_named { &link.from } else { &link.to }.clone()
     })?;
     Ok(Plan {
-        digest: digest_of(named.iter()),
+        digest: digest_of(named.iter())?,
         moving: named.iter().cloned().map(|row| moving(row, None)).collect(),
         named,
         purging: Vec::new(),
@@ -612,7 +617,7 @@ fn purged(gate: &Gate<'_, '_>, asked: &[Asked], cap: usize) -> Result<Plan> {
         .collect::<Result<Vec<Item>>>()?;
     let purging = purge_walk(gate, &named, cap)?;
     Ok(Plan {
-        digest: digest_of(named.iter()),
+        digest: digest_of(named.iter())?,
         named,
         moving: Vec::new(),
         purging,
@@ -630,7 +635,7 @@ pub(super) fn chosen(gate: &Gate<'_, '_>, ids: &[String]) -> Result<Plan> {
             gate.owner_row(id)?;
             asked.push(Asked {
                 id: id.clone(),
-                version: None,
+                base: None,
             });
         }
     }
@@ -719,23 +724,28 @@ pub(super) fn walk_held(tx: &Transaction<'_>, purging: &[Purging]) -> Result<(St
         .iter()
         .map(|going| held(tx, &going.item))
         .collect::<Result<Vec<Held>>>()?;
-    let mut taken: Vec<(char, &str, i64, Option<&[u8; 32]>)> = Vec::new();
+    let mut taken: Vec<(char, &str, i64, [u8; 32], Option<&[u8; 32]>)> = Vec::new();
     for (going, holding) in purging.iter().zip(&holdings) {
         taken.push((
             'i',
             going.item.id.as_str(),
             going.item.version,
+            going.item.known_fingerprint()?,
             Some(&holding.digest),
         ));
         for (edge, _) in &going.edges {
-            taken.push(('e', edge.id.as_str(), edge.version, None));
+            let fingerprint = edge.known_fingerprint()?;
+            taken.push(('e', edge.id.as_str(), edge.version, fingerprint, None));
         }
     }
     taken.sort_unstable();
     let mut digest = Sha256::new();
-    for (kind, id, version, holds) in taken {
+    for (kind, id, version, fingerprint, holds) in taken {
+        let fingerprint = hex::encode(fingerprint);
         let holds = holds.map(hex::encode).unwrap_or_default();
-        digest.update(format!("{kind}\0{id}\0{version}\0{holds}\n").as_bytes());
+        digest.update(
+            format!("{kind}\0{id}\0{version}\0{fingerprint}\0{holds}\n").as_bytes(),
+        );
     }
     Ok((hex::encode(digest.finalize()), holdings))
 }
