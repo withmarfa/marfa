@@ -439,6 +439,12 @@
             "type": "integer",
             "minimum": 1,
             "description": "The version of the edge you read."
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^1:[0-9a-f]{64}$",
+            "description": "The fingerprint of the edge you read with `version`. If the edge holds other content at that version, nothing is written. Leave it out to compare the edge by `version` alone.",
+            "example": "1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9"
           }
         },
         "required": [
@@ -446,7 +452,7 @@
           "version"
         ],
         "additionalProperties": false,
-        "description": "An edge of an item, as the writer read it, by its ID and version."
+        "description": "An edge of an item, as the writer read it, by its ID and version, and the fingerprint read with them."
       },
       "Writer": {
         "type": "object",
@@ -12905,9 +12911,15 @@
           },
           "version": {
             "type": "integer",
-            "minimum": 1,
-            "description": "The row's version you read, for a `delete`. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` and a `patch` take none.",
+            "minimum": 0,
+            "description": "The row's version you read. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed`, unless the operation leaves the row as it is. `0` on a `put` means you read no row. Deleting a row that isn't there is `absent`.",
             "example": 1791019800000
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^1:[0-9a-f]{64}$",
+            "description": "The row's fingerprint you read with `version`, which must be 1 or more. If the row holds other content at that version, or a value you can't read, Marfa refuses the batch with `row_changed`.",
+            "example": "1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42"
           }
         },
         "required": [
@@ -18283,6 +18295,12 @@
                     "minimum": 0,
                     "description": "The version you read. When `source_id` matches a live item, the update applies only if the item is still at this version. `0` says you read no item. Any other version where neither `source_id` nor `id` matches an item is refused as `item_not_found`, and nothing is created."
                   },
+                  "fingerprint": {
+                    "type": "string",
+                    "pattern": "^1:[0-9a-f]{64}$",
+                    "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing is written. Leave it out to judge the write by `version` alone.",
+                    "example": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124"
+                  },
                   "tier": {
                     "allOf": [
                       {
@@ -18559,7 +18577,7 @@
             }
           },
           "409": {
-            "description": "- `item_exists`: `create_only` found an item holding the `source_id` or `id`.\n- `id_reused`: `id` names an item of another type, or one you can't read.\n- `link_taken`: another item holds this link. `details.existing_id` names it.\n- `type_mismatch`: `source_id` matches an item of another type.\n- `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`.",
+            "description": "- `item_exists`: `create_only` found an item holding the `source_id` or `id`.\n- `id_reused`: `id` names an item of another type, or one you can't read.\n- `link_taken`: another item holds this link. `details.existing_id` names it.\n- `type_mismatch`: `source_id` matches an item of another type.\n- `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`, or a `fingerprint` that isn't that version's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19704,6 +19722,12 @@
                     "minimum": 0,
                     "description": "The version of the item you read, which this update is based on."
                   },
+                  "fingerprint": {
+                    "type": "string",
+                    "pattern": "^1:[0-9a-f]{64}$",
+                    "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing is written. Leave it out to judge the write by `version` alone.",
+                    "example": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124"
+                  },
                   "version_match": {
                     "type": "string",
                     "enum": [
@@ -19965,7 +19989,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: a stale write or stale `read_edges`. `current` is the item now.\n- `ancestor_unavailable`: no readable snapshot of `version`.\n- `source_id_conflict`: another item under the source holds `source_id`.\n- `link_taken`: another item of the type holds the link.\n- `type_mismatch`: `type` differs without `retype: true`.\n- `type_move_blocked`: rows hold a table the new type lacks.",
+            "description": "- `version_conflict`: a stale write or stale `read_edges`. `current` is the item now.\n- `ancestor_unavailable`: no readable snapshot of `version`, or `fingerprint` isn't that version's.\n- `source_id_conflict`: another item under the source holds `source_id`.\n- `link_taken`: another item of the type holds the link.\n- `type_mismatch`: `type` differs without `retype: true`.\n- `type_move_blocked`: rows hold a table the new type lacks.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20216,6 +20240,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -20359,7 +20394,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: `version` is stale. `current` is the item now, and nothing is trashed.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.",
+            "description": "- `version_conflict`: `version` or `fingerprint` is stale. `current` is the item now, and nothing is trashed.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21351,7 +21386,7 @@
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 20,
-                    "description": "The items to trash, at most 20. Naming one item twice with the same `version` counts it once.",
+                    "description": "The items to trash, at most 20. Naming one item twice with the same `version` and `fingerprint` counts it once.",
                     "items": {
                       "type": "object",
                       "description": "One item to trash.",
@@ -21366,6 +21401,12 @@
                           "minimum": 1,
                           "example": 3,
                           "description": "The version you read. If the item has changed since, nothing is trashed. Leave it out to trash the item as it is."
+                        },
+                        "fingerprint": {
+                          "type": "string",
+                          "pattern": "^1:[0-9a-f]{64}$",
+                          "example": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124",
+                          "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing is trashed. Requires `version`."
                         }
                       },
                       "required": [
@@ -21520,7 +21561,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: a `version` is stale. `current` is that item now, and nothing is trashed.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.",
+            "description": "- `version_conflict`: a `version` or `fingerprint` is stale. `current` is that item now, and nothing is trashed.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21783,6 +21824,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -21953,7 +22005,7 @@
             }
           },
           "409": {
-            "description": "`instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
+            "description": "- `version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; nothing moved.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22191,6 +22243,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -22334,7 +22397,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: `version` is stale. `current` is the item now, and nothing is purged.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.",
+            "description": "- `version_conflict`: `version` or `fingerprint` is stale. `current` is the item now, and nothing is purged.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22574,6 +22637,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -22792,7 +22866,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: `version` differs from the item. `current` is the item now; nothing moved.\n- `state_conflict`: the item is no longer in the state `from` names. `details.actual` is its state now; nothing moved.",
+            "description": "- `version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; nothing moved.\n- `state_conflict`: the item is no longer in the state `from` names. `details.actual` is its state now; nothing moved.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25324,6 +25398,12 @@
                           "type": "integer",
                           "minimum": 0,
                           "description": "The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item; it creates one only where neither key matches, and under `upsert` is refused as `ancestor_unavailable` where an item does. Any other version for an item no `id` or natural key matches is refused as `item_not_found`. With an `id` and a version other than `0`, an entry whose natural key matches another item is refused as `validation_error`."
+                        },
+                        "fingerprint": {
+                          "type": "string",
+                          "pattern": "^1:[0-9a-f]{64}$",
+                          "description": "The fingerprint you read with `version`. If the item the entry finds holds other content at that version, the entry is refused. Leave it out to judge the entry by `version` alone.",
+                          "example": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124"
                         },
                         "tags": {
                           "type": "array",
@@ -29340,6 +29420,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -29527,7 +29618,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`: `version` differs from the item. `current` is the item now; no tag changed.",
+            "description": "`version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; no tag changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29777,6 +29868,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -29916,7 +30018,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`: `version` differs from the item. `current` is the item now; no tag changed.",
+            "description": "`version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; no tag changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31921,7 +32023,8 @@
             }
           },
           "409": {
-            "description": "- `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` and `fingerprint`.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.",
+            "description": "- `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now. For `version` or `fingerprint`, `details.rows` gives each row's `version` and `fingerprint`.
+- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -34815,6 +34918,17 @@
             "in": "query"
           },
           {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `from_version` of the item the edge points from. If that item holds other content at that version, the edge is not changed. Requires `from_version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `from_version` of the item the edge points from. If that item holds other content at that version, the edge is not changed. Requires `from_version`.",
+            "name": "from_fingerprint",
+            "in": "query"
+          },
+          {
             "name": "Idempotency-Key",
             "in": "header",
             "required": false,
@@ -35080,7 +35194,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: `from_version` differs; `current` is the item the edge points from now.\n- `id_reused`: `id` belongs to a different edge. `details.differs` lists the differing ends or type; an unreadable edge supplies only `details.existing_id`.",
+            "description": "- `version_conflict`: `from_version` or `from_fingerprint` differs; `current` is the item the edge points from now.\n- `id_reused`: `id` belongs to a different edge. `details.differs` lists the differing ends or type; an unreadable edge supplies only `details.existing_id`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35653,6 +35767,12 @@
                     "type": "integer",
                     "minimum": 0,
                     "description": "The version of the edge your change is based on, from a read. If the edge has moved on, the update fails with `version_conflict`."
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "pattern": "^1:[0-9a-f]{64}$",
+                    "description": "The fingerprint you read with `version`. If the edge holds other content at that version, nothing is written. Leave it out to judge the update by `version` alone.",
+                    "example": "1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9"
                   }
                 },
                 "required": [
@@ -35810,7 +35930,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`: `version` is stale. `current` holds the edge as it stands.",
+            "description": "`version_conflict`: `version` or `fingerprint` is stale. `current` holds the edge as it stands.",
             "content": {
               "application/json": {
                 "schema": {
@@ -36049,6 +36169,17 @@
           },
           {
             "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `version`. If the edge holds other content at that version, the delete fails with `version_conflict` and the edge stays. Requires `version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `version`. If the edge holds other content at that version, the delete fails with `version_conflict` and the edge stays. Requires `version`.",
+            "name": "fingerprint",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "description": "The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is."
@@ -36056,6 +36187,17 @@
             "required": false,
             "description": "The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is.",
             "name": "from_version",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^1:[0-9a-f]{64}$",
+              "description": "The fingerprint you read with `from_version` of the item the edge points from. If that item holds other content at that version, the edge is not changed. Requires `from_version`."
+            },
+            "required": false,
+            "description": "The fingerprint you read with `from_version` of the item the edge points from. If that item holds other content at that version, the edge is not changed. Requires `from_version`.",
+            "name": "from_fingerprint",
             "in": "query"
           },
           {
@@ -36195,7 +36337,7 @@
             }
           },
           "409": {
-            "description": "`version_conflict`: `version` differs from the edge's, and `current` is that edge now, or `from_version` differs from the version of the item the edge points from, and `current` is that item now. No edge changed.",
+            "description": "`version_conflict`: `version` or `fingerprint` differs from the edge's, and `current` is that edge now, or `from_version` or `from_fingerprint` differs from the item the edge points from, and `current` is that item now. No edge changed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -36455,6 +36597,12 @@
                           "type": "integer",
                           "minimum": 0,
                           "description": "The version of the existing edge your entry is based on. A stale value makes the entry `errored`, or rolls everything back when `atomic` is true."
+                        },
+                        "fingerprint": {
+                          "type": "string",
+                          "pattern": "^1:[0-9a-f]{64}$",
+                          "description": "The fingerprint you read with `version`. If the edge holds other content at that version, the entry is refused. Requires `version`.",
+                          "example": "1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9"
                         }
                       },
                       "required": [
@@ -57497,6 +57645,12 @@
                     "minimum": 0,
                     "description": "The version of the folder you read. If the folder has changed since, Marfa merges your change where nothing collides."
                   },
+                  "fingerprint": {
+                    "type": "string",
+                    "pattern": "^1:[0-9a-f]{64}$",
+                    "description": "The fingerprint you read with `version`. If the folder holds other content at that version, nothing is written. Leave it out to judge the update by `version` alone.",
+                    "example": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124"
+                  },
                   "title": {
                     "type": "string",
                     "minLength": 1,
@@ -57738,7 +57892,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: a setting you sent has changed since `version`. `conflicting_fields` names it.\n- `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from.",
+            "description": "- `version_conflict`: a setting you sent has changed since `version`. `conflicting_fields` names it.\n- `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from, or `fingerprint` isn't that version's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -60302,6 +60456,12 @@
                     "minimum": 0,
                     "description": "The version of the view you read. If the view has changed since, Marfa merges your change where nothing collides."
                   },
+                  "fingerprint": {
+                    "type": "string",
+                    "pattern": "^1:[0-9a-f]{64}$",
+                    "description": "The fingerprint you read with `version`. If the view holds other content at that version, nothing is written. Leave it out to judge the update by `version` alone.",
+                    "example": "1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124"
+                  },
                   "title": {
                     "type": "string",
                     "minLength": 1,
@@ -60521,7 +60681,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: a setting you sent has changed since `version`. `conflicting_fields` names it.\n- `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from.",
+            "description": "- `version_conflict`: a setting you sent has changed since `version`. `conflicting_fields` names it.\n- `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from, or `fingerprint` isn't that version's.",
             "content": {
               "application/json": {
                 "schema": {

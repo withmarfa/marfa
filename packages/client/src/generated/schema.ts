@@ -3433,7 +3433,7 @@ export interface components {
              */
             fingerprint: string | null;
         };
-        /** @description An edge of an item, as the writer read it, by its ID and version. */
+        /** @description An edge of an item, as the writer read it, by its ID and version, and the fingerprint read with them. */
         ReadEdge: {
             /**
              * @description The ID of an edge you read.
@@ -3442,6 +3442,11 @@ export interface components {
             id: string;
             /** @description The version of the edge you read. */
             version: number;
+            /**
+             * @description The fingerprint of the edge you read with `version`. If the edge holds other content at that version, nothing is written. Leave it out to compare the edge by `version` alone.
+             * @example 1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9
+             */
+            fingerprint?: string;
         };
         /** @description The sign-in that wrote an item version, first installed a plugin, or last changed an item's lifecycle state, named as it was then. */
         Writer: {
@@ -9002,10 +9007,15 @@ export interface components {
                 [key: string]: unknown;
             };
             /**
-             * @description The row's version you read, for a `delete`. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` and a `patch` take none.
+             * @description The row's version you read. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed`, unless the operation leaves the row as it is. `0` on a `put` means you read no row. Deleting a row that isn't there is `absent`.
              * @example 1791019800000
              */
             version?: number;
+            /**
+             * @description The row's fingerprint you read with `version`, which must be 1 or more. If the row holds other content at that version, or a value you can't read, Marfa refuses the batch with `row_changed`.
+             * @example 1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42
+             */
+            fingerprint?: string;
         };
         /** @description What a batch of row changes did. */
         RowBatchResult: {
@@ -11760,6 +11770,11 @@ export interface operations {
                     mode?: "upsert" | "create_only";
                     /** @description The version you read. When `source_id` matches a live item, the update applies only if the item is still at this version. `0` says you read no item. Any other version where neither `source_id` nor `id` matches an item is refused as `item_not_found`, and nothing is created. */
                     version?: number;
+                    /**
+                     * @description The fingerprint you read with `version`. If the item holds other content at that version, nothing is written. Leave it out to judge the write by `version` alone.
+                     * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+                     */
+                    fingerprint?: string;
                     tier?: components["schemas"]["Tier"] & unknown;
                     /** @description The latitude where the item was captured. */
                     capture_latitude?: number;
@@ -11959,7 +11974,7 @@ export interface operations {
              *     - `id_reused`: `id` names an item of another type, or one you can't read.
              *     - `link_taken`: another item holds this link. `details.existing_id` names it.
              *     - `type_mismatch`: `source_id` matches an item of another type.
-             *     - `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`.
+             *     - `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`, or a `fingerprint` that isn't that version's.
              */
             409: {
                 headers: {
@@ -12273,6 +12288,8 @@ export interface operations {
             query?: {
                 /** @description The version you read. If the item has changed since, nothing is trashed. Leave it out to trash the item as it is. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`. */
+                fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -12364,7 +12381,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: `version` is stale. `current` is the item now, and nothing is trashed.
+             * @description - `version_conflict`: `version` or `fingerprint` is stale. `current` is the item now, and nothing is trashed.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.
              */
             409: {
@@ -12514,6 +12531,11 @@ export interface operations {
                     retype?: boolean;
                     /** @description The version of the item you read, which this update is based on. */
                     version: number;
+                    /**
+                     * @description The fingerprint you read with `version`. If the item holds other content at that version, nothing is written. Leave it out to judge the write by `version` alone.
+                     * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+                     */
+                    fingerprint?: string;
                     /**
                      * @description `exact` requires the item to still hold `version`, even if the fields changed do not collide. If omitted, a stale write can merge over changes to other fields.
                      * @enum {string}
@@ -12681,7 +12703,7 @@ export interface operations {
             };
             /**
              * @description - `version_conflict`: a stale write or stale `read_edges`. `current` is the item now.
-             *     - `ancestor_unavailable`: no readable snapshot of `version`.
+             *     - `ancestor_unavailable`: no readable snapshot of `version`, or `fingerprint` isn't that version's.
              *     - `source_id_conflict`: another item under the source holds `source_id`.
              *     - `link_taken`: another item of the type holds the link.
              *     - `type_mismatch`: `type` differs without `retype: true`.
@@ -13247,7 +13269,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The items to trash, at most 20. Naming one item twice with the same `version` counts it once. */
+                    /** @description The items to trash, at most 20. Naming one item twice with the same `version` and `fingerprint` counts it once. */
                     items: {
                         /**
                          * @description The ID of the item to trash.
@@ -13259,6 +13281,11 @@ export interface operations {
                          * @example 3
                          */
                         version?: number;
+                        /**
+                         * @description The fingerprint you read with `version`. If the item holds other content at that version, nothing is trashed. Requires `version`.
+                         * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+                         */
+                        fingerprint?: string;
                     }[];
                 };
             };
@@ -13349,7 +13376,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: a `version` is stale. `current` is that item now, and nothing is trashed.
+             * @description - `version_conflict`: a `version` or `fingerprint` is stale. `current` is that item now, and nothing is trashed.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.
              */
             409: {
@@ -13466,6 +13493,8 @@ export interface operations {
             query?: {
                 /** @description The version you read. If the item has changed since, nothing is restored. Leave it out to restore the item as it is. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`. */
+                fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -13580,7 +13609,10 @@ export interface operations {
                     "application/json": components["schemas"]["ItemNotFoundRefusal"];
                 };
             };
-            /** @description `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address. */
+            /**
+             * @description - `version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; nothing moved.
+             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -13695,6 +13727,8 @@ export interface operations {
             query?: {
                 /** @description The version you read. If the item has changed since, nothing is deleted. Trashing doesn't change the version, so send the one you read before the trash. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`. */
+                fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -13786,7 +13820,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: `version` is stale. `current` is the item now, and nothing is purged.
+             * @description - `version_conflict`: `version` or `fingerprint` is stale. `current` is the item now, and nothing is purged.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.
              */
             409: {
@@ -13903,6 +13937,8 @@ export interface operations {
             query?: {
                 /** @description The item version you read. If it differs, nothing moves. Leave it out to move the item as it is. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`. */
+                fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -14049,7 +14085,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: `version` differs from the item. `current` is the item now; nothing moved.
+             * @description - `version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; nothing moved.
              *     - `state_conflict`: the item is no longer in the state `from` names. `details.actual` is its state now; nothing moved.
              */
             409: {
@@ -15491,6 +15527,11 @@ export interface operations {
                         source_id?: string;
                         /** @description The version of the item you read, the base Marfa merges your change onto. If the item has moved on since, Marfa merges a change that touches no field another writer changed, and refuses one that does as `version_conflict`, or as `ancestor_unavailable` when it no longer holds the version you name. `0` says you read no item; it creates one only where neither key matches, and under `upsert` is refused as `ancestor_unavailable` where an item does. Any other version for an item no `id` or natural key matches is refused as `item_not_found`. With an `id` and a version other than `0`, an entry whose natural key matches another item is refused as `validation_error`. */
                         version?: number;
+                        /**
+                         * @description The fingerprint you read with `version`. If the item the entry finds holds other content at that version, the entry is refused. Leave it out to judge the entry by `version` alone.
+                         * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+                         */
+                        fingerprint?: string;
                         /** @description Tags to put on the item: at most 100, each up to 128 characters. */
                         tags?: string[];
                         /** @description The tags you read on the item. If the item now holds a different set, the entry is refused as `version_conflict` and writes nothing; order and repeats don't count. An entry that matches no item holds no tags, so only an empty list lets it create one. Leave it out to write whatever tags the item holds. */
@@ -17641,6 +17682,8 @@ export interface operations {
             query?: {
                 /** @description The item version you read. If it differs, no tag changes. Leave it out to change the tags of the item as it is. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`. */
+                fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -17750,7 +17793,7 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description `version_conflict`: `version` differs from the item. `current` is the item now; no tag changed. */
+            /** @description `version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; no tag changed. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -17865,6 +17908,8 @@ export interface operations {
             query?: {
                 /** @description The item version you read. If it differs, no tag changes. Leave it out to change the tags of the item as it is. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the item holds other content at that version, nothing changes. Requires `version`. */
+                fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -17955,7 +18000,7 @@ export interface operations {
                     "application/json": components["schemas"]["ItemNotFoundRefusal"];
                 };
             };
-            /** @description `version_conflict`: `version` differs from the item. `current` is the item now; no tag changed. */
+            /** @description `version_conflict`: `version` or `fingerprint` differs from the item. `current` is the item now; no tag changed. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -19310,10 +19355,7 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /**
-             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` and `fingerprint`.
-             *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
-             */
+            /** @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now. For `version` or `fingerprint`, `details.rows` gives each row's `version` and `fingerprint`. - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -20758,6 +20800,8 @@ export interface operations {
             query?: {
                 /** @description The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is. */
                 from_version?: number;
+                /** @description The fingerprint you read with `from_version` of the item the edge points from. If that item holds other content at that version, the edge is not changed. Requires `from_version`. */
+                from_fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -20929,7 +20973,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: `from_version` differs; `current` is the item the edge points from now.
+             * @description - `version_conflict`: `from_version` or `from_fingerprint` differs; `current` is the item the edge points from now.
              *     - `id_reused`: `id` belongs to a different edge. `details.differs` lists the differing ends or type; an unreadable edge supplies only `details.existing_id`.
              */
             409: {
@@ -21214,8 +21258,12 @@ export interface operations {
             query?: {
                 /** @description The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands. */
                 version?: number;
+                /** @description The fingerprint you read with `version`. If the edge holds other content at that version, the delete fails with `version_conflict` and the edge stays. Requires `version`. */
+                fingerprint?: string;
                 /** @description The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is. */
                 from_version?: number;
+                /** @description The fingerprint you read with `from_version` of the item the edge points from. If that item holds other content at that version, the edge is not changed. Requires `from_version`. */
+                from_fingerprint?: string;
             };
             header?: {
                 /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
@@ -21301,7 +21349,7 @@ export interface operations {
                     "application/json": components["schemas"]["EdgeNotFoundRefusal"];
                 };
             };
-            /** @description `version_conflict`: `version` differs from the edge's, and `current` is that edge now, or `from_version` differs from the version of the item the edge points from, and `current` is that item now. No edge changed. */
+            /** @description `version_conflict`: `version` or `fingerprint` differs from the edge's, and `current` is that edge now, or `from_version` or `from_fingerprint` differs from the item the edge points from, and `current` is that item now. No edge changed. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21445,6 +21493,11 @@ export interface operations {
                     to_id?: string;
                     /** @description The version of the edge your change is based on, from a read. If the edge has moved on, the update fails with `version_conflict`. */
                     version: number;
+                    /**
+                     * @description The fingerprint you read with `version`. If the edge holds other content at that version, nothing is written. Leave it out to judge the update by `version` alone.
+                     * @example 1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9
+                     */
+                    fingerprint?: string;
                 };
             };
         };
@@ -21550,7 +21603,7 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description `version_conflict`: `version` is stale. `current` holds the edge as it stands. */
+            /** @description `version_conflict`: `version` or `fingerprint` is stale. `current` holds the edge as it stands. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21698,6 +21751,11 @@ export interface operations {
                         };
                         /** @description The version of the existing edge your entry is based on. A stale value makes the entry `errored`, or rolls everything back when `atomic` is true. */
                         version?: number;
+                        /**
+                         * @description The fingerprint you read with `version`. If the edge holds other content at that version, the entry is refused. Requires `version`.
+                         * @example 1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9
+                         */
+                        fingerprint?: string;
                     }[];
                     /**
                      * @description `upsert` (the default) merges an entry's properties into the edge it matches. `create_only` skips it, reporting `skipped` with reason `duplicate_edge`.
@@ -34079,6 +34137,11 @@ export interface operations {
                 "application/json": {
                     /** @description The version of the folder you read. If the folder has changed since, Marfa merges your change where nothing collides. */
                     version: number;
+                    /**
+                     * @description The fingerprint you read with `version`. If the folder holds other content at that version, nothing is written. Leave it out to judge the update by `version` alone.
+                     * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+                     */
+                    fingerprint?: string;
                     /** @description A new title for the folder. */
                     title?: string;
                     query?: components["schemas"]["FolderQuery"];
@@ -34226,7 +34289,7 @@ export interface operations {
             };
             /**
              * @description - `version_conflict`: a setting you sent has changed since `version`. `conflicting_fields` names it.
-             *     - `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from.
+             *     - `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from, or `fingerprint` isn't that version's.
              */
             409: {
                 headers: {
@@ -35935,6 +35998,11 @@ export interface operations {
                 "application/json": {
                     /** @description The version of the view you read. If the view has changed since, Marfa merges your change where nothing collides. */
                     version: number;
+                    /**
+                     * @description The fingerprint you read with `version`. If the view holds other content at that version, nothing is written. Leave it out to judge the update by `version` alone.
+                     * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+                     */
+                    fingerprint?: string;
                     /** @description A new title for the view. */
                     title?: string;
                     query?: components["schemas"]["ViewQuery"] & unknown;
@@ -36071,7 +36139,7 @@ export interface operations {
             };
             /**
              * @description - `version_conflict`: a setting you sent has changed since `version`. `conflicting_fields` names it.
-             *     - `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from.
+             *     - `ancestor_unavailable`: Marfa holds no snapshot of `version` to merge from, or `fingerprint` isn't that version's.
              */
             409: {
                 headers: {
