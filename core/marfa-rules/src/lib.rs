@@ -14,6 +14,7 @@ pub mod edges;
 pub mod environment;
 pub mod error;
 pub mod filter;
+pub mod fingerprint;
 pub mod folder;
 pub mod grammar;
 pub mod group;
