@@ -955,10 +955,7 @@
               "name": "state"
             },
             "operator": "in",
-            "value": [
-              "active",
-              "archived"
-            ]
+            "value": ["active", "archived"]
           }
         ]
       }
@@ -976,9 +973,7 @@
               "name": "n"
             },
             "operator": "in",
-            "value": [
-              "a"
-            ]
+            "value": ["a"]
           }
         ]
       }
@@ -996,12 +991,7 @@
               "name": "n"
             },
             "operator": "in",
-            "value": [
-              1,
-              2.5,
-              -3,
-              true
-            ]
+            "value": [1, 2.5, -3, true]
           }
         ]
       }
@@ -1019,11 +1009,7 @@
               "name": "n"
             },
             "operator": "in",
-            "value": [
-              "a, b",
-              "say \"hi\"",
-              "]"
-            ]
+            "value": ["a, b", "say \"hi\"", "]"]
           }
         ]
       }
@@ -1040,10 +1026,7 @@
               "kind": "tags"
             },
             "operator": "in",
-            "value": [
-              "a",
-              "b"
-            ]
+            "value": ["a", "b"]
           },
           {
             "kind": "condition",
@@ -1051,9 +1034,7 @@
               "kind": "status_group"
             },
             "operator": "in",
-            "value": [
-              "completed"
-            ]
+            "value": ["completed"]
           },
           {
             "kind": "condition",
@@ -1063,9 +1044,7 @@
               "direction": "outbound"
             },
             "operator": "in",
-            "value": [
-              "x"
-            ]
+            "value": ["x"]
           },
           {
             "kind": "condition",
@@ -1074,10 +1053,7 @@
               "name": "created_at"
             },
             "operator": "in",
-            "value": [
-              "2026-01-01",
-              "2026-02-01T00:00:00Z"
-            ]
+            "value": ["2026-01-01", "2026-02-01T00:00:00Z"]
           }
         ]
       }
@@ -1099,10 +1075,7 @@
                   "name": "p"
                 },
                 "operator": "in",
-                "value": [
-                  "a",
-                  "b"
-                ]
+                "value": ["a", "b"]
               },
               {
                 "kind": "condition",

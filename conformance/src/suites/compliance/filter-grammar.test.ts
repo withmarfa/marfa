@@ -262,10 +262,7 @@ describe("every door that takes a filter", () => {
     ["a value after exists", 'tags exists "a"'],
     ["a value after not_exists", "properties.n not_exists 5"],
     ["AND mixed with OR", 'source eq "a" AND source eq "b" OR source eq "c"'],
-    [
-      "OR mixed with AND",
-      'source eq "a" OR source eq "b" AND source eq "c"',
-    ],
+    ["OR mixed with AND", 'source eq "a" OR source eq "b" AND source eq "c"'],
     [
       "AND mixed with OR inside a group",
       '(source eq "a" AND source eq "b" OR source eq "c")',
@@ -423,7 +420,10 @@ describe("the limits of a filter", () => {
     const refused = [
       ["eleven conditions in two groups", grouped(11, 2)],
       ["eleven conditions in one group", `(${conditions(11, "OR")})`],
-      ["ten conditions and an in list", `${conditions(10, "AND")} AND ${list(2)}`],
+      [
+        "ten conditions and an in list",
+        `${conditions(10, "AND")} AND ${list(2)}`,
+      ],
     ];
     for (const door of doors()) {
       for (const [label, filter] of accepted) {
@@ -528,7 +528,14 @@ describe("a group in a filter", () => {
     const aAndC = await seed({ a: `a-${marker}`, c: `c-${marker}` });
     const cOnly = await seed({ c: `c-${marker}` });
     const none = await seed({ c: "other" });
-    return { aOnly, bAndC, aAndC, cOnly, none, all: [aOnly, bAndC, aAndC, cOnly, none] };
+    return {
+      aOnly,
+      bAndC,
+      aAndC,
+      cOnly,
+      none,
+      all: [aOnly, bAndC, aAndC, cOnly, none],
+    };
   }
   const a = () => `properties.a eq "a-${marker}"`;
   const b = () => `properties.b eq "b-${marker}"`;
@@ -539,16 +546,18 @@ describe("a group in a filter", () => {
     const filter = `(${a()} OR ${b()}) AND ${c()}`;
 
     expect(await among(filter, all)).toEqual(sorted(bAndC, aAndC));
-    expect(
-      (await searched(filter)).filter((id) => all.includes(id)),
-    ).toEqual(sorted(bAndC, aAndC));
+    expect((await searched(filter)).filter((id) => all.includes(id))).toEqual(
+      sorted(bAndC, aAndC),
+    );
     expect(
       (await bulkSelected(filter)).filter((id) => all.includes(id)),
     ).toEqual(sorted(bAndC, aAndC));
+    expect((await viewed(filter)).filter((id) => all.includes(id))).toEqual(
+      sorted(bAndC, aAndC),
+    );
     expect(
-      (await viewed(filter)).filter((id) => all.includes(id)),
-    ).toEqual(sorted(bAndC, aAndC));
-    expect(await counted(`source eq "${ctx.source}" AND ${filter}`)).toMatchObject({
+      await counted(`source eq "${ctx.source}" AND ${filter}`),
+    ).toMatchObject({
       active: 2,
     });
     // The witness: without the group the same words select a different set.
@@ -601,9 +610,9 @@ describe("a group in a filter", () => {
     const text = await seed({ held: `(a OR b) ${marker}` });
     const plain = await seed({ held: `a OR b ${marker}` });
     const group = [text, plain];
-    expect(await among(`properties.held eq "(a OR b) ${marker}"`, group)).toEqual([
-      text,
-    ]);
+    expect(
+      await among(`properties.held eq "(a OR b) ${marker}"`, group),
+    ).toEqual([text]);
     expect(await among(`(properties.held contains "(a OR ")`, group)).toEqual([
       text,
     ]);
@@ -634,7 +643,9 @@ describe("a group in a filter", () => {
       const r = await door.send(
         '(source eq "a" AND source eq "b") OR source eq "c"',
       );
-      expect(r.status, `${door.name}: ${JSON.stringify(r.data)}`).toBeLessThan(300);
+      expect(r.status, `${door.name}: ${JSON.stringify(r.data)}`).toBeLessThan(
+        300,
+      );
     }
   });
 });
@@ -644,8 +655,14 @@ describe("an in list in a filter", () => {
     values.map((value) => JSON.stringify(value)).join(", ");
 
   it("selects the items an OR of eq selects, for a property, a system field and a tag", async () => {
-    const one = await seed({ rank: `one-${marker}` }, { tags: [`t1-${marker}`] });
-    const two = await seed({ rank: `two-${marker}` }, { tags: [`t2-${marker}`] });
+    const one = await seed(
+      { rank: `one-${marker}` },
+      { tags: [`t1-${marker}`] },
+    );
+    const two = await seed(
+      { rank: `two-${marker}` },
+      { tags: [`t2-${marker}`] },
+    );
     const three = await seed({ rank: `three-${marker}` });
     const group = [one, two, three];
 
@@ -653,27 +670,29 @@ describe("an in list in a filter", () => {
     const asOr = `properties.rank eq "one-${marker}" OR properties.rank eq "two-${marker}"`;
     expect(await among(byRank, group)).toEqual(sorted(one, two));
     expect(await among(asOr, group)).toEqual(await among(byRank, group));
-    expect(
-      (await searched(byRank)).filter((id) => group.includes(id)),
-    ).toEqual(sorted(one, two));
+    expect((await searched(byRank)).filter((id) => group.includes(id))).toEqual(
+      sorted(one, two),
+    );
     expect(
       (await bulkSelected(byRank)).filter((id) => group.includes(id)),
     ).toEqual(sorted(one, two));
-    expect(
-      (await viewed(byRank)).filter((id) => group.includes(id)),
-    ).toEqual(sorted(one, two));
+    expect((await viewed(byRank)).filter((id) => group.includes(id))).toEqual(
+      sorted(one, two),
+    );
     expect(await counted(byRank)).toMatchObject({ active: 2 });
 
     expect(await among(`id in [${quoted(one, three)}]`, group)).toEqual(
       sorted(one, three),
     );
-    expect(await among(`type in ["core.note", "core.bookmark"]`, group)).toEqual(
-      sorted(one, two, three),
-    );
+    expect(
+      await among(`type in ["core.note", "core.bookmark"]`, group),
+    ).toEqual(sorted(one, two, three));
     expect(
       await among(`tags in [${quoted(`t1-${marker}`, `t2-${marker}`)}]`, group),
     ).toEqual(sorted(one, two));
-    expect(await among(`tags in [${quoted(`t1-${marker}`)}]`, group)).toEqual([one]);
+    expect(await among(`tags in [${quoted(`t1-${marker}`)}]`, group)).toEqual([
+      one,
+    ]);
   });
 
   it("selects a number or a boolean as eq does, and a single value as eq does", async () => {
@@ -701,12 +720,12 @@ describe("an in list in a filter", () => {
     const absent = await seed({});
     const nothing = await seed({ colours: null });
     const group = [red, green, absent, nothing];
-    expect(await among('properties.colours in ["red", "yellow"]', group)).toEqual([
-      red,
-    ]);
-    expect(await among('properties.colours in ["blue", "green"]', group)).toEqual(
-      sorted(red, green),
-    );
+    expect(
+      await among('properties.colours in ["red", "yellow"]', group),
+    ).toEqual([red]);
+    expect(
+      await among('properties.colours in ["blue", "green"]', group),
+    ).toEqual(sorted(red, green));
   });
 
   it("takes the same untidy spacing as the other conditions, and a list inside a group", async () => {
@@ -727,7 +746,10 @@ describe("an in list in a filter", () => {
       ),
     ).toEqual([two]);
     expect(
-      await among(`(properties.rank in ["sp-one-${marker}"]) AND type in ["core.note"]`, group),
+      await among(
+        `(properties.rank in ["sp-one-${marker}"]) AND type in ["core.note"]`,
+        group,
+      ),
     ).toEqual([one]);
   });
 
@@ -763,11 +785,19 @@ describe("an in list in a filter", () => {
     trackItem(ctx, at);
     const other = await seed({});
     expect(
-      await among(`occurred_at in ["${stamp}", "2031-04-06T00:00:00.000Z"]`, [at, other]),
-    ).toEqual(await among(`occurred_at eq "${stamp}" OR occurred_at eq "2031-04-06T00:00:00.000Z"`, [at, other]));
-    expect(
-      await among(`occurred_at in ["${stamp}"]`, [at, other]),
-    ).toEqual([at]);
+      await among(`occurred_at in ["${stamp}", "2031-04-06T00:00:00.000Z"]`, [
+        at,
+        other,
+      ]),
+    ).toEqual(
+      await among(
+        `occurred_at eq "${stamp}" OR occurred_at eq "2031-04-06T00:00:00.000Z"`,
+        [at, other],
+      ),
+    );
+    expect(await among(`occurred_at in ["${stamp}"]`, [at, other])).toEqual([
+      at,
+    ]);
   });
 });
 
