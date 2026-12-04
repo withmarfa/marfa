@@ -397,6 +397,47 @@ describe("the fingerprint of an edge", () => {
   });
 });
 
+describe("the fingerprint on an NDJSON export line", () => {
+  it("carries the fingerprint on each item line and each edge line of an NDJSON export", async () => {
+    const parent = await note({ title: "Exported parent" });
+    const child = await note({ title: "Exported child" });
+    const made = await client.createEdge({
+      from_id: parent.id,
+      to_id: child.id,
+      edge_type: "parent-of",
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    // The witness: the two items' fingerprints differ, so a line carrying either one is told apart.
+    expect(parent.fingerprint).not.toBe(child.fingerprint);
+
+    const exported = await client.exportItems({ source: ctx.source });
+    expect(exported.status, JSON.stringify(exported.error)).toBe(200);
+    const lines = exported.data
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            item?: MarfaItem;
+            edge?: MarfaEdge;
+          },
+      );
+    for (const made of [parent, child]) {
+      const line = lines.find((entry) => entry.item?.id === made.id);
+      expect(line?.item, made.id).toBeDefined();
+      expectFingerprint(line!.item!.fingerprint, itemFingerprint(made));
+    }
+    const edgeLine = lines.find(
+      (entry) => entry.edge?.id === made.data.edge.id,
+    );
+    expect(edgeLine?.edge).toBeDefined();
+    expectFingerprint(
+      edgeLine!.edge!.fingerprint,
+      edgeFingerprint(made.data.edge),
+    );
+  });
+});
+
 describe("the fingerprint of a row", () => {
   it("answers a row's fingerprint, the digest of every value it holds, on a batch, a read and a page, whatever columns a read names", async () => {
     const { item } = await ledger();

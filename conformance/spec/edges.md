@@ -542,7 +542,7 @@ When the server answers an edge's `version` to a credential that `versions/finge
 
 **Reason:** a server restored to an earlier point can hold another edge content under the number a reader holds. This covers a read, a listing, the answer to a write, a bulk entry's result, an event, a hydration, inline edges on an item, a replayed answer and the `current` of a `409`.
 
-**Tests:** `compliance/version-fingerprints.test.ts › answers an edge's fingerprint, the digest of its edge_type, from_id, to_id and properties, on its create, read, inline read and move`, `› carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`.
+**Tests:** `compliance/version-fingerprints.test.ts › answers an edge's fingerprint, the digest of its edge_type, from_id, to_id and properties, on its create, read, inline read and move`, `› carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`, `› carries the fingerprint on each item line and each edge line of an NDJSON export`.
 
 ### `edges/fingerprint-fields`
 
