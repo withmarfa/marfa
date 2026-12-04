@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use marfa_rules::catalog::Naming;
-use marfa_rules::schema::OWN_COLUMNS;
+use marfa_rules::schema::{OWN_COLUMNS, OWN_ORDER};
 use marfa_rules::time;
 use serde_json::{Map, Value, json};
 
@@ -373,13 +373,14 @@ fn shape(
 ) -> Result<(), Box<Refused>> {
     let rules = &catalog.rules;
     let judged = if Catalog::ships(type_id) {
-        let written = if properties.contains_key(OWN_COLUMNS) {
-            let mut written = properties.clone();
-            written.remove(OWN_COLUMNS);
-            Cow::Owned(written)
-        } else {
-            Cow::Borrowed(properties)
-        };
+        let mut written = Cow::Borrowed(properties);
+        if written.contains_key(OWN_COLUMNS) {
+            written.to_mut().remove(OWN_COLUMNS);
+        }
+        // A stored `order` that names no column is carried: judging it would refuse the export.
+        if written.contains_key(OWN_ORDER) && rules.reads_own_order(type_id) {
+            written.to_mut().remove(OWN_ORDER);
+        }
         rules.validate_merged(type_id, properties, true, &written, properties)
     } else if rules.known(type_id) {
         rules.judge_schedule(type_id, properties)
@@ -387,8 +388,7 @@ fn shape(
         Ok(())
     };
     let judged = judged
-        .and_then(|()| rules.judge_kept_columns(type_id, properties, properties, Naming::Any))
-        .and_then(|()| rules.judge_own_order(type_id, properties));
+        .and_then(|()| rules.judge_kept_columns(type_id, properties, properties, Naming::Any));
     judged.map_err(|error| {
         let field = error.fields.first().map(|field| {
             if field.path.starts_with('_') {

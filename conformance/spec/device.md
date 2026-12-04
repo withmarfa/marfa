@@ -6752,6 +6752,12 @@ When a device answers a read from the copy of the rows of the table an item keep
 
 **Tests:** `device/table-own-order-live.test.ts › reads an item's own table from the copy in the order it names, as it changes, offline too`.
 
+### `device/table-own-order-stored`
+
+When a device answers a read from the copy of the rows of the table an item keeps, with no `sort`, and the item's `order` as the copy holds it is under `tables/own-order-stored`, a device MUST order the rows by `id`.
+
+**Tests:** `device/table-own-order-live.test.ts › reads the rows of a stored order that names no column as they were made`.
+
 ### `device/table-hold-only`
 
 A device MUST NOT hold a row of a table no app has held.

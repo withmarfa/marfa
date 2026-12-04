@@ -101,4 +101,57 @@ describe("an item's own table in a working copy", () => {
       "a",
     ]);
   });
+
+  it("reads the rows of a stored order that names no column as they were made", async () => {
+    const type = "user.stray";
+    const columns = { name: { type: "string" }, rank: { type: "string" } };
+    expect(
+      (
+        await working.registerType({
+          id: type,
+          fields: { title: { type: "string" } },
+        })
+      ).status,
+    ).toBe(201);
+    const made = await working.createItem({
+      type,
+      properties: { title: "Stray", columns, order: "gone" },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const id = made.data.item.id;
+    // A forced delete keeps the item, and the type comes back under `core.table`.
+    expect((await working.deleteType(type, true)).status).toBe(200);
+    const placed = await working.registerType({
+      id: type,
+      parent: "core.table",
+      fields: { owner: { type: "string" } },
+    });
+    expect(placed.status, JSON.stringify(placed.error)).toBe(201);
+    const written = await working.writeRows(id, "table", {
+      operations: [
+        { op: "put", values: { name: "second", rank: "b" } },
+        { op: "put", values: { name: "first", rank: "a" } },
+      ],
+    });
+    expect(written.status, JSON.stringify(written.error)).toBe(200);
+
+    const device = new CliDevice({
+      binary: requireBinary(),
+      store: newStore("own-order-stray"),
+      url: server.apiUrl,
+      key: server.workingKey,
+    });
+    value(await device.hydrate([type], "library"));
+    value(await device.holdTable(type, "table"));
+    expect((await held(device, id)).properties.order).toBe("gone");
+    expect(await names(device, id)).toEqual(["second", "first"]);
+    // The witness: an order that names a column reads the other way.
+    value(
+      await device.update(id, {
+        properties: { order: "rank" },
+        version: (await held(device, id)).version,
+      }),
+    );
+    expect(await names(device, id)).toEqual(["first", "second"]);
+  });
 });

@@ -1081,8 +1081,7 @@ impl Catalog {
                 .is_ok_and(|declared| !declared.contains_key(OWN_ORDER))
     }
 
-    /// Refuses an `order` that names none of the item's own columns a table can order by.
-    pub fn judge_own_order(
+    fn judge_own_order(
         &self,
         type_id: &str,
         properties: &Map<String, Value>,
