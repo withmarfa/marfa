@@ -25,9 +25,12 @@ impl App {
 }
 
 const UNKNOWN_OUTCOME: &str = "The entry may have been written, but its commit could not be \
-                               confirmed. Read its current state before retrying this entry, or send \
-                               the same request again under its Idempotency-Key; do not send the \
-                               page again without one.";
+                               confirmed. Read its current state before retrying this entry; do \
+                               not resend the whole page.";
+const UNKNOWN_KEYED_OUTCOME: &str = "The entry may have been written, but its commit could not be \
+                                     confirmed. Read its current state before retrying this entry, \
+                                     or send the same request again under its Idempotency-Key; do \
+                                     not send the page again without one.";
 const NOT_WRITTEN: &str = "The entry could not be written, and nothing of it was";
 const ACTION: &str = "items.bulk";
 
@@ -272,10 +275,15 @@ impl Answer {
     }
 
     /// Each entry that landed may or may not have survived the commit.
-    fn unconfirmed(mut self) -> Answer {
+    fn unconfirmed(mut self, keyed: bool) -> Answer {
+        let message = if keyed {
+            UNKNOWN_KEYED_OUTCOME
+        } else {
+            UNKNOWN_OUTCOME
+        };
         let unknown = json!({
             "code": Code::InternalError.wire(),
-            "message": UNKNOWN_OUTCOME,
+            "message": message,
             "details": { "write_outcome": "unknown" },
         });
         for result in &mut self.results {
@@ -321,11 +329,12 @@ where
     match (written, answer) {
         (Ok(()), Some(answer)) => Ok(answer.body()),
         (Err(refusal), Some(answer)) if refusal.commit_failed => {
+            let keyed = claim.is_some();
             // Releases only an in-flight claim, so a page that did land keeps its answer.
             if let Some(claim) = claim {
                 idempotency::release(app, claim).await;
             }
-            Ok(answer.unconfirmed().body())
+            Ok(answer.unconfirmed(keyed).body())
         }
         (Err(refusal), _) => Err(refusal),
         (Ok(()), None) => Err(Refusal::internal("a page's answer was lost")),

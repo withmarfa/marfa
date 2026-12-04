@@ -77,6 +77,7 @@ async function edgeEnds(tag: string): Promise<[string, string[]]> {
 }
 
 const COMMIT_UNKNOWN_MESSAGE = /may have been written/;
+const KEY_ADVICE = /Idempotency-Key/;
 
 describe("a page under atomic: false whose commit cannot be confirmed", () => {
   it("reports each entry it wrote errored with write_outcome unknown and the code internal_error, counted under errored alone, and a refused entry as refused", async () => {
@@ -107,6 +108,7 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
       expect(unknown.error?.code).toBe("internal_error");
       expect(unknown.error?.details).toEqual({ write_outcome: "unknown" });
       expect(unknown.error?.message).toMatch(COMMIT_UNKNOWN_MESSAGE);
+      expect(unknown.error?.message).not.toMatch(KEY_ADVICE);
     }
     expect(body.results[1]!.outcome).toBe("errored");
     expect(body.results[1]!.error?.details).not.toEqual({
@@ -134,6 +136,9 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
     const unknown = await send();
     expect(await fired("fail:commit")).toBe(1);
     expect(unknown.data.counts.errored).toBe(2);
+    for (const entry of unknown.data.results) {
+      expect(entry.error?.message).toMatch(KEY_ADVICE);
+    }
     expect(await stored(tag)).toHaveLength(0);
 
     const again = await send();
@@ -172,6 +177,8 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
       expect(entry.outcome).toBe("errored");
       expect(entry.error?.code).toBe("internal_error");
       expect(entry.error?.details).toEqual({ write_outcome: "unknown" });
+      expect(entry.error?.message).toMatch(COMMIT_UNKNOWN_MESSAGE);
+      expect(entry.error?.message).not.toMatch(KEY_ADVICE);
     }
   });
 });
