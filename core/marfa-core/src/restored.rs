@@ -665,6 +665,19 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             .into_iter()
             .collect()
     };
+    // Before the loop, which writes into the copy this reads.
+    let trashes: Vec<&str> = lost
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            LostItem::Remove(server) => Some(server.id.as_str()),
+            LostItem::Update { held, .. } if held.state == ItemState::Trashed => {
+                Some(held.id.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let named_alone = store::restored::reaching_out_of_bin(tx, &trashes)?;
     let mut created: HashMap<String, String> = HashMap::new();
     for item in &lost.items {
         match item {
@@ -673,11 +686,13 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 created.insert(held.id.clone(), create);
             }
             LostItem::Update { held, server } => {
-                keep_update(tx, catalog, held, server, &bytes_of(held), &mut kept)?;
+                let alone = named_alone.contains(&held.id);
+                keep_update(tx, catalog, held, server, &bytes_of(held), alone, &mut kept)?;
             }
             LostItem::Remove(server) => {
                 show_item(tx, catalog, server)?;
-                kept.push(queue_state(tx, server, ItemState::Trashed)?);
+                let alone = named_alone.contains(&server.id);
+                kept.push(queue_state(tx, server, ItemState::Trashed, alone)?);
             }
         }
     }
@@ -870,6 +885,7 @@ fn keep_update(
     held: &Item,
     server: &Item,
     bytes: &[String],
+    named_alone: bool,
     kept: &mut Vec<String>,
 ) -> Result<()> {
     show_item(tx, catalog, server)?;
@@ -911,7 +927,7 @@ fn keep_update(
         && held.state != ItemState::Revoked
         && server.state != ItemState::Revoked
     {
-        kept.push(queue_state(tx, server, held.state)?);
+        kept.push(queue_state(tx, server, held.state, named_alone)?);
     }
     Ok(())
 }
@@ -932,12 +948,16 @@ fn queue_tags(
     enqueue(tx, WriteKind::ReplaceTags, held, None, &payload, depends_on)
 }
 
-fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<String> {
+fn queue_state(
+    tx: &Connection,
+    server: &Item,
+    state: ItemState,
+    named_alone: bool,
+) -> Result<String> {
     let (kind, payload, base_version) = match (server.state, state) {
         (_, ItemState::Trashed) => (
-            // A trash this device made of the item alone goes back as one: an
-            // ordinary delete would take what that trash left.
-            if store::trashed_alone(tx, &server.id)? {
+            // The note covers what no copy holds, such as a part the slice does not take.
+            if named_alone || store::trashed_alone(tx, &server.id)? {
                 WriteKind::TrashNamedItem
             } else {
                 WriteKind::DeleteItem

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Cached;
 use super::queue::{untaken_create_for_edge, untaken_creates_for_item};
@@ -601,6 +601,108 @@ pub(crate) fn held_back(conn: &Connection) -> Result<(Vec<Item>, Vec<Edge>), Cor
     Ok((items, edges))
 }
 
+// The filled copy's edges count too: one filled again since the trash may have set none of them aside.
+pub(crate) fn reaching_out_of_bin(
+    conn: &Connection,
+    ids: &[&str],
+) -> Result<HashSet<String>, CoreError> {
+    let mut reaching = HashSet::new();
+    if ids.is_empty() {
+        return Ok(reaching);
+    }
+    let (items, edges) = held_back(conn)?;
+    let states: HashMap<&str, ItemState> = items
+        .iter()
+        .map(|item| (item.id.as_str(), item.state))
+        .collect();
+    let modes: HashMap<String, String> = conn
+        .prepare(
+            "SELECT id, json_extract(json, '$.cascade_on_delete') FROM edge_types
+              WHERE CASE WHEN json_valid(json)
+                    THEN json_extract(json, '$.cascade_on_delete') END IN ('cascade', 'with-hosts')",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut set_aside: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in &edges {
+        match modes.get(&edge.edge_type).map(String::as_str) {
+            Some("cascade") => set_aside
+                .entry(&edge.from_id)
+                .or_default()
+                .push(&edge.to_id),
+            Some("with-hosts") => set_aside
+                .entry(&edge.to_id)
+                .or_default()
+                .push(&edge.from_id),
+            _ => {}
+        }
+    }
+    let mut filled = conn.prepare(
+        "SELECT e.to_id FROM edges e JOIN edge_types t ON t.id = e.edge_type
+          WHERE e.from_id = ?1 AND CASE WHEN json_valid(t.json)
+                THEN json_extract(t.json, '$.cascade_on_delete') END = 'cascade'
+         UNION ALL
+         SELECT e.from_id FROM edges e JOIN edge_types t ON t.id = e.edge_type
+          WHERE e.to_id = ?1 AND CASE WHEN json_valid(t.json)
+                THEN json_extract(t.json, '$.cascade_on_delete') END = 'with-hosts'",
+    )?;
+    let binned = |id: &str| -> Result<bool, CoreError> {
+        let state = match states.get(id) {
+            Some(state) => Some(*state),
+            None => row_state(conn, id)?,
+        };
+        Ok(state == Some(ItemState::Trashed) && !leaving_bin(conn, id)?)
+    };
+    for &root in ids {
+        let mut seen: HashSet<String> = HashSet::from([root.to_string()]);
+        let mut next = vec![root.to_string()];
+        'walk: while let Some(at) = next.pop() {
+            let mut reached: Vec<String> = filled
+                .query_map([&at], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            reached.extend(
+                set_aside
+                    .get(at.as_str())
+                    .into_iter()
+                    .flatten()
+                    .map(|id| id.to_string()),
+            );
+            for id in reached {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                if !binned(&id)? {
+                    reaching.insert(root.to_string());
+                    break 'walk;
+                }
+                next.push(id);
+            }
+        }
+    }
+    Ok(reaching)
+}
+
+fn row_state(conn: &Connection, id: &str) -> Result<Option<ItemState>, CoreError> {
+    conn.prepare_cached("SELECT state FROM items WHERE id = ?1")?
+        .query_row([id], |row| row.get::<_, String>(0))
+        .optional()?
+        .map(|state| state.parse())
+        .transpose()
+}
+
+// A waiting move out of the bin shows the item out of it, though what was set aside does not.
+fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(super::queue::waiting_writes_for_item(conn, id)?
+        .iter()
+        .rev()
+        .find_map(|row| match row.kind {
+            WriteKind::RestoreItem => Some(true),
+            WriteKind::DeleteItem | WriteKind::TrashNamedItem => Some(false),
+            _ => moved_to(row).map(|state| state != ItemState::Trashed.as_str()),
+        })
+        .unwrap_or(false))
+}
+
 pub(crate) fn wait_on(conn: &Connection, id: &str, depends_on: &[String]) -> Result<(), CoreError> {
     conn.prepare_cached("UPDATE queue SET depends_on = ?2 WHERE id = ?1")?
         .execute(params![id, serde_json::to_string(depends_on)?])?;
@@ -1043,5 +1145,103 @@ mod tests {
         assert_ne!(print, event_print("item.trashed", &event("a", 2)));
         forget_anchor(&conn).unwrap();
         assert_eq!(anchor(&conn).unwrap(), None);
+    }
+
+    fn row(conn: &Connection, id: &str, state: &str) {
+        let item = testing::wire_item(
+            id,
+            "core.note",
+            state,
+            "2026-01-01T00:00:00Z",
+            serde_json::json!({}),
+        );
+        store::upsert_item(conn, &item, None, &Default::default()).unwrap();
+    }
+
+    fn link(conn: &Connection, from: &str, edge_type: &str, to: &str) {
+        let id = format!("{from} {edge_type} {to}");
+        store::upsert_edge(conn, &testing::wire_edge(&id, from, to, edge_type)).unwrap();
+    }
+
+    #[test]
+    fn a_trash_reaches_out_of_the_bin_through_cascades_and_parts_at_any_depth() {
+        let conn = testing::conn();
+        let edge_type = |id: &str, mode: &str| {
+            serde_json::json!({ "id": id, "label": id, "reverse_label": id,
+                "cardinality": "many-to-many", "from_type_constraints": ["*"],
+                "to_type_constraints": ["*"], "cascade_on_delete": mode,
+                "property_schema": {}, "written_from": "from" })
+        };
+        let catalog = marfa_rules::wire::WireCatalog {
+            types: Vec::new(),
+            edge_types: vec![
+                edge_type("holds", "cascade"),
+                edge_type("part-of", "with-hosts"),
+                edge_type("cites", "orphan"),
+            ],
+        };
+        store::replace_catalog(&conn, &catalog).unwrap();
+        for (id, state) in [
+            ("deep", "trashed"),
+            ("deep-child", "trashed"),
+            ("deep-grandchild", "active"),
+            ("taken", "trashed"),
+            ("taken-child", "trashed"),
+            ("taken-part", "trashed"),
+            ("host", "trashed"),
+            ("part", "archived"),
+            ("citing", "trashed"),
+            ("cited", "active"),
+            ("unheld", "trashed"),
+            ("asked-back", "trashed"),
+            ("asked-back-child", "trashed"),
+            ("unlinked", "trashed"),
+            ("unlinked-child", "active"),
+            ("looped", "trashed"),
+            ("looped-child", "trashed"),
+        ] {
+            row(&conn, id, state);
+        }
+        for (from, edge_type, to) in [
+            ("deep", "holds", "deep-child"),
+            ("deep-child", "holds", "deep-grandchild"),
+            ("taken", "holds", "taken-child"),
+            ("taken-part", "part-of", "taken"),
+            ("part", "part-of", "host"),
+            ("citing", "cites", "cited"),
+            ("unheld", "holds", "not-held"),
+            ("asked-back", "holds", "asked-back-child"),
+            ("looped", "holds", "looped-child"),
+            ("looped-child", "holds", "looped"),
+        ] {
+            link(&conn, from, edge_type, to);
+        }
+        hold_copy(&conn).unwrap();
+        // The fill of a server restored to before every trash, with an edge nothing set aside.
+        for item in held_back(&conn).unwrap().0 {
+            row(&conn, &item.id, "active");
+        }
+        link(&conn, "unlinked", "holds", "unlinked-child");
+        queued(&conn, WriteKind::RestoreItem, "asked-back-child", None);
+
+        let roots = [
+            "deep",
+            "taken",
+            "host",
+            "citing",
+            "unheld",
+            "asked-back",
+            "unlinked",
+            "looped",
+        ];
+        let mut reaching: Vec<String> = reaching_out_of_bin(&conn, &roots)
+            .unwrap()
+            .into_iter()
+            .collect();
+        reaching.sort();
+        assert_eq!(
+            reaching,
+            ["asked-back", "deep", "host", "unheld", "unlinked"]
+        );
     }
 }

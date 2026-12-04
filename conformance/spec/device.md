@@ -1716,9 +1716,25 @@ When a device makes an extension write or delete wait on a create queued under `
 
 When a device queues under `device/restored-kept` the trash of an item whose last trash or restore from this device was a `trash_named_item`, a device MUST queue it as a `trash_named_item`.
 
-**Reason:** an ordinary delete queued in its place would take what the person's trash left.
+**Reason:** an ordinary delete queued in its place would take what the person's trash left, even a part the copy holds nothing of, such as one its slice does not take.
 
-**Tests:** `device/server-restored-live.test.ts › puts back a trash that named an item alone as one, from what the copy held of it`, `› puts back a trash that named an item alone as one, where only the answer to it remembers the trash`.
+**Tests:** `device/server-restored-live.test.ts › puts back a trash that named an item alone as one, from what the copy held of it`, `› puts back a trash that named an item alone as one, where only the answer to it remembers the trash`, `› puts back this device's own named trash as one where the copy holds nothing of the part it left`.
+
+### `device/restored-trash-reaches`
+
+If the `cascade` and `with-hosts` edges a device's copy held before a hydration, or holds after it, lead at any depth from an item whose trash the device queues under `device/restored-kept` to what that trash would take and the copy does not show to be in the bin, then a device MUST queue the trash as a `trash_named_item`.
+
+**Reason:** an ordinary delete would take what another client's `POST /items/trash-named` left in place, or a child restored since the delete. A trash would take the to item of a `cascade` edge and the from item of a `with-hosts` edge, and the copy does not show to be in the bin an item it does not hold, or one a waiting write takes out of it.
+
+**Tests:** `device/server-restored-live.test.ts › puts back another client's named-only trash as one, leaving the child and the part it left`, `› keeps a child its slice does not hold out of the bin when it puts back another client's named-only trash`, `› leaves a child restored after this device's ordinary delete out of the bin when it puts the delete back`.
+
+### `device/restored-trash-ordinary`
+
+When a device queues under `device/restored-kept` the trash of an item that neither `device/restored-trash-named` nor `device/restored-trash-reaches` covers, a device MUST queue it as a `delete_item`.
+
+**Reason:** an ordinary delete takes the children and parts again, so they come back with the item when it is restored.
+
+**Tests:** `device/server-restored-live.test.ts › puts back an ordinary delete as an ordinary one where what it took is still in the bin`, `› puts back in the bin an item the restored server holds out of it after this device trashed it`.
 
 ### `device/restored-kept-blocked`
 
