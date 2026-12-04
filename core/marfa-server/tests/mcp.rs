@@ -2829,12 +2829,13 @@ async fn a_change_is_confirmed_against_the_webhook_it_would_leave() {
         format!("{RECEIVER}change")
     );
 
+    let read = instance.hooks(&token).await[0]["version"].clone();
     let patched = instance
         .call(
             &token,
             Method::PATCH,
             &format!("/webhooks/{id}"),
-            Some(json!({ "events": ["item.updated"] })),
+            Some(json!({ "events": ["item.updated"], "version": read })),
         )
         .await;
     assert_eq!(patched.status, StatusCode::OK, "{}", patched.body);

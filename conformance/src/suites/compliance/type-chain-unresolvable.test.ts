@@ -41,8 +41,11 @@ describe("a type whose stored definition does not read", () => {
       fields: {},
     });
     expect(registered.status).toBe(201);
-    // The control: the type reads until the fault is set.
+    // The control: the type reads until the fault is set, and a replacement naming no `revision` is refused.
     expect((await send("GET", `/types/${TYPE}`)).status).toBe(200);
+    expect(
+      (await send("PUT", `/types/${TYPE}`, { version: 1, fields: {} })).status,
+    ).toBe(400);
 
     await server!.setFault(`unreadable:type-definition=${TYPE}`);
 
@@ -70,5 +73,23 @@ describe("a type whose stored definition does not read", () => {
     expect(
       ((await resolved.json()) as { description?: string }).description,
     ).toBe("Corrected.");
+  });
+
+  it("is removed by a DELETE that names no revision, where the same type refused one while it read", async () => {
+    const id = "chain.removed";
+    const registered = await send("POST", "/types", {
+      id,
+      version: 1,
+      fields: {},
+    });
+    expect(registered.status).toBe(201);
+    const refused = await send("DELETE", `/types/${id}`);
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("X-Error-Code")).toBe("missing_required_field");
+
+    await server!.setFault(`unreadable:type-definition=${id}`);
+    expect((await send("DELETE", `/types/${id}`)).status).toBe(200);
+    await server!.clearFault();
+    expect((await send("GET", `/types/${id}`)).status).toBe(404);
   });
 });

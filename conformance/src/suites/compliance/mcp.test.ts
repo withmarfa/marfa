@@ -1828,13 +1828,17 @@ describe("marfa_manage_webhook", () => {
     const changePreview = toolResult(
       await callTool(admin, "marfa_manage_webhook", change),
     );
+    const { data: held } = await owner.getWebhook(id);
     const patched = await fetch(new URL(`/webhooks/${id}`, apiUrl), {
       method: "PATCH",
       headers: {
         Authorization: `Bearer ${key}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ events: ["item.updated"] }),
+      body: JSON.stringify({
+        events: ["item.updated"],
+        version: held.version,
+      }),
     });
     expect(patched.status).toBe(200);
     await patched.body?.cancel();
@@ -2149,9 +2153,14 @@ describe("a tool call keeps the rules of the API operation it makes", () => {
     const tools = await connectMcp(apiUrl, key, "2026-07-28", "/mcp/schema");
     try {
       expect(await toolNames(tools)).toContain("marfa_save_type");
+      const { data: held } = await new MarfaClient({
+        baseUrl: apiUrl,
+        apiKey: key,
+      }).getType(id);
       const direct = await api(key, "PUT", `/types/${id}`, {
         label: "Rules",
         fields: { title: { type: "string" } },
+        revision: held.revision,
       });
       expect(direct.status).toBe(403);
       const refused = toolError(

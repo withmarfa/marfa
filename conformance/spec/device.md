@@ -6034,6 +6034,14 @@ If the server refuses to replace a declared type, then a device MUST leave the t
 
 **Tests:** `device/declare-replaces.test.ts › keeps the server's definition of a type it refuses to replace, says why, and finishes the hydration`, `device/declare-replaces-live.test.ts › keeps what the server holds of a type it will not replace, says why, and finishes the hydration`, `› asks the server to replace each held type whose declared parents loop, and finishes the hydration`.
 
+### `device/hydrate-replace-revision`
+
+When a hydration replaces a declared type, a device MUST send as the replacement's `revision` the one `GET /types/{id}` answers it just before.
+
+**Reason:** the server takes a replacement only with the type's `revision` (`types/revision-required`), and replacing a parent changes the `revision` of every type under it.
+
+**Tests:** `device/declare-replaces.test.ts › replaces a declared app type the instance holds in another definition, and writes none it holds as declared`.
+
 ### `device/hydrate-replaced-said`
 
 When a hydration replaces a declared type, a device MUST report its id in `replaced_types`.

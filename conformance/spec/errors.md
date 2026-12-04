@@ -766,7 +766,7 @@ If a request names a boolean query parameter with a value other than `true` or `
 
 ## Codes
 
-Every code the server answers over HTTP is a row of the table below, and a server answers no code the table does not hold. The codes of a tool error on the MCP endpoint, such as `confirmation_stale` and `file_not_fetched`, are in `mcp.md`, not in this table.
+Every code the server answers over HTTP is a row of the table below, and a server answers no code the table does not hold. The codes of a tool error on the MCP endpoint, such as `file_not_fetched`, are in `mcp.md`, not in this table.
 
 <!-- errors-table:start -->
 
@@ -828,6 +828,7 @@ Every code the server answers over HTTP is a row of the table below, and a serve
 | `backup_files_missing`               | 409                 | A restore of a backup names files that neither the backup destination nor the instance holds whole or can read, and that the backup does not record as lost. Nothing is restored. `details.missing_blobs` names them, and `details.archived_blobs` names those the object store keeps archived. |
 | `backup_parts_missing`               | 409                 | A restore of a backup names parts that are missing where backups go, or whose size or SHA-256 differs from what the backup recorded. Nothing is restored. `details.missing_parts` names them.                                                                                                   |
 | `cloud_link_exists`                  | 409                 | A link to Marfa Cloud is linking or linked, so `POST /cloud/link` started nothing. Unlink it first.                                                                                                                                                                                             |
+| `confirmation_stale`                 | 409                 | A type move names a `confirm` that is not for what the move now finds. Nothing moved. Dry run the move again.                                                                                                                                                                                   |
 | `conflict`                           | 409                 | The request collides with the current state in a way that no other code names.                                                                                                                                                                                                                  |
 | `connector_held`                     | 409                 | Another process holds the connector's registration until `details.expires_at`.                                                                                                                                                                                                                  |
 | `connector_mapping_stale`            | 409                 | The mapping named is no longer the current one; `details.version` holds the current version.                                                                                                                                                                                                    |

@@ -149,14 +149,15 @@ describe("a credential holding keys.manage and webhooks.manage", () => {
 
   it("is refused an update and a redelivery of another maker's subscription with 403 forbidden, leaving it as it was", async () => {
     // The witness: the same body changes the owner's own subscription.
-    expect(
-      (await call(`/webhooks/${own}`, owner, "PATCH", { active: false }))
-        .status,
-    ).toBe(200);
+    const mine = (await (await call(`/webhooks/${own}`, owner)).json()) as {
+      version: number;
+    };
+    const body = { active: false, version: mine.version };
+    expect((await call(`/webhooks/${own}`, owner, "PATCH", body)).status).toBe(
+      200,
+    );
     for (const id of [keys, apps]) {
-      const refused = await call(`/webhooks/${id}`, owner, "PATCH", {
-        active: false,
-      });
+      const refused = await call(`/webhooks/${id}`, owner, "PATCH", body);
       expect(refused.status, id).toBe(403);
       expect(refused.headers.get("x-error-code"), id).toBe("forbidden");
       const kept = (await (
@@ -233,7 +234,7 @@ describe("a credential without keys.manage", () => {
     for (const id of [own, apps]) {
       const doors: [string, string, unknown?][] = [
         ["GET", `/webhooks/${id}`],
-        ["PATCH", `/webhooks/${id}`, { active: false }],
+        ["PATCH", `/webhooks/${id}`, { active: false, version: 1 }],
         ["DELETE", `/webhooks/${id}`],
         ["GET", `/webhooks/${id}/deliveries`],
         ["POST", `/webhooks/${id}/deliveries/whd_unknown/redeliver`],

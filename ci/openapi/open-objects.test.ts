@@ -10,9 +10,9 @@ const OPEN_ON_PURPOSE: readonly { pattern: RegExp; reason: string }[] = [
   },
   {
     pattern:
-      /^(BulkEntryError|BulkActionError|BulkActionResult\.settings_error)\.details$/,
+      /^(BulkEntryError|BulkActionError|BulkActionResult\.settings_error|TypeSetting\.error)\.details$/,
     reason:
-      "The details of the refusal a single write, a bulk-action job row or a type move's settings rewrite gives, which differ by code.",
+      "The details of the refusal a single write, a bulk-action job row or a type move's settings rewrite or left setting gives, which differ by code.",
   },
   {
     pattern:

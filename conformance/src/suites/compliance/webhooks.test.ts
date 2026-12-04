@@ -1123,6 +1123,7 @@ describe("outbound webhooks", () => {
       await other.client.getWebhook(mine.data.id),
       await other.client.updateWebhook(mine.data.id, {
         url: receiver.hookUrl("taken-over"),
+        version: mine.data.version,
       }),
       await other.client.listWebhookDeliveries(mine.data.id),
       await other.client.deleteWebhook(mine.data.id),
@@ -1235,21 +1236,29 @@ describe("outbound webhooks", () => {
   it("answers 404 for an unknown subscription on every door", async () => {
     const unknown = "00000000-0000-7000-8000-000000000000";
     expect((await client.getWebhook(unknown)).status).toBe(404);
-    expect((await client.updateWebhook(unknown, { active: true })).status).toBe(
-      404,
-    );
+    expect(
+      (await client.updateWebhook(unknown, { active: true, version: 1 }))
+        .status,
+    ).toBe(404);
     expect((await client.listWebhookDeliveries(unknown)).status).toBe(404);
     expect((await client.deleteWebhook(unknown)).status).toBe(404);
   });
 
   it("refuses an update's body before it looks for the subscription", async () => {
     const unknown = "00000000-0000-7000-8000-000000000000";
-    expect((await client.updateWebhook(unknown, { active: true })).status).toBe(
-      404,
-    );
-    const refused = await client.updateWebhook(unknown, { type_filter: "*" });
+    expect(
+      (await client.updateWebhook(unknown, { active: true, version: 1 }))
+        .status,
+    ).toBe(404);
+    const refused = await client.updateWebhook(unknown, {
+      type_filter: "*",
+      version: 1,
+    });
     expect(refused.status).toBe(400);
     expect(refused.error?.error.code).toBe("validation_error");
+    const unversioned = await client.updateWebhook(unknown, { active: true });
+    expect(unversioned.status).toBe(400);
+    expect(unversioned.error?.error.code).toBe("missing_required_field");
   });
 
   it("refuses every door without a credential", async () => {

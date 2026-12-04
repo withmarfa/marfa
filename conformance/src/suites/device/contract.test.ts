@@ -2690,6 +2690,209 @@ describe("every command holds the server to the contract", () => {
     }
   });
 
+  const json = (body: Record<string, unknown>): Answer => ({
+    kind: "json",
+    status: 200,
+    body,
+  });
+
+  /** What the command sends to `path`, against a server that answers `read` to a GET of it. */
+  async function sentTo(path: string, read: Answer, args: string[]) {
+    server = await ScriptedServer.start();
+    server.answer("GET", path, read);
+    for (const method of ["PUT", "PATCH", "DELETE"]) {
+      server.answer(method, path, json({ id: "x", ok: true }));
+    }
+    const outcome = await marfa([
+      "--json",
+      "--url",
+      server.url,
+      "--key",
+      KEY,
+      ...args,
+    ]);
+    expect(outcome.code, outcome.stderr).toBe(0);
+    const sent = server.requests.filter((one) => one.pathname === path);
+    await server.stop();
+    server = undefined;
+    return sent;
+  }
+
+  it("reads a type's revision before replacing it or removing it, and sends one it is given without reading", async () => {
+    const body = (extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ id: "user.t", fields: {}, ...extra });
+    const replace = ["types", "replace", "user.t", "--body"];
+    for (const [args, methods, revision] of [
+      [[...replace, body()], ["GET", "PUT"], "read"],
+      [[...replace, body({ revision: "written" })], ["PUT"], "written"],
+      [
+        [...replace, body({ revision: "written" }), "--revision", "flagged"],
+        ["PUT"],
+        "flagged",
+      ],
+      [["types", "delete", "user.t"], ["GET", "DELETE"], "read"],
+      [
+        ["types", "delete", "user.t", "--revision", "flagged"],
+        ["DELETE"],
+        "flagged",
+      ],
+    ] as const) {
+      const sent = await sentTo(
+        "/types/user.t",
+        json({ id: "user.t", revision: "read" }),
+        [...args],
+      );
+      const label = args.join(" ");
+      expect(
+        sent.map((one) => one.method),
+        label,
+      ).toEqual(methods);
+      const write = sent.at(-1)!;
+      expect(
+        write.method === "PUT"
+          ? (JSON.parse(write.body) as { revision?: string }).revision
+          : write.query.get("revision"),
+        label,
+      ).toBe(revision);
+    }
+  });
+
+  it("sends the write with no revision for a type that does not read or is not there", async () => {
+    for (const unread of [
+      refused(409, "type_chain_unresolvable", "the definition does not read"),
+      refused(404, "type_not_found", "no such type"),
+    ]) {
+      const replaced = await sentTo("/types/user.t", unread, [
+        "types",
+        "replace",
+        "user.t",
+        "--body",
+        '{"id":"user.t","fields":{}}',
+      ]);
+      expect(replaced.map((one) => one.method)).toEqual(["GET", "PUT"]);
+      expect(JSON.parse(replaced[1]!.body)).not.toHaveProperty("revision");
+      const removed = await sentTo("/types/user.t", unread, [
+        "types",
+        "delete",
+        "user.t",
+      ]);
+      expect(removed.map((one) => one.method)).toEqual(["GET", "DELETE"]);
+      expect(removed[1]!.query.has("revision")).toBe(false);
+    }
+  });
+
+  it("reads a webhook's version before changing it, and sends one it is given without reading", async () => {
+    const update = ["webhooks", "update", "w", "--inactive"];
+    for (const [args, methods, version] of [
+      [update, ["GET", "PATCH"], 4],
+      [[...update, "--version", "2"], ["PATCH"], 2],
+    ] as const) {
+      const sent = await sentTo(
+        "/webhooks/w",
+        json({ id: "w", url: "https://example.com", version: 4 }),
+        [...args],
+      );
+      expect(sent.map((one) => one.method)).toEqual(methods);
+      expect(JSON.parse(sent.at(-1)!.body)).toEqual({
+        active: false,
+        version,
+      });
+    }
+  });
+
+  it("names each setting a confirmed move left as it was", async () => {
+    server = await ScriptedServer.start();
+    server.answer("POST", "/types/user.t/move", {
+      kind: "json",
+      status: 202,
+      body: {
+        id: "job",
+        action: "type_move",
+        status: "completed",
+        matched: 1,
+        succeeded: 1,
+        result: {
+          settings_rewritten: true,
+          settings: [],
+          settings_left: [
+            { kind: "view", id: "left-view", field: "query.types" },
+            { kind: "webhook", id: "left-hook", field: "type_filter" },
+          ],
+        },
+      },
+    });
+    const outcome = await marfa([
+      "--url",
+      server.url,
+      "--key",
+      KEY,
+      "types",
+      "move",
+      "user.t",
+      "user.u",
+      "--confirm",
+      "seen",
+    ]);
+    expect(outcome.code, outcome.stderr).toBe(0);
+    expect(outcome.stdout).toContain("view left-view query.types");
+    expect(outcome.stdout).toContain("webhook left-hook type_filter");
+    const posted = server.requests.filter((one) => one.method === "POST");
+    expect(JSON.parse(posted[0]!.body)).toEqual({
+      to: "user.u",
+      confirm: "seen",
+    });
+  });
+
+  it("says why a confirmed move left a setting its dry run showed, and exits with an error", async () => {
+    server = await ScriptedServer.start();
+    server.answer("POST", "/types/user.t/move", {
+      kind: "json",
+      status: 202,
+      body: {
+        id: "job",
+        action: "type_move",
+        status: "completed",
+        matched: 1,
+        succeeded: 1,
+        result: {
+          settings_rewritten: true,
+          settings: [],
+          settings_left: [
+            {
+              kind: "folder",
+              id: "refused-folder",
+              field: "query.types",
+              error: {
+                code: "validation_error",
+                message: "refused by its own rules",
+                details: { errors: [{ path: "defaults.type" }] },
+              },
+            },
+          ],
+        },
+      },
+    });
+    const outcome = await marfa([
+      "--url",
+      server.url,
+      "--key",
+      KEY,
+      "types",
+      "move",
+      "user.t",
+      "user.u",
+      "--confirm",
+      "seen",
+    ]);
+    expect(outcome.code, outcome.stdout).not.toBe(0);
+    expect(outcome.stdout).toContain(
+      "folder refused-folder query.types, validation_error: refused by its own rules (at defaults.type)",
+    );
+    expect(outcome.stderr).toContain(
+      "1 setting the dry run showed couldn't be changed",
+    );
+  });
+
   it("sends no mint to a server whose root names another contract, or none", async () => {
     // The root's header decides, whatever its body says, so the only
     // request is the root's; the witness is the same mint sent on to a
