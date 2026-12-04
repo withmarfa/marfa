@@ -20,6 +20,7 @@ mod moving;
 mod overview;
 mod purge;
 mod remove_file_copy;
+mod restore_backup;
 mod retire_endpoint;
 mod revoke;
 mod rows;
@@ -71,7 +72,7 @@ impl Group {
                 "Marfa is the person's own data store. Call marfa_overview first. Here you also shape it: marfa_save_type and marfa_save_view define types and views, marfa_bulk_save writes many items, marfa_move_items moves items to another type, and marfa_sources and marfa_name_source list and name sources. Ask marfa_search_docs how Marfa works. marfa_delete and marfa_move_items only preview first: show the person what would change and ask before you confirm. To point the person at an item, give its web_url."
             }
             Group::Admin => {
-                "Marfa is the person's own data store, and here you run it. Call marfa_health first. Tools that remove, end, replace or restart something preview first, such as marfa_purge and marfa_update_server: show the person exactly what would happen, and confirm only once they agree. A change marfa_change_settings refuses for want of a recent sign-in needs the person to sign in to this app's connection again (re-authenticate it, not only reconnect). To point the person at an item, give its web_url."
+                "Marfa is the person's own data store, and here you run it. Call marfa_health first. Tools that remove, end, replace, restore or restart something preview first, such as marfa_purge, marfa_restore_backup and marfa_update_server: show the person exactly what would happen, and confirm only once they agree. A change refused for want of a recent sign-in needs the person to sign in to this app's connection again (re-authenticate it, not only reconnect). To point the person at an item, give its web_url."
             }
         }
     }
@@ -141,6 +142,7 @@ fn definitions() -> Vec<(Home, Definition)> {
             Home::Admin(Task::Backups),
             adopt_backup_folder::definition(),
         ),
+        (Home::Admin(Task::Backups), restore_backup::definition()),
         (Home::Admin(Task::Maintain), maintain::definition()),
         (Home::Admin(Task::Maintain), update_server::definition()),
         (Home::Admin(Task::Connectors), connectors::list_definition()),
@@ -328,6 +330,7 @@ async fn run(
         files::NAME => files::run(app, caller, arguments).await,
         remove_file_copy::NAME => remove_file_copy::run(app, caller, arguments).await,
         adopt_backup_folder::NAME => adopt_backup_folder::run(app, caller, arguments).await,
+        restore_backup::NAME => restore_backup::run(app, caller, arguments).await,
         sign_ins::LIST_NAME => sign_ins::list(app, caller).await,
         sign_ins::RENAME_NAME => sign_ins::rename(app, caller, arguments).await,
         end_sign_in::NAME => end_sign_in::run(app, caller, arguments, visit.clone()).await,

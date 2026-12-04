@@ -1995,6 +1995,7 @@ async fn each_admin_tool_is_offered_only_to_a_credential_that_holds_its_permissi
             &[
                 "marfa_adopt_backup_folder",
                 "marfa_backups",
+                "marfa_restore_backup",
                 "marfa_take_backup",
             ],
         ),
@@ -2091,6 +2092,10 @@ async fn each_admin_tool_is_offered_only_to_a_credential_that_holds_its_permissi
             json!({ "hash": "00", "store_id": "x" }),
         ),
         ("marfa_adopt_backup_folder", json!({})),
+        (
+            "marfa_restore_backup",
+            json!({ "instance_id": "x", "name": "y" }),
+        ),
         ("marfa_sign_ins", json!({})),
         (
             "marfa_rename_sign_in",
@@ -2527,9 +2532,14 @@ async fn no_tool_offers_a_withheld_owner_task() {
     for path in ["/mcp", SCHEMA, ADMIN] {
         let names = instance.names_at(path, &everything).await;
         for name in &names {
+            // Restoring a backup by name is a tool; restoring an uploaded archive is not.
+            if name.contains("restore") {
+                assert_eq!(name, "marfa_restore_backup", "{path} offers {name}");
+            }
             for banned in [
                 "export",
-                "restore",
+                "archive",
+                "upload",
                 "claim",
                 "recover",
                 "password",

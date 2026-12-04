@@ -130,6 +130,7 @@ pub enum Volume {
 
 pub const DEVICE_OWNER_INSTANCE_LANE: &str = "device-owner-instance";
 pub const ARCHIVE_LINE_LANE: &str = "archive-line";
+pub const MCP_RESTORE_WAIT_LANE: &str = "mcp-restore-wait";
 pub const TYPE_DEFINITION: &str = "type-definition";
 
 #[cfg(feature = "test-hooks")]
