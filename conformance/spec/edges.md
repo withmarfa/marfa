@@ -1034,17 +1034,17 @@ If an entry of `POST /items/bulk` under `mode: upsert` resolves an item out of t
 
 ### `edges/inline-read-upsert-unwritten`
 
-If `POST /items` resolves an item in the bin by its natural key, or names `mode: create_only` and a natural key that resolves an item, and it names a list under `read_edges` that is not the item's edges, then the server MUST answer as it answers the same write without `read_edges` (`items/natural-key-trashed`, `items/create-only-source`).
+If `POST /items` names a list under `read_edges` that is not the item's edges, and it resolves an item by a natural key that resolves an item in the bin (`items/natural-key-trashed`), by `mode: create_only` and a natural key that resolves an item (`items/create-only-source`), or by an `id` that an item holds and no natural key that resolves an item (`items/create-repeat`, `items/create-only-id`), then the server MUST answer as it answers the same write without `read_edges`.
 
 **Reason:** a write that changes nothing has no edges to replace unseen, so a stale read has nothing to protect.
 
-**Tests:** `compliance/edge-inline-read-upsert.test.ts › acknowledges an upsert by natural key that resolves an item in the bin, whatever its read edges name`, `› answers an upsert naming create_only that resolves an item item_exists, whatever its read edges name`.
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › acknowledges an upsert by natural key that resolves an item in the bin, whatever its read edges name`, `› answers an upsert naming create_only that resolves an item item_exists, whatever its read edges name`, `› acknowledges a create naming the id of an item, and answers one naming create_only item_exists, whatever its read edges name`.
 
 ### `edges/inline-read-bulk-unwritten`
 
 If an entry of `POST /items/bulk` under `mode: upsert` resolves an item in the bin, or under `mode: create_only` resolves an item, and it names a list under `read_edges` that is not the item's edges, then the server MUST report that entry as it reports the same entry without `read_edges` (`items/bulk-trashed`, `items/bulk-create-only`, `items/bulk-create-only-id`).
 
-**Tests:** `compliance/edge-inline-read-upsert.test.ts › skips a bulk entry that resolves an item in the bin as trashed, whatever its read edges name`, `› skips a bulk entry naming create_only that resolves an item as duplicate_source, whatever its read edges name`.
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › skips a bulk entry that resolves an item in the bin as trashed, whatever its read edges name`, `› skips a bulk entry naming create_only that resolves an item as duplicate_source, whatever its read edges name`, `› skips a bulk entry naming create_only that names the id of an item as duplicate_id, whatever its read edges name`.
 
 ### `edges/inline-read-upsert-keeps`
 

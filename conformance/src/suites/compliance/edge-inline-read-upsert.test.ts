@@ -384,6 +384,90 @@ describe("a write that resolves an item it writes nothing to", () => {
     expect(await targetsOf(id)).toEqual(before.targets);
     expect(await versionOf(id)).toBe(before.version);
   });
+
+  it("acknowledges a create naming the id of an item, and answers one naming create_only item_exists, whatever its read edges name", async () => {
+    const [a, b, added] = [await note(), await note(), await note()];
+    const sourceId = keyed();
+    const id = await note({ [edgeType]: [a, b] }, sourceId);
+    const read = await heldOf(id);
+    await addedByAnother(id, added);
+    const before = {
+      targets: await targetsOf(id),
+      version: await versionOf(id),
+    };
+    const named = (mode?: "create_only") =>
+      client.createItem({
+        ...createNote({
+          source: ctx.source,
+          edges: { [edgeType]: [a] },
+          read_edges: { [edgeType]: read },
+        }),
+        id,
+        mode,
+      });
+
+    // The witness: the same stale read, named with the item's natural key, is refused.
+    const upserted = await upsert(sourceId, [a], { [edgeType]: read });
+    expect(upserted.status, JSON.stringify(upserted.error)).toBe(409);
+    expect(upserted.error?.error.code).toBe("version_conflict");
+
+    const repeated = await named();
+    expect(repeated.status, JSON.stringify(repeated.error)).toBe(200);
+    expect(repeated.data.acknowledged).toBe(true);
+    expect(repeated.data.item.id).toBe(id);
+
+    const once = await named("create_only");
+    expect(once.status, JSON.stringify(once.error)).toBe(409);
+    expect(once.error?.error.code).toBe("item_exists");
+    expect(once.error?.error.details?.existing_id).toBe(id);
+    expect(once.error?.error.details?.matched_by).toBe("id");
+    expect(await targetsOf(id)).toEqual(before.targets);
+    expect(await versionOf(id)).toBe(before.version);
+  });
+
+  it("skips a bulk entry naming create_only that names the id of an item as duplicate_id, whatever its read edges name", async () => {
+    const [a, b, added] = [await note(), await note(), await note()];
+    const id = await note({ [edgeType]: [a, b] });
+    const read = await heldOf(id);
+    await addedByAnother(id, added);
+    const before = {
+      targets: await targetsOf(id),
+      version: await versionOf(id),
+    };
+    const named: BulkItemInput = {
+      type: "core.note",
+      id,
+      source: ctx.source,
+      properties: { title: "Test Note" },
+      edges: { [edgeType]: [a] },
+      read_edges: { [edgeType]: read },
+    };
+
+    // The witness: under mode upsert the same entry is refused as version_conflict.
+    const upserted = await client.bulkItems({
+      items: [named],
+      atomic: false,
+    });
+    expect(
+      upserted.data.results[0]?.outcome,
+      JSON.stringify(upserted.data),
+    ).toBe("errored");
+    expect(upserted.data.results[0]?.error?.code).toBe("version_conflict");
+
+    const once = await client.bulkItems({
+      items: [named],
+      mode: "create_only",
+      atomic: false,
+    });
+    expect(once.status, JSON.stringify(once.error)).toBe(200);
+    expect(once.data.results[0]?.outcome, JSON.stringify(once.data)).toBe(
+      "skipped",
+    );
+    expect(once.data.results[0]?.reason).toBe("duplicate_id");
+    expect(once.data.results[0]?.id).toBe(id);
+    expect(await targetsOf(id)).toEqual(before.targets);
+    expect(await versionOf(id)).toBe(before.version);
+  });
 });
 
 describe("a write that creates the item and names the edges it read", () => {
