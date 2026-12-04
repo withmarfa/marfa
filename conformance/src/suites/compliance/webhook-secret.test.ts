@@ -325,7 +325,7 @@ describe("replacing a webhook's signing secret", () => {
       let replaced;
       try {
         await note("replaced while its connection waits");
-        await server.waitForHold(CONNECTED, 1);
+        await server.waitForHold(CONNECTED, signal);
         replaced = await replace(hook.id);
         expect(receiver.received).toEqual([]);
       } finally {
@@ -362,7 +362,7 @@ describe("replacing a webhook's signing secret", () => {
         await note("replaced once it was sent");
         const first = await receiver.waitFor(() => true, signal);
         expectSignedBy(first, hook.secret);
-        await server.waitForHold(RESPONSE, 1);
+        await server.waitForHold(RESPONSE, signal);
         second = await replace(hook.id);
         status = 400;
       } finally {

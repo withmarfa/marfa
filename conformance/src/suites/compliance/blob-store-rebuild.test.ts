@@ -70,7 +70,7 @@ describe("a missing folder beside an object store", () => {
       expect(
         Buffer.from(download.data as ArrayBuffer).equals(Buffer.from(bytes)),
       ).toBe(true);
-      const replicated = await runJob(operator, "blob-replicate");
+      const replicated = await runJob(operator, "blob-replicate", signal);
       expect(replicated.result).toMatchObject({ remaining: 0 });
       const rows = (await operator.listBlobCopies(hash)).data.data;
       expect(

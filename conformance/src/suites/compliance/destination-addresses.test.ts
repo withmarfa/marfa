@@ -269,20 +269,28 @@ describe("where the server may send", () => {
 
   it(
     "sends no heartbeat to a name that leads to a private address until the switch is on",
-    async () => {
+    async ({ signal }) => {
       const beats = await beatReceiver();
       const server = await bootFreshServer("switch-heartbeat", PUBLIC_ONLY);
       try {
         const { operator } = clientsFor(server);
         await setFrom(operator, { heartbeat_url: byName(beats.url) });
         const before = beats.count();
-        const refused = await runJob<{ ok: boolean }>(operator, "heartbeat");
+        const refused = await runJob<{ ok: boolean }>(
+          operator,
+          "heartbeat",
+          signal,
+        );
         expect(refused.result.ok).toBe(false);
         expect(beats.count()).toBe(before);
 
         // The witness: with the switch on, the same address hears the beat.
         await setFrom(socketOf(server), { [SWITCH]: true });
-        const sent = await runJob<{ ok: boolean }>(operator, "heartbeat");
+        const sent = await runJob<{ ok: boolean }>(
+          operator,
+          "heartbeat",
+          signal,
+        );
         expect(sent.result.ok).toBe(true);
         expect(beats.count()).toBeGreaterThan(before);
       } finally {

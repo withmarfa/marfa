@@ -193,7 +193,9 @@ describe("an announcement of a write", () => {
     (event.data as { item?: { properties?: { body?: string } } }).item
       ?.properties?.body;
 
-  it("sends no event for an entry of a best-effort page until the page is answered", async () => {
+  it("sends no event for an entry of a best-effort page until the page is answered", async ({
+    signal,
+  }) => {
     const client = clientOf();
     const cursor = await withStream(
       server.apiUrl,
@@ -220,7 +222,7 @@ describe("an announcement of a write", () => {
       })),
     });
     try {
-      await server.waitForHold("hold:bulk-page");
+      await server.waitForHold("hold:bulk-page", signal);
       const held = await replayAfter(cursor);
       expect(held.filter((event) => bodyOf(event)?.startsWith(tag))).toEqual(
         [],

@@ -24,6 +24,7 @@ import {
   type StopSignal,
 } from "./server-process.js";
 import { onCleanup, tempFolder } from "./temp-folder.js";
+import { pollUntil } from "./wait.js";
 
 export type { ServerExit, StopSignal };
 
@@ -47,11 +48,11 @@ export interface FreshServer {
   setFault(spec: string): Promise<void>;
   clearFault(name?: string): Promise<void>;
   faults(): Promise<ArmedFault[]>;
-  waitForHold(name: string, count?: number, timeoutMs?: number): Promise<void>;
+  waitForHold(name: string, signal: AbortSignal, count?: number): Promise<void>;
   waitForQueuedWrite(
     action: string,
+    signal: AbortSignal,
     count?: number,
-    timeoutMs?: number,
   ): Promise<void>;
   image(): Promise<string>;
   output(): Promise<string>;
@@ -468,37 +469,33 @@ export async function bootFreshServer(
       }
       return (JSON.parse(line) as { files: string[] }).files;
     },
-    async waitForHold(name, count = 1, timeoutMs = 60_000) {
-      const deadline = Date.now() + timeoutMs;
+    async waitForHold(name, signal, count = 1) {
       let seen = 0;
-      for (;;) {
-        seen =
-          (await listArmedFaults()).find((fault) => fault.name === name)
-            ?.waiting ?? 0;
-        if (seen >= count) return;
-        if (Date.now() > deadline) {
-          throw new Error(
-            `${String(seen)} of ${String(count)} callers waited at ${name} after ${String(timeoutMs)}ms`,
-          );
-        }
-        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-      }
+      await pollUntil(
+        () =>
+          `callers to wait at ${name} (${String(seen)} of ${String(count)} did)`,
+        async () => {
+          seen =
+            (await listArmedFaults()).find((fault) => fault.name === name)
+              ?.waiting ?? 0;
+          return seen >= count ? true : undefined;
+        },
+        signal,
+      );
     },
-    async waitForQueuedWrite(action, count = 1, timeoutMs = 60_000) {
-      const deadline = Date.now() + timeoutMs;
+    async waitForQueuedWrite(action, signal, count = 1) {
       let seen = 0;
-      for (;;) {
-        seen = (await listFaults()).queued_writes.filter(
-          (queued) => queued === action,
-        ).length;
-        if (seen >= count) return;
-        if (Date.now() > deadline) {
-          throw new Error(
-            `${String(seen)} of ${String(count)} ${action} writes were queued on the writer after ${String(timeoutMs)}ms`,
-          );
-        }
-        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-      }
+      await pollUntil(
+        () =>
+          `${action} writes to queue on the writer (${String(seen)} of ${String(count)} did)`,
+        async () => {
+          seen = (await listFaults()).queued_writes.filter(
+            (queued) => queued === action,
+          ).length;
+          return seen >= count ? true : undefined;
+        },
+        signal,
+      );
     },
     stop,
   };

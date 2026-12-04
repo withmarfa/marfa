@@ -21,9 +21,11 @@ let server: FreshServer;
 let writer: MarfaClient;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("reach-sweep", QUIET_SCHEDULE);
   writer = writerOf(server);
-  await quiet(server, ["trash-purge"]);
+  await quiet(server, ["trash-purge"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -69,7 +71,9 @@ async function answer(
 }
 
 describe("a retention sweep that purges an item", () => {
-  it("changes the reach, and a sweep that purges nothing does not", async () => {
+  it("changes the reach, and a sweep that purges nothing does not", async ({
+    signal,
+  }) => {
     const config = (await writer.getConfig()).data as Record<string, unknown>;
     const set = await writer.updateConfig({
       ...config,
@@ -90,13 +94,13 @@ describe("a retention sweep that purges an item", () => {
 
     // The witness: a sweep before the item is due purges nothing and leaves
     // the reach where it was, so the change below is the purge's.
-    const early = await runJob(server, "trash-purge");
+    const early = await runJob(server, "trash-purge", signal);
     expect(early.outcome).toBe("succeeded");
     expect(early.result).toMatchObject({ deleted: 0 });
     expect(await answer(proof)).toEqual({ status: 200, code: undefined });
 
     await movedClock(server).advance(2 * DAY_MS);
-    const swept = await runJob(server, "trash-purge");
+    const swept = await runJob(server, "trash-purge", signal);
     expect(swept.outcome).toBe("succeeded");
     expect(
       (swept.result as { deleted: number }).deleted,

@@ -405,7 +405,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
       bytes: "queued",
     });
 
-    await runJob(clientsFor(copies).operator, "blob-integrity");
+    await runJob(clientsFor(copies).operator, "blob-integrity", signal);
     expect(await diskHolds(copies.controlSocket, hash)).toBe(false);
     expect(
       await call(filesAdmin, REMOVE, { ...args, confirm: shown.confirm }),
@@ -578,7 +578,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
       ...args,
       confirm: mine.confirm,
     });
-    await copies.waitForHold("hold:blob-has");
+    await copies.waitForHold("hold:blob-has", signal);
     await copies.clearFault("hold:blob-has");
     expect(toolResult(await removing)).toMatchObject({
       removed: true,
@@ -608,7 +608,7 @@ describe("marfa_remove_file_copy on a copy the server did not write", () => {
     const restored = await ownerOf(found).restoreArchive(archive.data);
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.blobs_missing).toEqual([]);
-    await found.waitForHold(REPLICATION_HELD);
+    await found.waitForHold(REPLICATION_HELD, signal);
     for (const file of [kept, rewritten]) {
       expect(await kinds(found, file.hash)).toEqual(["s3"]);
       await placeAgain(found, file.bytes);
@@ -798,7 +798,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-swap");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-swap");
+    await folder.waitForHold("hold:stores-swap", signal);
     chmodSync(area(), 0o555);
     let adopted: Record<string, unknown>;
     try {
@@ -835,7 +835,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     // The short deadline reaches only the marker: the claim before it may be slow on a busy disk.
     await folder.setFault("hold:stores-swap");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-swap");
+    await folder.waitForHold("hold:stores-swap", signal);
     await folder.setFault("store-check-deadline=500");
     await folder.setFault("hold:folder-marker");
     await folder.clearFault("hold:stores-swap");
@@ -871,7 +871,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-swap");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-swap");
+    await folder.waitForHold("hold:stores-swap", signal);
     writeFileSync(join(root, "arrived while adopting.txt"), "a person's file");
     await folder.clearFault("hold:stores-swap");
     const adopted = toolResult(await adopting);
@@ -987,8 +987,8 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     renameSync(root, replacement);
     renameSync(old, root);
     try {
-      await runJob(operator, "blob-orphans");
-      await runJob(operator, "blob-orphans");
+      await runJob(operator, "blob-orphans", signal);
+      await runJob(operator, "blob-orphans", signal);
       expect((await operator.listBlobCopies(hash)).status).toBe(404);
     } finally {
       renameSync(root, old);
@@ -1051,7 +1051,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     const removed = await operator.deleteBlobCopy(failed.hash, store.id);
     expect(removed.status, JSON.stringify(removed.error)).toBe(200);
     await folder.setFault("fail:backup-folder-write");
-    await runJob(operator, "blob-replicate", "either");
+    await runJob(operator, "blob-replicate", signal, "either");
     expect(
       await faultFired(folder, "fail:backup-folder-write"),
     ).toBeGreaterThan(0);
@@ -1078,7 +1078,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     renameSync(root, replacement);
     renameSync(old, root);
     try {
-      await runJob(operator, "blob-integrity");
+      await runJob(operator, "blob-integrity", signal);
     } finally {
       renameSync(root, old);
       renameSync(replacement, root);
@@ -1131,7 +1131,7 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-record");
     const adopting = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-record");
+    await folder.waitForHold("hold:stores-record", signal);
     const everything = await everythingClient(folder);
     const trashed = await everything.deleteItem(file.id);
     expect(trashed.status, JSON.stringify(trashed.error)).toBe(200);
@@ -1223,10 +1223,10 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     const shown = await call(backupsAdmin, ADOPT, {});
     await folder.setFault("hold:stores-record");
     const first = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:stores-record");
+    await folder.waitForHold("hold:stores-record", signal);
     await folder.setFault("hold:adopt-confirmed");
     const second = callTool(backupsAdmin, ADOPT, { confirm: shown.confirm });
-    await folder.waitForHold("hold:adopt-confirmed");
+    await folder.waitForHold("hold:adopt-confirmed", signal);
     await folder.clearFault("hold:stores-record");
     const adopted = toolResult(await first);
     expect(adopted).toMatchObject({ adopted: true, marked: true });

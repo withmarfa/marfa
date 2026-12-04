@@ -83,10 +83,12 @@ function incomplete(events: SseEvent[]): { reason: string; cursor: unknown } {
 }
 
 describe("a copy stream held after it reads the head of the log", () => {
-  it("delivers what is written while it waits before it announces stream_live under the reach it opened with", async () => {
+  it("delivers what is written while it waits before it announces stream_live under the reach it opened with", async ({
+    signal,
+  }) => {
     await server.setFault("hold:stream-head");
     const tap = await open({ query: COPY_QUERY });
-    await server.waitForHold("hold:stream-head");
+    await server.waitForHold("hold:stream-head", signal);
     const written = await note("copy-written-while-held-at-the-head");
     await server.clearFault();
 

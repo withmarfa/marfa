@@ -153,11 +153,15 @@ async function exported(
   return itemLines(r.data);
 }
 
-async function runJob(input: BulkActionInput): Promise<void> {
+async function runJob(
+  input: BulkActionInput,
+  signal: AbortSignal,
+): Promise<void> {
   const res = await client.bulkAction(input);
   expect(res.status).toBe(202);
   const final = await client.pollBulkActionToTerminal(
     (res.data as BulkActionJob).id,
+    signal,
   );
   expect(final.status).toBe("completed");
 }
@@ -417,11 +421,14 @@ describe("a cascaded trash names its root", () => {
     const paths = await framesOf(
       tag,
       () =>
-        runJob({
-          action: "transition",
-          state: "trashed",
-          filter: { tags: [tag] },
-        }),
+        runJob(
+          {
+            action: "transition",
+            state: "trashed",
+            filter: { tags: [tag] },
+          },
+          signal,
+        ),
       signal,
     );
     for (const [path, events] of paths) {
@@ -638,11 +645,14 @@ describe("a cascaded trash names its root", () => {
       { full: apiKey, notes: noteKey },
       tag,
       () =>
-        runJob({
-          action: "purge",
-          confirm: "PURGE",
-          filter: { tags: [tag], state: "trashed" },
-        }),
+        runJob(
+          {
+            action: "purge",
+            confirm: "PURGE",
+            filter: { tags: [tag], state: "trashed" },
+          },
+          signal,
+        ),
       signal,
     );
     for (const [path, events] of paths.full) {
@@ -877,11 +887,14 @@ describe("a restore says what brought an item back", () => {
       { full: apiKey, notes: noteKey },
       tag,
       () =>
-        runJob({
-          action: "transition",
-          state: "active",
-          filter: { tags: [tag], state: "trashed" },
-        }),
+        runJob(
+          {
+            action: "transition",
+            state: "active",
+            filter: { tags: [tag], state: "trashed" },
+          },
+          signal,
+        ),
       signal,
     );
     for (const [path, events] of paths.full) {
@@ -948,20 +961,26 @@ describe("a purge says which edges it took", () => {
     const pointing = await note("pointing", other);
     const outbound = await edge(doomed, target, "references");
     const inbound = await edge(pointing, doomed, "about");
-    await runJob({
-      action: "transition",
-      state: "trashed",
-      filter: { tags: [tag] },
-    });
+    await runJob(
+      {
+        action: "transition",
+        state: "trashed",
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
 
     const paths = await framesOf(
       other,
       () =>
-        runJob({
-          action: "purge",
-          confirm: "PURGE",
-          filter: { tags: [tag], state: "trashed" },
-        }),
+        runJob(
+          {
+            action: "purge",
+            confirm: "PURGE",
+            filter: { tags: [tag], state: "trashed" },
+          },
+          signal,
+        ),
       signal,
     );
     for (const [path, events] of paths) {

@@ -38,10 +38,12 @@ const bindings: BindingDevice[] = [];
 const proxies: RowsProxy[] = [];
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("device-table-writes", QUIET_SCHEDULE);
   ({ working } = clientsFor(server));
   minter = await everythingClient(server);
-  await quiet(server, ["event-log-cleanup"]);
+  await quiet(server, ["event-log-cleanup"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {

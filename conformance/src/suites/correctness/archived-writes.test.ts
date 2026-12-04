@@ -482,7 +482,9 @@ describe("archiving an item", () => {
     }
   });
 
-  it("changes the state of no other item on a bulk transition to archived", async () => {
+  it("changes the state of no other item on a bulk transition to archived", async ({
+    signal,
+  }) => {
     async function bulkTransition(state: "archived" | "trashed") {
       const tag = `archive-bulk-${state}-${newRunId()}`;
       const host = await note("active", { tags: [tag] });
@@ -496,6 +498,7 @@ describe("archiving an item", () => {
       expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       const job = await client.pollBulkActionToTerminal(
         (queued.data as { id: string }).id,
+        signal,
       );
       expect(job.result?.succeeded).toBe(1);
       return { host, child };

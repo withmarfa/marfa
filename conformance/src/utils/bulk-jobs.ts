@@ -108,12 +108,13 @@ export async function firstChunkRows(
 
 export async function rowsAndChunk(
   client: MarfaClient,
+  signal: AbortSignal,
 ): Promise<{ rows: number; chunk: number }> {
   for (let rows = 250; rows <= 4000; rows *= 2) {
     const tag = `chunk-learn-${String(rows)}`;
     await seed(client, tag, rows);
     const queued = await mark(client, tag, `${tag}-done`);
-    const job = await client.pollBulkActionToTerminal(queued);
+    const job = await client.pollBulkActionToTerminal(queued, signal);
     expect(job.status).toBe("completed");
     const chunk = await firstChunkRows(client, job.id);
     if (chunk < rows) return { rows, chunk };

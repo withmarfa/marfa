@@ -313,7 +313,7 @@ it(
     const heldCheck = async () => {
       await server.setFault("hold:write=attention.check@1");
       const answer = controlRequest(server.controlSocket, "/attention");
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       return { answer };
     };
     await withStreamAtCursor(

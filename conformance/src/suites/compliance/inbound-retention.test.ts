@@ -18,6 +18,8 @@ import {
 } from "../../utils/moved-clock.js";
 import { QUIET_TUNING, tuning } from "../../utils/tuning.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS + 60_000;
+
 // The age of a delivery is a clock a fixture cannot wait out, so each case moves the server's clock and runs the pass through the operator.
 
 /** Past every year of clock the cases below move, which `QUIET_SCHEDULE`'s year is not. */
@@ -27,21 +29,20 @@ let server: FreshServer;
 let clock: ReturnType<typeof movedClock>;
 let serial = 0;
 
-beforeAll(
-  async () => {
-    server = await bootFreshServer("inbound-retention", {
-      ...tuning(
-        ...QUIET_TUNING,
-        `interval.inbound-delivery-cleanup=${BEYOND_THE_CLOCK_MS}`,
-      ),
-      // Room for a body past the 32 MiB a pass removes at most.
-      MARFA_INBOUND_MAX_BYTES: String(40 * 1024 * 1024),
-    });
-    await quiet(server, ["inbound-delivery-cleanup"]);
-    clock = movedClock(server);
-  },
-  2 * FRESH_SERVER_TIMEOUT_MS + 60_000,
-);
+beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
+  server = await bootFreshServer("inbound-retention", {
+    ...tuning(
+      ...QUIET_TUNING,
+      `interval.inbound-delivery-cleanup=${BEYOND_THE_CLOCK_MS}`,
+    ),
+    // Room for a body past the 32 MiB a pass removes at most.
+    MARFA_INBOUND_MAX_BYTES: String(40 * 1024 * 1024),
+  });
+  await quiet(server, ["inbound-delivery-cleanup"], signal);
+  clock = movedClock(server);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();

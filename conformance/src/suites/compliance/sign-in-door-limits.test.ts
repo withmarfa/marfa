@@ -304,12 +304,12 @@ describe("what every address together leaves in the audit log", () => {
   it(
     "measures the fifteen minutes from when a registration's record is written",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       await windowed.pauseClock(true);
       try {
         await windowed.setFault("hold:write=auth.client.created");
         const first = register(windowed, "192.0.2.1");
-        await windowed.waitForHold("hold:write");
+        await windowed.waitForHold("hold:write", signal);
         await windowed.advanceClock(1_000);
         await windowed.clearFault("hold:write");
         expect((await first).status).toBe(201);
@@ -336,7 +336,7 @@ describe("what every address together leaves in the audit log", () => {
   it(
     "writes no more than ten registration records when the callers leave before their writes",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       // Hold the writer until the registration callers disconnect.
       await abandoned.setFault("hold:bulk-page=1");
       const page = fetch(`${abandoned.apiUrl}/items/bulk`, {
@@ -356,7 +356,7 @@ describe("what every address together leaves in the audit log", () => {
           ],
         }),
       });
-      await abandoned.waitForHold("hold:bulk-page");
+      await abandoned.waitForHold("hold:bulk-page", signal);
       // The eleventh caller write to reach the writer's queue fails there, so its
       // firing says the ten before it are queued.
       await abandoned.setFault("fail:lock=11");

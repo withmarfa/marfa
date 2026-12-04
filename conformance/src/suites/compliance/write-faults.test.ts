@@ -299,7 +299,9 @@ describe("a page under atomic: false that meets the write lock", () => {
     expect(await stored(tag)).toHaveLength(0);
   });
 
-  it("is not met by a write the server makes for itself, so the fault waits for the caller's write", async () => {
+  it("is not met by a write the server makes for itself, so the fault waits for the caller's write", async ({
+    signal,
+  }) => {
     const tag = tagged("lock-background");
     await seed(working, tag, 2);
     // The write is the bulk-action worker's own chunk. The worker is held
@@ -307,10 +309,10 @@ describe("a page under atomic: false that meets the write lock", () => {
     // while that write is in flight.
     await server.setFault(HOLD.claimed);
     const queued = await mark(working, tag, `${tag}-done`);
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     await server.setFault("fail:lock=1");
     await server.clearFault(HOLD.claimed);
-    const job = await working.pollBulkActionToTerminal(queued);
+    const job = await working.pollBulkActionToTerminal(queued, signal);
     expect(await faultFired(server, "fail:lock")).toBe(0);
     // Witness: the server's own write ran to its end after the fault was set.
     expect(job.status).toBe("completed");

@@ -531,7 +531,7 @@ describe("which write that names a file's bytes is refused", () => {
     });
   });
 
-  it("refuses a bulk action's item", async () => {
+  it("refuses a bulk action's item", async ({ signal }) => {
     await expectDoorRefuses(async (writer) => {
       const tag = nextKey();
       await fileOf(writer, PENDING, { tags: [tag] });
@@ -544,6 +544,7 @@ describe("which write that names a file's bytes is refused", () => {
         expect(queued.status, JSON.stringify(queued.error)).toBe(202);
         const job = await writer.pollBulkActionToTerminal(
           (queued.data as BulkActionJob).id,
+          signal,
         );
         expect(job.status).toBe("completed");
         return job.errored === 0 ? undefined : job.result?.errors?.[0]?.code;

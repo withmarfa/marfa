@@ -22,10 +22,11 @@ afterAll(async () => {
 async function answerAfterStop(
   server: FreshServer,
   query: Array<[string, string]>,
+  signal: AbortSignal,
 ): Promise<void> {
   await server.setFault("hold:stream-open");
   const opening = tapStream(server.apiUrl, server.workingKey, { query });
-  await server.waitForHold("hold:stream-open");
+  await server.waitForHold("hold:stream-open", signal);
 
   server.signal("SIGTERM");
   const tap = await opening;
@@ -53,17 +54,21 @@ async function answerAfterStop(
 describe("an event stream opened after the stop has begun", () => {
   it(
     "is answered with stream_incomplete and server_stopping, and closed",
-    () => answerAfterStop(plain, []),
+    ({ signal }) => answerAfterStop(plain, [], signal),
     FRESH_SERVER_TIMEOUT_MS,
   );
 
   it(
     "is answered the same way when it is a copy stream",
-    () =>
-      answerAfterStop(copy, [
-        ["edges", "all"],
-        ["copy", "true"],
-      ]),
+    ({ signal }) =>
+      answerAfterStop(
+        copy,
+        [
+          ["edges", "all"],
+          ["copy", "true"],
+        ],
+        signal,
+      ),
     FRESH_SERVER_TIMEOUT_MS,
   );
 });

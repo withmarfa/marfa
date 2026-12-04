@@ -32,9 +32,9 @@ interface Instance {
 }
 
 // A server of its own whose scheduler runs no job (`QUIET_SCHEDULE`), so the run the fixture asks for is the only one however far the clock moves.
-async function instance(label: string): Promise<Instance> {
+async function instance(label: string, signal: AbortSignal): Promise<Instance> {
   const server = await bootFreshServer(label, QUIET_SCHEDULE);
-  await quiet(server, ["event-log-cleanup", "trash-purge"]);
+  await quiet(server, ["event-log-cleanup", "trash-purge"], signal);
   return {
     server,
     clock: movedClock(server),
@@ -118,7 +118,7 @@ describe("the event log's retention job", () => {
   it(
     "retires the oldest events together, keeping every event from the oldest one within the window",
     async ({ signal }) => {
-      const log = await instance("event-retention-prefix");
+      const log = await instance("event-retention-prefix", signal);
       const early = await notes(log, 2, "retired-together");
       await log.clock.advance(PAST_EVENT_WINDOW_MS);
       const late = await notes(log, 4, "kept-together");
@@ -167,7 +167,7 @@ describe("the event log's retention job", () => {
   it(
     "ends a copy stream resumed behind the retained log with stream_cursor and then catchup_too_old",
     async ({ signal }) => {
-      const log = await instance("event-retention-copy");
+      const log = await instance("event-retention-copy", signal);
       const early = await notes(log, 2, "retired-before-a-copy-resume");
       await log.clock.advance(PAST_EVENT_WINDOW_MS);
       const late = await notes(log, 2, "kept-for-a-copy-resume");
@@ -231,7 +231,7 @@ describe("the event log's retention job", () => {
   it(
     "never leaves a hole: an event past the window that stands above one within it is kept",
     async ({ signal }) => {
-      const log = await instance("event-retention-hole");
+      const log = await instance("event-retention-hole", signal);
       // The third event is stamped ahead of the clock, as one is that
       // stamped before the events ahead of it were inserted: the log's ids
       // and its stamps then disagree.
@@ -286,7 +286,7 @@ describe("the event log's retention job", () => {
   it(
     "keeps the newest event however old it is",
     async ({ signal }) => {
-      const log = await instance("event-retention-newest");
+      const log = await instance("event-retention-newest", signal);
       const written = await notes(log, 3, "all-old");
       const ids = await eventIds(log, written, signal);
       await log.clock.advance(PAST_EVENT_WINDOW_MS);
@@ -344,7 +344,7 @@ describe("the trash retention job", () => {
 
   function purged(signal: AbortSignal): Promise<Purge> {
     purge ??= (async () => {
-      const bin = await instance("event-retention-trash");
+      const bin = await instance("event-retention-trash", signal);
       const [doomed, other, pointing] = await notes(bin, 3, "bin");
       const edgeBetween = async (
         from_id: string,

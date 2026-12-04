@@ -628,6 +628,7 @@ describe("outbound webhooks", () => {
       expect(queued.status).toBe(202);
       const job = await client.pollBulkActionToTerminal(
         (queued.data as BulkActionJob).id,
+        signal,
       );
       expect(job.status).toBe("completed");
       expect(job.succeeded).toBe(1);

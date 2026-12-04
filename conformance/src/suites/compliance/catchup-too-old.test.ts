@@ -96,7 +96,7 @@ describe("a cursor behind the oldest event the log keeps", () => {
       // the server's clock moves past the window between the third note and
       // the fourth, and the sweep retires the first three.
       const fresh = server!;
-      await quiet(fresh, ["event-log-cleanup"]);
+      await quiet(fresh, ["event-log-cleanup"], signal);
       const writer = new MarfaClient({
         baseUrl: fresh.apiUrl,
         apiKey: fresh.workingKey,
@@ -133,7 +133,7 @@ describe("a cursor behind the oldest event the log keeps", () => {
         },
       );
       const oldest = ids[3]!;
-      expect((await runJob(fresh, "event-log-cleanup")).outcome).toBe(
+      expect((await runJob(fresh, "event-log-cleanup", signal)).outcome).toBe(
         "succeeded",
       );
 

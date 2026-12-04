@@ -17,6 +17,8 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // The age of an answer is a clock a fixture cannot wait out, so the case moves the server's clock and runs `event-log-cleanup` by hand.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
@@ -27,13 +29,15 @@ describe("housekeeping and the answers kept under an Idempotency-Key", () => {
   let clock: ReturnType<typeof movedClock>;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
     server = await bootFreshServer("housekeeping-idempotency", {
       ...QUIET_SCHEDULE,
     });
     writer = writerOf(server);
     clock = movedClock(server);
-    await quiet(server, ["event-log-cleanup"]);
-  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+    await quiet(server, ["event-log-cleanup"], signal);
+  }, BOOT_HOOK_MS);
 
   async function retention(days: number): Promise<void> {
     const set = await writer.patchConfig({ event_log_retention_days: days });
@@ -63,14 +67,14 @@ describe("housekeeping and the answers kept under an Idempotency-Key", () => {
     };
   }
 
-  async function cleanUp(): Promise<void> {
-    const run = await runJob(server, "event-log-cleanup");
+  async function cleanUp(signal: AbortSignal): Promise<void> {
+    const run = await runJob(server, "event-log-cleanup", signal);
     expect(run.outcome, String(run.error)).toBe("succeeded");
   }
 
   it(
     "replays an answer until event_log_retention_days has passed, and runs the key as a first attempt after",
-    async () => {
+    async ({ signal }) => {
       await retention(2);
       const key = `idempotency-window-${randomUUID()}`;
       const first = await create(key);
@@ -78,12 +82,12 @@ describe("housekeeping and the answers kept under an Idempotency-Key", () => {
       expect(first.replayed).toBe(false);
 
       await clock.advance(47 * HOUR_MS);
-      await cleanUp();
+      await cleanUp(signal);
       const inside = await create(key);
       expect(inside).toEqual({ status: 201, id: first.id, replayed: true });
 
       await clock.advance(2 * HOUR_MS);
-      await cleanUp();
+      await cleanUp(signal);
       const past = await create(key);
       expect(past.status).toBe(201);
       expect(past.replayed).toBe(false);
@@ -94,14 +98,14 @@ describe("housekeeping and the answers kept under an Idempotency-Key", () => {
 
   it(
     "replays an answer for as long as the event log is kept when event_log_retention_days is 0",
-    async () => {
+    async ({ signal }) => {
       await retention(0);
       const key = `idempotency-for-ever-${randomUUID()}`;
       const first = await create(key);
       expect(first.status).toBe(201);
 
       await clock.advance(400 * DAY_MS);
-      await cleanUp();
+      await cleanUp(signal);
       const later = await create(key);
       expect(later).toEqual({ status: 201, id: first.id, replayed: true });
     },

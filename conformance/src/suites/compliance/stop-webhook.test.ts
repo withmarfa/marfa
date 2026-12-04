@@ -81,7 +81,7 @@ it("records a webhook delivery released by shutdown before closing storage", asy
     properties: { body: "held delivery" },
   });
   expect(item.status).toBe(201);
-  await server!.waitForHold("hold:webhook:response");
+  await server!.waitForHold("hold:webhook:response", signal);
   const before = await writer.listWebhookDeliveries(subscription);
   expect(before.data.data.some((row) => row.status === "succeeded")).toBe(true);
   expect(before.data.data.some((row) => row.status === "pending")).toBe(true);

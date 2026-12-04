@@ -176,7 +176,9 @@ describe("a part goes to the bin with its hosts", () => {
     expect(await stateOf(alone)).toBe("trashed");
   });
 
-  it("takes a part on a bulk transition into the bin and brings it back on one out", async () => {
+  it("takes a part on a bulk transition into the bin and brings it back on one out", async ({
+    signal,
+  }) => {
     const tag = `parts-bulk-${ctx.runId}`;
     const host = await note(tag);
     const part = await note(`${tag}-part`);
@@ -194,6 +196,7 @@ describe("a part goes to the bin with its hosts", () => {
       expect(started.status, JSON.stringify(started.error)).toBe(202);
       const job = await client.pollBulkActionToTerminal(
         (started.data as { id: string }).id,
+        signal,
       );
       expect(job.status).toBe("completed");
       expect(await stateOf(part), state).toBe(state);
@@ -374,7 +377,9 @@ describe("a part goes to the bin with its hosts", () => {
     });
   }
 
-  it("takes a part two hosts share on a bulk transition into the bin that matches both", async () => {
+  it("takes a part two hosts share on a bulk transition into the bin that matches both", async ({
+    signal,
+  }) => {
     const tag = `parts-bulk-shared-${ctx.runId}`;
     const first = await note(tag);
     const second = await note(tag);
@@ -390,6 +395,7 @@ describe("a part goes to the bin with its hosts", () => {
     expect(started.status, JSON.stringify(started.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (started.data as { id: string }).id,
+      signal,
     );
     expect(job.status).toBe("completed");
     expect(await stateOf(part)).toBe("trashed");
@@ -597,7 +603,9 @@ describe("a purge of a host", () => {
     expect(await stateOf(part)).toBe("trashed");
   });
 
-  it("counts a part a bulk purge took with its host, and is not refused for it", async () => {
+  it("counts a part a bulk purge took with its host, and is not refused for it", async ({
+    signal,
+  }) => {
     const tag = `parts-bulk-purge-${ctx.runId}`;
     const host = await note(tag);
     const part = await note(tag);
@@ -612,6 +620,7 @@ describe("a purge of a host", () => {
     expect(started.status, JSON.stringify(started.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (started.data as { id: string }).id,
+      signal,
     );
     expect(job.status).toBe("completed");
     expect(job.errored).toBe(0);

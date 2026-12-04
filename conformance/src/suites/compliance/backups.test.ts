@@ -99,7 +99,7 @@ async function ledger(working: MarfaClient, label: string, count: number) {
   return item.data.item.id;
 }
 
-async function contents(server: FreshServer) {
+async function contents(server: FreshServer, signal: AbortSignal) {
   const { operator, working } = clientsFor(server);
   const withRows = await ledger(working, "contents", 3);
   const note = await working.createItem({
@@ -125,6 +125,7 @@ async function contents(server: FreshServer) {
     const { result } = await runJob<{ remaining: number }>(
       operator,
       "blob-replicate",
+      signal,
     );
     if (result.remaining === 0) break;
   }
@@ -150,8 +151,10 @@ function sortedById<T extends { item?: { id: string }; edge?: { id: string } }>(
 }
 
 describe("a backup in the object store", () => {
-  it("puts one manifest in the prefix's backups folder for its instance, named for its created_at, and parts named for their bytes that together hold what an archive export with state any and files false holds for a key that reaches everything", async () => {
-    made = await contents(origin);
+  it("puts one manifest in the prefix's backups folder for its instance, named for its created_at, and parts named for their bytes that together hold what an archive export with state any and files false holds for a key that reaches everything", async ({
+    signal,
+  }) => {
+    made = await contents(origin, signal);
     const owner = ownerOf(origin);
     const run = await owner.runBackup();
     expect(run.status, JSON.stringify(run.error)).toBe(200);
@@ -545,6 +548,7 @@ describe("a backup taken while replication is held", () => {
       const checked = await runJob<{ struck: number }>(
         operator,
         "blob-integrity",
+        signal,
       );
       expect(checked.result.struck).toBe(1);
       expect((await health(server, operator)).backups).toMatchObject({
@@ -670,7 +674,11 @@ describe("the backup schedule", () => {
       expect((await mine.backupKeys()).length).toBe(1);
 
       expect((await health(server, operator)).status).toBe("ok");
-      const again = await runJob<{ outcome: string }>(operator, "backup");
+      const again = await runJob<{ outcome: string }>(
+        operator,
+        "backup",
+        signal,
+      );
       expect(again.result.outcome).toBe("unchanged");
       expect((await mine.backupKeys()).length).toBe(1);
 
@@ -678,7 +686,11 @@ describe("the backup schedule", () => {
         mcp_fetch_max_bytes: 40_000_000,
       });
       expect(changed.status, JSON.stringify(changed.error)).toBe(200);
-      const after = await runJob<{ outcome: string }>(operator, "backup");
+      const after = await runJob<{ outcome: string }>(
+        operator,
+        "backup",
+        signal,
+      );
       expect(after.result.outcome).toBe("put");
       expect((await mine.backupKeys()).length).toBe(2);
 
@@ -704,7 +716,11 @@ describe("the backup schedule", () => {
       const { operator } = clientsFor(server);
       const app = await registerApp(server, "content:read");
       await afterFirstScheduledBackup(server, signal);
-      const again = await runJob<{ outcome: string }>(operator, "backup");
+      const again = await runJob<{ outcome: string }>(
+        operator,
+        "backup",
+        signal,
+      );
       expect(again.result.outcome).toBe("unchanged");
 
       const given = await fetch(`${server.apiUrl}/app-vendors/app.backedup`, {
@@ -716,7 +732,11 @@ describe("the backup schedule", () => {
         body: JSON.stringify({ client_id: app.clientId }),
       });
       expect(given.status, await given.text()).toBe(200);
-      const after = await runJob<{ outcome: string }>(operator, "backup");
+      const after = await runJob<{ outcome: string }>(
+        operator,
+        "backup",
+        signal,
+      );
       expect(after.result.outcome).toBe("put");
       expect((await mine.backupKeys()).length).toBe(2);
     } finally {
@@ -740,14 +760,22 @@ describe("the backup schedule", () => {
       const before = (await mine.backupKeys()).length;
 
       // The witness: with nothing changed, the run puts nothing.
-      const idle = await runJob<{ outcome: string }>(operator, "backup");
+      const idle = await runJob<{ outcome: string }>(
+        operator,
+        "backup",
+        signal,
+      );
       expect(idle.result.outcome).toBe("unchanged");
 
       const written = await working.writeRows(id, "lines", {
         operations: [{ op: "put", values: { amount: 7 } }],
       });
       expect(written.status, JSON.stringify(written.error)).toBe(200);
-      const after = await runJob<{ outcome: string }>(operator, "backup");
+      const after = await runJob<{ outcome: string }>(
+        operator,
+        "backup",
+        signal,
+      );
       expect(after.result.outcome).toBe("put");
       expect((await mine.backupKeys()).length).toBe(before + 1);
     } finally {

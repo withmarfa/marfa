@@ -72,7 +72,7 @@ it.for(["create", "update", "delete", "delivery.redeliver"])(
       await server!.setFault(`hold:write=webhook.${action}@1`);
       const pending = send();
       try {
-        await server!.waitForHold("hold:write");
+        await server!.waitForHold("hold:write", signal);
         if (narrow)
           expect(
             (await admin.updateKey(key.data.id, { permissions: [] })).status,

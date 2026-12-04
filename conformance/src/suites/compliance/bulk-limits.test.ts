@@ -114,12 +114,13 @@ async function seedTagged(
 async function runToCompletion(
   runner: MarfaClient,
   input: BulkActionInput,
+  signal: AbortSignal,
 ): Promise<BulkActionResponse> {
   const res = await runner.bulkAction(input);
   expect(res.status, JSON.stringify(res.error)).toBe(202);
   const final = await runner.pollBulkActionToTerminal(
     (res.data as BulkActionJob).id,
-    { timeoutMs: 110_000 },
+    signal,
   );
   expect(final.status).toBe("completed");
   return final.result!;
@@ -391,7 +392,9 @@ describe("POST /items/bulk-actions match caps", () => {
 });
 
 describe("POST /items/bulk-actions body", () => {
-  it("refuses a body key the bulk-action operation does not declare, naming it", async () => {
+  it("refuses a body key the bulk-action operation does not declare, naming it", async ({
+    signal,
+  }) => {
     const tag = `limits-undeclared-${ctx.runId}`;
     const id = await noteWithTag(tag);
     const base = {
@@ -417,12 +420,16 @@ describe("POST /items/bulk-actions body", () => {
     }
 
     // The witness: the corrected body is accepted and runs.
-    const result = await runToCompletion(client, {
-      action: "transition",
-      state: "archived",
-      filter: { tags: [tag] },
-      max_items: 1,
-    });
+    const result = await runToCompletion(
+      client,
+      {
+        action: "transition",
+        state: "archived",
+        filter: { tags: [tag] },
+        max_items: 1,
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(1);
     expect((await client.getItem(id)).data.item.state).toBe("archived");
   });
@@ -482,7 +489,9 @@ describe("a bulk purge", () => {
     expect((served.data as BulkActionResponse).ids).toEqual([id]);
   });
 
-  it("lists a live item in a purge dry run, which the purge then leaves", async () => {
+  it("lists a live item in a purge dry run, which the purge then leaves", async ({
+    signal,
+  }) => {
     const tag = `limits-purge-live-${ctx.runId}`;
     const id = await noteWithTag(tag);
     const filter = { tags: [tag] };
@@ -496,11 +505,15 @@ describe("a bulk purge", () => {
     expect(dry.status, JSON.stringify(dry.error)).toBe(200);
     expect((dry.data as BulkActionResponse).ids).toEqual([id]);
 
-    const result = await runToCompletion(client, {
-      action: "purge",
-      confirm: "PURGE",
-      filter,
-    });
+    const result = await runToCompletion(
+      client,
+      {
+        action: "purge",
+        confirm: "PURGE",
+        filter,
+      },
+      signal,
+    );
     expect(result.succeeded).toBe(0);
     expect(result.errors).toEqual([
       expect.objectContaining({ id, code: "invalid_transition" }),
@@ -510,7 +523,9 @@ describe("a bulk purge", () => {
 });
 
 describe("a bulk-action job", () => {
-  it("lets instance.read and instance.maintain read and cancel any job", async () => {
+  it("lets instance.read and instance.maintain read and cancel any job", async ({
+    signal,
+  }) => {
     const tag = `limits-manager-${ctx.runId}`;
     await noteWithTag(tag);
     const queued = await client.bulkAction({
@@ -520,7 +535,7 @@ describe("a bulk-action job", () => {
     });
     expect(queued.status).toBe(202);
     const jobId = (queued.data as BulkActionJob).id;
-    const final = await client.pollBulkActionToTerminal(jobId);
+    const final = await client.pollBulkActionToTerminal(jobId, signal);
     expect(final.status).toBe("completed");
 
     const manager = getManagementClient();

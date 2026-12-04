@@ -32,11 +32,11 @@ beforeAll(async () => {
   });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-afterEach(async () => {
+afterEach(async ({ signal }) => {
   await server.clearFault();
   for (const id of queued.splice(0)) {
     await operator.bulkActionCancel(id);
-    await operator.pollBulkActionToTerminal(id);
+    await operator.pollBulkActionToTerminal(id, signal);
   }
 }, 120_000);
 
@@ -70,16 +70,17 @@ describe("an item changed after its job selected it", () => {
     make: (tag: string) => Promise<[string, string]>,
     job: (tag: string, ids: [string, string]) => Promise<string>,
     edit: (id: string) => Promise<void>,
+    signal: AbortSignal,
   ): Promise<{ tag: string; ids: [string, string]; ended: BulkActionJob }> {
     const tag = fresh("edited");
     const ids = await make(tag);
     await server.setFault(HOLD.claimed);
     const id = await job(tag, ids);
     queued.push(id);
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     await edit(ids[0]);
     await server.clearFault();
-    const ended = await working.pollBulkActionToTerminal(id);
+    const ended = await working.pollBulkActionToTerminal(id, signal);
     expect(ended.status, ended.error).toBe("completed");
     return { tag, ids, ended };
   }
@@ -139,7 +140,9 @@ describe("an item changed after its job selected it", () => {
     expect(ended.result?.errors?.[0]).toMatchObject({ id: edited, code });
   }
 
-  it("leaves an item updated after it was selected and reports it with the code its own update answers (update_properties)", async () => {
+  it("leaves an item updated after it was selected and reports it with the code its own update answers (update_properties)", async ({
+    signal,
+  }) => {
     const { ids, ended } = await editedWhileHeld(
       (tag) => notes(tag),
       (tag) =>
@@ -149,13 +152,16 @@ describe("an item changed after its job selected it", () => {
           filter: { tags: [tag] },
         }),
       retitle,
+      signal,
     );
     reportsOnlyTheEdited(ended, ids[0], "version_conflict");
     expect((await itemOf(ids[0])).item.properties.title).toBe("the person's");
     expect((await itemOf(ids[1])).item.properties.title).toBe("the job's");
   });
 
-  it("leaves an item edited after it was selected and reports it with the code its own tag change answers (update_tags)", async () => {
+  it("leaves an item edited after it was selected and reports it with the code its own tag change answers (update_tags)", async ({
+    signal,
+  }) => {
     const { ids, ended } = await editedWhileHeld(
       (tag) => notes(tag),
       (tag) =>
@@ -165,6 +171,7 @@ describe("an item changed after its job selected it", () => {
           filter: { tags: [tag] },
         }),
       retitle,
+      signal,
     );
     reportsOnlyTheEdited(ended, ids[0], "version_conflict");
     const [edited, left] = [await itemOf(ids[0]), await itemOf(ids[1])];
@@ -173,7 +180,9 @@ describe("an item changed after its job selected it", () => {
     expect(left.metadata.tags.some((t) => t.endsWith("-marked"))).toBe(true);
   });
 
-  it("leaves an item edited after it was selected and reports it with the code its own purge answers (purge)", async () => {
+  it("leaves an item edited after it was selected and reports it with the code its own purge answers (purge)", async ({
+    signal,
+  }) => {
     const { tag, ids, ended } = await editedWhileHeld(
       (tag) => notes(tag, "trashed"),
       (tag) =>
@@ -187,6 +196,7 @@ describe("an item changed after its job selected it", () => {
         await retitle(id);
         expect((await working.transitionItem(id, "trashed")).ok).toBe(true);
       },
+      signal,
     );
     reportsOnlyTheEdited(ended, ids[0], "version_conflict");
     const kept = await binned(tag, ids[0]);
@@ -194,7 +204,9 @@ describe("an item changed after its job selected it", () => {
     expect(await binned(tag, ids[1])).toBeUndefined();
   });
 
-  it("leaves an item moved out of its state after it was selected, and reports it invalid_transition (transition)", async () => {
+  it("leaves an item moved out of its state after it was selected, and reports it invalid_transition (transition)", async ({
+    signal,
+  }) => {
     const { tag, ids, ended } = await editedWhileHeld(
       (tag) => notes(tag, "archived"),
       (tag) =>
@@ -206,13 +218,16 @@ describe("an item changed after its job selected it", () => {
       async (id) => {
         expect((await working.transitionItem(id, "trashed")).ok).toBe(true);
       },
+      signal,
     );
     reportsOnlyTheEdited(ended, ids[0], "invalid_transition");
     expect(await binned(tag, ids[0])).toBeDefined();
     expect((await itemOf(ids[1])).item.state).toBe("active");
   });
 
-  it("leaves an item moved to a third type after it was selected, and reports it with the code its own move answers (type move)", async () => {
+  it("leaves an item moved to a third type after it was selected, and reports it with the code its own move answers (type move)", async ({
+    signal,
+  }) => {
     const types = await dealTypes();
     const { ids, ended } = await editedWhileHeld(
       async () => {
@@ -243,6 +258,7 @@ describe("an item changed after its job selected it", () => {
         });
         expect(r.ok, JSON.stringify(r.error)).toBe(true);
       },
+      signal,
     );
     reportsOnlyTheEdited(ended, ids[0], "version_conflict");
     expect((await itemOf(ids[0])).item.type).toBe(types.other);
@@ -251,7 +267,9 @@ describe("an item changed after its job selected it", () => {
 });
 
 describe("a type move held before its last step", () => {
-  it("rewrites no setting, and says why, when the type it moves to is gone by then", async () => {
+  it("rewrites no setting, and says why, when the type it moves to is gone by then", async ({
+    signal,
+  }) => {
     const types = await dealTypes();
     const made = await working.createItem({
       type: types.deal,
@@ -269,12 +287,12 @@ describe("a type move held before its last step", () => {
     expect(moved.status, JSON.stringify(moved.error)).toBe(202);
     const id = (moved.data as BulkActionJob).id;
     queued.push(id);
-    await server.waitForHold(HOLD.finishing);
+    await server.waitForHold(HOLD.finishing, signal);
     const gone = await working.deleteType(types.contract, true);
     expect(gone.ok, JSON.stringify(gone.error)).toBe(true);
     await server.clearFault();
 
-    const ended = await working.pollBulkActionToTerminal(id);
+    const ended = await working.pollBulkActionToTerminal(id, signal);
     expect(ended.status, ended.error).toBe("completed");
     // The witness that the move reached its last step with nothing left to keep it from rewriting.
     expect(ended.result).toMatchObject({
@@ -289,7 +307,9 @@ describe("a type move held before its last step", () => {
     expect(view.data.item.properties.query).toEqual({ types: [types.deal] });
   });
 
-  it("rewrites none of the settings, and says why, when one of them would be refused by then", async () => {
+  it("rewrites none of the settings, and says why, when one of them would be refused by then", async ({
+    signal,
+  }) => {
     const types = await dealTypes();
     const made = await working.createItem({
       type: types.deal,
@@ -327,12 +347,12 @@ describe("a type move held before its last step", () => {
     expect(moved.status, JSON.stringify(moved.error)).toBe(202);
     const id = (moved.data as BulkActionJob).id;
     queued.push(id);
-    await server.waitForHold(HOLD.finishing);
+    await server.waitForHold(HOLD.finishing, signal);
     const gone = await working.deleteEdgeType(linked);
     expect(gone.ok, JSON.stringify(gone.error)).toBe(true);
     await server.clearFault();
 
-    const ended = await working.pollBulkActionToTerminal(id);
+    const ended = await working.pollBulkActionToTerminal(id, signal);
     expect(ended.status, ended.error).toBe("completed");
     // The witness that the move reached its last step with every item moved and `to` registered.
     expect(ended.result).toMatchObject({
@@ -421,7 +441,9 @@ describe("a type move that names the dry run it was agreed from", () => {
   const named = (settings: TypeSetting[] | undefined): string[] =>
     (settings ?? []).map((one) => `${String(one.id)} ${one.field}`).sort();
 
-  it("rewrites only the settings its dry run listed, and answers each one made while it ran", async () => {
+  it("rewrites only the settings its dry run listed, and answers each one made while it ran", async ({
+    signal,
+  }) => {
     const types = await oneDeal();
     const shown = await setting("view", { types: [types.deal] });
     const folder = await setting("folder", { types: [types.deal] });
@@ -430,7 +452,7 @@ describe("a type move that names the dry run it was agreed from", () => {
 
     await server.setFault(HOLD.finishing);
     const id = await start(types.deal, types.contract, confirm);
-    await server.waitForHold(HOLD.finishing);
+    await server.waitForHold(HOLD.finishing, signal);
     const lateView = await setting("view", { types: [types.deal] });
     const lateHook = await hookOn(types.deal);
     // A term no move can rewrite, which would stop every setting if it were listed.
@@ -445,7 +467,7 @@ describe("a type move that names the dry run it was agreed from", () => {
     expect(placed.ok, JSON.stringify(placed.error)).toBe(true);
     await server.clearFault();
 
-    const ended = await working.pollBulkActionToTerminal(id);
+    const ended = await working.pollBulkActionToTerminal(id, signal);
     expect(ended.status, ended.error).toBe("completed");
     expect(ended.result).toMatchObject({
       succeeded: 1,
@@ -484,10 +506,10 @@ describe("a type move that names the dry run it was agreed from", () => {
     const plain = await oneDeal();
     await server.setFault(HOLD.finishing);
     const unconfirmed = await start(plain.deal, plain.contract);
-    await server.waitForHold(HOLD.finishing);
+    await server.waitForHold(HOLD.finishing, signal);
     const met = await setting("view", { types: [plain.deal] });
     await server.clearFault();
-    const done = await working.pollBulkActionToTerminal(unconfirmed);
+    const done = await working.pollBulkActionToTerminal(unconfirmed, signal);
     expect(done.status, done.error).toBe("completed");
     expect(done.result).not.toHaveProperty("settings_left");
     expect((await settingsOf(met)).query).toEqual({ types: [plain.contract] });
@@ -496,7 +518,9 @@ describe("a type move that names the dry run it was agreed from", () => {
   const refusedOf = (settings: TypeSetting[] | undefined) =>
     (settings ?? []).filter((one) => one.error !== undefined);
 
-  it("leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings", async () => {
+  it("leaves a listed folder it can't rewrite, says why, and rewrites the other listed settings", async ({
+    signal,
+  }) => {
     // The folder gains a default of the old type while the move is held,
     // which the folder refuses beside a query naming only the new one.
     async function movedPastADefault(confirmed: boolean) {
@@ -509,7 +533,7 @@ describe("a type move that names the dry run it was agreed from", () => {
         : undefined;
       await server.setFault(HOLD.finishing);
       const id = await start(types.deal, types.contract, confirm);
-      await server.waitForHold(HOLD.finishing);
+      await server.waitForHold(HOLD.finishing, signal);
       const read = await working.getItem(folder);
       const changed = await working.updateFolder(folder, {
         defaults: { type: types.deal },
@@ -517,7 +541,7 @@ describe("a type move that names the dry run it was agreed from", () => {
       });
       expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
       await server.clearFault();
-      const ended = await working.pollBulkActionToTerminal(id);
+      const ended = await working.pollBulkActionToTerminal(id, signal);
       expect(ended.status, ended.error).toBe("completed");
       return { types, view, folder, hook, ended };
     }
@@ -560,7 +584,9 @@ describe("a type move that names the dry run it was agreed from", () => {
     });
   });
 
-  it("leaves a listed view a move can no longer rewrite, and rewrites the other listed settings", async () => {
+  it("leaves a listed view a move can no longer rewrite, and rewrites the other listed settings", async ({
+    signal,
+  }) => {
     const types = await oneDeal();
     const shown = await setting("view", { types: [types.deal] });
     const changed = await setting("view", {
@@ -570,7 +596,7 @@ describe("a type move that names the dry run it was agreed from", () => {
 
     await server.setFault(HOLD.finishing);
     const id = await start(types.deal, types.contract, confirm);
-    await server.waitForHold(HOLD.finishing);
+    await server.waitForHold(HOLD.finishing, signal);
     const filter = `type starts_with "${types.deal.slice(0, -1)}"`;
     const read = await working.getItem(changed);
     const edited = await working.updateView(changed, {
@@ -580,7 +606,7 @@ describe("a type move that names the dry run it was agreed from", () => {
     expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
     await server.clearFault();
 
-    const ended = await working.pollBulkActionToTerminal(id);
+    const ended = await working.pollBulkActionToTerminal(id, signal);
     expect(ended.status, ended.error).toBe("completed");
     expect(ended.result).toMatchObject({
       remaining: 0,
@@ -604,14 +630,16 @@ describe("a type move that names the dry run it was agreed from", () => {
     expect((await settingsOf(changed)).query).toEqual({ filter });
   });
 
-  it("takes a second move naming the same confirm while nothing differs, and refuses one once something does", async () => {
+  it("takes a second move naming the same confirm while nothing differs, and refuses one once something does", async ({
+    signal,
+  }) => {
     const types = await oneDeal();
     const shown = await setting("view", { types: [types.deal] });
     const confirm = await confirmOf(types.deal, types.contract);
 
     await server.setFault(HOLD.claimed);
     const first = await start(types.deal, types.contract, confirm);
-    await server.waitForHold(HOLD.claimed);
+    await server.waitForHold(HOLD.claimed, signal);
     const second = await start(types.deal, types.contract, confirm);
     const late = await setting("view", { types: [types.deal] });
     const third = await working.moveType(types.deal, {
@@ -623,7 +651,7 @@ describe("a type move that names the dry run it was agreed from", () => {
     await server.clearFault();
 
     for (const id of [first, second]) {
-      const ended = await working.pollBulkActionToTerminal(id);
+      const ended = await working.pollBulkActionToTerminal(id, signal);
       expect(ended.status, ended.error).toBe("completed");
       expect(named(ended.result?.settings_left)).toEqual([
         `${late} query.types`,
@@ -641,7 +669,11 @@ describe("a purge whose items take their parts with them", () => {
   const PARTS = 5;
   const BODY = "x".repeat(1_024);
 
-  async function trashedHosts(tag: string, parts: number): Promise<void> {
+  async function trashedHosts(
+    tag: string,
+    parts: number,
+    signal: AbortSignal,
+  ): Promise<void> {
     const hosts = await working.bulkItems({
       atomic: true,
       items: Array.from({ length: HOSTS }, (_, at) => ({
@@ -672,6 +704,7 @@ describe("a purge whose items take their parts with them", () => {
         state: "trashed",
         filter: { tags: [tag] },
       }),
+      signal,
     );
     expect(binned.status, binned.error).toBe("completed");
   }
@@ -698,29 +731,35 @@ describe("a purge whose items take their parts with them", () => {
     return listed.data.data.length > 0;
   }
 
-  async function purged(tag: string): Promise<BulkActionJob> {
+  async function purged(
+    tag: string,
+    signal: AbortSignal,
+  ): Promise<BulkActionJob> {
     const ended = await working.pollBulkActionToTerminal(
       await queue(working, {
         action: "purge",
         confirm: "PURGE",
         filter: { tags: [tag], state: "trashed" },
       }),
+      signal,
     );
     expect(ended.status, ended.error).toBe("completed");
     expect(ended).toMatchObject({ matched: HOSTS, succeeded: HOSTS });
     return ended;
   }
 
-  it("purges the hosts and their parts over more than one transaction", async () => {
+  it("purges the hosts and their parts over more than one transaction", async ({
+    signal,
+  }) => {
     const bare = fresh("hosts-bare");
-    await trashedHosts(bare, 0);
+    await trashedHosts(bare, 0, signal);
     // The witness: the same hosts without parts are purged in one chunk.
-    expect(await chunksOf((await purged(bare)).id)).toEqual([HOSTS]);
+    expect(await chunksOf((await purged(bare, signal)).id)).toEqual([HOSTS]);
 
     const tag = fresh("hosts-with-parts");
-    await trashedHosts(tag, PARTS);
+    await trashedHosts(tag, PARTS, signal);
     expect(await partsBinned(tag)).toBe(true);
-    const chunks = await chunksOf((await purged(tag)).id);
+    const chunks = await chunksOf((await purged(tag, signal)).id);
     expect(chunks.length).toBeGreaterThan(1);
     expect(chunks.at(-1)).toBe(HOSTS);
     expect(await partsBinned(tag)).toBe(false);

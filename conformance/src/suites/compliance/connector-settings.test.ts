@@ -676,7 +676,7 @@ describe("the connector's own settings", () => {
   it(
     "refuses the connector's settings 401 when its key is revoked while the read waits",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       const name = `waiting-${fresh()}`;
       await installed(owner, name);
       expect(
@@ -692,7 +692,7 @@ describe("the connector's own settings", () => {
         const waiting = connector.client.readOwnConnectorSettings(
           connector.registration,
         );
-        await origin.waitForHold("hold:connector-settings");
+        await origin.waitForHold("hold:connector-settings", signal);
         const next = await connectorKey(origin, host, name);
         await origin.clearFault("hold:connector-settings");
         const refused = await waiting;
@@ -704,7 +704,7 @@ describe("the connector's own settings", () => {
         expect(successor.status, JSON.stringify(successor.error)).toBe(201);
         await origin.setFault("hold:connector-settings");
         const control = next.client.readOwnConnectorSettings(successor.data.id);
-        await origin.waitForHold("hold:connector-settings");
+        await origin.waitForHold("hold:connector-settings", signal);
         await origin.clearFault("hold:connector-settings");
         expect((await control).status).toBe(200);
       } finally {

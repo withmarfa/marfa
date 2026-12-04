@@ -17,6 +17,8 @@ import {
   longParagraph,
 } from "../../utils/office-documents.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 const MIB = 1024 * 1024;
 
 let server: FreshServer;
@@ -36,6 +38,8 @@ function clients(): void {
 }
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("enrichment-reading", {
     ...QUIET_SCHEDULE,
     // A second store would keep the copy a test takes from the disk.
@@ -49,11 +53,11 @@ beforeAll(async () => {
   });
   clients();
   // Every sweep below is run by hand, so the scheduler's first one is spent here.
-  await quiet(server, ["enrichment-sweep"]);
+  await quiet(server, ["enrichment-sweep"], signal);
   const root = await client.root();
   expect(root.status).toBe(200);
   unread = root.data.unread_types;
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server?.stop();
@@ -64,11 +68,14 @@ async function restart(env: Record<string, string>): Promise<void> {
   clients();
 }
 
-async function drained(env: Record<string, string>): Promise<void> {
+async function drained(
+  env: Record<string, string>,
+  signal: AbortSignal,
+): Promise<void> {
   await restart(env);
   let left: unknown[];
   do {
-    left = Object.values((await sweep()) as Record<string, number>);
+    left = Object.values((await sweep(signal)) as Record<string, number>);
   } while (left.some((count) => count !== 0));
 }
 
@@ -176,8 +183,8 @@ async function asked(id: string): Promise<Record<string, unknown>> {
   }
 }
 
-async function sweep() {
-  const run = await runJob(server, "enrichment-sweep");
+async function sweep(signal: AbortSignal) {
+  const run = await runJob(server, "enrichment-sweep", signal);
   expect(run.outcome, run.error ?? "").toBe("succeeded");
   return run.result;
 }
@@ -192,7 +199,9 @@ const notRead = (reason: string, limit?: string) => ({
 });
 
 describe("what a file item says became of its bytes", () => {
-  it("names the types it reads no text from, at the root and in its log", async () => {
+  it("names the types it reads no text from, at the root and in its log", async ({
+    signal,
+  }) => {
     const lines = (await server.output()).split("\n");
     const picture = await fileItem(
       readFileSync(
@@ -201,7 +210,7 @@ describe("what a file item says became of its bytes", () => {
       "image/png",
       "core.file.image",
     );
-    await sweep();
+    await sweep(signal);
     const text = (await answer(picture)).item.properties.extracted_text;
 
     if (unread.length === 0) {
@@ -219,7 +228,9 @@ describe("what a file item says became of its bytes", () => {
     }
   }, 240_000);
 
-  it("says a file is waiting, then read, and says nothing unless asked", async () => {
+  it("says a file is waiting, then read, and says nothing unless asked", async ({
+    signal,
+  }) => {
     const text = await fileItem(Buffer.from("a quokka"), "text/plain");
     const blank = await fileItem(
       blankPicture(200),
@@ -236,7 +247,7 @@ describe("what a file item says became of its bytes", () => {
     expect((await asked(text)).reading).toEqual(waiting);
     expect(await reading(note.data.item.id)).toBeUndefined();
 
-    await sweep();
+    await sweep(signal);
 
     expect(await asked(text)).not.toHaveProperty("reading");
 
@@ -267,7 +278,7 @@ describe("what a file item says became of its bytes", () => {
     );
   }, 240_000);
 
-  it("names why a file was not read", async () => {
+  it("names why a file was not read", async ({ signal }) => {
     const archive = await fileItem(
       Buffer.from("PK not read"),
       "application/zip",
@@ -294,9 +305,11 @@ describe("what a file item says became of its bytes", () => {
     const lost = await fileItem(lostBytes, "text/plain");
     const lostHash = (await answer(lost)).item.properties.blob_ref as string;
     await server.setFault(`lose:blob=${lostHash}`);
-    expect((await runJob(server, "blob-integrity")).outcome).toBe("succeeded");
+    expect((await runJob(server, "blob-integrity", signal)).outcome).toBe(
+      "succeeded",
+    );
 
-    await sweep();
+    await sweep(signal);
 
     expect(await reading(archive)).toEqual(notRead("unsupported"));
     expect(await reading(locked)).toEqual(
@@ -317,7 +330,7 @@ describe("what a file item says became of its bytes", () => {
     expect(await reading(lost)).toEqual(notRead("missing"));
     expect(await reading(broken)).toEqual(waiting);
 
-    await sweep();
+    await sweep(signal);
     expect(await reading(broken)).toEqual(notRead("failed"));
 
     await server.clearFault();
@@ -326,11 +339,13 @@ describe("what a file item says became of its bytes", () => {
     });
     expect(await reading(inflates)).toEqual(waiting);
     expect(await reading(locked)).not.toEqual(waiting);
-    await sweep();
+    await sweep(signal);
     expect(await reading(inflates)).toEqual(read);
   }, 240_000);
 
-  it("says a file already holding what a reading gives was filled", async () => {
+  it("says a file already holding what a reading gives was filled", async ({
+    signal,
+  }) => {
     const given = { extracted_text: "the client's own words" };
     const holding = async (bytes: Uint8Array, mime: string) => {
       const hash = await upload(bytes, mime);
@@ -352,7 +367,7 @@ describe("what a file item says became of its bytes", () => {
     // The witness: the same sweep reads a file that holds nothing yet.
     const empty = await fileItem(Buffer.from("opened"), "text/plain");
 
-    await sweep();
+    await sweep(signal);
     expect(await reading(empty)).toEqual(read);
     expect(await reading(locked)).toEqual(filled);
     expect(await reading(plain)).toEqual(filled);
@@ -360,26 +375,30 @@ describe("what a file item says became of its bytes", () => {
     expect(await reading(gaveUp)).toEqual(waiting);
     expect((await asked(gaveUp)).reading).toEqual(waiting);
     await fill(gaveUp, given);
-    await sweep();
+    await sweep(signal);
     expect(await reading(gaveUp)).toEqual(filled);
     expect(await asked(gaveUp)).not.toHaveProperty("reading");
   }, 240_000);
 
-  it("says filled of a file once read that has nothing left to give", async () => {
+  it("says filled of a file once read that has nothing left to give", async ({
+    signal,
+  }) => {
     const id = await fileItem(
       Buffer.from("read, then relabeled"),
       "text/plain",
     );
-    await sweep();
+    await sweep(signal);
     expect(await reading(id)).toEqual(read);
 
     await fill(id, { mime_type: "text/markdown" });
     expect(await reading(id)).toEqual(waiting);
-    await sweep();
+    await sweep(signal);
     expect(await reading(id)).toEqual(filled);
   }, 240_000);
 
-  it("says a file of a type no build reads text from is unsupported", async () => {
+  it("says a file of a type no build reads text from is unsupported", async ({
+    signal,
+  }) => {
     const sound = await fileItem(wav(1), "audio/wav", "core.file.audio");
     const video = await fileItem(Buffer.from("no film"), "video/mp4");
     const heic = await fileItem(Buffer.from("no heic"), "image/heic");
@@ -418,14 +437,16 @@ describe("what a file item says became of its bytes", () => {
     const unsupported = all.map(() => notRead("unsupported"));
 
     expect(await Promise.all(all.map(reading))).toEqual(unsupported);
-    await sweep();
+    await sweep(signal);
     // The witness: the sweep did reach the sound, and took its length.
     expect((await answer(sound)).item.properties.duration).toBe(1);
     expect(await Promise.all(all.map(reading))).toEqual(unsupported);
   }, 240_000);
 
-  it("counts a picture whose text was skipped as skipped", async () => {
-    await drained({ MARFA_ENRICHMENT_OCR_ENABLED: "false" });
+  it("counts a picture whose text was skipped as skipped", async ({
+    signal,
+  }) => {
+    await drained({ MARFA_ENRICHMENT_OCR_ENABLED: "false" }, signal);
     const picture = await fileItem(
       blankPicture(201),
       "image/png",
@@ -438,7 +459,11 @@ describe("what a file item says became of its bytes", () => {
     );
     const text = await fileItem(Buffer.from("a wombat"), "text/plain");
 
-    expect(await sweep()).toEqual({ extracted: 1, skipped: 2, failed: 0 });
+    expect(await sweep(signal)).toEqual({
+      extracted: 1,
+      skipped: 2,
+      failed: 0,
+    });
 
     expect(await reading(drawing)).toEqual(notRead("unsupported"));
     expect(await reading(picture)).toEqual(notRead("ocr"));
@@ -446,9 +471,9 @@ describe("what a file item says became of its bytes", () => {
     expect(await reading(text)).toEqual(read);
   }, 240_000);
 
-  it("says a file is not read while enrichment is off", async () => {
+  it("says a file is not read while enrichment is off", async ({ signal }) => {
     const before = await fileItem(Buffer.from("read before"), "text/plain");
-    await sweep();
+    await sweep(signal);
     await restart({ MARFA_ENRICHMENT_ENABLED: "false" });
     const after = await fileItem(Buffer.from("added while off"), "text/plain");
 
@@ -492,8 +517,10 @@ describe("what a file item says became of its bytes", () => {
     expect(await reading(id)).toEqual(notRead("not_lent"));
   }, 120_000);
 
-  it("says waiting while the last attempt is read, and failed once it is spent", async () => {
-    await drained({ MARFA_ENRICHMENT_MAX_ATTEMPTS: "1" });
+  it("says waiting while the last attempt is read, and failed once it is spent", async ({
+    signal,
+  }) => {
+    await drained({ MARFA_ENRICHMENT_MAX_ATTEMPTS: "1" }, signal);
     const interrupted = await fileItem(
       Buffer.from("the server stops on this one"),
       "text/plain",
@@ -502,7 +529,7 @@ describe("what a file item says became of its bytes", () => {
     const sweeping = operator
       .runHousekeeping("enrichment-sweep")
       .catch(() => undefined);
-    await server.waitForHold("hold:blob-read");
+    await server.waitForHold("hold:blob-read", signal);
 
     expect(await reading(interrupted)).toEqual(waiting);
 

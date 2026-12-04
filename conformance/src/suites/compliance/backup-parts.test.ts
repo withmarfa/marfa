@@ -614,7 +614,9 @@ function partsSuite(make: () => Place, folder: boolean) {
 
   if (!folder) return;
 
-  it("lists no backup whose manifest was not written, deletes no part while that manifest may still land, and the next run stores only the parts it lacks", async () => {
+  it("lists no backup whose manifest was not written, deletes no part while that manifest may still land, and the next run stores only the parts it lacks", async ({
+    signal,
+  }) => {
     const owner = ownerOf(origin);
     const listed = async () =>
       (await owner.listBackups()).data.data.map((backup) => backup.name);
@@ -624,7 +626,7 @@ function partsSuite(make: () => Place, folder: boolean) {
 
     await origin.setFault("hold:backup:put");
     const failing = owner.runBackup();
-    await origin.waitForHold("hold:backup:put");
+    await origin.waitForHold("hold:backup:put", signal);
     await origin.setFault("fail:backup-folder-write");
     await origin.clearFault("hold:backup:put");
     const failed = await failing;

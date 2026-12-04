@@ -17,6 +17,8 @@ import {
 import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
+const BOOT_HOOK_MS = FRESH_SERVER_TIMEOUT_MS + 60_000;
+
 // A server of its own, because a delivery's age is the one thing no request can set: each case moves the server's clock forward through the target interface. The audit retention is pinned so the edges are written against a number the file chose, and no cleanup job is due however far the clock goes, so a sweep runs only when the file runs it.
 const RETENTION_DAYS = 30;
 const MINUTE_MS = 60_000;
@@ -29,14 +31,16 @@ let receiver: Receiver;
 let answer = 400;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("webhook-history", {
     ...QUIET_SCHEDULE,
     MARFA_AUDIT_RETENTION_DAYS: String(RETENTION_DAYS),
   });
   clock = movedClock(server);
   receiver = await startReceiver({ status: () => answer });
-  await quiet(server, ["audit-cleanup"]);
-}, FRESH_SERVER_TIMEOUT_MS + 60_000);
+  await quiet(server, ["audit-cleanup"], signal);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await receiver?.close();

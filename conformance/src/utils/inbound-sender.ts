@@ -163,7 +163,7 @@ interface Faultable {
   apiUrl: string;
   setFault(spec: string): Promise<void>;
   clearFault(name?: string): Promise<void>;
-  waitForHold(name: string): Promise<void>;
+  waitForHold(name: string, signal: AbortSignal): Promise<void>;
 }
 
 export async function openCounted(
@@ -171,6 +171,7 @@ export async function openCounted(
   path: string,
   declared: number,
   first: Buffer | string,
+  signal: AbortSignal,
 ): Promise<OpenBody> {
   await server.setFault("hold:inbound-reserved=1");
   const body = openBody(server.apiUrl, path, declared, first);
@@ -179,9 +180,17 @@ export async function openCounted(
       `the body was answered ${String(answer.status)} before its bytes were counted`,
     );
   });
+  const raced = new AbortController();
   try {
-    await Promise.race([server.waitForHold("hold:inbound-reserved"), refused]);
+    await Promise.race([
+      server.waitForHold(
+        "hold:inbound-reserved",
+        AbortSignal.any([signal, raced.signal]),
+      ),
+      refused,
+    ]);
   } finally {
+    raced.abort();
     refused.catch(() => undefined);
     await server.clearFault("hold:inbound-reserved");
   }

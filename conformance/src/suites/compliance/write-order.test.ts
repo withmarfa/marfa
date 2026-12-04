@@ -47,7 +47,9 @@ async function register(id: string, parent?: string) {
   expect(made.status, JSON.stringify(made.error)).toBe(201);
 }
 
-it("judges an item update after a trash against the trashed item", async () => {
+it("judges an item update after a trash against the trashed item", async ({
+  signal,
+}) => {
   const item = await note("before trash");
   const update = () =>
     client.updateItem(item.id, {
@@ -56,7 +58,7 @@ it("judges an item update after a trash against the trashed item", async () => {
     });
   await server.setFault("hold:write=item.update@1");
   const pending = update();
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect((await client.deleteItem(item.id)).status).toBe(200);
   await server.clearFault("hold:write");
   const refused = await pending;
@@ -76,7 +78,9 @@ it("judges an item update after a trash against the trashed item", async () => {
   ).toBe(200);
 });
 
-it("judges an exact item update after a move against the current version", async () => {
+it("judges an exact item update after a move against the current version", async ({
+  signal,
+}) => {
   const item = await note("before move");
   const update = () =>
     client.updateItem(item.id, {
@@ -86,7 +90,7 @@ it("judges an exact item update after a move against the current version", async
     });
   await server.setFault("hold:write=item.update@1");
   const pending = update();
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect(
     (
       await client.updateItem(item.id, {
@@ -106,7 +110,9 @@ it("judges an exact item update after a move against the current version", async
   );
 });
 
-it("judges an item update after retyping against the current type", async () => {
+it("judges an item update after retyping against the current type", async ({
+  signal,
+}) => {
   await register(id("order_before"));
   await register(id("order_after"));
   const item = await note("before retype", id("order_before"));
@@ -137,7 +143,7 @@ it("judges an item update after retyping against the current type", async () => 
     version: 2,
     properties: { body: "refused" },
   });
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect(
     (
       await client.updateItem(item.id, {
@@ -156,7 +162,9 @@ it("judges an item update after retyping against the current type", async () => 
   );
 });
 
-it("refuses a child whose parent was deleted while registration waited", async () => {
+it("refuses a child whose parent was deleted while registration waited", async ({
+  signal,
+}) => {
   await register(id("order_parent"));
   await server.setFault("hold:write=type.register@1");
   const pending = client.registerType({
@@ -164,7 +172,7 @@ it("refuses a child whose parent was deleted while registration waited", async (
     parent: id("order_parent"),
     fields: {},
   });
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect((await client.deleteType(id("order_parent"))).status).toBe(200);
   await server.clearFault("hold:write");
   const refused = await pending;
@@ -175,11 +183,11 @@ it("refuses a child whose parent was deleted while registration waited", async (
   await register(id("order_child"), id("order_parent"));
 });
 
-it("refuses a parent deletion after a child registers", async () => {
+it("refuses a parent deletion after a child registers", async ({ signal }) => {
   await register(id("order_delete_parent"));
   await server.setFault("hold:write=type.delete@1");
   const pending = client.deleteType(id("order_delete_parent"));
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   await register(id("order_delete_child"), id("order_delete_parent"));
   await server.clearFault("hold:write");
   const refused = await pending;
@@ -189,7 +197,9 @@ it("refuses a parent deletion after a child registers", async () => {
   expect((await client.deleteType(id("order_delete_parent"))).status).toBe(200);
 });
 
-it("refuses the second reparent that would close a loop", async () => {
+it("refuses the second reparent that would close a loop", async ({
+  signal,
+}) => {
   await register(id("order_loop_a"));
   await register(id("order_loop_b"));
   await server.setFault("hold:write=type.replace@1");
@@ -197,7 +207,7 @@ it("refuses the second reparent that would close a loop", async () => {
     fields,
     parent: id("order_loop_b"),
   });
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect(
     (
       await client.replaceType(id("order_loop_b"), {
@@ -221,11 +231,13 @@ it("refuses the second reparent that would close a loop", async () => {
   ).toBe(200);
 });
 
-it("counts an item that lands before a waiting type deletion", async () => {
+it("counts an item that lands before a waiting type deletion", async ({
+  signal,
+}) => {
   await register(id("order_in_use"));
   await server.setFault("hold:write=type.delete@1");
   const pending = client.deleteType(id("order_in_use"));
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   await note("count me", id("order_in_use"));
   await server.clearFault("hold:write");
   const refused = await pending;
@@ -233,14 +245,16 @@ it("counts an item that lands before a waiting type deletion", async () => {
   expect(refused.error?.error.code).toBe("type_in_use");
 });
 
-it("refuses an item whose type was deleted before its write starts", async () => {
+it("refuses an item whose type was deleted before its write starts", async ({
+  signal,
+}) => {
   await register(id("order_gone"));
   await server.setFault("hold:write=item.create@1");
   const pending = client.createItem({
     type: id("order_gone"),
     properties: { body: "too late" },
   });
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect((await client.deleteType(id("order_gone"))).status).toBe(200);
   await server.clearFault("hold:write");
   const refused = await pending;
@@ -250,7 +264,9 @@ it("refuses an item whose type was deleted before its write starts", async () =>
   await note("too late", id("order_gone"));
 });
 
-it("refuses edge creation after its from item is retyped outside write reach", async () => {
+it("refuses edge creation after its from item is retyped outside write reach", async ({
+  signal,
+}) => {
   await register(id("edge_before"));
   await register(id("edge_after"));
   const source = await note("edge source", id("edge_before"));
@@ -281,7 +297,7 @@ it("refuses edge creation after its from item is retyped outside write reach", a
   expect((await limited.deleteEdge(witness.data.edge.id)).status).toBe(200);
   await server.setFault("hold:write=edge.create@1");
   const pending = limited.createEdge(body);
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   expect(
     (
       await client.updateItem(source.id, {
@@ -319,7 +335,7 @@ it("announces the moved endpoints when a waiting delete removes the edge", async
     expect(made.status).toBe(201);
     await server.setFault("hold:write=edge.delete@1");
     const pending = client.deleteEdge(made.data.edge.id);
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     const moved = await client.updateEdge(made.data.edge.id, {
       version: made.data.edge.version,
       to_id: second.id,
@@ -349,11 +365,13 @@ it("announces the moved endpoints when a waiting delete removes the edge", async
   });
 });
 
-it("clears a write hold across restart and can arm it again", async () => {
+it("clears a write hold across restart and can arm it again", async ({
+  signal,
+}) => {
   await register(id("order_before_restart"));
   await server.setFault("hold:write=type.delete@1");
   const interrupted = client.deleteType(id("order_before_restart"));
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   const ended = await server.restart();
   expect(ended.code).toBe(0);
   await interrupted;
@@ -365,14 +383,14 @@ it("clears a write hold across restart and can arm it again", async () => {
   await register(id("order_restart"));
   await server.setFault("hold:write=type.delete@1");
   const pending = client.deleteType(id("order_restart"));
-  await server.waitForHold("hold:write");
+  await server.waitForHold("hold:write", signal);
   await server.clearFault();
   expect((await pending).status).toBe(200);
 });
 
 it(
   "stops with a held request after the fixture's wait times out",
-  async () => {
+  async ({ signal }) => {
     const own = await bootFreshServer("write-order-stop", DISK_ONLY);
     try {
       const writer = new MarfaClient({
@@ -384,10 +402,10 @@ it(
         type: "core.note",
         properties: { body: "held at teardown" },
       });
-      await own.waitForHold("hold:write");
-      await expect(own.waitForHold("hold:write", 2, 1)).rejects.toThrow(
-        "1 of 2 callers",
-      );
+      await own.waitForHold("hold:write", signal);
+      await expect(
+        own.waitForHold("hold:write", AbortSignal.timeout(1), 2),
+      ).rejects.toThrow("1 of 2 did");
       await own.stop();
       await pending;
       await own.stop();

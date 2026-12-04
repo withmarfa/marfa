@@ -60,9 +60,9 @@ async function note(label: string): Promise<string> {
 }
 
 describe("several streams held at one point", () => {
-  it.each([["stream-head"], ["stream-replay"]] as const)(
+  it.for([["stream-head"], ["stream-replay"]] as const)(
     "all go on when the hold at %s is cleared, and each receives what was written meanwhile",
-    async (point) => {
+    async ([point], { signal }) => {
       const name = `hold:${point}`;
       await server.setFault(name);
       // A hold at the replay is reached only by a stream that resumes.
@@ -71,7 +71,7 @@ describe("several streams held at one point", () => {
       const two = await open(resume);
       const three = await open(resume);
       const count = 3;
-      await server.waitForHold(name, count);
+      await server.waitForHold(name, signal, count);
       expect(await faultWaiting(server, name)).toBe(count);
 
       const written = await note(`written-while-held-at-${point}`);
@@ -90,16 +90,17 @@ describe("several streams held at one point", () => {
 });
 
 describe("a client that leaves while its stream is held", () => {
-  it.each([
+  it.for([
     ["stream-head", {}],
     ["stream-replay", { lastEventId: "0" }],
   ] as const)(
     "leaves the server whole when %s is released after it left: %j",
-    async (point, options) => {
+    { timeout: FRESH_SERVER_TIMEOUT_MS },
+    async ([point, options], { signal }) => {
       const name = `hold:${point}`;
       await server.setFault(name);
       const tap = await open({ ...options });
-      await server.waitForHold(name);
+      await server.waitForHold(name, signal);
       await tap.close();
       await server.clearFault(name);
       expect(await faultWaiting(server, name)).toBeUndefined();
@@ -112,15 +113,16 @@ describe("a client that leaves while its stream is held", () => {
         "the write on the later stream",
       );
     },
-    FRESH_SERVER_TIMEOUT_MS,
   );
 });
 
 describe("a stop while a stream is held", () => {
-  it("ends the held stream with server_stopping and exits with status 0, the hold being released as the stop begins", async () => {
+  it("ends the held stream with server_stopping and exits with status 0, the hold being released as the stop begins", async ({
+    signal,
+  }) => {
     await stopped.setFault("hold:stream-replay");
     const tap = await open({ lastEventId: "0" }, stopped);
-    await stopped.waitForHold("hold:stream-replay");
+    await stopped.waitForHold("hold:stream-replay", signal);
 
     stopped.signal("SIGTERM");
     await tap.untilClosed();
@@ -136,11 +138,11 @@ describe("a stop while a stream is held", () => {
 
   it(
     "stops through the harness with a hold still armed",
-    async () => {
+    async ({ signal }) => {
       const own = await bootFreshServer("stream-hold-edges-harness-stop");
       await own.setFault("hold:stream-head");
       const tap = await tapStream(own.apiUrl, own.workingKey);
-      await own.waitForHold("hold:stream-head");
+      await own.waitForHold("hold:stream-head", signal);
       // The harness clears the fault before it stops the server, so a stream
       // waiting at the point does not keep the stop waiting.
       await own.stop();

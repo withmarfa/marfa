@@ -36,7 +36,7 @@ function ownerOf(server: FreshServer): MarfaClient {
   });
 }
 
-async function fileInTheBucket(words: string) {
+async function fileInTheBucket(words: string, signal: AbortSignal) {
   const { operator, working } = clientsFor(origin);
   const bytes = bytesOf(words, 4096);
   const uploaded = await working.uploadBlob(bytes, "text/plain");
@@ -50,6 +50,7 @@ async function fileInTheBucket(words: string) {
     const { result } = await runJob<{ remaining: number }>(
       operator,
       "blob-replicate",
+      signal,
     );
     if (result.remaining === 0) break;
   }
@@ -62,8 +63,10 @@ async function fileInTheBucket(words: string) {
 }
 
 describe("a restore of files the archive names and does not carry", () => {
-  it("takes each file from the object store it was kept in, checked against its name, and records the copy", async () => {
-    const one = await fileInTheBucket("kept in the bucket");
+  it("takes each file from the object store it was kept in, checked against its name, and records the copy", async ({
+    signal,
+  }) => {
+    const one = await fileInTheBucket("kept in the bucket", signal);
     const archive = await (
       await everythingClient(origin)
     ).exportArchive({ files: "false" });
@@ -128,8 +131,13 @@ describe("a restore of files the archive names and does not carry", () => {
     expect(restored.data.imported).toBe(1);
   });
 
-  it("answers nothing in blobs_missing on an instance that holds every file the archive names", async () => {
-    const held = await fileInTheBucket("held by the instance that exported it");
+  it("answers nothing in blobs_missing on an instance that holds every file the archive names", async ({
+    signal,
+  }) => {
+    const held = await fileInTheBucket(
+      "held by the instance that exported it",
+      signal,
+    );
     const archive = await (
       await everythingClient(origin)
     ).exportArchive({ files: "false" });

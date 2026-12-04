@@ -85,6 +85,7 @@ export function diskPath(server: FreshServer, hash: string): string {
 export async function runJob<T = Record<string, number>>(
   operator: MarfaClient,
   name: string,
+  signal: AbortSignal,
   ending: "succeeded" | "failed" | "either" = "succeeded",
 ): Promise<{
   result: T;
@@ -93,25 +94,25 @@ export async function runJob<T = Record<string, number>>(
   started_at: string;
   finished_at: string;
 }> {
-  for (let i = 0; i < 50; i++) {
-    const res = await operator.runHousekeeping(name);
-    if (res.status === 409) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      continue;
-    }
-    expect(res.status, `${name}: ${JSON.stringify(res.error)}`).toBe(200);
-    if (ending !== "either") {
-      expect(res.data.outcome, res.data.error ?? "").toBe(ending);
-    }
-    return {
-      result: res.data.result as T,
-      outcome: res.data.outcome,
-      error: res.data.error ?? null,
-      started_at: res.data.started_at,
-      finished_at: res.data.finished_at,
-    };
-  }
-  throw new Error(`${name} was held by a run for five seconds`);
+  return pollUntil(
+    `housekeeping job ${name} to stop running`,
+    async () => {
+      const res = await operator.runHousekeeping(name);
+      if (res.status === 409) return undefined;
+      expect(res.status, `${name}: ${JSON.stringify(res.error)}`).toBe(200);
+      if (ending !== "either") {
+        expect(res.data.outcome, res.data.error ?? "").toBe(ending);
+      }
+      return {
+        result: res.data.result as T,
+        outcome: res.data.outcome,
+        error: res.data.error ?? null,
+        started_at: res.data.started_at,
+        finished_at: res.data.finished_at,
+      };
+    },
+    signal,
+  );
 }
 
 export async function replicateUntilCaughtUp(
@@ -125,6 +126,7 @@ export async function replicateUntilCaughtUp(
       const run = await runJob<{ remaining: number }>(
         operator,
         "blob-replicate",
+        signal,
         "either",
       );
       if (run.result.remaining !== 0) return undefined;

@@ -129,14 +129,16 @@ describe("the test hooks", () => {
 
   it(
     "reads the time as MARFA_TEST_CLOCK_OFFSET_MS later than the system clock",
-    async () => {
+    async ({ signal }) => {
       const ahead = await bootFreshServer("test-hooks-ahead", {
         MARFA_TEST_CLOCK_OFFSET_MS: String(24 * HOUR_MS),
       });
       const level = await bootFreshServer("test-hooks-level");
       try {
         const read = async (server: FreshServer) =>
-          Date.parse((await runJob(server, "audit-cleanup")).started_at);
+          Date.parse(
+            (await runJob(server, "audit-cleanup", signal)).started_at,
+          );
         // The witness: the same read on a server with no offset is the
         // system clock's.
         expect(Math.abs((await read(level)) - Date.now())).toBeLessThan(10_000);

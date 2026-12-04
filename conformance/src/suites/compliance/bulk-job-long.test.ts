@@ -50,7 +50,7 @@ async function versionsOf(tag: string): Promise<Map<string, number>> {
   return counts;
 }
 
-async function rowsPerSecond(): Promise<number> {
+async function rowsPerSecond(signal: AbortSignal): Promise<number> {
   await seed(working(), "pace", SAMPLE_ROWS);
   const started = Date.now();
   const job = await working().pollBulkActionToTerminal(
@@ -59,7 +59,7 @@ async function rowsPerSecond(): Promise<number> {
       patch: { pace: true },
       filter: { tags: ["pace"] },
     }),
-    { timeoutMs: 120_000 },
+    signal,
   );
   expect(job.status).toBe("completed");
   return (SAMPLE_ROWS * 1000) / (Date.now() - started);
@@ -68,8 +68,8 @@ async function rowsPerSecond(): Promise<number> {
 describe("a bulk action that takes seconds", () => {
   let rows: number;
 
-  it("is sized to take seconds", async () => {
-    const pace = await rowsPerSecond();
+  it("is sized to take seconds", async ({ signal }) => {
+    const pace = await rowsPerSecond(signal);
     rows = Math.ceil((pace * LONG_JOB_MS) / 1000);
     expect(rows).toBeGreaterThan(SAMPLE_ROWS);
     await seed(working(), "long", rows, { type: FROM });
@@ -78,7 +78,9 @@ describe("a bulk action that takes seconds", () => {
 });
 
 describe("stopping the server on SIGTERM", () => {
-  it("exits 0 when a run outlives the stop's wait, and the job is finished once, on the return", async () => {
+  it("exits 0 when a run outlives the stop's wait, and the job is finished once, on the return", async ({
+    signal,
+  }) => {
     const tag = "long";
     const rows = (await idsWith(working(), tag)).length;
     expect(await versionsOf(tag)).toEqual(new Map([[`${FROM}@1`, rows]]));
@@ -87,7 +89,7 @@ describe("stopping the server on SIGTERM", () => {
     const moved = await working().moveType(FROM, { to: TO });
     expect(moved.status, JSON.stringify(moved.error)).toBe(202);
     const id = (moved.data as BulkActionJob).id;
-    await server.waitForHold(HOLD.betweenChunks);
+    await server.waitForHold(HOLD.betweenChunks, signal);
 
     const ended = await server.restart({ signal: "SIGTERM" });
     expect(ended.code, "the stop was read as a crash").toBe(0);
@@ -100,9 +102,7 @@ describe("stopping the server on SIGTERM", () => {
     expect(cut.processed).toBeGreaterThan(0);
     expect(cut.processed).toBeLessThan(cut.matched);
 
-    const done = await working().pollBulkActionToTerminal(id, {
-      timeoutMs: 600_000,
-    });
+    const done = await working().pollBulkActionToTerminal(id, signal);
     expect(done).toMatchObject({
       status: "completed",
       processed: rows,

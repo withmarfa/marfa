@@ -22,6 +22,8 @@ import {
   signIn,
 } from "../../utils/signed-in.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // A server of its own: approving needs the owner signed in, and the reaper's case reads the instance's whole set of registrations.
 let server: FreshServer;
 let issuer: string;
@@ -37,13 +39,15 @@ const DISCOVERY = [
 ];
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   // The clean-up job runs when the test asks: moving the clock makes it due,
   // and the scheduler would then run it first.
   server = await bootFreshServer("web-page-register", QUIET_SCHEDULE);
-  await quiet(server, ["credential-cleanup"]);
+  await quiet(server, ["credential-cleanup"], signal);
   issuer = await issuerOrigin(server);
   cookie = await signIn(server, issuer);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();
@@ -298,7 +302,9 @@ describe("a page that has never been registered", () => {
 });
 
 describe("registrations nobody approves", () => {
-  it("removes a registration nobody approved once it is idle past the retention, and keeps an approved, a revoked and an offered one", async () => {
+  it("removes a registration nobody approved once it is idle past the retention, and keeps an approved, a revoked and an offered one", async ({
+    signal,
+  }) => {
     const idle = "https://idle.web-page-register.test";
     const approved = "https://approved.web-page-register.test";
     const revoked = "https://revoked.web-page-register.test";
@@ -306,7 +312,7 @@ describe("registrations nobody approves", () => {
     // What earlier cases registered and nobody approved is idle by now, and the
     // sweep below is to remove the one registration this case leaves idle.
     await server.advanceClock(2 * HOUR_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     const idleId = await registeredClient(idle);
@@ -336,7 +342,7 @@ describe("registrations nobody approves", () => {
     await screen.body?.cancel();
     expect(screen.status).toBe(200);
 
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
 
@@ -354,7 +360,9 @@ describe("registrations nobody approves", () => {
     }
   });
 
-  it("keeps a registration the device approval page offered after it aged", async () => {
+  it("keeps a registration the device approval page offered after it aged", async ({
+    signal,
+  }) => {
     const registered = await fetch(`${server.apiUrl}/oauth/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -392,7 +400,7 @@ describe("registrations nobody approves", () => {
     await offered.body?.cancel();
     expect(offered.status).toBe(200);
 
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     const again = await fetch(page, {

@@ -477,7 +477,9 @@ describe("moving an item that holds edges to another type", () => {
     const held = await client.getItem(member);
     expect(held.data.item.type).toBe("core.note");
   });
-  it("refuses a natural-key upsert and a type move job that would move an item out of what its edges admit", async () => {
+  it("refuses a natural-key upsert and a type move job that would move an item out of what its edges admit", async ({
+    signal,
+  }) => {
     const album = await makeItem(createAlbum({ source: ctx.source }));
     const sourceId = `member-${ctx.runId}`;
     const member = await makeItem(
@@ -561,6 +563,7 @@ describe("moving an item that holds edges to another type", () => {
     expect(started.status, JSON.stringify(started.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (started.data as BulkActionJob).id,
+      signal,
     );
     expect(job.status, job.error).toBe("completed");
     expect(job.result?.succeeded).toBe(1);

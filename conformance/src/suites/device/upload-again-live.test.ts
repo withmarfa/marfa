@@ -19,13 +19,15 @@ let working: MarfaClient;
 const stores: string[] = [];
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("device-upload-again", {
     ...QUIET_SCHEDULE,
     ...DISK_ONLY,
     MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
   });
   ({ operator, working } = clientsFor(server));
-  await quiet(server, ["blob-orphans", "blob-replicate"]);
+  await quiet(server, ["blob-orphans", "blob-replicate"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -42,7 +44,7 @@ function value<T>(answer: Outcome<T>): T {
 
 it(
   "sends a file's bytes again once the server has purged them, and the file item lands",
-  async () => {
+  async ({ signal }) => {
     const store = newStore("upload-again");
     stores.push(store);
     const device = new CliDevice({
@@ -82,11 +84,13 @@ it(
     const reported = await runJob<{ reported: number; purged: number }>(
       operator,
       "blob-orphans",
+      signal,
     );
     expect(reported.result.reported).toBeGreaterThanOrEqual(1);
     const purged = await runJob<{ reported: number; purged: number }>(
       operator,
       "blob-orphans",
+      signal,
     );
     expect(purged.result.purged).toBeGreaterThanOrEqual(1);
     expect(

@@ -21,6 +21,8 @@ import { jobs, quiet } from "../../utils/moved-clock.js";
 import { NEVER_MS, QUIET_TUNING, tuning } from "../../utils/tuning.js";
 import { pollUntil } from "../../utils/wait.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // A session's age is the server's clock moved forward, which only goes forward, so the oldest session is signed in first; each sign-in uses an address of its own.
 let server: FreshServer;
 let origin: string;
@@ -35,6 +37,8 @@ let addresses = 0;
 let keysMinted = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("owner-sign-ins", {
     MARFA_TRUSTED_PROXY_HEADER: CLIENT_HEADER,
     MARFA_TRUSTED_PROXY_CIDRS: "127.0.0.0/8",
@@ -46,9 +50,9 @@ beforeAll(async () => {
   });
   // Each job's first run is some seconds after boot, so the scheduler would
   // still make it once the clock has moved; make it now.
-  await quiet(server, Object.keys(await jobs(server)));
+  await quiet(server, Object.keys(await jobs(server)), signal);
   origin = await issuerOrigin(server);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();

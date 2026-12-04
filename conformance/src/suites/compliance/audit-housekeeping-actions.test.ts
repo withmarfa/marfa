@@ -16,6 +16,8 @@ import {
   writerOf,
 } from "../../utils/moved-clock.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // Boots a server of its own: enrichment is off on the shared one, a job needs a moved clock, and the log is read whole.
 let server: FreshServer;
 let writer: MarfaClient;
@@ -23,6 +25,8 @@ let operator: MarfaClient;
 let clock: ReturnType<typeof movedClock>;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   server = await bootFreshServer("audit-housekeeping-actions", {
     ...QUIET_SCHEDULE,
     MARFA_ENRICHMENT_ENABLED: "true",
@@ -33,8 +37,8 @@ beforeAll(async () => {
   writer = writerOf(server);
   operator = operatorOf(server);
   clock = movedClock(server);
-  await quiet(server, ["enrichment-sweep", "version-thinning"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(server, ["enrichment-sweep", "version-thinning"], signal);
+}, BOOT_HOOK_MS);
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -50,7 +54,9 @@ async function entries(action: string, resourceId: string) {
 }
 
 describe("the names of the audit actions that housekeeping jobs write", () => {
-  it("names the enrichment sweep's write of a file item item.enrich, as housekeeping", async () => {
+  it("names the enrichment sweep's write of a file item item.enrich, as housekeeping", async ({
+    signal,
+  }) => {
     const uploaded = await writer.uploadBlob(
       Buffer.from("text the sweep reads"),
       "text/plain",
@@ -68,7 +74,7 @@ describe("the names of the audit actions that housekeeping jobs write", () => {
     const id = created.data.item.id;
     expect(await entries("item.enrich", id)).toEqual([]);
 
-    expect((await runJob(server, "enrichment-sweep")).outcome).toBe(
+    expect((await runJob(server, "enrichment-sweep", signal)).outcome).toBe(
       "succeeded",
     );
     // The witness: the sweep did write the item, so the entry is the job's.
@@ -81,7 +87,9 @@ describe("the names of the audit actions that housekeeping jobs write", () => {
     expect(written[0]).toMatchObject({ key_id: null });
   });
 
-  it("names the thinning job's removal of versions item.versions_thinned, as housekeeping", async () => {
+  it("names the thinning job's removal of versions item.versions_thinned, as housekeeping", async ({
+    signal,
+  }) => {
     // Out of the minute before a UTC midnight, so the writes share a date.
     const intoDay = clock.now() % DAY_MS;
     if (intoDay > DAY_MS - 120_000) {
@@ -106,7 +114,7 @@ describe("the names of the audit actions that housekeeping jobs write", () => {
     expect(before.data.data.length).toBeGreaterThan(1);
 
     await clock.advance(1.5 * DAY_MS);
-    expect((await runJob(server, "version-thinning")).outcome).toBe(
+    expect((await runJob(server, "version-thinning", signal)).outcome).toBe(
       "succeeded",
     );
     // The witness: the job did remove versions.

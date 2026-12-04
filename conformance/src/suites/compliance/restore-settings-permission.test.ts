@@ -255,7 +255,9 @@ describe("a restore's settings and config.manage", () => {
     await expectWritten(plain.id, plain.hash);
   });
 
-  it("judges a restore's settings after every write accepted before it began, and places no file when it refuses", async () => {
+  it("judges a restore's settings after every write accepted before it began, and places no file when it refuses", async ({
+    signal,
+  }) => {
     await setConfig({ trash_retention_days: 45 });
     const app = await signedInNow(backupsOnlyApp, BACKUPS_ONLY);
     const held = archiveWith([setting("trash_retention_days", 45)]);
@@ -286,14 +288,14 @@ describe("a restore's settings and config.manage", () => {
     let removed: Promise<{ status: number; error?: unknown }> | undefined;
     let restoring: Promise<{ status: number; error?: unknown }> | undefined;
     try {
-      await server.waitForHold("hold:bulk-page");
+      await server.waitForHold("hold:bulk-page", signal);
       removed = operator.patchConfig({ trash_retention_days: null });
       void removed.then(() => {
         landed = true;
       });
-      await server.waitForQueuedWrite("config.update");
+      await server.waitForQueuedWrite("config.update", signal);
       restoring = app.restoreArchive(held.archive);
-      await server.waitForHold("hold:restore:settings");
+      await server.waitForHold("hold:restore:settings", signal);
       expect(landed).toBe(false);
       expect((await config()).trash_retention_days).toBe(45);
       await server.clearFault("hold:restore:settings");

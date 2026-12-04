@@ -152,12 +152,14 @@ describe("a backup cut short", () => {
     await server?.stop();
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  it("runs one backup at a time, answering a second ask with 409 housekeeping_job_running", async () => {
+  it("runs one backup at a time, answering a second ask with 409 housekeeping_job_running", async ({
+    signal,
+  }) => {
     const owner = ownerOf(server);
     const before = await bucket.backupKeys();
     await server.setFault("hold:backup:put");
     const first = owner.runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     const second = await owner.runBackup();
     expect(second.status, JSON.stringify(second.data)).toBe(409);
     expect(second.error?.error.code).toBe("housekeeping_job_running");
@@ -177,7 +179,9 @@ describe("a backup cut short", () => {
     );
   });
 
-  it("leaves no object and no spool when killed while putting a backup larger than one part", async () => {
+  it("leaves no object and no spool when killed while putting a backup larger than one part", async ({
+    signal,
+  }) => {
     const { working } = clientsFor(server);
     // Text that does not compress, so the items part takes more than two upload parts.
     for (let at = 0; at < 40; at++) {
@@ -194,7 +198,7 @@ describe("a backup cut short", () => {
 
     await server.setFault("hold:backup:put");
     void owner.runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     expect(await bucket.unfinishedUploads()).toHaveLength(1);
     // The witness: the working folder holds the backup's spool while it is put.
     expect(await server.scratch()).not.toEqual([]);
@@ -212,7 +216,7 @@ describe("a backup cut short", () => {
     // The witness: the same backup, let through, is put whole.
     await server.setFault("hold:backup:put");
     const let_through = ownerOf(server).runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     await server.clearFault();
     const done = await let_through;
     expect(done.status, JSON.stringify(done.error)).toBe(200);
@@ -224,7 +228,9 @@ describe("a backup cut short", () => {
     );
   });
 
-  it("puts a backup whole when the object store takes it more slowly than a client download may stall", async () => {
+  it("puts a backup whole when the object store takes it more slowly than a client download may stall", async ({
+    signal,
+  }) => {
     const owner = ownerOf(server);
     // The previous test's large notes: a change to one sends their items part again.
     const changed = await clientsFor(server).working.updateItem(large!.id, {
@@ -237,7 +243,7 @@ describe("a backup cut short", () => {
 
     await server.setFault("hold:backup:put");
     const slow = owner.runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     await new Promise((resolve) => setTimeout(resolve, 3000));
     await server.clearFault();
     const done = await slow;

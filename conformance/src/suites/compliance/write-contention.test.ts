@@ -497,7 +497,7 @@ it("serves a session read without waiting for renewal and keeps its durable idle
 it(
   "serves a session read promptly while a bulk page holds the writer, and renews once it is let go",
   { retry: 0, timeout: 120_000 },
-  async () => {
+  async ({ signal }) => {
     const server = await bootFreshServer("session-use-bulk", {
       MARFA_HOUSEKEEPING_POLL_INTERVAL_MS: SCHEDULER_NEVER_POLLS_MS,
     });
@@ -537,7 +537,7 @@ it(
       }),
     });
     try {
-      await server.waitForHold("hold:bulk-page");
+      await server.waitForHold("hold:bulk-page", signal);
       const started = Date.now();
       const response = await read();
       const took = Date.now() - started;

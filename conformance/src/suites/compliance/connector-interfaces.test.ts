@@ -395,7 +395,7 @@ describe("connector interfaces", () => {
   it(
     "refuses a write whose key is revoked or expires while the write waits for the database",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       let number = 0;
       for (const ending of ["revoked", "expired"] as const) {
         for (const door of ["state", "agreements"] as const) {
@@ -474,7 +474,7 @@ describe("connector interfaces", () => {
           let pending: Promise<Response>;
           try {
             pending = write("in flight");
-            await server.waitForHold("hold:connector-write");
+            await server.waitForHold("hold:connector-write", signal);
             if (ending === "revoked") {
               const revoked = await call(
                 `/keys/${owner.id}`,

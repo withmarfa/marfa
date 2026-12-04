@@ -1255,7 +1255,9 @@ describe("what a write may store", () => {
     ).toBeUndefined();
   });
 
-  it("refuses it on a bulk-action patch per item, and in a restored archive", async () => {
+  it("refuses it on a bulk-action patch per item, and in a restored archive", async ({
+    signal,
+  }) => {
     const tag = `recurrence-${ctx.runId}`;
     const r = await client.createItem({
       type: "core.event",
@@ -1276,6 +1278,7 @@ describe("what a write may store", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.result?.succeeded).toBe(0);
     expect(job.result?.errors?.[0]?.code).toBe("invalid_properties");
@@ -1446,7 +1449,9 @@ describe("a task's recurrence", () => {
     },
   );
 
-  it("refuses a task's rule on a bulk write, a bulk-action patch and a restored archive", async () => {
+  it("refuses a task's rule on a bulk write, a bulk-action patch and a restored archive", async ({
+    signal,
+  }) => {
     const bad = ["RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30"];
     const bulk = await client.bulkItems({
       atomic: false,
@@ -1484,6 +1489,7 @@ describe("a task's recurrence", () => {
     expect(queued.status, JSON.stringify(queued.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (queued.data as { id: string }).id,
+      signal,
     );
     expect(job.result?.succeeded).toBe(0);
     expect(job.result?.errors?.[0]?.code).toBe("invalid_properties");

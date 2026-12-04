@@ -123,14 +123,16 @@ describe("an integrity check while no store answers", () => {
   }) => {
     const hash = await replicated("checked while the stores hang", signal);
     // The witness: with the stores answering, both copies are checked.
-    expect((await runJob(operator, "blob-integrity")).result).toMatchObject({
+    expect(
+      (await runJob(operator, "blob-integrity", signal)).result,
+    ).toMatchObject({
       verified: 2,
       struck: 0,
       unreachable: 0,
     });
 
     await storesHang();
-    const run = await runJob(operator, "blob-integrity");
+    const run = await runJob(operator, "blob-integrity", signal);
     expect(run.result).toEqual({
       verified: 0,
       struck: 0,
@@ -148,7 +150,9 @@ describe("an integrity check while no store answers", () => {
     expect(struck.data.data).toEqual([]);
 
     await server.clearFault();
-    expect((await runJob(operator, "blob-integrity")).result).toMatchObject({
+    expect(
+      (await runJob(operator, "blob-integrity", signal)).result,
+    ).toMatchObject({
       verified: 2,
       struck: 0,
       unreachable: 0,
@@ -169,7 +173,7 @@ describe("a replication run while no store answers", () => {
     );
 
     await storesHang();
-    const run = await runJob(operator, "blob-replicate", "failed");
+    const run = await runJob(operator, "blob-replicate", signal, "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
     expect(await waiting()).toBe(0);
     expect(
@@ -177,7 +181,9 @@ describe("a replication run while no store answers", () => {
     ).toEqual(["disk"]);
 
     await server.clearFault();
-    expect((await runJob(operator, "blob-replicate")).result).toMatchObject({
+    expect(
+      (await runJob(operator, "blob-replicate", signal)).result,
+    ).toMatchObject({
       copied: 1,
       remaining: 0,
     });
@@ -201,7 +207,7 @@ describe("health and attention while the object store does not answer", () => {
       expect(quiet.backups).toMatchObject({ status: "ok", store_error: null });
 
       await storesHang();
-      await runJob(operator, "blob-replicate", "failed");
+      await runJob(operator, "blob-replicate", signal, "failed");
       const before = Date.now();
       const detail = await healthDetail(server);
       expect(Date.now() - before).toBeLessThan(2500);
@@ -229,7 +235,7 @@ describe("health and attention while the object store does not answer", () => {
         "the object store's copy once it answers",
         signal,
       );
-      await runJob(operator, "blob-replicate");
+      await runJob(operator, "blob-replicate", signal);
       expect((await operator.listBlobCopies(hash!)).data.data).toHaveLength(2);
       const healed = await healthDetail(server);
       expect(healed.backups).toMatchObject({
@@ -255,7 +261,7 @@ describe("health and attention while the object store does not answer", () => {
       copied: number;
       remaining: number;
       refused: Record<string, string>;
-    }>(operator, "blob-replicate", "failed");
+    }>(operator, "blob-replicate", signal, "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
     const bucket = (await operator.listBlobStores()).data.data.find(
       (store) => store.kind === "s3",
@@ -300,11 +306,11 @@ describe("a store's delete that does not answer", () => {
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-delete");
-    const checked = await runJob(operator, "blob-integrity");
+    const checked = await runJob(operator, "blob-integrity", signal);
     expect(checked.result).toMatchObject({ struck: 0, unreachable: 1 });
     expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
 
-    const copied = await runJob(operator, "blob-replicate", "failed");
+    const copied = await runJob(operator, "blob-replicate", signal, "failed");
     expect(copied.result).toMatchObject({ copied: 0, remaining: 1 });
     expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
     expect(
@@ -325,7 +331,9 @@ describe("a store's delete that does not answer", () => {
       signal,
     );
     expect((await operator.listBlobCopies(hash)).data.data).toHaveLength(2);
-    expect((await runJob(operator, "blob-integrity")).result).toMatchObject({
+    expect(
+      (await runJob(operator, "blob-integrity", signal)).result,
+    ).toMatchObject({
       struck: 0,
       unreachable: 0,
     });
@@ -350,7 +358,7 @@ describe("a strike whose delete does not answer", () => {
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-delete");
-    const run = await runJob(operator, "blob-integrity");
+    const run = await runJob(operator, "blob-integrity", signal);
     expect(run.result).toMatchObject({ struck: 1, unreachable: 1 });
     expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
     const kinds = async (hash: string) =>
@@ -363,7 +371,7 @@ describe("a strike whose delete does not answer", () => {
     // The witness: once the disk answers, the next run strikes the other.
     await server.clearFault("hold:blob-delete");
     await server.clearFault("store-check-deadline");
-    const next = await runJob(operator, "blob-integrity");
+    const next = await runJob(operator, "blob-integrity", signal);
     expect(next.result).toMatchObject({ struck: 1, unreachable: 0 });
     await replicateUntilCaughtUp(
       operator,
@@ -431,11 +439,11 @@ describe("a store's write that does not answer", () => {
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-write");
-    const run = await runJob(operator, "blob-replicate", "failed");
+    const run = await runJob(operator, "blob-replicate", signal, "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
     expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
 
-    const later = await runJob(operator, "blob-replicate", "failed");
+    const later = await runJob(operator, "blob-replicate", signal, "failed");
     expect(later.result).toMatchObject({ copied: 0, remaining: 1 });
     expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
     expect(
@@ -464,7 +472,7 @@ describe("a drop while a store does not finish a write of the blob's bytes", () 
 
     await server.setFault("store-check-deadline=200");
     await server.setFault("hold:blob-write");
-    const run = await runJob(operator, "blob-replicate", "failed");
+    const run = await runJob(operator, "blob-replicate", signal, "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
     expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
 

@@ -64,11 +64,11 @@ beforeAll(async () => {
   cookie = await signIn(server, origin);
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-afterEach(async () => {
+afterEach(async ({ signal }) => {
   await server.clearFault();
   for (const id of queued.splice(0)) {
     await operator.bulkActionCancel(id);
-    await operator.pollBulkActionToTerminal(id);
+    await operator.pollBulkActionToTerminal(id, signal);
   }
 }, 120_000);
 
@@ -231,8 +231,8 @@ describe("approving an app again with more access", () => {
     expect(added.status, JSON.stringify(added.body)).toBe(200);
   });
 
-  it("keeps running a job the grant holds", async () => {
-    const held = await heldJob();
+  it("keeps running a job the grant holds", async ({ signal }) => {
+    const held = await heldJob(signal);
     const before = await grantOf(held.app);
 
     await connect(
@@ -245,7 +245,7 @@ describe("approving an app again with more access", () => {
     expect((await grantOf(held.app)).id).toBe(before.id);
     await server.clearFault();
 
-    const ended = await operator.pollBulkActionToTerminal(held.id);
+    const ended = await operator.pollBulkActionToTerminal(held.id, signal);
     expect(ended).toMatchObject({
       status: "completed",
       matched: held.rows,
@@ -254,8 +254,10 @@ describe("approving an app again with more access", () => {
     });
   });
 
-  it("fails a job the grant holds once the grant ends, which the widening above did not do", async () => {
-    const held = await heldJob();
+  it("fails a job the grant holds once the grant ends, which the widening above did not do", async ({
+    signal,
+  }) => {
+    const held = await heldJob(signal);
     const ended = await operator.rawRequest(
       `/grants/${(await grantOf(held.app)).id}`,
       { method: "DELETE" },
@@ -263,7 +265,7 @@ describe("approving an app again with more access", () => {
     expect(ended.status).toBe(200);
     await server.clearFault();
 
-    const failed = await operator.pollBulkActionToTerminal(held.id);
+    const failed = await operator.pollBulkActionToTerminal(held.id, signal);
     expect(failed.status).toBe("failed");
     expect(failed.error).toMatch(/no longer authenticates/);
   });
@@ -612,12 +614,12 @@ async function deliveriesOf(webhookId: string): Promise<Delivery[]> {
   return (read.body.data ?? []) as Delivery[];
 }
 
-async function heldJob(): Promise<{
+async function heldJob(signal: AbortSignal): Promise<{
   app: App;
   id: string;
   rows: number;
 }> {
-  learned ??= await rowsAndChunk(working);
+  learned ??= await rowsAndChunk(working, signal);
   const tag = fresh("widen-job");
   await seed(working, tag, learned.rows);
   const app = await registerApp(server, NOTES_WRITE);
@@ -630,7 +632,7 @@ async function heldJob(): Promise<{
     filter: { tags: [tag] },
   });
   queued.push(id);
-  await server.waitForHold(HOLD.betweenChunks);
+  await server.waitForHold(HOLD.betweenChunks, signal);
   const job = await jobOf(holder, id);
   // The witness that a chunk was written and more are left to run.
   expect(job.status).toBe("in_progress");

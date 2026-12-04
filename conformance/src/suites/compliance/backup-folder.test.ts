@@ -272,7 +272,9 @@ describe("backups to a folder", () => {
     expect(kept?.detached_at).toBeNull();
   });
 
-  it("refuses to drop the folder's copy of a file a kept backup names", async () => {
+  it("refuses to drop the folder's copy of a file a kept backup names", async ({
+    signal,
+  }) => {
     const { operator, working } = clientsFor(origin);
     const stores = (await operator.listBlobStores()).data.data;
     const kept = stores.find((store) => store.kind === "folder")!;
@@ -284,6 +286,7 @@ describe("backups to a folder", () => {
     const { result } = await runJob<{ remaining: number }>(
       operator,
       "blob-replicate",
+      signal,
     );
     expect(result.remaining).toBe(0);
     expect(existsSync(copyOf(originId, witness.data.hash))).toBe(true);
@@ -373,7 +376,9 @@ describe("backups to a folder", () => {
     expect((await health(origin)).backups.status).toBe("ok");
   });
 
-  it("leaves no file a listing reads as a backup when a run fails partway or its process ends, and clears what it left at the next run", async () => {
+  it("leaves no file a listing reads as a backup when a run fails partway or its process ends, and clears what it left at the next run", async ({
+    signal,
+  }) => {
     const own = join(folder, "backups", originId);
     const owner = ownerOf(origin);
     const before = readdirSync(own).sort();
@@ -399,7 +404,7 @@ describe("backups to a folder", () => {
 
     await origin.setFault("hold:backup:put");
     void ownerOf(origin).runBackup();
-    await origin.waitForHold("hold:backup:put");
+    await origin.waitForHold("hold:backup:put", signal);
     expect(readdirSync(own).sort()).toEqual(before);
     const held = partsIn(folder, originId);
     expect(held.writing).toHaveLength(1);
@@ -484,10 +489,10 @@ describe("a backup folder that lacks a file or its disk", () => {
     );
   }
 
-  async function heldInABackup(server: FreshServer) {
+  async function heldInABackup(server: FreshServer, signal: AbortSignal) {
     await server.setFault("hold:backup:put");
     const taken = ownerOf(server).runBackup();
-    await server.waitForHold("hold:backup:put");
+    await server.waitForHold("hold:backup:put", signal);
     return { taken };
   }
 
@@ -503,7 +508,7 @@ describe("a backup folder that lacks a file or its disk", () => {
       async (server, root, area) => {
         // The witness: the server holds the folder before the backup.
         await takenByAnother(area);
-        const { taken } = await heldInABackup(server);
+        const { taken } = await heldInABackup(server, signal);
         await named(server, "", area, signal);
         await takenByAnother(area);
 
@@ -526,7 +531,7 @@ describe("a backup folder that lacks a file or its disk", () => {
     await withFolderSet(
       "backup-named-again",
       async (server, root, area) => {
-        const { taken } = await heldInABackup(server);
+        const { taken } = await heldInABackup(server, signal);
         await named(server, "", area, signal);
         await named(server, root, area, signal);
         expect((await health(server)).backups.store_error).toBeNull();
@@ -668,6 +673,7 @@ describe("a backup folder that lacks a file or its disk", () => {
             const run = await runJob<{ remaining: number }>(
               clientsFor(server).operator,
               "blob-replicate",
+              signal,
             );
             return run.result.remaining === 0 ? true : undefined;
           },
@@ -700,7 +706,7 @@ describe("a backup folder that lacks a file or its disk", () => {
           server,
           bytesOf("a file the folder has no room for", 2048),
         );
-        const run = await runJob(operator, "blob-replicate", "failed");
+        const run = await runJob(operator, "blob-replicate", signal, "failed");
         expect(run.result).toMatchObject({ copied: 0 });
         expect(existsSync(copyIn(root, id, held.hash))).toBe(false);
         const told = (await healthDetail(server)).backups.store_error;
@@ -715,6 +721,7 @@ describe("a backup folder that lacks a file or its disk", () => {
             const caught = await runJob<{ remaining: number }>(
               operator,
               "blob-replicate",
+              signal,
             );
             return caught.result.remaining === 0 ? true : undefined;
           },
@@ -791,7 +798,12 @@ describe("a backup folder that lacks a file or its disk", () => {
               server,
               bytesOf("a file waiting for its copy", 2048),
             );
-            const run = await runJob(operator, "blob-replicate", "failed");
+            const run = await runJob(
+              operator,
+              "blob-replicate",
+              signal,
+              "failed",
+            );
             expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
             const waiting = await healthDetail(server);
             expect(waiting.backups.copies_waiting).toBe(1);
@@ -813,7 +825,7 @@ describe("a backup folder that lacks a file or its disk", () => {
             "replication to catch up",
             signal,
           );
-          const caught = await runJob(operator, "blob-replicate");
+          const caught = await runJob(operator, "blob-replicate", signal);
           expect(caught.result).toMatchObject({ remaining: 0 });
           expect(
             (await backupConcerns(server)).map((concern) => concern.reference),
@@ -1311,6 +1323,7 @@ describe("a backup folder that lacks a file or its disk", () => {
         const run = await runJob<{ remaining: number }>(
           clientsFor(server).operator,
           "blob-replicate",
+          signal,
         );
         return run.result.remaining === 0 ? true : undefined;
       },
@@ -1365,7 +1378,7 @@ describe("a backup folder that lacks a file or its disk", () => {
 
         await server.setFault("hold:folder-marker");
         const adopting = ownerOf(server).adoptBackupFolder();
-        await server.waitForHold("hold:folder-marker");
+        await server.waitForHold("hold:folder-marker", signal);
         await server.restart({ signal: "SIGKILL" });
         await adopting.catch(() => undefined);
 
@@ -1397,7 +1410,7 @@ describe("a backup folder that lacks a file or its disk", () => {
 
         await server.setFault("hold:folder-marker");
         const adopting = ownerOf(server).adoptBackupFolder();
-        await server.waitForHold("hold:folder-marker");
+        await server.waitForHold("hold:folder-marker", signal);
         await server.restart({
           signal: "SIGKILL",
           whileStopped: () => renameSync(area, away),
@@ -1440,7 +1453,7 @@ describe("a backup folder that lacks a file or its disk", () => {
 
         await server.setFault("hold:folder-marker");
         const adopting = ownerOf(server).adoptBackupFolder();
-        await server.waitForHold("hold:folder-marker");
+        await server.waitForHold("hold:folder-marker", signal);
         await server.restart({
           signal: "SIGKILL",
           whileStopped: () => renameSync(area, away),
@@ -1500,6 +1513,7 @@ describe("a backup folder that lacks a file or its disk", () => {
         const refused = await runJob(
           clientsFor(server).operator,
           "blob-replicate",
+          signal,
           "failed",
         );
         expect(refused.error).toContain("is not the one the server took");

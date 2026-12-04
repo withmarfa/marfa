@@ -1563,7 +1563,7 @@ describe("unlinking", () => {
       );
       await linkable.server.setFault("hold:write=cloud.unlink");
       const unlinking = linkable.call("socket", "DELETE", "/cloud/link");
-      await linkable.server.waitForHold("hold:write");
+      await linkable.server.waitForHold("hold:write", signal);
       target.open();
       await linkable.until(
         "the sign-in address to move",

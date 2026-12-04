@@ -329,7 +329,7 @@ describe("webhook retry waits", () => {
         }
         await server.setFault("hold:webhook-schedule:queued");
         await server.clearFault("hold:webhook-schedule");
-        await server.waitForHold("hold:webhook-schedule:queued");
+        await server.waitForHold("hold:webhook-schedule:queued", signal);
 
         await server.restart({ signal: "SIGKILL" });
 

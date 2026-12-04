@@ -166,7 +166,11 @@ describe("the bytes in flight, across bodies", () => {
     end(): Promise<RawAnswer>;
   }
 
-  async function hold(label: string, declared: number): Promise<Held> {
+  async function hold(
+    label: string,
+    declared: number,
+    signal: AbortSignal,
+  ): Promise<Held> {
     const owner = await register(server, label);
     const made = await endpoint(owner);
     const body = await openCounted(
@@ -174,6 +178,7 @@ describe("the bytes in flight, across bodies", () => {
       made.path,
       declared,
       "x".repeat(declared - 100),
+      signal,
     );
     return {
       owner,
@@ -227,8 +232,8 @@ describe("the bytes in flight, across bodies", () => {
     const head3 = await headFor(prober, probe.path, 100);
 
     // Two sources hold bodies of 1800 and 1500 bytes, with 3300 and the headers counted of the 4096.
-    const first = await hold("in-flight-first", 1800);
-    const second = await hold("in-flight-second", 1500);
+    const first = await hold("in-flight-first", 1800, signal);
+    const second = await hold("in-flight-second", 1500, signal);
 
     // A third source's receipt that brings the instance exactly to the bound
     // is taken, and one byte more is refused. Neither source holding a body
@@ -260,6 +265,7 @@ describe("the bytes in flight, across bodies", () => {
       first.made.path,
       1800,
       "c".repeat(1700),
+      signal,
     );
     broken.abandon();
     await pollUntil(
@@ -281,8 +287,10 @@ describe("the bytes in flight, across bodies", () => {
     expect(await sizes(second.owner)).toEqual([1500]);
   });
 
-  it("refuses a source's receipt that would pass half the bytes in flight, and takes another source's", async () => {
-    const held = await hold("in-flight-half", 1900);
+  it("refuses a source's receipt that would pass half the bytes in flight, and takes another source's", async ({
+    signal,
+  }) => {
+    const held = await hold("in-flight-half", 1900, signal);
     const other = await register(server, "in-flight-other");
     const elsewhere = await endpoint(other);
 
@@ -302,13 +310,15 @@ describe("the bytes in flight, across bodies", () => {
     expect(await sizes(other)).toEqual([1900]);
   });
 
-  it("refuses a body whose endpoint was retired while it arrived, and stores nothing", async () => {
+  it("refuses a body whose endpoint was retired while it arrived, and stores nothing", async ({
+    signal,
+  }) => {
     const prober = await register(server, "retired-prober");
     const probe = await endpoint(prober);
-    const owner = await hold("retired-while-arriving", 1800);
+    const owner = await hold("retired-while-arriving", 1800, signal);
     // Another body fills the rest of what the instance holds, so that the
     // bytes the retired one gives back are the room for the receipt below.
-    const filler = await hold("retired-filler", 1800);
+    const filler = await hold("retired-filler", 1800, signal);
 
     expect(
       (
@@ -328,11 +338,13 @@ describe("the bytes in flight, across bodies", () => {
     idOf(await filler.end());
   });
 
-  it("refuses a body whose key was revoked while it arrived", async () => {
+  it("refuses a body whose key was revoked while it arrived", async ({
+    signal,
+  }) => {
     const prober = await register(server, "revoked-prober");
     const probe = await endpoint(prober);
-    const owner = await hold("revoked-while-arriving", 1800);
-    const filler = await hold("revoked-filler", 1800);
+    const owner = await hold("revoked-while-arriving", 1800, signal);
+    const filler = await hold("revoked-filler", 1800, signal);
 
     expect((await minterOf(server).revokeKey(owner.owner.keyId)).status).toBe(
       200,

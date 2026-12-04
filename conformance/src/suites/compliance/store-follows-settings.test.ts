@@ -62,30 +62,32 @@ async function name(path: string): Promise<void> {
   expect(set.status, JSON.stringify(set.error)).toBe(200);
 }
 
-it("lists only the folder the last write to /config names once blob-replicate runs, when the attach an earlier write started ends after it", async () => {
+it("lists only the folder the last write to /config names once blob-replicate runs, when the attach an earlier write started ends after it", async ({
+  signal,
+}) => {
   const { operator } = clientsFor(server!);
   const first = folder("first");
   const passed = folder("passed");
   await name(first);
-  await runJob(operator, "blob-replicate", "either");
+  await runJob(operator, "blob-replicate", signal, "either");
   expect((await stores()).attached).toEqual([filesOf(first)]);
 
   await server!.setFault("hold:stores-record");
   try {
     await name(passed);
-    await server!.waitForHold("hold:stores-record");
+    await server!.waitForHold("hold:stores-record", signal);
     await name(first);
   } finally {
     await server!.clearFault("hold:stores-record");
   }
-  await runJob(operator, "blob-replicate");
+  await runJob(operator, "blob-replicate", signal);
   const settled = await stores();
   expect(settled.attached).toEqual([filesOf(first)]);
   expect(settled.recorded).not.toContain(filesOf(passed));
 
   // The witness that the passed folder can be attached: named alone, it is.
   await name(passed);
-  await runJob(operator, "blob-replicate");
+  await runJob(operator, "blob-replicate", signal);
   expect((await stores()).attached).toEqual([filesOf(passed)]);
 });
 
@@ -98,12 +100,14 @@ async function firedOnce(fault: string): Promise<void> {
   throw new Error(`${fault} did not fire`);
 }
 
-it("ends blob-replicate as failed while the record of the folder the last write to /config names cannot be written, and lists that folder once it can", async () => {
+it("ends blob-replicate as failed while the record of the folder the last write to /config names cannot be written, and lists that folder once it can", async ({
+  signal,
+}) => {
   const { operator } = clientsFor(server!);
   const first = folder("first");
   const named = folder("named");
   await name(first);
-  await runJob(operator, "blob-replicate");
+  await runJob(operator, "blob-replicate", signal);
   expect((await stores()).attached).toEqual([filesOf(first)]);
 
   try {
@@ -112,7 +116,7 @@ it("ends blob-replicate as failed while the record of the folder the last write 
     await name(named);
     await firedOnce("fail:stores-record");
     await server!.setFault("fail:stores-record");
-    const failed = await runJob(operator, "blob-replicate", "failed");
+    const failed = await runJob(operator, "blob-replicate", signal, "failed");
     expect(failed.error).toEqual(expect.any(String));
     expect((await stores()).attached).toEqual([filesOf(first)]);
   } finally {
@@ -120,15 +124,17 @@ it("ends blob-replicate as failed while the record of the folder the last write 
   }
 
   // The witness that the run fails only while the record cannot be written.
-  await runJob(operator, "blob-replicate");
+  await runJob(operator, "blob-replicate", signal);
   expect((await stores()).attached).toEqual([filesOf(named)]);
 });
 
-it("ends blob-replicate as failed while the settings cannot be read again after a write to /config of unknown outcome, and as succeeded once they can", async () => {
+it("ends blob-replicate as failed while the settings cannot be read again after a write to /config of unknown outcome, and as succeeded once they can", async ({
+  signal,
+}) => {
   const { operator } = clientsFor(server!);
   await name(folder("reloaded"));
   // The witness that a run succeeds before the write.
-  await runJob(operator, "blob-replicate");
+  await runJob(operator, "blob-replicate", signal);
 
   try {
     await server!.setFault("fail:commit=config.update");
@@ -141,37 +147,39 @@ it("ends blob-replicate as failed while the settings cannot be read again after 
     await server!.clearFault("fail:commit");
     // Each run's reload needs its own fault because the fault fires only once.
     await server!.setFault("fail:settings-reload");
-    const failed = await runJob(operator, "blob-replicate", "failed");
+    const failed = await runJob(operator, "blob-replicate", signal, "failed");
     expect(failed.error).toEqual(expect.any(String));
   } finally {
     await server!.clearFault("fail:settings-reload");
     await server!.clearFault("fail:commit");
   }
 
-  await runJob(operator, "blob-replicate");
+  await runJob(operator, "blob-replicate", signal);
 });
 
-async function reportedOrphan(): Promise<string> {
+async function reportedOrphan(signal: AbortSignal): Promise<string> {
   const { operator, working } = clientsFor(server!);
   // A run purges only what an earlier run reported, so two clear what a failed try left.
-  await runJob(operator, "blob-orphans");
-  await runJob(operator, "blob-orphans");
+  await runJob(operator, "blob-orphans", signal);
+  await runJob(operator, "blob-orphans", signal);
   const upload = await working.uploadBlob(
     bytesOf(randomUUID(), 100),
     "text/plain",
   );
   expect(upload.status, JSON.stringify(upload.error)).toBe(201);
-  const reported = await runJob(operator, "blob-orphans");
+  const reported = await runJob(operator, "blob-orphans", signal);
   expect(reported.result).toMatchObject({ purged: 0 });
   return upload.data.hash;
 }
 
-it("purges nothing while the record of the folder in use cannot be written, and purges the same file once it can", async () => {
+it("purges nothing while the record of the folder in use cannot be written, and purges the same file once it can", async ({
+  signal,
+}) => {
   const { operator } = clientsFor(server!);
   const first = folder("first");
   await name(first);
-  await runJob(operator, "blob-replicate");
-  const hash = await reportedOrphan();
+  await runJob(operator, "blob-replicate", signal);
+  const hash = await reportedOrphan(signal);
 
   try {
     await server!.setFault("fail:stores-record-lost");
@@ -182,7 +190,7 @@ it("purges nothing while the record of the folder in use cannot be written, and 
     await firedOnce("fail:stores-record");
     // The fault fires only once, and the run tries the record again.
     await server!.setFault("fail:stores-record");
-    const held = await runJob(operator, "blob-orphans");
+    const held = await runJob(operator, "blob-orphans", signal);
     expect(held.result).toMatchObject({ purged: 0 });
     expect((await operator.downloadBlob(hash)).status).toBe(200);
   } finally {
@@ -191,17 +199,19 @@ it("purges nothing while the record of the folder in use cannot be written, and 
   }
 
   // The witness: the same run purges the file once the record can be written.
-  const purged = await runJob(operator, "blob-orphans");
+  const purged = await runJob(operator, "blob-orphans", signal);
   expect(purged.result).toMatchObject({ purged: 1 });
   expect((await operator.downloadBlob(hash)).status).toBe(404);
   expect((await stores()).attached).toEqual([filesOf(first)]);
 });
 
-it("purges nothing while the settings cannot be read again after a write to /config of unknown outcome, and purges the same file once they can", async () => {
+it("purges nothing while the settings cannot be read again after a write to /config of unknown outcome, and purges the same file once they can", async ({
+  signal,
+}) => {
   const { operator } = clientsFor(server!);
   await name(folder("reloaded"));
-  await runJob(operator, "blob-replicate");
-  const hash = await reportedOrphan();
+  await runJob(operator, "blob-replicate", signal);
+  const hash = await reportedOrphan(signal);
 
   try {
     await server!.setFault("fail:commit=config.update");
@@ -214,7 +224,7 @@ it("purges nothing while the settings cannot be read again after a write to /con
     await server!.clearFault("fail:commit");
     // The fault fires only once, and the run reads the settings again.
     await server!.setFault("fail:settings-reload");
-    const held = await runJob(operator, "blob-orphans");
+    const held = await runJob(operator, "blob-orphans", signal);
     expect(held.result).toMatchObject({ purged: 0 });
     expect((await operator.downloadBlob(hash)).status).toBe(200);
   } finally {
@@ -223,7 +233,7 @@ it("purges nothing while the settings cannot be read again after a write to /con
   }
 
   // The witness: the same run purges the file once the settings read.
-  const purged = await runJob(operator, "blob-orphans");
+  const purged = await runJob(operator, "blob-orphans", signal);
   expect(purged.result).toMatchObject({ purged: 1 });
   expect((await operator.downloadBlob(hash)).status).toBe(404);
 });

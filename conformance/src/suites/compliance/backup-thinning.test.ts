@@ -122,7 +122,7 @@ describe("thinning the backups", () => {
   it(
     "keeps every backup taken in the day before the one just put, however long the put took",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       const start = await server.pauseClock(true);
       try {
         // Two on one day, which the newest-of-the-day rule would thin to one
@@ -134,7 +134,7 @@ describe("thinning the backups", () => {
 
         await server.setFault("hold:backup:put");
         const run = ownerOf(server).runBackup();
-        await server.waitForHold("hold:backup:put");
+        await server.waitForHold("hold:backup:put", signal);
         await server.advanceClock(2 * HOUR);
         await server.clearFault();
         const done = await run;

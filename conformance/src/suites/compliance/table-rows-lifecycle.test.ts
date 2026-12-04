@@ -158,7 +158,7 @@ describe("rows and the life of an item", () => {
       // a run started after `purgedAt` sees the purge whole.
       const server = await bootFreshServer("rows-purge-pages", QUIET_SCHEDULE);
       const own = await everythingClient(server);
-      await quiet(server, ["table-row-cleanup"]);
+      await quiet(server, ["table-row-cleanup"], signal);
       const type = `user.rows-life-purge-${ctx.runId}`;
       const made = await own.registerType({
         id: type,
@@ -248,7 +248,7 @@ describe("rows and the life of an item", () => {
       expect(result.pages).toBeGreaterThan(1);
       expect(slowest.ms).toBeLessThan(1_000);
 
-      const again = await runJob(server, "table-row-cleanup");
+      const again = await runJob(server, "table-row-cleanup", signal);
       expect((again.result as { removed: number }).removed).toBe(0);
       expect((await own.listRows(other.id, "lines")).data.data).toHaveLength(1);
     },
@@ -922,7 +922,7 @@ describe("rows and the life of an item", () => {
 
     it(
       "records the ids of a large table a page at a time in table-row-cleanup, withholding them from a key that may not read the item meanwhile",
-      async () => {
+      async ({ signal }) => {
         // On a server of its own, holding table-row-cleanup delays no other test,
         // and what a key reads while the job is held is what the type change recorded.
         const HELD = "hold:housekeeping:table-row-cleanup";
@@ -1017,7 +1017,7 @@ describe("rows and the life of an item", () => {
               res.data.groups.find((g) => g.key === hidden.item)?.row_count ?? 0
             );
           };
-          await server.waitForHold(HELD);
+          await server.waitForHold(HELD, signal);
           await never();
           expect(await seen()).toBeLessThanOrEqual(1_000);
 

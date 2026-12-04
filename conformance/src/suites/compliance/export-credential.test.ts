@@ -160,7 +160,7 @@ async function takeAcross(
     const response = await opened();
     expect(response.status).toBe(200);
     reading = readToEnd(response.body!.getReader(), chunks);
-    await server.waitForHold("hold:export-check");
+    await server.waitForHold("hold:export-check", signal);
     await firstPartTaken(chunks, signal);
     await change();
   } finally {
@@ -441,12 +441,12 @@ describe("an archive export held partway", () => {
 
   it(
     "is refused 401 when its key is revoked while the selection is read",
-    async () => {
+    async ({ signal }) => {
       const { id, key } = await readsNotes();
       await server.setFault("hold:export-page=1");
       const pending = open("archive", "core.note", key);
       try {
-        await server.waitForHold("hold:export-page");
+        await server.waitForHold("hold:export-page", signal);
         expect((await working.revokeKey(id)).status).toBe(200);
       } finally {
         await server.clearFault();

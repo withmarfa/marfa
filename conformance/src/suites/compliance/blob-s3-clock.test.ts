@@ -19,7 +19,9 @@ function diesAtMs(url: string): number {
   );
 }
 
-it("expires store-signed links on real time with a boot offset and later clock moves", async () => {
+it("expires store-signed links on real time with a boot offset and later clock moves", async ({
+  signal,
+}) => {
   const server = await bootFreshServer("blob-s3-clock", {
     ...ownObjectStore(),
     MARFA_TEST_CLOCK_OFFSET_MS: String(DAY_MS),
@@ -40,7 +42,7 @@ it("expires store-signed links on real time with a boot offset and later clock m
           })
         ).status,
       ).toBe(201);
-      await runJob(server, "blob-replicate");
+      await runJob(server, "blob-replicate", signal);
       const link = await operator.getBlobUrl(upload.data.hash, LINK_TTL_S);
       expect(link.status).toBe(200);
       expect(link.data.ttl_seconds).toBe(LINK_TTL_S);

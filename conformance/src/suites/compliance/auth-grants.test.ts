@@ -905,12 +905,14 @@ describe("the keys an app minted, when its grant ends another way", () => {
   });
 
   // Moves the clock past every grant's window, so it runs last.
-  it("leaves the keys an idle app minted working when the inactivity retirement retires its grant", async () => {
+  it("leaves the keys an idle app minted working when the inactivity retirement retires its grant", async ({
+    signal,
+  }) => {
     const { clientId, access } = await approved();
     const [key, descendant] = await keysOf(access, "idle-survivor");
 
     await movedClock(server).advance(366 * DAY_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     // The witness: the retirement ended the app.

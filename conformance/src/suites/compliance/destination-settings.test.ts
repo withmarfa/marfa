@@ -150,7 +150,7 @@ describe("a destination set through /config", () => {
 
         await server.setFault("hold:backup:put");
         const running = owner.runBackup();
-        await server.waitForHold("hold:backup:put");
+        await server.waitForHold("hold:backup:put", signal);
         const moved = await local.patchConfig({ backup_path: second });
         expect(moved.status, JSON.stringify(moved.error)).toBe(200);
         await pollUntil(
@@ -555,6 +555,7 @@ describe("a stored store setting that does not read", () => {
 
   async function diskServerWithOrphan(
     label: string,
+    signal: AbortSignal,
     env: Record<string, string> = {},
   ) {
     const server = await bootFreshServer(label, {
@@ -567,7 +568,7 @@ describe("a stored store setting that does not read", () => {
     const upload = await working.uploadBlob(bytes, "text/plain");
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
     const stores = (await operator.listBlobStores()).data.data;
-    const first = await runJob(operator, "blob-orphans");
+    const first = await runJob(operator, "blob-orphans", signal);
     expect(first.result).toMatchObject({ purged: 0 });
     return {
       server,
@@ -580,6 +581,7 @@ describe("a stored store setting that does not read", () => {
     server: FreshServer,
     hash: string,
     diskId: string,
+    signal: AbortSignal,
   ) {
     const { operator, working } = clientsFor(server);
     const stores = (await operator.listBlobStores()).data.data;
@@ -610,7 +612,7 @@ describe("a stored store setting that does not read", () => {
     );
     expect(upload.status).toBe(503);
     expect(upload.error?.error.code).toBe("blob_store_unavailable");
-    const sweep = await runJob(operator, "blob-orphans");
+    const sweep = await runJob(operator, "blob-orphans", signal);
     expect(sweep.result).toMatchObject({ purged: 0 });
   }
 
@@ -640,7 +642,7 @@ describe("a stored store setting that does not read", () => {
         const stores = (await before.operator.listBlobStores()).data.data;
         const bucket = stores.find((store) => store.kind === "s3")!;
         expect(bucket.detached_at).toBeNull();
-        const first = await runJob(before.operator, "blob-orphans");
+        const first = await runJob(before.operator, "blob-orphans", signal);
         expect(first.result).toMatchObject({ purged: 0 });
 
         await server.restart(() => {
@@ -659,7 +661,7 @@ describe("a stored store setting that does not read", () => {
           destination: "bucket",
           reason: "destination_unusable",
         });
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect(existsSync(diskPath(server, hash))).toBe(true);
         expect((await operator.downloadBlob(hash)).status).toBe(200);
@@ -679,7 +681,7 @@ describe("a stored store setting that does not read", () => {
         );
         expect(await storeConcerns(server)).toEqual([]);
         // The witness: with the store back, the same sweep purges the file.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -777,7 +779,7 @@ describe("a stored store setting that does not read", () => {
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
         for (let run = 0; run < 2; run += 1) {
-          const held = await runJob(operator, "blob-orphans");
+          const held = await runJob(operator, "blob-orphans", signal);
           expect(held.result).toMatchObject({ purged: 0 });
         }
         expect((await operator.downloadBlob(hash)).status).toBe(200);
@@ -793,7 +795,7 @@ describe("a stored store setting that does not read", () => {
           signal,
         );
         // The witness: with no store named, the same sweep purges the file.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -828,18 +830,18 @@ describe("a stored store setting that does not read", () => {
         expect(upload.status, JSON.stringify(upload.error)).toBe(201);
         const hash = upload.data.hash;
         await whenCopied(before.operator, [hash], signal);
-        const first = await runJob(before.operator, "blob-orphans");
+        const first = await runJob(before.operator, "blob-orphans", signal);
         expect(first.result).toMatchObject({ purged: 0 });
 
         await server.restart(() => door.refuse(true));
         const { operator } = clientsFor(server);
         expect(await storeConcerns(server)).toHaveLength(1);
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
         door.refuse(false);
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect(await storeConcerns(server)).toEqual([]);
         expect((await operator.downloadBlob(hash)).status).toBe(404);
@@ -856,6 +858,7 @@ describe("a stored store setting that does not read", () => {
     async ({ signal }) => {
       const { server, hash } = await diskServerWithOrphan(
         "destination-path-unreadable",
+        signal,
       );
       try {
         await server.restart(() => {
@@ -870,7 +873,7 @@ describe("a stored store setting that does not read", () => {
         expect(told).toHaveLength(1);
         expect(told[0]!.description).toContain(unreadablePath.key);
         expect(told[0]!.description).not.toContain(unreadablePath.value);
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect(existsSync(diskPath(server, hash))).toBe(true);
         expect((await operator.downloadBlob(hash)).status).toBe(200);
@@ -884,7 +887,7 @@ describe("a stored store setting that does not read", () => {
           signal,
         );
         // The witness: with the setting read, the same sweep purges the file.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -902,6 +905,7 @@ describe("a stored store setting that does not read", () => {
       const away = `${folder}.away`;
       const { server, hash, diskId } = await diskServerWithOrphan(
         "destination-path-folder-away",
+        signal,
         { MARFA_BLOB_PATH: folder },
       );
       try {
@@ -913,13 +917,13 @@ describe("a stored store setting that does not read", () => {
           );
           renameSync(folder, away);
         });
-        await expectHeldBack(server, hash, diskId);
+        await expectHeldBack(server, hash, diskId, signal);
         expect(existsSync(folder)).toBe(false);
 
         await server.restart(() => {
           mkdirSync(folder);
         });
-        await expectHeldBack(server, hash, diskId);
+        await expectHeldBack(server, hash, diskId, signal);
         expect(readdirSync(folder)).toEqual([]);
 
         rmdirSync(folder);
@@ -931,7 +935,7 @@ describe("a stored store setting that does not read", () => {
           "text/plain",
         );
         expect(later.status, JSON.stringify(later.error)).toBe(201);
-        const held = await runJob(operator, "blob-orphans");
+        const held = await runJob(operator, "blob-orphans", signal);
         expect(held.result).toMatchObject({ purged: 0 });
         expect((await operator.downloadBlob(hash)).status).toBe(200);
 
@@ -944,7 +948,7 @@ describe("a stored store setting that does not read", () => {
           signal,
         );
         // The witness: both files were there to purge all along.
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 2 });
         expect((await operator.downloadBlob(hash)).status).toBe(404);
       } finally {
@@ -959,6 +963,7 @@ describe("a stored store setting that does not read", () => {
     async ({ signal }) => {
       const { server, hash, diskId } = await diskServerWithOrphan(
         "destination-path-next-start",
+        signal,
       );
       const folder = blobFolder(server);
       const away = `${folder}.away`;
@@ -1100,8 +1105,11 @@ describe("a stored store setting that does not read", () => {
 
   it(
     "refuses to start over an emptied blob folder while the setting that does not read is not one that names the store",
-    async () => {
-      const { server } = await diskServerWithOrphan("destination-still-judged");
+    async ({ signal }) => {
+      const { server } = await diskServerWithOrphan(
+        "destination-still-judged",
+        signal,
+      );
       const folder = blobFolder(server);
       const image = await server.image();
       const refusals: RefusedBoot[] = [];
@@ -1332,7 +1340,11 @@ describe("the notice addresses set through /config", () => {
           signal,
         );
         const before = beats.count();
-        const run = await runJob<{ ok: boolean }>(operator, "heartbeat");
+        const run = await runJob<{ ok: boolean }>(
+          operator,
+          "heartbeat",
+          signal,
+        );
         expect(run.result.ok).toBe(true);
         expect(beats.count()).toBeGreaterThan(before);
       } finally {

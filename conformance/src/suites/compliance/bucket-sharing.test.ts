@@ -35,25 +35,34 @@ function boot(
   return bootFreshServer(name, { ...store, ...SETTINGS });
 }
 
-async function replicated(operator: MarfaClient): Promise<void> {
+async function replicated(
+  operator: MarfaClient,
+  signal: AbortSignal,
+): Promise<void> {
   for (let run = 0; run < 20; run++) {
     const { result } = await runJob<{ remaining: number }>(
       operator,
       "blob-replicate",
+      signal,
     );
     if (result.remaining === 0) return;
   }
   throw new Error("replication did not finish");
 }
 
-async function file(server: FreshServer, words: string, named = true) {
+async function file(
+  server: FreshServer,
+  words: string,
+  signal: AbortSignal,
+  named = true,
+) {
   const { operator, working } = clientsFor(server);
   const bytes = bytesOf(words, 4096);
   const uploaded = await working.uploadBlob(bytes, "text/plain");
   expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
   let item: string | undefined;
   if (named) item = await name(server, uploaded.data.hash);
-  await replicated(operator);
+  await replicated(operator, signal);
   return { hash: uploaded.data.hash, bytes, item };
 }
 
@@ -73,17 +82,23 @@ async function unname(server: FreshServer, id: string): Promise<void> {
   expect(purged.status, JSON.stringify(purged.error)).toBe(200);
 }
 
-async function purgeOrphans(server: FreshServer): Promise<void> {
+async function purgeOrphans(
+  server: FreshServer,
+  signal: AbortSignal,
+): Promise<void> {
   const { operator } = clientsFor(server);
-  await runJob(operator, "blob-orphans");
-  await runJob(operator, "blob-orphans");
+  await runJob(operator, "blob-orphans", signal);
+  await runJob(operator, "blob-orphans", signal);
 }
 
-async function cleanEverything(server: FreshServer): Promise<void> {
+async function cleanEverything(
+  server: FreshServer,
+  signal: AbortSignal,
+): Promise<void> {
   const { operator } = clientsFor(server);
-  await purgeOrphans(server);
-  await runJob(operator, "blob-integrity");
-  await replicated(operator);
+  await purgeOrphans(server, signal);
+  await runJob(operator, "blob-integrity", signal);
+  await replicated(operator, signal);
   const backup = await ownerOf(server).runBackup();
   expect(backup.status, JSON.stringify(backup.error)).toBe(200);
 }
@@ -94,12 +109,14 @@ async function download(server: FreshServer, hash: string) {
 }
 
 describe("an object store's layout under its prefix", () => {
-  it("keeps the files and the store's marker under the prefix's blobs folder and the backups under its backups and backup-parts folders", async () => {
+  it("keeps the files and the store's marker under the prefix's blobs folder and the backups under its backups and backup-parts folders", async ({
+    signal,
+  }) => {
     const store = ownObjectStore();
     const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
     const server = await boot("bucket-layout", store);
     const id = await instanceIdOf(server);
-    const kept = await file(server, "a file under the blobs folder");
+    const kept = await file(server, "a file under the blobs folder", signal);
     const run = await ownerOf(server).runBackup();
     expect(run.status, JSON.stringify(run.error)).toBe(200);
 
@@ -129,7 +146,9 @@ describe("an object store's layout under its prefix", () => {
     expect(await bucket.partKeys(id)).not.toEqual([]);
   });
 
-  it("starts beside objects an older layout left at the prefix's root, and never reads or deletes them", async () => {
+  it("starts beside objects an older layout left at the prefix's root, and never reads or deletes them", async ({
+    signal,
+  }) => {
     const store = ownObjectStore();
     const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
     const bytes = bytesOf("a file an older layout kept", 4096);
@@ -152,13 +171,13 @@ describe("an object store's layout under its prefix", () => {
     expect(marker.trim()).toBe(s3.id);
     const uploaded = await working.uploadBlob(bytes, "text/plain");
     expect(uploaded.status).toBe(201);
-    await replicated(operator);
+    await replicated(operator, signal);
     const written = (await bucket.keys()).filter((key) =>
       key.startsWith(`${store.MARFA_OBJECT_STORE_PREFIX}/blobs/${hex}/`),
     );
     expect(written.length).toBe(1);
 
-    await purgeOrphans(server);
+    await purgeOrphans(server, signal);
     expect((await download(server, uploaded.data.hash)).status).toBe(404);
     const after = await bucket.keys();
     expect(after).not.toContain(written[0]);
@@ -171,14 +190,22 @@ describe("two servers on one prefix", () => {
   it(
     "deletes none of the first server's objects from a server restored from its backup, through every clean-up, so the first server's backup still restores",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       const store = ownObjectStore();
       const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
       const first = await boot("bucket-first", store);
       const firstId = await instanceIdOf(first);
-      const both = await file(first, "a file both servers wrote");
-      const adopted = await file(first, "a file only the first server wrote");
-      const dropped = await file(first, "a file whose copy the second drops");
+      const both = await file(first, "a file both servers wrote", signal);
+      const adopted = await file(
+        first,
+        "a file only the first server wrote",
+        signal,
+      );
+      const dropped = await file(
+        first,
+        "a file whose copy the second drops",
+        signal,
+      );
       const backup = await ownerOf(first).runBackup();
       expect(backup.status, JSON.stringify(backup.error)).toBe(200);
       const backupName = backup.data.backup.name;
@@ -191,7 +218,7 @@ describe("two servers on one prefix", () => {
         "text/plain",
       );
       expect(own.status).toBe(201);
-      await replicated(operator);
+      await replicated(operator, signal);
       const ownObjects = (await bucket.keys()).filter(
         (key) => !written.includes(key),
       );
@@ -205,10 +232,10 @@ describe("two servers on one prefix", () => {
       const interrupted = ownerOf(second)
         .restoreBackup(firstId, backupName)
         .catch(() => undefined);
-      await second.waitForHold("hold:restore:before-commit");
+      await second.waitForHold("hold:restore:before-commit", signal);
       await second.restart({ signal: "SIGKILL" });
       await interrupted;
-      await cleanEverything(second);
+      await cleanEverything(second, signal);
       expect(await bucket.keys()).toEqual(expect.arrayContaining(written));
 
       const restored = await ownerOf(second).restoreBackup(firstId, backupName);
@@ -222,7 +249,11 @@ describe("two servers on one prefix", () => {
       }
 
       // The witness: a file the second server wrote alone goes from the bucket.
-      const witness = await file(second, "a file only the second server wrote");
+      const witness = await file(
+        second,
+        "a file only the second server wrote",
+        signal,
+      );
       const witnessObjects = (await bucket.keys()).filter((key) =>
         key.includes(`/blobs/${witness.hash.replace(/^sha256:/, "")}/`),
       );
@@ -237,7 +268,7 @@ describe("two servers on one prefix", () => {
       for (const gone of [both, adopted, witness]) {
         await unname(second, gone.item!);
       }
-      await cleanEverything(second);
+      await cleanEverything(second, signal);
       for (const gone of [both, adopted, witness]) {
         expect((await download(second, gone.hash)).status).toBe(404);
       }
@@ -249,7 +280,7 @@ describe("two servers on one prefix", () => {
             const daily = await ownerOf(second).runBackup();
             expect(daily.status, JSON.stringify(daily.error)).toBe(200);
           } else {
-            await cleanEverything(second);
+            await cleanEverything(second, signal);
           }
         }
       } finally {
@@ -266,6 +297,7 @@ describe("two servers on one prefix", () => {
       const integrity = await runJob<{ struck: number }>(
         firstOperator,
         "blob-integrity",
+        signal,
       );
       expect(integrity.result.struck).toBe(0);
       const third = await boot("bucket-third", store);
@@ -281,7 +313,9 @@ describe("two servers on one prefix", () => {
     },
   );
 
-  it("refuses to drop the disk copy of each file a restore found in the bucket until it writes a copy of its own, and then drops it", async () => {
+  it("refuses to drop the disk copy of each file a restore found in the bucket until it writes a copy of its own, and then drops it", async ({
+    signal,
+  }) => {
     const store = ownObjectStore();
     const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
     const first = await boot("bucket-own-first", store);
@@ -289,6 +323,7 @@ describe("two servers on one prefix", () => {
     const kept = await file(
       first,
       "a file the second server copies for itself",
+      signal,
     );
     const backup = await ownerOf(first).runBackup();
     expect(backup.status, JSON.stringify(backup.error)).toBe(200);
@@ -313,7 +348,7 @@ describe("two servers on one prefix", () => {
     );
     expect(restored.status, JSON.stringify(restored.error)).toBe(200);
     expect(restored.data.blobs_missing).toEqual([]);
-    await second.waitForHold("hold:housekeeping:blob-replicate");
+    await second.waitForHold("hold:housekeeping:blob-replicate", signal);
     const uploaded = await clientsFor(second).working.uploadBlob(
       kept.bytes,
       "text/plain",
@@ -329,7 +364,7 @@ describe("two servers on one prefix", () => {
     expect(await objects()).toEqual(firsts);
     await second.clearFault();
 
-    await replicated(operator);
+    await replicated(operator, signal);
     const both = await objects();
     expect(both.length).toBe(2);
     expect(both).toEqual(expect.arrayContaining(firsts));
@@ -346,15 +381,22 @@ describe("two servers on one prefix", () => {
     expect(await objects()).toEqual(expect.arrayContaining(both));
   });
 
-  it("keeps the files a backup in its folder names when its database never recorded that backup, and deletes only the backups it recorded", async () => {
+  it("keeps the files a backup in its folder names when its database never recorded that backup, and deletes only the backups it recorded", async ({
+    signal,
+  }) => {
     const store = ownObjectStore();
     const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX);
     const server = await boot("bucket-image", store);
     const id = await instanceIdOf(server);
     const early = await ownerOf(server).runBackup();
     expect(early.status, JSON.stringify(early.error)).toBe(200);
-    const later = await file(server, "a file only a later backup names", false);
-    const witness = await file(server, "a file no backup names", false);
+    const later = await file(
+      server,
+      "a file only a later backup names",
+      signal,
+      false,
+    );
+    const witness = await file(server, "a file no backup names", signal, false);
     const image = await server.image();
     images.push(image);
 
@@ -370,7 +412,7 @@ describe("two servers on one prefix", () => {
       }
       cpSync(image, server.stateDir, { recursive: true, force: true });
     });
-    await purgeOrphans(server);
+    await purgeOrphans(server, signal);
     expect((await download(server, witness.hash)).status).toBe(404);
     expect(await download(server, later.hash)).toEqual({
       status: 200,
@@ -387,7 +429,7 @@ describe("two servers on one prefix", () => {
       const backups = await bucket.backupKeys();
       expect(backups).not.toContain(earlyKey);
       expect(backups).toContain(unrecordedKey);
-      await purgeOrphans(server);
+      await purgeOrphans(server, signal);
       expect((await download(server, later.hash)).status).toBe(200);
     } finally {
       await server.pauseClock(false);

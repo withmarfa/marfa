@@ -2009,7 +2009,9 @@ describe("item versioning", () => {
     ]);
   });
 
-  it("moves updated_at on a transition, a delete and a restore, where it leaves the version", async () => {
+  it("moves updated_at on a transition, a delete and a restore, where it leaves the version", async ({
+    signal,
+  }) => {
     const tag = `transition-updated-at-${ctx.runId}`;
     const made = await client.createItem(
       createNote({ source: ctx.source, tags: [tag] }),
@@ -2049,6 +2051,7 @@ describe("item versioning", () => {
       expect(bulk.status, JSON.stringify(bulk.error)).toBe(202);
       const job = await client.pollBulkActionToTerminal(
         (bulk.data as BulkActionJob).id,
+        signal,
       );
       expect(job.result?.succeeded).toBe(1);
       return { ok: true };
@@ -2124,7 +2127,9 @@ describe("item versioning", () => {
     expect(history.data.data.length).toBe(0);
   });
 
-  it("moves neither the version nor its history on a transition, a delete or a restore", async () => {
+  it("moves neither the version nor its history on a transition, a delete or a restore", async ({
+    signal,
+  }) => {
     const tag = `transition-version-${ctx.runId}`;
     const r = await client.createItem(
       createNote({ source: ctx.source, tags: [tag] }),
@@ -2164,6 +2169,7 @@ describe("item versioning", () => {
     expect(bulk.status, JSON.stringify(bulk.error)).toBe(202);
     const job = await client.pollBulkActionToTerminal(
       (bulk.data as BulkActionJob).id,
+      signal,
     );
     expect(job.status).toBe("completed");
     expect(job.result?.succeeded).toBe(1);

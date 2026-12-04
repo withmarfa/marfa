@@ -560,7 +560,9 @@ it("follows a redirect of the release check only on the address it asks, and ask
   moved = { status: 404, body: "" };
 });
 
-it("decides a start on the key as it stands when the update would begin, refusing one that lost instance.maintain or ended", async () => {
+it("decides a start on the key as it stands when the update would begin, refusing one that lost instance.maintain or ended", async ({
+  signal,
+}) => {
   reply = { status: 200, body: release(await newer()) };
   await pointAtFeed();
   await check();
@@ -586,7 +588,7 @@ it("decides a start on the key as it stands when the update would begin, refusin
     });
     await server.setFault("hold:update-start");
     const pending = caller.startUpdate();
-    await server.waitForHold("hold:update-start");
+    await server.waitForHold("hold:update-start", signal);
     if (change === "narrowed") {
       const narrow = await owner.updateKey(minted.data.id, {
         permissions: ["instance.read"],

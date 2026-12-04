@@ -208,7 +208,7 @@ describe("an object store the address rules refuse", () => {
         const replicated = await runJob<{
           remaining: number;
           refused: Record<string, string>;
-        }>(operator, "blob-replicate", "either");
+        }>(operator, "blob-replicate", signal, "either");
         expect(replicated.outcome).toBe("failed");
         expect(replicated.error).toContain(SWITCH);
         expect(replicated.result.remaining).toBeGreaterThanOrEqual(1);
@@ -220,7 +220,7 @@ describe("an object store the address rules refuse", () => {
           listed.data.data.find((job) => job.name === "blob-replicate")
             ?.last_result,
         ).toEqual(replicated.result);
-        const checked = await runJob(operator, "blob-integrity");
+        const checked = await runJob(operator, "blob-integrity", signal);
         expect(checked.result).toMatchObject({ struck: 0 });
         expect(checked.result.unreachable).toBeGreaterThanOrEqual(1);
         const drop = await operator.deleteBlobCopy(first.data.hash, id);
@@ -235,7 +235,7 @@ describe("an object store the address rules refuse", () => {
         );
         expect(orphan.status, JSON.stringify(orphan.error)).toBe(201);
         for (let run = 0; run < 2; run += 1) {
-          const held = await runJob(operator, "blob-orphans");
+          const held = await runJob(operator, "blob-orphans", signal);
           expect(held.result).toMatchObject({ purged: 0 });
         }
         expect((await operator.downloadBlob(orphan.data.hash)).status).toBe(
@@ -247,7 +247,7 @@ describe("an object store the address rules refuse", () => {
         await server.setFault(PUBLIC_AGAIN);
         // A run that reaches the store ends the refusal, and health stops saying it at once,
         // though the last copy run still holds the refusal's text.
-        await runJob(operator, "blob-integrity");
+        await runJob(operator, "blob-integrity", signal);
         const cleared = await backups(operator);
         expect(cleared.store_error).toBeNull();
         expect(cleared.reason).toBe("turned_off");
@@ -264,7 +264,7 @@ describe("an object store the address rules refuse", () => {
         expect(used.reason).toBe("turned_off");
         expect(used.store_error).toBeNull();
         expect((await stillAttached(operator, id)).error).toBeNull();
-        const purged = await runJob(operator, "blob-orphans");
+        const purged = await runJob(operator, "blob-orphans", signal);
         expect(purged.result).toMatchObject({ purged: 1 });
         expect((await operator.downloadBlob(orphan.data.hash)).status).toBe(
           404,

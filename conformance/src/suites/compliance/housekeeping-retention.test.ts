@@ -80,7 +80,7 @@ async function written(
   signal: AbortSignal,
 ): Promise<Records> {
   const server = await bootFreshServer(label, QUIET_SCHEDULE);
-  await quiet(server, SWEEPS);
+  await quiet(server, SWEEPS, signal);
   const writer = writerOf(server);
   const config = (await writer.getConfig()).data as Record<string, unknown>;
   const set = await writer.updateConfig({
@@ -212,7 +212,7 @@ describe("a retention of 0", () => {
 
       await clock.advance(3650 * DAY_MS);
       for (const name of SWEEPS) {
-        const run = await runJob(records.server, name);
+        const run = await runJob(records.server, name, signal);
         expect(run.outcome, `${name}: ${String(run.error)}`).toBe("succeeded");
       }
 
@@ -270,7 +270,7 @@ describe("a positive retention", () => {
       expect((await writer.deleteItem(newerBin.data.item.id)).ok).toBe(true);
 
       for (const name of SWEEPS) {
-        const run = await runJob(records.server, name);
+        const run = await runJob(records.server, name, signal);
         expect(run.outcome, `${name}: ${String(run.error)}`).toBe("succeeded");
       }
 
@@ -307,8 +307,8 @@ describe("a bin holding more than one run of trash-purge removes", () => {
       const server = await bootFreshServer("retention-trash-backlog", {
         ...tuning(...QUIET_TUNING, "housekeeping_poll_ms=1000"),
       });
-      await quiet(server, ["trash-purge"]);
-      await settle(server, ["trash-purge"]);
+      await quiet(server, ["trash-purge"], signal);
+      await settle(server, ["trash-purge"], signal);
       const writer = writerOf(server);
       const config = (await writer.getConfig()).data as Record<string, unknown>;
       const set = await writer.updateConfig({
@@ -356,13 +356,13 @@ describe("a bin holding more than one run of trash-purge removes", () => {
       };
       // The witness: every item is in the bin, and nothing is old enough yet.
       expect(await inBin()).toBe(total);
-      expect((await runJob(server, "trash-purge")).result).toEqual({
+      expect((await runJob(server, "trash-purge", signal)).result).toEqual({
         deleted: 0,
       });
       expect(await inBin()).toBe(total);
 
       await movedClock(server).advance(2 * DAY_MS);
-      const first = await runJob(server, "trash-purge");
+      const first = await runJob(server, "trash-purge", signal);
       expect(first.outcome, String(first.error)).toBe("succeeded");
       const removed = (first.result as { deleted: number }).deleted;
       expect(removed).toBeGreaterThan(0);
@@ -391,9 +391,9 @@ describe("a bin holding more than one run of trash-purge removes", () => {
 describe("trash-purge and the parts a host's trash took", () => {
   it(
     "purges a part with the host that took it, however recently, and leaves one trashed on its own",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("retention-parts", QUIET_SCHEDULE);
-      await quiet(server, ["trash-purge"]);
+      await quiet(server, ["trash-purge"], signal);
       const writer = writerOf(server);
       const config = (await writer.getConfig()).data as Record<string, unknown>;
       const set = await writer.updateConfig({
@@ -445,7 +445,7 @@ describe("trash-purge and the parts a host's trash took", () => {
       expect((await writer.deleteItem(alone)).ok).toBe(true);
       expect(await binned()).toEqual([host, taken, reply, alone, late].sort());
 
-      const run = await runJob(server, "trash-purge");
+      const run = await runJob(server, "trash-purge", signal);
       expect(run.outcome, String(run.error)).toBe("succeeded");
       expect(run.result).toEqual({ deleted: 4 });
       expect(await binned()).toEqual([alone]);

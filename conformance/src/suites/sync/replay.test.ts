@@ -330,6 +330,7 @@ describe("replay", () => {
         expect(queued.status).toBe(202);
         const job = await client.pollBulkActionToTerminal(
           (queued.data as { id: string }).id,
+          context.signal,
         );
         expect(job.status).toBe("completed");
         expect(job.succeeded).toBe(3);

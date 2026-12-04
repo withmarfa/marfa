@@ -53,7 +53,9 @@ describe("the housekeeping the server runs on itself", () => {
     expect(listed.error?.error.code).toBe("forbidden");
   });
 
-  it("runs a housekeeping job on demand and the listing records the run", async () => {
+  it("runs a housekeeping job on demand and the listing records the run", async ({
+    signal,
+  }) => {
     const server = await bootFreshServer(
       "housekeeping-cleanup",
       QUIET_SCHEDULE,
@@ -62,7 +64,7 @@ describe("the housekeeping the server runs on itself", () => {
       // The scheduler makes each job's first run a few seconds after boot
       // whatever its interval; the moved clock below would otherwise make
       // that run land on the one this test asks for.
-      await settle(server, ["trash-purge"]);
+      await settle(server, ["trash-purge"], signal);
       const operator = new MarfaClient({
         baseUrl: server.apiUrl,
         apiKey: server.managementKey,

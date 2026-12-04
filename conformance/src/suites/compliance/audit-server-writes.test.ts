@@ -20,13 +20,13 @@ beforeAll(async () => {
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-async function run(name: string): Promise<void> {
-  const ran = await runJob(server!, name);
+async function run(name: string, signal: AbortSignal): Promise<void> {
+  const ran = await runJob(server!, name, signal);
   expect(ran.outcome, ran.error ?? "").toBe("succeeded");
 }
 
 describe("the audit log's record of the server's own writes", () => {
-  it("records the server's own writes with no key", async () => {
+  it("records the server's own writes with no key", async ({ signal }) => {
     const writer = new MarfaClient({
       baseUrl: server!.apiUrl,
       apiKey: server!.workingKey,
@@ -41,8 +41,8 @@ describe("the audit log's record of the server's own writes", () => {
     const hash = upload.data.hash;
 
     // The first run reports the blob as an orphan and the second purges it.
-    await run("blob-orphans");
-    await run("blob-orphans");
+    await run("blob-orphans", signal);
+    await run("blob-orphans", signal);
 
     const entriesFor = async (action: string) => {
       const listed = await writer.listAudit({ action, resource_id: hash });

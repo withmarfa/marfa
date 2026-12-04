@@ -36,6 +36,7 @@ const READ_RUNS = 5;
 const THUMBNAIL_BYTES = 11_400;
 /** The longest a single command of the binary may take. */
 const COMMAND_TIMEOUT_MS = 45 * 60_000;
+const CLEANUP_HOOK_MS = 3_600_000;
 
 const PLACES = [
   "harbor",
@@ -323,7 +324,11 @@ async function seed(
 }
 
 // A bulk action refuses to match more than 50,000 items, so each goes at one tagged group of the set.
-async function removeRows(client: MarfaClient, type: string): Promise<void> {
+async function removeRows(
+  client: MarfaClient,
+  type: string,
+  signal: AbortSignal,
+): Promise<void> {
   const step = async (
     input: Parameters<MarfaClient["bulkAction"]>[0],
   ): Promise<void> => {
@@ -335,7 +340,8 @@ async function removeRows(client: MarfaClient, type: string): Promise<void> {
     }
     const job = await client.pollBulkActionToTerminal(
       (started.data as BulkActionJob).id,
-      { intervalMs: 500, timeoutMs: 30 * 60_000 },
+      signal,
+      { intervalMs: 500 },
     );
     if (job.status !== "completed") {
       throw new Error(`a bulk action ended ${job.status}: ${job.error ?? ""}`);
@@ -479,12 +485,13 @@ describe("a device filling a library of images", () => {
 
   // The report goes first, so a slow or failed clean-up cannot lose it.
   afterAll(async () => {
+    const signal = AbortSignal.timeout(CLEANUP_HOOK_MS);
     try {
       if (Object.keys(sets).length > 0) await writeReport(sets);
     } finally {
       if (work !== undefined) rmSync(work, { recursive: true, force: true });
       try {
-        for (const type of types) await removeRows(client, type);
+        for (const type of types) await removeRows(client, type, signal);
       } catch (error) {
         console.error("removing the items failed:", error);
         throw error;
@@ -492,5 +499,5 @@ describe("a device filling a library of images", () => {
         await cleanup(ctx);
       }
     }
-  });
+  }, CLEANUP_HOOK_MS);
 });

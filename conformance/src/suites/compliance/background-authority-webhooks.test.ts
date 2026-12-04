@@ -50,7 +50,7 @@ describe("background work after the requesting key is revoked", () => {
         properties: { body: "woken by a key that is then revoked" },
       });
       expect(created.status).toBe(201);
-      await server.waitForHold("hold:webhook-schedule");
+      await server.waitForHold("hold:webhook-schedule", signal);
       expect((await admin.revokeKey(minted.data.id)).ok).toBe(true);
       expect((await client(minted.data.key).getCurrentKey()).status).toBe(401);
       expect(receiver.received.filter((r) => r.path === "/hook/woken")).toEqual(

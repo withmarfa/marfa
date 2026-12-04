@@ -115,7 +115,9 @@ const total = (runs: Cleaned[], of: "keyed" | "keys_removed") =>
 const written = (operations: readonly RowOperation[]) =>
   operations.filter((operation) => operation.op !== "delete").length;
 
-it("keeps large table pages in order during key fills, row writes, and column changes", async () => {
+it("keeps large table pages in order during key fills, row writes, and column changes", async ({
+  signal,
+}) => {
   const type = `user.rows-kept-sort-${randomUUID()}`;
   const columns = {
     rank: { type: "integer" },
@@ -214,7 +216,7 @@ it("keeps large table pages in order during key fills, row writes, and column ch
     await server.setFault(HELD);
     const sortedAt = new Date().toISOString();
     await sorted(column, values);
-    await server.waitForHold(HELD);
+    await server.waitForHold(HELD, signal);
     await change([...operations]);
     const rows = labels.size;
     await sorted(column, values);
@@ -279,7 +281,7 @@ it("keeps large table pages in order during key fills, row writes, and column ch
   await server.setFault(HELD);
   const resortedAt = new Date().toISOString();
   await sorted("score", scores);
-  await server.waitForHold(HELD);
+  await server.waitForHold(HELD, signal);
   const retyped: RowOperation[] = [
     { op: "patch", id: ids[6]!, values: { score: "b" } },
     { op: "patch", id: ids[7]!, values: { score: "a" } },

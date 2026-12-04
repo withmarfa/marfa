@@ -396,7 +396,9 @@ describe("the choice that the owner's own items sync with a two-way connector", 
     expect(await listed(own, plugin.ticket)).toEqual([mine.id]);
   });
 
-  it("decides a write held on the writer by the choice saved while it waited", async () => {
+  it("decides a write held on the writer by the choice saved while it waited", async ({
+    signal,
+  }) => {
     const first = await synced();
     const type = first.plugin.ticket;
     const second = await synced(type);
@@ -411,7 +413,7 @@ describe("the choice that the owner's own items sync with a two-way connector", 
         version: at,
         properties: { title: `held ${fresh()}` },
       });
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       await meanwhile();
       await server.clearFault("hold:write");
       return pending;

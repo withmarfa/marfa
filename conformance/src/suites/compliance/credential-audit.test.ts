@@ -233,7 +233,9 @@ describe("a security observation", () => {
 
 // Last in the file: moving the clock a year ends every earlier sign-in token and owner session.
 describe("a grant retired for inactivity", () => {
-  it("is in the audit log when the inactivity retirement retires a grant", async () => {
+  it("is in the audit log when the inactivity retirement retires a grant", async ({
+    signal,
+  }) => {
     const app = await registerApp(server, NOTES);
     await connect(server, origin, cookie, app, NOTES);
     const grantsOf = async (): Promise<string[]> => {
@@ -250,7 +252,7 @@ describe("a grant retired for inactivity", () => {
 
     await movedClock(server).advance(366 * DAY_MS);
     // The scheduler finds the job due after the move and may be running it.
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     expect(await logged("auth.grant.retired", app.clientId)).toBe(1);
@@ -260,7 +262,9 @@ describe("a grant retired for inactivity", () => {
 
 // Each purge moves the clock on again, so a case signs in afresh and counts only what its own run added.
 describe("a credential the clean-up removes", () => {
-  it("is in the audit log as keys.purged when the clean-up removes a key revoked long ago", async () => {
+  it("is in the audit log as keys.purged when the clean-up removes a key revoked long ago", async ({
+    signal,
+  }) => {
     const minted = await management.createKey({
       label: "purged",
       source: "audit-keys-purged",
@@ -273,29 +277,33 @@ describe("a credential the clean-up removes", () => {
     // Inside the thirty days a revoked key is kept: the witness that the run is not
     // what writes the entry.
     await movedClock(server).advance(2 * DAY_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     expect(await logged("keys.purged")).toBe(before);
 
     await movedClock(server).advance(29 * DAY_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     expect(await logged("keys.purged")).toBe(before + 1);
   });
 
-  it("is in the audit log as auth.clients.purged when the clean-up removes a client that holds no grant", async () => {
+  it("is in the audit log as auth.clients.purged when the clean-up removes a client that holds no grant", async ({
+    signal,
+  }) => {
     await registerApp(server, NOTES);
     const before = await logged("auth.clients.purged");
     await movedClock(server).advance(2 * HOUR_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     expect(await logged("auth.clients.purged")).toBeGreaterThan(before);
   });
 
-  it("is in the audit log as auth.grants.purged when the clean-up removes a grant revoked long ago", async () => {
+  it("is in the audit log as auth.grants.purged when the clean-up removes a grant revoked long ago", async ({
+    signal,
+  }) => {
     cookie = await signIn(server, origin);
     const app = await registerApp(server, NOTES);
     await connect(server, origin, cookie, app, NOTES);
@@ -314,13 +322,13 @@ describe("a credential the clean-up removes", () => {
     const before = await logged("auth.grants.purged");
 
     await movedClock(server).advance(30 * DAY_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     expect(await logged("auth.grants.purged")).toBe(before);
 
     await movedClock(server).advance(70 * DAY_MS);
-    expect((await runJob(server, "credential-cleanup")).outcome).toBe(
+    expect((await runJob(server, "credential-cleanup", signal)).outcome).toBe(
       "succeeded",
     );
     expect(await logged("auth.grants.purged")).toBeGreaterThan(before);

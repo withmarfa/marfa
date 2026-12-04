@@ -20,19 +20,23 @@ import { idOf, send } from "../../utils/inbound-sender.js";
 import { DAY_MS, QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { faultFired } from "../../utils/armed-faults.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // The target fails the statement through `fail:inbound-receipt` and `fail:inbound-cleanup`, so the receipt's content is among the bound values.
 let server: FreshServer;
 let sinks: FaultSinks;
 let serial = 0;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
   sinks = await startFaultSinks();
   server = await bootFreshServer("inbound-faults", {
     ...sinks.serverEnv(),
     ...QUIET_SCHEDULE,
   });
-  await quiet(server, ["inbound-delivery-cleanup"]);
-}, 2 * FRESH_SERVER_TIMEOUT_MS);
+  await quiet(server, ["inbound-delivery-cleanup"], signal);
+}, BOOT_HOOK_MS);
 
 afterAll(async () => {
   await server.stop();

@@ -33,10 +33,12 @@ let counter = 0;
 const bindings: BindingDevice[] = [];
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("device-tables", QUIET_SCHEDULE);
   ({ working, operator } = clientsFor(server));
   minter = await everythingClient(server);
-  await quiet(server, ["event-log-cleanup"]);
+  await quiet(server, ["event-log-cleanup"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -2045,7 +2047,9 @@ describe("telling an app more tables changed than it would take", () => {
 });
 
 describe("a gap in the stream", () => {
-  it("fills its tables again when its cursor ages out, with the rows changed meanwhile", async () => {
+  it("fills its tables again when its cursor ages out, with the rows changed meanwhile", async ({
+    signal,
+  }) => {
     const type = await tableType();
     const item = await itemOf(type);
     await filled(item, 5);
@@ -2068,7 +2072,7 @@ describe("a gap in the stream", () => {
     // soon after each write.
     let deleted = 0;
     for (let tries = 0; deleted < 3 && tries < 50; tries += 1) {
-      const swept = await runJob(server, "event-log-cleanup");
+      const swept = await runJob(server, "event-log-cleanup", signal);
       expect(swept.outcome).toBe("succeeded");
       deleted += (swept.result as { deleted: number }).deleted;
       if (deleted < 3) await new Promise((resolve) => setTimeout(resolve, 100));

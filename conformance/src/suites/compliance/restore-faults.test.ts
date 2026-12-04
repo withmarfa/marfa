@@ -279,7 +279,7 @@ describe("a restore that does not finish", () => {
       await server.clearFault();
 
       await expectNothingOf(rows, since);
-      await runJob(operator, "blob-integrity");
+      await runJob(operator, "blob-integrity", signal);
       expect(await diskHolds(server.controlSocket, rows.hash)).toBe(false);
       expect(await spooled()).toEqual([]);
 
@@ -304,7 +304,7 @@ describe("a restore that does not finish", () => {
         (answer) => answer.status,
         () => 0,
       );
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     // The witness that there is something to leave: the bytes are in place
     // before the items are committed.
     expect(await diskHolds(server.controlSocket, rows.hash)).toBe(true);
@@ -315,7 +315,7 @@ describe("a restore that does not finish", () => {
 
     await expectNothingOf(rows, since);
     await expectNoEventsOf(rows, eventId);
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
     expect(await diskHolds(server.controlSocket, rows.hash)).toBe(false);
     expect(await spooled()).toEqual([]);
 
@@ -338,7 +338,7 @@ describe("a restore that is still writing", () => {
       expect((await operator.listEdgeTypes()).status).toBe(200);
       await server.setFault("hold:restore:before-commit");
       const restoring = ownerClient().restoreArchive(rows.archive);
-      await server.waitForHold("hold:restore:before-commit");
+      await server.waitForHold("hold:restore:before-commit", signal);
 
       expect(await diskHolds(server.controlSocket, rows.hash)).toBe(true);
       await expectNothingOf(rows, since);
@@ -437,7 +437,9 @@ function expectRefusedForTheRestore(
 }
 
 describe("a writer while a restore writes", () => {
-  it("refuses each kind of write at once, naming the restore, while reads and the restore itself go on", async () => {
+  it("refuses each kind of write at once, naming the restore, while reads and the restore itself go on", async ({
+    signal,
+  }) => {
     const rows = carrying();
     const source = (await working.getCurrentKey()).data.source as string;
     // Everything a write below needs exists before the restore takes the
@@ -533,7 +535,7 @@ describe("a writer while a restore writes", () => {
     );
     await server.setFault("hold:restore:before-commit");
     const restoring = ownerClient().restoreArchive(rows.archive);
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     try {
       for (const [door, write] of Object.entries(writes)) {
         const started = performance.now();
@@ -572,14 +574,16 @@ describe("a writer while a restore writes", () => {
     }
   });
 
-  it("refuses an upload of bytes the restore carries at once, rather than waiting for the restore", async () => {
+  it("refuses an upload of bytes the restore carries at once, rather than waiting for the restore", async ({
+    signal,
+  }) => {
     const bytes = new TextEncoder().encode(
       `bytes a restore and an upload both carry, ${uuidv7()}`,
     );
     const rows = carrying(bytes);
     await server.setFault("hold:restore:before-commit");
     const restoring = ownerClient().restoreArchive(rows.archive);
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     try {
       const started = performance.now();
       const answer = await working.uploadBlob(
@@ -603,7 +607,9 @@ describe("a writer while a restore writes", () => {
     expect(landed.status, JSON.stringify(landed.error)).toBeLessThan(300);
   });
 
-  it("refuses a write at once while the restore places its files, before its own write starts", async () => {
+  it("refuses a write at once while the restore places its files, before its own write starts", async ({
+    signal,
+  }) => {
     const rows = carrying();
     const source = (await working.getCurrentKey()).data.source as string;
     const baseline = await working.listItems({ source, limit: 500 });
@@ -613,7 +619,7 @@ describe("a writer while a restore writes", () => {
     // before it queues the write that commits its items.
     await server.setFault("hold:blob-write");
     const restoring = ownerClient().restoreArchive(rows.archive);
-    await server.waitForHold("hold:blob-write");
+    await server.waitForHold("hold:blob-write", signal);
     try {
       const started = performance.now();
       const answer = await working.createItem({
@@ -644,7 +650,9 @@ describe("a writer while a restore writes", () => {
     expect(landed.status, JSON.stringify(landed.error)).toBe(201);
   });
 
-  it("takes writes and uploads while the archive is still arriving, and refuses a write at once once the restore writes", async () => {
+  it("takes writes and uploads while the archive is still arriving, and refuses a write at once once the restore writes", async ({
+    signal,
+  }) => {
     const bytes = new TextEncoder().encode(
       `bytes a slow archive and an upload both carry, ${uuidv7()}`,
     );
@@ -674,7 +682,7 @@ describe("a writer while a restore writes", () => {
     await server.setFault("hold:restore:before-commit");
     await upload.write(parts.at(-1)!);
     upload.end();
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     try {
       const started = performance.now();
       const answer = await working.createItem({
@@ -700,11 +708,13 @@ describe("a writer while a restore writes", () => {
     expect(new Uint8Array(kept.data)).toEqual(fresh);
   });
 
-  it("refuses a housekeeping run asked for while the restore runs, at once and naming the restore", async () => {
+  it("refuses a housekeeping run asked for while the restore runs, at once and naming the restore", async ({
+    signal,
+  }) => {
     const rows = carrying();
     await server.setFault("hold:restore:before-commit");
     const restoring = ownerClient().restoreArchive(rows.archive);
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     try {
       const started = performance.now();
       const answer = await operator.runHousekeeping("blob-integrity");
@@ -720,7 +730,7 @@ describe("a writer while a restore writes", () => {
     expect(done.status, JSON.stringify(done.error)).toBe(200);
 
     // The witness: the same run is taken once the restore has committed.
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
   });
 
   it(
@@ -742,7 +752,7 @@ describe("a writer while a restore writes", () => {
           baseUrl: own.apiUrl,
           controlSocket: own.controlSocket,
         }).restoreArchive(rows.archive);
-        await own.waitForHold("hold:restore:before-commit");
+        await own.waitForHold("hold:restore:before-commit", signal);
         try {
           await beats.more(
             3,
@@ -762,7 +772,9 @@ describe("a writer while a restore writes", () => {
     FRESH_SERVER_TIMEOUT_MS * 2 + 60_000,
   );
 
-  it("refuses an upload that finishes a queued deletion of its bytes while the restore runs, at once and naming the restore", async () => {
+  it("refuses an upload that finishes a queued deletion of its bytes while the restore runs, at once and naming the restore", async ({
+    signal,
+  }) => {
     const bytes = new TextEncoder().encode(
       `an upload whose first attempt failed, ${uuidv7()}`,
     );
@@ -776,11 +788,11 @@ describe("a writer while a restore writes", () => {
 
     await server.setFault("hold:blob-delete");
     const uploading = working.uploadBlob(bytes, "application/octet-stream");
-    await server.waitForHold("hold:blob-delete");
+    await server.waitForHold("hold:blob-delete", signal);
     const rows = carrying();
     await server.setFault("hold:restore:before-commit");
     const restoring = ownerClient().restoreArchive(rows.archive);
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     try {
       const started = performance.now();
       await server.clearFault("hold:blob-delete");
@@ -826,11 +838,13 @@ describe("a backup asked for while a restore runs", () => {
     rmSync(folder, { recursive: true, force: true });
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  it("refuses a backup asked for while the restore runs, at once and naming the restore", async () => {
+  it("refuses a backup asked for while the restore runs, at once and naming the restore", async ({
+    signal,
+  }) => {
     const owner = ownerOf(backingUp);
     await backingUp.setFault("hold:restore:before-commit");
     const restoring = owner.restoreArchive(carrying().archive);
-    await backingUp.waitForHold("hold:restore:before-commit");
+    await backingUp.waitForHold("hold:restore:before-commit", signal);
     try {
       const started = performance.now();
       const answer = await owner.runBackup();
@@ -852,7 +866,9 @@ describe("a backup asked for while a restore runs", () => {
 });
 
 describe("a restore that does not commit and removes the bytes it placed", () => {
-  it("keeps the bytes a committed item names, and removes those no item names", async () => {
+  it("keeps the bytes a committed item names, and removes those no item names", async ({
+    signal,
+  }) => {
     const kept = new TextEncoder().encode(`named by an item, ${uuidv7()}`);
     const keptHash = blobHash(kept);
     const upload = await working.uploadBlob(kept, "application/octet-stream");
@@ -868,7 +884,7 @@ describe("a restore that does not commit and removes the bytes it placed", () =>
 
     // The witness that bytes are taken back: the restore's own are, by the
     // next copy cleanup, which leaves those a committed item names.
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
     expect(await diskHolds(server.controlSocket, rows.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, keptHash)).toBe(true);
     const read = await operator.downloadBlob(keptHash);
@@ -877,14 +893,16 @@ describe("a restore that does not commit and removes the bytes it placed", () =>
     await server.clearFault();
   });
 
-  it("refuses an upload of bytes the failed restore placed while it runs, and keeps that upload sent again", async () => {
+  it("refuses an upload of bytes the failed restore placed while it runs, and keeps that upload sent again", async ({
+    signal,
+  }) => {
     const shared = new TextEncoder().encode(`sent twice, ${uuidv7()}`);
     const rows = carryingBoth(carrying(), shared);
     const sharedHash = blobHash(shared);
     await server.setFault("hold:restore:before-commit");
     await server.setFault("fail:commit=restore_archive");
     const restoring = ownerClient().restoreArchive(rows);
-    await server.waitForHold("hold:restore:before-commit");
+    await server.waitForHold("hold:restore:before-commit", signal);
     expect(await diskHolds(server.controlSocket, sharedHash)).toBe(true);
 
     const started = performance.now();

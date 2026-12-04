@@ -210,7 +210,7 @@ describe("the instance's metrics", () => {
       kinds.reduce((sum, kind) => sum + kind.total_bytes, 0),
     );
 
-    await runJob(operator, "blob-orphans");
+    await runJob(operator, "blob-orphans", signal);
     const orphans = await operator.listBlobOrphans();
     expect(orphans.status, JSON.stringify(orphans.error)).toBe(200);
     expect(

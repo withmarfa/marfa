@@ -20,9 +20,11 @@ let server: FreshServer;
 let writer: MarfaClient;
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("copy-once-repeat", QUIET_SCHEDULE);
   writer = writerOf(server);
-  await quiet(server, ["event-log-cleanup"]);
+  await quiet(server, ["event-log-cleanup"], signal);
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -30,7 +32,9 @@ afterAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 describe("a conflicted copy written once", () => {
-  it("is not written again, nor is a second edge to the original, when the repeat is executed because its record is gone", async () => {
+  it("is not written again, nor is a second edge to the original, when the repeat is executed because its record is gone", async ({
+    signal,
+  }) => {
     const config = (await writer.getConfig()).data as Record<string, unknown>;
     const set = await writer.updateConfig({
       ...config,
@@ -81,7 +85,7 @@ describe("a conflicted copy written once", () => {
     expect(answered.headers.get("Idempotency-Replayed")).toBe("true");
 
     await movedClock(server).advance(2 * 24 * HOUR_MS);
-    const swept = await runJob(server, "event-log-cleanup");
+    const swept = await runJob(server, "event-log-cleanup", signal);
     expect(swept.outcome).toBe("succeeded");
     expect(
       (swept.result as { purged_records: number }).purged_records,

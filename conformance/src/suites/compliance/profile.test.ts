@@ -194,7 +194,9 @@ describe("owner and delegated profile changes", () => {
     expect(result).not.toHaveProperty("ok");
     await expectMatchesSchema("PATCH", "/profile", 200, result);
   });
-  it("refuses a password sign-in whose username changed while its password was being checked", async () => {
+  it("refuses a password sign-in whose username changed while its password was being checked", async ({
+    signal,
+  }) => {
     const { username } = (await read()) as { username: string };
     const signin = () =>
       postSignInForm(server.apiUrl, server.apiUrl, {
@@ -204,13 +206,13 @@ describe("owner and delegated profile changes", () => {
     // The witness: held the same way and left alone, the sign-in lands.
     await server.setFault("hold:write=auth.sign_in.success@1");
     const left = signin();
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     await server.clearFault("hold:write");
     expect(signInOutcome(await left)).toBe("signed_in");
 
     await server.setFault("hold:write=auth.sign_in.success@1");
     const pending = signin();
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     expect((await owner({ username: "moved.during" })).status).toBe(200);
     await server.clearFault("hold:write");
     const late = await pending;
@@ -265,7 +267,9 @@ describe("owner and delegated profile changes", () => {
       expect((await owner({ username, email })).status).toBe(200);
     }
   });
-  it("refuses a name change when the key loses its permission after the request was admitted, and makes it when the key does not", async () => {
+  it("refuses a name change when the key loses its permission after the request was admitted, and makes it when the key does not", async ({
+    signal,
+  }) => {
     const made = await mint("profile-name-lost", { name: "write" });
     const key = made.key;
     const name = async () => (await read()).name;
@@ -274,7 +278,7 @@ describe("owner and delegated profile changes", () => {
     const held = async (target: string, change: boolean) => {
       await server.setFault("hold:write=profile.update@1");
       const pending = profile({ name: target }, key);
-      await server.waitForHold("hold:write");
+      await server.waitForHold("hold:write", signal);
       if (change) {
         const narrowed = await controlRequest(
           server.controlSocket,

@@ -90,9 +90,11 @@ describe("the copy record on an instance with one disk store", () => {
     ]);
   });
 
-  it("stamps each intact copy with the time of the check, and moves the stamp on the next check", async () => {
+  it("stamps each intact copy with the time of the check, and moves the stamp on the next check", async ({
+    signal,
+  }) => {
     await upload("second");
-    const first = await runJob(operator, "blob-integrity");
+    const first = await runJob(operator, "blob-integrity", signal);
     expect(first.result).toEqual({
       verified: 2,
       struck: 0,
@@ -111,7 +113,7 @@ describe("the copy record on an instance with one disk store", () => {
     stamps.second = afterFirst[1]![0]!.verified_at!;
 
     await pastInstant(first.finished_at);
-    const second = await runJob(operator, "blob-integrity");
+    const second = await runJob(operator, "blob-integrity", signal);
     expect(second.result.verified).toBe(2);
     for (const [index, hash] of [hashes.first, hashes.second].entries()) {
       const [row] = await copies(hash);
@@ -137,12 +139,14 @@ describe("the copy record on an instance with one disk store", () => {
     expect(await copies(hashes.first)).toEqual([before]);
   });
 
-  it("strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded", async () => {
+  it("strikes a copy found altered or missing, counts it, and leaves a blob that lost its last copy with none recorded", async ({
+    signal,
+  }) => {
     await upload("altered");
     await upload("missing");
     // The witness: every copy is intact, so the strikes below are about
     // what is done to the two.
-    const sound = await runJob(operator, "blob-integrity");
+    const sound = await runJob(operator, "blob-integrity", signal);
     expect(sound.result).toEqual({
       verified: 4,
       struck: 0,
@@ -155,7 +159,7 @@ describe("the copy record on an instance with one disk store", () => {
 
     await damageBlobs(server!, [hashes.altered]);
     await loseBlobs(server!, [hashes.missing]);
-    const struck = await runJob(operator, "blob-integrity");
+    const struck = await runJob(operator, "blob-integrity", signal);
     expect(struck.result).toEqual({
       verified: 2,
       struck: 2,
@@ -180,7 +184,9 @@ describe("the copy record on an instance with one disk store", () => {
 });
 
 describe("a blob that lost its last copy", () => {
-  it("answers HEAD as GET does for a blob that lost its last copy", async () => {
+  it("answers HEAD as GET does for a blob that lost its last copy", async ({
+    signal,
+  }) => {
     const bytes = bytesOf("a blob whose last copy goes", 140);
     const upload = await working.uploadBlob(bytes, "text/plain");
     expect(upload.status, JSON.stringify(upload.error)).toBe(201);
@@ -199,7 +205,7 @@ describe("a blob that lost its last copy", () => {
     await served.arrayBuffer();
 
     await loseBlobs(server!, [hash]);
-    const struck = await runJob(operator, "blob-integrity");
+    const struck = await runJob(operator, "blob-integrity", signal);
     expect(struck.result.struck).toBe(1);
     expect(await copies(hash)).toEqual([]);
 
@@ -217,7 +223,9 @@ describe("a blob that lost its last copy", () => {
 });
 
 describe("a store is its folder", () => {
-  it("keeps one store through a folder that holds its marker, and detaches it for a fresh folder", async () => {
+  it("keeps one store through a folder that holds its marker, and detaches it for a fresh folder", async ({
+    signal,
+  }) => {
     const before = (await operator.listBlobStores()).data.data;
     expect(before).toHaveLength(1);
     const original = before[0]!;
@@ -258,9 +266,9 @@ describe("a store is its folder", () => {
       expect.objectContaining({ store_id: original.id, detached: true }),
     ]);
 
-    const replication = await runJob(operator, "blob-replicate");
+    const replication = await runJob(operator, "blob-replicate", signal);
     expect(replication.result).toMatchObject({ copied: 0, remaining: 0 });
-    const integrity = await runJob(operator, "blob-integrity");
+    const integrity = await runJob(operator, "blob-integrity", signal);
     expect(integrity.result).toMatchObject({ verified: 0, struck: 0 });
     expect((await copies(hashes.second))[0]).toMatchObject({
       store_id: original.id,
@@ -275,7 +283,7 @@ describe("a store is its folder", () => {
       [original.id, true],
       [fresh.id, false],
     ]);
-    const checked = await runJob(operator, "blob-integrity");
+    const checked = await runJob(operator, "blob-integrity", signal);
     expect(checked.result).toMatchObject({ verified: 1, struck: 0 });
 
     const detachedDrop = await operator.deleteBlobCopy(
@@ -336,7 +344,9 @@ describe("a blob held only by detached stores", () => {
 describe("a store whose folder is away", () => {
   const away = () => `${blobFolder(server!)}.away`;
 
-  it("strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns", async () => {
+  it("strikes nothing, answers 503 for the blob while no store can, and serves it again when the folder returns", async ({
+    signal,
+  }) => {
     const bytes = bytesOf("on a drive that goes away", 120);
     const uploaded = await working.uploadBlob(bytes, "text/plain");
     expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
@@ -344,7 +354,7 @@ describe("a store whose folder is away", () => {
 
     // The witness: with the folder there, the copy is checked and the blob
     // is served, so what follows is about the folder.
-    const sound = await runJob(operator, "blob-integrity");
+    const sound = await runJob(operator, "blob-integrity", signal);
     expect(sound.result).toMatchObject({ struck: 0, unreachable: 0 });
     expect(sound.result.verified).toBeGreaterThanOrEqual(1);
     expect((await operator.downloadBlob(hash)).status).toBe(200);
@@ -352,7 +362,7 @@ describe("a store whose folder is away", () => {
     expect(recorded).toHaveLength(1);
 
     renameSync(blobFolder(server!), away());
-    const gone = await runJob(operator, "blob-integrity");
+    const gone = await runJob(operator, "blob-integrity", signal);
     expect(gone.result).toEqual({
       verified: 0,
       struck: 0,
@@ -375,12 +385,14 @@ describe("a store whose folder is away", () => {
     expect(
       Buffer.from(back.data as ArrayBuffer).equals(Buffer.from(bytes)),
     ).toBe(true);
-    const again = await runJob(operator, "blob-integrity");
+    const again = await runJob(operator, "blob-integrity", signal);
     expect(again.result).toMatchObject({ struck: 0, unreachable: 0 });
     expect((await copies(hash))[0]!.verified_at).not.toBeNull();
   });
 
-  it("strikes nothing while an empty folder stands where the store was, as a mount point does without its drive", async () => {
+  it("strikes nothing while an empty folder stands where the store was, as a mount point does without its drive", async ({
+    signal,
+  }) => {
     const bytes = bytesOf("on a drive that did not mount", 130);
     const uploaded = await working.uploadBlob(bytes, "text/plain");
     expect(uploaded.status, JSON.stringify(uploaded.error)).toBe(201);
@@ -388,7 +400,7 @@ describe("a store whose folder is away", () => {
 
     renameSync(blobFolder(server!), away());
     mkdirSync(blobFolder(server!));
-    const empty = await runJob(operator, "blob-integrity");
+    const empty = await runJob(operator, "blob-integrity", signal);
     expect(empty.result).toMatchObject({ struck: 0, unreachable: 1 });
     expect(await copies(hash)).toHaveLength(1);
     expect((await operator.downloadBlob(hash)).status).toBe(503);
@@ -423,7 +435,9 @@ describe("a store whose folder is away", () => {
     expect(await blobStorage()).toBe("ok");
   });
 
-  it("still strikes a copy missing from a folder that is there", async () => {
+  it("still strikes a copy missing from a folder that is there", async ({
+    signal,
+  }) => {
     const uploaded = await working.uploadBlob(
       bytesOf("removed from a folder that is present", 140),
       "text/plain",
@@ -432,7 +446,7 @@ describe("a store whose folder is away", () => {
     const hash = uploaded.data.hash;
 
     await loseBlobs(server!, [hash]);
-    const run = await runJob(operator, "blob-integrity");
+    const run = await runJob(operator, "blob-integrity", signal);
     expect(run.result).toMatchObject({ struck: 1, unreachable: 0 });
     expect(await copies(hash)).toEqual([]);
   });

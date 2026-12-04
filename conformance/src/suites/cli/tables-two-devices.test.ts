@@ -100,8 +100,10 @@ async function closedPort(): Promise<string> {
 }
 
 beforeAll(async () => {
+  const signal = AbortSignal.timeout(FRESH_SERVER_TIMEOUT_MS);
+
   server = await bootFreshServer("cli-two-devices", QUIET_SCHEDULE);
-  await quiet(server, ["event-log-cleanup"]);
+  await quiet(server, ["event-log-cleanup"], signal);
   const local = new MarfaClient({
     baseUrl: server.apiUrl,
     controlSocket: server.controlSocket,

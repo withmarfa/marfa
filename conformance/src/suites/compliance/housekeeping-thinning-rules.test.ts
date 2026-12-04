@@ -24,6 +24,8 @@ import {
   update,
 } from "../../utils/version-history.js";
 
+const BOOT_HOOK_MS = 2 * FRESH_SERVER_TIMEOUT_MS;
+
 // Instants are given as how far they stand from the run, on a weekday the case picks, so a snapshot falls on the intended side of a UTC midnight or week start.
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
@@ -60,13 +62,15 @@ describe("version thinning by the policy a type declares", () => {
   let clock: ReturnType<typeof movedClock>;
 
   beforeAll(async () => {
+    const signal = AbortSignal.timeout(BOOT_HOOK_MS);
+
     server = await bootFreshServer("housekeeping-thinning-rules", {
       ...QUIET_SCHEDULE,
     });
     writer = writerOf(server);
     clock = movedClock(server);
-    await quiet(server, ["version-thinning"]);
-  }, 2 * FRESH_SERVER_TIMEOUT_MS);
+    await quiet(server, ["version-thinning"], signal);
+  }, BOOT_HOOK_MS);
 
   async function advanceTo(at: number): Promise<void> {
     expect(at, "the clock only goes forward").toBeGreaterThanOrEqual(
@@ -99,9 +103,10 @@ describe("version thinning by the policy a type declares", () => {
     weekday: number,
     befores: readonly number[],
     policies: readonly object[],
+    signal: AbortSignal,
   ): Promise<number[][]> {
     const { ids } = await written(weekday, befores, policies);
-    await thin(server);
+    await thin(server, signal);
     return Promise.all(ids.map((id) => history(writer, id)));
   }
 
@@ -112,7 +117,7 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "keeps every snapshot no older than recent_days, and removes those older than weekly_snapshot_days",
-    async () => {
+    async ({ signal }) => {
       // Run on a Wednesday noon, so that two days back is a Monday noon.
       const moments: Moment[] = [
         { before: 2 * DAY_MS + 4 * HOUR_MS, kept: false },
@@ -121,10 +126,15 @@ describe("version thinning by the policy a type declares", () => {
         { before: DAY_MS + 2 * HOUR_MS, kept: true },
         { before: DAY_MS + 90 * MINUTE_MS, kept: true },
       ];
-      const [narrow, wide] = await thinned(WEDNESDAY, beforesOf(moments), [
-        { recent_days: 2, daily_snapshot_days: 2, weekly_snapshot_days: 2 },
-        { recent_days: 3, daily_snapshot_days: 3, weekly_snapshot_days: 3 },
-      ]);
+      const [narrow, wide] = await thinned(
+        WEDNESDAY,
+        beforesOf(moments),
+        [
+          { recent_days: 2, daily_snapshot_days: 2, weekly_snapshot_days: 2 },
+          { recent_days: 3, daily_snapshot_days: 3, weekly_snapshot_days: 3 },
+        ],
+        signal,
+      );
       expect(narrow).toEqual(keptOf(moments));
       // The witness: a window of three days holds every one of them.
       expect(wide).toEqual([1, 2, 3, 4, 5]);
@@ -134,7 +144,7 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "keeps the latest snapshot of each UTC calendar day past recent_days, up to daily_snapshot_days",
-    async () => {
+    async ({ signal }) => {
       // Run on a Saturday noon: the daily window opens the Sunday noon, and
       // the recent window the Friday noon.
       const moments: Moment[] = [
@@ -153,10 +163,15 @@ describe("version thinning by the policy a type declares", () => {
         { before: DAY_MS - HOUR_MS, kept: true },
         { before: DAY_MS - 2 * HOUR_MS, kept: true },
       ];
-      const [narrow, witness] = await thinned(SATURDAY, beforesOf(moments), [
-        { recent_days: 1, daily_snapshot_days: 6, weekly_snapshot_days: 6 },
-        { recent_days: 7, daily_snapshot_days: 7, weekly_snapshot_days: 7 },
-      ]);
+      const [narrow, witness] = await thinned(
+        SATURDAY,
+        beforesOf(moments),
+        [
+          { recent_days: 1, daily_snapshot_days: 6, weekly_snapshot_days: 6 },
+          { recent_days: 7, daily_snapshot_days: 7, weekly_snapshot_days: 7 },
+        ],
+        signal,
+      );
       expect(narrow).toEqual(keptOf(moments));
       // The witness: a recent window of a week holds every snapshot.
       expect(witness).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
@@ -166,7 +181,7 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "keeps the latest snapshot of each ISO week past daily_snapshot_days, up to weekly_snapshot_days",
-    async () => {
+    async ({ signal }) => {
       // Run on a Wednesday noon. A week starts on a Monday, so a Sunday 23:30
       // and the Monday 00:30 after it stand an hour apart in two weeks.
       const moments: Moment[] = [
@@ -183,10 +198,15 @@ describe("version thinning by the policy a type declares", () => {
         // Within recent_days.
         { before: 2 * HOUR_MS, kept: true },
       ];
-      const [narrow, witness] = await thinned(WEDNESDAY, beforesOf(moments), [
-        { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 40 },
-        { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 60 },
-      ]);
+      const [narrow, witness] = await thinned(
+        WEDNESDAY,
+        beforesOf(moments),
+        [
+          { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 40 },
+          { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 60 },
+        ],
+        signal,
+      );
       expect(narrow).toEqual(keptOf(moments));
       // The witness: a window of sixty days keeps the oldest as well.
       expect(witness).toEqual([1, 3, 4, 6, 7]);
@@ -196,7 +216,7 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "removes no snapshot by age where weekly_snapshot_days is 0, and keeps nothing by recent_days or daily_snapshot_days where they are 0",
-    async () => {
+    async ({ signal }) => {
       // Run on a Wednesday noon: the last two snapshots share its day.
       const befores = [
         100 * DAY_MS,
@@ -206,11 +226,16 @@ describe("version thinning by the policy a type declares", () => {
         5 * HOUR_MS,
         4 * HOUR_MS,
       ];
-      const [keeping, weekly, recent] = await thinned(WEDNESDAY, befores, [
-        { recent_days: 0, daily_snapshot_days: 0, weekly_snapshot_days: 0 },
-        { recent_days: 0, daily_snapshot_days: 0, weekly_snapshot_days: 7 },
-        { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 7 },
-      ]);
+      const [keeping, weekly, recent] = await thinned(
+        WEDNESDAY,
+        befores,
+        [
+          { recent_days: 0, daily_snapshot_days: 0, weekly_snapshot_days: 0 },
+          { recent_days: 0, daily_snapshot_days: 0, weekly_snapshot_days: 7 },
+          { recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 7 },
+        ],
+        signal,
+      );
       expect(keeping).toEqual([1, 2, 3, 4, 5, 6]);
       // A 0 window keeps nothing as recent or daily: the one week inside the weekly window keeps its latest snapshot.
       expect(weekly).toEqual([6]);
@@ -222,11 +247,12 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "keeps the newest version whatever its age",
-    async () => {
+    async ({ signal }) => {
       const [thinnedAway] = await thinned(
         WEDNESDAY,
         [10 * DAY_MS, 9 * DAY_MS, 8 * DAY_MS],
         [{ recent_days: 1, daily_snapshot_days: 1, weekly_snapshot_days: 1 }],
+        signal,
       );
       expect(thinnedAway).toEqual([3]);
     },
@@ -235,7 +261,7 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "drops the oldest of the snapshots the windows keep past max_versions, and never the newest",
-    async () => {
+    async ({ signal }) => {
       // Run on a Saturday noon: Monday to Wednesday are in the daily window and Friday's is recent, so all four are kept.
       const befores = [
         5 * DAY_MS + 3 * HOUR_MS,
@@ -248,11 +274,16 @@ describe("version thinning by the policy a type declares", () => {
         daily_snapshot_days: 6,
         weekly_snapshot_days: 6,
       };
-      const [two, one, witness] = await thinned(SATURDAY, befores, [
-        { ...windows, max_versions: 2 },
-        { ...windows, max_versions: 1 },
-        { ...windows, max_versions: 10 },
-      ]);
+      const [two, one, witness] = await thinned(
+        SATURDAY,
+        befores,
+        [
+          { ...windows, max_versions: 2 },
+          { ...windows, max_versions: 1 },
+          { ...windows, max_versions: 10 },
+        ],
+        signal,
+      );
       expect(two).toEqual([3, 4]);
       expect(one).toEqual([4]);
       // The witness: the windows alone keep all four.
@@ -263,7 +294,7 @@ describe("version thinning by the policy a type declares", () => {
 
   it(
     "keeps a snapshot whose stored time does not read, and counts it toward max_versions",
-    async () => {
+    async ({ signal }) => {
       const old = [10 * DAY_MS, 9 * DAY_MS, 8 * DAY_MS, 7 * DAY_MS];
       const windows = {
         recent_days: 1,
@@ -287,7 +318,7 @@ describe("version thinning by the policy a type declares", () => {
           ).run(id);
         }
       });
-      await thin(server);
+      await thin(server, signal);
       const [aged, capped, witness] = await Promise.all(
         ids.map((id) => history(writer, id)),
       );

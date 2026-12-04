@@ -116,13 +116,15 @@ describe("an archive export on an instance with one disk store", () => {
     expect(entries).not.toContain(blobEntry(lost));
   });
 
-  it("names a blob whose struck copy is the only one as not carried, and answers a whole archive", async () => {
+  it("names a blob whose struck copy is the only one as not carried, and answers a whole archive", async ({
+    signal,
+  }) => {
     const content = bytesOf("a blob altered and then struck", 130);
     const hash = await upload(working, content);
     await noteNaming(working, hash);
     // The same length, so only the digest can tell.
     await damageBlobs(server!, [hash]);
-    const struck = await runJob(operator, "blob-integrity");
+    const struck = await runJob(operator, "blob-integrity", signal);
     expect(struck.result.struck).toBeGreaterThanOrEqual(1);
     expect((await operator.listBlobCopies(hash)).data.data).toEqual([]);
 
@@ -158,7 +160,9 @@ describe("an archive export on an instance with one disk store", () => {
     expect(Object.keys(missing)).toContain(hash);
   });
 
-  it("keeps a copy that hashes to the blob's name when the export reads it again, though its first read did not", async () => {
+  it("keeps a copy that hashes to the blob's name when the export reads it again, though its first read did not", async ({
+    signal,
+  }) => {
     const content = bytesOf("a blob whose copy is put right in between", 140);
     // A key and a source of its own: the export of that source carries this
     // blob alone, whatever the earlier tests left, so the second read after
@@ -195,7 +199,7 @@ describe("an archive export on an instance with one disk store", () => {
     await damageBlobs(server!, [hash]);
     await server!.setFault("hold:blob-read=2");
     const sent = read();
-    await server!.waitForHold("hold:blob-read");
+    await server!.waitForHold("hold:blob-read", signal);
     await server!.clearFault("damage:blob");
     await server!.clearFault("hold:blob-read");
     const res = await sent;
@@ -407,7 +411,9 @@ describe("an archive export on an instance with one disk store", () => {
     await cutBy("fail:blob-read-short", "a blob whose read ends short once");
   });
 
-  it("ends the response with an error when a listed blob's file goes before its entry is written", async () => {
+  it("ends the response with an error when a listed blob's file goes before its entry is written", async ({
+    signal,
+  }) => {
     // Incompressible bytes ahead of the blob in the archive, so the export
     // cannot reach its entry while the response is not read.
     const ahead: string[] = [];
@@ -435,7 +441,7 @@ describe("an archive export on an instance with one disk store", () => {
     const sent = fetch(`${server!.apiUrl}/export?format=archive`, {
       headers: { Authorization: `Bearer ${server!.workingKey}` },
     });
-    await server!.waitForHold("hold:blob-read");
+    await server!.waitForHold("hold:blob-read", signal);
     await loseBlobs(server!, [last]);
     await server!.clearFault("hold:blob-read");
     const res = await sent;
@@ -465,11 +471,13 @@ describe("an archive export on an instance with an object store", () => {
     await server?.stop();
   }, FRESH_SERVER_TIMEOUT_MS);
 
-  it("carries a blob whose disk file is gone from the object store's copy", async () => {
+  it("carries a blob whose disk file is gone from the object store's copy", async ({
+    signal,
+  }) => {
     const content = bytesOf("a blob the object store also holds", 150);
     const hash = await upload(working, content);
     await noteNaming(working, hash);
-    await runJob(operator, "blob-replicate");
+    await runJob(operator, "blob-replicate", signal);
     const kinds = (await operator.listBlobCopies(hash)).data.data
       .map((row) => row.kind)
       .sort();
@@ -484,12 +492,14 @@ describe("an archive export on an instance with an object store", () => {
     expect(blobHash(entry!.body)).toBe(hash);
   });
 
-  it("restores an archive lacking a blob that the object store holds whole while the disk cannot be read for it", async () => {
+  it("restores an archive lacking a blob that the object store holds whole while the disk cannot be read for it", async ({
+    signal,
+  }) => {
     const owner = ownerOf(server!);
     const content = bytesOf("a blob the disk cannot answer for", 160);
     const hash = await upload(working, content);
     await noteNaming(working, hash);
-    await runJob(operator, "blob-replicate");
+    await runJob(operator, "blob-replicate", signal);
     const kinds = (await operator.listBlobCopies(hash)).data.data
       .map((row) => row.kind)
       .sort();

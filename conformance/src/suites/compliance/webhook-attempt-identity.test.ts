@@ -92,7 +92,7 @@ it("settles a delivery only by its own attempt after a subscription is deleted d
     async () => (arrived("/old").length > 0 ? true : undefined),
     signal,
   );
-  await server!.waitForHold("hold:webhook:response", 1);
+  await server!.waitForHold("hold:webhook:response", signal);
   const gone = await writer.deleteWebhook(old);
   expect(gone.status).toBe(200);
 
@@ -105,7 +105,7 @@ it("settles a delivery only by its own attempt after a subscription is deleted d
     signal,
   );
   expect(arrived("/new")[0]!.body).toContain(item);
-  await server!.waitForHold("hold:webhook:response", 2);
+  await server!.waitForHold("hold:webhook:response", signal, 2);
   const before = await rows(fresh);
   expect(before).toHaveLength(1);
   expect(before[0]).toMatchObject({ status: "pending", attempt: 0 });

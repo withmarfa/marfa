@@ -115,7 +115,7 @@ describe("the bytes of a copy that was dropped", () => {
     const hash = await replicated("dropped while the store failed", signal);
     await dropWithTheStoreFailing(hash);
 
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
     expect(await diskHolds(server.controlSocket, hash)).toBe(false);
     expect(await faultFired(server, "fail:blob-delete")).toBe(1);
   });
@@ -131,7 +131,7 @@ describe("the bytes of other copies, while a store keeps failing to delete one",
     await dropWithTheStoreFailing(other);
 
     await server.setFault("fail:blob-delete");
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
     expect(await faultFired(server, "fail:blob-delete")).toBe(1);
     expect(await diskHolds(server.controlSocket, stuck)).toBe(true);
     expect(await diskHolds(server.controlSocket, other)).toBe(true);
@@ -139,11 +139,11 @@ describe("the bytes of other copies, while a store keeps failing to delete one",
     await server.restart();
     ({ operator, working } = clientsFor(server));
     await jobsIdle(signal);
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
     expect(await diskHolds(server.controlSocket, other)).toBe(false);
     expect(await diskHolds(server.controlSocket, stuck)).toBe(true);
 
-    await runJob(operator, "blob-integrity");
+    await runJob(operator, "blob-integrity", signal);
     expect(await diskHolds(server.controlSocket, stuck)).toBe(false);
   });
 });

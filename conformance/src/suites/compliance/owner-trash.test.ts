@@ -844,7 +844,9 @@ it("returns the cursor that continues a batch at the item after it, and null at 
   });
 });
 
-it("keeps an item that left the bin after the batch selected it, and lists it in failures as invalid_transition", async () => {
+it("keeps an item that left the bin after the batch selected it, and lists it in failures as invalid_transition", async ({
+  signal,
+}) => {
   await drainBin();
   await binned(tagged());
   await binned(tagged());
@@ -858,7 +860,7 @@ it("keeps an item that left the bin after the batch selected it, and lists it in
   await server.setFault("hold:write=item.purge@1");
   try {
     const pending = owner("/trash/empty", { method: "POST" });
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     expect((await act(again, "restore")).status).toBe(200);
     await server.clearFault("hold:write");
     const emptied = (await (await pending).json()) as Awaited<
@@ -1008,7 +1010,9 @@ it("stops a batch at a purge that a full volume turns away, listing it as insuff
   expect((await emptyBin()).purged).toBe(3);
 });
 
-it("keeps an item whose version changed after the batch selected it, and lists it in failures as version_conflict", async () => {
+it("keeps an item whose version changed after the batch selected it, and lists it in failures as version_conflict", async ({
+  signal,
+}) => {
   await drainBin();
   await binned(tagged());
   await binned(tagged());
@@ -1024,7 +1028,7 @@ it("keeps an item whose version changed after the batch selected it, and lists i
   await server.setFault("hold:write=item.purge@1");
   try {
     const pending = owner("/trash/empty", { method: "POST" });
-    await server.waitForHold("hold:write");
+    await server.waitForHold("hold:write", signal);
     expect((await act(again, "restore", version)).status).toBe(200);
     const changed = await fetch(`${server.apiUrl}/items/${again}`, {
       method: "PATCH",

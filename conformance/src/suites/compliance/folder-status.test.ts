@@ -961,7 +961,9 @@ describe("folder sync reports", () => {
     expect(after.sign_ins[0]!.copies).toHaveLength(1);
     expect(after.totals.pending_uploads).toBe(0);
   });
-  it("checks current folder read authority after writer admission", async () => {
+  it("checks current folder read authority after writer admission", async ({
+    signal,
+  }) => {
     const id = await folder();
     for (const [method, fault, hold] of [
       ["GET", "hold:folder-status-read", "hold:folder-status-read"],
@@ -976,7 +978,7 @@ describe("folder sync reports", () => {
         method === "PUT" ? { ...report, sequence: 2 } : undefined,
         reader.key,
       );
-      await server.waitForHold(hold);
+      await server.waitForHold(hold, signal);
       const narrowed = await call("PATCH", `/keys/${reader.id}`, {
         type_permissions: { "core.note": "read" },
       });

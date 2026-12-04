@@ -183,6 +183,7 @@ describe("an object store that keeps an object archived", () => {
       const checked = await runJob<{ struck: number }>(
         operator,
         "blob-integrity",
+        signal,
       );
       expect(checked.result.struck).toBe(0);
       expect(await bucket.keys()).toContain(object);
@@ -207,6 +208,7 @@ describe("an object store that keeps an object archived", () => {
       const again = await runJob<{ verified: number }>(
         operator,
         "blob-integrity",
+        signal,
       );
       expect(again.result.verified).toBeGreaterThan(0);
       expect((await healthDetail(server)).backups).toMatchObject({

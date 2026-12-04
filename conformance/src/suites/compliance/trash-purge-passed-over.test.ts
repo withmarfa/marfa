@@ -21,9 +21,9 @@ afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 describe("a run of trash-purge", () => {
   it(
     "gives the number of items it left for the next run as passed_over, and leaves passed_over out of a run that passed over none",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer("trash-passed-over", QUIET_SCHEDULE);
-      await quiet(server, ["trash-purge"]);
+      await quiet(server, ["trash-purge"], signal);
       const writer = writerOf(server);
       const config = (await writer.getConfig()).data as Record<string, unknown>;
       const set = await writer.updateConfig({
@@ -59,7 +59,7 @@ describe("a run of trash-purge", () => {
       await movedClock(server).advance(2 * DAY_MS);
       const recent = await binned("recent");
 
-      const first = await runJob(server, "trash-purge");
+      const first = await runJob(server, "trash-purge", signal);
       expect(first.outcome, String(first.error)).toBe("succeeded");
       expect(first.result).toEqual({ deleted: 0, passed_over: 1 });
       expect(await inBin()).toEqual([stuck, recent].sort());
@@ -67,7 +67,7 @@ describe("a run of trash-purge", () => {
       withInstanceDatabase(server.sqlitePath, (db) => {
         db.exec("DROP TRIGGER refuse_one_purge");
       });
-      const second = await runJob(server, "trash-purge");
+      const second = await runJob(server, "trash-purge", signal);
       expect(second.outcome, String(second.error)).toBe("succeeded");
       expect(second.result).toEqual({ deleted: 1 });
       expect(await inBin()).toEqual([recent]);

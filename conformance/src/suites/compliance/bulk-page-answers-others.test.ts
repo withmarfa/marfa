@@ -80,10 +80,10 @@ function track(request: Promise<Response>) {
   return { response, state };
 }
 
-async function heldPage(request: () => Promise<Response>) {
+async function heldPage(request: () => Promise<Response>, signal: AbortSignal) {
   await server.setFault("hold:bulk-page=2");
   const page = track(request());
-  await server.waitForHold("hold:bulk-page");
+  await server.waitForHold("hold:bulk-page", signal);
   expect(page.state.answered, "the page ended before it was seen").toBe(false);
   return page;
 }
@@ -92,8 +92,9 @@ async function heldPage(request: () => Promise<Response>) {
 async function stillQueuedPastBudget(
   action: string,
   request: { state: { answered: boolean } },
+  signal: AbortSignal,
 ) {
-  await server.waitForQueuedWrite(action);
+  await server.waitForQueuedWrite(action, signal);
   await new Promise((resolve) => setTimeout(resolve, 2 * BUDGET_MS));
   expect(request.state.answered).toBe(false);
 }
@@ -108,10 +109,13 @@ afterEach(async () => {
 });
 
 describe("a bulk page leaves the server answering other requests", () => {
-  it("answers a read of an item an atomic items page is updating, with the item as it was", async () => {
+  it("answers a read of an item an atomic items page is updating, with the item as it was", async ({
+    signal,
+  }) => {
     const ids = await seed("atomic-read");
-    const page = await heldPage(() =>
-      send("POST", "/items/bulk", notes("atomic-read", "after", true)),
+    const page = await heldPage(
+      () => send("POST", "/items/bulk", notes("atomic-read", "after", true)),
+      signal,
     );
 
     expect(await bodyOf(ids[0]!)).toBe("before");
@@ -121,10 +125,13 @@ describe("a bulk page leaves the server answering other requests", () => {
     expect(await bodyOf(ids[0]!)).toBe("after");
   }, 120_000);
 
-  it("answers a read of an item an items page under atomic: false is updating, with the item as it was", async () => {
+  it("answers a read of an item an items page under atomic: false is updating, with the item as it was", async ({
+    signal,
+  }) => {
     const ids = await seed("partial-read");
-    const page = await heldPage(() =>
-      send("POST", "/items/bulk", notes("partial-read", "after", false)),
+    const page = await heldPage(
+      () => send("POST", "/items/bulk", notes("partial-read", "after", false)),
+      signal,
     );
 
     expect(await bodyOf(ids[0]!)).toBe("before");
@@ -135,17 +142,21 @@ describe("a bulk page leaves the server answering other requests", () => {
     expect(await bodyOf(ids[PAGE - 1]!)).toBe("after");
   }, 120_000);
 
-  it("answers a read while an atomic edges page is written", async () => {
+  it("answers a read while an atomic edges page is written", async ({
+    signal,
+  }) => {
     const [hub, ...targets] = await seed("edges-read");
-    const page = await heldPage(() =>
-      send("POST", "/edges/bulk", {
-        atomic: true,
-        edges: targets.map((target) => ({
-          from_id: hub!,
-          to_id: target,
-          edge_type: "about",
-        })),
-      }),
+    const page = await heldPage(
+      () =>
+        send("POST", "/edges/bulk", {
+          atomic: true,
+          edges: targets.map((target) => ({
+            from_id: hub!,
+            to_id: target,
+            edge_type: "about",
+          })),
+        }),
+      signal,
     );
 
     expect(await bodyOf(hub!)).toBe("before");
@@ -161,10 +172,13 @@ describe("a bulk page leaves the server answering other requests", () => {
 });
 
 describe("a write that waits behind a bulk page", () => {
-  it("lands after an atomic page that holds the lock longer than the write wait", async () => {
+  it("lands after an atomic page that holds the lock longer than the write wait", async ({
+    signal,
+  }) => {
     await seed("waiting-write");
-    const page = await heldPage(() =>
-      send("POST", "/items/bulk", notes("waiting-write", "after", true)),
+    const page = await heldPage(
+      () => send("POST", "/items/bulk", notes("waiting-write", "after", true)),
+      signal,
     );
 
     const single = track(
@@ -173,16 +187,20 @@ describe("a write that waits behind a bulk page", () => {
         properties: { title: "behind the page", body: "waited" },
       }),
     );
-    await stillQueuedPastBudget("item.create", single);
+    await stillQueuedPastBudget("item.create", single, signal);
 
     expect((await release(page)).status).toBe(200);
     expect((await single.response).status).toBe(201);
   }, 120_000);
 
-  it("lands after a best-effort page that holds the lock longer than the write wait", async () => {
+  it("lands after a best-effort page that holds the lock longer than the write wait", async ({
+    signal,
+  }) => {
     await seed("waiting-partial");
-    const page = await heldPage(() =>
-      send("POST", "/items/bulk", notes("waiting-partial", "after", false)),
+    const page = await heldPage(
+      () =>
+        send("POST", "/items/bulk", notes("waiting-partial", "after", false)),
+      signal,
     );
 
     const single = track(
@@ -191,17 +209,21 @@ describe("a write that waits behind a bulk page", () => {
         properties: { title: "behind the best-effort page", body: "waited" },
       }),
     );
-    await stillQueuedPastBudget("item.create", single);
+    await stillQueuedPastBudget("item.create", single, signal);
 
     expect((await release(page)).status).toBe(200);
     expect((await single.response).status).toBe(201);
   }, 120_000);
 
-  it("counts a sign-in attempt after an atomic page that holds the lock longer than the write wait", async () => {
+  it("counts a sign-in attempt after an atomic page that holds the lock longer than the write wait", async ({
+    signal,
+  }) => {
     const origin = await issuerOrigin(server);
     await seed("waiting-sign-in");
-    const page = await heldPage(() =>
-      send("POST", "/items/bulk", notes("waiting-sign-in", "after", true)),
+    const page = await heldPage(
+      () =>
+        send("POST", "/items/bulk", notes("waiting-sign-in", "after", true)),
+      signal,
     );
 
     const attempt = track(
@@ -210,7 +232,7 @@ describe("a write that waits behind a bulk page", () => {
         password: "not the owner's password",
       }),
     );
-    await stillQueuedPastBudget("auth.sign_in.failed", attempt);
+    await stillQueuedPastBudget("auth.sign_in.failed", attempt, signal);
 
     expect((await release(page)).status).toBe(200);
     expect(signInOutcome(await attempt.response)).toBe("invalid_credentials");

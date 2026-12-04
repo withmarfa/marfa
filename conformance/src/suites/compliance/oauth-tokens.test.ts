@@ -913,13 +913,13 @@ describe("revocation", () => {
 
   it(
     "of a refresh token past its own expiry leaves the grant and its live sign-in",
-    async () => {
+    async ({ signal }) => {
       const moved = await bootFreshServer(
         "oauth-tokens-expired-refresh",
         QUIET_SCHEDULE,
       );
       try {
-        await quiet(moved, ["credential-cleanup"]);
+        await quiet(moved, ["credential-cleanup"], signal);
         const movedOrigin = await issuerOrigin(moved);
         const movedCookie = await signIn(moved, movedOrigin);
         const scope = `${NOTES} offline_access`;

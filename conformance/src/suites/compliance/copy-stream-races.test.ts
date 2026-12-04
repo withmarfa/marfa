@@ -124,7 +124,9 @@ function expectChanged(tap: StreamTap): void {
 }
 
 describe("a copy stream replaying when its reach changes", () => {
-  it("ends with reach_changed and sends no replayed frame and no stream_live", async () => {
+  it("ends with reach_changed and sends no replayed frame and no stream_live", async ({
+    signal,
+  }) => {
     const who = await reader("replay-race");
     const proof = await proofFor(who.key);
     const replayable = await note("replayable");
@@ -133,7 +135,7 @@ describe("a copy stream replaying when its reach changes", () => {
       lastEventId: proof.cursor,
       reach: proof.reach,
     });
-    await server.waitForHold("hold:stream-replay");
+    await server.waitForHold("hold:stream-replay", signal);
     await who.narrow();
     await server.clearFault("hold:stream-replay");
     await tap.untilClosed();
@@ -141,7 +143,9 @@ describe("a copy stream replaying when its reach changes", () => {
     expect(tap.events.some(announces(replayable))).toBe(false);
   });
 
-  it("goes live when the reach does not change, which shows the replay would have gone on", async () => {
+  it("goes live when the reach does not change, which shows the replay would have gone on", async ({
+    signal,
+  }) => {
     const who = await reader("replay-no-race");
     const proof = await proofFor(who.key);
     const replayable = await note("replayable-unchanged");
@@ -150,7 +154,7 @@ describe("a copy stream replaying when its reach changes", () => {
       lastEventId: proof.cursor,
       reach: proof.reach,
     });
-    await server.waitForHold("hold:stream-replay");
+    await server.waitForHold("hold:stream-replay", signal);
     await server.clearFault("hold:stream-replay");
     const events = await tap.until(named("stream_live"), "the stream live");
     expect(events.some(announces(replayable))).toBe(true);
@@ -158,11 +162,13 @@ describe("a copy stream replaying when its reach changes", () => {
 });
 
 describe("a copy stream with a frame written while it opened when its reach changes", () => {
-  it("ends with reach_changed and sends neither the frame written while it opened nor stream_live", async () => {
+  it("ends with reach_changed and sends neither the frame written while it opened nor stream_live", async ({
+    signal,
+  }) => {
     const who = await reader("hold-race");
     await server.setFault("hold:stream-drain");
     const tap = await open(who.key);
-    await server.waitForHold("hold:stream-drain");
+    await server.waitForHold("hold:stream-drain", signal);
     // The frame is out before the reach changes, so the end is the drain's to decide.
     const held = await sentNote("held-frame");
     await who.narrow();
@@ -172,11 +178,13 @@ describe("a copy stream with a frame written while it opened when its reach chan
     expect(tap.events.some(announces(held))).toBe(false);
   });
 
-  it("sends the frame written while it opened and goes live when the reach does not change", async () => {
+  it("sends the frame written while it opened and goes live when the reach does not change", async ({
+    signal,
+  }) => {
     const who = await reader("hold-no-race");
     await server.setFault("hold:stream-drain");
     const tap = await open(who.key);
-    await server.waitForHold("hold:stream-drain");
+    await server.waitForHold("hold:stream-drain", signal);
     const held = await sentNote("held-frame-unchanged");
     await server.clearFault("hold:stream-drain");
     const events = await tap.until(named("stream_live"), "the stream live");
@@ -185,11 +193,13 @@ describe("a copy stream with a frame written while it opened when its reach chan
 });
 
 describe("a copy stream about to announce stream_live when its reach changes", () => {
-  it("ends with reach_changed and does not announce stream_live", async () => {
+  it("ends with reach_changed and does not announce stream_live", async ({
+    signal,
+  }) => {
     const who = await reader("announce-race");
     await server.setFault("hold:stream-drain");
     const tap = await open(who.key);
-    await server.waitForHold("hold:stream-drain");
+    await server.waitForHold("hold:stream-drain", signal);
     await who.narrow();
     await server.clearFault("hold:stream-drain");
     await tap.untilClosed();

@@ -82,11 +82,13 @@ async function clientWithSource(
 
 async function runBulkAction(
   input: BulkActionInput,
+  signal: AbortSignal,
 ): Promise<BulkActionResponse> {
   const res = await client.bulkAction(input);
   expect(res.status, JSON.stringify(res.error)).toBe(202);
   const final = await client.pollBulkActionToTerminal(
     (res.data as BulkActionJob).id,
+    signal,
   );
   expect(final.status).toBe("completed");
   expect(final.result).toBeDefined();
@@ -473,7 +475,9 @@ describe("strict_mode lever", () => {
     expect(stillRefused.error?.error.details?.code).toBe("unknown_property");
   });
 
-  it("strict-on refuses the same unknown property per item of a bulk update_properties job", async () => {
+  it("strict-on refuses the same unknown property per item of a bulk update_properties job", async ({
+    signal,
+  }) => {
     await setConfig({
       enforcement: { strict_mode: { types: ["core.note"] } },
     });
@@ -496,11 +500,14 @@ describe("strict_mode lever", () => {
     expect(bookmark.ok, JSON.stringify(bookmark.error)).toBe(true);
     trackItem(ctx, bookmark.data.item.id);
 
-    const refused = await runBulkAction({
-      action: "update_properties",
-      patch: { not_a_real_field: "x" },
-      filter: { tags: [tag] },
-    });
+    const refused = await runBulkAction(
+      {
+        action: "update_properties",
+        patch: { not_a_real_field: "x" },
+        filter: { tags: [tag] },
+      },
+      signal,
+    );
     expect(refused.succeeded).toBe(1);
     expect(refused.errors).toHaveLength(1);
     expect(refused.errors?.[0]?.id).toBe(note.data.item.id);
@@ -518,11 +525,14 @@ describe("strict_mode lever", () => {
         .not_a_real_field,
     ).toBe("x");
 
-    const accepted = await runBulkAction({
-      action: "update_properties",
-      patch: { title: "declared" },
-      filter: { tags: [tag], type: "core.note" },
-    });
+    const accepted = await runBulkAction(
+      {
+        action: "update_properties",
+        patch: { title: "declared" },
+        filter: { tags: [tag], type: "core.note" },
+      },
+      signal,
+    );
     expect(accepted.errors ?? []).toEqual([]);
     expect(accepted.succeeded).toBe(1);
     expect(
@@ -917,7 +927,9 @@ describe("source_allowlist lever", () => {
     expect(landed.data.results[0]?.outcome).toBe("updated");
   });
 
-  it("asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it", async () => {
+  it("asks it of the source an item holds when PATCH, a bulk entry by its id and a bulk action update it", async ({
+    signal,
+  }) => {
     const own = `${ctx.source}-upd-held-${uuidv7().slice(-8)}`;
     await setConfig(originalConfig);
     const writer = await clientWithSource("allowlist-upd-held", own);
@@ -955,6 +967,7 @@ describe("source_allowlist lever", () => {
       expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       const job = await writer.pollBulkActionToTerminal(
         (queued.data as BulkActionJob).id,
+        signal,
       );
       expect(job.status).toBe("completed");
       return job.result!;
@@ -1174,7 +1187,9 @@ describe("source_allowlist lever", () => {
     expect(landed.data.results[0]?.id).toBe(made.data.item.id);
   });
 
-  it("asks it of the type a PATCH, a bulk entry and a type move leave the item with", async () => {
+  it("asks it of the type a PATCH, a bulk entry and a type move leave the item with", async ({
+    signal,
+  }) => {
     const own = `${ctx.source}-upd-move-${uuidv7().slice(-8)}`;
     await setConfig(originalConfig);
     const writer = await clientWithSource("allowlist-upd-move", own);
@@ -1225,6 +1240,7 @@ describe("source_allowlist lever", () => {
       expect(queued.status, JSON.stringify(queued.error)).toBe(202);
       const job = await writer.pollBulkActionToTerminal(
         (queued.data as BulkActionJob).id,
+        signal,
       );
       expect(job.status).toBe("completed");
       return job.result!;

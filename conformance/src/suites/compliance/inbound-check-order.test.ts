@@ -214,7 +214,9 @@ describe("a receipt that meets two refusals", () => {
     expect(codeOf(stalled)).toBe("request_timeout");
   });
 
-  it("answers a body read past the limit 413 before the bytes in flight's 503", async () => {
+  it("answers a body read past the limit 413 before the bytes in flight's 503", async ({
+    signal,
+  }) => {
     const on = { server: flightServer };
     const owner = await registration(on);
     const made = await endpoint(owner);
@@ -228,6 +230,7 @@ describe("a receipt that meets two refusals", () => {
           held.path,
           declared,
           "h".repeat(declared - 100),
+          signal,
         ),
       );
     }

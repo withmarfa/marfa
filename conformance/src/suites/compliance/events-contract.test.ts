@@ -125,11 +125,13 @@ function eventsOf(frames: SseEvent[], id: string): string[] {
 
 async function runAction(
   input: Parameters<MarfaClient["bulkAction"]>[0],
+  signal: AbortSignal,
 ): Promise<void> {
   const queued = await client.bulkAction(input);
   expect(queued.status, JSON.stringify(queued.error)).toBe(202);
   const job = await client.pollBulkActionToTerminal(
     (queued.data as BulkActionJob).id,
+    signal,
   );
   expect(job.status, job.error).toBe("completed");
   expect(job.succeeded).toBe(1);
@@ -1193,21 +1195,30 @@ describe("which event each write announces", () => {
         { ...body, properties: { body: "third" } },
       ]);
       expect(bulk.data.results[0]?.outcome).toBe("updated");
-      await runAction({
-        action: "update_properties",
-        patch: { body: "fourth" },
-        filter: { tags: [tag] },
-      });
-      await runAction({
-        action: "update_occurred_at",
-        occurred_at: "2026-01-02T00:00:00.000Z",
-        filter: { tags: [tag] },
-      });
-      await runAction({
-        action: "update_tier",
-        tier: "feed",
-        filter: { tags: [tag] },
-      });
+      await runAction(
+        {
+          action: "update_properties",
+          patch: { body: "fourth" },
+          filter: { tags: [tag] },
+        },
+        signal,
+      );
+      await runAction(
+        {
+          action: "update_occurred_at",
+          occurred_at: "2026-01-02T00:00:00.000Z",
+          filter: { tags: [tag] },
+        },
+        signal,
+      );
+      await runAction(
+        {
+          action: "update_tier",
+          tier: "feed",
+          filter: { tags: [tag] },
+        },
+        signal,
+      );
     }, signal);
     expect(eventsOf(frames, id)).toEqual(Array(6).fill("item.updated"));
   });
@@ -1248,11 +1259,14 @@ describe("which event each write announces", () => {
       for (const [from, to] of moves) {
         const moved = await client.transitionItem(single, to);
         expect(moved.status, JSON.stringify(moved.error)).toBe(200);
-        await runAction({
-          action: "transition",
-          state: to,
-          filter: { tags: [tag], state: from },
-        });
+        await runAction(
+          {
+            action: "transition",
+            state: to,
+            filter: { tags: [tag], state: from },
+          },
+          signal,
+        );
       }
     }, signal);
     const expected = [
@@ -1272,11 +1286,14 @@ describe("which event each write announces", () => {
     expect((await client.addTags(id, [tag])).ok).toBe(true);
     expect((await client.deleteItem(id)).ok).toBe(true);
     const frames = await announced(async () => {
-      await runAction({
-        action: "purge",
-        confirm: "PURGE",
-        filter: { tags: [tag], state: "trashed" },
-      });
+      await runAction(
+        {
+          action: "purge",
+          confirm: "PURGE",
+          filter: { tags: [tag], state: "trashed" },
+        },
+        signal,
+      );
     }, signal);
     expect(eventsOf(frames, id)).toEqual(["item.purged"]);
   });
@@ -1291,11 +1308,14 @@ describe("which event each write announces", () => {
       expect((await client.addTags(id, [tag])).ok).toBe(true);
       expect((await client.removeTag(id, `absent-${ctx.runId}`)).ok).toBe(true);
       expect((await client.replaceTags(id, { tags: [tag] })).ok).toBe(true);
-      await runAction({
-        action: "update_tags",
-        add: [tag],
-        filter: { tags: [tag] },
-      });
+      await runAction(
+        {
+          action: "update_tags",
+          add: [tag],
+          filter: { tags: [tag] },
+        },
+        signal,
+      );
     }, signal);
     const mine = frames.filter((e) => rowOf(e) === id);
     expect(mine.map((e) => e.event)).toEqual(Array(4).fill("metadata.changed"));
