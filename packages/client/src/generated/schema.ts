@@ -12426,6 +12426,18 @@ export interface operations {
                     edges?: {
                         [key: string]: string[];
                     };
+                    /** @description For each edge type in `edges`, the item's outbound edges of that type you read. If they changed since, nothing is written. An empty list means you read none. Leave it out to replace the edges as they stand. */
+                    read_edges?: {
+                        [key: string]: {
+                            /**
+                             * @description The ID of an edge you read.
+                             * @example 01a1011c-5b2e-7c41-9a3d-2f6b8e4c1d07
+                             */
+                            id: string;
+                            /** @description The version of the edge you read. */
+                            version: number;
+                        }[];
+                    };
                 };
             };
         };
@@ -12567,7 +12579,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `version_conflict`: a stale or colliding write. `current` is the item now.
+             * @description - `version_conflict`: a stale write or stale `read_edges`. `current` is the item now.
              *     - `ancestor_unavailable`: no readable snapshot of `version`.
              *     - `source_id_conflict`: another item under the source holds `source_id`.
              *     - `link_taken`: another item of the type holds the link.

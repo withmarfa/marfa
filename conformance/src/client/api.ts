@@ -102,6 +102,7 @@ export interface UpdateItemInput {
   version: number;
   version_match?: "exact";
   edges?: Record<string, string[]>;
+  read_edges?: Record<string, { id: string; version: number }[]>;
 }
 
 export interface ReplaceTagsInput {

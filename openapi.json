@@ -19567,6 +19567,33 @@
                       }
                     },
                     "description": "Edge types to replace, each mapped to the item IDs it should now point to. An edge to an ID you still list stays as it is, with its properties. An empty list removes every edge of that type. Types you don't name are untouched. A new edge made this way carries no properties, so an edge type that requires one refuses the write."
+                  },
+                  "read_edges": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "description": "The ID of an edge you read.",
+                            "example": "01a1011c-5b2e-7c41-9a3d-2f6b8e4c1d07"
+                          },
+                          "version": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "The version of the edge you read."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "version"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "description": "For each edge type in `edges`, the item's outbound edges of that type you read. If they changed since, nothing is written. An empty list means you read none. Leave it out to replace the edges as they stand."
                   }
                 },
                 "required": [
@@ -19781,7 +19808,7 @@
             }
           },
           "409": {
-            "description": "- `version_conflict`: a stale or colliding write. `current` is the item now.\n- `ancestor_unavailable`: no readable snapshot of `version`.\n- `source_id_conflict`: another item under the source holds `source_id`.\n- `link_taken`: another item of the type holds the link.\n- `type_mismatch`: `type` differs without `retype: true`.\n- `type_move_blocked`: rows hold a table the new type lacks.",
+            "description": "- `version_conflict`: a stale write or stale `read_edges`. `current` is the item now.\n- `ancestor_unavailable`: no readable snapshot of `version`.\n- `source_id_conflict`: another item under the source holds `source_id`.\n- `link_taken`: another item of the type holds the link.\n- `type_mismatch`: `type` differs without `retype: true`.\n- `type_move_blocked`: rows hold a table the new type lacks.",
             "content": {
               "application/json": {
                 "schema": {

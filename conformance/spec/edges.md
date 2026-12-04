@@ -36,11 +36,11 @@ When `POST /edges` meets more than one of the answers this chapter gives it, the
 
 ### `edges/inline-order`
 
-When `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names `edges` that meet more than one of the answers `POST /edges` gives, the server MUST give the first in the order of `edges/create-order` that applies to the edges an item write names, with the item's `version` asked after the checks on an edge type, a self-loop, `properties`, a to item and an endpoint type, and before those on a duplicate triple, cardinality and a cycle.
+When `POST /items`, `PATCH /items/{id}` or an entry of `POST /items/bulk` names `edges` that meet more than one of the answers `POST /edges` gives, the server MUST give the first in the order of `edges/create-order` that applies to the edges an item write names, with the item's `version` and the edges named under `read_edges` asked after the checks on an edge type, a self-loop, `properties`, a to item and an endpoint type, and before those on a duplicate triple, cardinality and a cycle.
 
 **Reason:** the first group reads only the edge and its two ends, so it holds whatever version the item is at, and an app that sends an edge inside an item write gets the same answer as one that sends it to `POST /edges`. The second reads the edges the item holds, which a stale write merges over, so it waits for the version.
 
-**Tests:** `compliance/edge-check-order.test.ts › refuses a malformed to item id in an item write before it asks for write on the edge type`, `› answers an unregistered edge type in an item write before it looks for the to item`, `› answers a self-loop in an item write that names a stale version as a self-loop, and one that names no stale version the same`, `› answers a missing to item of an edge type with a required property as invalid properties in an item write that names a stale version`, `› answers an endpoint type the edge type refuses in an item write that names a stale version, and a duplicate or cycle only after the version`, `› answers a cardinality an item write breaks only after it asks the version`.
+**Tests:** `compliance/edge-check-order.test.ts › refuses a malformed to item id in an item write before it asks for write on the edge type`, `› answers an unregistered edge type in an item write before it looks for the to item`, `› answers a self-loop in an item write that names a stale version as a self-loop, and one that names no stale version the same`, `› answers a missing to item of an edge type with a required property as invalid properties in an item write that names a stale version`, `› answers an endpoint type the edge type refuses in an item write that names a stale version, and a duplicate or cycle only after the version`, `› answers a cardinality an item write breaks only after it asks the version`, `compliance/edge-inline-read.test.ts › answers a self-loop before a stale edge set named as read`, `› answers a stale edge set named as read before a cardinality the write breaks`.
 
 ### `edges/create`
 
@@ -971,6 +971,50 @@ When `PATCH /items/{id}` names an empty list for an edge type under `edges`, the
 **Reason:** replacing the edges of a type is `items/update-inline-edges`, and an empty list replaces them with none.
 
 **Tests:** `correctness/edges/edges-crud.test.ts › PATCH /items with an edge list replaces that type's edges, an empty list removes them, and a type not named stays`.
+
+## The edges a write read
+
+`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`. An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
+
+### `edges/inline-read-stale`
+
+If `PATCH /items/{id}` names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not the same set, by `id` and `version`, as the edges listed, then the server MUST answer `409 version_conflict` with the item now in `current`, whatever `conflict` the request names and whether or not the write would change the item or its edges.
+
+**Reason:** an edge another writer added, removed, moved or changed since the read would otherwise be replaced unseen. A write that would change nothing is refused too, so a writer is always told that the list it read is gone. An edge named at two versions is two entries of the set, and the item holds one of them at most.
+
+**Tests:** `compliance/edge-inline-read.test.ts › refuses the write when another writer added an edge since the read, and changes nothing`, `› refuses the write when another writer removed an edge since the read, and changes nothing`, `› refuses the write when another writer moved an edge since the read, and changes nothing`, `› refuses the write when another writer changed an edge's properties since the read, and changes nothing`, `› lands an empty list named as read against an item with no edges of the type, and refuses it once the item holds one`, `› refuses a stale read where the write would otherwise change nothing`, `› refuses an edge named at two versions as read, and lands one named twice at its version`, `› answers a stale edge set named as read before a collision, and under conflict=auto`.
+
+### `edges/inline-read-stale-keeps`
+
+If the server refuses `PATCH /items/{id}` under `edges/inline-read-stale`, then the server MUST NOT change the item, its version or any of its edges.
+
+**Tests:** `compliance/edge-inline-read.test.ts › refuses the write when another writer added an edge since the read, and changes nothing`, `› refuses the write when another writer removed an edge since the read, and changes nothing`, `› refuses the write when another writer moved an edge since the read, and changes nothing`, `› refuses the write when another writer changed an edge's properties since the read, and changes nothing`.
+
+### `edges/inline-read-stale-silent`
+
+If the server refuses `PATCH /items/{id}` under `edges/inline-read-stale`, then the server MUST NOT announce an event for the item or its edges.
+
+**Tests:** `compliance/edge-inline-read.test.ts › announces nothing for the refused write, and announces the same write once its read is current`.
+
+### `edges/inline-read-match`
+
+When `PATCH /items/{id}` names under `read_edges`, for each edge type it lists there, the same set of edges as the item's outbound edges of that type, by `id` and `version`, whatever their order and however often one is named, the server MUST write the update as it writes one that names no `read_edges`.
+
+**Tests:** `compliance/edge-inline-read.test.ts › replaces the edges when the edges named as read are the item's, in any order`, `› lands an empty list named as read against an item with no edges of the type, and refuses it once the item holds one`, `› refuses a stale read where the write would otherwise change nothing`, `› refuses an edge named at two versions as read, and lands one named twice at its version`.
+
+### `edges/inline-read-unreplaced`
+
+If `PATCH /items/{id}` names under `read_edges` an edge type it does not name under `edges`, then the server MUST answer `400 validation_error` with `read_edges.<edge type>` in `details.field`.
+
+**Reason:** the edges read guard only a list the write replaces, and a type the write leaves as it stands has nothing to guard.
+
+**Tests:** `compliance/edge-inline-read.test.ts › refuses an edge type named as read that the write does not replace, with 400 validation_error naming it`.
+
+### `edges/inline-read-malformed`
+
+If `PATCH /items/{id}` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string and a `version` that is a whole number of at least 1, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
+
+**Tests:** `compliance/edge-inline-read.test.ts › refuses read_edges that is not an object of lists of edges named by id and version, with 400 validation_error`.
 
 ## Endpoint types
 

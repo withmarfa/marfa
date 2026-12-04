@@ -18,7 +18,7 @@ use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::blobs::Hash;
-use crate::app::edges::write::Inline;
+use crate::app::edges::write::{Inline, ReadEdges};
 use crate::app::idempotency::{self, Claim, Entry, Kept, MAX_KEY_CHARACTERS};
 use crate::app::items::write::{self, Change, Done, Put, Settle, Update, ruled};
 use crate::app::items::{self, Detail, Door, Many};
@@ -43,7 +43,7 @@ const CREATE_FIELDS: [&str; 14] = [
     "tags",
     "edges",
 ];
-const UPDATE_FIELDS: [&str; 11] = [
+const UPDATE_FIELDS: [&str; 12] = [
     "properties",
     "clear_properties",
     "type",
@@ -55,6 +55,7 @@ const UPDATE_FIELDS: [&str; 11] = [
     "occurred_at",
     "source_id",
     "edges",
+    "read_edges",
 ];
 const TAG_FIELDS: [&str; 1] = ["tags"];
 const REPLACE_TAG_FIELDS: [&str; 2] = ["tags", "read_tags"];
@@ -300,6 +301,56 @@ pub(super) fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
     Ok(Some(inline))
 }
 
+fn read_edges_of(
+    body: &Map<String, Value>,
+    edges: Option<&Inline>,
+) -> Result<Vec<(String, ReadEdges)>> {
+    let Some(sent) = body.get("read_edges") else {
+        return Ok(Vec::new());
+    };
+    let Value::Object(named) = sent else {
+        return Err(invalid_field("read_edges", "read_edges must be an object."));
+    };
+    let mut read = Vec::new();
+    for (edge_type, entries) in named {
+        let field = format!("read_edges.{edge_type}");
+        let refused = || {
+            invalid_field(
+                &field,
+                format!(
+                    "{field} must be a list of edges, each only an id and a version of at least 1."
+                ),
+            )
+        };
+        let mut held = ReadEdges::new();
+        for entry in entries.as_array().ok_or_else(refused)? {
+            let Some(entry) = entry.as_object().filter(|entry| entry.len() == 2) else {
+                return Err(refused());
+            };
+            let id = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(refused)?;
+            let version = entry
+                .get("version")
+                .and_then(whole_of)
+                .filter(|version| *version >= 1)
+                .ok_or_else(refused)?;
+            held.insert((id.to_string(), version));
+        }
+        let replaced =
+            edges.is_some_and(|edges| edges.listed.iter().any(|(listed, _)| listed == edge_type));
+        if !replaced {
+            return Err(invalid_field(
+                &field,
+                format!("{field} names an edge type that edges does not replace."),
+            ));
+        }
+        read.push((edge_type.clone(), held));
+    }
+    Ok(read)
+}
+
 pub(super) fn properties_of(body: &mut Map<String, Value>) -> Result<Option<Map<String, Value>>> {
     match body.remove("properties") {
         None => Ok(None),
@@ -453,7 +504,7 @@ pub(super) fn update_from(
         sent.get("occurred_at").cloned(),
         text_of(&sent, "source_id")?,
     );
-    let edges = edges_of(&sent)?;
+    let mut edges = edges_of(&sent)?;
     if properties.is_none()
         && clear.is_empty()
         && edges.as_ref().is_none_or(|edges| edges.listed.is_empty())
@@ -466,6 +517,10 @@ pub(super) fn update_from(
             "At least one of `properties`, `clear_properties`, `edges`, `tier`, `occurred_at`, \
              `source_id`, or `retype` is required.",
         ));
+    }
+    let read = read_edges_of(&sent, edges.as_ref())?;
+    if let Some(edges) = &mut edges {
+        edges.read = read;
     }
     let none = Map::new();
     validation::cleared_names(&clear, properties.as_ref().unwrap_or(&none))

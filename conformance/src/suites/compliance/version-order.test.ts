@@ -428,6 +428,62 @@ describe("the order PATCH /items/{id} asks its refusals in", () => {
     );
   });
 
+  it("asks whether read_edges is well formed and names only an edge type the update replaces before whether occurred_at is a time", async () => {
+    const kind = `mock.read-order.${ctx.runId}`;
+    const body = {
+      occurred_at: "yesterday",
+      version: 1,
+      edges: { [kind]: [] },
+    };
+    const fieldOf = (answer: ApiResponse<unknown>): string =>
+      String(answer.error?.error.details?.field);
+
+    const malformed = await patch(UNKNOWN_ID, {
+      ...body,
+      read_edges: { [kind]: "edges" },
+    });
+    expectRefusal(malformed, 400, "validation_error");
+    expect(fieldOf(malformed)).toBe(`read_edges.${kind}`);
+
+    const unreplaced = await patch(UNKNOWN_ID, {
+      ...body,
+      read_edges: { [`${kind}.other`]: [] },
+    });
+    expectRefusal(unreplaced, 400, "validation_error");
+    expect(fieldOf(unreplaced)).toBe(`read_edges.${kind}.other`);
+
+    // The witness: a read_edges that is well formed and replaced meets occurred_at.
+    const current = await patch(UNKNOWN_ID, {
+      ...body,
+      read_edges: { [kind]: [] },
+    });
+    expectRefusal(current, 400, "validation_error");
+    expect(fieldOf(current)).toBe("occurred_at");
+  });
+
+  it("asks whether the update names anything to change before whether read_edges names an edge type it replaces", async () => {
+    const kind = `mock.read-order.${ctx.runId}`;
+    const nothing = await patch(UNKNOWN_ID, {
+      version: 1,
+      read_edges: { [kind]: [] },
+    });
+    expectRefusal(nothing, 400, "validation_error");
+    expect(String(nothing.error?.error.details?.field)).not.toMatch(
+      /^read_edges/,
+    );
+
+    // The witness: with an edge list that leaves the type alone, read_edges is the refusal.
+    const unreplaced = await patch(UNKNOWN_ID, {
+      version: 1,
+      edges: { [`${kind}.other`]: [] },
+      read_edges: { [kind]: [] },
+    });
+    expectRefusal(unreplaced, 400, "validation_error");
+    expect(String(unreplaced.error?.error.details?.field)).toBe(
+      `read_edges.${kind}`,
+    );
+  });
+
   it("asks whether occurred_at is a time before it looks the item up", async () => {
     const body = { occurred_at: "yesterday", version: 1 };
     expectRefusal(await patch(UNKNOWN_ID, body), 400, "validation_error");
