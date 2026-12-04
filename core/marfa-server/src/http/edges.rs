@@ -20,6 +20,7 @@ use crate::app::items::bulk::rollback;
 use crate::app::items::write::ruled;
 use crate::app::refusal::{Refusal, Result};
 use crate::app::types::missing_field;
+use crate::app::whole::{LARGEST, whole_range};
 
 const CREATE_FIELDS: [&str; 5] = ["id", "from_id", "to_id", "edge_type", "properties"];
 const UPDATE_FIELDS: [&str; 4] = ["version", "from_id", "to_id", "properties"];
@@ -41,6 +42,7 @@ const LIST_PARAMETERS: [&str; 5] = [
 ];
 const ITEM_PARAMETERS: [&str; 3] = ["edge_type", "cursor", "limit"];
 const FROM_VERSION: [&str; 1] = ["from_version"];
+const DELETE_PARAMETERS: [&str; 2] = ["version", "from_version"];
 const MAX_ENTRIES: usize = 5000;
 const MAX_EDGE_TYPES: usize = 10;
 const MAX_LIMIT: i64 = 500;
@@ -59,11 +61,12 @@ fn check_edge_id(field: &str, id: &str) -> Result<()> {
 
 fn from_version_of(uri: &Uri) -> Result<Option<i64>> {
     query::only(uri, &FROM_VERSION)?;
-    let named = query::pairs(uri)?
-        .into_iter()
-        .find(|(name, _)| name == "from_version");
-    named
-        .map(|(_, value)| {
+    from_version_in(&query::pairs(uri)?)
+}
+
+fn from_version_in(pairs: &[(String, String)]) -> Result<Option<i64>> {
+    named(pairs, "from_version")
+        .map(|value| {
             value
                 .parse::<i64>()
                 .ok()
@@ -76,6 +79,25 @@ fn from_version_of(uri: &Uri) -> Result<Option<i64>> {
                 })
         })
         .transpose()
+}
+
+fn delete_of(id: String, uri: &Uri) -> Result<Op> {
+    query::only(uri, &DELETE_PARAMETERS)?;
+    let pairs = query::pairs(uri)?;
+    let version = named(&pairs, "version")
+        .map(|value| {
+            value
+                .parse::<i64>()
+                .ok()
+                .filter(|version| (0..=LARGEST).contains(version))
+                .ok_or_else(|| invalid_field("version", whole_range("version", 0)))
+        })
+        .transpose()?;
+    Ok(Op::Delete(Delete {
+        id,
+        version,
+        from_version: from_version_in(&pairs)?,
+    }))
 }
 
 fn create_of(body: &ReadBody, uri: &Uri) -> Result<Op> {
@@ -160,8 +182,7 @@ pub async fn delete(
     caller.require_reach()?;
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, _| async move {
-        let from_version = from_version_of(&uri)?;
-        write::run(&door, &who, claim, Op::Delete(Delete { id, from_version })).await
+        write::run(&door, &who, claim, delete_of(id, &uri)?).await
     })
     .await
 }

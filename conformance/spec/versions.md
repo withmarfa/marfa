@@ -466,13 +466,13 @@ When `POST /edges` or `DELETE /edges/{id}` names a `from_version` query paramete
 
 ### `versions/from-exact-envelope`
 
-When a lifecycle or edge write refuses a `version` or `from_version` precondition, the server MUST carry the item whose version was checked in the `current`-only envelope of `versions/exact-envelope`.
+When a lifecycle write refuses its `version` precondition, or an edge write its `from_version` precondition, the server MUST carry the item whose version was checked in the `current`-only envelope of `versions/exact-envelope`.
 
 **Tests:** `compliance/version-exact.test.ts › conditions lifecycle and edge writes on the from item's version without replacing other edges`.
 
 ### `versions/from-exact-current`
 
-When an otherwise valid lifecycle or edge write names the current item version in its `version` or `from_version` query parameter, the server MUST apply that individual write.
+When an otherwise valid lifecycle write names the current item version in its `version` query parameter, or an otherwise valid edge write in its `from_version` query parameter, the server MUST apply that individual write.
 
 **Tests:** `compliance/version-exact.test.ts › conditions lifecycle and edge writes on the from item's version without replacing other edges`.
 

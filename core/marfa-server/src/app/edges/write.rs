@@ -65,6 +65,7 @@ pub struct Update {
 
 pub struct Delete {
     pub id: String,
+    pub version: Option<i64>,
     pub from_version: Option<i64>,
 }
 
@@ -324,6 +325,7 @@ impl<'c> Writing<'_, '_, 'c> {
         })?;
         self.delete(Delete {
             id: held.id,
+            version: None,
             from_version: None,
         })
     }
@@ -913,6 +915,9 @@ impl<'c> Writing<'_, '_, 'c> {
         let (edge, from) = self.readable(&delete.id)?;
         self.require_row_write(&from)?;
         self.require_edge_write(&edge.edge_type)?;
+        if let Some(version) = delete.version.filter(|version| *version != edge.version) {
+            return Err(stale(&edge, version)?);
+        }
         items::require_version(&from, delete.from_version)?;
         rows::delete(self.tx(), &edge)?;
         announce(self.unit, "edge.deleted", &edge, &from, None)?;
@@ -1301,6 +1306,7 @@ pub(crate) fn inline_replace(
             if !targets.contains(&edge.to_id) {
                 writing.delete(Delete {
                     id: edge.id.clone(),
+                    version: None,
                     from_version: None,
                 })?;
             }

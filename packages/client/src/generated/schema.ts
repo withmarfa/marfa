@@ -20953,6 +20953,8 @@ export interface operations {
     deleteEdge: {
         parameters: {
             query?: {
+                /** @description The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands. */
+                version?: number;
                 /** @description The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is. */
                 from_version?: number;
             };
@@ -20987,7 +20989,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `version` or `from_version` isn't a whole number in range. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21040,7 +21042,7 @@ export interface operations {
                     "application/json": components["schemas"]["EdgeNotFoundRefusal"];
                 };
             };
-            /** @description `version_conflict`: `from_version` differs from the version of the item the edge points from. `current` is that item now; no edge changed. */
+            /** @description `version_conflict`: `version` differs from the edge's, and `current` is that edge now, or `from_version` differs from the version of the item the edge points from, and `current` is that item now. No edge changed. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21050,7 +21052,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemStaleVersion"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                    "application/json": components["schemas"]["EdgeVersionConflict"] | components["schemas"]["ItemStaleVersion"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

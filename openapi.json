@@ -35614,6 +35614,17 @@
           {
             "schema": {
               "type": "integer",
+              "minimum": 0,
+              "description": "The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands."
+            },
+            "required": false,
+            "description": "The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands.",
+            "name": "version",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
               "minimum": 1,
               "description": "The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is."
             },
@@ -35669,7 +35680,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, or `version` or `from_version` isn't a whole number in range.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35759,11 +35770,14 @@
             }
           },
           "409": {
-            "description": "`version_conflict`: `from_version` differs from the version of the item the edge points from. `current` is that item now; no edge changed.",
+            "description": "`version_conflict`: `version` differs from the edge's, and `current` is that edge now, or `from_version` differs from the version of the item the edge points from, and `current` is that item now. No edge changed.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EdgeVersionConflict"
+                    },
                     {
                       "$ref": "#/components/schemas/ItemStaleVersion"
                     },

@@ -664,9 +664,47 @@ If `PATCH /edges/{id}` refuses a move, then the server MUST leave the edge as it
 
 ### `edges/delete`
 
-When `DELETE /edges/{id}` names an edge the key may write, the server MUST answer `200` with `ok: true`.
+When `DELETE /edges/{id}` names an edge the key may write, with no `version` or `from_version` other than the current one, the server MUST answer `200` with `ok: true`.
 
 **Tests:** `correctness/edges/edges-crud.test.ts › deleteEdge removes the edge; subsequent list excludes it`.
+
+### `edges/delete-stale`
+
+If `DELETE /edges/{id}` names a `version` other than the edge's current one, whether lower or higher, then the server MUST answer `409 version_conflict`.
+
+**Reason:** a caller that decided to delete an edge from what it read does not delete what another writer has changed since.
+
+**Tests:** `compliance/edge-refusals.test.ts › refuses a delete naming a version other than the current one, lower or higher, and keeps the edge, where the current one deletes it`.
+
+### `edges/delete-stale-answer`
+
+When `DELETE /edges/{id}` answers `409 version_conflict` for its `version`, the server MUST carry the `error` and, beside it, `current` holding the edge as it stands.
+
+**Tests:** `compliance/edge-refusals.test.ts › refuses a delete naming a version other than the current one, lower or higher, and keeps the edge, where the current one deletes it`.
+
+### `edges/delete-stale-keeps`
+
+If `DELETE /edges/{id}` is refused `409 version_conflict`, then the server MUST leave the edge as it was.
+
+**Tests:** `compliance/edge-refusals.test.ts › refuses a delete naming a version other than the current one, lower or higher, and keeps the edge, where the current one deletes it`, `compliance/edge-refusals.test.ts › asks for write on the edge type before it judges a stale version, and judges the edge's version before the from item's`.
+
+### `edges/delete-version-current`
+
+When `DELETE /edges/{id}` names an edge the key may write by its current `version`, the server MUST delete the edge.
+
+**Tests:** `compliance/edge-refusals.test.ts › refuses a delete naming a version other than the current one, lower or higher, and keeps the edge, where the current one deletes it`.
+
+### `edges/delete-version-invalid`
+
+If `DELETE /edges/{id}` names a `version` that is not a whole number of 0 or more, then the server MUST answer `400 validation_error` with `details.field` `version`.
+
+**Tests:** `compliance/edge-refusals.test.ts › refuses a delete naming a version that is not a whole number of 0 or more, and keeps the edge`.
+
+### `edges/delete-order`
+
+When `DELETE /edges/{id}` meets more than one of the answers this chapter and `versions/edge-from-exact` give it, the server MUST give the first in this order: a query parameter the operation does not take, or a malformed `version` or `from_version`; an edge the key may not read; no write on the from item's type; no write on the edge type; a stale `version`; a stale `from_version`.
+
+**Tests:** `compliance/edge-refusals.test.ts › asks for write on the edge type before it judges a stale version, and judges the edge's version before the from item's`.
 
 ### `edges/delete-gone`
 
@@ -902,7 +940,7 @@ If an entry of a `POST /edges/bulk` page under `atomic: false` names an edge typ
 
 If the server cannot confirm whether a `POST /edges/bulk` page under `atomic: false` committed, then the server MUST report each entry the page wrote `errored` with `error.details.write_outcome: "unknown"`, counted under `errored` alone, in a `200` answer.
 
-**Reason:** the caller reconciles each of those entries' stored state before retrying it, and does not replay the page (`items/bulk-outcome-unknown`).
+**Reason:** the caller reconciles each of those entries' stored state before retrying it, and does not send the page again, which `POST /edges/bulk` would run a second time: it honors no `Idempotency-Key`.
 
 **Tests:** `compliance/write-faults.test.ts › reports each entry of an edge page the same way`.
 
