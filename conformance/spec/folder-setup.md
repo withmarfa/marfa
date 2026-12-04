@@ -1132,15 +1132,15 @@ If a confirmed folder that has unanswered or blocked queued writes is removed wh
 
 When a device removes a folder under `folder-setup/remove-instance-changed`, a device MUST answer the folder's ID, how many writes were not sent, and each file holding a change the server never received, by its path and whether it is changed, new, moved from another path, which it names, or deleted.
 
-**Reason:** a deletion or a move is in no file, and the removal deletes the queue that held them, so this answer is the only record of what to do again; copying back only the files it names keeps another computer's edits to the others. The answer names only what the folder could not send: a change it sent after the backup the other instance was restored from was made is in no queue, so a file that differs from that instance's copy but is not named may be missing from the backup, and the person checks it.
+**Reason:** a deletion or a move is in no file, and the removal deletes the queue that held them, so this answer is the only record of what to do again; copying back only the files it names keeps another computer's edits to the others. The answer names only what the folder could not send. A change it sent after the backup the other instance was restored from was made is in no queue, and adding the directory again judges each file by fingerprint, so a file whose base the restored server does not hold becomes a conflicted copy beside the item (`folder-files/unproven-different-copy`), and no person compares files by hand.
 
 **Tests:** `device/folders.test.ts › removes a folder whose server answers as another instance while writes wait, and answers the folder's ID, how many writes were not sent and each file holding a change by kind`, `› names no move its server took, removing a folder whose server answers as another instance, though a later edit to the moved file waits`, `› names a file moved again after its server took its first move, removing a folder whose server answers as another instance, as moved from where the server last held it`, `› names, removing a folder whose server answers as another instance, a file made while no write reached the server as new wherever it moved, and none made and deleted`.
 
 ### `folder-setup/remove-instance-changed-said`
 
-When `folders remove` removes a folder under `folder-setup/remove-instance-changed`, the CLI MUST report how many writes were not sent, each file `folder-setup/remove-instance-changed-files` names with its kind, that the changes to changed, new and moved files stay in the files in the directory, the `folders add` command that names the directory and the folder's ID, that a file which differs from the moved directory but is not named may hold a change the other instance lacks, and that the directory is pushed until `folders status` shows nothing waiting.
+When `folders remove` removes a folder under `folder-setup/remove-instance-changed`, the CLI MUST report how many writes were not sent, each file `folder-setup/remove-instance-changed-files` names with its kind, that the changes to changed, new and moved files stay in the files in the directory, the `folders add` command that names the directory and the folder's ID, and that the directory is pushed until `folders status` shows nothing waiting.
 
-**Tests:** `device/folders.test.ts › says, removing a folder whose server answers as another instance, how many writes were not sent, each file holding a change by kind, and the folders add command with the directory and folder ID`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
+**Tests:** waiting on #3461.
 
 ### `folder-setup/remove-names-folder`
 

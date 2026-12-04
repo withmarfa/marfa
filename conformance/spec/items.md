@@ -158,7 +158,7 @@ If `POST /items` names an `id` that is not a lowercase UUIDv7, then the server M
 
 ### `items/create-repeat`
 
-When `POST /items`, without `mode: create_only`, names an `id` that an item of the same type, which the key may read, holds and names no natural key that resolves an item, the server MUST answer `200` with the stored item as it stands and `acknowledged: true`.
+When `POST /items`, without `mode: create_only` or `conflicted_copy_of`, names an `id` that an item of the same type, which the key may read, holds and names no natural key that resolves an item, the server MUST answer `200` with the stored item as it stands and `acknowledged: true`.
 
 **Reason:** a client that lost the answer to its create sends it again, and must get the item it made without overwriting an edit made since.
 
@@ -1486,17 +1486,17 @@ If `POST /items/{id}/transition` carries a top-level body key the operation does
 
 ### `items/transition-from`
 
-If `POST /items/{id}/transition` names a `from` of `active`, `archived` or `trashed` other than the state the item is in, and names no `version` other than the item's current version, then the server MUST answer `409 state_conflict`.
+If `POST /items/{id}/transition` names a `from` of `active`, `archived` or `trashed` other than the state the item is in, and names no `version` other than the item's current version and no `fingerprint` other than the item's, then the server MUST answer `409 state_conflict`.
 
-**Reason:** a writer that decided on the item in one state, such as a device that queued an undo while offline, never overwrites a state another writer set since, such as a move to the bin that took other items with it. Any other `from` is refused as `items/transition-from-unknown-state` says, and a stale `version` as `items/transition-version-before-from` says.
+**Reason:** a writer that decided on the item in one state, such as a device that queued an undo while offline, never overwrites a state another writer set since, such as a move to the bin that took other items with it. Any other `from` is refused as `items/transition-from-unknown-state` says, and a stale `version` or `fingerprint` as `items/transition-version-before-from` says.
 
 **Tests:** `correctness/lifecycle-transitions.test.ts › refuses 409 state_conflict a transition whose from the item has left, naming both states, and moves nothing`, `› answers version_conflict rather than state_conflict when the version is stale and from is wrong`.
 
 ### `items/transition-version-before-from`
 
-If `POST /items/{id}/transition` names a `version` query parameter other than the item's current version and a `from` that names a lifecycle state other than the one the item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
+If `POST /items/{id}/transition` names a `version` query parameter other than the item's current version, or the item's current version and a `fingerprint` query parameter other than the item's, and a `from` that names a lifecycle state other than the one the item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
 
-**Reason:** the server checks the version before `from`, so a writer whose read is stale is told to read the item again, which also gives it the state.
+**Reason:** the server checks the version and its fingerprint (`versions/lifecycle-fingerprint`) before `from`, so a writer whose read is stale is told to read the item again, which also gives it the state.
 
 **Tests:** `correctness/lifecycle-transitions.test.ts › answers version_conflict rather than state_conflict when the version is stale and from is wrong`.
 
@@ -1750,6 +1750,14 @@ When the server answers `POST /items/trash-preview`, the server MUST answer unde
 
 **Tests:** `compliance/trash-preview.test.ts › changes its digest when an item past its list changes, and not otherwise`.
 
+### `items/trash-digest-fingerprint`
+
+When the server computes the `digest` of `POST /items/trash-preview`, the server MUST include in it the fingerprint of each item `count` counts beside the item's version.
+
+**Reason:** a server restored between the preview and the trash can hold an item at the version the preview read with other content, and the person agreed to trash what the preview showed. `count` counts only items the key may read, so the digest discloses nothing the key may not read (`versions/fingerprint-disclosure`).
+
+**Tests:** waiting on #3832.
+
 ### `items/trash-several`
 
 When `POST /items/trash` names items, the server MUST move every named item, and every item trashing them together would take (`items/trash-cascade` and `edges/parts-trash-together`), to the bin.
@@ -1844,6 +1852,30 @@ If an entry of `POST /items/trash-named` names a `version` other than the one it
 
 **Tests:** `compliance/trash-named.test.ts › refuses a stale version and leaves every named item as it was`.
 
+### `items/trash-named-from`
+
+If an entry of `POST /items/trash-named` names a `from` of `active` or `archived` other than the state its item is in, and names no `version` other than the one its item holds and no `fingerprint` other than its item's, then the server MUST answer `409 state_conflict` with the state `from` named in `details.expected`, the state the item is in in `details.actual`, and the item's `id` in `details.id`.
+
+**Reason:** a change of state moves no version (`versions/state-keeps-version`), so a version alone does not show that another writer archived an item since the caller saw it active. A device that puts back a removal a restore lost names the state it saw (`device/restored-state-guarded`). Nothing moves (`items/trash-named-atomic`).
+
+**Tests:** waiting on #3832.
+
+### `items/trash-named-from-same-write`
+
+The server MUST judge the `from` of each entry of `POST /items/trash-named` in the write that moves the items, against the state each item is in when that write is made.
+
+**Reason:** a state judged before the write and a move made after it would let another writer's change of state land between them unseen, as `items/trash-named-version` keeps a version from doing.
+
+**Tests:** waiting on #3832.
+
+### `items/trash-named-version-before-from`
+
+If an entry of `POST /items/trash-named` names a `version` other than the one its item holds, or the item's current `version` and a `fingerprint` other than the item's, and a `from` other than the state its item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
+
+**Reason:** the server asks the version and its fingerprint (`versions/trash-named-fingerprint`) before `from`, as a transition does (`items/transition-version-before-from`), and the item it answers in `current` gives the writer its state too.
+
+**Tests:** waiting on #3832.
+
 ### `items/trash-named-access`
 
 If `DELETE /items/{id}` would be refused with `403 type_not_permitted` or `404 item_not_found` for an item `POST /items/trash-named` names, then the server MUST answer the request with the same refusal.
@@ -1866,7 +1898,7 @@ When a `block` edge holds no item `POST /items/trash-named` names, the server MU
 
 ### `items/trash-named-repeat`
 
-If two entries of `POST /items/trash-named` name one item with different `version` values, an entry that names none counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
+If two entries of `POST /items/trash-named` name one item with different `version`, `fingerprint` or `from` values, an entry that names none of one of them counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
 
 **Tests:** `compliance/trash-named.test.ts › refuses one item named with two versions, or with a version and without`, `› bins a named item once however often it is named`.
 
@@ -1878,7 +1910,9 @@ If `items` on `POST /items/trash-named` holds no entry or more than 20, then the
 
 ### `items/trash-named-malformed`
 
-If an entry of `POST /items/trash-named` holds a member other than `id` and `version`, no `id`, or a `version` that is not a positive whole number, then the server MUST answer `400`.
+If an entry of `POST /items/trash-named` holds a member other than `id`, `version`, `fingerprint` and `from`, no `id`, a `version` that is not a positive whole number, or a `from` other than `active` or `archived`, then the server MUST answer `400`.
+
+**Reason:** an item in the bin is not found by a named trash (`items/trash-named-access`), so `trashed` is never a state an entry can expect. A malformed `fingerprint` is answered under `versions/base-fingerprint-form`.
 
 **Tests:** `compliance/trash-named.test.ts › refuses an entry that does not read, binning nothing`.
 
@@ -1957,6 +1991,14 @@ When a restore or a transition out of the bin moves an item to `active`, the ser
 If `POST /items/{id}/restore` names an item not in the bin, then the server MUST answer `400 invalid_transition`.
 
 **Tests:** `correctness/trash.test.ts › restoring a non-deleted item returns error`.
+
+### `items/restore-version`
+
+If `POST /items/{id}/restore` names a `version` the item no longer holds, then the server MUST answer `409 version_conflict` with the item under `current`, before it judges whether the item is in the bin.
+
+**Reason:** a restore that names the version it was decided on lands only on that content (`versions/lifecycle-fingerprint`), and a device that holds a restore kept after a server was put back (`device/restored-restore-guarded`) learns from the answer that the item changed, whatever state it is now in (`device/restored-lifecycle-changed`).
+
+**Tests:** waiting on #3832.
 
 ### `items/restore-cascade`
 

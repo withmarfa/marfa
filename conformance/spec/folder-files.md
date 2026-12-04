@@ -68,7 +68,9 @@ When a save only removes `marfa_id`, a device MUST restore the ID line at the ne
 
 ### `folder-files/id-checkout`
 
-When an unbound Markdown file names an existing document in the copy, a device MUST send its changes to that item rather than creating another.
+When an unbound Markdown file names an existing document in the copy that no other file is bound to, a device MUST bind the file to that item where `folder-files/unproven-same-adopted` adopts it, and keep it as a conflicted copy of that item under `folder-files/unproven-different-copy` otherwise, never as an unrelated item.
+
+**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names, and it is never sent as an edit of the item. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`).
 
 **Tests:** `device/folders-identity.test.ts › sends a checked-out file's edits to the item its id names, and nothing for one in step`.
 
@@ -240,9 +242,149 @@ When a file is copied elsewhere and deleted from its bound path before a replace
 
 ### `folder-files/identity-placement-different`
 
-When an unbound raw-text or binary file at an item's placement contains different bytes from that item, a device MUST treat the file as a new item.
+When an unbound raw-text or binary file at an item's placement contains different bytes from that item, a device MUST keep the file as a conflicted copy of that item, as `folder-files/unproven-different-copy` keeps a file.
 
-**Tests:** `device/folders-contract-extra-c.test.ts › makes a raw file with different bytes at an unbound placement a new item`, `device/folders-contract-extra-c.test.ts › makes a binary file with different bytes at an unbound placement a new item`.
+**Reason:** a file at an item's placement whose bytes differ from the item's may hold a change the server never took, as after a folder is removed and added again, so it is kept beside the item and linked to it rather than as an unrelated item.
+
+**Tests:** waiting on #3461.
+
+### `folder-files/identity-placement-bytes-base`
+
+When a device binds a file to an item under `folder-files/identity-placement-bytes`, a device MUST record as the file's base the version and fingerprint of the item whose bytes it matched.
+
+**Reason:** a `.txt` note or a file item carries no ID line or version line, so a folder added again finds it by its path and its bytes, and the item it matched holds the content the file was made from.
+
+**Tests:** waiting on #3461.
+
+## A file whose base is unproven
+
+A file's base is unproven where the file names an item, by an ID line, a `marfa_version` line or its path and bytes, and the folder's record holds no version and fingerprint for it that the server holds and that identifies the generation the file was made from, as after a folder is added again over a directory another copy or instance wrote. A file's versioned content is what it represents of the item's `type`, `tier`, `occurred_at`, `source_id` and `properties`, read as a scan reads it, apart from the ID line, the `marfa_version` line, the `executable` property and what a version does not count; its tags, links, placement, state and mode are judged on their own.
+
+### `folder-files/unproven-same-adopted`
+
+When a device meets a file whose base is unproven and whose versioned content equals the item's at the version the file names or at the item's current version, a device MUST bind the file to the item and record that version and its fingerprint as the file's base, sending no edit of the item's content.
+
+**Reason:** the content is the same, so nothing is lost and nothing is sent. The comparison leaves out what rendered bytes carry beside the content: a `marfa_version` line that names another version than the one matched, and tags, links and placement a pull of that version would render from the item as it is now, since a snapshot records no tags, links or placement. A file item is compared by its bytes' hash. Content that goes from A to B and back to A is adopted at the current version, whatever number the file names.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-different-copy`
+
+When a device meets a file whose base is unproven and whose versioned content differs from the item's at the version the file names and at the item's current version, a device MUST keep the file as a conflicted copy of the item (`device/conflicted-copy-door`), leaving the item as the server holds it.
+
+**Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and a person compares them. The file stays at its own path while the copy is pending (`folder-files/unproven-copy-pending-path`), and moves only where another copy of the same item takes that path (`folder-files/unproven-copy-displaced`).
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-bound`
+
+When a device keeps a file as a conflicted copy under `folder-files/unproven-different-copy`, a device MUST record a binding of the file to one ID it makes for the copy before it sends anything of the file and before another scan can read the file, and use that ID again after an interruption.
+
+**Reason:** the file still names the original until the copy lands, so a scan that read it unbound would judge it again and make a second copy, and a crash between the request and its answer would lose which copy the file is. The binding outlives the scan that made it, so the copy is asked for once (`versions/copy-asked-repeat`), and the ID changes only where the server refuses it as another item's (`device/conflicted-copy-id-reused`).
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-refused`
+
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, or to the ID `device/conflicted-copy-id-reused` records in its place.
+
+**Reason:** the file holds the person's content and still names the original, so a scan that read it unbound would judge it again and could send it as something else. The content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the ID the file is bound to, with a fresh idempotency key (`device/conflicted-copy-released`).
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-original-placed`
+
+While the original of a file kept under `folder-files/unproven-different-copy` stays in the folder's query, a device MUST write it at the first numbered sibling path `folder-files/placement-collision-number` gives that no file holds and no binding reserves.
+
+**Reason:** the file at the original's path is the person's, so the original displaces no file, and a path another binding reserves is one a file is about to hold.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-pending-path`
+
+While a conflicted copy a device asks for under `folder-files/unproven-copy-bound` has not landed, a device MUST keep the file at the path it holds.
+
+**Reason:** until the copy lands, no other Mac knows of it, so no shared order can rank it, and the file is the person's work where they left it.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-displaced`
+
+When `folder-files/placement-collision-order` gives the path a file bound to a conflicted copy holds to another conflicted copy of the same item, a device MUST move the file to the path `folder-files/placement-collision-order` and `folder-files/placement-collision-number` give its copy, keeping its bytes and its binding.
+
+**Reason:** two Macs can each keep a file at one path as a copy of one item, and once both copies land every Mac must give that path to the same one. The file moved is still the person's work and the copy's file, so nothing in it is rewritten or unbound.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-landing-failed`
+
+If a device fails to write the original at the path `folder-files/unproven-original-placed` gives, then a device MUST leave every binding of the folder as it was before the attempt.
+
+**Reason:** a binding that named a path the original never reached would let a later file at that path take a claim it never made.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-later-save`
+
+When a program saves a file after the device bound it to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST send the save as an edit of the copy.
+
+**Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the original (`folder-files/copy-new-item`) nor lost.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-adds-only`
+
+When a device sends what a file whose base is unproven names of tags, links or placement, a device MUST add only the tags, links and placements the item lacks.
+
+**Reason:** what the file names may be older than the item, so it adds the person's work without taking another writer's away.
+
+**Tests:** waiting on #3834.
+
+### `folder-files/unproven-removes-nothing`
+
+When an unbound file, or a bound file whose record holds no tags, links or placement it last wrote or sent, lacks a tag, a link or a placement the item holds, a device MUST NOT remove it from the item.
+
+**Reason:** an absence in such a file may be a tag, a link or a placement added since by another writer, never a removal the person made.
+
+**Tests:** waiting on #3834.
+
+### `folder-files/unproven-bound-removal`
+
+When a bound file whose content base is unproven lacks a tag, a link or a placement that the folder's record holds as written into the file or sent from it at the generation identified for the saved buffer, a device MUST send its removal as it does for a file whose base is proven.
+
+**Reason:** the record shows the buffer held it, so its absence is the person's removal, which a restore or a thinned base does not undo. The generation identified for a saved buffer is the one `folder-documents/version-buffer-identified` judges by, and a buffer with none removes nothing (`folder-files/removal-identified`).
+
+**Tests:** waiting on #3834.
+
+### `folder-files/removal-identified`
+
+If a saved file lacks a tag, a link or a placement the item holds and the folder's record does not hold it as written into the file or sent from it at the generation identified for the saved buffer, then a device MUST NOT remove it from the item.
+
+**Reason:** an older buffer saved after a pull wrote a tag into the file lacks that tag though the person never removed it, and the latest record of the file holds it. Only the generation the buffer was made from shows what the person took out, and a buffer with no generation identified (`folder-documents/version-buffer-identified`) shows nothing.
+
+**Tests:** waiting on #3834.
+
+### `folder-files/unproven-executable-left`
+
+When a device meets an unbound file, a device MUST NOT send the `executable` property of the item the file names or matches from the file's permissions.
+
+**Reason:** equal content and bytes do not prove that the file's permission is the item's, and an unbound file has no record of a permission the person changed. The device leaves the permission on disk as it is, and a later change of it on the bound file is sent (`folder-files/executable-updated`).
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-executable-baseline`
+
+When a device binds an unbound file to an item, a device MUST record the file's permission on disk as the permission the bound file last held.
+
+**Reason:** a scan sends `executable` for a bound file whose permission changed (`folder-files/executable-updated`), so without the permission recorded at binding the next scan would read a permission the device never sent as a change and send it, which `folder-files/unproven-executable-left` forbids.
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-state-kept`
+
+When a device meets a file whose base is unproven, a device MUST NOT trash, restore or move the state of the item it names.
+
+**Tests:** waiting on #3834.
 
 ## Placement
 
@@ -396,7 +538,9 @@ When a placement read during giving way finds an edge missing from the server, a
 
 ### `folder-files/placement-collision-order`
 
-When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items.
+When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items, except that a conflicted copy holding a `derived-from` link to an item that claims the same path ranks just ahead of that item, and two such copies of one item rank between themselves by item ID, the lower first.
+
+**Reason:** on the Mac that kept it, the file at the path holds the copy's content, and it stays where the person left it, with the original written beside it (`folder-files/unproven-original-placed`). Two Macs can each keep a copy of one item at one path, and the item ID, which every Mac reads the same, decides which keeps it (`folder-files/unproven-copy-displaced`). The rank is read from what the server holds, the copy's link and its placement, so every Mac gives the same path to each, which a link that names a file by its path needs.
 
 **Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
 
@@ -1129,6 +1273,22 @@ When a device sends what a program wrote to a file with a `marfa_version` line t
 **Reason:** what the program wrote is based on the file it held, not on the file the pull wrote, so an edit another machine made since then meets it as any concurrent edit does, and neither is lost.
 
 **Tests:** `device/folders-open-writer.test.ts › sends what a program wrote to a file it set aside as an edit of the version the file held, so another machine's edit meanwhile is kept`, `› keeps a file it set aside where it cannot tell whether a program writes to it, and puts back what the program wrote`.
+
+### `folder-files/write-retained-put-back-kinds`
+
+When a device sends what a program wrote to a `.txt` note or a file item that it moved back from a name of the form `.marfa-kept-<id>.tmp`, a device MUST send it as an edit of the version and fingerprint the folder's record held for the file when the device moved it out.
+
+**Reason:** neither carries a `marfa_version` line, so the record is the only mark of the version the program's buffer was made from.
+
+**Tests:** waiting on #3373.
+
+### `folder-files/write-retained-base-apart`
+
+When a device moves a `.txt` note or a file item out to a name of the form `.marfa-kept-<id>.tmp`, a device MUST keep the version and fingerprint the folder's record held for it apart from the base it records for the file a pull writes in its place.
+
+**Reason:** the kept file and its replacement are two generations of the item, and the program's buffer was made from the first, so recording the replacement's base over it would send the buffer as an edit of a version it never saw.
+
+**Tests:** waiting on #3373.
 
 ### `folder-files/write-retained-beside`
 
