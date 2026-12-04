@@ -371,6 +371,14 @@ pub fn type_rows(conn: &Connection) -> Result<Vec<(String, String)>, CoreError> 
     rows_of(conn, "SELECT id, json FROM types ORDER BY id")
 }
 
+pub(crate) fn type_row(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached("SELECT json FROM types WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
 pub fn link_field(conn: &Connection, type_id: &str) -> Result<Option<String>, CoreError> {
     Ok(conn
         .query_row_cached(
