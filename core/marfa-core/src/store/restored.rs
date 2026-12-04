@@ -650,16 +650,23 @@ pub(crate) fn reaching_out_of_bin(
         };
         Ok(state == Some(ItemState::Trashed) && !leaving_bin(conn, id)?)
     };
+    let whole_copy = restore_held(conn)?;
     let taken_by_own_delete = |id: &str, deleted_at: Option<i64>| -> Result<bool, CoreError> {
         if leaving_bin(conn, id)? {
             return Ok(false);
         }
-        Ok(held.get(id).is_none_or(|item| {
-            item.state == ItemState::Trashed || !changed_after(item, deleted_at)
-        }))
+        Ok(match held.get(id) {
+            Some(item) => item.state == ItemState::Trashed || !changed_after(item, deleted_at),
+            // Only a whole copy set aside shows that the copy did not hold an item.
+            None if whole_copy => true,
+            None => row_state(conn, id)? == Some(ItemState::Trashed),
+        })
     };
     for &root in ids {
-        let own_delete = own_ordinary_delete(conn, root)?;
+        let own_delete = own_ordinary_delete(conn, root)?.filter(|&deleted_at| {
+            held.get(root)
+                .is_none_or(|item| !changed_after(item, deleted_at))
+        });
         let mut seen: HashSet<String> = HashSet::from([root.to_string()]);
         let mut next = vec![root.to_string()];
         'walk: while let Some(at) = next.pop() {
@@ -1352,5 +1359,75 @@ mod tests {
             .collect();
         reaching.sort();
         assert_eq!(reaching, ["asked", "back", "named", "other"]);
+    }
+
+    #[test]
+    fn a_copy_set_aside_in_part_judges_what_it_did_not_set_aside_by_the_filled_row() {
+        let conn = testing::conn();
+        reach_catalog(&conn);
+        let deleted = "2026-02-01T00:00:00Z";
+        for (id, state, at) in [
+            ("own", "trashed", deleted),
+            ("own-back", "active", "2026-03-01T00:00:00Z"),
+            ("taken", "trashed", deleted),
+            ("taken-child", "trashed", deleted),
+            ("edited", "active", "2026-03-02T00:00:00Z"),
+        ] {
+            row_at(&conn, id, state, at);
+        }
+        link(&conn, "own", "holds", "own-back");
+        link(&conn, "taken", "holds", "taken-child");
+        removal(&conn, "own", Some(deleted));
+        removal(&conn, "taken", Some(deleted));
+        conn.execute("UPDATE answer_receipts SET seen = 1", [])
+            .unwrap();
+        keep(
+            &conn,
+            "edit edited",
+            Subject::Item,
+            "edited",
+            Some(2),
+            None,
+            false,
+            now_millis(),
+        )
+        .unwrap();
+        hold_unseen(&conn).unwrap();
+        let set_aside: Vec<String> = held_back(&conn)
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(set_aside, ["edited"]);
+
+        let reaching: Vec<String> = reaching_out_of_bin(&conn, &["own", "taken"])
+            .unwrap()
+            .into_iter()
+            .collect();
+        assert_eq!(reaching, ["own"]);
+    }
+
+    #[test]
+    fn a_trash_another_client_made_after_this_devices_delete_is_judged_as_any_other() {
+        let conn = testing::conn();
+        reach_catalog(&conn);
+        let deleted = "2026-02-01T00:00:00Z";
+        row_at(&conn, "again", "trashed", "2026-03-01T00:00:00Z");
+        row_at(&conn, "own", "trashed", deleted);
+        link(&conn, "again", "holds", "again-unheld");
+        link(&conn, "own", "holds", "own-unheld");
+        removal(&conn, "again", Some(deleted));
+        removal(&conn, "own", Some(deleted));
+        hold_copy(&conn).unwrap();
+        for item in held_back(&conn).unwrap().0 {
+            row(&conn, &item.id, "active");
+        }
+
+        let reaching: Vec<String> = reaching_out_of_bin(&conn, &["again", "own"])
+            .unwrap()
+            .into_iter()
+            .collect();
+        assert_eq!(reaching, ["again"]);
     }
 }
