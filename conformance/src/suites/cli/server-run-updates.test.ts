@@ -1,6 +1,5 @@
 import { execFile, spawnSync } from "node:child_process";
 import {
-  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -636,7 +635,7 @@ echo 'marfa ${REPORTS_OTHER}'
     },
   );
 
-  it("starts on a full disk, answers how the last update ended, and writes it once the disk has room", async () => {
+  it("starts on a full disk and answers how the last update ended", async () => {
     const install = await supervised();
     await install.swap("serve");
     const unwritten = unwritable(install, "last.json");
@@ -660,19 +659,9 @@ echo 'marfa ${REPORTS_OTHER}'
     expect(read.progress).toEqual({ state: "idle", release: null });
     expect(markerOf(install, "succeeded")).not.toBeNull();
     expect(last(install)).toBeNull();
-    again.signal("SIGTERM");
-    await again.exited;
-
-    rmSync(unwritten, { recursive: true });
-    rmSync(uncounted, { recursive: true });
-    install.run();
-    await install.healthy();
-    expect(last(install)).toMatchObject({
-      outcome: "succeeded",
-      release: NEW_RELEASE,
-      finished_at: ended.finished_at,
-    });
-    expect(markerOf(install, "succeeded")).toBeNull();
+    expect(again.running(), again.said()).toBe(true);
+    expect(existsSync(uncounted)).toBe(true);
+    expect(existsSync(unwritten)).toBe(true);
     expectNewPrograms(install);
   });
 
@@ -802,22 +791,34 @@ describe("marfa server run counts and times the starts of a new release", () => 
     });
   });
 
-  it("ends with status 75 without running the new release when it cannot count the start", async () => {
+  it("runs the new release when it cannot count the start, and counts the next start once it can", async () => {
     const install = await supervised();
     await install.swap("exit 1");
-    const record = join(install.dir, "data", "update");
-    chmodSync(record, 0o500);
+    const uncounted = unwritable(install, "pending.json");
     const run = await endsWith(install, 75);
     expect(run.said()).toContain("could not be counted");
-    expect(install.asked()).toEqual([]);
-    expect(install.starts()).toEqual([]);
+    expect(install.starts()).toEqual(["start"]);
     expect(starts(install)).toBe(0);
 
-    chmodSync(record, 0o700);
+    // The witness: with room, the same start is counted.
+    rmSync(uncounted, { recursive: true });
     await endsWith(install, 75);
-    expect(install.asked()).not.toEqual([]);
-    expect(install.starts()).toEqual(["start"]);
+    expect(install.starts()).toEqual(["start", "start"]);
     expect(starts(install)).toBe(1);
+  });
+
+  it("starts and settles a new release on a disk too full to count its start", async () => {
+    const install = await supervised();
+    await install.swap("serve");
+    // Stands in for a full disk: the record cannot be written again, though `last.json` can.
+    unwritable(install, "pending.json");
+    const run = install.run();
+    await install.healthy();
+    expect(starts(install)).toBe(0);
+    expect(run.said()).toContain("could not be counted");
+    expect((await settled(install)).outcome).toBe("succeeded");
+    expectNewPrograms(install);
+    expect(run.running(), run.said()).toBe(true);
   });
 
   // The claim is an elapsed time, so a second run is not the same test.
@@ -979,10 +980,10 @@ describe("marfa server run counts and times the starts of a new release", () => 
     await expectOldRuns(install, "rolled_back");
   });
 
-  it("keeps a put-back it cannot write as the last update", async () => {
+  it("keeps a put-back it cannot write as the last update, and marfa server run writes it before it starts the server once the disk has room", async () => {
     const install = await supervised();
     await install.swap("exit 78");
-    unwritable(install, "last.json");
+    const partial = unwritable(install, "last.json");
     await endsWith(install, 75);
     expect(install.starts()).toHaveLength(1);
     expect(markerOf(install, "rolled_back")).toMatchObject({
@@ -991,7 +992,33 @@ describe("marfa server run counts and times the starts of a new release", () => 
     expect(install.record("pending.json")).toBeNull();
     expect(last(install)).toBeNull();
     expectOldPrograms(install);
-    await expectOldRuns(install, "rolled_back");
+    const old = await expectOldRuns(install, "rolled_back");
+    const ended = (await install.client.getUpdate()).data.last as Last;
+    old.signal("SIGTERM");
+    await old.exited;
+    expect(last(install)).toBeNull();
+
+    // A server program that only sleeps writes nothing, so the outcome written is the CLI's.
+    install.replace(
+      "marfa-server",
+      `#!/bin/sh
+case "$1" in
+--version) echo 'marfa-server ${OLD_RELEASE}' ;;
+*) exec sleep 600 ;;
+esac
+`,
+    );
+    rmSync(partial, { recursive: true });
+    const sleeping = install.run();
+    await expect
+      .poll(() => last(install), { timeout: 60_000, interval: 100 })
+      .toMatchObject({
+        outcome: "rolled_back",
+        release: NEW_RELEASE,
+        finished_at: ended.finished_at,
+      });
+    expect(markerOf(install, "rolled_back")).toBeNull();
+    expect(sleeping.running(), sleeping.said()).toBe(true);
   });
 
   it("ends the update as failed and keeps the new release whole when the old release will not open the database", async () => {
