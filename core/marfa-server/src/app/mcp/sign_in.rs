@@ -11,7 +11,7 @@ use crate::app::access::{Caller, Permission};
 use crate::app::auth::session::ENDED;
 use crate::app::auth::sign_ins::{self, Held};
 use crate::app::auth::{Visit, passkeys};
-use crate::app::oauth::grants::{self, Ending};
+use crate::app::oauth::grants::{self, Ended, Ending};
 use crate::app::oauth::store::Consent;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
@@ -67,6 +67,7 @@ pub struct AppEnding {
     pub keys: Option<Vec<Value>>,
     pub keys_held: usize,
     pub data: Option<Vec<Value>>,
+    pub shared: bool,
     pub token_chains: usize,
     pub ends_caller: bool,
 }
@@ -152,10 +153,10 @@ fn app_ending(
         bound
     });
     let data = if ending.remove_data {
-        let held = vendor_data::held_of_client(tx, caller, &consent.client_id)?;
-        let total: usize = held.iter().map(|one| one.items).sum();
+        let held = vendor_data::held_of_client(tx, caller, &consent.client_id, at)?;
+        let total: usize = held.iter().map(|(one, _)| one.items).sum();
         if total > vendor_data::MOST_REMOVED {
-            let names: Vec<&str> = held.iter().map(|one| one.vendor.as_str()).collect();
+            let names: Vec<&str> = held.iter().map(|(one, _)| one.vendor.as_str()).collect();
             return Err(vendor_data::over_cap(
                 &names.join(", "),
                 total,
@@ -173,7 +174,11 @@ fn app_ending(
         "destinations": destinations,
         "webhooks": bound_hooks,
         "keys": bound_keys,
-        "data": data.as_ref().map(|held| held.iter().map(|one| one.digest.clone()).collect::<Vec<_>>()),
+        "data": data.as_ref().map(|held| {
+            held.iter()
+                .map(|(one, used)| json!([one.digest, used.to_json()]))
+                .collect::<Vec<_>>()
+        }),
     }));
     let app = AppEnding {
         sign_in,
@@ -196,7 +201,19 @@ fn app_ending(
                 .collect()
         }),
         keys_held: held.len(),
-        data: data.map(|held| held.iter().map(vendor_data::Held::to_json).collect()),
+        shared: data
+            .iter()
+            .flatten()
+            .any(|(_, used)| !used.still_used_by.is_empty()),
+        data: data.map(|held| {
+            held.iter()
+                .map(|(one, used)| {
+                    let mut listed = one.to_json();
+                    listed["still_used_by"] = used.to_json()["still_used_by"].take();
+                    listed
+                })
+                .collect()
+        }),
         token_chains: grants::token_chains(tx, consent)?,
         ends_caller: ends_caller(caller, consent, revoke_keys),
     };
@@ -296,7 +313,7 @@ pub async fn end_confirmed(
     (named, id, asked): (Named, String, Ending),
     bound: Bound,
     visit: Visit,
-) -> Result<(Option<Kind>, Confirmed)> {
+) -> Result<(Option<Kind>, Confirmed<Ended, i64>)> {
     let credential = caller.credential_handle();
     let kinds: &[Kind] = match named {
         Named::SignIn => &[Kind::Browser, Kind::App],
@@ -320,7 +337,7 @@ pub async fn end_confirmed(
     let cache = app.catalog_handle();
     let days = sign_ins::inactivity_days(app);
     let reading = id.clone();
-    let confirmed = connector::confirmed(
+    let confirmed = connector::confirmed_as(
         app,
         caller,
         (TOOL, kind.action(), target),
@@ -348,11 +365,13 @@ pub async fn end_confirmed(
                 Kind::App => grants::revoke_in(unit, &cache, &id, asked)?,
                 Kind::Passkey => {
                     passkeys::remove_in(unit, &id)?;
-                    0
+                    Ended::default()
                 }
             };
-            Ok(i64::try_from(ended).unwrap_or(i64::MAX))
+            let total = i64::try_from(ended.revoked_keys).unwrap_or(i64::MAX);
+            Ok((total, ended))
         },
+        |_, total| Ok(total),
     )
     .await?;
     if asked.remove_data && matches!(confirmed, Confirmed::Done { .. }) {

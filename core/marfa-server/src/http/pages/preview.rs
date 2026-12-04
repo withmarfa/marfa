@@ -10,7 +10,7 @@ use super::*;
 use crate::app::access::{Level, Permission};
 use crate::app::connector_sign_in::Failure;
 use crate::app::oauth::offer::{
-    Admin, AppShown, Choice, Held, LevelRow, Offer, Post, Reach, admin_levels,
+    Admin, AppShown, Choice, Held, LevelRow, Offer, Post, Reach, VendorReach, admin_levels,
 };
 
 const FOLDER_VARIABLE: &str = "MARFA_WRITE_PAGE_PREVIEW";
@@ -408,6 +408,7 @@ fn offer() -> Offer {
         fingerprint: String::new(),
         offers_edit: true,
         returning: false,
+        reach: VendorReach::default(),
     }
 }
 

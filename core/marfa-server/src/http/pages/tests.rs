@@ -689,8 +689,8 @@ mod consent_pages {
     use super::*;
     use crate::app::access::{Level, Permission};
     use crate::app::oauth::offer::{
-        Admin, AdminLevel, AppShown, Choice, Held, LevelRow, Offer, Post, Reach, choose_types,
-        types_field,
+        Admin, AdminLevel, AppShown, Choice, Held, HolderShown, LevelRow, Offer, Post, Reach,
+        VendorReach, choose_types, types_field,
     };
 
     fn row(reach: Reach, pattern: &str, label: Option<&str>, levels: &[(Level, &str)]) -> LevelRow {
@@ -767,6 +767,7 @@ mod consent_pages {
             confirm: true,
             offers_edit: true,
             returning: true,
+            reach: VendorReach::default(),
         }
     }
 
@@ -1164,6 +1165,53 @@ mod consent_pages {
              Its details come from cardigan.dev. \
              Allowing it also lets cardigan.app reach Marfa from your browser.</p>"
         ));
+    }
+
+    #[test]
+    fn the_page_names_each_vendor_the_app_would_reach() {
+        let mut view = offer();
+        let none = without_code(&page_of(Answering::Authorization("q".into()), view.clone()));
+        assert!(!none.contains("keeps data under"));
+        view.reach.vendors = vec!["app.acme".into(), "app.cardigan".into()];
+        for answering in [
+            Answering::Authorization("q".into()),
+            Answering::Device("K7MP2XDV".into()),
+        ] {
+            let html = without_code(&page_of(answering, view.clone()));
+            assert!(html.contains(
+                "keeps data under app.acme and app.cardigan. \
+                 Allowing it also lets it reach that data.</p>"
+            ));
+        }
+    }
+
+    #[test]
+    fn the_page_names_who_holds_a_vendor_now_and_where_each_sends_the_owner_back() {
+        let mut view = offer();
+        view.reach.vendors = vec!["app.acme".into()];
+        let none = without_code(&page_of(Answering::Device("K7MP2XDV".into()), view.clone()));
+        assert!(!none.contains(words::HOLDERS_LINE));
+        let holder = |name: &str, destinations: &[&str], command_line| HolderShown {
+            client_id: name.to_string(),
+            name: name.to_string(),
+            destinations: destinations.iter().map(|one| (*one).to_string()).collect(),
+            command_line,
+        };
+        view.reach.holders = vec![
+            holder("Reader", &["reader.example"], false),
+            holder("marfa on studio", &[], true),
+            holder("Acme <b>", &[], false),
+        ];
+        let html = without_code(&page_of(Answering::Device("K7MP2XDV".into()), view));
+        assert!(html.contains(words::HOLDERS_LINE));
+        for line in [
+            "<li><bdi>Reader</bdi> (reader.example)</li>",
+            "<li><bdi>marfa on studio</bdi> (the command line)</li>",
+            "</bdi> (a device)</li>",
+        ] {
+            assert!(html.contains(line), "{line}");
+        }
+        assert!(!html.contains("Acme <b>"));
     }
 
     #[test]

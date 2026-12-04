@@ -3,10 +3,12 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rusqlite::Transaction;
+use rusqlite::{Connection, Transaction};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use url::Url;
 
+use super::grants::{COMMAND_LINE_SOFTWARE_ID, sign_in_name};
 use super::metadata_document::is_url;
 use super::redirect::{shown_destination, web_origins};
 use super::scope::{
@@ -14,11 +16,11 @@ use super::scope::{
     with_named_reads,
 };
 use super::scope::{Registries, Unregistered};
-use super::store::Client;
+use super::store::{self, Client};
 use crate::app::access::{Level, Permission};
 use crate::app::catalog::Catalog;
 use crate::app::refusal::Result;
-use crate::app::{edges, items};
+use crate::app::{edges, items, vendors};
 
 const CHOOSE_TYPES: &str = "choose-types:";
 const TYPES_FIELD: &str = "types:";
@@ -42,6 +44,47 @@ pub struct Request<'a> {
     pub named: &'a ScopeSet,
     pub held: &'a ScopeSet,
     pub choosable: &'a [&'a str],
+    pub reach: &'a VendorReach,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct VendorReach {
+    pub vendors: Vec<String>,
+    pub holders: Vec<HolderShown>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HolderShown {
+    pub client_id: String,
+    pub name: String,
+    pub destinations: Vec<String>,
+    pub command_line: bool,
+}
+
+pub fn vendor_reach(tx: &Connection, client_id: &str) -> Result<VendorReach> {
+    let vendors = vendors::on_approval(tx, client_id)?;
+    let mut others = BTreeSet::new();
+    for vendor in &vendors {
+        others.extend(vendors::clients_of(tx, vendor)?);
+    }
+    others.remove(client_id);
+    let mut holders = Vec::new();
+    for other in others {
+        let Some(consent) = store::standing_consent_of_client(tx, &other)? else {
+            continue;
+        };
+        let Some(client) = store::client(tx, &other)? else {
+            continue;
+        };
+        holders.push(HolderShown {
+            name: sign_in_name(tx, &consent)?,
+            destinations: destinations_of(&client),
+            command_line: client.registration.software_id.as_deref()
+                == Some(COMMAND_LINE_SOFTWARE_ID),
+            client_id: other,
+        });
+    }
+    Ok(VendorReach { vendors, holders })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -176,8 +219,14 @@ fn admin_offer(named: &ScopeSet, held: &ScopeSet) -> Option<Admin> {
     Some(Admin { powers, levels })
 }
 
-pub fn fingerprint(held: &ScopeSet) -> String {
-    let mut literals: Vec<&str> = held.literals().iter().map(String::as_str).collect();
+pub fn fingerprint(held: &ScopeSet, reach: &VendorReach) -> String {
+    let mut literals: Vec<&str> = held
+        .literals()
+        .iter()
+        .chain(&reach.vendors)
+        .map(String::as_str)
+        .chain(reach.holders.iter().map(|one| one.client_id.as_str()))
+        .collect();
     if literals.is_empty() {
         return String::new();
     }
@@ -216,6 +265,7 @@ pub struct Offer {
     pub fingerprint: String,
     pub offers_edit: bool,
     pub returning: bool,
+    pub reach: VendorReach,
 }
 
 struct Ask {
@@ -364,10 +414,10 @@ fn carried(literal: &str, held: &ScopeSet) -> bool {
     literal == OFFLINE_ACCESS || covers(held, literal)
 }
 
-fn app_shown(client: &Client) -> AppShown {
-    let registration = &client.registration;
+fn destinations_of(client: &Client) -> Vec<String> {
     let mut destinations: Vec<String> = Vec::new();
-    for found in registration
+    for found in client
+        .registration
         .redirect_uris
         .iter()
         .filter_map(|uri| shown_destination(uri))
@@ -376,6 +426,11 @@ fn app_shown(client: &Client) -> AppShown {
             destinations.push(found);
         }
     }
+    destinations
+}
+
+fn app_shown(client: &Client) -> AppShown {
+    let registration = &client.registration;
     AppShown {
         name: client.name(),
         client_id: client.id.clone(),
@@ -383,7 +438,7 @@ fn app_shown(client: &Client) -> AppShown {
             .then(|| Url::parse(&client.id).ok())
             .flatten()
             .and_then(|url| url.host_str().map(str::to_string)),
-        destinations,
+        destinations: destinations_of(client),
         web_origins: web_origins(registration.application_type, &registration.redirect_uris),
     }
 }
@@ -541,8 +596,9 @@ pub fn build(client: &Client, request: &Request<'_>) -> Offer {
             .cloned()
             .collect(),
         confirm: needs_recent_sign_in(named, held),
-        fingerprint: fingerprint(held),
+        fingerprint: fingerprint(held, request.reach),
         offers_edit,
+        reach: request.reach.clone(),
     }
 }
 
@@ -635,7 +691,7 @@ fn types_chosen<'a>(request: &Request<'_>, post: &'a Post) -> Option<Vec<Chosen<
 
 pub fn read_decision(request: &Request<'_>, post: &Post) -> Decision {
     let (named, held) = (request.named, request.held);
-    if post.held != fingerprint(held) {
+    if post.held != fingerprint(held, request.reach) {
         return Decision::Changed;
     }
     let mut picked = distinct(&post.scopes);
@@ -739,6 +795,11 @@ fn in_request_order(scopes: &ScopeSet, named: &ScopeSet, offered: &[&str]) -> Sc
 
 #[cfg(test)]
 mod tests {
+    const NO_REACH: VendorReach = VendorReach {
+        vendors: Vec::new(),
+        holders: Vec::new(),
+    };
+
     use super::super::client::{GrantType, Registration, ResponseType};
     use super::super::redirect::AppKind;
     use super::super::scope::{Narrowed, Registries, combined, first_uncovered};
@@ -787,6 +848,7 @@ mod tests {
                 named: &set(named),
                 held: &set(held),
                 choosable: &CHOOSABLE,
+                reach: &NO_REACH,
             },
         )
     }
@@ -822,9 +884,10 @@ mod tests {
                 named: &set(named),
                 held: &set(held),
                 choosable: &CHOOSABLE,
+                reach: &NO_REACH,
             },
             &Post {
-                held: fingerprint(&set(shown)),
+                held: fingerprint(&set(shown), &NO_REACH),
                 ..post.clone()
             },
         )
@@ -1245,6 +1308,7 @@ mod tests {
                     named: &set(named),
                     held: &set(held),
                     choosable: &CHOOSABLE,
+                    reach: &NO_REACH,
                 },
                 post,
             )
@@ -1261,7 +1325,7 @@ mod tests {
             assert_eq!(on(drawn_on, &taken), Decision::Approved(set(gives)));
             // The witness: the same choices on a page drawn once audit.read is gone give it back.
             let current = Post {
-                held: fingerprint(&set("")),
+                held: fingerprint(&set(""), &NO_REACH),
                 ..taken.clone()
             };
             assert_eq!(on("", &current), Decision::Approved(set(gives)), "{level}");
@@ -1276,16 +1340,16 @@ mod tests {
 
     #[test]
     fn the_fingerprint_is_the_held_access_in_any_order_and_empty_for_none() {
-        assert_eq!(fingerprint(&ScopeSet::default()), "");
+        assert_eq!(fingerprint(&ScopeSet::default(), &NO_REACH), "");
         assert_eq!(
-            fingerprint(&set("keys.mint core.note:read")),
-            fingerprint(&set("core.note:read keys.mint"))
+            fingerprint(&set("keys.mint core.note:read"), &NO_REACH),
+            fingerprint(&set("core.note:read keys.mint"), &NO_REACH)
         );
         assert_ne!(
-            fingerprint(&set("core.note:read keys.mint")),
-            fingerprint(&set("core.note:read"))
+            fingerprint(&set("core.note:read keys.mint"), &NO_REACH),
+            fingerprint(&set("core.note:read"), &NO_REACH)
         );
-        assert_ne!(fingerprint(&set("core.note:read")), "");
+        assert_ne!(fingerprint(&set("core.note:read"), &NO_REACH), "");
     }
 
     #[test]
@@ -1398,6 +1462,7 @@ mod tests {
                     named: &set("core.note:read"),
                     held: &ScopeSet::default(),
                     choosable: &CHOOSABLE,
+                    reach: &NO_REACH,
                 },
             )
         };
@@ -1420,6 +1485,7 @@ mod tests {
                 named: &set(named),
                 held: &set(held),
                 choosable: &CHOOSABLE,
+                reach: &NO_REACH,
             };
             assert_eq!(
                 read_decision(&request, &as_drawn(&build(&native(), &request))),
@@ -1638,6 +1704,7 @@ mod tests {
             named: &kept,
             held: &ScopeSet::default(),
             choosable: &choosable,
+            reach: &NO_REACH,
         };
         for value in ["system.*:read", "system.key:read"] {
             assert_eq!(
@@ -1713,6 +1780,7 @@ mod tests {
                     named: &kept,
                     held: &ScopeSet::default(),
                     choosable: &registries.choosable_types(),
+                    reach: &NO_REACH,
                 }
             )
         );

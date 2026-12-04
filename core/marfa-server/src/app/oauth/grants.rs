@@ -16,9 +16,10 @@ use crate::app::catalog::Catalog;
 use crate::app::clock::Stamp;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
+use crate::app::vendor_data::StillUsed;
 use crate::app::{App, instance, keys, vendor_data, vendors};
 
-const COMMAND_LINE_SOFTWARE_ID: &str = "so.marfa.cli";
+pub(crate) const COMMAND_LINE_SOFTWARE_ID: &str = "so.marfa.cli";
 const APP_SOURCE_PREFIX: &str = "oauth:";
 const NARROWED: &str = "auth.grant.narrowed";
 pub(crate) const RENAMED: &str = "auth.grant.renamed";
@@ -236,12 +237,28 @@ pub struct Ending {
     pub remove_data: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Ended {
+    pub revoked_keys: usize,
+    pub data: Option<Vec<StillUsed>>,
+}
+
+impl Ended {
+    pub fn answer(&self) -> Value {
+        let mut answer = json!({ "ok": true });
+        if let Some(data) = &self.data {
+            answer["data"] = json!(data.iter().map(StillUsed::to_json).collect::<Vec<_>>());
+        }
+        answer
+    }
+}
+
 pub(crate) fn withdraw(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
     consent: &Consent,
     ending: Ending,
-) -> Result<usize> {
+) -> Result<Ended> {
     let with_keys = ending.revoke_keys;
     grant::end(unit, cache, &consent.client_id, &consent.owner_id)?;
     unit.audit_also(
@@ -256,15 +273,21 @@ pub(crate) fn withdraw(
             "remove_data": ending.remove_data,
         })),
     )?;
-    let ended = if with_keys {
+    let revoked_keys = if with_keys {
         keys::end_all_of_app(unit, &consent.client_id)?
     } else {
         0
     };
-    if ending.remove_data {
-        vendor_data::remove_of_client(unit, cache, &consent.client_id)?;
-    }
-    Ok(ended)
+    let data = if ending.remove_data {
+        Some(vendor_data::remove_of_client(
+            unit,
+            cache,
+            &consent.client_id,
+        )?)
+    } else {
+        None
+    };
+    Ok(Ended { revoked_keys, data })
 }
 
 pub(crate) fn revoke_in(
@@ -272,7 +295,7 @@ pub(crate) fn revoke_in(
     cache: &ArcSwap<Catalog>,
     id: &str,
     ending: Ending,
-) -> Result<usize> {
+) -> Result<Ended> {
     unit.caller.require(Permission::GrantsManage)?;
     if ending.remove_data {
         unit.caller.require(Permission::ItemsPurge)?;
@@ -281,16 +304,17 @@ pub(crate) fn revoke_in(
     withdraw(unit, cache, &consent, ending)
 }
 
-pub async fn revoke(app: &Arc<App>, caller: &Caller, id: String, ending: Ending) -> Result<()> {
+pub async fn revoke(app: &Arc<App>, caller: &Caller, id: String, ending: Ending) -> Result<Ended> {
     let cache = app.catalog_handle();
-    app.write(caller, REVOKED, move |unit| {
-        revoke_in(unit, &cache, &id, ending).map(drop)
-    })
-    .await?;
+    let ended = app
+        .write(caller, REVOKED, move |unit| {
+            revoke_in(unit, &cache, &id, ending)
+        })
+        .await?;
     if ending.remove_data {
         app.publish_catalog().await;
     }
-    Ok(())
+    Ok(ended)
 }
 
 pub(crate) fn item_version(tx: &Connection, consent: &Consent) -> Result<Option<i64>> {

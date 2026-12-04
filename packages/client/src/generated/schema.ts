@@ -2448,7 +2448,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an app grant
-         * @description Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data stays unless `remove_data` is `true`. Requires `grants.manage`.
+         * @description Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`, which removes it even while another sign-in of the app uses it. Requires `grants.manage`.
          */
         delete: operations["revokeAppGrant"];
         options?: never;
@@ -2490,7 +2490,7 @@ export interface paths {
         get?: never;
         /**
          * Give a vendor to an app
-         * @description Gives an `app.<vendor>` namespace to the app you name by client ID, which then registers types under it and reaches its items. Use it when an app's client ID changes. Requires the owner's browser session, or `grants.manage` on a key the owner made.
+         * @description Gives an `app.<vendor>` namespace to the client you name, which then registers types under it and reaches its items. Use it when the app that holds it has a new identity. Requires the owner's browser session or a `grants.manage` key the owner made.
          */
         put: operations["giveAppVendor"];
         post?: never;
@@ -2704,7 +2704,7 @@ export interface paths {
         post?: never;
         /**
          * End a sign-in
-         * @description Ends a sign-in at once: it can't refresh or make another request, even when it is your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`. Requires `sign_ins.manage`.
+         * @description Ends a sign-in at once, even your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`, which removes it even while another sign-in of the app uses it. Requires `sign_ins.manage`.
          */
         delete: operations["endSignIn"];
         options?: never;
@@ -10106,18 +10106,23 @@ export interface components {
              */
             vendor: string;
             /**
-             * @description The OAuth client ID of the app that holds the namespace, or `null` while the owner holds it because no one app is known to have made its types.
+             * @description The OAuth client ID the namespace was last given to, or `null` while the owner holds it because no one app is known to have made its types.
              * @example 01a10127-d974-7c54-8cc4-5c5581d45c4c
              */
             client_id: string | null;
             /**
-             * @description The name the app that holds the namespace registered, or `null` while the owner holds it or the app registered none.
+             * @description The `software_id` the namespace is bound to: a client that registers it holds the namespace too, once the owner approves it. While `null`, only the client in `client_id` holds it.
+             * @example com.example.reader
+             */
+            software_id: string | null;
+            /**
+             * @description The name the client in `client_id` registered, or `null` while the owner holds the namespace or the client registered none.
              * @example Reader
              */
             client_name: string | null;
             /**
              * Format: date-time
-             * @description When the namespace was first held, or when it was given to the app that holds it.
+             * @description When the namespace was first held, or when it was last given to a client.
              * @example 2026-11-21T09:30:00.000Z
              */
             claimed_at: string;
@@ -11303,6 +11308,46 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+        };
+        /** @description Another sign-in of the same app that uses a vendor's data, itself or by keys it made. */
+        VendorUser: {
+            /**
+             * @description The OAuth client ID of the other sign-in.
+             * @example 01a10127-d974-7c54-8cc4-5c5581d45c4c
+             */
+            client_id: string;
+            /**
+             * @description The sign-in's name, or the name its client registered once the sign-in has ended.
+             * @example Reader on a laptop
+             */
+            name: string;
+            /** @description Whether the client's sign-in still stands. */
+            signed_in: boolean;
+            /**
+             * @description How many live keys the client made read the vendor's data.
+             * @example 1
+             */
+            keys: number;
+        };
+        /** @description A vendor's data that ending a sign-in removed. */
+        RemovedVendorData: {
+            /**
+             * @description The `app.<vendor>` namespace whose data was removed.
+             * @example app.acme
+             */
+            vendor: string;
+            /** @description Each other sign-in of the app that used the namespace when its data was removed. Empty when there was none. */
+            still_used_by: components["schemas"]["VendorUser"][];
+        };
+        /** @description Confirms that the sign-in ended. */
+        SignInEnded: {
+            /**
+             * @description Always `true`.
+             * @enum {boolean}
+             */
+            ok: true;
+            /** @description With `remove_data` `true`, each namespace the app holds, whose data was removed. Left out otherwise. */
+            data?: components["schemas"]["RemovedVendorData"][];
         };
     };
     responses: never;
@@ -41444,7 +41489,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. The app's grant is revoked. */
+            /** @description Returns `ok: true`. The app's grant is revoked. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -41454,10 +41499,23 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "ok": true
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "vendor": "app.acme",
+                     *           "still_used_by": [
+                     *             {
+                     *               "client_id": "01a10127-d974-7c54-8cc4-5c5581d45c4c",
+                     *               "name": "Reader on a laptop",
+                     *               "signed_in": true,
+                     *               "keys": 1
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": components["schemas"]["SignInEnded"];
                 };
             };
             /**
@@ -41819,6 +41877,7 @@ export interface operations {
                      *         {
                      *           "vendor": "app.acme",
                      *           "client_id": "01a10127-d974-7c54-8cc4-5b1e0f3c2a10",
+                     *           "software_id": "com.example.reader",
                      *           "client_name": "Reader",
                      *           "claimed_at": "2026-11-20T09:30:00.000Z"
                      *         }
@@ -41966,6 +42025,7 @@ export interface operations {
                      * @example {
                      *       "vendor": "app.acme",
                      *       "client_id": "01a10127-d974-7c54-8cc4-5b1e0f3c2a10",
+                     *       "software_id": "com.example.reader",
                      *       "client_name": "Reader",
                      *       "claimed_at": "2026-11-20T09:30:00.000Z"
                      *     }
@@ -44100,7 +44160,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. The sign-in has ended. */
+            /** @description Returns `ok: true`. The sign-in has ended. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -44110,10 +44170,23 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "ok": true
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "vendor": "app.acme",
+                     *           "still_used_by": [
+                     *             {
+                     *               "client_id": "01a10127-d974-7c54-8cc4-5c5581d45c4c",
+                     *               "name": "Reader on a laptop",
+                     *               "signed_in": true,
+                     *               "keys": 1
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": components["schemas"]["SignInEnded"];
                 };
             };
             /**

@@ -29,12 +29,18 @@ afterAll(async () => {
 });
 
 // Bodies are written as text throughout: `JSON.stringify` writes `5.0` as `5`.
-function send<T = Record<string, unknown>>(
+// A replacement names the revision it was read at, spliced into the text.
+async function send<T = Record<string, unknown>>(
   as: MarfaClient,
   method: "POST" | "PUT",
   path: string,
   body: string,
 ): Promise<ApiResponse<T>> {
+  if (method === "PUT") {
+    const read = await client.getType(path.slice("/types/".length));
+    const { revision } = read.data as { revision: string };
+    body = `{"revision":${JSON.stringify(revision)},${body.slice(1)}`;
+  }
   return as.rawRequest<T>(path, {
     method,
     body,

@@ -214,7 +214,16 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 27,
-        sql: include_str!("migrations/0027_row_versions.sql"),
+        sql: include_str!("migrations/0027_app_vendor_identity.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('app_vendors') \
+             WHERE name = 'software_id')",
+        ),
+        fill: None,
+    },
+    Migration {
+        version: 28,
+        sql: include_str!("migrations/0028_row_versions.sql"),
         done: Some(
             "SELECT EXISTS (SELECT 1 FROM pragma_table_info('table_rows') WHERE name = 'version')",
         ),
