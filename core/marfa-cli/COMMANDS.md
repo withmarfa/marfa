@@ -3738,7 +3738,7 @@ marfa device hydrate [OPTIONS] --type <TYPE> --tier <TIER>
 | `--type <TYPE>` | A type identifier, repeatable, such as core.note, or `*` alone for every type but the hidden ones (`system.*` and `app.*`), hydrated in one pass without reading the catalog first. |
 | `--tier <TIER>` | The tier to hold the slice at, or `all` for both. One of `library`, `feed`, `all`. |
 | `--edge-type <TYPE>` | An edge type to hold whole: every edge of it the key reads, whichever ends the copy holds. Repeatable. |
-| `--in-place-only` | Fill only a copy whose cursor aged out, and only in place. Where the instance, the key's reach or the slice has changed, the server was restored to an earlier point, or the copy is not waiting to be filled again, the hydration is refused copy_expired with the reason before it changes anything, and the copy, its queue and its files stay as they were. Where the server refuses the key or its reach, the stale copy still ends, keeping the queue: `device status` then shows its hydration as expired, where a refused fill leaves a stale copy stale. |
+| `--in-place-only` | Fill only a stale copy, and only in place. Where the instance, the key's reach or the slice has changed, the server was restored to an earlier point, or the copy is not waiting to be filled again, the hydration is refused copy_expired with the reason before it changes anything, and the copy, its queue and its files stay as they were. Where the server refuses the key or its reach, the stale copy still ends, keeping the queue: `device status` then shows its hydration as expired, where a refused fill leaves a stale copy stale. |
 
 Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
@@ -3859,7 +3859,7 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
 List items, newest first unless sorted otherwise.
 
-Without `--view`, while a hydration fills the copy or after one was interrupted, the list holds the items that have arrived and says it is partial. Once the server's event log no longer reaches the copy, and until a hydration has filled it again, the list holds the items the copy holds and says it is stale. Each is said on standard error, and under --json as `completeness`, `partial`, `stale` or `complete`, beside `data`, which holds the items, and `next_cursor`. With `--view`, a copy that is not whole is refused.
+Without `--view`, while a hydration fills the copy or after one was interrupted, the list holds the items that have arrived and says it is partial. Once the copy is stale, and until a hydration has filled it again, the list holds the items the copy holds and says it is stale. Each is said on standard error, and under --json as `completeness`, `partial`, `stale` or `complete`, beside `data`, which holds the items, and `next_cursor`. With `--view`, a copy that is not whole is refused.
 
 ```text
 marfa device items list [OPTIONS]
@@ -4583,7 +4583,7 @@ Also accepts the options of `marfa device`: `--db <PATH>` and `--reader`.
 
 Full-text search over the local copy, best match first.
 
-Without `--view`, while a hydration fills the copy or after one was interrupted, the search covers the items that have arrived and says it is partial. Once the server's event log no longer reaches the copy, and until a hydration has filled it again, the search covers the items the copy holds and says it is stale. Each is said on standard error, and under --json as `completeness`, `partial`, `stale` or `complete`, beside `data`, which holds the hits, and `next_cursor`. With `--view`, a copy that is not whole is refused.
+Without `--view`, while a hydration fills the copy or after one was interrupted, the search covers the items that have arrived and says it is partial. Once the copy is stale, and until a hydration has filled it again, the search covers the items the copy holds and says it is stale. Each is said on standard error, and under --json as `completeness`, `partial`, `stale` or `complete`, beside `data`, which holds the hits, and `next_cursor`. With `--view`, a copy that is not whole is refused.
 
 ```text
 marfa device search [OPTIONS] <QUERY>
@@ -4708,7 +4708,7 @@ What the local copy holds and where it came from.
 
 While a hydration fills the copy, the report also gives the items its listings have brought, `items_listed` under --json, and the items the server counted for the slice when the hydration started, where it counted them, `items_expected`. Set the first against the second to show how far it has come; the item count also holds pinned items and writes still waiting.
 
-The hydration is `never`, `in_progress`, `complete`, `stale` or `expired`. A stale copy is one the server's event log no longer reaches: it answers reads marked stale and takes writes, but not to edges, until a hydration has filled it again in place, and stays stale while that hydration runs. An expired copy refuses reads and writes until a hydration, which empties it first.
+The hydration is `never`, `in_progress`, `complete`, `stale` or `expired`. A stale copy is one the server's event log no longer reaches, or one an upgrade left with items to read again: it answers reads marked stale and takes writes, but not to edges, until a hydration has filled it again in place, and stays stale while that hydration runs. An expired copy refuses reads and writes until a hydration, which empties it first.
 
 `synced_at` is when the copy last finished a pull from the server without error, from this device's clock: a hydration or catch-up that completed, or a follow at the head of the event log, which records it at most every 30 seconds. A pull that fails or ends part way leaves it as it was, and a hydration that empties the copy removes it, while one that fills a stale copy in place keeps it until that hydration completes.
 

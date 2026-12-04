@@ -324,7 +324,7 @@ While an item of `core.table`, or of a type below it that declares no `order` fi
 
 If a write that names `order` or `columns` would leave an item of `core.table`, or of a type below it that declares no `order` field, with an `order` that is neither `null` nor the name of one of its columns of type `datetime`, `number`, `integer` or `string`, then the server MUST answer `400 invalid_properties` naming `order` in `details.errors`.
 
-**Reason:** the server refuses an order it could not keep rather than ignore it. A write that removes the column that is the order, or changes it to a type that orders nothing, therefore names another `order` in the same write, or removes `order` with `clear_properties` (`items/update-clear`). So does a write of `columns` to an item that holds a stored value under `tables/own-order-stored`.
+**Reason:** the server refuses an order it could not keep rather than ignore it. A write that removes the column that is the order, or changes it to a type that orders nothing, therefore names another `order` in the same write, or removes `order` with `clear_properties` (`items/update-clear`). So does a write of `columns` that would leave a stored value under `tables/own-order-stored` naming no such column.
 
 **Tests:** `compliance/table-own-order.test.ts › refuses an order that names no column of the item, or a column of another type`, `› refuses removing or retyping the column that is the order, unless the same write names another or none`, `compliance/table-own-restore.test.ts › keeps a stored order that names no column through export and restore, reading rows as they were made`.
 

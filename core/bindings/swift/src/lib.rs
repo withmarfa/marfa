@@ -281,7 +281,7 @@ pub struct HydrateReport {
     pub resumed: bool,
     /// Why an interrupted hydration was filled again from the first page rather than resumed, such as `slice_changed` or `head_aged_out`.
     pub restarted: Option<String>,
-    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the event log let its cursor go and the instance, the reach and the slice are those it was built under.
+    /// Whether the copy was filled again over the rows it held, which it answered marked stale meanwhile, rather than cleared first: so it is filled when the copy was stale and the instance, the reach and the slice are those it was built under.
     pub in_place: bool,
     pub cursor: String,
     /// Types the app declared that the instance did not hold and now does.
@@ -383,7 +383,7 @@ impl From<marfa_core::CatchUpFailed> for CatchUpError {
     }
 }
 
-/// Whether a local list or search was read from a whole copy; from one a hydration is still filling, which holds only the rows that have arrived; or from one the server's event log no longer reaches, which holds the rows it held then, some since changed or gone on the server, until a hydration has filled it again.
+/// Whether a local list or search was read from a whole copy; from one a hydration is still filling, which holds only the rows that have arrived; or from a stale one, which holds the rows it held when it went stale, some since changed or gone on the server, until a hydration has filled it again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Completeness {
     Complete,
@@ -2586,8 +2586,7 @@ guarded! {
         /// whichever ends the copy holds. `types` reads as in `hydrate`, so
         /// `["*"]` alone is every type but the hidden ones.
         ///
-        /// With `in_place_only`, it fills only a copy whose cursor aged out, and
-        /// only in place.
+        /// With `in_place_only`, it fills only a stale copy, and only in place.
         ///
         /// Where the instance, the key's reach or the slice has changed, the server
         /// was restored to an earlier point, or the copy is not stale, it is

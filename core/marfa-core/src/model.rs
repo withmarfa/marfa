@@ -529,11 +529,11 @@ pub enum Hydration {
     Complete,
     /// The server's log no longer continues from the kept cursor in a way the copy can be filled again over (`Stale`), or another instance is at the origin. Set only on that answer. Local reads and writes are refused, where `Never` answers them.
     Expired,
-    /// The event log let the kept cursor go. Set only on that answer: a store whose cursor aged out and has not asked since still reports `Complete`. Local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
+    /// The event log let the kept cursor go, or an upgrade left items to read again. An aged-out cursor is set only on that answer: until asked, the store still reports `Complete`. Local reads are marked `stale` and writes but edge writes are queued until a hydration fills the copy again in place.
     Stale,
 }
 
-/// Whether a local list or search was read from a whole copy, a partial hydration, or one whose cursor the event log let go.
+/// Whether a local list or search was read from a whole copy, a partial hydration, or a stale copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Completeness {

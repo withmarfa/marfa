@@ -200,7 +200,7 @@ pub(crate) fn note_partial(completeness: Completeness) {
             "(partial: a hydration is filling this copy, and items still arriving are not shown)"
         ),
         Completeness::Stale => crate::errln!(
-            "(stale: the server's event log no longer reaches this copy, so items may have changed or gone until a hydration fills it again)"
+            "(stale: this copy is waiting to be filled again, so items may have changed or gone until a hydration fills it)"
         ),
     }
 }
