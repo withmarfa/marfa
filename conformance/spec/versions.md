@@ -284,7 +284,7 @@ A fingerprint is a SHA-256 digest of a canonical encoding of what a version coun
 
 When the server answers an item's `version` to a credential that `versions/fingerprint-disclosure` lets it answer the item's fingerprint to, the server MUST answer the item's `fingerprint` beside it.
 
-**Reason:** a reader that holds a version and its fingerprint can tell the state it read from another state under the same number, which a server restored to an earlier point gives. This covers a read, a listing, the answer to a write, a bulk entry's result, a live or replayed event, a hydration, the `current` and `ancestor` of a `409`, and a replayed answer (`versions/fingerprint-replay`).
+**Reason:** a reader that holds a version and its fingerprint can tell the state it read from another state under the same number, which a server restored to an earlier point gives. This covers a read, a listing, the answer to a write, a bulk entry's result, a live or replayed event, a hydration, the `current` and `ancestor` of a `409`, and a replayed answer (`versions/fingerprint-replay`). A version an upgrade has not yet filled is answered with a `null` fingerprint (`versions/fingerprint-unfilled-null`).
 
 **Tests:** waiting on #3832.
 
@@ -362,7 +362,7 @@ The server MUST compute a fingerprint over the encoding of the kind, the string 
 
 When the server computes an item's fingerprint, the server MUST encode the item's content as an object of exactly the members `type`, `tier`, `occurred_at`, `source_id` and `properties`, each `null` where the item holds no value.
 
-**Reason:** the five fields are encoded whether or not they hold a value, so an item with no `source_id` differs from none in its other fields. Inside `properties`, a member that holds `null` is encoded and an absent one is not, because the server holds a `null` on a property its type does not declare as the value it is (`items/create-null-optional`).
+**Reason:** the five fields are encoded whether or not they hold a value, so an item with no `source_id` differs from none in its other fields. Inside `properties`, a member that holds `null` is encoded and an absent one is not, so `{"due":null}` and `{}` have different fingerprints by design: the server holds a `null` on a property its type does not declare as the value it is (`items/create-null-optional`), and a reader tells the two apart.
 
 **Tests:** waiting on #3832.
 
@@ -410,9 +410,25 @@ When the server leaves a snapshot out of an answer to a credential under `versio
 
 ### `versions/fingerprint-upgrade`
 
-When the server opens a data directory whose items, snapshots, edges or rows hold no fingerprint, the server MUST give each the fingerprint of what it holds before it answers a request.
+When the server opens a data directory whose items, snapshots, edges or rows hold no fingerprint, the server MUST give each the fingerprint of what it holds, in pages that let other requests through.
 
-**Reason:** every write is judged by a fingerprint, so no version the server holds is left without one after an upgrade. A kept answer and a kept event are records of what was sent, so they keep what they carried (`versions/fingerprint-replay`, `versions/fingerprint-event-kept`).
+**Reason:** every write is judged by a fingerprint, so no version the server holds stays without one after an upgrade, and a data directory of any size opens and answers at once rather than after a pass over every version. A kept answer and a kept event are records of what was sent, so they keep what they carried (`versions/fingerprint-replay`, `versions/fingerprint-event-kept`).
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-unfilled-null`
+
+While the server holds no fingerprint yet for a version of an item, an edge or a row that `versions/fingerprint-upgrade` has not reached, the server MUST answer that version's fingerprint as `null`.
+
+**Reason:** a reader that holds no fingerprint for a version compares it by number and time, as it did before the upgrade (`device/fingerprint-missing-compared`).
+
+**Tests:** waiting on #3832.
+
+### `versions/fingerprint-unfilled`
+
+If a write names a `fingerprint` beside a version the server holds no fingerprint for yet, then the server MUST judge the write as one that names a fingerprint other than the one the server holds for that version.
+
+**Reason:** nothing yet shows what the version held, so the base the write names is unproven until the upgrade fills it, and the server merges nothing against it and lays nothing on it (`versions/base-fingerprint-unproven`, `versions/exact-fingerprint`).
 
 **Tests:** waiting on #3832.
 
@@ -448,6 +464,10 @@ The item contents differ from the first row only where a row says. Each content 
 | `item` | The same, the `é` as U+0065 followed by U+0301                                                                                              | `1:f745c958d90ff16f427c0b92036af999503ae03ba2943df8987a1fae64465d0d` |
 | `edge` | `{"edge_type":"parent-of","from_id":"0190a5b0-0000-7000-8000-000000000001","to_id":"0190a5b0-0000-7000-8000-000000000002","properties":{}}` | `1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9` |
 | `row`  | `{"name":"Ada","score":1e+21,"ok":true}`                                                                                                    | `1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42` |
+| `item` | The first row, with `properties` of `{"count":-42,"ratio":-0.5}`, `-42` stored as an integer and `-0.5` as a double                         | `1:f97c12834d7345020a72f1b6b0e4a218469e91d86c91f83bc579a0383b24e128` |
+| `item` | The first row, with `properties` of `{"meta":{"list":[[1,"x"],{"k":null}],"flag":false}}`                                                   | `1:7e6b13e996bf57d05568d56de097c3912025f1408d4f85da1b8cb14a4496a731` |
+| `item` | The first row, with `properties` of `{"list":[],"map":{},"text":""}`                                                                        | `1:58d5aa769baf7bb09cbca2eedc2a5301c87931586933bf1a583ac9fa1a8796dd` |
+| `item` | The first row, with `properties` of `{"title":"😀 note"}`, the `😀` as U+1F600, four bytes in UTF-8                                         | `1:488753d6dd3d955224f29c15076c0c48fb8e0d1aefb47d5b00b9df4da8699044` |
 
 ### `versions/fingerprint-vectors`
 
@@ -1287,9 +1307,9 @@ If a stale `PATCH /items/{id}?conflict=auto` would write a conflicted copy holdi
 
 ### `versions/copy-no-key`
 
-When the server writes a conflicted copy, the server MUST write it with no `source_id` and with no value in the field its type names as `link_field`.
+When the server writes a conflicted copy, the server MUST write it with no `source_id`.
 
-**Reason:** a natural key and a link each name one item, so a copy that kept either would take the original's place for a connector that writes by it.
+**Reason:** a `source_id` is the original's natural key under the original's `source`, which the copy takes (`versions/copy-source`), so a copy that kept it would take the original's place for a connector that writes by it. A request for a copy names no `source_id` (`versions/copy-asked-fields`), so nothing the person wrote is lost with it. A copy a resolution writes holds no link either (`items/link-keep-both`); a copy a client asks for keeps the link it names where no other item holds it (`versions/copy-asked-link-kept`).
 
 **Tests:** waiting on #3832.
 
@@ -1465,7 +1485,15 @@ When `POST /items` names `conflicted_copy_of` with the `id` of an item in the bi
 
 ### `versions/copy-asked-type`
 
-If `POST /items` names `conflicted_copy_of` with a `type` other than the original's, then the server MUST answer `400 validation_error` naming `type`, and write nothing.
+If `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, and a `type` other than that item's, then the server MUST answer `400 validation_error` naming `type`, and write nothing.
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-order`
+
+When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, and a `type` other than that item's, the server MUST answer `404 not_found` as `versions/copy-asked-missing` gives, not `400 validation_error`.
+
+**Reason:** a `400` that named `type` would tell the credential that an item it may not read exists under that `id`, and of another type.
 
 **Tests:** waiting on #3832.
 
@@ -1490,6 +1518,38 @@ When `POST /items` names `conflicted_copy_of` and `tags`, the server MUST give t
 If `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, then the server MUST answer `404 not_found` and write nothing.
 
 **Reason:** an answer that told the two apart would tell the credential that an item it may not read exists. A device whose original is gone recreates it instead (`device/restored-original-absent`).
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-id-taken`
+
+If `POST /items` names `conflicted_copy_of` and an `id` that an item holds other than a conflicted copy of that original, then the server MUST answer `409 id_reused` and write nothing.
+
+**Reason:** a caller may name any `id`, so an item another writer placed at the `id`, or an item of the same type the caller made, would otherwise pass for the copy, and the content the device keeps would be taken as copied when it is not. A copy the server makes under `conflict=auto` takes an `id` derived from the instance's secret for the same reason. An item of a type the credential may not read is answered as `items/create-id-unreadable` answers it.
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-link-kept`
+
+When `POST /items` names `conflicted_copy_of` and a non-empty value in the field its type names as `link_field` that no item of the type holds, the server MUST write the copy holding that value as its link.
+
+**Reason:** the value is part of what the person wrote, and a copy that dropped it would lose a change the person made to the link without a word. No other item holds it, so the copy takes no item's place (`items/link-taken`).
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-link-original`
+
+When `POST /items` names `conflicted_copy_of` and, in the field its type names as `link_field`, the value the original holds as its link, the server MUST write the copy with no value in that field.
+
+**Reason:** the original holds the value, so the content the copy keeps did not change it and nothing of the person's is lost by leaving it off; a copy that held it would take the original's place for a writer that finds items by link.
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-link-taken`
+
+If `POST /items` names `conflicted_copy_of` and, in the field its type names as `link_field`, a non-empty value that an item of the type other than the original holds, in any state, then the server MUST answer `409 link_taken` as `items/link-taken` gives, and write nothing.
+
+**Reason:** the content changed the link to a value another item holds, so neither dropping the value nor taking it from that item keeps what the person wrote. The device keeps the content as a blocked write (`device/conflicted-copy-refused`), and the person decides.
 
 **Tests:** waiting on #3832.
 

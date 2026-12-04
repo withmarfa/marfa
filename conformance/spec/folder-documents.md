@@ -1140,9 +1140,9 @@ When a document edit has no usable version line, a device MUST send its properti
 
 ### `folder-documents/version-consumed`
 
-When an earlier accepted edit consumed a file's version line, a device MUST base the next edit from that line on the version and fingerprint the server answered for that accepted edit.
+When an earlier accepted edit consumed a file's version line, a device MUST base the next edit from that line on the base the folder's record holds for the file after that edit: the version and fingerprint the server answered for it, or those `folder-documents/version-merged-base` records.
 
-**Reason:** the buffer holds what the accepted edit sent, so the edit's answer is the generation the next save was made from. The copy may have moved past it through a pull the buffer never took, and a merge from the answered version keeps that pull's change.
+**Reason:** the buffer holds what the accepted edit sent, so the edit's answer is the generation the next save was made from where the server took the edit as sent. The copy may have moved past it through a pull the buffer never took, and a merge from that base keeps that pull's change.
 
 **Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › keeps a line an edit spent spent after the pull rewrites it`.
 
@@ -1222,9 +1222,25 @@ When a document has no version line or names a version ahead of the working copy
 
 ### `folder-documents/version-record-base`
 
-When a device writes a file of an item, or an edit from a file lands, a device MUST add to the folder's record of that file the version and fingerprint of the generation the file then holds, keeping the generations it recorded for the file before, for a Markdown document, a `.txt` note and a file item alike.
+When a device writes a file of an item, or an edit from a file lands at the version after the one it was based on, a device MUST add to the folder's record of that file the version and fingerprint of the generation the file then holds, for a Markdown document, a `.txt` note and a file item alike.
 
-**Reason:** a `.txt` note and a file item carry no `marfa_version` line, and an editor can drop or keep an old one in a Markdown document, so the record is what a later edit from the file names as its base (`device/write-names-fingerprint`). An editor buffer can be of any generation the device wrote into the file, so the record keeps each one. The `marfa_version` line only tells the device which generation a buffer may be of.
+**Reason:** a `.txt` note and a file item carry no `marfa_version` line, and an editor can drop or keep an old one in a Markdown document, so the record is what a later edit from the file names as its base (`device/write-names-fingerprint`). An editor buffer can be of an earlier generation the device wrote into the file, so the record keeps those `folder-documents/version-record-bound` keeps. The `marfa_version` line only tells the device which generation a buffer may be of.
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-record-bound`
+
+When a device adds a generation to the folder's record of a file, a device MUST keep in that record only the generations of edits from the file the server has not yet answered, the last generation an edit from the file was answered at, and each generation a pull wrote into the file since that answer, or since the device bound the file where no edit from it was answered.
+
+**Reason:** an editor buffer that is still open was made from one of these, and a buffer of an older generation names a line the record no longer holds, which is judged unproven (`folder-documents/version-line-unproven`) and kept as a copy rather than lost. The record of a file then grows with the pulls since its last answered edit, not with every version the item ever had.
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-merged-base`
+
+When an edit from a file lands at a version more than one past the version it was based on, a device MUST record as the file's base, and as the generation a `marfa_version` line naming the answered version stands for, the version and fingerprint the edit was based on, and not those of the answer, until a pull writes the answered version or a later one into the file.
+
+**Reason:** such an edit was merged over another writer's change (`versions/merge-version`), which the answered version holds and the file does not. Recorded as the file's base, the answered version would make the next save from the file read as removing that change, and the merge would revert it. Based on the edit's own base, the next save carries the accepted edit's change again, which the server already holds, and the other writer's change stands. The line `folder-documents/version-own-edit-landed` writes names the answered version, so a save that keeps it is based on the same recorded base.
 
 **Tests:** waiting on #3373.
 

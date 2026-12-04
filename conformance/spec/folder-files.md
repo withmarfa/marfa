@@ -68,9 +68,9 @@ When a save only removes `marfa_id`, a device MUST restore the ID line at the ne
 
 ### `folder-files/id-checkout`
 
-When an unbound Markdown file names an existing document in the copy, a device MUST bind the file to that item where `folder-files/unproven-same-adopted` adopts it, and keep it as a conflicted copy of that item under `folder-files/unproven-different-copy` otherwise, never as an unrelated item.
+When an unbound Markdown file names an existing document in the copy that no other file is bound to, a device MUST bind the file to that item where `folder-files/unproven-same-adopted` adopts it, and keep it as a conflicted copy of that item under `folder-files/unproven-different-copy` otherwise, never as an unrelated item.
 
-**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names, and it is never sent as an edit of the item.
+**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names, and it is never sent as an edit of the item. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`).
 
 **Tests:** `device/folders-identity.test.ts › sends a checked-out file's edits to the item its id names, and nothing for one in step`.
 
@@ -242,23 +242,17 @@ When a file is copied elsewhere and deleted from its bound path before a replace
 
 ### `folder-files/identity-placement-different`
 
-When an unbound raw-text or binary file at an item's placement contains different bytes from that item, a device MUST treat the file as a new item.
+When an unbound raw-text or binary file at an item's placement contains different bytes from that item, a device MUST keep the file as a conflicted copy of that item, as `folder-files/unproven-different-copy` keeps a file.
 
-**Tests:** `device/folders-contract-extra-c.test.ts › makes a raw file with different bytes at an unbound placement a new item`, `device/folders-contract-extra-c.test.ts › makes a binary file with different bytes at an unbound placement a new item`.
+**Reason:** a file at an item's placement whose bytes differ from the item's may hold a change the server never took, as after a folder is removed and added again, so it is kept beside the item and linked to it rather than as an unrelated item.
+
+**Tests:** waiting on #3461.
 
 ### `folder-files/identity-placement-bytes-base`
 
 When a device binds a file to an item under `folder-files/identity-placement-bytes`, a device MUST record as the file's base the version and fingerprint of the item whose bytes it matched.
 
 **Reason:** a `.txt` note or a file item carries no ID line or version line, so a folder added again finds it by its path and its bytes, and the item it matched holds the content the file was made from.
-
-**Tests:** waiting on #3461.
-
-### `folder-files/identity-placement-copy`
-
-When a device makes a file a new item under `folder-files/identity-placement-different`, a device MUST keep it as a conflicted copy of the item at that placement, as `folder-files/unproven-different-copy` keeps a file.
-
-**Reason:** a file at an item's placement whose bytes differ from the item's may hold a change the server never took, as after a folder is removed and added again, so it is kept beside the item and linked to it rather than as an unrelated item.
 
 **Tests:** waiting on #3461.
 
@@ -287,6 +281,14 @@ When a device meets a file whose base is unproven and whose versioned content di
 When a device keeps a file as a conflicted copy under `folder-files/unproven-different-copy`, a device MUST record a binding of the file to one ID it makes for the copy before it sends anything of the file and before another scan can read the file, and use that ID again after an interruption.
 
 **Reason:** the file still names the original until the copy lands, so a scan that read it unbound would judge it again and make a second copy, and a crash between the request and its answer would lose which copy the file is. The binding outlives the scan that made it, so the copy is asked for once (`versions/copy-asked-repeat`).
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-copy-refused`
+
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy.
+
+**Reason:** the file holds the person's content and still names the original, so a scan that read it unbound would judge it again and could send it as something else. The content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the same ID (`device/conflicted-copy-released`).
 
 **Tests:** waiting on #3542.
 
@@ -343,6 +345,14 @@ When a bound file whose content base is unproven lacks a tag, a link or a placem
 When a device meets an unbound file, a device MUST NOT send the `executable` property of the item the file names or matches from the file's permissions.
 
 **Reason:** equal content and bytes do not prove that the file's permission is the item's, and an unbound file has no record of a permission the person changed. The device leaves the permission on disk as it is, and a later change of it on the bound file is sent (`folder-files/executable-updated`).
+
+**Tests:** waiting on #3542.
+
+### `folder-files/unproven-executable-baseline`
+
+When a device binds an unbound file to an item, a device MUST record the file's permission on disk as the permission the bound file last held.
+
+**Reason:** a scan sends `executable` for a bound file whose permission changed (`folder-files/executable-updated`), so without the permission recorded at binding the next scan would read a permission the device never sent as a change and send it, which `folder-files/unproven-executable-left` forbids.
 
 **Tests:** waiting on #3542.
 
@@ -504,9 +514,9 @@ When a placement read during giving way finds an edge missing from the server, a
 
 ### `folder-files/placement-collision-order`
 
-When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items, except that a file bound to a conflicted copy under `folder-files/unproven-copy-bound` keeps its path ahead of every item.
+When several items claim one path, a device MUST rank existing placements by creation time and then edge ID, ahead of unplaced items, except that a conflicted copy holding a `derived-from` link to an item that claims the same path ranks just ahead of that item.
 
-**Reason:** the file at the path holds the person's content, and it stays where the person left it; the original it was copied from is written beside it (`folder-files/unproven-original-placed`).
+**Reason:** on the Mac that kept it, the file at the path holds the copy's content, and it stays where the person left it, with the original written beside it (`folder-files/unproven-original-placed`). The rank is read from what the server holds, the copy's link and its placement, so every Mac gives the same path to each, which a link that names a file by its path needs.
 
 **Tests:** `device/folders-placement.test.ts › places a file whose placement another item holds beside it, and writes none where its placement is unsafe`, `device/folders-placement.test.ts › gives a contested path to a placed item before an unplaced one, and to a file already there before a new one`, `device/folders-placement.test.ts › gives a path two Macs made a file at to the item placed there first, the same on every Mac`, `device/folders-contract-extra-c.test.ts › orders equal-time placement collisions by edge ID`.
 
