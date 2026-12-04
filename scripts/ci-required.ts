@@ -454,7 +454,7 @@ export const RULES: readonly (readonly [RegExp, readonly Job[]])[] = [
 
   [/^scripts\/check-image\.sh$/, ["workspace", "image"]],
   [
-    /^scripts\/release\/(build-programs\.sh|fetch-cloudflared\.sh|cloudflared(-pins\.sh|-modules\.sh|-licences\.txt|\.txt))$/,
+    /^scripts\/release\/(build-programs\.sh|no-test-hooks\.sh|fetch-cloudflared\.sh|cloudflared(-pins\.sh|-modules\.sh|-licences\.txt|\.txt))$/,
     ["workspace", "image"],
   ],
   [/^ci\//, ["workspace"]],
