@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::app::archive::restore::intake::State;
 use crate::app::archive::{EDGES, FILES, INSTANCE, ITEMS, LINE_CAP, ROWS, VERSION, VERSIONS};
 use crate::app::blobs::{ByteStream, Hash};
 
@@ -240,10 +241,18 @@ pub fn checked(bytes: ByteStream, part: &Part) -> ByteStream {
     .boxed()
 }
 
+/// A file a backup's files part names, and whether a whole restore needs its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileLine {
+    pub hash: Hash,
+    pub size_bytes: Option<u64>,
+    pub held: bool,
+}
+
 #[derive(Default)]
 struct Hashes {
     pending: Vec<u8>,
-    named: Vec<Hash>,
+    named: Vec<FileLine>,
     broken: bool,
 }
 
@@ -252,11 +261,21 @@ impl Hashes {
         if line.is_empty() {
             return;
         }
-        let hash = serde_json::from_slice::<Value>(line)
-            .ok()
-            .and_then(|held| Hash::parse(held.get("hash")?.as_str()?).ok());
-        match hash {
-            Some(hash) => self.named.push(hash),
+        let read = serde_json::from_slice::<Value>(line).ok().and_then(|held| {
+            let hash = Hash::parse(held.get("hash")?.as_str()?).ok()?;
+            let size_bytes = held.get("size_bytes").and_then(Value::as_u64);
+            let state = held
+                .get("state")
+                .and_then(Value::as_str)
+                .and_then(State::named);
+            Some(FileLine {
+                hash,
+                size_bytes,
+                held: state.is_some_and(|state| state.held(size_bytes)),
+            })
+        });
+        match read {
+            Some(line) => self.named.push(line),
             None => self.broken = true,
         }
     }
@@ -283,7 +302,19 @@ impl Write for Hashes {
     }
 }
 
-pub async fn files_named(part: &Part, mut bytes: ByteStream) -> io::Result<Option<Vec<Hash>>> {
+pub async fn files_named(part: &Part, bytes: ByteStream) -> io::Result<Option<Vec<Hash>>> {
+    let Some(lines) = files_listed(part, bytes).await? else {
+        return Ok(None);
+    };
+    let mut files: Vec<Hash> = lines.into_iter().map(|line| line.hash).collect();
+    files.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    files.dedup();
+    Ok(Some(files))
+}
+
+/// Each line of the files part `bytes`, or `None` where they are not `part`'s or a line does not
+/// read.
+pub async fn files_listed(part: &Part, mut bytes: ByteStream) -> io::Result<Option<Vec<FileLine>>> {
     let mut checked = Checked::default();
     let mut decoder = Some(GzDecoder::new(Hashes::default()));
     while let Some(chunk) = bytes.next().await {
@@ -306,10 +337,7 @@ pub async fn files_named(part: &Part, mut bytes: ByteStream) -> io::Result<Optio
     if hashes.broken {
         return Ok(None);
     }
-    let mut files: Vec<Hash> = hashes.named;
-    files.sort_by(|a, b| a.as_str().cmp(b.as_str()));
-    files.dedup();
-    Ok(Some(files))
+    Ok(Some(hashes.named))
 }
 
 #[cfg(test)]
@@ -564,6 +592,32 @@ mod tests {
                 .await
                 .unwrap(),
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listed_file_is_held_as_a_restore_judges_it() {
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let body = gzip(&format!(
+            "{{\"hash\":\"sha256:{a}\",\"state\":\"not_carried\",\"size_bytes\":3}}\n\
+             {{\"hash\":\"sha256:{b}\",\"state\":\"not_carried\",\"size_bytes\":null}}\n\
+             {{\"hash\":\"sha256:{c}\",\"state\":\"lost\",\"size_bytes\":4}}\n"
+        ));
+        let listed = files_listed(&part(FILES, &body), streamed(body.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        let held: Vec<(String, Option<u64>, bool)> = listed
+            .into_iter()
+            .map(|line| (line.hash.as_str().to_string(), line.size_bytes, line.held))
+            .collect();
+        assert_eq!(
+            held,
+            [
+                (format!("sha256:{a}"), Some(3), true),
+                (format!("sha256:{b}"), None, false),
+                (format!("sha256:{c}"), Some(4), false),
+            ]
         );
     }
 }
