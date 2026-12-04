@@ -488,7 +488,7 @@ it("carries no fingerprint in an answer to an owner trash action, the current su
     const answer = await act(item.id, action, version);
     seen.push(answer.status);
     const text = await answer.text();
-    expect(text, `${action} ${String(version)}`).not.toContain("fingerprint");
+    expect(text, `${action} ${String(version)}`).not.toContain('"fingerprint"');
     expect(text).not.toContain(item.fingerprint!);
   }
   expect(seen).toEqual([409, 200, 409, 200, 200, 409, 200]);

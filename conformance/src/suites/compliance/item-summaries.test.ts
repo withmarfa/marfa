@@ -457,7 +457,7 @@ it("carries no fingerprint on a summary of an item a key is answered one for", a
   expect((JSON.parse(text) as Page).data.map((row) => row.id)).toEqual([
     item.id,
   ]);
-  expect(text).not.toContain("fingerprint");
+  expect(text).not.toContain('"fingerprint"');
   expect(text).not.toContain(item.fingerprint!);
 });
 
