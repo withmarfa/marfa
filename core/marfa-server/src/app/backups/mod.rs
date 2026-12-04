@@ -7,7 +7,7 @@ mod health;
 mod names;
 pub(crate) mod parts;
 mod records;
-mod restore;
+pub mod restore;
 mod stock;
 pub(crate) mod wording;
 
@@ -1375,6 +1375,7 @@ mod tests {
                 &app.instance_id.clone(),
                 &late,
                 false,
+                None,
             )
             .await
             .unwrap_err();

@@ -9,7 +9,7 @@ use crate::app::clock::Stamp;
 use crate::app::refusal::Result;
 use crate::app::unit::Unit;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Halt {
     Stale,
     Repeated { total: i64 },

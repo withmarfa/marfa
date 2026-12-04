@@ -10,7 +10,7 @@ use flate2::read::MultiGzDecoder;
 use serde_json::{Value, json};
 
 use super::intake::{Ids, LINE_FILES, LineFile, Received, Registrations, bits};
-use super::{checks, judge};
+use super::{Confirmed, checks, judge};
 use crate::app::access::{Permission, types_without_writer};
 use crate::app::archive::ROW_VERSIONS_SINCE;
 use crate::app::blobs::Scratch;
@@ -19,6 +19,7 @@ use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::edges::write::Writing;
 use crate::app::faults::{Faults, HOLD_RESTORE_COMMIT, HOLD_RESTORE_ITEM};
 use crate::app::items::restored::{self, Restored};
+use crate::app::mcp::guard::Halt;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
 use crate::app::{
@@ -27,6 +28,8 @@ use crate::app::{
 };
 
 const SETTLE_EVERY: usize = 1000;
+
+type Written = std::result::Result<(Value, Option<stored::Staged>), Halt>;
 
 #[derive(Default)]
 struct Counted {
@@ -121,6 +124,7 @@ pub(super) struct Commit {
     faults: Arc<Faults>,
     settings: Arc<App>,
     cap: usize,
+    confirmed: Option<Confirmed>,
 }
 
 struct Registered {
@@ -172,6 +176,7 @@ impl Commit {
         started_at: String,
         archive: Archive,
         placed: &Placed,
+        confirmed: Option<Confirmed>,
     ) -> Commit {
         Commit {
             archive,
@@ -184,14 +189,22 @@ impl Commit {
             faults: app.faults.clone(),
             settings: app.clone(),
             cap: app.bulk_cap(),
+            confirmed,
         }
     }
 
-    pub(super) fn write(&self, unit: &Unit<'_, '_>) -> Result<(Value, Option<stored::Staged>)> {
+    /// Halts, writing nothing, where the confirmation it was given no longer holds.
+    pub(super) fn write(&self, unit: &Unit<'_, '_>) -> Result<Written> {
         let began = std::time::Instant::now();
         unit.caller
             .require_step_up(Permission::BackupsManage, &self.started_at)?;
         unit.fanning(false, |unit| {
+            if let Some(Confirmed { guard, digest }) = &self.confirmed {
+                if let Some(halt) = guard.check(unit, Some(digest))? {
+                    return Ok(Err(halt));
+                }
+                guard.spend(unit, 1)?;
+            }
             let tx = unit.tx();
             let (before, types_plan, edges_plan) = judge(
                 tx,
@@ -253,7 +266,7 @@ impl Commit {
                 rows = done.rows_imported,
                 "A restore wrote its archive"
             );
-            Ok((answer, staged))
+            Ok(Ok((answer, staged)))
         })
     }
 
