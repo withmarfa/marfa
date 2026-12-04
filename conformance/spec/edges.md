@@ -974,7 +974,7 @@ When `PATCH /items/{id}` names an empty list for an edge type under `edges`, the
 
 ## The edges a write read
 
-`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`. An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
+`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`. So may `POST /items` and an entry of `POST /items/bulk`, which replace the edges of an item they resolve in the same way (`items/update-inline-edges`). An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
 
 ### `edges/inline-read-stale`
 
@@ -1004,17 +1004,79 @@ When `PATCH /items/{id}` names under `read_edges`, for each edge type it lists t
 
 ### `edges/inline-read-unreplaced`
 
-If `PATCH /items/{id}` names under `read_edges` an edge type it does not name under `edges`, then the server MUST answer `400 validation_error` with `read_edges.<edge type>` in `details.field`.
+If `PATCH /items/{id}` or `POST /items` names under `read_edges` an edge type it does not name under `edges`, then the server MUST answer `400 validation_error` with `read_edges.<edge type>` in `details.field`.
 
 **Reason:** the edges read guard only a list the write replaces, and a type the write leaves as it stands has nothing to guard.
 
-**Tests:** `compliance/edge-inline-read.test.ts › refuses an edge type named as read that the write does not replace, with 400 validation_error naming it`.
+**Tests:** `compliance/edge-inline-read.test.ts › refuses an edge type named as read that the write does not replace, with 400 validation_error naming it`, `compliance/edge-inline-read-upsert.test.ts › refuses read_edges on POST /items that is malformed or names an edge type it does not replace, with 400 validation_error`.
 
 ### `edges/inline-read-malformed`
 
-If `PATCH /items/{id}` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string and a `version` that is a whole number of at least 1, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
+If `PATCH /items/{id}` or `POST /items` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string and a `version` that is a whole number of at least 1, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
 
-**Tests:** `compliance/edge-inline-read.test.ts › refuses read_edges that is not an object of lists of edges named by id and version, with 400 validation_error`.
+**Tests:** `compliance/edge-inline-read.test.ts › refuses read_edges that is not an object of lists of edges named by id and version, with 400 validation_error`, `compliance/edge-inline-read-upsert.test.ts › refuses read_edges on POST /items that is malformed or names an edge type it does not replace, with 400 validation_error`.
+
+### `edges/inline-read-upsert-stale`
+
+If `POST /items` without `mode: create_only` resolves an item out of the bin by its natural key and names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not the same set, by `id` and `version`, as the edges listed, then the server MUST answer `409 version_conflict` with the item now in `current`, whether or not the write would change the item or its edges.
+
+**Reason:** the write replaces the edges of each type it names, as `PATCH /items/{id}` does (`edges/inline-read-stale`). A write that resolves an item in the bin, or that resolves one under `mode: create_only`, writes nothing to it, so its edges are not compared (`edges/inline-read-upsert-unwritten`).
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses an upsert by natural key whose read edges are stale, and lands it once they are current`, `› refuses a stale read where the upsert would otherwise change nothing`.
+
+### `edges/inline-read-bulk-stale`
+
+If an entry of `POST /items/bulk` under `mode: upsert` resolves an item out of the bin and names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not the same set, by `id` and `version`, as the edges listed, then the server MUST refuse that entry `version_conflict`.
+
+**Reason:** the server compares the edges in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error and the other entries are written, and under `atomic: true` it rolls the page back (`items/bulk-atomic`). An entry that resolves an item in the bin (`items/bulk-trashed`), or that resolves one under `mode: create_only` (`items/bulk-create-only`, `items/bulk-create-only-id`), writes nothing to it, so it is not compared (`edges/inline-read-bulk-unwritten`). An entry that would leave the item unchanged is compared.
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses only the bulk entries whose read edges are stale, and writes the others`, `› rolls an atomic bulk page back for one entry whose read edges are stale`.
+
+### `edges/inline-read-upsert-unwritten`
+
+If `POST /items` names a list under `read_edges` that is not the item's edges, and it resolves an item by a natural key that resolves an item in the bin (`items/natural-key-trashed`), by `mode: create_only` and a natural key that resolves an item (`items/create-only-source`), or by an `id` that an item holds and no natural key that resolves an item (`items/create-repeat`, `items/create-only-id`), then the server MUST answer as it answers the same write without `read_edges`.
+
+**Reason:** a write that changes nothing has no edges to replace unseen, so a stale read has nothing to protect.
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › acknowledges an upsert by natural key that resolves an item in the bin, whatever its read edges name`, `› answers an upsert naming create_only that resolves an item item_exists, whatever its read edges name`, `› acknowledges a create naming the id of an item, and answers one naming create_only item_exists, whatever its read edges name`.
+
+### `edges/inline-read-bulk-unwritten`
+
+If an entry of `POST /items/bulk` under `mode: upsert` resolves an item in the bin, or under `mode: create_only` resolves an item, and it names a list under `read_edges` that is not the item's edges, then the server MUST report that entry as it reports the same entry without `read_edges` (`items/bulk-trashed`, `items/bulk-create-only`, `items/bulk-create-only-id`).
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › skips a bulk entry that resolves an item in the bin as trashed, whatever its read edges name`, `› skips a bulk entry naming create_only that resolves an item as duplicate_source, whatever its read edges name`, `› skips a bulk entry naming create_only that names the id of an item as duplicate_id, whatever its read edges name`.
+
+### `edges/inline-read-upsert-keeps`
+
+If the server refuses `POST /items` under `edges/inline-read-upsert-stale`, or an entry of `POST /items/bulk` under `edges/inline-read-bulk-stale`, then the server MUST NOT change the item, its version or any of its edges.
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses an upsert by natural key whose read edges are stale, and lands it once they are current`, `› refuses only the bulk entries whose read edges are stale, and writes the others`.
+
+### `edges/inline-read-upsert-match`
+
+When `POST /items` resolves an item by its natural key, or an entry of `POST /items/bulk` resolves an existing item, and it names under `read_edges`, for each edge type it lists there, the same set of edges as the item's outbound edges of that type, by `id` and `version`, whatever their order and however often one is named, the server MUST write it as it writes one that names no `read_edges`.
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses an upsert by natural key whose read edges are stale, and lands it once they are current`, `› refuses only the bulk entries whose read edges are stale, and writes the others`.
+
+### `edges/inline-read-create-stale`
+
+If `POST /items` or an entry of `POST /items/bulk` would create an item and names a list under `read_edges` that holds an edge, then the server MUST refuse it `version_conflict` and create no item and no edge.
+
+**Reason:** an item being created has no edges, so a writer that names edges as read read an item that is not this one. The tags a bulk entry reads are judged the same way (`items/bulk-read-tags-stale`).
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses read edges on a write that creates the item, and creates it when each list is empty`, `› refuses read edges on a bulk entry that creates the item, and creates it when each list is empty`.
+
+### `edges/inline-read-create-match`
+
+When `POST /items` or an entry of `POST /items/bulk` creates an item and names under `read_edges` only empty lists, the server MUST create the item as it creates one that names no `read_edges`.
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses read edges on a write that creates the item, and creates it when each list is empty`, `› refuses read edges on a bulk entry that creates the item, and creates it when each list is empty`.
+
+### `edges/inline-read-bulk-invalid`
+
+If an entry of `POST /items/bulk` names `read_edges` that is malformed (`edges/inline-read-malformed`) or names an edge type it does not name under `edges` (`edges/inline-read-unreplaced`), then the server MUST refuse that entry `validation_error` with `read_edges` at the start of `details.field`.
+
+**Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses a bulk entry whose read_edges is malformed or names an edge type it does not replace, and writes the others`.
 
 ## Endpoint types
 

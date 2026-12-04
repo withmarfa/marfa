@@ -574,6 +574,7 @@ export interface BulkItemInput {
   version?: number;
   read_tags?: string[];
   edges?: Record<string, string[]>;
+  read_edges?: Record<string, { id: string; version: number }[]>;
 }
 
 export type BulkOutcome = "created" | "updated" | "skipped" | "errored";

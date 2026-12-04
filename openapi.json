@@ -417,6 +417,27 @@
         ],
         "description": "An edge is a typed, directed relationship from one item to another: `from_id` names the item it points from and `to_id` the item it points to."
       },
+      "ReadEdge": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The ID of an edge you read.",
+            "example": "01a1011c-5b2e-7c41-9a3d-2f6b8e4c1d07"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The version of the edge you read."
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "additionalProperties": false,
+        "description": "An edge of an item, as the writer read it, by its ID and version."
+      },
       "Writer": {
         "type": "object",
         "properties": {
@@ -18161,6 +18182,16 @@
                       }
                     },
                     "description": "Edges to create with the item, as edge type to a list of IDs of the items they point to. Each points from the new item. Marfa creates the item and all its edges, or none. When the request lands on an item by its natural key, each type you name replaces that item's edges of the type, and an edge to an ID you still list stays as it is. A new edge made this way carries no properties, so an edge type that requires one refuses the write."
+                  },
+                  "read_edges": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReadEdge"
+                      }
+                    },
+                    "description": "For each edge type in `edges`, the outbound edges of that type you read. If the item the natural key resolves holds a different set, nothing is written. Only empty lists create an item. Leave it out to replace the edges as they stand."
                   }
                 },
                 "required": [
@@ -18389,7 +18420,7 @@
             }
           },
           "409": {
-            "description": "- `item_exists`: `create_only` found an item holding the `source_id` or `id`.\n- `id_reused`: `id` names an item of another type, or one you can't read.\n- `link_taken`: another item of the type holds this link. `details.existing_id` names it.\n- `type_mismatch`: `source_id` matches an item of another type.\n- `version_conflict`, `ancestor_unavailable`: `version` is stale.",
+            "description": "- `item_exists`: `create_only` found an item holding the `source_id` or `id`.\n- `id_reused`: `id` names an item of another type, or one you can't read.\n- `link_taken`: another item holds this link. `details.existing_id` names it.\n- `type_mismatch`: `source_id` matches an item of another type.\n- `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19573,24 +19604,7 @@
                     "additionalProperties": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "description": "The ID of an edge you read.",
-                            "example": "01a1011c-5b2e-7c41-9a3d-2f6b8e4c1d07"
-                          },
-                          "version": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "description": "The version of the edge you read."
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "version"
-                        ],
-                        "additionalProperties": false
+                        "$ref": "#/components/schemas/ReadEdge"
                       }
                     },
                     "description": "For each edge type in `edges`, the item's outbound edges of that type you read. If they changed since, nothing is written. An empty list means you read none. Leave it out to replace the edges as they stand."
@@ -25185,6 +25199,16 @@
                             }
                           },
                           "description": "Edge types to set, each mapped to the IDs of the items the item should now point to. An edge to an ID you still list stays as it is, with its properties. Types you don't name are untouched. A new edge made this way carries no properties, so an edge type that requires one refuses the write."
+                        },
+                        "read_edges": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/ReadEdge"
+                            }
+                          },
+                          "description": "For each edge type in `edges`, the outbound edges of that type you read. If the entry would write to an item that holds a different set, the entry is refused as `version_conflict`. Only empty lists create an item. Leave it out to replace the edges as they stand."
                         }
                       },
                       "required": [
@@ -25377,7 +25401,7 @@
             }
           },
           "409": {
-            "description": "- `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict`, `link_taken`, `type_mismatch` or `id_reused`.\n- `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.",
+            "description": "- `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict` (a stale `version`, `read_tags` or `read_edges`), `link_taken`, `type_mismatch` or `id_reused`.\n- `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.",
             "content": {
               "application/json": {
                 "schema": {

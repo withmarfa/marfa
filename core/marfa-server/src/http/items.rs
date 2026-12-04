@@ -27,7 +27,7 @@ use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::types::{check_id, missing_field};
 use crate::app::whole::{whole_of, whole_range};
 
-const CREATE_FIELDS: [&str; 14] = [
+const CREATE_FIELDS: [&str; 15] = [
     "type",
     "properties",
     "id",
@@ -42,6 +42,7 @@ const CREATE_FIELDS: [&str; 14] = [
     "capture_longitude",
     "tags",
     "edges",
+    "read_edges",
 ];
 const UPDATE_FIELDS: [&str; 12] = [
     "properties",
@@ -284,7 +285,7 @@ pub(super) fn time_of(body: &Map<String, Value>) -> Result<Option<String>> {
         .map_err(|error| invalid_field("occurred_at", error.message))
 }
 
-pub(super) fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
+fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
     let Some(sent) = body.get("edges") else {
         return Ok(None);
     };
@@ -299,6 +300,15 @@ pub(super) fn edges_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
             .push((edge_type.clone(), strings_of(targets, &field)?));
     }
     Ok(Some(inline))
+}
+
+pub(super) fn inline_of(body: &Map<String, Value>) -> Result<Option<Inline>> {
+    let mut edges = edges_of(body)?;
+    let read = read_edges_of(body, edges.as_ref())?;
+    if let Some(edges) = &mut edges {
+        edges.read = read;
+    }
+    Ok(edges)
 }
 
 fn read_edges_of(
@@ -427,7 +437,7 @@ pub(super) fn put_from(
         capture_longitude: number_of(&sent, "capture_longitude")?,
         tags: sent.get("tags").map(tags_of).transpose()?,
         read_tags: None,
-        edges: edges_of(&sent)?,
+        edges: inline_of(&sent)?,
     })
 }
 

@@ -542,6 +542,7 @@ fn queue(
     guard: Option<Guard<'_>>,
 ) -> Result<Option<String>> {
     let tx = unit.tx();
+    let guarded = guard.is_some();
     let catalog = catalog::current(cache, tx, Snapshot::Pending)?;
     judge(&unit.caller, &catalog, &from, &asked.to)?;
     crate::app::tables::refuse_moving_type(tx, &catalog, &from, &asked.to)?;
@@ -587,7 +588,7 @@ fn queue(
             from,
             to: asked.to,
             properties: asked.properties,
-            listed: asked.confirm.is_some().then(|| plan.listed()),
+            listed: (asked.confirm.is_some() || guarded).then(|| plan.listed()),
         },
         fanout: false,
     };

@@ -3404,6 +3404,16 @@ export interface components {
             /** @description The edge's version. It goes up by one on every update, including one that changes nothing. */
             version: number;
         };
+        /** @description An edge of an item, as the writer read it, by its ID and version. */
+        ReadEdge: {
+            /**
+             * @description The ID of an edge you read.
+             * @example 01a1011c-5b2e-7c41-9a3d-2f6b8e4c1d07
+             */
+            id: string;
+            /** @description The version of the edge you read. */
+            version: number;
+        };
         /** @description The sign-in that wrote an item version, first installed a plugin, or last changed an item's lifecycle state, named as it was then. */
         Writer: {
             /**
@@ -11670,6 +11680,10 @@ export interface operations {
                     edges?: {
                         [key: string]: string[];
                     };
+                    /** @description For each edge type in `edges`, the outbound edges of that type you read. If the item the natural key resolves holds a different set, nothing is written. Only empty lists create an item. Leave it out to replace the edges as they stand. */
+                    read_edges?: {
+                        [key: string]: components["schemas"]["ReadEdge"][];
+                    };
                 };
             };
         };
@@ -11850,9 +11864,9 @@ export interface operations {
             /**
              * @description - `item_exists`: `create_only` found an item holding the `source_id` or `id`.
              *     - `id_reused`: `id` names an item of another type, or one you can't read.
-             *     - `link_taken`: another item of the type holds this link. `details.existing_id` names it.
+             *     - `link_taken`: another item holds this link. `details.existing_id` names it.
              *     - `type_mismatch`: `source_id` matches an item of another type.
-             *     - `version_conflict`, `ancestor_unavailable`: `version` is stale.
+             *     - `version_conflict`: a stale `version` or `read_edges`. `ancestor_unavailable`: a stale `version`.
              */
             409: {
                 headers: {
@@ -12428,15 +12442,7 @@ export interface operations {
                     };
                     /** @description For each edge type in `edges`, the item's outbound edges of that type you read. If they changed since, nothing is written. An empty list means you read none. Leave it out to replace the edges as they stand. */
                     read_edges?: {
-                        [key: string]: {
-                            /**
-                             * @description The ID of an edge you read.
-                             * @example 01a1011c-5b2e-7c41-9a3d-2f6b8e4c1d07
-                             */
-                            id: string;
-                            /** @description The version of the edge you read. */
-                            version: number;
-                        }[];
+                        [key: string]: components["schemas"]["ReadEdge"][];
                     };
                 };
             };
@@ -15390,6 +15396,10 @@ export interface operations {
                         edges?: {
                             [key: string]: string[];
                         };
+                        /** @description For each edge type in `edges`, the outbound edges of that type you read. If the entry would write to an item that holds a different set, the entry is refused as `version_conflict`. Only empty lists create an item. Leave it out to replace the edges as they stand. */
+                        read_edges?: {
+                            [key: string]: components["schemas"]["ReadEdge"][];
+                        };
                     }[];
                     /**
                      * @description `upsert` (the default) updates the item an entry matches. `create_only` skips it, reporting `skipped` with reason `duplicate_source`, or `duplicate_id` if it matched by `id`.
@@ -15513,7 +15523,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict`, `link_taken`, `type_mismatch` or `id_reused`.
+             * @description - `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict` (a stale `version`, `read_tags` or `read_edges`), `link_taken`, `type_mismatch` or `id_reused`.
              *     - `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.
              */
             409: {
