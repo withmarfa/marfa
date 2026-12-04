@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 17] = [
+const SHAPES: [&str; 18] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -872,7 +872,8 @@ const SHAPES: [&str; 17] = [
     "fa13d3c96a250bcc",
     "43ccbf8ca5e7f095",
     "6bb17621fb8eaee3",
-    "c5bbb1e87dc530a8",
+    "343716431e2144b8",
+    "c685da5762f5268d",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -1437,7 +1438,7 @@ fn built_copy(path: &Path) {
 }
 
 #[test]
-fn a_complete_copy_upgraded_from_schema_16_owes_a_refill_in_place_with_its_queue_kept() {
+fn a_complete_copy_upgraded_from_schema_17_owes_a_refill_in_place_with_its_queue_kept() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     built_copy(&path);
@@ -1447,7 +1448,7 @@ fn a_complete_copy_upgraded_from_schema_16_owes_a_refill_in_place_with_its_queue
     assert_eq!(refill(&conn).unwrap(), None);
     drop(conn);
 
-    as_schema_16(&path);
+    as_schema_17(&path);
     let conn = open(&path).unwrap();
     assert_eq!(
         refill(&conn).unwrap(),
@@ -1462,7 +1463,7 @@ fn a_complete_copy_upgraded_from_schema_16_owes_a_refill_in_place_with_its_queue
 }
 
 #[test]
-fn a_fill_interrupted_before_the_upgrade_from_schema_16_starts_from_its_first_page() {
+fn a_fill_interrupted_before_the_upgrade_from_schema_17_starts_from_its_first_page() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     built_copy(&path);
@@ -1471,7 +1472,7 @@ fn a_fill_interrupted_before_the_upgrade_from_schema_16_starts_from_its_first_pa
     meta_set(&conn, META_HYDRATE_RESUME, "{}").unwrap();
     drop(conn);
 
-    as_schema_16(&path);
+    as_schema_17(&path);
     let conn = open(&path).unwrap();
     assert_eq!(meta_get(&conn, META_HYDRATE_RESUME).unwrap(), None);
     assert!(!hydration_complete(&conn).unwrap());
@@ -1480,7 +1481,7 @@ fn a_fill_interrupted_before_the_upgrade_from_schema_16_starts_from_its_first_pa
 }
 
 #[test]
-fn a_folders_complete_copy_upgraded_from_schema_16_owes_no_refill() {
+fn a_folders_complete_copy_upgraded_from_schema_17_owes_no_refill() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("core.sqlite");
     built_copy(&path);
@@ -1491,7 +1492,7 @@ fn a_folders_complete_copy_upgraded_from_schema_16_owes_no_refill() {
     )
     .unwrap();
 
-    as_schema_16(&path);
+    as_schema_17(&path);
     let conn = open(&path).unwrap();
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
     assert!(hydrated(&conn).unwrap());

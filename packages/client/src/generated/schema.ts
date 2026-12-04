@@ -8848,7 +8848,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** @description A row of an item's table. A row is never an item: it has no version, tags or edges. */
+        /** @description A row of an item's table. A row is never an item: it has no tags, edges or history of its own. */
         TableRow: {
             /**
              * @description Unique identifier for the row, a UUIDv7.
@@ -8864,6 +8864,11 @@ export interface components {
              * @example 2026-10-03T09:30:00.000Z
              */
             updated_at: string;
+            /**
+             * @description The row's version, which every change to the row raises. Compare versions only for equality: Marfa gives no version twice. Name it on a `delete` to remove the row only while it's unchanged.
+             * @example 1791019800000
+             */
+            version: number;
             /** @description Present when a column of type `item` names an item you can't read: those columns, left out of `values`. */
             withheld?: string[];
         };
@@ -8925,6 +8930,11 @@ export interface components {
             expect?: {
                 [key: string]: unknown;
             };
+            /**
+             * @description The row's version you read, for a `delete`. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` and a `patch` take none.
+             * @example 1791019800000
+             */
+            version?: number;
         };
         /** @description What a batch of row changes did. */
         RowBatchResult: {
@@ -8950,6 +8960,16 @@ export interface components {
                  * @enum {string}
                  */
                 outcome: "created" | "replaced" | "patched" | "unchanged" | "deleted" | "absent";
+                /**
+                 * @description The version the operation left the row at. Not there for a `delete`.
+                 * @example 1791019800000
+                 */
+                version?: number;
+                /**
+                 * @description The version the row held before the batch. Not there for a `delete`, or for a row the table didn't hold then.
+                 * @example 1791019700000
+                 */
+                previous_version?: number;
             }[];
         };
         /** @description The totals of a table's columns that add up, over the rows a filter selects. */
@@ -9004,7 +9024,7 @@ export interface components {
                 };
             };
         };
-        /** @description One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. Copy streams never receive it. */
+        /** @description One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. A copy stream receives it for every item whose type you can read, whatever the source filter. */
         RowsChangedFrame: {
             /**
              * @description The event, which is also the frame's `event:`.
@@ -9050,6 +9070,11 @@ export interface components {
                 values?: {
                     [key: string]: unknown;
                 };
+                /**
+                 * @description The row's version after the batch. Not there for a removed row, or when `values_included` is `false`.
+                 * @example 1791019800000
+                 */
+                version?: number;
                 /**
                  * @description Present, as `true`, when the batch removed the row.
                  * @enum {boolean}
@@ -15303,6 +15328,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
+                /** @description A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it. */
+                "Idempotency-Key"?: string;
                 /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
                 "X-Marfa-Instance-Id"?: string;
             };
@@ -15372,6 +15399,7 @@ export interface operations {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -15412,6 +15440,7 @@ export interface operations {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -15452,6 +15481,7 @@ export interface operations {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -15470,16 +15500,20 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTimeoutRefusal"];
                 };
             };
-            /** @description - `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict`, `link_taken`, `type_mismatch` (the natural key matched an item of another type) or `id_reused` (the entry's `id` belongs to an item it doesn't describe). */
+            /**
+             * @description - `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict`, `link_taken`, `type_mismatch` or `id_reused`.
+             *     - `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.
+             */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BulkAtomicRollbackRefusal"] | components["schemas"]["InstanceChangedRefusal"];
+                    "application/json": components["schemas"]["BulkAtomicRollbackRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -15506,6 +15540,23 @@ export interface operations {
                     "application/json": components["schemas"]["RequestTooLargeRefusal"];
                 };
             };
+            /**
+             * @description - `idempotency_contract_changed`: the first response was made under another contract version, so Marfa can't replay it. The write isn't repeated.
+             *     - `idempotency_key_reused`: the key was first used for a different request. Nothing is written.
+             *     - `idempotency_result_not_retained`: the first response was too large to keep, so Marfa can't replay it. The write isn't repeated.
+             */
+            422: {
+                headers: {
+                    "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
+                    "X-Request-ID": components["headers"]["X-Request-ID"];
+                    "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdempotencyContractChangedOrIdempotencyKeyReusedOrIdempotencyResultNotRetainedRefusal"];
+                };
+            };
             /** @description `rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again. */
             429: {
                 headers: {
@@ -15513,6 +15564,7 @@ export interface operations {
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
                     "Retry-After": components["headers"]["Retry-After"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -15525,6 +15577,7 @@ export interface operations {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -15538,6 +15591,7 @@ export interface operations {
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
                     "Retry-After": components["headers"]["Retry-After"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -15550,6 +15604,7 @@ export interface operations {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
                     "X-Request-ID": components["headers"]["X-Request-ID"];
                     "X-Error-Code": components["headers"]["X-Error-Code"];
+                    "Idempotency-Replayed": components["headers"]["Idempotency-Replayed"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -18826,7 +18881,8 @@ export interface operations {
                      *             "amount": 12.5,
                      *             "memo": "Coffee"
                      *           },
-                     *           "updated_at": "2026-10-03T09:30:00.000Z"
+                     *           "updated_at": "2026-10-03T09:30:00.000Z",
+                     *           "version": 1791019800000
                      *         }
                      *       ],
                      *       "next_cursor": null
@@ -19006,7 +19062,8 @@ export interface operations {
                  *         },
                  *         {
                  *           "op": "delete",
-                 *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71"
+                 *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71",
+                 *           "version": 1791019700000
                  *         }
                  *       ]
                  *     }
@@ -19034,11 +19091,14 @@ export interface operations {
                      *       "results": [
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f72",
-                     *           "outcome": "created"
+                     *           "outcome": "created",
+                     *           "version": 1791019800000
                      *         },
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70",
-                     *           "outcome": "patched"
+                     *           "outcome": "patched",
+                     *           "version": 1791019800000,
+                     *           "previous_version": 1791019700000
                      *         },
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71",
@@ -19123,8 +19183,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't hold a value an operation's `expect` names. Marfa wrote nothing. `details.operation` names the operation, and `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value.
-             *     - `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.
+             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` now.
+             *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
              */
             409: {
                 headers: {
@@ -19238,7 +19298,7 @@ export interface operations {
     getTableRow: {
         parameters: {
             query?: {
-                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back. */
+                /** @description The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id`, `updated_at` and `version` always come back. */
                 columns?: string;
             };
             header?: never;
@@ -19269,7 +19329,8 @@ export interface operations {
                      *         "amount": 12.5,
                      *         "memo": "Coffee"
                      *       },
-                     *       "updated_at": "2026-10-03T09:30:00.000Z"
+                     *       "updated_at": "2026-10-03T09:30:00.000Z",
+                     *       "version": 1791019800000
                      *     }
                      */
                     "application/json": components["schemas"]["TableRow"];
@@ -21018,6 +21079,8 @@ export interface operations {
     deleteEdge: {
         parameters: {
             query?: {
+                /** @description The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands. */
+                version?: number;
                 /** @description The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is. */
                 from_version?: number;
             };
@@ -21052,7 +21115,7 @@ export interface operations {
                     "application/json": components["schemas"]["Ok"];
                 };
             };
-            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take. */
+            /** @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `version` or `from_version` isn't a whole number in range. */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21105,7 +21168,7 @@ export interface operations {
                     "application/json": components["schemas"]["EdgeNotFoundRefusal"];
                 };
             };
-            /** @description `version_conflict`: `from_version` differs from the version of the item the edge points from. `current` is that item now; no edge changed. */
+            /** @description `version_conflict`: `version` differs from the edge's, and `current` is that edge now, or `from_version` differs from the version of the item the edge points from, and `current` is that item now. No edge changed. */
             409: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -21115,7 +21178,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemStaleVersion"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                    "application/json": components["schemas"]["EdgeVersionConflict"] | components["schemas"]["ItemStaleVersion"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

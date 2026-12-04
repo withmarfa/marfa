@@ -1636,7 +1636,7 @@ If a catch-up or a held stream reaches the head, and in the last 30 days the ser
 
 If a catch-up or a held stream reaches the head, and in the last 30 days the server answered a row write from this device whose batch no `rows.changed` event the device took since has carried, and the server now lacks a row that write changed or holds it at an earlier `updated_at` than the answer's `last_activity_at`, or holds a row that write deleted at an earlier `updated_at` than the delete's answer, then a device MUST end the catch-up or the held stream `copy_expired`.
 
-**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. Rows carry no version, so the time the answer gives the item's rows is the only mark of the write. An undo of a batch counts as a row write. The device reads the rows of each such write by id once for each stream, after the replay. A row at the same `updated_at` or later counts as held. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
+**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. The time the answer gives the item's rows is the mark of the write that holds for a removed row too, which answers no version. An undo of a batch counts as a row write. The device reads the rows of each such write by id once for each stream, after the replay. A row at the same `updated_at` or later counts as held. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
 
 **Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› sends a row write queued before the restore once the kept rows are withdrawn, refusing none of it`.
 
@@ -1738,7 +1738,7 @@ While a write queued under `device/restored-kept` creates an item, a device MUST
 
 When a device fills whole again a table of a copy it hydrated under `device/restored-kept` or `device/restored-checked-before-clear`, a device MUST queue under `device/restored-kept` row writes to that table that put each row the copy held that the server now lacks or holds at an earlier `updated_at`, and delete each row this device deleted that the server holds at an earlier `updated_at` than the delete.
 
-**Reason:** rows carry no version. A row the server holds at a later `updated_at` was moved on by another writer. A copy the log, `device/expire-write-lost` or `device/expire-rows-lost` shows went back compares every row it held, and there one at the same `updated_at` is the row the copy held only with the same values and the same withheld columns; any other row, or one whose time does not read, counts as lost. A copy checked under `device/restored-checked-before-clear` compares only the tables that writes no event showed name, and in them the rows those writes changed and the rows this device deleted. There no restore was found, and a row set aside is the copy's own, which may lack another writer's change that the server holds at the same `updated_at`, so a row counts as lost only where the server lacks it or holds it at an earlier `updated_at`, as under `device/expire-rows-lost`. The device sets aside the rows those writes name before anything clears the table or fills it again, whatever the reason. The device compares a table once a fill has made it whole from the server's rows alone, however many fills that takes, and keeps the rows it set aside first through a second restore found before then. Only a table the copy held whole or was filling, of an item no create waits for that is neither read-only nor of a `system.` type, is compared; a table the copy holds past its cap or no longer holds keeps nothing. What the server answered of a row write this device sent before the comparison is laid on the rows set aside, at the answer's `last_activity_at` where it changed the row, so the comparison judges each row as the server last answered it (`device/restored-rows-held`). A row a write that has no answer yet changes is compared with that write laid on it, by its values alone where a restore was found. A row another writer removes while the rows are set aside is let go. A put keeps the columns withheld from the key as the server holds them (`tables/rows-withheld-put-kept`), so a row the server lacks is put back without them. An undo's answer gives no values, so a row an undo changed is let go, not compared. An undo carries no operations, so one sent before the rows were set aside and unanswered at the comparison is not laid on them, and a row it deleted can come back as a blocked put. A row another writer deleted, whose event aged out before the fill, counts as lost, as an item another device purged does under `device/restored-checked-before-clear`. Where a restore was found, a row another writer changed at the same `updated_at` as the copy's, with other values, counts as lost, so the copy's row is kept as a blocked write the person can withdraw. A restore of an archive that brings back a row this device deleted, at that row's own earlier `updated_at`, also counts as lost, so the delete is queued again, blocked. A row patch the restored server took before the device found the restore is applied to the row the server went back to, at a later `updated_at`, so the columns it did not name read as moved on and are not kept.
+**Reason:** a row the server holds at a later `updated_at` was moved on by another writer. The comparison reads times and values rather than versions, since a restored server gives a row it writes again a version the copy never read. A copy the log, `device/expire-write-lost` or `device/expire-rows-lost` shows went back compares every row it held, and there one at the same `updated_at` is the row the copy held only with the same values and the same withheld columns; any other row, or one whose time does not read, counts as lost. A copy checked under `device/restored-checked-before-clear` compares only the tables that writes no event showed name, and in them the rows those writes changed and the rows this device deleted. There no restore was found, and a row set aside is the copy's own, which may lack another writer's change that the server holds at the same `updated_at`, so a row counts as lost only where the server lacks it or holds it at an earlier `updated_at`, as under `device/expire-rows-lost`. The device sets aside the rows those writes name before anything clears the table or fills it again, whatever the reason. The device compares a table once a fill has made it whole from the server's rows alone, however many fills that takes, and keeps the rows it set aside first through a second restore found before then. Only a table the copy held whole or was filling, of an item no create waits for that is neither read-only nor of a `system.` type, is compared; a table the copy holds past its cap or no longer holds keeps nothing. What the server answered of a row write this device sent before the comparison is laid on the rows set aside, at the answer's `last_activity_at` where it changed the row, so the comparison judges each row as the server last answered it (`device/restored-rows-held`). A row a write that has no answer yet changes is compared with that write laid on it, by its values alone where a restore was found. A row another writer removes while the rows are set aside is let go. A put keeps the columns withheld from the key as the server holds them (`tables/rows-withheld-put-kept`), so a row the server lacks is put back without them. An undo's answer gives no values, so a row an undo changed is let go, not compared. An undo carries no operations, so one sent before the rows were set aside and unanswered at the comparison is not laid on them, and a row it deleted can come back as a blocked put. A row another writer deleted, whose event aged out before the fill, counts as lost, as an item another device purged does under `device/restored-checked-before-clear`. Where a restore was found, a row another writer changed at the same `updated_at` as the copy's, with other values, counts as lost, so the copy's row is kept as a blocked write the person can withdraw. A restore of an archive that brings back a row this device deleted, at that row's own earlier `updated_at`, also counts as lost, so the delete is queued again, blocked, naming the version the restore brought the row back with. A row patch the restored server took before the device found the restore is applied to the row the server went back to, at a later `updated_at`, so the columns it did not name read as moved on and are not kept.
 
 **Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› keeps the rows this device wrote since the backup where the restored server has written past the copy's cursor, and nothing of a table it holds as the copy did`.
 
@@ -3850,7 +3850,7 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.125, the first that serves `POST /items/trash-named` (`items/trash-named`); a server older than that cannot take a delete a device queues for one item alone (`queue-and-verdicts/trash-named-sent`). The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.125, the first that serves `POST /items/trash-named` (`items/trash-named`) and gives each table row a version (`tables/row-version`); a server older than that cannot take a delete a device queues for one item alone (`queue-and-verdicts/trash-named-sent`), answers rows with no version, and refuses a row delete that names one (`device/table-write-delete-version`). The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
@@ -4451,6 +4451,14 @@ When a device hydrates a store, other than a folder's, upgraded from one whose i
 When a device upgrades a store, a device MUST keep every write its queue holds, with its id, idempotency key, kind, body, base version and verdict.
 
 **Tests:** `device/store-upgrade.test.ts › keeps every write the store release %s wrote holds, as it held it`.
+
+### `device/schema-upgrade-row-versions`
+
+When a device upgrades a store of a schema version that holds no row versions, a device MUST fill again every table the store holds whole or is filling.
+
+**Reason:** an earlier build dropped the versions the server gave it, so the copy cannot say which version a row has, and a `delete` naming a guess would be refused. Until the fill, the device holds no such table whole: it reads the table from the server, and a `delete` it queues names no `version` (`device/table-write-delete-version-none`). The rows are set aside first where `device/restored-checked-before-clear` says.
+
+**Tests:** `device/table-row-versions-live.test.ts › fills a held table again after an upgrade from a store without row versions, and its delete is taken`.
 
 ### `device/schema-version-names-kinds`
 
@@ -7138,7 +7146,7 @@ If the server would refuse an operation of a batch under `tables/rows-operations
 
 If an operation of a row write names `expect`, then a device MUST refuse the write `validation` with the code `validation_error`, naming `operations.<index>.expect`.
 
-**Reason:** a device judges a write against the rows it holds and reports a value it replaced as `conflicted` after the server takes it (`queue-and-verdicts/rows-conflicted`), so it never sends `expect`; a write the server refused `row_changed` would be work the person loses. A tool that must not overwrite what it read writes to the server, where `tables/rows-expect-changed` holds.
+**Reason:** a device judges a write against the rows it holds and reports a value it replaced as `conflicted` after the server takes it (`queue-and-verdicts/rows-conflicted`), so it never sends `expect`; a patch the server refused `row_changed` would be work the person loses. A delete holds nothing the person typed, and names a `version` instead (`device/table-write-delete-version`). A tool that must not overwrite what it read writes to the server, where `tables/rows-expect-changed` holds.
 
 **Tests:** `device/table-writes-live.test.ts › refuses a write naming expect, naming the operation, queueing nothing`.
 
@@ -7259,6 +7267,54 @@ When a device queues an `undo_rows` write, a device MUST NOT change a row it hol
 **Reason:** the before-images an undo puts back are in the server's change log, which a device does not hold; the undo's `rows.changed` brings the rows it put back.
 
 **Tests:** `device/table-writes-live.test.ts › queues an undo, sends it under its key, and takes the rows it put back from its rows.changed`.
+
+### `device/table-row-version`
+
+While a device holds a table whole, a device MUST answer each row's `version` as the server last gave it, through the device's waiting writes, and no `version` for a row only a waiting write made.
+
+**Reason:** an app names the version it read when it deletes the row (`tables/rows-delete-version`), and a write the server has not taken makes none.
+
+**Tests:** `device/table-row-versions-live.test.ts › answers each held row's version from a fill and an event, and none for a row only a waiting write made`.
+
+### `device/table-write-delete-version`
+
+When an app queues a `delete` that names no `version`, of a row the server has given the device in a table it holds whole, a device MUST name in the `delete` the version the server last gave the row.
+
+**Reason:** a delete removes only the state the person saw, so a value another writer saved before the delete was sent is kept (`tables/rows-delete-version-changed`).
+
+**Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`.
+
+### `device/table-write-delete-version-named`
+
+When an app queues a `delete` that names a `version`, a device MUST queue the `delete` with that `version`.
+
+**Reason:** an app may have decided on a read older than the copy's, such as one it showed a person before an event changed the row.
+
+**Tests:** `device/table-row-versions-live.test.ts › sends the version a caller names, though the copy holds a later one`.
+
+### `device/table-write-delete-version-none`
+
+When an app queues a `delete` of a row the device has no version for from the server, a device MUST queue the `delete` with no `version` unless the `delete` names one.
+
+**Reason:** a device that holds no row from the server, such as in a table it does not hold whole, has read nothing to name.
+
+**Tests:** `device/table-row-versions-live.test.ts › names no version in a delete of a row only a waiting write made, until the server takes that write`.
+
+### `device/table-write-delete-carried`
+
+When the server takes a batch that left a row, a device MUST name the version the batch made in each unsent later `delete` of that row, where a `put` of the batch wrote the row or the `delete` named the version the batch replaced.
+
+**Reason:** the delete was made on rows that showed the device's own earlier write, so that write alone never has it refused, and a version another writer gave the row between still does.
+
+**Tests:** `device/table-row-versions-live.test.ts › sends a delete queued behind this device's own writes with the version they made`, `› names no version in a delete of a row only a waiting write made, until the server takes that write`, `› refuses a delete queued behind its own patch where another writer changed the row first`.
+
+### `device/table-write-delete-refused`
+
+When the server refuses a device's `delete` for its `version`, a device MUST keep the write `refused` in the queue and answer the row as the server holds it.
+
+**Reason:** the other writer's value stands, and the person's delete is kept where they can send it again on what they now see. The device reads the rows the refusal names from the server, since its copy may hold a version no event will move on, which every later delete would name and the server would refuse; it sets the rows aside first, where `device/restored-checked-before-clear` says, so a write the server took and then lost to a restore is still found. Where that read fails, the next refusal reads them again.
+
+**Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`, `› reads a row again once its delete is refused, so the next delete is taken`.
 
 ## A file's size
 

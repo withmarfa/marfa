@@ -5,7 +5,7 @@ import type {
   ApiKeyRequest,
   ApiResponse,
   BulkActionJob,
-  BulkResponse,
+  BulkEdgeResponse,
   MarfaEdge,
   MarfaItem,
   TestContext,
@@ -885,6 +885,7 @@ describe("a retained answer after its credential is narrowed", () => {
 
 const DOORS = [
   "POST /items",
+  "POST /items/bulk",
   "PATCH /items/{id}",
   "DELETE /items/{id}",
   "POST /items/trash",
@@ -944,6 +945,14 @@ async function prepare(door: string): Promise<Prepared> {
         method,
         path: template,
         body: { type: "core.note", properties: { body: "Created" } },
+      };
+    case "POST /items/bulk":
+      return {
+        method,
+        path: template,
+        body: {
+          items: [{ type: "core.note", properties: { body: "In a page" } }],
+        },
       };
     case "PATCH /items/{id}": {
       const item = await note();
@@ -1289,29 +1298,34 @@ describe("the key on operations that do not take it, and on a refused write", ()
     const ask = (method: Method, path: string, body: unknown) =>
       keyed(actor, method, path, body);
 
-    const tag = `replay-bulk-${ctx.runId}`;
     expect(
-      listsIdempotencyKey(document.data.paths, "/items/bulk", "POST"),
+      listsIdempotencyKey(document.data.paths, "/edges/bulk", "POST"),
     ).toBe(false);
-    const bulk = ask("POST", "/items/bulk", {
-      items: [
-        { type: "core.note", properties: { body: "bulk item" }, tags: [tag] },
-      ],
+    const ends: string[] = [];
+    for (const body of ["bulk edge from", "bulk edge to"]) {
+      const made = await actor.client.createItem({
+        type: "core.note",
+        properties: { body },
+      });
+      expect(made.status, JSON.stringify(made.error)).toBe(201);
+      trackItem(ctx, made.data.item.id);
+      ends.push(made.data.item.id);
+    }
+    const bulk = ask("POST", "/edges/bulk", {
+      mode: "create_only",
+      edges: [{ from_id: ends[0], to_id: ends[1], edge_type: "about" }],
     });
     const bulkFirst = await bulk();
     const bulkSecond = await bulk();
-    for (const answer of [bulkFirst, bulkSecond]) {
+    const outcomes = [bulkFirst, bulkSecond].map((answer) => {
       expect(answer.status, JSON.stringify(answer.error)).toBe(200);
       expect(replayedHeader(answer)).toBeNull();
-      for (const entry of (answer.data as BulkResponse).results)
-        if (entry.id) trackItem(ctx, entry.id);
-    }
-    const rows = await client.listItems({ tags: [tag], limit: 100 });
-    expect(rows.data.next_cursor).toBeNull();
+      return (answer.data as BulkEdgeResponse).results[0]!.outcome;
+    });
     expect(
-      rows.data.data,
-      "a repeat of POST /items/bulk under one key was served from a record",
-    ).toHaveLength(2);
+      outcomes,
+      "a repeat of POST /edges/bulk under one key was served from a record",
+    ).toEqual(["created", "skipped"]);
   });
 
   it("does not keep a 403 answer, so the key works once the grant is added", async () => {

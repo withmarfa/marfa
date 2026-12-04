@@ -4,7 +4,7 @@ What the shipped type `core.conversation` declares, and how its messages, which 
 
 ## The type
 
-A conversation is one item. Its messages are the rows of its `messages` table, so a message has no version, tags or edges of its own and never appears among the items. A message you would view on its own, such as an email, stays a `core.message` item.
+A conversation is one item. Its messages are the rows of its `messages` table, so a message has no tags, edges or history of its own and never appears among the items. A message you would view on its own, such as an email, stays a `core.message` item.
 
 ### `conversations/type`
 

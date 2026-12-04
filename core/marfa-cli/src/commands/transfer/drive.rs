@@ -24,6 +24,8 @@ pub fn call_of(request: &Request) -> Call {
     let mut call = match request.method {
         Method::Get => Call::get(&segments),
         Method::Post => Call::post(&segments),
+        Method::Patch => Call::patch(&segments),
+        Method::Delete => Call::delete(&segments),
     };
     for (name, value) in &request.query {
         call = call.query(name, value.clone());
@@ -35,7 +37,7 @@ pub fn call_of(request: &Request) -> Call {
         call = call.header("Idempotency-Key", key.clone());
     }
     // A question asked in a body changes nothing.
-    if request.method == Method::Post && request.path == "/items/bulk-get" {
+    if request.method == Method::Post && request.reads() {
         call = call.reading();
     }
     call
@@ -162,9 +164,9 @@ pub fn run(
                 return Ended::Failed(Box::new(report), error);
             }
             Got::Failed(error) => {
-                // A write that was sent has an outcome the machine settles
-                // by reading, which this run will not do: it ends the run
-                // with that write's records unsettled.
+                // A write that was sent has an outcome the machine learns by
+                // sending it again, which this run will not do: it ends the
+                // run with that write's records unsettled.
                 let report = match machine.feed(Answer::Lost) {
                     Step::Done(report) => *report,
                     Step::Send(_) => {
@@ -174,7 +176,7 @@ pub fn run(
                 return Ended::Failed(Box::new(report), error);
             }
         };
-        let written = request.method == Method::Post && request.path != "/items/bulk-get";
+        let written = !request.reads();
         let accepted = matches!(
             &answered,
             Answer::Reply {
@@ -182,14 +184,12 @@ pub fn run(
                 ..
             }
         );
-        if written && accepted {
+        if written && accepted && records_in(&request) > 0 {
             saved += records_in(&request);
-            if saved > 0 {
-                said(&format!(
-                    "sent {} so far",
-                    super::show::counted(saved, "records")
-                ));
-            }
+            said(&format!(
+                "sent {} so far",
+                super::show::counted(saved, "records")
+            ));
         }
         step = machine.feed(answered);
     }

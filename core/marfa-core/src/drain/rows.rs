@@ -1,17 +1,19 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
 use super::address::{Readiness, readiness};
 use super::classify::{Classified, limited_by_server};
+use super::read_back::ends_the_pass;
 use super::send::{store_fault, unavailable};
 use super::settle::{Settled, recorded, same_attempt, verdict_of};
 use crate::error::CoreError;
 use crate::http::{Answer, REQUEST_LIMIT};
 use crate::model::{QueuedWrite, RowConflict, Verdict, WriteKind};
 use crate::row_writes::{self, Op, Taken};
-use crate::{Core, Result, store};
+use crate::{Core, Result, store, telemetry};
 use marfa_rules::rows::MAX_OPERATIONS;
 
 pub(super) struct Standing<'a> {
@@ -224,6 +226,7 @@ fn lead_with_joined(mut told: Vec<(Settled, crate::drain::DrainVerdict)>) -> Res
 /// the key's record then says no attempt under the record wrote the batch.
 pub(super) fn settle(
     core: &Core,
+    stop: &AtomicBool,
     row: &QueuedWrite,
     answer: &std::result::Result<Answer, CoreError>,
     class: Classified,
@@ -247,12 +250,46 @@ pub(super) fn settle(
         }
         (WriteKind::WriteRows, Classified::Delivered, Ok(_)) => taken(core, &writes, None),
         (WriteKind::WriteRows, Classified::Contract, Ok(refused)) => {
-            match operation_of(refused, &writes).filter(|_| !resent || refused.replayed) {
-                Some(at) => split(core, &writes, refused, at),
-                None => whole(core, &writes, answer, class),
-            }
+            let settled =
+                match operation_of(refused, &writes).filter(|_| !resent || refused.replayed) {
+                    Some(at) => split(core, &writes, refused, at),
+                    None => whole(core, &writes, answer, class),
+                }?;
+            take_changed(core, stop, row, refused)?;
+            Ok(settled)
         }
         _ => whole(core, &writes, answer, class),
+    }
+}
+
+// The copy may hold a version no event will move on, which every later delete would name.
+fn take_changed(core: &Core, stop: &AtomicBool, row: &QueuedWrite, refused: &Answer) -> Result<()> {
+    let (Some(item), Some(table)) = (row.item_id.as_deref(), row.table.as_deref()) else {
+        return Ok(());
+    };
+    if refused.code != "row_changed" {
+        return Ok(());
+    }
+    let body: Value = serde_json::from_str(&refused.body)?;
+    let ids: Vec<String> = body
+        .pointer("/error/details/rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| valid_id(row.get("id")))
+        .map(str::to_string)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    match crate::tables::take_again(core, item, table, &ids, stop) {
+        Err(error) if ends_the_pass(&error) => Err(error),
+        Err(error) => {
+            // The refusal stands, and the next one reads the rows again.
+            telemetry::degraded!(&error);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
     }
 }
 
@@ -587,10 +624,30 @@ fn renumbered_path(path: &str, at: usize, local: usize) -> Option<String> {
     (rest.is_empty() || rest.starts_with('.')).then(|| format!("operations.{local}{rest}"))
 }
 
-fn renumber(envelope: &mut Value, at: usize, local: usize) {
+/// `count` is the operations of the write the refusal is kept on, the one at `at` being its `local`th.
+fn renumber(envelope: &mut Value, at: usize, local: usize, count: usize) {
     let Some(error) = envelope.get_mut("error") else {
         return;
     };
+    // The rows of a version refusal that another write named are that write's to hear of when it is sent again.
+    if let Some(rows) = error
+        .pointer_mut("/details/rows")
+        .and_then(Value::as_array_mut)
+    {
+        let first = at - local;
+        rows.retain_mut(|row| {
+            let Some(operation) = row
+                .get("operation")
+                .and_then(Value::as_u64)
+                .and_then(|operation| usize::try_from(operation).ok())
+                .filter(|operation| (first..first + count).contains(operation))
+            else {
+                return false;
+            };
+            row["operation"] = json!(operation - first);
+            true
+        });
+    }
     let mut first = None;
     if let Some(errors) = error
         .pointer_mut("/details/errors")
@@ -638,7 +695,7 @@ fn split(core: &Core, writes: &[&QueuedWrite], refused: &Answer, at: usize) -> R
     }
     let (owner, local) = owner;
     let mut envelope: Value = serde_json::from_str(&refused.body)?;
-    renumber(&mut envelope, at, local);
+    renumber(&mut envelope, at, local, operations_of(writes[owner]).len());
     let envelope = envelope.to_string();
     let code = if refused.code.is_empty() {
         "unknown".to_string()
@@ -815,7 +872,7 @@ mod tests {
                 {"path": "operations.7.values.qty", "message": "Another operation's"},
             ]},
         }});
-        renumber(&mut envelope, 5, 0);
+        renumber(&mut envelope, 5, 0, 3);
         assert_eq!(
             envelope,
             json!({"error": {
@@ -836,7 +893,7 @@ mod tests {
             "message": "The table holds no row with this id.",
             "details": {"operation": 3, "id": "x"},
         }});
-        renumber(&mut envelope, 3, 1);
+        renumber(&mut envelope, 3, 1, 2);
         assert_eq!(
             envelope,
             json!({"error": {
@@ -844,6 +901,28 @@ mod tests {
                 "message": "The table holds no row with this id.",
                 "details": {"operation": 1, "id": "x"},
             }})
+        );
+    }
+
+    #[test]
+    fn a_version_refusal_keeps_only_the_refused_write_s_rows_numbered_its_own_way() {
+        let mut envelope: Value = json!({"error": {
+            "code": "row_changed",
+            "message": "A row has changed.",
+            "details": {"operation": 3, "rows": [
+                {"operation": 3, "id": "a", "version": 9},
+                {"operation": 4, "id": "b", "version": 9},
+                {"operation": 6, "id": "c", "version": 9},
+            ]},
+        }});
+        // The write holds operations 2 to 4 of the batch.
+        renumber(&mut envelope, 3, 1, 3);
+        assert_eq!(
+            envelope["error"]["details"],
+            json!({"operation": 1, "rows": [
+                {"operation": 1, "id": "a", "version": 9},
+                {"operation": 2, "id": "b", "version": 9},
+            ]})
         );
     }
 }

@@ -1,6 +1,7 @@
 mod args;
 mod drive;
 mod export;
+mod link;
 mod show;
 #[cfg(test)]
 pub(crate) mod standing;
@@ -48,6 +49,7 @@ impl Place {
 struct Given<'a> {
     file: &'a str,
     flags: &'a ImportArgs,
+    links: &'a [String],
 }
 
 #[derive(Default)]
@@ -169,6 +171,7 @@ pub fn rows_import(args: RowsImportArgs, remote: &Remote, out: &Printer) -> Resu
     let given = Given {
         file,
         flags: &args.file,
+        links: &[],
     };
     import(sheet, import_target, options, place, &given, remote, out)
 }
@@ -178,12 +181,14 @@ pub fn items_import(
     remote: &Remote,
     out: &Printer,
 ) -> Result<Exit, CliError> {
+    let links = link::specs(&args.link)?;
     let sheet = args.options.sheet(&args.file)?;
-    let options = args.options.options(&args.name, &[])?;
+    let mut options = args.options.options(&args.name, &[])?;
     let import_target = Target::Items {
         type_id: args.type_id.clone(),
         fields: target::type_fields(remote, &args.type_id)?,
     };
+    options.links = link::resolve(&links, &args.type_id, remote)?;
     let place = Place::Items {
         type_id: args.type_id,
         name: args.name,
@@ -192,6 +197,7 @@ pub fn items_import(
     let given = Given {
         file: &file,
         flags: &args.options,
+        links: &args.link,
     };
     import(sheet, import_target, options, place, &given, remote, out)
 }
@@ -233,6 +239,11 @@ fn at_terminal(out: &Printer) -> bool {
 }
 
 fn plan_of(import: &Import, place: &Place, target_title: Option<&str>) -> Plan {
+    let links = import
+        .linked()
+        .into_iter()
+        .map(|(header, edge_type)| (header.to_string(), edge_type.to_string()))
+        .collect();
     let routing = import
         .routing()
         .into_iter()
@@ -258,10 +269,11 @@ fn plan_of(import: &Import, place: &Place, target_title: Option<&str>) -> Plan {
         routing,
         new_table,
         hints: import.column_hints().to_vec(),
+        links,
     }
 }
 
-fn options_again(flags: &ImportArgs, maps: &[String]) -> Vec<String> {
+fn options_again(flags: &ImportArgs, maps: &[String], links: &[String]) -> Vec<String> {
     use clap::ValueEnum;
     let word = crate::hint::shell_word;
     let mut words: Vec<String> = Vec::new();
@@ -280,6 +292,9 @@ fn options_again(flags: &ImportArgs, maps: &[String]) -> Vec<String> {
     }
     for map in maps {
         put("--map", map);
+    }
+    for link in links {
+        put("--link", link);
     }
     for skip in &flags.skip {
         put("--skip", skip);
@@ -307,6 +322,7 @@ fn options_again(flags: &ImportArgs, maps: &[String]) -> Vec<String> {
 
 fn finishing(report: &Report, place: &Place, given: &Given, rerun: &Rerun) -> Option<Finishing> {
     let unfinished = report.stopped.is_some()
+        || !report.links_not_written.is_empty()
         || !report.failed.is_empty()
         || !report.unsettled.is_empty()
         || report.not_attempted > 0;
@@ -329,7 +345,7 @@ fn finishing(report: &Report, place: &Place, given: &Given, rerun: &Rerun) -> Op
         _ => own_maps.clone(),
     };
     let command_with = |head: String, maps: &[String]| {
-        let options = options_again(given.flags, maps).join(" ");
+        let options = options_again(given.flags, maps, given.links).join(" ");
         let tail = if options.is_empty() {
             String::new()
         } else {

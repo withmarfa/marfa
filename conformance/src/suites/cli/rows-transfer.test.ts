@@ -669,7 +669,7 @@ describe("rows import without a person at the keys", () => {
 });
 
 describe("rows import when an answer is lost", () => {
-  it("settles a batch whose answer never came by reading what the table holds, and adds no row twice", async () => {
+  it("sends a batch whose answer never came again under its key, and adds no row twice", async () => {
     const item = await ledger();
     let dropped = 0;
     const proxy = await front({
@@ -705,7 +705,7 @@ describe("rows import when an answer is lost", () => {
 });
 
 describe("rows import when an answer is lost and none of the write was saved", () => {
-  it("sends a write again under the same key and body when its answer was lost and the read shows none of it saved", async () => {
+  it("sends a write again under the same key and body when its answer was lost and none of it was saved", async () => {
     const item = await ledger();
     const posts: { key: string | undefined; body: string }[] = [];
     const proxy = await front({
@@ -715,7 +715,7 @@ describe("rows import when an answer is lost and none of the write was saved", (
           key: sent.headers["idempotency-key"] as string | undefined,
           body: sent.body,
         });
-        // The first send goes nowhere, so the read finds none of it.
+        // The first send goes nowhere, so Marfa keeps no answer for its key.
         return posts.length === 1;
       },
     });
@@ -780,6 +780,60 @@ describe("rows import when the key is refused", () => {
       complete: false,
     });
     expect(await rowsOf(item, "lines")).toEqual([]);
+  });
+});
+
+describe("rows import when the resend of a lost write is refused", () => {
+  it("leaves the rows of a saved write unsettled where its resend is refused for the credential, the contract or the key", async () => {
+    for (const [status, refusal] of [
+      [401, "unauthorized"],
+      [403, "forbidden"],
+      [412, "contract_mismatch"],
+      [422, "idempotency_key_reused"],
+    ] as const) {
+      const item = await ledger();
+      let sent = 0;
+      let answered = 0;
+      const rows = (method: string, path: string) =>
+        method === "POST" && path.endsWith("/tables/lines/rows");
+      const proxy = await front({
+        // The first send is saved and its answer dropped.
+        after: async (method, path) => {
+          if (!rows(method, path)) return;
+          answered += 1;
+          return answered === 1;
+        },
+        reply: async (method, path) => {
+          if (!rows(method, path)) return;
+          sent += 1;
+          if (sent === 1) return;
+          return {
+            status,
+            body: { error: { code: refusal, message: "Refused." } },
+          };
+        },
+      });
+      const out = await c.cli
+        .at(proxy)
+        .run([
+          "--json",
+          "rows",
+          "import",
+          item,
+          "lines",
+          write("resent.csv", "Code,Name\nK1,One\nK2,Two\n"),
+          "--match-key",
+          "Code",
+          "--yes",
+        ]);
+      expect(sent, refusal).toBe(2);
+      expect(out.code, refusal).not.toBe(0);
+      const run = JSON.parse(out.stdout) as Run;
+      expect(run.report!.unsettled, refusal).toHaveLength(2);
+      expect(run.report!.failed, refusal).toEqual([]);
+      // The witness: the write the refusal followed had been saved.
+      expect(await rowsOf(item, "lines"), refusal).toHaveLength(2);
+    }
   });
 });
 

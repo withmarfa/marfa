@@ -129,7 +129,7 @@ describe("writing rows", () => {
       200,
       second.data,
     );
-    expect(second.data.results).toEqual([
+    expect(second.data.results).toMatchObject([
       { id: kept, outcome: "replaced" },
       { id: first.data.results[0]!.id, outcome: "patched" },
       { id: gone, outcome: "deleted" },
@@ -152,7 +152,7 @@ describe("writing rows", () => {
     const res = await client.writeRows(item, "lines", {
       operations: [{ op: "put", id, values: { amount: 5 } }],
     });
-    expect(res.data.results).toEqual([{ id, outcome: "created" }]);
+    expect(res.data.results).toMatchObject([{ id, outcome: "created" }]);
     expect((await client.getRow(item, "lines", id)).data.values).toEqual({
       amount: 5,
     });
@@ -173,7 +173,7 @@ describe("writing rows", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     const again = await client.writeRows(item, "lines", batch);
     expect(again.status).toBe(200);
-    expect(again.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(again.data.results).toMatchObject([{ id, outcome: "unchanged" }]);
     expect(again.data.batch).toBeNull();
     expect(await rowsOf(item)).toEqual([before]);
   });
@@ -184,14 +184,14 @@ describe("writing rows", () => {
     const first = await client.writeRows(item, "lines", {
       operations: [{ op: "put", id, values: { amount: 7, memo: null } }],
     });
-    expect(first.data.results).toEqual([{ id, outcome: "created" }]);
+    expect(first.data.results).toMatchObject([{ id, outcome: "created" }]);
     expect((await client.getRow(item, "lines", id)).data.values).toEqual({
       amount: 7,
     });
     const again = await client.writeRows(item, "lines", {
       operations: [{ op: "put", id, values: { amount: 7, kind: null } }],
     });
-    expect(again.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(again.data.results).toMatchObject([{ id, outcome: "unchanged" }]);
   });
 
   it("patches only the columns it names", async () => {
@@ -205,7 +205,7 @@ describe("writing rows", () => {
     const patched = await client.writeRows(item, "lines", {
       operations: [{ op: "patch", id, values: { memo: "b", kind: null } }],
     });
-    expect(patched.data.results).toEqual([{ id, outcome: "patched" }]);
+    expect(patched.data.results).toMatchObject([{ id, outcome: "patched" }]);
     expect((await client.getRow(item, "lines", id)).data.values).toEqual({
       amount: 1,
       memo: "b",
@@ -225,7 +225,7 @@ describe("writing rows", () => {
       operations: [{ op: "patch", id, values: { memo: "second" } }],
     });
     expect(second.status, JSON.stringify(second.error)).toBe(200);
-    expect(second.data.results).toEqual([{ id, outcome: "patched" }]);
+    expect(second.data.results).toMatchObject([{ id, outcome: "patched" }]);
     expect(Object.keys(second.data).sort()).toEqual(
       Object.keys(first.data).sort(),
     );
@@ -247,7 +247,7 @@ describe("writing rows", () => {
       operations: [{ op: "patch", id, values: { memo: "a", kind: null } }],
     });
     expect(same.status, JSON.stringify(same.error)).toBe(200);
-    expect(same.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(same.data.results).toMatchObject([{ id, outcome: "unchanged" }]);
     expect(same.data.batch).toBeNull();
     expect((await client.getRow(item, "lines", id)).data).toEqual(before);
   });
@@ -272,14 +272,14 @@ describe("writing rows", () => {
       operations: [{ op: "patch", id, values: { amount: 1 } }],
     });
     expect(patched.status, JSON.stringify(patched.error)).toBe(200);
-    expect(patched.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(patched.data.results).toMatchObject([{ id, outcome: "unchanged" }]);
     expect(patched.data.batch).toBeNull();
 
     const replaced = await client.writeRows(item, "lines", {
       operations: [{ op: "put", id, values: { amount: 1, memo: "a" } }],
     });
     expect(replaced.status, JSON.stringify(replaced.error)).toBe(200);
-    expect(replaced.data.results).toEqual([{ id, outcome: "unchanged" }]);
+    expect(replaced.data.results).toMatchObject([{ id, outcome: "unchanged" }]);
     expect(replaced.data.batch).toBeNull();
     expect((await client.getRow(item, "lines", id)).data).toEqual(before);
 
@@ -287,7 +287,7 @@ describe("writing rows", () => {
     const changed = await client.writeRows(item, "lines", {
       operations: [{ op: "patch", id, values: { amount: 2 } }],
     });
-    expect(changed.data.results).toEqual([{ id, outcome: "patched" }]);
+    expect(changed.data.results).toMatchObject([{ id, outcome: "patched" }]);
   });
 
   it("leaves a stored 1 as it is for a put or a patch of 1.0 or 1e0, answering unchanged", async () => {
@@ -315,7 +315,7 @@ describe("writing rows", () => {
           body: `{"operations":[${operation}]}`,
         });
         expect(sent.status, operation).toBe(200);
-        expect(sent.data.results, operation).toEqual([
+        expect(sent.data.results, operation).toMatchObject([
           { id, outcome: "unchanged" },
         ]);
         expect(sent.data.batch, operation).toBeNull();
@@ -332,7 +332,7 @@ describe("writing rows", () => {
         body: `{"operations":[{"op":"patch","id":"${id}","values":{"amount":2.0}}]}`,
       },
     );
-    expect(changed.data.results).toEqual([{ id, outcome: "patched" }]);
+    expect(changed.data.results).toMatchObject([{ id, outcome: "patched" }]);
   });
 
   it("refuses a patch of a row the table does not hold, and writes nothing of its batch", async () => {
@@ -358,7 +358,7 @@ describe("writing rows", () => {
       operations: [{ op: "delete", id }],
     });
     expect(res.status, JSON.stringify(res.error)).toBe(200);
-    expect(res.data.results).toEqual([{ id, outcome: "absent" }]);
+    expect(res.data.results).toMatchObject([{ id, outcome: "absent" }]);
     expect(res.data.batch).toBeNull();
   });
 

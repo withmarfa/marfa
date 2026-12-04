@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -23,8 +23,18 @@ pub(super) const UPGRADES: &[&str] = &[
     MADE_FOR_AND_ORDER,
     CLAIM_ANCHOR,
     TRASH_NAMED_KIND,
+    ROW_VERSIONS,
     ITEM_RESTORED_AT,
 ];
+
+// Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
+const ROW_VERSIONS: &str = "
+ALTER TABLE table_rows ADD COLUMN version INTEGER;
+ALTER TABLE rows_beneath ADD COLUMN version INTEGER;
+ALTER TABLE rows_laid ADD COLUMN version INTEGER;
+ALTER TABLE rows_laid ADD COLUMN previous INTEGER;
+UPDATE item_tables SET state = 'owed', cursor = NULL WHERE state IN ('filling', 'whole');
+";
 
 // SQLite cannot alter a CHECK; editing the stored statement is its own way to
 // loosen one (https://www.sqlite.org/lang_altertable.html). The table made and
@@ -147,7 +157,7 @@ const ITEM_RESTORED_AT: &str = "ALTER TABLE items ADD COLUMN restored_at TEXT;";
 // A column added to `items` is empty on every row held until the row is read again.
 // A folder reads no `restored_at`, and a stale copy would stop its offline scan.
 fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
-    if from < 17 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
+    if from < 18 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
         crate::reach::owe_refill(conn)?;
     }
     Ok(())

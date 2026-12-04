@@ -175,31 +175,23 @@ fn a_row_changed_after_the_read_is_left_alone_and_the_rest_is_written() {
 }
 
 #[test]
-fn a_lost_answer_is_settled_by_a_read_never_resent_blindly() {
+fn a_lost_answer_is_settled_by_sending_the_same_write_again_under_its_key() {
     let text = "Name,Price\nRioja,1\nFino,2\nCava,3\n";
-    // Written, answer lost: the read finds the rows, so nothing is sent again.
-    let mut saved = Server::new();
-    saved.faults.insert(2, Fault::LoseAfter);
-    let report = run(plan(text, cellar(), keyed("name")).unwrap(), &mut saved, 0);
-    assert!(report.complete(), "{report:?}");
-    assert_eq!(report.created, 3);
-    assert_eq!(saved.posts().len(), 1);
-    assert_eq!(saved.requests[2].method, Method::Get);
-
-    // Not written, answer lost: the read finds nothing, so the same operations go again.
-    let mut unsaved = Server::new();
-    unsaved.faults.insert(2, Fault::LoseBefore);
-    let report = run(
-        plan(text, cellar(), keyed("name")).unwrap(),
-        &mut unsaved,
-        0,
-    );
-    assert!(report.complete(), "{report:?}");
-    assert_eq!(report.created, 3);
-    let posts = unsaved.posts();
-    assert_eq!(posts.len(), 2);
-    assert_eq!(ops(posts[0]), ops(posts[1]), "the same ids are sent again");
-    assert_eq!(unsaved.rows[&rows_key()].len(), 3);
+    // Written, then not written: either way the same write goes again, and Marfa answers it.
+    for fault in [Fault::LoseAfter, Fault::LoseBefore] {
+        let mut server = Server::new();
+        server.faults.insert(2, fault);
+        let report = run(plan(text, cellar(), keyed("name")).unwrap(), &mut server, 0);
+        assert!(report.complete(), "{report:?}");
+        assert_eq!(report.created, 3);
+        assert_eq!(report.undo.row_batches, ["batch-1"], "{report:?}");
+        let posts = server.posts();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].idempotency_key, posts[1].idempotency_key);
+        assert!(posts[1].idempotency_key.is_some());
+        assert_eq!(posts[0].body, posts[1].body);
+        assert_eq!(server.rows[&rows_key()].len(), 3);
+    }
 }
 
 #[test]
@@ -556,24 +548,134 @@ fn an_archived_item_is_changed_and_one_in_the_bin_is_refused() {
 }
 
 #[test]
-fn an_entry_with_an_unknown_outcome_is_settled_by_a_read() {
+fn an_entry_with_an_unknown_outcome_is_asked_again_with_its_page_under_its_key() {
     let text = "ISBN,Title\n111,Dune\n222,Emma\n";
-    // Written, and reported unknown: the read finds both, so nothing is sent again.
-    let mut written = Server::new();
-    written.faults.insert(2, Fault::UnknownWritten);
-    let report = run(plan(text, books(), shelf()).unwrap(), &mut written, 0);
-    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
-    assert_eq!(written.posts().len(), 1);
-    assert_eq!(written.items.len(), 2);
+    for fault in [Fault::UnknownWritten, Fault::UnknownNotWritten] {
+        let mut server = Server::new();
+        server.faults.insert(2, fault);
+        let report = run(plan(text, books(), shelf()).unwrap(), &mut server, 0);
+        assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
+        assert_eq!(report.undo.created_items.len(), 2, "{report:?}");
+        let posts = server.posts();
+        assert_eq!(posts.len(), 2);
+        assert_eq!(posts[0].idempotency_key, posts[1].idempotency_key);
+        assert_eq!(posts[0].body, posts[1].body);
+        assert_eq!(server.items.len(), 2);
+        assert!(report.failed.is_empty());
+    }
+}
 
-    // Not written, and reported unknown: the read finds nothing, so the entries go again.
-    let mut unwritten = Server::new();
-    unwritten.faults.insert(2, Fault::UnknownNotWritten);
-    let report = run(plan(text, books(), shelf()).unwrap(), &mut unwritten, 0);
-    assert_eq!((report.created, report.complete()), (2, true), "{report:?}");
-    assert_eq!(unwritten.posts().len(), 2);
-    assert_eq!(unwritten.items.len(), 2);
-    assert!(report.failed.is_empty());
+/// An item whose title an import is about to change, with a page count the import leaves alone.
+fn dune_with_pages(server: &mut Server) {
+    shelved(server, "111", "Dune", &[], "active");
+    for item in server.items.values_mut() {
+        item.edit("pages", json!(412));
+    }
+}
+
+#[test]
+fn a_lost_answer_to_a_saved_write_is_reported_saved_though_another_writer_changed_the_item() {
+    let mut server = Server::new();
+    dune_with_pages(&mut server);
+    server.faults.insert(2, Fault::LoseAfter);
+    server.faults.insert(
+        3,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.edit("pages", json!(500));
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title,Pages\n111,Dune Messiah,412\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (1, 0),
+        "{report:?}"
+    );
+    assert_eq!(report.undo.changed_items.len(), 1, "{report:?}");
+    let dune = book(&server, "111");
+    assert_eq!(dune.properties["title"], json!("Dune Messiah"));
+    assert_eq!(dune.properties["pages"], json!(500));
+    assert!(report.complete(), "{report:?}");
+}
+
+#[test]
+fn a_lost_write_that_was_not_saved_is_not_reported_saved_though_another_writer_set_its_values() {
+    let mut server = Server::new();
+    dune_with_pages(&mut server);
+    server.faults.insert(2, Fault::LoseBefore);
+    server.faults.insert(
+        3,
+        Fault::Meddle(|server| {
+            for item in server.items.values_mut() {
+                item.edit("title", json!("Dune Messiah"));
+            }
+        }),
+    );
+    let report = run(
+        plan("ISBN,Title,Pages\n111,Dune Messiah,412\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (0, 1),
+        "{report:?}"
+    );
+    assert!(report.undo.changed_items.is_empty(), "{report:?}");
+    assert_eq!(book(&server, "111").version, 3, "only the other writer's");
+}
+
+#[test]
+fn a_lost_row_write_that_was_not_saved_is_not_reported_saved_though_another_writer_set_its_values()
+{
+    let mut server = Server::new();
+    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
+    server.faults.insert(2, Fault::LoseBefore);
+    server.faults.insert(
+        3,
+        Fault::Meddle(|server| {
+            server.rows.get_mut(&rows_key()).unwrap()[0]
+                .values
+                .insert("price".into(), json!(5));
+        }),
+    );
+    let report = run(
+        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (0, 1),
+        "{report:?}"
+    );
+    assert!(report.undo.row_batches.is_empty(), "{report:?}");
+}
+
+#[test]
+fn a_write_whose_every_answer_is_lost_is_left_unsettled() {
+    let mut server = Server::new();
+    for request in 2..=6 {
+        server.faults.insert(request, Fault::LoseAfter);
+    }
+    let report = run(
+        plan("ISBN,Title\n111,Dune\n", books(), shelf()).unwrap(),
+        &mut server,
+        0,
+    );
+    assert_eq!(
+        (report.created, report.unsettled.len()),
+        (0, 1),
+        "{report:?}"
+    );
+    assert_eq!(server.posts().len(), 5);
+    assert!(report.stopped.is_some(), "{report:?}");
+    accounted(&report, 1);
 }
 
 #[test]
@@ -1546,43 +1648,10 @@ fn in_flight_every_time(server: &mut Server, from: usize, seconds: u64) {
 }
 
 #[test]
-fn a_key_still_in_flight_after_every_try_is_settled_by_a_read_that_finds_it_written() {
+fn a_key_still_in_flight_after_every_try_leaves_the_rows_unsettled_not_unwritten() {
     let mut server = Server::new();
     seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
     in_flight_every_time(&mut server, 2, 1);
-    server.faults.insert(
-        7,
-        Fault::Meddle(|server| {
-            server.rows.get_mut(&rows_key()).unwrap()[0]
-                .values
-                .insert("price".into(), json!(5));
-        }),
-    );
-    let report = run(
-        plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
-        &mut server,
-        0,
-    );
-    assert_eq!(server.requests[6].method, Method::Get, "a read follows");
-    assert_eq!((report.updated, report.not_attempted), (1, 0), "{report:?}");
-    assert!(
-        report.unsettled.is_empty() && report.failed.is_empty(),
-        "{report:?}"
-    );
-    assert!(report.complete(), "{report:?}");
-    accounted(&report, 1);
-}
-
-#[test]
-fn a_key_still_in_flight_after_every_try_whose_read_fails_is_unsettled_not_unwritten() {
-    let mut server = Server::new();
-    seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
-    in_flight_every_time(&mut server, 2, 1);
-    for request in 7..12 {
-        server
-            .faults
-            .insert(request, Fault::Status(500, "unavailable"));
-    }
     let report = run(
         plan("Name,Price\nRioja,5\n", cellar(), keyed("name")).unwrap(),
         &mut server,
@@ -1600,7 +1669,7 @@ fn a_key_still_in_flight_after_every_try_whose_read_fails_is_unsettled_not_unwri
 }
 
 #[test]
-fn a_wait_past_five_minutes_for_a_key_in_flight_is_settled_by_a_read_not_called_unwritten() {
+fn a_wait_past_five_minutes_for_a_key_in_flight_leaves_the_rows_unsettled_not_unwritten() {
     let mut server = Server::new();
     seed(&mut server, &[(1, json!({ "name": "Rioja", "price": 2 }))]);
     server.faults.insert(2, Fault::InFlight(600));
@@ -1765,45 +1834,10 @@ fn the_report_after_an_interrupt_keeps_the_write_in_flight_unsettled() {
 }
 
 #[test]
-fn a_refusal_of_the_retry_after_a_key_was_in_flight_is_settled_by_a_read_not_called_failed() {
-    let mut server = Server::new();
-    server.faults.insert(2, Fault::InFlight(1));
-    server
-        .faults
-        .insert(3, Fault::Status(400, "validation_error"));
-    server.faults.insert(
-        4,
-        Fault::Meddle(|server| {
-            server.rows.insert(
-                rows_key(),
-                vec![Row {
-                    id: id(1),
-                    values: json!({ "name": "Rioja" }).as_object().unwrap().clone(),
-                }],
-            );
-        }),
-    );
-    let report = run(
-        plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
-        &mut server,
-        0,
-    );
-    assert_eq!(server.requests[3].method, Method::Get, "a read follows");
-    assert!(report.failed.is_empty(), "{report:?}");
-    assert_eq!(
-        (report.created, report.unsettled.len()),
-        (1, 0),
-        "{report:?}"
-    );
-    accounted(&report, 1);
-}
-
-#[test]
-fn a_refusal_of_the_retry_after_a_key_was_in_flight_whose_read_fails_leaves_the_rows_unsettled() {
+fn a_refusal_marfa_does_not_keep_after_a_key_was_in_flight_leaves_the_rows_unsettled() {
     let mut server = Server::new();
     server.faults.insert(2, Fault::InFlight(1));
     server.faults.insert(3, Fault::Status(403, "forbidden"));
-    lose_reads(&mut server, 4, 5);
     let report = run(
         plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
         &mut server,
@@ -1815,13 +1849,12 @@ fn a_refusal_of_the_retry_after_a_key_was_in_flight_whose_read_fails_leaves_the_
 }
 
 #[test]
-fn a_wait_after_a_key_was_in_flight_is_settled_by_a_read_not_called_unwritten() {
+fn a_wait_after_a_key_was_in_flight_leaves_the_rows_unsettled_not_unwritten() {
     let mut server = Server::new();
     server.faults.insert(2, Fault::InFlight(1));
     for request in 3..=6 {
         server.faults.insert(request, Fault::Wait(429, 1));
     }
-    lose_reads(&mut server, 7, 5);
     let report = run(
         plan("Name\nRioja\n", cellar(), Options::default()).unwrap(),
         &mut server,
@@ -1833,7 +1866,7 @@ fn a_wait_after_a_key_was_in_flight_is_settled_by_a_read_not_called_unwritten() 
 }
 
 #[test]
-fn a_write_whose_answer_was_lost_and_lands_after_the_read_is_one_write_and_its_batch_is_kept() {
+fn a_write_whose_answer_was_lost_and_lands_after_the_resend_is_one_write_and_its_batch_is_kept() {
     let mut server = Server::new();
     server.faults.insert(2, Fault::LandLate);
     let report = run(

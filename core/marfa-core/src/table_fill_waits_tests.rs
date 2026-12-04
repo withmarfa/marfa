@@ -69,6 +69,7 @@ fn row(at: usize) -> Value {
         "id": format!("019a5b1e-7c41-7d2e-9f3a-{at:012}"),
         "values": {"a": "x"},
         "updated_at": "2026-01-01T00:00:00Z",
+        "version": 1,
     })
 }
 
@@ -1362,4 +1363,255 @@ fn closing_a_copy_while_a_call_waits_for_a_fill_ends_the_call() {
     assert_eq!(state(&reopened, STEPS).as_deref(), Some("whole"));
     assert_eq!(cursor(&reopened).as_deref(), Some("10"));
     assert_eq!(failed(&heard), 0);
+}
+
+#[test]
+fn a_copy_upgraded_from_schema_16_fills_its_table_again_and_its_delete_is_taken() {
+    // As a server gives them, far above any version a copy could guess.
+    const VERSION: i64 = 1_800_000_000_123;
+    let id = |at: usize| row(at)["id"].as_str().unwrap().to_string();
+    let given = |at: usize| {
+        let mut row = row(at);
+        row["version"] = VERSION.into();
+        row
+    };
+    let answer = |body: Value| scripted::certified(scripted::json(200, &body.to_string()));
+    let listed = |rows: Vec<Value>| answer(json!({"data": rows, "next_cursor": null}));
+    let copy = copy();
+    copy.server.on(
+        "/items/n1/tables",
+        vec![answer(json!({
+            "data": [{"name": STEPS, "row_count": 2, "bytes": 40}],
+            "next_cursor": null,
+        }))],
+    );
+    copy.server.on(ROWS, vec![listed(vec![given(1), given(2)])]);
+    copy.core.hold_table(LEDGER, STEPS).unwrap();
+    assert_eq!(state(&copy.core, STEPS).as_deref(), Some("whole"));
+    let waiting = copy
+        .core
+        .write_rows(
+            "n1",
+            STEPS,
+            &[json!({"op": "put", "id": id(3), "values": {"a": "y"}})],
+        )
+        .unwrap();
+    let Copy {
+        _dir,
+        path,
+        server,
+        core,
+        ..
+    } = copy;
+    drop(core);
+    store::testing::as_schema_16(&path);
+    // A write this device sent and saw no event of, whose row the server now lacks.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO row_receipts
+               (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
+             VALUES ('taken', 'n1', ?1, ?2, 'batch', '2026-01-01T00:00:00Z', 0, ?3, 0)",
+            rusqlite::params![STEPS, id(2), store::now_millis()],
+        )
+        .unwrap();
+
+    let core = open(&path, &server);
+    assert_eq!(state(&core, STEPS).as_deref(), Some("owed"));
+    // The same upgrade owes a refill, since a schema 16 store held no `restored_at` either.
+    assert_eq!(core.status().unwrap().hydration, crate::Hydration::Stale);
+    let mut item: Value =
+        serde_json::from_str(&scripted::item_payload("item.updated", "n1", LEDGER, 1)).unwrap();
+    item["listed"] = true.into();
+    server.on("/items", vec![listed(vec![item])]);
+    server.on(
+        "/items/bulk-get",
+        vec![answer(json!({"data": [], "metadata": [], "listed": []}))],
+    );
+    server.on("/events", hydration_events("10"));
+    server.on(ROWS, vec![listed(vec![given(1)])]);
+    let refilled = core
+        .hydrate_in_place_only(&slice(), SliceTier::Library, &[], &AtomicBool::new(false))
+        .unwrap();
+    assert!(refilled.in_place);
+    core.fill_tables(&AtomicBool::new(false)).unwrap().unwrap();
+    assert_eq!(state(&core, STEPS).as_deref(), Some("whole"));
+    let queued = core.queue().unwrap();
+    assert_eq!(queued[0].reason.as_deref(), Some("server_restored"));
+    assert_eq!(queued[0].body["operations"][0]["id"], json!(id(2)));
+    assert_eq!(queued[1].id, waiting.id);
+    core.withdraw(&queued[0].id).unwrap();
+
+    // The drain catches up first, and nothing happened meanwhile.
+    server.on("/events", vec![events("10", &[], held())]);
+    let deleted = core
+        .write_rows("n1", STEPS, &[json!({"op": "delete", "id": id(1)})])
+        .unwrap();
+    assert_eq!(deleted.body["operations"][0]["version"], json!(VERSION));
+    server.on(
+        ROWS,
+        vec![answer(json!({
+            "batch": "019a5b1e-7c41-7d2e-9f3a-0000000000ba",
+            "last_activity_at": "2026-01-02T00:00:00Z",
+            "results": [
+                {"id": id(3), "outcome": "created", "version": VERSION + 1},
+                {"id": id(1), "outcome": "deleted"},
+            ],
+        }))],
+    );
+    core.drain().unwrap();
+    for write in [&waiting.id, &deleted.id] {
+        let write = store::queued_write(&core.conn().unwrap(), write)
+            .unwrap()
+            .unwrap();
+        assert_eq!(write.verdict, Some(crate::model::Verdict::Accepted));
+    }
+}
+
+#[test]
+fn a_refused_delete_reads_its_row_over_the_devices_own_taken_write() {
+    let copy = copy();
+    let id = row(1)["id"].as_str().unwrap().to_string();
+    let answer =
+        |status: u16, body: Value| scripted::certified(scripted::json(status, &body.to_string()));
+    // The row as another writer left it, after the device's own patch.
+    let mut theirs = row(1);
+    theirs["values"] = json!({"a": "theirs"});
+    theirs["version"] = 9.into();
+    let listed = |row: &Value| answer(200, json!({"data": [row], "next_cursor": null}));
+    copy.server.on(
+        "/items/n1/tables",
+        vec![answer(
+            200,
+            json!({"data": [{"name": STEPS, "row_count": 1, "bytes": 20}], "next_cursor": null}),
+        )],
+    );
+    copy.server.on(ROWS, vec![listed(&row(1))]);
+    copy.core.hold_table(LEDGER, STEPS).unwrap();
+    // Each drain catches up first, and no event of either batch comes.
+    copy.server.on("/events", vec![events("10", &[], held())]);
+    let write = |op: Value| copy.core.write_rows("n1", STEPS, &[op]).unwrap();
+    let verdict = |id: &str| {
+        store::queued_write(&copy.core.conn().unwrap(), id)
+            .unwrap()
+            .unwrap()
+            .verdict
+    };
+    let patched = write(json!({"op": "patch", "id": id, "values": {"a": "mine"}}));
+    copy.server.on(
+        ROWS,
+        vec![answer(
+            200,
+            json!({
+                "batch": "019a5b1e-7c41-7d2e-9f3a-0000000000ba",
+                "last_activity_at": "2026-01-02T00:00:00Z",
+                "results": [{"id": id, "outcome": "patched", "version": 5, "previous_version": 1}],
+            }),
+        )],
+    );
+    copy.core.drain().unwrap();
+    assert_eq!(verdict(&patched.id), Some(crate::model::Verdict::Accepted));
+
+    let deleted = write(json!({"op": "delete", "id": id}));
+    assert_eq!(deleted.body["operations"][0]["version"], json!(5));
+    copy.server.on(
+        ROWS,
+        vec![
+            answer(
+                409,
+                json!({"error": {
+                    "code": "row_changed",
+                    "message": "A row has changed.",
+                    "details": {"operation": 0, "rows": [{"operation": 0, "id": id, "version": 9}]},
+                }}),
+            ),
+            listed(&theirs),
+        ],
+    );
+    copy.core.drain().unwrap();
+    assert_eq!(verdict(&deleted.id), Some(crate::model::Verdict::Refused));
+    let held = copy.core.table_row("n1", STEPS, &id, None).unwrap();
+    assert_eq!(
+        (&held["values"], &held["version"]),
+        (&theirs["values"], &json!(9))
+    );
+}
+
+#[test]
+fn a_restore_before_a_refused_delete_keeps_the_devices_taken_write() {
+    let copy = copy();
+    let id = row(1)["id"].as_str().unwrap().to_string();
+    let answer =
+        |status: u16, body: Value| scripted::certified(scripted::json(status, &body.to_string()));
+    let listed = |row: &Value| answer(200, json!({"data": [row], "next_cursor": null}));
+    let summary = || {
+        answer(
+            200,
+            json!({"data": [{"name": STEPS, "row_count": 1, "bytes": 20}], "next_cursor": null}),
+        )
+    };
+    copy.server.on("/items/n1/tables", vec![summary()]);
+    copy.server.on(ROWS, vec![listed(&row(1))]);
+    copy.core.hold_table(LEDGER, STEPS).unwrap();
+    copy.server.on("/events", vec![events("10", &[], held())]);
+    let write = |op: Value| copy.core.write_rows("n1", STEPS, &[op]).unwrap();
+    let patched = write(json!({"op": "patch", "id": id, "values": {"a": "mine"}}));
+    copy.server.on(
+        ROWS,
+        vec![answer(
+            200,
+            json!({
+                "batch": "019a5b1e-7c41-7d2e-9f3a-0000000000ba",
+                "last_activity_at": "2026-01-02T00:00:00Z",
+                "results": [{"id": id, "outcome": "patched", "version": 5, "previous_version": 1}],
+            }),
+        )],
+    );
+    copy.core.drain().unwrap();
+    let _ = patched;
+
+    // The server is restored to before the patch: the row is back at version 1.
+    let deleted = write(json!({"op": "delete", "id": id}));
+    assert_eq!(deleted.body["operations"][0]["version"], json!(5));
+    copy.server.on(
+        ROWS,
+        vec![
+            answer(
+                409,
+                json!({"error": {
+                    "code": "row_changed",
+                    "message": "A row has changed.",
+                    "details": {"operation": 0, "rows": [{"operation": 0, "id": id, "version": 1}]},
+                }}),
+            ),
+            listed(&row(1)),
+        ],
+    );
+    copy.core.drain().unwrap();
+
+    // The restore is found; the copy is set aside, cleared and filled again.
+    {
+        let mut conn = copy.core.conn().unwrap();
+        let tx = conn.transaction().unwrap();
+        store::restored::hold_copy(&tx).unwrap();
+        crate::tables::owe_again(&tx).unwrap();
+        tx.commit().unwrap();
+    }
+    copy.server.on("/items/n1/tables", vec![summary()]);
+    copy.server.on(ROWS, vec![listed(&row(1))]);
+    copy.core
+        .fill_tables(&AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    let queued = copy.core.queue().unwrap();
+    let kept: Vec<_> = queued
+        .iter()
+        .filter(|write| write.reason.as_deref() == Some("server_restored"))
+        .map(|write| write.body.clone())
+        .collect();
+    assert_eq!(
+        kept.len(),
+        1,
+        "the patch the server lost was not kept: {queued:#?}"
+    );
 }

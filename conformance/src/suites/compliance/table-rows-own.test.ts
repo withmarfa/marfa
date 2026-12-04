@@ -428,6 +428,7 @@ describe("rows of the table an item keeps", () => {
         {
           id: written.data.results[0]!.id,
           values: { name: "rent", amount: 900 },
+          version: written.data.results[0]!.version,
         },
       ]);
     } finally {

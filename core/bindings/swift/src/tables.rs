@@ -469,6 +469,7 @@ mod tests {
                                 "id": HELD_ROW,
                                 "values": {"count": 1, "note": "held"},
                                 "updated_at": "2026-01-01T00:00:00Z",
+                                "version": 1,
                             }], "next_cursor": null})
                             .to_string(),
                         ),

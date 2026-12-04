@@ -1092,6 +1092,7 @@ marfa items bulk [OPTIONS] --file <PATH>
 | `--atomic` | Refuse the whole request if any entry is refused. |
 | `--no-fanout` | Do not deliver the writes to webhooks. |
 | `--retype` | Let entries change the type of the items they land on. |
+| `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
 
 ### marfa items bulk-get
 
@@ -1377,6 +1378,7 @@ marfa items import [OPTIONS] --type <TYPE> --as <NAME> <FILE>
 | --- | --- |
 | `--type <TYPE>` | The type of the items to write. |
 | `--as <NAME>` | The name of this import: 1 to 64 lowercase letters, digits, `.`, `_` or `-`. Items are written under the source `import:TYPE/NAME`, where TYPE is `--type`, and a later import finds them again by the key under that source. Two files whose keys can repeat use two names, and the same name under another type is another source. |
+| `--link <HEADER=EDGE_TYPE:TARGET>` | Link each item to the item a column of the file names, as `HEADER=EDGE_TYPE:TARGET`: an edge of `EDGE_TYPE` from the file's item to that one. `TARGET` says how a cell names it: `TYPE` matches the title of an item of that type, `TYPE/FIELD` matches a field, and `import:TYPE/NAME` matches the source id that import gave. A cell that matches no item, or more than one, refuses its record. A later run that names another item moves or replaces the links an import of this name wrote, and never changes others. A blank cell leaves the links as they are, and with `--blanks clear` removes the import's. The column fills a field only when `--map` also sends it to one. Repeat it for more. |
 | `--format <FORMAT>` | The file's format. Left out, the file's extension names it. One of `csv`, `tsv`, `json`, `jsonl`, `xlsx`. |
 | `--sheet <NAME>` | The sheet of a workbook to read, by name. A workbook with several sheets needs one. |
 | `--encoding <NAME>` | The text encoding of a CSV, TSV, JSON or JSON Lines file, such as `windows-1252`. Left out, the file is read as UTF-8. |
@@ -1497,6 +1499,7 @@ marfa edges delete [OPTIONS] <ID>
 
 | Option | Description |
 | --- | --- |
+| `--version <VERSION>` | Remove the edge only if it is still at this version; otherwise Marfa keeps it and answers `version_conflict`. |
 | `--idempotency-key <KEY>` | Sent as `Idempotency-Key`, so a repeat is answered from the record rather than written twice. |
 
 ### marfa edges bulk
@@ -2267,7 +2270,7 @@ marfa rows list [OPTIONS] <ID> <TABLE>
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column, and `id` and `updated_at` are the row's own. |
 | `--sort <FIELD>` | What to order by: `id`, `updated_at` or `values.<column>`. The default is the table's own order, or `id` for a table that names none. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is `asc`. One of `asc`, `desc`. |
-| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id` and `updated_at` always come back, and `--filter` and `--sort` may still name any column. |
+| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id`, `updated_at` and `version` always come back, and `--filter` and `--sort` may still name any column. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |
@@ -2288,11 +2291,11 @@ marfa rows get [OPTIONS] <ID> <TABLE> <ROW>
 
 | Option | Description |
 | --- | --- |
-| `--columns <COLUMNS>` | Only these columns, as a comma-separated list such as `amount,memo`. The row's `id` and `updated_at` always come back. |
+| `--columns <COLUMNS>` | Only these columns, as a comma-separated list such as `amount,memo`. The row's `id`, `updated_at` and `version` always come back. |
 
 ### marfa rows write
 
-Apply a batch of `put`, `patch` and `delete` operations to a table, all of them or none. The batch is a JSON object holding `operations`, up to 1000, applied in order.
+Apply a batch of `put`, `patch` and `delete` operations to a table, all of them or none. The batch is a JSON object holding `operations`, up to 1000, applied in order. A `delete` may name the `version` of the row that was read, and the batch is refused if the row has changed since.
 
 ```text
 marfa rows write [OPTIONS] <ID> <TABLE>
@@ -4473,7 +4476,7 @@ marfa device rows list [OPTIONS] <ID> <TABLE>
 | `--filter <FILTER>` | Only the rows this expression matches, in the server's filter grammar, where `values.<column>` names a column, and `id` and `updated_at` are the row's own. |
 | `--sort <FIELD>` | What to order by: `id`, `updated_at` or `values.<column>`. The default is the table's own order, or `id` for a table that names none. |
 | `--direction <DIRECTION>` | `asc` or `desc`; the server's default is `asc`. One of `asc`, `desc`. |
-| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id` and `updated_at` always come back, and `--filter` and `--sort` may still name any column. |
+| `--columns <COLUMNS>` | Only these columns of each row, as a comma-separated list such as `amount,memo`. A row's `id`, `updated_at` and `version` always come back, and `--filter` and `--sort` may still name any column. |
 | `--limit <LIMIT>` | How many at most. |
 | `--cursor <CURSOR>` | The cursor the previous page answered with. |
 | `--all` | Read every page, one after another, and print them as one answer. `--limit` is then the size of each page. |

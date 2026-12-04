@@ -21,7 +21,12 @@ pub(super) struct Held {
     pub values: Map<String, Value>,
     pub refs: Map<String, Value>,
     pub bytes: i64,
+    pub version: i64,
 }
+
+// The columns `held` reads, in this order.
+pub(super) const COLUMNS: &str = "r.id, r.updated_at, json(r.body), json(r.refs), r.version";
+const KEY_AT: usize = 5;
 
 pub(super) fn printed_len(values: &Map<String, Value>) -> i64 {
     marfa_rules::rows::printed_len(values) as i64
@@ -34,15 +39,22 @@ fn object_of(text: &str) -> Result<Map<String, Value>> {
     }
 }
 
-type Stored = (String, String, String, Option<String>);
+type Stored = (String, String, String, Option<String>, i64);
 
 fn stored_of(row: &Row<'_>) -> rusqlite::Result<Stored> {
-    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
 }
 
-fn held((id, updated_at, body, refs): Stored) -> Result<Held> {
+fn held((id, updated_at, body, refs, version): Stored) -> Result<Held> {
     let values = object_of(&body)?;
     Ok(Held {
+        version,
         bytes: printed_len(&values),
         values,
         refs: refs
@@ -111,14 +123,40 @@ pub(super) fn row(tx: &Transaction<'_>, table: Option<i64>, id: &str) -> Result<
     let Some(table) = table else {
         return Ok(None);
     };
-    tx.prepare_cached(
-        "SELECT id, updated_at, json(body), json(refs) FROM table_rows \
-         WHERE table_seq = ?1 AND id = ?2",
-    )?
+    tx.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM table_rows r WHERE r.table_seq = ?1 AND r.id = ?2"
+    ))?
     .query_row(params![table, id], stored_of)
     .optional()?
     .map(held)
     .transpose()
+}
+
+pub(super) fn version_of(tx: &Transaction<'_>, table: i64, id: &str) -> Result<Option<i64>> {
+    Ok(tx
+        .prepare_cached("SELECT version FROM table_rows WHERE table_seq = ?1 AND id = ?2")?
+        .query_row(params![table, id], |row| row.get(0))
+        .optional()?)
+}
+
+// Above every version given, and not below the time of the write in milliseconds, so a server
+// restored from a backup gives none it gave after the backup.
+pub(super) fn next_version(tx: &Transaction<'_>, at_ms: i64) -> Result<i64> {
+    Ok(tx
+        .prepare_cached(
+            "INSERT INTO row_version (only, last) VALUES (1, max(2, ?1)) \
+             ON CONFLICT (only) DO UPDATE SET last = max(last + 1, ?1) RETURNING last",
+        )?
+        .query_row([at_ms], |row| row.get(0))?)
+}
+
+pub(super) fn raise_version(tx: &Transaction<'_>, version: i64) -> Result<()> {
+    tx.prepare_cached(
+        "INSERT INTO row_version (only, last) VALUES (1, ?1) \
+         ON CONFLICT (only) DO UPDATE SET last = max(last, ?1)",
+    )?
+    .execute([version])?;
+    Ok(())
 }
 
 pub(super) struct Written<'a> {
@@ -129,18 +167,25 @@ pub(super) struct Written<'a> {
     pub body: &'a str,
     pub refs: Option<&'a str>,
     pub order: Option<&'a Sorted>,
+    pub version: i64,
 }
 
 pub(super) fn put(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
     tx.prepare_cached(&format!(
-        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body) \
-         VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6)) \
+        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body, version) \
+         VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6), ?7) \
          ON CONFLICT (table_seq, id) DO UPDATE SET updated_at = ?3, batch = ?4, \
-         ord = excluded.ord, refs = excluded.refs, body = excluded.body",
+         ord = excluded.ord, refs = excluded.refs, body = excluded.body, version = ?7",
         key_of(row.order, "?6", "?5")
     ))?
     .execute(params![
-        row.table, row.id, row.at, row.batch, row.refs, row.body
+        row.table,
+        row.id,
+        row.at,
+        row.batch,
+        row.refs,
+        row.body,
+        row.version
     ])?;
     Ok(())
 }
@@ -395,7 +440,7 @@ pub(super) fn summaries(tx: &Transaction<'_>, seq: i64) -> Result<Vec<Summary>> 
 pub(super) fn page(tx: &Transaction<'_>, sql: &Sql) -> Result<Vec<(Held, Bound)>> {
     let mut statement = tx.prepare(&sql.text)?;
     let found = statement.query_map(params_from_iter(sql.values.iter()), |row| {
-        Ok((stored_of(row)?, row.get::<_, Bound>(4)?))
+        Ok((stored_of(row)?, row.get::<_, Bound>(KEY_AT)?))
     })?;
     found
         .map(|row| {
@@ -469,10 +514,10 @@ pub(super) fn rows_after(
     after: &str,
     limit: i64,
 ) -> Result<Vec<Held>> {
-    let mut statement = tx.prepare_cached(
-        "SELECT id, updated_at, json(body), json(refs) FROM table_rows \
-         WHERE table_seq = ?1 AND id > ?2 ORDER BY id LIMIT ?3",
-    )?;
+    let mut statement = tx.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM table_rows r WHERE r.table_seq = ?1 AND r.id > ?2 \
+         ORDER BY r.id LIMIT ?3"
+    ))?;
     let found = statement.query_map(params![table, after, limit], stored_of)?;
     found.map(|row| held(row?)).collect()
 }
@@ -482,12 +527,18 @@ pub(super) const UNLOGGED: i64 = 0;
 
 pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
     tx.prepare_cached(&format!(
-        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body) \
-         VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6))",
+        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body, version) \
+         VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6), ?7)",
         key_of(row.order, "?6", "?5")
     ))?
     .execute(params![
-        row.table, row.id, row.at, row.batch, row.refs, row.body
+        row.table,
+        row.id,
+        row.at,
+        row.batch,
+        row.refs,
+        row.body,
+        row.version
     ])?;
     Ok(())
 }

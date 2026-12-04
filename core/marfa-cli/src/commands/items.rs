@@ -660,6 +660,8 @@ pub struct BulkArgs {
     /// Let entries change the type of the items they land on.
     #[arg(long)]
     pub retype: bool,
+    #[command(flatten)]
+    pub idempotency: IdempotencyArgs,
 }
 
 /// The filter a bulk action selects by, the same grammar `items list` takes
@@ -1398,7 +1400,7 @@ pub fn run(command: ItemsCommand, remote: &Remote, out: &Printer) -> Result<(), 
         ItemsCommand::Occurrences { from, to, type_ } => {
             occurrences_request(from, to, type_.as_deref())
         }
-        ItemsCommand::Bulk(args) => bulk_request(args)?,
+        ItemsCommand::Bulk(args) => args.idempotency.apply(bulk_request(args)?),
         ItemsCommand::BulkGet { ids, include } => bulk_get_request(ids, include),
         ItemsCommand::Counts {
             ids,

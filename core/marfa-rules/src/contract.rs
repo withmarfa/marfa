@@ -17,6 +17,7 @@ pub const KEYED_WRITES: &[(&str, &str)] = &[
     ("POST", "/items/{id}/restore"),
     ("POST", "/items/{id}/purge"),
     ("POST", "/items/{id}/transition"),
+    ("POST", "/items/bulk"),
     ("POST", "/items/bulk-actions"),
     ("PUT", "/items/{id}/tags"),
     ("POST", "/items/{id}/tags"),

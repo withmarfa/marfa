@@ -1130,6 +1130,74 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         &path("ids.csv"),
         "--yes",
     ]);
+    stand.with_server(|server| {
+        for (n, name, code) in [(1, "Herbert", "FH"), (2, "Austen", "JA")] {
+            let id = format!("01900000-0000-7000-8000-0000000000b{n}");
+            server.items.insert(
+                id.clone(),
+                marfa_transfer::stand_in::Item::new(
+                    &id,
+                    "person",
+                    Some("import:person/authors"),
+                    Some(code),
+                    serde_json::from_value(serde_json::json!({ "title": name, "code": code }))
+                        .unwrap(),
+                    Vec::new(),
+                    1,
+                ),
+            );
+        }
+        server.one_from.insert("in-thread".into());
+    });
+    let linked = |author: &str, thread: &str, extra: &[&str]| {
+        std::fs::write(
+            path("linked.csv"),
+            format!("isbn,title,author,thread,source\n555,Emma,{author},{thread},JA\n"),
+        )
+        .unwrap();
+        let file = path("linked.csv");
+        let mut words = books.to_vec();
+        words.extend([
+            file.as_str(),
+            "--yes",
+            "--skip",
+            "source",
+            "--link",
+            "author=about:person",
+            "--link",
+            "thread=in-thread:person/code",
+        ]);
+        words.extend(extra);
+        say(&words);
+    };
+    linked("Herbert", "FH", &[]);
+    stand.with_server(|server| {
+        let from = server
+            .items
+            .values()
+            .find(|item| item.source_id.as_deref() == Some("555"))
+            .unwrap()
+            .id
+            .clone();
+        for n in 3..=6 {
+            let to = format!("01900000-0000-7000-8000-0000000000c{n}");
+            let id = format!("01900000-0000-7000-8000-0000000000d{n}");
+            server.link(&id, "about", &from, &to, None);
+        }
+    });
+    linked("Austen", "JA", &[]);
+    linked("Austen", "", &["--blanks", "clear"]);
+    std::fs::write(path("sourced.csv"), "isbn,title,source\n555,Emma,JA\n").unwrap();
+    say(&[
+        &books[..],
+        &[
+            &path("sourced.csv"),
+            "--yes",
+            "--link",
+            "source=about:import:person/authors",
+        ],
+    ]
+    .concat());
     say(&[
         "items",
         "export",
@@ -1174,6 +1242,12 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         ("POST", "/items"),
         ("GET", "/items/"),
         ("POST", "/items/bulk-get"),
+        ("POST", "/items/titles"),
+        ("POST", "/items/lookup"),
+        ("POST", "/edges/bulk"),
+        ("PATCH", "/edges/"),
+        ("DELETE", "/edges/"),
+        ("GET", "/edge-types"),
     ] {
         assert!(
             asked.iter().any(|request| {
@@ -1190,7 +1264,11 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
     let answers = stand.take_answers();
     let unlike: Vec<String> = answers
         .iter()
-        .filter(|answered| !answered.request.path().starts_with("/types/"))
+        // The stand answers the type registry with the little an import reads.
+        .filter(|answered| {
+            let path = answered.request.path();
+            !path.starts_with("/types") && !path.starts_with("/edge-types")
+        })
         .filter_map(|answered| {
             document
                 .answered(&answered.request, answered.status, &answered.body)

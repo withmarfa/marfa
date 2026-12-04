@@ -12650,7 +12650,7 @@
       },
       "TableRow": {
         "type": "object",
-        "description": "A row of an item's table. A row is never an item: it has no version, tags or edges.",
+        "description": "A row of an item's table. A row is never an item: it has no tags, edges or history of its own.",
         "properties": {
           "id": {
             "type": "string",
@@ -12667,6 +12667,12 @@
             "description": "When the row last changed, in UTC.",
             "example": "2026-10-03T09:30:00.000Z"
           },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The row's version, which every change to the row raises. Compare versions only for equality: Marfa gives no version twice. Name it on a `delete` to remove the row only while it's unchanged.",
+            "example": 1791019800000
+          },
           "withheld": {
             "type": "array",
             "items": {
@@ -12678,7 +12684,8 @@
         "required": [
           "id",
           "values",
-          "updated_at"
+          "updated_at",
+          "version"
         ]
       },
       "TableRowPage": {
@@ -12802,6 +12809,12 @@
             "type": "object",
             "additionalProperties": {},
             "description": "The values you read, keyed by column, for a `patch` or `delete`. `null` expects no value. If the row holds another value, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` takes none."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The row's version you read, for a `delete`. If the row has another version when the batch arrives, Marfa refuses the batch with `row_changed` and writes nothing. Deleting a row that isn't there is `absent`. A `put` and a `patch` take none.",
+            "example": 1791019800000
           }
         },
         "required": [
@@ -12849,6 +12862,18 @@
                     "absent"
                   ],
                   "description": "`created`, `replaced`, `patched` or `deleted` for a change, `unchanged` when the row already held the values, `absent` for a delete of a row that wasn't there."
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The version the operation left the row at. Not there for a `delete`.",
+                  "example": 1791019800000
+                },
+                "previous_version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The version the row held before the batch. Not there for a `delete`, or for a row the table didn't hold then.",
+                  "example": 1791019700000
                 }
               },
               "required": [
@@ -13021,7 +13046,7 @@
       },
       "RowsChangedFrame": {
         "type": "object",
-        "description": "One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. Copy streams never receive it.",
+        "description": "One batch of changes to an item's table. You receive it if you can read the item's type and your source filter shows the item. A copy stream receives it for every item whose type you can read, whatever the source filter.",
         "properties": {
           "event_type": {
             "type": "string",
@@ -13094,6 +13119,12 @@
                   "type": "object",
                   "additionalProperties": {},
                   "description": "The row's values after the batch."
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The row's version after the batch. Not there for a removed row, or when `values_included` is `false`.",
+                  "example": 1791019800000
                 },
                 "deleted": {
                   "type": "boolean",
@@ -25201,6 +25232,9 @@
               },
               "X-Request-ID": {
                 "$ref": "#/components/headers/X-Request-ID"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25222,6 +25256,9 @@
               },
               "X-Error-Code": {
                 "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25285,6 +25322,9 @@
               },
               "X-Error-Code": {
                 "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25310,7 +25350,7 @@
             }
           },
           "409": {
-            "description": "- `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict`, `link_taken`, `type_mismatch` (the natural key matched an item of another type) or `id_reused` (the entry's `id` belongs to an item it doesn't describe).",
+            "description": "- `bulk_atomic_rollback`: with `atomic` true, an entry's item has moved or is taken. `details.code` names the cause, such as `version_conflict`, `link_taken`, `type_mismatch` or `id_reused`.\n- `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -25320,6 +25360,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/InstanceChangedRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/IdempotencyKeyInFlightRefusal"
                     }
                   ]
                 }
@@ -25334,6 +25377,9 @@
               },
               "X-Error-Code": {
                 "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25379,6 +25425,30 @@
               }
             }
           },
+          "422": {
+            "description": "- `idempotency_contract_changed`: the first response was made under another contract version, so Marfa can't replay it. The write isn't repeated.\n- `idempotency_key_reused`: the key was first used for a different request. Nothing is written.\n- `idempotency_result_not_retained`: the first response was too large to keep, so Marfa can't replay it. The write isn't repeated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdempotencyContractChangedOrIdempotencyKeyReusedOrIdempotencyResultNotRetainedRefusal"
+                }
+              }
+            },
+            "headers": {
+              "X-Marfa-Contract": {
+                "$ref": "#/components/headers/X-Marfa-Contract"
+              },
+              "X-Request-ID": {
+                "$ref": "#/components/headers/X-Request-ID"
+              },
+              "X-Error-Code": {
+                "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
+              }
+            }
+          },
           "429": {
             "description": "`rate_limited`: you sent too many requests. Wait for the number of seconds in `Retry-After`, then try again.",
             "content": {
@@ -25400,6 +25470,9 @@
               },
               "Retry-After": {
                 "$ref": "#/components/headers/Retry-After"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25421,6 +25494,9 @@
               },
               "X-Error-Code": {
                 "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25445,6 +25521,9 @@
               },
               "Retry-After": {
                 "$ref": "#/components/headers/Retry-After"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           },
@@ -25466,11 +25545,24 @@
               },
               "X-Error-Code": {
                 "$ref": "#/components/headers/X-Error-Code"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/Idempotency-Replayed"
               }
             }
           }
         },
         "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "description": "A unique key that makes the request safe to retry. If you send the same request with the same key again, Marfa returns the first response and doesn't write again. A key belongs to the credential that sends it."
+          },
           {
             "name": "X-Marfa-Instance-Id",
             "in": "header",
@@ -31462,7 +31554,8 @@
                   },
                   {
                     "op": "delete",
-                    "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71"
+                    "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71",
+                    "version": 1791019700000
                   }
                 ]
               }
@@ -31483,11 +31576,14 @@
                   "results": [
                     {
                       "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f72",
-                      "outcome": "created"
+                      "outcome": "created",
+                      "version": 1791019800000
                     },
                     {
                       "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70",
-                      "outcome": "patched"
+                      "outcome": "patched",
+                      "version": 1791019800000,
+                      "previous_version": 1791019700000
                     },
                     {
                       "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f71",
@@ -31621,7 +31717,7 @@
             }
           },
           "409": {
-            "description": "- `row_changed`: a row doesn't hold a value an operation's `expect` names. Marfa wrote nothing. `details.operation` names the operation, and `details.row` gives the row's `id` and its `values` now, with `null` for a column with no value.\n- `idempotency_key_in_flight`: a request carrying the same `Idempotency-Key` is still being processed. Retry.",
+            "description": "- `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` now.\n- `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31955,7 +32051,8 @@
                         "amount": 12.5,
                         "memo": "Coffee"
                       },
-                      "updated_at": "2026-10-03T09:30:00.000Z"
+                      "updated_at": "2026-10-03T09:30:00.000Z",
+                      "version": 1791019800000
                     }
                   ],
                   "next_cursor": null
@@ -32246,10 +32343,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back."
+              "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id`, `updated_at` and `version` always come back."
             },
             "required": false,
-            "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id` and `updated_at` always come back.",
+            "description": "The columns to return, as a comma-separated list of up to 64 names the table declares, such as `amount,memo`. The row's `values` and `withheld` then hold only these columns, while `id`, `updated_at` and `version` always come back.",
             "name": "columns",
             "in": "query"
           }
@@ -32268,7 +32365,8 @@
                     "amount": 12.5,
                     "memo": "Coffee"
                   },
-                  "updated_at": "2026-10-03T09:30:00.000Z"
+                  "updated_at": "2026-10-03T09:30:00.000Z",
+                  "version": 1791019800000
                 }
               }
             },
@@ -35730,6 +35828,17 @@
           {
             "schema": {
               "type": "integer",
+              "minimum": 0,
+              "description": "The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands."
+            },
+            "required": false,
+            "description": "The version of the edge you read. If the edge has changed since, the delete fails with `version_conflict` and the edge stays. Leave it out to delete the edge as it stands.",
+            "name": "version",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
               "minimum": 1,
               "description": "The version you read of the item the edge points from. If it differs, the edge is not changed. Leave it out to use that item as it is."
             },
@@ -35785,7 +35894,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, or `version` or `from_version` isn't a whole number in range.",
             "content": {
               "application/json": {
                 "schema": {
@@ -35875,11 +35984,14 @@
             }
           },
           "409": {
-            "description": "`version_conflict`: `from_version` differs from the version of the item the edge points from. `current` is that item now; no edge changed.",
+            "description": "`version_conflict`: `version` differs from the edge's, and `current` is that edge now, or `from_version` differs from the version of the item the edge points from, and `current` is that item now. No edge changed.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/EdgeVersionConflict"
+                    },
                     {
                       "$ref": "#/components/schemas/ItemStaleVersion"
                     },

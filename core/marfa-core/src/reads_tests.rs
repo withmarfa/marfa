@@ -987,9 +987,12 @@ fn changes_since_names_each_table_a_fill_or_a_later_row_changed_and_no_other() {
             item,
             "steps",
             "r1",
-            values.as_object().unwrap(),
-            &[],
-            "2026-01-01T00:00:00Z",
+            &crate::tables::RowState {
+                values: values.as_object().unwrap(),
+                withheld: &[],
+                updated_at: "2026-01-01T00:00:00Z",
+                version: Some(1),
+            },
         )
         .unwrap()
     };

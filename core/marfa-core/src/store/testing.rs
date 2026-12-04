@@ -35,11 +35,25 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
-pub fn as_schema_16(path: &std::path::Path) {
+pub fn as_schema_17(path: &std::path::Path) {
     Connection::open(path)
         .unwrap()
         .execute_batch(
             "ALTER TABLE items DROP COLUMN restored_at;
+             PRAGMA user_version = 17;",
+        )
+        .unwrap();
+}
+
+pub fn as_schema_16(path: &std::path::Path) {
+    as_schema_17(path);
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE table_rows DROP COLUMN version;
+             ALTER TABLE rows_beneath DROP COLUMN version;
+             ALTER TABLE rows_laid DROP COLUMN version;
+             ALTER TABLE rows_laid DROP COLUMN previous;
              PRAGMA user_version = 16;",
         )
         .unwrap();

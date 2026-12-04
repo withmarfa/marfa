@@ -26,13 +26,16 @@ pub enum RowsCommand {
         /// The row id.
         row: String,
         /// Only these columns, as a comma-separated list such as
-        /// `amount,memo`. The row's `id` and `updated_at` always come back.
+        /// `amount,memo`. The row's `id`, `updated_at` and `version` always
+        /// come back.
         #[arg(long)]
         columns: Option<String>,
     },
     /// Apply a batch of `put`, `patch` and `delete` operations to a table,
     /// all of them or none. The batch is a JSON object holding `operations`,
-    /// up to 1000, applied in order.
+    /// up to 1000, applied in order. A `delete` may name the `version` of the
+    /// row that was read, and the batch is refused if the row has changed
+    /// since.
     Write {
         /// The item id.
         #[arg(value_name = "ID")]
@@ -165,8 +168,8 @@ pub struct ListArgs {
     #[arg(long)]
     pub direction: Option<SortDirection>,
     /// Only these columns of each row, as a comma-separated list such as
-    /// `amount,memo`. A row's `id` and `updated_at` always come back, and
-    /// `--filter` and `--sort` may still name any column.
+    /// `amount,memo`. A row's `id`, `updated_at` and `version` always come
+    /// back, and `--filter` and `--sort` may still name any column.
     #[arg(long)]
     pub columns: Option<String>,
     #[command(flatten)]

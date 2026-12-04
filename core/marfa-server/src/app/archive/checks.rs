@@ -507,7 +507,7 @@ fn is_id(text: &str) -> bool {
     marfa_rules::validation::id("id", text).is_ok()
 }
 
-pub fn row(line: &Value, row: usize) -> Result<RowKey, Box<Refused>> {
+pub fn row(line: &Value, row: usize, versioned: bool) -> Result<RowKey, Box<Refused>> {
     let unnamed = At {
         kind: Kind::Row,
         id: None,
@@ -547,6 +547,9 @@ pub fn row(line: &Value, row: usize) -> Result<RowKey, Box<Refused>> {
     };
     if !object.get("updated_at").is_some_and(is_instant) {
         return Err(refused("updated_at", "an instant"));
+    }
+    if versioned && !object.get("version").is_some_and(is_version) {
+        return Err(refused("version", "a whole number from 1"));
     }
     if let Some(refs) = object.get("refs") {
         let Some(columns) = refs.as_array() else {
@@ -745,7 +748,7 @@ mod tests {
         for value in [Value::Null, json!(5), json!("text"), json!([{}])] {
             for refused in [
                 item(&catalog, CAP, &value, 4).unwrap_err(),
-                row(&value, 4).unwrap_err(),
+                row(&value, 4, true).unwrap_err(),
             ] {
                 let details = refused.refusal.details.as_ref().unwrap();
                 assert_eq!(refused.refusal.code, Code::ValidationError);

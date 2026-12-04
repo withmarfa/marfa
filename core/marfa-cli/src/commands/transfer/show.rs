@@ -1,4 +1,7 @@
-use marfa_transfer::{Change, ColumnHint, Counts, Outcome, Preview, Report, Sample};
+use marfa_transfer::{
+    Change, ColumnHint, Counts, LinkAction, LinkChange, LinkCounts, Outcome, Preview, Report,
+    Sample,
+};
 use serde_json::{Value, json};
 
 use crate::output::printable;
@@ -55,6 +58,57 @@ pub struct Plan {
     pub routing: Vec<(String, Option<String>)>,
     pub new_table: Option<(String, Vec<String>)>,
     pub hints: Vec<ColumnHint>,
+    pub links: Vec<(String, String)>,
+}
+
+fn link_json(change: &LinkChange) -> Value {
+    let mut entry = json!({
+        "header": change.header,
+        "edge_type": change.edge_type,
+        "named": change.named,
+    });
+    match &change.action {
+        LinkAction::Add { to } => {
+            entry["action"] = json!("add");
+            entry["to_id"] = json!(to);
+        }
+        LinkAction::Move { edge, from, to, .. } => {
+            entry["action"] = json!("move");
+            entry["edge_id"] = json!(edge);
+            entry["from_to_id"] = json!(from);
+            entry["to_id"] = json!(to);
+        }
+        LinkAction::Remove { edge, from, .. } => {
+            entry["action"] = json!("remove");
+            entry["edge_id"] = json!(edge);
+            entry["from_to_id"] = json!(from);
+        }
+    }
+    entry
+}
+
+fn link_text(change: &LinkChange) -> String {
+    let what = match &change.action {
+        LinkAction::Add { to } => format!("add a link to {}", printable(to)),
+        LinkAction::Move { from, to, .. } => format!(
+            "move the link from {} to {}",
+            printable(from),
+            printable(to)
+        ),
+        LinkAction::Remove { from, .. } => format!("remove the link to {}", printable(from)),
+    };
+    let named = match &change.named {
+        Some(named) => format!(", for {}", shown(&Value::String(named.clone()))),
+        None => String::new(),
+    };
+    format!("    {}: {what}{named}", printable(&change.edge_type))
+}
+
+fn link_counts_text(counts: LinkCounts) -> String {
+    format!(
+        "{} to add, {} to move, {} to remove",
+        counts.added, counts.moved, counts.removed
+    )
 }
 
 fn flag_word(word: &str) -> String {
@@ -155,6 +209,9 @@ pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
                 "position": record.position.to_string(),
                 "key": record.key,
             });
+            if !plan.links.is_empty() {
+                entry["links"] = record.links.iter().map(link_json).collect();
+            }
             match &record.outcome {
                 Outcome::New => entry["outcome"] = json!("new"),
                 Outcome::Unchanged => entry["outcome"] = json!("unchanged"),
@@ -170,14 +227,23 @@ pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
             entry
         })
         .collect();
-    json!({
+    let mut document = json!({
         "counts": counts_json(preview.counts()),
         "columns": plan.routing.iter().map(|(header, to)| json!({ "header": header, "to": to })).collect::<Vec<_>>(),
         "new_table": plan.new_table.as_ref().map(|(title, columns)| json!({ "title": title, "columns": columns })),
         "column_hints": hints_json(&plan.hints),
         "samples": preview.samples.iter().map(sample_json).collect::<Vec<_>>(),
         "records": records,
-    })
+    });
+    if !plan.links.is_empty() {
+        let counts = preview.link_counts();
+        document["link_counts"] = json!({
+            "add": counts.added,
+            "move": counts.moved,
+            "remove": counts.removed,
+        });
+    }
+    document
 }
 
 fn more(total: usize, listed: usize, what: &str, lines: &mut Vec<String>) {
@@ -209,9 +275,21 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
     let routing: Vec<String> = plan
         .routing
         .iter()
-        .map(|(header, to)| match to {
-            Some(to) => format!("{} to {}", printable(header), printable(to)),
-            None => format!("{} left out", printable(header)),
+        .map(|(header, to)| {
+            let linked = plan.links.iter().find(|(linked, _)| linked == header);
+            let header = printable(header);
+            match (to, linked) {
+                (Some(to), None) => format!("{header} to {}", printable(to)),
+                (Some(to), Some((_, edge_type))) => format!(
+                    "{header} to {} and to links of type {}",
+                    printable(to),
+                    printable(edge_type)
+                ),
+                (None, Some((_, edge_type))) => {
+                    format!("{header} to links of type {}", printable(edge_type))
+                }
+                (None, None) => format!("{header} left out"),
+            }
         })
         .collect();
     lines.push(format!("The file's columns: {}.", routing.join(", ")));
@@ -236,7 +314,7 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
         .records
         .iter()
         .filter_map(|record| match &record.outcome {
-            Outcome::Changed(changes) => Some((record, changes)),
+            Outcome::Changed(changes) if !changes.is_empty() => Some((record, changes)),
             _ => None,
         })
         .collect();
@@ -254,6 +332,22 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
             }
         }
         more(changed.len(), LISTED, "record", &mut lines);
+    }
+    if !plan.links.is_empty() {
+        lines.push(format!(
+            "Links: {}.",
+            link_counts_text(preview.link_counts())
+        ));
+        let linked: Vec<_> = preview
+            .records
+            .iter()
+            .filter(|record| !record.links.is_empty())
+            .collect();
+        for record in linked.iter().take(LISTED) {
+            lines.push(format!("  {}{}", record.position, keyed(&record.key)));
+            lines.extend(record.links.iter().map(link_text));
+        }
+        more(linked.len(), LISTED, "record", &mut lines);
     }
     let refused: Vec<_> = preview
         .records
@@ -307,6 +401,7 @@ pub fn report_json(report: &Report, saved: bool, finishing: Option<&Finishing>) 
         "changed_since_preview": marks_json(&report.changed_since_preview),
         "failed": marks_json(&report.failed),
         "unsettled": marks_json(&report.unsettled),
+        "links_not_written": marks_json(&report.links_not_written),
         "not_attempted": report.not_attempted,
         "stopped": report.stopped,
         "table": report.table,
@@ -319,7 +414,17 @@ pub fn report_json(report: &Report, saved: bool, finishing: Option<&Finishing>) 
                 "version_before": item.before,
                 "version_after": item.after,
             })).collect::<Vec<_>>(),
-            "unrecorded": report.undo.unrecorded,
+            "added_links": report.undo.added_links,
+            "moved_links": report.undo.moved_links.iter().map(|link| json!({
+                "edge_id": link.edge,
+                "from_to_id": link.from,
+                "to_id": link.to,
+            })).collect::<Vec<_>>(),
+            "removed_links": report.undo.removed_links.iter().map(|link| json!({
+                "edge_type": link.edge_type,
+                "from_id": link.item,
+                "to_id": link.to,
+            })).collect::<Vec<_>>(),
         },
     })
 }
@@ -381,6 +486,11 @@ pub fn report_text(
     listed_marks(
         "Sent with no answer, so they may or may not be saved",
         &report.unsettled,
+        &mut lines,
+    );
+    listed_marks(
+        "Saved, with a link that was not written",
+        &report.links_not_written,
         &mut lines,
     );
     if report.not_attempted > 0 {
@@ -445,17 +555,45 @@ pub fn report_text(
         }
         more(undo.changed_items.len(), LISTED_IDS, "id", &mut lines);
     }
-    if undo.unrecorded > 0 {
+    if !undo.added_links.is_empty() {
         lines.push(format!(
-            "{} {} saved with an answer that was lost, so {} in no list above.",
-            counted(undo.unrecorded, "records"),
-            were(undo.unrecorded),
-            if undo.unrecorded == 1 {
-                "it is"
-            } else {
-                "they are"
-            }
+            "Links added ({}); marfa edges delete ID removes one:",
+            undo.added_links.len()
         ));
+        for id in undo.added_links.iter().take(LISTED_IDS) {
+            lines.push(format!("  {}", printable(id)));
+        }
+        more(undo.added_links.len(), LISTED_IDS, "id", &mut lines);
+    }
+    if !undo.moved_links.is_empty() {
+        lines.push(format!(
+            "Links moved ({}), with the item linked before and now; marfa edges update ID --version N --to-id ITEM moves one back, with the version marfa edges get ID --json prints:",
+            undo.moved_links.len()
+        ));
+        for link in undo.moved_links.iter().take(LISTED_IDS) {
+            lines.push(format!(
+                "  {}: {} to {}",
+                printable(&link.edge),
+                printable(&link.from),
+                printable(&link.to)
+            ));
+        }
+        more(undo.moved_links.len(), LISTED_IDS, "id", &mut lines);
+    }
+    if !undo.removed_links.is_empty() {
+        lines.push(format!(
+            "Links removed ({}), as the item each started from, its type and the item it linked to:",
+            undo.removed_links.len()
+        ));
+        for link in undo.removed_links.iter().take(LISTED_IDS) {
+            lines.push(format!(
+                "  {} {} {}",
+                printable(&link.item),
+                printable(&link.edge_type),
+                printable(&link.to)
+            ));
+        }
+        more(undo.removed_links.len(), LISTED_IDS, "link", &mut lines);
     }
     if let Some(finishing) = finishing {
         lines.push(finishing.note.clone());

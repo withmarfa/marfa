@@ -211,7 +211,7 @@ pub async fn write(app: &App, caller: &Caller, asked: Asked) -> Result<String> {
     let total = entries.len();
     let pulse = app.db.pulse();
     let faults = app.faults.clone();
-    bulk::best_effort(app, caller, ACTION, move |unit| {
+    bulk::best_effort(app, caller, ACTION, None, move |unit| {
         unit.fanning(fanout, |unit| {
             let catalog = catalog::current(&cache, unit.tx(), Reading::Pending)?;
             let writing = Writing::page(unit, &catalog);

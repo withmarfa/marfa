@@ -232,6 +232,7 @@ mod tests {
             values,
             refs: Map::new(),
             bytes: 0,
+            version: 1,
         }
     }
 
