@@ -1046,7 +1046,7 @@ When `POST /items` resolves an item by its natural key, or an entry of `POST /it
 
 ### `edges/inline-read-create-stale`
 
-If `POST /items` or an entry of `POST /items/bulk` creates an item and names a list under `read_edges` that holds an edge, then the server MUST refuse it `version_conflict` and create no item and no edge.
+If `POST /items` or an entry of `POST /items/bulk` would create an item and names a list under `read_edges` that holds an edge, then the server MUST refuse it `version_conflict` and create no item and no edge.
 
 **Reason:** an item being created has no edges, so a writer that names edges as read read an item that is not this one. The tags a bulk entry reads are judged the same way (`items/bulk-read-tags-stale`).
 

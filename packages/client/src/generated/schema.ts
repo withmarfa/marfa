@@ -11680,7 +11680,7 @@ export interface operations {
                     edges?: {
                         [key: string]: string[];
                     };
-                    /** @description For each edge type in `edges`, the item's outbound edges of that type you read. When the request lands on an item by its natural key and the item holds a different set, nothing is written. An empty list means you read none, and only an empty list creates a new item. Leave it out to replace the edges as they stand. */
+                    /** @description For each edge type in `edges`, the outbound edges of that type you read. If the item the natural key resolves holds a different set, nothing is written. Only empty lists create an item. Leave it out to replace the edges as they stand. */
                     read_edges?: {
                         [key: string]: components["schemas"]["ReadEdge"][];
                     };
@@ -15396,7 +15396,7 @@ export interface operations {
                         edges?: {
                             [key: string]: string[];
                         };
-                        /** @description For each edge type in `edges`, the item's outbound edges of that type you read. If the item now holds a different set, the entry is refused as `version_conflict` and writes nothing. An entry that matches no item holds no edges, so only an empty list lets it create one. Leave it out to replace the edges as they stand. */
+                        /** @description For each edge type in `edges`, the outbound edges of that type you read. If the item holds a different set, the entry is refused as `version_conflict`. Only empty lists create an item. Leave it out to replace the edges as they stand. */
                         read_edges?: {
                             [key: string]: components["schemas"]["ReadEdge"][];
                         };
