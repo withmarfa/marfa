@@ -11,7 +11,7 @@ import type { DrainReport, Outcome } from "../../device/protocol.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
-  type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import { cleanup, createTestContext, trackItem } from "../../utils/setup.js";
 import { requireBinary } from "./harness.js";
@@ -22,7 +22,6 @@ let apiUrl: string;
 let apiKey: string;
 const proxies: Server[] = [];
 const stores: string[] = [];
-const servers: FreshServer[] = [];
 
 beforeAll(async () => {
   ({ client, ctx, apiUrl, apiKey } = await createTestContext(
@@ -38,7 +37,7 @@ afterAll(async () => {
   }
   for (const store of stores)
     rmSync(dirname(store), { recursive: true, force: true });
-  for (const server of servers) await server.stop();
+  await stopFreshServers();
   if (ctx) await cleanup(ctx);
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -341,7 +340,6 @@ it(
   "takes a write the server applied before it moved to another contract version as accepted, and never writes it again",
   async () => {
     const server = await bootFreshServer("release-key-contract");
-    servers.push(server);
     const call = (method: string, path: string, body?: unknown) =>
       fetch(`${server.apiUrl}${path}`, {
         method,

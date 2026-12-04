@@ -1163,6 +1163,7 @@ describe("identity", () => {
         timeout: 20_000,
         interval: 100,
       });
+      // A pass that finds nothing runs only while nothing else changes: a later file sent at once would take its place.
       await pastSilentTurns(3_000);
       quiet = watching.stdout;
       put(harness, "later.md", "---\ntitle: Later\n---\nallowed\n");

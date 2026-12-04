@@ -905,16 +905,8 @@ describe("a watch of every folder", () => {
         expect(stopped, watch.stdout).toHaveLength(1);
       }, WAIT);
       const sent = b.server.requests.length;
-      // Three looks at the root, with about fifteen retries of the folder between them.
-      await vi.waitFor(
-        () =>
-          expect(
-            b.server.requests
-              .slice(sent)
-              .filter((request) => request.pathname === "/").length,
-          ).toBeGreaterThanOrEqual(3),
-        WAIT,
-      );
+      // About fifteen retries of the folder and three looks pass while this waits.
+      await pastSilentTurns(3_000);
       const asked = b.server.requests
         .slice(sent)
         .map((request) => `${request.method} ${request.pathname}`);

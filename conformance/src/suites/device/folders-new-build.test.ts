@@ -246,10 +246,18 @@ describe("a watch and a new build at the path it was started by", () => {
         ]),
       WAIT,
     );
-    // Several passes later, nothing has been sent again.
+    // A pass that would send either again has run once a later file has gone.
     await watching(harness, after);
-    await pastSilentTurns(1_000);
-    expect(sentTitles(harness).sort()).toEqual(["Held", "Made while ending"]);
+    put(harness, "Later.md", "---\ntitle: Later\n---\nafter the new build\n");
+    await vi.waitFor(
+      () => expect(sentTitles(harness)).toContain("Later"),
+      WAIT,
+    );
+    expect(sentTitles(harness).sort()).toEqual([
+      "Held",
+      "Later",
+      "Made while ending",
+    ]);
     expect(after.running()).toBe(true);
   });
 

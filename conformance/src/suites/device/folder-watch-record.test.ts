@@ -278,12 +278,14 @@ describe("the record of folder watches", () => {
         expect(entry, `${watch.stdout}${watch.stderr}`).toBeDefined();
         expect(entry?.watching).toBe(true);
       }, WAIT);
-      // The watch's passes run while the page is held, and a later beat records what they found.
-      const beat = processOf(a, pid)?.heartbeat_at;
-      await vi.waitFor(
-        () => expect(processOf(a, pid)?.heartbeat_at).not.toBe(beat),
-        WAIT,
-      );
+      // Passes run while the page is held. By the third, two have ended, and the wait before it gave the record time to take up what they found.
+      await vi.waitFor(() => {
+        const usage = processOf(a, pid)?.usage;
+        expect(
+          (usage?.full_passes ?? 0) + (usage?.quick_passes ?? 0),
+          `${watch.stdout}${watch.stderr}`,
+        ).toBeGreaterThanOrEqual(3);
+      }, WAIT);
       const entry = entryOf(a, pid, a.dir);
       expect(
         entry?.problems ?? [],

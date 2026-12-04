@@ -666,6 +666,9 @@ describe("what a folder is", () => {
         timeout: 20_000,
         interval: 100,
       });
+      await laterPasses(harness);
+      // The watch goes on passing until a pass finds nothing, and every pass reads the settings file: only at rest does it have to hear the edit.
+      await pastSilentTurns(3_000);
       writeFileSync(
         settingsFile(harness),
         readFileSync(settingsFile(harness), "utf8").replace(
@@ -2425,6 +2428,7 @@ describe("files and items", () => {
         timeout: 20_000,
         interval: 100,
       });
+      await laterPasses(harness);
       put(
         harness,
         "other.md",
@@ -2475,6 +2479,7 @@ describe("files and items", () => {
         timeout: 20_000,
         interval: 100,
       });
+      await laterPasses(harness);
       put(harness, "other.md", "---\ntitle: Other\n---\nwritten beside it\n");
       // The witness: a pass ran, and sent a file, while the copy went on.
       await vi.waitFor(
@@ -5722,6 +5727,8 @@ describe("reading only what changed", () => {
     const updates = sentUpdates(made).length;
     const watching = made.folder.watch();
     try {
+      // The watch's first pass reads every file, so it must have ended before the edits.
+      await laterPasses(made);
       await pastSilentTurns(3_000);
       const kept = join(made.dir, "kept.md");
       // Staged outside the folder with the file's own time, and copied in by one `cp -p`, which writes in place and puts the time back at once: a pass between a write and a separate `touch` would see the time moved and read the file.
@@ -5828,6 +5835,7 @@ describe("a file's permission", () => {
         timeout: 20_000,
         interval: 100,
       });
+      await laterPasses(harness);
       chmodSync(join(harness.dir, "run.sh"), 0o644);
       chmodSync(join(harness.dir, "data.bin"), 0o755);
       await vi.waitFor(() => expect(sentUpdates(harness!)).toHaveLength(2), {
