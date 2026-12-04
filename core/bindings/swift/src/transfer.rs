@@ -281,6 +281,7 @@ impl From<ImportOptions> for transfer::Options {
                     .collect(),
                 time_zone: options.time_zone,
             },
+            links: Vec::new(),
         }
     }
 }
@@ -307,6 +308,8 @@ pub struct ColumnRoute {
 pub enum TransferMethod {
     Get,
     Post,
+    Patch,
+    Delete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -379,6 +382,8 @@ fn step_of(step: transfer::Step) -> Result<TransferStep, MarfaError> {
                 method: match request.method {
                     transfer::Method::Get => TransferMethod::Get,
                     transfer::Method::Post => TransferMethod::Post,
+                    transfer::Method::Patch => TransferMethod::Patch,
+                    transfer::Method::Delete => TransferMethod::Delete,
                 },
                 path: request.path,
                 query: request
@@ -581,8 +586,6 @@ pub struct TransferUndo {
     pub created_items: Vec<String>,
     /// The items that changed, whose earlier versions Marfa keeps.
     pub changed_items: Vec<ChangedItem>,
-    /// Records written whose answer was lost, for which nothing was kept.
-    pub unrecorded: u64,
 }
 
 /// What an import did, true at any point it stopped: every record is in exactly one place.
@@ -651,7 +654,6 @@ impl From<transfer::Report> for TransferReport {
                         after: item.after,
                     })
                     .collect(),
-                unrecorded: report.undo.unrecorded as u64,
             },
         }
     }
@@ -897,6 +899,7 @@ mod tests {
         sent: Vec<TransferRequest>,
         lose_the_next_write: bool,
         items_made: usize,
+        kept: Map<String, Value>,
     }
 
     impl Marfa {
@@ -923,7 +926,10 @@ mod tests {
                     reply(201, json!({ "item": { "id": body["id"] } }))
                 }
                 (TransferMethod::Post, path) if path.ends_with("/rows") => {
-                    assert!(request.idempotency_key.is_some());
+                    let key = request.idempotency_key.clone().unwrap();
+                    if let Some(kept) = self.kept.get(&key) {
+                        return reply(200, kept.clone());
+                    }
                     let mut results = Vec::new();
                     for op in body["operations"].as_array().unwrap() {
                         let id = op["id"].as_str().unwrap();
@@ -956,10 +962,12 @@ mod tests {
                         };
                         results.push(json!({ "id": id, "outcome": outcome }));
                     }
+                    let answer = json!({ "batch": "b1", "results": results });
+                    self.kept.insert(key, answer.clone());
                     if std::mem::take(&mut self.lose_the_next_write) {
                         return TransferAnswer::Lost;
                     }
-                    reply(200, json!({ "batch": "b1", "results": results }))
+                    reply(200, answer)
                 }
                 other => panic!("a request the API does not have: {other:?}"),
             }
@@ -1136,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_answer_is_settled_by_reading_and_nothing_is_sent_twice() {
+    fn a_lost_answer_is_settled_by_sending_again_under_its_key_and_nothing_is_written_twice() {
         let mut marfa = Marfa {
             lose_the_next_write: true,
             ..Marfa::default()
@@ -1146,7 +1154,7 @@ mod tests {
             .unwrap();
         let first = machine.start().unwrap();
         let report = drive(&machine, first, &mut marfa);
-        assert_eq!(writes(&marfa), 1, "the write was not sent again");
+        assert_eq!(writes(&marfa), 2, "the write was sent again under its key");
         assert_eq!(marfa.rows.len(), 2);
         assert_eq!(report.created, 2, "{report:?}");
         assert!(report.unsettled.is_empty());
