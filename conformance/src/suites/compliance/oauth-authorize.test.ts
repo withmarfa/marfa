@@ -931,7 +931,15 @@ describe("an app's own type namespace", () => {
       };
     };
     const forceDelete = async (path: string) => {
-      const gone = await fetch(`${server.apiUrl}${path}?force=true`, {
+      let query = "force=true";
+      if (path.startsWith("/types/")) {
+        const read = await fetch(`${server.apiUrl}${path}`, {
+          headers: working,
+        });
+        const { revision } = (await read.json()) as { revision: string };
+        query += `&revision=${encodeURIComponent(revision)}`;
+      }
+      const gone = await fetch(`${server.apiUrl}${path}?${query}`, {
         method: "DELETE",
         headers: working,
       });
