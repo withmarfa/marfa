@@ -11,11 +11,12 @@ use super::{
     local_refusal_reason,
 };
 use crate::Result;
-use crate::body::resolve::{self, Names, Paths, Resolved, Resolver, resolve_reference};
+use crate::body::resolve::{self, Names, Paths, Resolver};
 use crate::model::{Edge, EdgeDraft, EdgeEdit, EdgeOp, Item};
 use marfa_rules::body::{self as text, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::catalog::{EdgeType, End, WrittenFrom};
+use marfa_rules::resolve::{Resolved, resolve_reference};
 
 pub(super) struct EdgeWork {
     pub path: String,
@@ -94,35 +95,33 @@ impl Paths for BoundFiles {
 
 type Written = (Vec<(String, Value)>, Vec<Line>);
 
-impl Resolved {
-    fn settled(
-        self,
-        raw: &str,
-        name: &str,
-        reasons: &mut Vec<String>,
-        unresolved: &mut Unresolved<'_>,
-    ) -> Option<(String, Option<String>)> {
-        let why = match self {
-            Resolved::Found { id, r#type } => return Some((id, r#type)),
-            Resolved::Unmatched => {
-                unresolved.unmatched = true;
-                "matches no item".to_string()
-            }
-            Resolved::Ambiguous => {
-                unresolved.unmatched = true;
-                "matches more than one item; name one by its id, [[<id>]]".to_string()
-            }
-            Resolved::Waiting => {
-                unresolved.waiting = true;
-                "is looked up once the server can be asked".to_string()
-            }
-            Resolved::Unanswered(why) => {
-                format!("could not be looked up ({why}); name it by its id, [[<id>]]")
-            }
-        };
-        reasons.push(format!("[[{raw}]] in its {name} {why}"));
-        None
-    }
+fn settled(
+    resolved: Resolved,
+    raw: &str,
+    name: &str,
+    reasons: &mut Vec<String>,
+    unresolved: &mut Unresolved<'_>,
+) -> Option<(String, Option<String>)> {
+    let why = match resolved {
+        Resolved::Found { id, r#type } => return Some((id, r#type)),
+        Resolved::Unmatched => {
+            unresolved.unmatched = true;
+            "matches no item".to_string()
+        }
+        Resolved::Ambiguous => {
+            unresolved.unmatched = true;
+            "matches more than one item; name one by its id, [[<id>]]".to_string()
+        }
+        Resolved::Waiting => {
+            unresolved.waiting = true;
+            "is looked up once the server can be asked".to_string()
+        }
+        Resolved::Unanswered(why) => {
+            format!("could not be looked up ({why}); name it by its id, [[<id>]]")
+        }
+    };
+    reasons.push(format!("[[{raw}]] in its {name} {why}"));
+    None
 }
 
 struct Group<'t> {
@@ -455,7 +454,7 @@ impl Folder {
                     )
                 })?,
             };
-            match resolved.settled(raw, "body", &mut reasons, &mut unresolved) {
+            match settled(resolved, raw, "body", &mut reasons, &mut unresolved) {
                 Some((id, _)) if id == item_id => {}
                 Some((id, _)) if !named.contains(&id) => named.push(id),
                 Some(_) => {}
@@ -854,7 +853,7 @@ impl Folder {
                 self.resolve_typed(text, current, other_of, catalog, resolver, unresolved)
             })?;
             let Some((id, r#type)) =
-                resolved.settled(raw, &format!("{name} line"), reasons, unresolved)
+                settled(resolved, raw, &format!("{name} line"), reasons, unresolved)
             else {
                 stood_down = true;
                 continue;
@@ -925,7 +924,7 @@ impl Folder {
                 }
                 continue;
             }
-            let resolved = resolve_reference(&Typed::new(&raw), |text| {
+            let resolved = resolve_reference(&Typed::new(&raw), |text| -> Result<Resolved> {
                 if let Some(resolved) =
                     resolve::existing(&*self.core.conn()?, catalog, &BoundFiles, text, &references)?
                 {

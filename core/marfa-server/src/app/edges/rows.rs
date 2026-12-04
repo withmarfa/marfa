@@ -4,7 +4,7 @@ use marfa_rules::edges::{Graph, Link, OnDelete};
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 
-use super::Edge;
+use super::{Edge, placement_names};
 use crate::app::blobs::references;
 use crate::app::catalog::Catalog;
 use crate::app::query::{Reach, Sql};
@@ -54,6 +54,14 @@ pub(super) fn leaving(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Result
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
+pub(super) fn arriving(tx: &Transaction<'_>, id: &str, edge_type: &str) -> Result<Vec<Edge>> {
+    let mut statement = tx.prepare_cached(&format!(
+        "{EDGE} WHERE to_id = ?1 AND edge_type = ?2 ORDER BY created_at, id"
+    ))?;
+    let found = statement.query_map([id, edge_type], edge_of)?;
+    Ok(found.collect::<rusqlite::Result<_>>()?)
+}
+
 pub(super) fn touching(tx: &Transaction<'_>, id: &str) -> Result<Vec<Edge>> {
     let mut statement = tx.prepare_cached(&format!(
         "{EDGE} WHERE from_id = ?1 UNION ALL {EDGE} WHERE to_id = ?1 AND from_id <> ?1"
@@ -84,7 +92,7 @@ pub(super) fn insert(tx: &Transaction<'_>, edge: &NewEdge<'_>) -> Result<Edge> {
         edge.properties,
         edge.at
     ])?;
-    stored(tx, edge.id)
+    written(tx, edge.id)
 }
 
 pub(super) fn insert_restored(
@@ -107,7 +115,7 @@ pub(super) fn insert_restored(
         edge.at,
         updated_at
     ])?;
-    stored(tx, edge.id)
+    written(tx, edge.id)
 }
 
 pub(super) struct Landed<'a> {
@@ -129,7 +137,7 @@ pub(super) fn advance(tx: &Transaction<'_>, edge: &Edge, next: &Landed<'_>) -> R
         next.properties,
         next.at
     ])?;
-    stored(tx, &edge.id)
+    written(tx, &edge.id)
 }
 
 pub(super) fn delete(tx: &Transaction<'_>, edge: &Edge) -> Result<()> {
@@ -139,8 +147,13 @@ pub(super) fn delete(tx: &Transaction<'_>, edge: &Edge) -> Result<()> {
     Ok(())
 }
 
-fn stored(tx: &Transaction<'_>, id: &str) -> Result<Edge> {
-    by_id(tx, id)?.ok_or_else(|| Refusal::internal("a written edge is gone"))
+// Every insert and update of an edge ends here, so a placement's names follow its path.
+fn written(tx: &Transaction<'_>, id: &str) -> Result<Edge> {
+    let edge = by_id(tx, id)?.ok_or_else(|| Refusal::internal("a written edge is gone"))?;
+    if edge.edge_type == "in-folder" {
+        placement_names::keep(tx, edge.seq)?;
+    }
+    Ok(edge)
 }
 
 pub(super) fn count_of_type(tx: &Transaction<'_>, edge_type: &str) -> Result<i64> {

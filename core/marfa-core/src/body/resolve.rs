@@ -4,13 +4,13 @@ use std::sync::atomic::AtomicBool;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
-use super::embed::FILE_TYPE;
 use crate::folder::fields;
 use crate::http::{TITLE_LOOKUP_NAMES, TitledItem};
 use crate::{Core, Result, store};
 use marfa_rules::body::{Typed, is_id};
 use marfa_rules::catalog::Catalog;
-use marfa_rules::names::{self, folded, name_of, title_of};
+use marfa_rules::names::{self, folded};
+use marfa_rules::resolve::{FILE_TYPE, Referenced, Resolved, file_names};
 
 pub(crate) trait Paths {
     fn every(&self, conn: &Connection) -> Result<Vec<(String, String)>>;
@@ -144,32 +144,6 @@ impl Names {
         }
         Ok(found)
     }
-}
-
-fn file_names(path: &str) -> Vec<String> {
-    let stem = |text: &str| match text.rsplit_once('.') {
-        Some((stem, _)) if !stem.is_empty() && !stem.ends_with('/') => stem.to_string(),
-        _ => text.to_string(),
-    };
-    let mut names = vec![
-        path.to_string(),
-        stem(path),
-        name_of(path).to_string(),
-        title_of(path),
-    ];
-    names.iter_mut().for_each(|name| *name = folded(name));
-    names.sort();
-    names.dedup();
-    names
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum Resolved {
-    Found { id: String, r#type: Option<String> },
-    Unmatched,
-    Ambiguous,
-    Waiting,
-    Unanswered(String),
 }
 
 #[derive(Debug, Clone)]
@@ -531,9 +505,7 @@ pub(crate) fn answers_to(
 }
 
 /// An item in the bin answers to nothing, by id included; one outside the copy's slice still answers to its id.
-pub(crate) struct Others {
-    named: Vec<(String, BTreeSet<String>)>,
-}
+pub(crate) struct Others(Referenced);
 
 impl Others {
     pub fn load(
@@ -554,51 +526,34 @@ impl Others {
         paths: &dyn Paths,
         others: &[String],
     ) -> Result<Others> {
-        let mut named = Vec::new();
+        let mut referenced = Referenced::default();
         for other in others {
-            if named.iter().any(|(held, _): &(String, _)| held == other)
-                || store::in_bin(conn, other)?
-            {
+            if store::in_bin(conn, other)? {
                 continue;
             }
-            let mut names = BTreeSet::new();
-            if let Some(item) = store::item_by_id(conn, other)?
-                && let Some(title) = item
-                    .properties
+            let item = store::item_by_id(conn, other)?;
+            let title = item.as_ref().and_then(|item| {
+                item.properties
                     .get(fields::title_field(catalog, &item.r#type))
                     .and_then(Value::as_str)
-            {
-                names.insert(folded(title.trim()));
-            }
-            for path in paths.of(conn, other)? {
-                names.extend(file_names(&path));
-            }
-            named.push((other.clone(), names));
+            });
+            referenced.add(other, title, &paths.of(conn, other)?);
         }
-        Ok(Others { named })
+        Ok(Others(referenced))
     }
 
     pub fn named(&self, conn: &Connection, text: &str) -> Result<Option<Resolved>> {
-        let text = text.trim();
-        let wanted = folded(text);
-        let by_id = is_id(text);
-        let found: Vec<&String> = self
-            .named
-            .iter()
-            .filter(|(id, names)| text == id || !by_id && names.contains(&wanted))
-            .map(|(id, _)| id)
-            .collect();
-        Ok(match found.as_slice() {
-            [] => None,
-            [id] => {
-                let r#type = store::item_by_id(conn, id)?.map(|item| item.r#type);
-                Some(Resolved::Found {
-                    id: (*id).clone(),
-                    r#type,
-                })
+        Ok(match self.0.named(text) {
+            Some(Resolved::Found { id, .. }) => {
+                let r#type = store::item_by_id(conn, &id)?.map(|item| item.r#type);
+                Some(Resolved::Found { id, r#type })
             }
-            _ => Some(Resolved::Ambiguous),
+            other => other,
         })
+    }
+
+    pub fn among(&self, typed: &Typed) -> Option<Resolved> {
+        self.0.among(typed)
     }
 }
 
@@ -612,107 +567,9 @@ pub(crate) fn existing(
     Others::load(conn, catalog, paths, others)?.named(conn, text)
 }
 
-/// Keep both spellings until resolution: C# notes may be a whole title,
-/// and reading it as a heading on C must not quietly choose another item.
-pub(crate) fn resolve_reference(
-    typed: &Typed,
-    mut resolve: impl FnMut(&str) -> Result<Resolved>,
-) -> Result<Resolved> {
-    if typed.name.is_empty() {
-        return Ok(Resolved::Unmatched);
-    }
-    let found = resolve(&typed.name)?;
-    // An id is read as an id alone (`folder-documents/edge-id-read`), so what follows it
-    // cannot make it name another item.
-    if let Resolved::Found { id, .. } = &found
-        && typed.raw != typed.name
-        && !is_id(&typed.name)
-    {
-        match resolve(&typed.raw)? {
-            Resolved::Found { id: whole, .. } if whole != *id => return Ok(Resolved::Ambiguous),
-            Resolved::Ambiguous => return Ok(Resolved::Ambiguous),
-            Resolved::Waiting => return Ok(Resolved::Waiting),
-            Resolved::Unanswered(why) => return Ok(Resolved::Unanswered(why)),
-            _ => {}
-        }
-    }
-    Ok(found)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_body_reference_never_guesses_when_the_whole_name_is_unsettled() {
-        let typed = Typed::new("Note#part|shown");
-        for whole in [
-            Resolved::Ambiguous,
-            Resolved::Waiting,
-            Resolved::Unanswered("permission_denied".into()),
-            Resolved::Found {
-                id: "other".into(),
-                r#type: None,
-            },
-        ] {
-            let actual = resolve_reference(&typed, |text| {
-                Ok(if text == "Note" {
-                    Resolved::Found {
-                        id: "note".into(),
-                        r#type: None,
-                    }
-                } else {
-                    whole.clone()
-                })
-            })
-            .unwrap();
-            assert!(!matches!(actual, Resolved::Found { .. }));
-            if matches!(whole, Resolved::Waiting) {
-                assert!(matches!(actual, Resolved::Waiting));
-            }
-        }
-    }
-
-    #[test]
-    fn an_id_names_its_item_whatever_alias_follows_it() {
-        let id = "01a10ed5-92a0-73e0-96d2-32cc12d86082";
-        let actual = resolve_reference(&Typed::new(&format!("{id}|Shown")), |text| {
-            Ok(if text == id {
-                Resolved::Found {
-                    id: id.into(),
-                    r#type: None,
-                }
-            } else {
-                Resolved::Waiting
-            })
-        })
-        .unwrap();
-        assert!(matches!(actual, Resolved::Found { id: found, .. } if found == id));
-    }
-
-    #[test]
-    fn a_body_reference_keeps_the_target_when_its_suffix_is_unambiguous() {
-        for whole in [
-            Resolved::Unmatched,
-            Resolved::Found {
-                id: "note".into(),
-                r#type: None,
-            },
-        ] {
-            let actual = resolve_reference(&Typed::new("Note#part"), |text| {
-                Ok(if text == "Note" {
-                    Resolved::Found {
-                        id: "note".into(),
-                        r#type: None,
-                    }
-                } else {
-                    whole.clone()
-                })
-            })
-            .unwrap();
-            assert!(matches!(actual, Resolved::Found { id, .. } if id == "note"));
-        }
-    }
 
     #[test]
     fn an_id_answers_to_its_item_alone_whatever_another_is_titled() {
