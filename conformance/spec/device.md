@@ -1722,11 +1722,19 @@ When a device queues under `device/restored-kept` the trash of an item whose las
 
 ### `device/restored-trash-reaches`
 
-If the `cascade` and `with-hosts` edges a device's copy held before a hydration, or holds after it, lead at any depth from an item whose trash the device queues under `device/restored-kept` to what that trash would take and the copy does not show to be in the bin, then a device MUST queue the trash as a `trash_named_item`.
+If the `cascade` and `with-hosts` edges a device's copy held before a hydration, or holds after it, lead at any depth from an item whose trash the device queues under `device/restored-kept` to the to item of a `cascade` edge or the from item of a `with-hosts` edge that the copy does not show to be in the bin, then a device MUST queue the trash as a `trash_named_item`.
 
-**Reason:** an ordinary delete would take what another client's `POST /items/trash-named` left in place, or a child restored since the delete. A trash would take the to item of a `cascade` edge and the from item of a `with-hosts` edge, and the copy does not show to be in the bin an item it does not hold, or one a waiting write takes out of it.
+**Reason:** an ordinary delete would take what another client's `POST /items/trash-named` left in place, or a child restored since the delete. The device counts a `with-hosts` part even where another of its hosts stays out of the bin, so it errs toward `trash_named_item`. The copy does not show to be in the bin an item it does not hold, or one a waiting write takes out of it.
 
 **Tests:** `device/server-restored-live.test.ts › puts back another client's named-only trash as one, leaving the child and the part it left`, `› keeps a child its slice does not hold out of the bin when it puts back another client's named-only trash`, `› leaves a child restored after this device's ordinary delete out of the bin when it puts the delete back`.
+
+### `device/restored-trash-own-taken`
+
+When a device judges under `device/restored-trash-reaches` the trash of an item whose last trash or restore from this device was a `delete_item` or a move to the bin that the server answered in the last 30 days, a device MUST count as in the bin each item that no waiting write takes out of the bin and that its copy did not hold before the hydration, held there in the bin, or held there as last changed no later than that trash.
+
+**Reason:** that trash took the item's children and parts, but the copy shows them in the bin only once their events arrive, and never where its slice does not take them. Only a child the copy saw change after the trash came back out of the bin. The device knows when the server made the trash once a read or an event shows the item in the bin; before that, the copy has seen nothing after it, because the stream sends events in order.
+
+**Tests:** `device/server-restored-live.test.ts › puts back this device's ordinary delete as one where its slice holds no child the delete took`, `› puts back this device's ordinary delete as one where the stream had not shown what it took`, `› leaves a child restored after this device's ordinary delete out of the bin when it puts the delete back`.
 
 ### `device/restored-trash-ordinary`
 

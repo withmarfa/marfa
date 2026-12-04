@@ -611,10 +611,7 @@ pub(crate) fn reaching_out_of_bin(
         return Ok(reaching);
     }
     let (items, edges) = held_back(conn)?;
-    let states: HashMap<&str, ItemState> = items
-        .iter()
-        .map(|item| (item.id.as_str(), item.state))
-        .collect();
+    let held: HashMap<&str, &Item> = items.iter().map(|item| (item.id.as_str(), item)).collect();
     let modes: HashMap<String, String> = conn
         .prepare(
             "SELECT id, json_extract(json, '$.cascade_on_delete') FROM edge_types
@@ -647,13 +644,22 @@ pub(crate) fn reaching_out_of_bin(
                 THEN json_extract(t.json, '$.cascade_on_delete') END = 'with-hosts'",
     )?;
     let binned = |id: &str| -> Result<bool, CoreError> {
-        let state = match states.get(id) {
-            Some(state) => Some(*state),
+        let state = match held.get(id) {
+            Some(item) => Some(item.state),
             None => row_state(conn, id)?,
         };
         Ok(state == Some(ItemState::Trashed) && !leaving_bin(conn, id)?)
     };
+    let taken_by_own_delete = |id: &str, deleted_at: Option<i64>| -> Result<bool, CoreError> {
+        if leaving_bin(conn, id)? {
+            return Ok(false);
+        }
+        Ok(held.get(id).is_none_or(|item| {
+            item.state == ItemState::Trashed || !changed_after(item, deleted_at)
+        }))
+    };
     for &root in ids {
+        let own_delete = own_ordinary_delete(conn, root)?;
         let mut seen: HashSet<String> = HashSet::from([root.to_string()]);
         let mut next = vec![root.to_string()];
         'walk: while let Some(at) = next.pop() {
@@ -671,7 +677,11 @@ pub(crate) fn reaching_out_of_bin(
                 if !seen.insert(id.clone()) {
                     continue;
                 }
-                if !binned(&id)? {
+                let in_bin = match own_delete {
+                    Some(deleted_at) => taken_by_own_delete(&id, deleted_at)?,
+                    None => binned(&id)?,
+                };
+                if !in_bin {
                     reaching.insert(root.to_string());
                     break 'walk;
                 }
@@ -680,6 +690,32 @@ pub(crate) fn reaching_out_of_bin(
         }
     }
     Ok(reaching)
+}
+
+// No time means no event showed the delete, so by event order the copy saw nothing after it.
+fn own_ordinary_delete(conn: &Connection, id: &str) -> Result<Option<Option<i64>>, CoreError> {
+    if super::trashed_alone(conn, id)? {
+        return Ok(None);
+    }
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND answered_at >= ?2
+          ORDER BY answered_at DESC LIMIT 1",
+        params![id, now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)],
+    )?
+    .into_iter()
+    .next()
+    .map(|receipt| {
+        receipt
+            .updated_at
+            .and_then(|at| marfa_rules::time::read(&at).ok())
+    }))
+}
+
+fn changed_after(item: &Item, deleted_at: Option<i64>) -> bool {
+    deleted_at.is_some_and(|deleted_at| {
+        marfa_rules::time::read(&item.updated_at).is_ok_and(|changed| changed > deleted_at)
+    })
 }
 
 fn row_state(conn: &Connection, id: &str) -> Result<Option<ItemState>, CoreError> {
@@ -1148,24 +1184,30 @@ mod tests {
     }
 
     fn row(conn: &Connection, id: &str, state: &str) {
-        let item = testing::wire_item(
-            id,
-            "core.note",
-            state,
-            "2026-01-01T00:00:00Z",
-            serde_json::json!({}),
-        );
+        row_at(conn, id, state, "2026-01-01T00:00:00Z");
+    }
+
+    fn row_at(conn: &Connection, id: &str, state: &str, updated_at: &str) {
+        let item = testing::wire_item(id, "core.note", state, updated_at, serde_json::json!({}));
         store::upsert_item(conn, &item, None, &Default::default()).unwrap();
     }
 
-    fn link(conn: &Connection, from: &str, edge_type: &str, to: &str) {
-        let id = format!("{from} {edge_type} {to}");
-        store::upsert_edge(conn, &testing::wire_edge(&id, from, to, edge_type)).unwrap();
+    fn removal(conn: &Connection, id: &str, updated_at: Option<&str>) {
+        let write_id = format!("delete {id}");
+        keep(
+            conn,
+            &write_id,
+            Subject::Item,
+            id,
+            Some(1),
+            updated_at,
+            true,
+            now_millis(),
+        )
+        .unwrap();
     }
 
-    #[test]
-    fn a_trash_reaches_out_of_the_bin_through_cascades_and_parts_at_any_depth() {
-        let conn = testing::conn();
+    fn reach_catalog(conn: &Connection) {
         let edge_type = |id: &str, mode: &str| {
             serde_json::json!({ "id": id, "label": id, "reverse_label": id,
                 "cardinality": "many-to-many", "from_type_constraints": ["*"],
@@ -1180,7 +1222,18 @@ mod tests {
                 edge_type("cites", "orphan"),
             ],
         };
-        store::replace_catalog(&conn, &catalog).unwrap();
+        store::replace_catalog(conn, &catalog).unwrap();
+    }
+
+    fn link(conn: &Connection, from: &str, edge_type: &str, to: &str) {
+        let id = format!("{from} {edge_type} {to}");
+        store::upsert_edge(conn, &testing::wire_edge(&id, from, to, edge_type)).unwrap();
+    }
+
+    #[test]
+    fn a_trash_reaches_out_of_the_bin_through_cascades_and_parts_at_any_depth() {
+        let conn = testing::conn();
+        reach_catalog(&conn);
         for (id, state) in [
             ("deep", "trashed"),
             ("deep-child", "trashed"),
@@ -1243,5 +1296,61 @@ mod tests {
             reaching,
             ["asked-back", "deep", "host", "unheld", "unlinked"]
         );
+    }
+
+    #[test]
+    fn this_devices_own_delete_took_what_the_copy_never_saw_come_back() {
+        let conn = testing::conn();
+        reach_catalog(&conn);
+        let before = "2026-01-01T00:00:00Z";
+        let after = "2026-03-01T00:00:00Z";
+        for (id, state, at) in [
+            ("own", "trashed", before),
+            ("own-child", "active", before),
+            ("own-part", "archived", before),
+            ("own-binned", "trashed", after),
+            ("back", "trashed", before),
+            ("back-child", "active", after),
+            ("untimed", "trashed", before),
+            ("untimed-child", "active", after),
+            ("asked", "trashed", before),
+            ("asked-child", "trashed", before),
+            ("named", "trashed", before),
+            ("other", "trashed", before),
+        ] {
+            row_at(&conn, id, state, at);
+        }
+        for (from, edge_type, to) in [
+            ("own", "holds", "own-child"),
+            ("own-part", "part-of", "own"),
+            ("own", "holds", "own-binned"),
+            ("own", "holds", "own-unheld"),
+            ("back", "holds", "back-child"),
+            ("untimed", "holds", "untimed-child"),
+            ("asked", "holds", "asked-child"),
+            ("named", "holds", "named-unheld"),
+            ("other", "holds", "other-unheld"),
+        ] {
+            link(&conn, from, edge_type, to);
+        }
+        let deleted = "2026-02-01T00:00:00Z";
+        for id in ["own", "back", "asked", "named"] {
+            removal(&conn, id, Some(deleted));
+        }
+        removal(&conn, "untimed", None);
+        store::note_trash_scope(&conn, "named", WriteKind::TrashNamedItem).unwrap();
+        hold_copy(&conn).unwrap();
+        for item in held_back(&conn).unwrap().0 {
+            row(&conn, &item.id, "active");
+        }
+        queued(&conn, WriteKind::RestoreItem, "asked-child", None);
+
+        let roots = ["own", "back", "untimed", "asked", "named", "other"];
+        let mut reaching: Vec<String> = reaching_out_of_bin(&conn, &roots)
+            .unwrap()
+            .into_iter()
+            .collect();
+        reaching.sort();
+        assert_eq!(reaching, ["asked", "back", "named", "other"]);
     }
 }

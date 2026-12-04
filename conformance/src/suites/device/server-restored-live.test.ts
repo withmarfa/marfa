@@ -1124,6 +1124,72 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
+    "puts back this device's ordinary delete as one where its slice holds no child the delete took",
+    async () => {
+      const w = await world("restored-ordinary-unheld");
+      const held = await note(w.client(), "project");
+      const made = await w.client().createItem({
+        type: "core.task",
+        tier: "library",
+        properties: { title: "taken task" },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const task = made.data.item.id;
+      await parentOf(w.client(), held.id, task);
+      value(await w.device.catchUp());
+      expect((await w.device.get(task)).ok).toBe(false);
+      const image = await w.original.image();
+      value(await w.device.deleteItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+      expect((await w.client().getItem(task)).status).toBe(404);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["delete_item", held.id]]);
+      expect(await title(w.client(), task)).toBe("taken task");
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect((await w.client().getItem(held.id)).status).toBe(404);
+      expect((await w.client().getItem(task)).status).toBe(404);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back this device's ordinary delete as one where the stream had not shown what it took",
+    async () => {
+      const w = await world("restored-ordinary-unstreamed");
+      const held = await note(w.client(), "project");
+      const child = await note(w.client(), "taken child");
+      await parentOf(w.client(), held.id, child.id);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.deleteItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      expect((await w.client().getItem(child.id)).status).toBe(404);
+      // No catch-up: the copy shows the child out of the bin until the cascade's events arrive.
+      expect(
+        value(await w.device.list({ state: "trashed" })).map((item) => item.id),
+      ).toEqual([held.id]);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["delete_item", held.id]]);
+      expect(await title(w.client(), child.id)).toBe("taken child");
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect((await w.client().getItem(held.id)).status).toBe(404);
+      expect((await w.client().getItem(child.id)).status).toBe(404);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "keeps a file attached since the backup, with an upload of the bytes the restored server lacks",
     async () => {
       const w = await world("restored-upload", {}, ["core.note", "core.file"]);
