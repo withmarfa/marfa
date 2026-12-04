@@ -968,6 +968,38 @@ When a batch applies a `put` or a `patch` to a row the table held before the bat
 
 **Tests:** `compliance/table-rows-version.test.ts › answers a row's version on a read and a page, with or without columns, and in a batch's results`.
 
+### `tables/row-fingerprint`
+
+When the server answers a row's `version` to a credential that `versions/fingerprint-disclosure` lets it answer the row's fingerprint to, the server MUST answer the row's `fingerprint` beside it.
+
+**Reason:** a row's version is given from the time and the versions the server holds (`tables/row-version-time`), and neither survives a restore or a clock set back with certainty, so a reader tells the values it read from other values under the same number by the fingerprint. This covers a read, a page, a batch's results, a replayed answer and an event.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers a row's fingerprint, the digest of every value it holds, on a batch, a read and a page, whatever columns a read names`, `› replays a row batch under its Idempotency-Key with the fingerprints the first answer carried`, `› carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`.
+
+### `tables/row-fingerprint-values`
+
+The server MUST answer as a row's `fingerprint` the fingerprint, computed as `versions/fingerprint-bytes` states with the kind `row`, of the object of every value the row holds in `values`, whatever `columns` the read names.
+
+**Reason:** `refs` is derived from the values, and the `columns` a read names chooses what is answered, not what the row holds.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers a row's fingerprint, the digest of every value it holds, on a batch, a read and a page, whatever columns a read names`.
+
+### `tables/row-fingerprint-withheld`
+
+When the server answers a row that holds a value it would withhold from the credential on a read of the whole row, the server MUST answer the row's `fingerprint` as `null`, whatever `columns` the read names.
+
+**Reason:** a fingerprint of values that include one the key may not read would let the key test a guess at that value. The server judges the row's whole values, not the `withheld` list of the answer, which names only the columns the read asked for, and a batch's results carry no such list. This holds for the row a `put` leaves holding a value it kept for the key (`tables/rows-withheld-put-kept`).
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers a null fingerprint for a row holding a value the key may not read, whatever columns it names, in a read, a page and a batch`.
+
+### `tables/row-previous-fingerprint`
+
+When a batch answers `previous_version` for an operation, the server MUST answer beside it, as `previous_fingerprint`, the fingerprint the row had before the batch, or `null` where the row then held a value it would withhold from the writing key.
+
+**Reason:** the fingerprint of the row before the batch and that of the row after it are two states, and each is answered only where the key may read it all (`versions/fingerprint-disclosure`). A writer learns from the pair whether the row it changed held what it read.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers a row's fingerprint, the digest of every value it holds, on a batch, a read and a page, whatever columns a read names`, `› answers a null fingerprint for a row holding a value the key may not read, whatever columns it names, in a read, a page and a batch`.
+
 ## Deleting a row by its version
 
 A `delete` may name in `version` the version of the row its writer read, so the delete removes only the state the writer saw.

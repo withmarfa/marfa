@@ -276,6 +276,207 @@ When snapshots are left out of a page of `GET /items/{id}/versions`, the server 
 
 **Tests:** `compliance/version-reach.test.ts › pages the history and fills a page past what the key may not read`.
 
+## The fingerprint of a version
+
+A fingerprint is a SHA-256 digest of a canonical encoding of what a version counts. The encoding is of the value the server stores in each field, so the key order, whitespace and number spellings a value was sent or archived in do not change it, while a value the server stores as something other than what it was sent has the fingerprint of what it stores. The same encoding gives the fingerprint of an edge (`edges/fingerprint-fields`) and of a row (`tables/row-fingerprint-values`). A fingerprint discloses all the content it is a digest of, because short or guessable content can be found from it, so the server answers it only to a credential that may read all of that content.
+
+### `versions/fingerprint-item`
+
+When the server answers an item's `version` in an answer other than one `versions/fingerprint-summary` names, the server MUST carry beside it a `fingerprint` member holding the item's fingerprint, or `null` where `versions/fingerprint-disclosure` or `versions/fingerprint-unfilled-null` withholds it.
+
+**Reason:** a reader that holds a version and its fingerprint can tell the state it read from another state under the same number, which a server restored to an earlier point gives. This covers a read, a listing, the answer to a write, a bulk entry's result, a live or replayed event, a hydration, the `current` and `ancestor` of a `409`, and a replayed answer (`versions/fingerprint-replay`). The member is there whether or not it holds a value, so a reader tells a withheld fingerprint from an answer that never carries one.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers an item's fingerprint, the digest of its type, tier, occurred_at, source_id and properties, on its create, read, listing and hydration`, `› replays a create under its Idempotency-Key with the fingerprint the first answer carried, after the item has moved on`, `› carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`.
+
+### `versions/fingerprint-disclosure`
+
+The server MUST NOT answer the fingerprint of a version of an item, an edge or a row to a credential unless that credential may read, at that version, every field the fingerprint is a digest of, whatever projection, event filter or answer shape the request asks for.
+
+**Reason:** a fingerprint discloses the content it is a digest of. The server judges this on the version's whole content before it applies a projection, the filter of an event stream or the shape of an answer, so a read that asks for fewer fields, an event, a batch result and a `409` carry a fingerprint only where the credential may read every field it covers, and a read that asks for fewer fields carries one where the credential may read them all.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers no fingerprint of a snapshot whose type the key may not read, in any answer`, `› answers a null fingerprint for a row holding a value the key may not read, whatever columns it names, in a read, a page and a batch`, `› carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`.
+
+### `versions/fingerprint-summary`
+
+The server MUST NOT carry a `fingerprint` member in an answer of `GET /items/summaries`, in an answer of an owner trash operation, or in the `current` of a `409` either of them gives.
+
+**Reason:** these answers name an item without its content by design (`search-and-filters/owner-summaries-projection`, `items/owner-trash-content-boundary`), and a fingerprint would disclose it whatever the credential may read. They are named by the answer, not by the fields it happens to hold, so every implementation gives one shape.
+
+**Tests:** `compliance/item-summaries.test.ts › carries no fingerprint on a summary of an item a key is answered one for`, `compliance/owner-trash.test.ts › carries no fingerprint in an answer to an owner trash action, the current summary of a stale version included`.
+
+### `versions/fingerprint-fields`
+
+The server MUST answer as an item's `fingerprint` the fingerprint of the `type`, `tier`, `occurred_at`, `source_id` and `properties` it stores at the version answered beside it, and of nothing else.
+
+**Reason:** these are the fields whose change moves the version (`versions/update-step`). Tags, extensions, the state, edges, `updated_at` and the writer move no version (`versions/metadata-keeps-version`, `versions/state-keeps-version`), so they leave the fingerprint as it is. Whatever path makes a version, a create, an update, a merge, a resolution, a conflicted copy, a move to another type, a job or a restore, the fingerprint is that of what it stored.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers an item's fingerprint, the digest of its type, tier, occurred_at, source_id and properties, on its create, read, listing and hydration`, `› keeps an item's fingerprint when only its tags or its state change, and moves it with a property`, `› tells a property holding null from an absent one, and not keys sent in another order or a time sent with an offset`.
+
+### `versions/fingerprint-snapshot`
+
+When the server answers a snapshot, the server MUST carry as its `fingerprint` the fingerprint of the `type`, `tier`, `occurred_at`, `source_id` and `properties` the snapshot records.
+
+**Tests:** `compliance/version-fingerprints.test.ts › gives version 3 of an item written A, then B, then A again the fingerprint of version 1, and each snapshot the fingerprint its version had`.
+
+### `versions/fingerprint-same-version`
+
+The server MUST answer one `fingerprint` for a version of an item, as the item while it holds that version and as the snapshot once it has left it.
+
+**Reason:** the item at a version and the snapshot of that version are one state, so a writer's base is found in the history by the number and the fingerprint it holds.
+
+**Tests:** `compliance/version-fingerprints.test.ts › gives version 3 of an item written A, then B, then A again the fingerprint of version 1, and each snapshot the fingerprint its version had`.
+
+### `versions/fingerprint-form`
+
+The server MUST answer a `fingerprint` as the scheme number `1`, a colon, and the 64 lowercase hexadecimal digits of the SHA-256 digest of the bytes `versions/fingerprint-bytes` gives.
+
+**Reason:** the scheme number tells a later encoding from this one. A fingerprint is compared whole, so no reader decodes it.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers an item's fingerprint, the digest of its type, tier, occurred_at, source_id and properties, on its create, read, listing and hydration`.
+
+## How a fingerprint is encoded
+
+Scheme 1 encodes each value as one ASCII tag byte, then, for a value that has one, its length or count, then its body:
+
+| Value   | Bytes                                                                                                                                                                    |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `null`  | `n`                                                                                                                                                                      |
+| `true`  | `t`                                                                                                                                                                      |
+| `false` | `f`                                                                                                                                                                      |
+| number  | `d`, the length of the number's text in bytes, then the text in ASCII                                                                                                    |
+| string  | `s`, the length of the string's UTF-8 encoding in bytes, then that encoding                                                                                              |
+| array   | `a`, the number of elements, then the encoding of each element in the array's order                                                                                      |
+| object  | `o`, the number of members, then, for each member in ascending order of its key's UTF-8 bytes, the encoding of the key as a string followed by the encoding of its value |
+
+Each letter is the one ASCII byte it names, and each length and count is an unsigned 64-bit big-endian integer.
+
+### `versions/fingerprint-bytes`
+
+The server MUST compute a fingerprint over the encoding of the kind, the string `item`, `edge` or `row`, followed by the encoding of the version's content, encoding each value as the table this section opens with gives.
+
+**Reason:** each value carries its kind and its length, so no two values share an encoding and no field runs into the next. Two implementations, the server's and any that checks it, hash the same bytes only if the bytes are stated.
+
+**Tests:** `compliance/version-fingerprints-restore.test.ts › gives each restored item and an edge between restored items the fingerprint of the contract's table`, `compliance/version-fingerprints.test.ts › answers an item's fingerprint, the digest of its type, tier, occurred_at, source_id and properties, on its create, read, listing and hydration`.
+
+### `versions/fingerprint-content`
+
+When the server computes an item's fingerprint, the server MUST encode the item's content as an object of exactly the members `type`, `tier`, `occurred_at`, `source_id` and `properties`, each `null` where the item holds no value.
+
+**Reason:** the five fields are encoded whether or not they hold a value, so an item with no `source_id` differs from none in its other fields. Inside `properties`, a member that holds `null` is encoded and an absent one is not, so `{"due":null}` and `{}` have different fingerprints by design: the server holds a `null` on a property its type does not declare as the value it is (`items/create-null-optional`), and a reader tells the two apart.
+
+**Tests:** `compliance/version-fingerprints.test.ts › tells a property holding null from an absent one, and not keys sent in another order or a time sent with an offset`.
+
+### `versions/fingerprint-stored`
+
+When the server computes a fingerprint, the server MUST compute it from the value it stores in each field, and not from the bytes the value was sent, stored or archived in.
+
+**Reason:** a request body, the database and an archive line can spell one stored value in different ways: another key order, other whitespace, or `1`, `1.0`, `1e0` and `10E-1` for one number. A token the server parses into another value, such as an integer past 2^53 written with a fraction, which it stores as the nearest double, has the fingerprint of the double it stores.
+
+**Tests:** `compliance/version-fingerprints-restore.test.ts › gives a restored copy the source's fingerprints whatever order and spelling the lines use, never one a line names, and another for content the copy stores otherwise`, `compliance/version-fingerprints.test.ts › tells a property holding null from an absent one, and not keys sent in another order or a time sent with an offset`.
+
+### `versions/fingerprint-number`
+
+When the server encodes a number for a fingerprint, the server MUST encode as its text the exact decimal digits of a whole number it stores as an integer, and the text `items/property-number-kept` gives of a number it stores as a double.
+
+**Reason:** the server answers a stored double in the shortest digits that read back as it, so `1e21` encodes as `1e+21` and `-0` as `0`. A restore can store a whole number past 2^53 as an integer, which a write never does (`items/property-number-exact`), and two such numbers that one double rounds to are different values to every reader.
+
+**Tests:** `compliance/version-fingerprints-restore.test.ts › gives each restored item and an edge between restored items the fingerprint of the contract's table`, `› gives a restored copy the source's fingerprints whatever order and spelling the lines use, never one a line names, and another for content the copy stores otherwise`.
+
+### `versions/fingerprint-strings`
+
+When the server encodes a string for a fingerprint, the server MUST NOT normalize its Unicode code points.
+
+**Reason:** two strings that look alike but differ in code points are different values to a search, a file and a comparison.
+
+**Tests:** `compliance/version-fingerprints-restore.test.ts › gives each restored item and an edge between restored items the fingerprint of the contract's table`.
+
+### `versions/fingerprint-occurred-at`
+
+When the server encodes an item's `occurred_at` for a fingerprint, the server MUST encode it as the string `items/occurred-at-utc` gives of the time it stores.
+
+**Reason:** a time written with an offset and the same time a restore rewrote to UTC (`archive/restore-dates-utc`) name one instant.
+
+**Tests:** `compliance/version-fingerprints.test.ts › tells a property holding null from an absent one, and not keys sent in another order or a time sent with an offset`.
+
+## Where a fingerprint is kept and answered
+
+### `versions/fingerprint-reach`
+
+When the server leaves a snapshot out of an answer to a credential under `versions/reach-left-out` or `versions/reach-include`, the server MUST NOT answer that snapshot's fingerprint to that credential in any answer.
+
+**Reason:** a fingerprint is derived from the snapshot's properties, which the credential may not read, so it falls under the same reach as the properties (`versions/fingerprint-disclosure`). No `409` carries it either, since a snapshot the credential may not read is never answered as `ancestor` (`versions/ancestor-unreadable`).
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers no fingerprint of a snapshot whose type the key may not read, in any answer`.
+
+### `versions/fingerprint-upgrade`
+
+When the server opens a data directory whose items, snapshots, edges or rows hold no fingerprint, the server MUST give each the fingerprint of what it holds, in pages that let other requests through.
+
+**Reason:** a reader tells one state from another under the same number by the fingerprint, so no version the server holds stays without one after an upgrade, and a data directory of any size opens and answers at once rather than after a pass over every version. A kept answer and a kept event are records of what was sent, so they keep what they carried (`versions/fingerprint-replay`, `versions/fingerprint-event-kept`).
+
+**Tests:** `compliance/upgrade-fingerprint-fill.test.ts › answers requests while it fills, answers null for a version not yet filled, resumes after a restart, and fills as a second server on a copy fills`.
+
+### `versions/fingerprint-committed`
+
+When the server writes a version of an item, an edge or a row, the server MUST store that version's fingerprint in the same step, before it records the answer or the event that names the version.
+
+**Reason:** only a version from before the upgrade waits for `versions/fingerprint-upgrade`. A version written after it never answers `null` for want of a fill, so a kept answer and a kept event carry its fingerprint (`versions/fingerprint-replay`, `versions/fingerprint-event-kept`). This holds on every path that stores a version: a create, an update, a merge, a conflicted copy, an enrichment, a move to another type, a restore, an edge write, a batch of rows and an undo.
+
+**Tests:** `compliance/version-fingerprints.test.ts › carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`, `› replays a create under its Idempotency-Key with the fingerprint the first answer carried, after the item has moved on`, `› replays a row batch under its Idempotency-Key with the fingerprints the first answer carried`.
+
+### `versions/fingerprint-unfilled-null`
+
+While the server holds no fingerprint yet for a version of an item, an edge or a row that `versions/fingerprint-upgrade` has not reached, the server MUST answer that version's fingerprint as `null`.
+
+**Reason:** a reader that holds no fingerprint for a version compares it by number and time.
+
+**Tests:** `compliance/upgrade-fingerprint-fill.test.ts › answers requests while it fills, answers null for a version not yet filled, resumes after a restart, and fills as a second server on a copy fills`.
+
+### `versions/fingerprint-replay`
+
+When the server replays a kept answer under the same `Idempotency-Key`, the server MUST carry each fingerprint the first answer carried that `versions/fingerprint-disclosure` lets it answer to the credential that repeats the request, and no other.
+
+**Reason:** a replayed answer is evidence of the write the first request made, so it names the version and fingerprint that write made, even once that version's snapshot is thinned or the item has moved on, and the fingerprint is authorized afresh as the rest of the answer is (`items/replay-reauthorized`). An answer kept from before the server kept fingerprints carries none. The answer grants no access: the credential may read the version or it gets no fingerprint.
+
+**Tests:** `compliance/version-fingerprints.test.ts › replays a create under its Idempotency-Key with the fingerprint the first answer carried, after the item has moved on`, `› replays a row batch under its Idempotency-Key with the fingerprints the first answer carried`.
+
+### `versions/fingerprint-event-kept`
+
+When the server sends a kept event again, on a stream that resumes from an earlier position, the server MUST carry the fingerprint the event carried when the server first sent it, where `versions/fingerprint-disclosure` lets it answer that fingerprint to the stream's credential.
+
+**Reason:** an event says what a write made, so it keeps its fingerprint after the snapshot of that version is thinned. An event kept from before the server kept fingerprints carries `null`.
+
+**Tests:** `compliance/version-fingerprints.test.ts › carries on a resumed stream the fingerprint each kept event carried when it was first sent, after the item has moved on`.
+
+## Fingerprints to check an encoding against
+
+The item contents differ from the first row only where a row says. Each content is written as JSON, and a number in it is the value the server stores, so `9007199254740993` is an integer a restore kept and `1e+21` a double.
+
+| Kind   | Content                                                                                                                                     | Fingerprint                                                          |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `item` | `{"type":"core.note","tier":"library","occurred_at":"2026-01-02T03:04:05.006Z","source_id":null,"properties":{"title":"Hello","body":""}}`  | `1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124` |
+| `item` | The same, with the members of `properties` in the order `body`, `title`                                                                     | `1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124` |
+| `item` | The same, with `"due":null` added to `properties`                                                                                           | `1:899aa9be176f1efb6f499a0bb4bb65e66caaec24efcbbc8b28ca70cb0ece1057` |
+| `item` | The same, with `properties` of `{"count":1}`                                                                                                | `1:57a159015f6593250733c867fd042b0c3dc8d3cec26a94041556e7c116e2b94c` |
+| `item` | The same, with `properties` of `{"count":9007199254740993}`, stored as an integer                                                           | `1:42b002934b6df48b5467ce4fd44b5aae168411fb64a088f1af6b1e68f1319eef` |
+| `item` | The same, with `properties` of `{"count":9007199254740992}`                                                                                 | `1:800c9283617289d29b8d4ba31f5302203333e32fa768e461de4564e7823a3e16` |
+| `item` | The same, with `"source_id":"ext-1"` and `properties` of `{"title":"Café","tags":["b","a"]}`, the `é` as U+00E9                             | `1:ae6e6597c3f540c3777634176bd1a6f2accd2cd3e87897d90afd33dfc35e38f5` |
+| `item` | The same, the `é` as U+0065 followed by U+0301                                                                                              | `1:f745c958d90ff16f427c0b92036af999503ae03ba2943df8987a1fae64465d0d` |
+| `edge` | `{"edge_type":"parent-of","from_id":"0190a5b0-0000-7000-8000-000000000001","to_id":"0190a5b0-0000-7000-8000-000000000002","properties":{}}` | `1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9` |
+| `row`  | `{"name":"Ada","score":1e+21,"ok":true}`                                                                                                    | `1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42` |
+| `item` | The first row, with `properties` of `{"count":-42,"ratio":-0.5}`, `-42` stored as an integer and `-0.5` as a double                         | `1:f97c12834d7345020a72f1b6b0e4a218469e91d86c91f83bc579a0383b24e128` |
+| `item` | The first row, with `properties` of `{"meta":{"list":[[1,"x"],{"k":null}],"flag":false}}`                                                   | `1:7e6b13e996bf57d05568d56de097c3912025f1408d4f85da1b8cb14a4496a731` |
+| `item` | The first row, with `properties` of `{"list":[],"map":{},"text":""}`                                                                        | `1:58d5aa769baf7bb09cbca2eedc2a5301c87931586933bf1a583ac9fa1a8796dd` |
+| `item` | The first row, with `properties` of `{"title":"😀 note"}`, the `😀` as U+1F600, four bytes in UTF-8                                         | `1:488753d6dd3d955224f29c15076c0c48fb8e0d1aefb47d5b00b9df4da8699044` |
+
+### `versions/fingerprint-vectors`
+
+When the server computes the fingerprint of a content the table this section opens with names, the server MUST give the fingerprint the table gives for it.
+
+**Reason:** the table fixes scheme 1, so the server and any implementation that checks it agree byte for byte. A content in it need not be one any type would take.
+
+**Tests:** `compliance/version-fingerprints-restore.test.ts › gives each restored item and an edge between restored items the fingerprint of the contract's table`, `compliance/version-fingerprints.test.ts › answers a row's fingerprint, the digest of every value it holds, on a batch, a read and a page, whatever columns a read names`.
+
 ## Who wrote a version
 
 A version's writer is the sign-in whose request wrote it: the owner's browser session, an app, a key or the private local command. The server takes it from the request's credential when it writes the version and keeps it with the version.

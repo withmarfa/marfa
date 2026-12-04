@@ -532,6 +532,26 @@ If `PATCH /edges/{id}` moves no end and names no `properties`, then the server M
 
 **Tests:** `compliance/edge-move.test.ts › refuses an update that moves no end and names no properties`.
 
+## The fingerprint of an edge
+
+An edge's fingerprint is computed as an item's is (`versions/fingerprint-form` to `versions/fingerprint-strings`).
+
+### `edges/fingerprint`
+
+When the server answers an edge's `version` to a credential that `versions/fingerprint-disclosure` lets it answer the edge's fingerprint to, the server MUST answer the edge's `fingerprint` beside it.
+
+**Reason:** a server restored to an earlier point can hold another edge content under the number a reader holds. This covers a read, a listing, the answer to a write, a bulk entry's result, an event, a hydration, inline edges on an item, a replayed answer and the `current` of a `409`.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers an edge's fingerprint, the digest of its edge_type, from_id, to_id and properties, on its create, read, inline read and move`, `› carries the fingerprint on an item, an edge and a rows event, and null for a row the stream's key may not read whole`.
+
+### `edges/fingerprint-fields`
+
+The server MUST answer as an edge's `fingerprint` the fingerprint of the `edge_type`, `from_id`, `to_id` and `properties` it answers beside it, and of nothing else.
+
+**Reason:** these are what a write changes when it moves the edge's version. A move of an end changes `from_id` or `to_id`, and an update of `properties` changes `properties`, so each gives another fingerprint.
+
+**Tests:** `compliance/version-fingerprints.test.ts › answers an edge's fingerprint, the digest of its edge_type, from_id, to_id and properties, on its create, read, inline read and move`.
+
 ## Moving an end of an edge
 
 A move changes the `from_id` or the `to_id` of an edge in place, so a child changes parent, a message its thread and a successor its predecessor in one write.
