@@ -126,14 +126,19 @@ pub(crate) fn fill_fingerprints(
     let mut last = None;
     let mut filled = Vec::new();
     let mut statement = tx.prepare_cached(
-        "SELECT table_seq, id, fingerprint IS NULL, json(body) FROM table_rows \
+        "SELECT table_seq, id, fingerprint IS NULL, \
+         CASE WHEN json_valid(body, 8) THEN json(body) END FROM table_rows \
          WHERE (table_seq, id) > (?1, ?2) ORDER BY table_seq, id LIMIT ?3",
     )?;
     let mut found = statement.query(params![after.0, after.1, limit])?;
     while let Some(row) = found.next()? {
         let at: (i64, String) = (row.get(0)?, row.get(1)?);
         if row.get::<_, bool>(2)? {
-            match object_of(&row.get::<_, String>(3)?) {
+            let body: Option<String> = row.get(3)?;
+            match body.as_deref().map_or_else(
+                || Err(Refusal::internal("a stored row does not read")),
+                object_of,
+            ) {
                 Ok(values) => filled.push((at.clone(), fingerprint::row(&values))),
                 Err(refusal) => tracing::warn!(
                     code = refusal.code.wire(),

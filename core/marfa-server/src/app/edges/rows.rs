@@ -45,7 +45,8 @@ pub(crate) fn fill_fingerprints(
     let mut last = None;
     let mut filled = Vec::new();
     let mut statement = tx.prepare_cached(
-        "SELECT seq, fingerprint IS NULL, edge_type, from_id, to_id, json(properties) \
+        "SELECT seq, fingerprint IS NULL, edge_type, from_id, to_id, \
+         CASE WHEN json_valid(properties, 8) THEN json(properties) END \
          FROM edges WHERE seq > ?1 ORDER BY seq LIMIT ?2",
     )?;
     let mut found = statement.query(params![after, limit])?;
@@ -55,12 +56,18 @@ pub(crate) fn fill_fingerprints(
         if !row.get::<_, bool>(1)? {
             continue;
         }
-        match content_digest(
-            &row.get::<_, String>(2)?,
-            &row.get::<_, String>(3)?,
-            &row.get::<_, String>(4)?,
-            &row.get::<_, String>(5)?,
-        ) {
+        let properties: Option<String> = row.get(5)?;
+        let digest = properties
+            .ok_or_else(|| Refusal::internal("an edge's properties do not read"))
+            .and_then(|properties| {
+                content_digest(
+                    &row.get::<_, String>(2)?,
+                    &row.get::<_, String>(3)?,
+                    &row.get::<_, String>(4)?,
+                    &properties,
+                )
+            });
+        match digest {
             Ok(digest) => filled.push((at, digest)),
             Err(refusal) => tracing::warn!(
                 code = refusal.code.wire(),

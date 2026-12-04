@@ -132,13 +132,15 @@ pub(crate) fn fill_fingerprints(
     let (select, update) = if snapshots {
         (
             "SELECT rowid, fingerprint IS NULL, type, tier, occurred_at, source_id, \
-             json(properties) FROM item_versions WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+             CASE WHEN json_valid(properties, 8) THEN json(properties) END \
+             FROM item_versions WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
             "UPDATE item_versions SET fingerprint = ?2 WHERE rowid = ?1",
         )
     } else {
         (
             "SELECT seq, fingerprint IS NULL, type, tier, occurred_at, source_id, \
-             json(properties) FROM items WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+             CASE WHEN json_valid(properties, 8) THEN json(properties) END \
+             FROM items WHERE seq > ?1 ORDER BY seq LIMIT ?2",
             "UPDATE items SET fingerprint = ?2 WHERE seq = ?1",
         )
     };
@@ -153,13 +155,19 @@ pub(crate) fn fill_fingerprints(
             continue;
         }
         let source_id: Option<String> = row.get(5)?;
-        match content_digest(
-            &row.get::<_, String>(2)?,
-            &row.get::<_, String>(3)?,
-            &row.get::<_, String>(4)?,
-            source_id.as_deref(),
-            &row.get::<_, String>(6)?,
-        ) {
+        let properties: Option<String> = row.get(6)?;
+        let digest = properties
+            .ok_or_else(|| Refusal::internal("stored properties do not read"))
+            .and_then(|properties| {
+                content_digest(
+                    &row.get::<_, String>(2)?,
+                    &row.get::<_, String>(3)?,
+                    &row.get::<_, String>(4)?,
+                    source_id.as_deref(),
+                    &properties,
+                )
+            });
+        match digest {
             Ok(digest) => filled.push((at, digest)),
             Err(refusal) => tracing::warn!(
                 code = refusal.code.wire(),
