@@ -64,7 +64,7 @@ pub fn resolve_reference<E>(
 }
 
 /// The items an item already references, which a link in its body names before any other.
-/// An item in the bin is never added, so it answers to nothing, by id included.
+/// Add no item in the bin: one there answers to nothing, by id included.
 #[derive(Debug, Default)]
 pub struct Referenced {
     named: Vec<(String, BTreeSet<String>)>,
