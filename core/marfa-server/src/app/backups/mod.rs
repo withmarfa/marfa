@@ -47,7 +47,7 @@ use records::{
     State, files_waiting, forget_refused, hold, newest_backup, reconcile, record_failure,
     record_put, refuse, refused, settle, state,
 };
-pub use records::{changes, held};
+pub use records::{changes, held, put_back_changes};
 use stock::Stock;
 use wording::counted;
 

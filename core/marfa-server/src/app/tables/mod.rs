@@ -12,6 +12,7 @@ mod undo;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use marfa_rules::fingerprint::Digest;
 use marfa_rules::number;
 use marfa_rules::rows;
 use marfa_rules::schema::Registry;
@@ -23,15 +24,16 @@ use uuid::Uuid;
 use super::App;
 use super::access::Caller;
 use super::catalog::{self, Catalog, Snapshot};
-use super::idempotency::{self, Claim};
+use super::idempotency::{self, Claim, Need};
 use super::items::write::Done;
-use super::items::{self, Host};
+use super::items::{self, Host, answered_digest};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use keys::Keyed;
 use search::Searched;
 use sort_key::Sorted;
 use store::Held;
+pub(crate) use store::fill_fingerprints;
 
 pub use events::{ROWS_CHANGED, judged as judged_event};
 pub use groups::groups;
@@ -268,14 +270,28 @@ pub(crate) enum Changed {
         values: Map<String, Value>,
         refs: Map<String, Value>,
         version: i64,
+        fingerprint: Digest,
     },
     Deleted,
+}
+
+#[derive(Clone, Copy)]
+struct Stamped {
+    version: i64,
+    fingerprint: Option<Digest>,
+}
+
+impl Stamped {
+    fn answer(self, result: &mut Value, version: &str, fingerprint: &str) {
+        result[version] = json!(self.version);
+        result[fingerprint] = json!(answered_digest(self.fingerprint.as_ref()));
+    }
 }
 
 struct Landed {
     id: String,
     outcome: Outcome,
-    version: Option<i64>,
+    stamped: Option<Stamped>,
 }
 
 impl Landed {
@@ -283,13 +299,13 @@ impl Landed {
         Landed {
             id,
             outcome,
-            version: None,
+            stamped: None,
         }
     }
 }
 
 // Judged against the rows as the batch found them: a version names a state its writer read, never one this batch made.
-fn refuse_stale(ops: &[Op], before: &HashMap<String, i64>) -> Result<()> {
+fn refuse_stale(ops: &[Op], before: &HashMap<String, Stamped>) -> Result<()> {
     let stale: Vec<Value> = ops
         .iter()
         .enumerate()
@@ -300,7 +316,8 @@ fn refuse_stale(ops: &[Op], before: &HashMap<String, i64>) -> Result<()> {
                 ..
             } => before
                 .get(id)
-                .filter(|held| *held != named)
+                .map(|held| held.version)
+                .filter(|held| held != named)
                 .map(|held| json!({ "operation": index, "id": id, "version": held })),
             _ => None,
         })
@@ -395,6 +412,8 @@ struct Batch<'a, 'c> {
     logged: HashSet<String>,
     referenced: HashMap<String, Option<Named>>,
     sight: Sight,
+    // The items an answered fingerprint covers, which a replay must still let the key read.
+    disclosed: BTreeSet<String>,
     changed: Vec<(String, Changed)>,
     count: i64,
     bytes: i64,
@@ -603,21 +622,64 @@ impl Batch<'_, '_> {
         Ok(version)
     }
 
-    fn versions_held(&self, ops: &[Op]) -> Result<HashMap<String, i64>> {
-        let mut held = HashMap::new();
-        let Some(table) = self.table_seq else {
-            return Ok(held);
-        };
+    fn stamps_held(&mut self, ops: &[Op]) -> Result<HashMap<String, Stamped>> {
+        let mut stamps = HashMap::new();
         let named = ops.iter().filter_map(|op| match op {
             Op::Put { id, .. } => id.as_ref(),
             Op::Patch { id, .. } | Op::Delete { id, .. } => Some(id),
         });
         for id in named {
-            if let Some(version) = store::version_of(self.unit.tx(), table, id)? {
-                held.insert(id.clone(), version);
+            if let Some(held) = store::row(self.unit.tx(), self.table_seq, id)? {
+                let stamped = self.stamped(&held)?;
+                stamps.insert(id.clone(), stamped);
             }
         }
-        Ok(held)
+        Ok(stamps)
+    }
+
+    fn stamped(&mut self, held: &Held) -> Result<Stamped> {
+        let shown = self.shown(&held.values, &held.refs)?;
+        Ok(self.disclosing(held.version, held.fingerprint.filter(|_| shown), &held.refs))
+    }
+
+    fn disclosing(
+        &mut self,
+        version: i64,
+        fingerprint: Option<Digest>,
+        refs: &Map<String, Value>,
+    ) -> Stamped {
+        if fingerprint.is_some() {
+            let named = refs.values().filter_map(Value::as_str).map(str::to_string);
+            self.disclosed.extend(named);
+        }
+        Stamped {
+            version,
+            fingerprint,
+        }
+    }
+
+    fn note_disclosed(&self, claim: &Claim) -> Result<()> {
+        for id in &self.disclosed {
+            if let Some(type_id) = items::type_of(self.unit.tx(), id)? {
+                claim.note(Need::Item {
+                    id: id.clone(),
+                    type_id,
+                    write: false,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn shown(&mut self, values: &Map<String, Value>, refs: &Map<String, Value>) -> Result<bool> {
+        let withheld = self.sight.withheld(
+            self.unit.tx(),
+            &self.unit.caller,
+            &self.table.item_names(),
+            values,
+            refs,
+        )?;
+        Ok(withheld.is_empty())
     }
 
     fn store_row(
@@ -627,13 +689,14 @@ impl Batch<'_, '_> {
         values: Map<String, Value>,
         refs: Map<String, Value>,
         mark: Option<i64>,
-    ) -> Result<i64> {
+    ) -> Result<Stamped> {
         let (table, own) = self.begin(id, held.is_some(), mark)?;
         let batch = mark.unwrap_or(own);
         let version = self.version()?;
+        let shown = self.shown(&values, &refs)?;
         let unit = self.unit;
         let body = Value::Object(values.clone()).to_string();
-        store::put(
+        let fingerprint = store::put(
             unit.tx(),
             &store::Written {
                 table,
@@ -646,6 +709,7 @@ impl Batch<'_, '_> {
                 version,
             },
         )?;
+        let stamped = self.disclosing(version, shown.then_some(fingerprint), &refs);
         keys::keep(unit.tx(), table, id, &self.sorts)?;
         search::index(
             unit.tx(),
@@ -669,9 +733,10 @@ impl Batch<'_, '_> {
                 values,
                 refs,
                 version,
+                fingerprint,
             },
         );
-        Ok(version)
+        Ok(stamped)
     }
 
     fn remove_row(&mut self, id: &str) -> Result<bool> {
@@ -724,14 +789,15 @@ impl Batch<'_, '_> {
                     .as_ref()
                     .filter(|held| number::same_object(&held.values, &values))
                 {
+                    let fingerprint = held.fingerprint.filter(|_| kept.is_empty());
                     return Ok(Landed {
                         id,
                         outcome: Outcome::Unchanged,
-                        version: Some(held.version),
+                        stamped: Some(self.disclosing(held.version, fingerprint, &held.refs)),
                     });
                 }
                 let held = held.map(|held| held.bytes);
-                let version = self.store_row(&id, held, values, refs, None)?;
+                let stamped = self.store_row(&id, held, values, refs, None)?;
                 let outcome = match held {
                     Some(_) => Outcome::Replaced,
                     None => Outcome::Created,
@@ -739,7 +805,7 @@ impl Batch<'_, '_> {
                 Ok(Landed {
                     id,
                     outcome,
-                    version: Some(version),
+                    stamped: Some(stamped),
                 })
             }
             Op::Patch { id, values, expect } => {
@@ -751,7 +817,7 @@ impl Batch<'_, '_> {
                         .with_detail("operation", index)
                         .with_detail("id", id.as_str()));
                 };
-                self.refuse_withheld(index, &held, &values)?;
+                let withheld = self.refuse_withheld(index, &held, &values)?;
                 if let Some(expect) = &expect {
                     self.refuse_withheld(index, &held, expect)?;
                     refuse_changed(index, &id, &held, expect)?;
@@ -769,18 +835,19 @@ impl Batch<'_, '_> {
                     }
                 }
                 if number::same_object(&next, &held.values) {
+                    let fingerprint = held.fingerprint.filter(|_| withheld.is_empty());
                     return Ok(Landed {
                         id,
                         outcome: Outcome::Unchanged,
-                        version: Some(held.version),
+                        stamped: Some(self.disclosing(held.version, fingerprint, &held.refs)),
                     });
                 }
                 refuse_wide(index, &next)?;
-                let version = self.store_row(&id, Some(held.bytes), next, refs, None)?;
+                let stamped = self.store_row(&id, Some(held.bytes), next, refs, None)?;
                 Ok(Landed {
                     id,
                     outcome: Outcome::Patched,
-                    version: Some(version),
+                    stamped: Some(stamped),
                 })
             }
             Op::Delete { id, expect, .. } => {
@@ -878,6 +945,7 @@ impl<'a, 'c> Batch<'a, 'c> {
             logged: HashSet::new(),
             referenced: HashMap::new(),
             sight: Sight::of(&unit.caller),
+            disclosed: BTreeSet::new(),
             changed: Vec::new(),
             count: 0,
             bytes: 0,
@@ -899,19 +967,22 @@ pub async fn write(
         let host = items::writable_host(unit, &catalog, claim.as_ref(), &item_id)?;
         let table = table_of(&catalog, &host, &table)?;
         let mut batch = Batch::new(unit, &catalog, &host, &table, None)?;
-        let before = batch.versions_held(&ops)?;
+        let before = batch.stamps_held(&ops)?;
         refuse_stale(&ops, &before)?;
         let mut results = Vec::with_capacity(ops.len());
         for (index, op) in ops.into_iter().enumerate() {
             let landed = batch.land(index, op)?;
             let mut result = json!({ "id": landed.id, "outcome": landed.outcome.word() });
-            if let Some(version) = landed.version {
-                result["version"] = json!(version);
+            if let Some(stamped) = landed.stamped {
+                stamped.answer(&mut result, "version", "fingerprint");
                 if let Some(previous) = before.get(&landed.id) {
-                    result["previous_version"] = json!(previous);
+                    previous.answer(&mut result, "previous_version", "previous_fingerprint");
                 }
             }
             results.push(result);
+        }
+        if let Some(claim) = &claim {
+            batch.note_disclosed(claim)?;
         }
         let batch_id = batch.batch_id.clone();
         let answer = match batch.settle(&host)? {

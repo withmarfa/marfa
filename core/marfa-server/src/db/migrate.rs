@@ -238,6 +238,14 @@ pub const MIGRATIONS: &[Migration] = &[
         ),
         fill: None,
     },
+    Migration {
+        version: 30,
+        sql: include_str!("migrations/0030_version_fingerprints.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'fingerprint')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

@@ -11,15 +11,16 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::Catalog;
-use super::items::with_properties;
+use super::items::{answered_digest, with_properties};
 use super::refusal::{Code, Refusal, Result};
+use marfa_rules::fingerprint::Digest;
 
 pub use placed::{Directory, Tree, directories, under_names};
 pub(crate) use placement_names::{Named, fill as fill_placement_names, paths_of, placed_as};
 pub use read::{Blocks, ItemListing, Listing, Reach, get, list, of_item};
 pub(crate) use read::{counts, hydrate};
 pub use rows::End;
-pub(crate) use rows::Store;
+pub(crate) use rows::{Store, fill_fingerprints};
 
 #[derive(Clone, Debug)]
 pub struct Edge {
@@ -32,6 +33,7 @@ pub struct Edge {
     pub version: i64,
     pub created_at: String,
     pub updated_at: String,
+    pub fingerprint: Option<Digest>,
 }
 
 #[derive(Serialize)]
@@ -41,6 +43,9 @@ struct EdgeHead<'a> {
     to_id: &'a str,
     edge_type: &'a str,
     version: i64,
+    // `None` leaves the member out: an archive line holds none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<Option<String>>,
     created_at: &'a str,
     updated_at: &'a str,
 }
@@ -51,6 +56,14 @@ impl Edge {
     }
 
     pub fn answered(&self) -> Result<String> {
+        self.printed(Some(answered_digest(self.fingerprint.as_ref())))
+    }
+
+    pub fn archive_line(&self) -> Result<String> {
+        self.printed(None)
+    }
+
+    fn printed(&self, fingerprint: Option<Option<String>>) -> Result<String> {
         with_properties(
             &EdgeHead {
                 id: &self.id,
@@ -58,6 +71,7 @@ impl Edge {
                 to_id: &self.to_id,
                 edge_type: &self.edge_type,
                 version: self.version,
+                fingerprint,
                 created_at: &self.created_at,
                 updated_at: &self.updated_at,
             },

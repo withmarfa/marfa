@@ -1,3 +1,4 @@
+use marfa_rules::fingerprint::{self, Digest};
 use rusqlite::types::Value as Bound;
 use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 use serde_json::{Map, Value};
@@ -6,6 +7,7 @@ use super::Kept;
 use super::search;
 use super::sort_key::Sorted;
 use crate::app::clock::{Stamp, Unread};
+use crate::app::items::stored_digest;
 use crate::app::query::Sql;
 use crate::app::refusal::{Refusal, Result};
 
@@ -22,11 +24,13 @@ pub(super) struct Held {
     pub refs: Map<String, Value>,
     pub bytes: i64,
     pub version: i64,
+    pub fingerprint: Option<Digest>,
 }
 
 // The columns `held` reads, in this order.
-pub(super) const COLUMNS: &str = "r.id, r.updated_at, json(r.body), json(r.refs), r.version";
-const KEY_AT: usize = 5;
+pub(super) const COLUMNS: &str =
+    "r.id, r.updated_at, json(r.body), json(r.refs), r.version, r.fingerprint";
+const KEY_AT: usize = 6;
 
 pub(super) fn printed_len(values: &Map<String, Value>) -> i64 {
     marfa_rules::rows::printed_len(values) as i64
@@ -39,7 +43,7 @@ fn object_of(text: &str) -> Result<Map<String, Value>> {
     }
 }
 
-type Stored = (String, String, String, Option<String>, i64);
+type Stored = (String, String, String, Option<String>, i64, Option<Vec<u8>>);
 
 fn stored_of(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok((
@@ -48,13 +52,15 @@ fn stored_of(row: &Row<'_>) -> rusqlite::Result<Stored> {
         row.get(2)?,
         row.get(3)?,
         row.get(4)?,
+        row.get(5)?,
     ))
 }
 
-fn held((id, updated_at, body, refs, version): Stored) -> Result<Held> {
+fn held((id, updated_at, body, refs, version, fingerprint): Stored) -> Result<Held> {
     let values = object_of(&body)?;
     Ok(Held {
         version,
+        fingerprint: stored_digest(fingerprint),
         bytes: printed_len(&values),
         values,
         refs: refs
@@ -111,6 +117,42 @@ pub(super) fn host_of_table(
         .optional()?)
 }
 
+// Gives each unfilled row after `after` its fingerprint, and answers the last position it
+// walked, or `None` once nothing is left.
+pub(crate) fn fill_fingerprints(
+    tx: &Transaction<'_>,
+    after: (i64, &str),
+    limit: i64,
+) -> Result<Option<(i64, String)>> {
+    let mut last = None;
+    let mut filled = Vec::new();
+    let mut statement = tx.prepare_cached(
+        "SELECT table_seq, id, fingerprint IS NULL, json(body) FROM table_rows \
+         WHERE (table_seq, id) > (?1, ?2) ORDER BY table_seq, id LIMIT ?3",
+    )?;
+    let mut found = statement.query(params![after.0, after.1, limit])?;
+    while let Some(row) = found.next()? {
+        let at: (i64, String) = (row.get(0)?, row.get(1)?);
+        if row.get::<_, bool>(2)? {
+            match object_of(&row.get::<_, String>(3)?) {
+                Ok(values) => filled.push((at.clone(), fingerprint::row(&values))),
+                Err(refusal) => tracing::warn!(
+                    code = refusal.code.wire(),
+                    "A stored row does not read, so its fingerprint stays unfilled"
+                ),
+            }
+        }
+        last = Some(at);
+    }
+    let mut update = tx.prepare_cached(
+        "UPDATE table_rows SET fingerprint = ?3 WHERE table_seq = ?1 AND id = ?2",
+    )?;
+    for ((table, id), digest) in filled {
+        update.execute(params![table, id, digest.as_slice()])?;
+    }
+    Ok(last)
+}
+
 pub(super) fn ordered_by(tx: &Transaction<'_>, table: i64) -> Result<Option<String>> {
     Ok(tx
         .prepare_cached("SELECT ordered_by FROM table_summaries WHERE seq = ?1")?
@@ -130,13 +172,6 @@ pub(super) fn row(tx: &Transaction<'_>, table: Option<i64>, id: &str) -> Result<
     .optional()?
     .map(held)
     .transpose()
-}
-
-pub(super) fn version_of(tx: &Transaction<'_>, table: i64, id: &str) -> Result<Option<i64>> {
-    Ok(tx
-        .prepare_cached("SELECT version FROM table_rows WHERE table_seq = ?1 AND id = ?2")?
-        .query_row(params![table, id], |row| row.get(0))
-        .optional()?)
 }
 
 // Above every version given, and not below the time of the write in milliseconds, so a server
@@ -170,12 +205,20 @@ pub(super) struct Written<'a> {
     pub version: i64,
 }
 
-pub(super) fn put(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
+impl Written<'_> {
+    fn digest(&self) -> Result<Digest> {
+        Ok(fingerprint::row(&object_of(self.body)?))
+    }
+}
+
+pub(super) fn put(tx: &Transaction<'_>, row: &Written<'_>) -> Result<Digest> {
+    let digest = row.digest()?;
     tx.prepare_cached(&format!(
-        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body, version) \
-         VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6), ?7) \
+        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body, version, \
+         fingerprint) VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6), ?7, ?8) \
          ON CONFLICT (table_seq, id) DO UPDATE SET updated_at = ?3, batch = ?4, \
-         ord = excluded.ord, refs = excluded.refs, body = excluded.body, version = ?7",
+         ord = excluded.ord, refs = excluded.refs, body = excluded.body, version = ?7, \
+         fingerprint = ?8",
         key_of(row.order, "?6", "?5")
     ))?
     .execute(params![
@@ -185,9 +228,10 @@ pub(super) fn put(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
         row.batch,
         row.refs,
         row.body,
-        row.version
+        row.version,
+        digest.as_slice()
     ])?;
-    Ok(())
+    Ok(digest)
 }
 
 pub(super) fn delete(tx: &Transaction<'_>, table: i64, id: &str) -> Result<Option<i64>> {
@@ -525,10 +569,11 @@ pub(super) fn rows_after(
 /// The mark of a row no logged batch left: `row_batches` numbers its batches from 1.
 pub(super) const UNLOGGED: i64 = 0;
 
-pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
+pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<Digest> {
+    let digest = row.digest()?;
     tx.prepare_cached(&format!(
-        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body, version) \
-         VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6), ?7)",
+        "INSERT INTO table_rows (table_seq, id, updated_at, batch, ord, refs, body, version, \
+         fingerprint) VALUES (?1, ?2, ?3, ?4, {}, jsonb(?5), jsonb(?6), ?7, ?8)",
         key_of(row.order, "?6", "?5")
     ))?
     .execute(params![
@@ -538,9 +583,10 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &Written<'_>) -> Result<()> {
         row.batch,
         row.refs,
         row.body,
-        row.version
+        row.version,
+        digest.as_slice()
     ])?;
-    Ok(())
+    Ok(digest)
 }
 
 pub(super) fn held_tables(tx: &Transaction<'_>, seq: i64) -> Result<Vec<String>> {

@@ -207,7 +207,11 @@ mod tests {
             ),
         ];
         for (properties, source_id, expected) in cases {
-            assert_eq!(note(source_id, properties.clone()), expected, "{properties}");
+            assert_eq!(
+                note(source_id, properties.clone()),
+                expected,
+                "{properties}"
+            );
         }
         assert_eq!(
             text(&edge(

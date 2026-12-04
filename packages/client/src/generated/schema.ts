@@ -3427,6 +3427,11 @@ export interface components {
             updated_at: string;
             /** @description The edge's version. It goes up by one on every update, including one that changes nothing. */
             version: number;
+            /**
+             * @description A digest of the edge's type, ends and properties at this version: `1:` and 64 lowercase hexadecimal digits. `null` where Marfa hasn't computed it yet.
+             * @example 1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9
+             */
+            fingerprint: string | null;
         };
         /** @description An edge of an item, as the writer read it, by its ID and version. */
         ReadEdge: {
@@ -3473,6 +3478,11 @@ export interface components {
             tier?: components["schemas"]["Tier"] & unknown;
             /** @description The item's version. It starts at 1 and goes up by one on each update to the item's properties, `tier`, `occurred_at`, `source_id` or type. A change to its state, tags, extensions or edges leaves it as it is. */
             version: number;
+            /**
+             * @description A digest of the item's content at this version: `1:` and 64 lowercase hexadecimal digits. Equal fingerprints mean equal content. `null` where Marfa withholds it from you or hasn't computed it yet.
+             * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+             */
+            fingerprint: string | null;
             /** @description The `version` the item's type had when the item was created. Marfa never changes it, even when the item moves to another type, and doesn't act on it. */
             schema_version: number;
             /** @description The source the item was written under: the writer's own, one its key claims, or an import source of the item's type. It never changes. */
@@ -3628,6 +3638,11 @@ export interface components {
             item_id: string;
             /** @description The item version the snapshot records. */
             version: number;
+            /**
+             * @description The fingerprint of the item at this version, as the item's `fingerprint` gives it. `null` where Marfa hasn't computed it yet.
+             * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+             */
+            fingerprint: string | null;
             /** @description The item's properties at this version. */
             properties: {
                 [key: string]: unknown;
@@ -3689,6 +3704,11 @@ export interface components {
             id: string;
             /** @description The item version this side shows. */
             version: number;
+            /**
+             * @description The fingerprint of the item at this version, as the item's `fingerprint` gives it. `null` where Marfa hasn't computed it yet.
+             * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
+             */
+            fingerprint: string | null;
             /** @description The item's properties at this version. */
             properties: {
                 [key: string]: unknown;
@@ -8903,6 +8923,11 @@ export interface components {
              * @example 1791019800000
              */
             version: number;
+            /**
+             * @description A digest of every value the row holds, whatever `columns` you name: `1:` and 64 lowercase hexadecimal digits. `null` if the row holds a value withheld from you, or where Marfa hasn't computed it yet.
+             * @example 1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42
+             */
+            fingerprint: string | null;
             /** @description Present when a column of type `item` names an item you can't read: those columns, left out of `values`. */
             withheld?: string[];
         };
@@ -9000,10 +9025,20 @@ export interface components {
                  */
                 version?: number;
                 /**
+                 * @description The row's fingerprint at `version`, or `null` if the row holds a value withheld from you. Not there for a `delete`.
+                 * @example 1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42
+                 */
+                fingerprint?: string | null;
+                /**
                  * @description The version the row held before the batch. Not there for a `delete`, or for a row the table didn't hold then.
                  * @example 1791019700000
                  */
                 previous_version?: number;
+                /**
+                 * @description The row's fingerprint before the batch, or `null` if the row then held a value withheld from you. There when `previous_version` is.
+                 * @example 1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42
+                 */
+                previous_fingerprint?: string | null;
             }[];
         };
         /** @description The totals of a table's columns that add up, over the rows a filter selects. */
@@ -9109,6 +9144,11 @@ export interface components {
                  * @example 1791019800000
                  */
                 version?: number;
+                /**
+                 * @description The row's fingerprint after the batch, or `null` if the row holds a value withheld from you. There when `version` is.
+                 * @example 1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42
+                 */
+                fingerprint?: string | null;
                 /**
                  * @description Present, as `true`, when the batch removed the row.
                  * @enum {boolean}
@@ -11494,6 +11534,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "deal-1043",
                      *           "version": 1,
+                     *           "fingerprint": "1:aff6ad25014169fcdb64d890eeb8424487e8a5c83292a28cbdd9fe7b902e00d5",
                      *           "schema_version": 1,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -11519,6 +11560,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "deal-1042",
                      *           "version": 1,
+                     *           "fingerprint": "1:457cae56a4a5bdb90fd88cf9cc1ae46f4370a109c13e4dc8795d10aff8cfebd3",
                      *           "schema_version": 1,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -11753,6 +11795,7 @@ export interface operations {
                      *         "source": "crm",
                      *         "source_id": "deal-1043",
                      *         "version": 1,
+                     *         "fingerprint": "1:aff6ad25014169fcdb64d890eeb8424487e8a5c83292a28cbdd9fe7b902e00d5",
                      *         "schema_version": 1,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -11800,6 +11843,7 @@ export interface operations {
                      *         "source": "crm",
                      *         "source_id": "inv-1",
                      *         "version": 1,
+                     *         "fingerprint": "1:9c9c4731b733f30b9cb772ea79e7779ed81a7f9640c23272d1157c0038f95800",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -12057,6 +12101,7 @@ export interface operations {
                      *         "source": "crm",
                      *         "source_id": "deal-1042",
                      *         "version": 1,
+                     *         "fingerprint": "1:457cae56a4a5bdb90fd88cf9cc1ae46f4370a109c13e4dc8795d10aff8cfebd3",
                      *         "schema_version": 1,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -12508,6 +12553,7 @@ export interface operations {
                      *         "source": "crm",
                      *         "source_id": "deal-1042",
                      *         "version": 2,
+                     *         "fingerprint": "1:9ebaea69227c8471b6668cdc5cf0c9e45be3bb65ef0b162c30fb21f3e8eb575e",
                      *         "schema_version": 1,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -13444,6 +13490,7 @@ export interface operations {
                      *         "source": "crm",
                      *         "source_id": "contact-19",
                      *         "version": 1,
+                     *         "fingerprint": "1:3e19243dde03175be10e8b33e7ef08b1a909f0eec8cabf1b4c21b8c510407182",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": "2026-10-03T09:46:15.967Z",
@@ -13895,6 +13942,7 @@ export interface operations {
                      *         "source": "crm",
                      *         "source_id": "contact-19",
                      *         "version": 1,
+                     *         "fingerprint": "1:3e19243dde03175be10e8b33e7ef08b1a909f0eec8cabf1b4c21b8c510407182",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -14131,6 +14179,7 @@ export interface operations {
                      *           "id": "01a1011b-3c44-7cbd-ac5d-06932dea785b",
                      *           "item_id": "01a1011a-4902-76cf-a4a9-88e99c038c8d",
                      *           "version": 1,
+                     *           "fingerprint": "1:457cae56a4a5bdb90fd88cf9cc1ae46f4370a109c13e4dc8795d10aff8cfebd3",
                      *           "type": "acme.deal",
                      *           "tier": "library",
                      *           "occurred_at": "2026-10-03T09:37:25.975Z",
@@ -14321,6 +14370,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "deal-1042",
                      *           "version": 2,
+                     *           "fingerprint": "1:9ebaea69227c8471b6668cdc5cf0c9e45be3bb65ef0b162c30fb21f3e8eb575e",
                      *           "schema_version": 1,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -14935,6 +14985,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "deal-1042",
                      *           "version": 2,
+                     *           "fingerprint": "1:9ebaea69227c8471b6668cdc5cf0c9e45be3bb65ef0b162c30fb21f3e8eb575e",
                      *           "schema_version": 1,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -14959,6 +15010,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "contact-17",
                      *           "version": 1,
+                     *           "fingerprint": "1:41441ed5ac83345eff95bb9a8d8b48c42670cff10354ddd2f231525e11ce5620",
                      *           "schema_version": 0,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -16020,6 +16072,7 @@ export interface operations {
                      *             "occurred_at": "2026-10-07T08:00:00.000Z",
                      *             "source": "calendar",
                      *             "version": 1,
+                     *             "fingerprint": "1:f106829d89d0360f0b48c2c211021b5c7c4fe2ac91a78ce3236c7722eef21735",
                      *             "schema_version": 1,
                      *             "trashed_at": null,
                      *             "restored_at": null,
@@ -16047,6 +16100,7 @@ export interface operations {
                      *             "occurred_at": "2026-09-04T10:00:00.000Z",
                      *             "source": "calendar",
                      *             "version": 1,
+                     *             "fingerprint": "1:c8ed43a02f0a6bd20f542aea80652a9e4bb89669dd4fcd481b2d72a57403f404",
                      *             "schema_version": 1,
                      *             "trashed_at": null,
                      *             "restored_at": null,
@@ -18941,7 +18995,8 @@ export interface operations {
                      *             "memo": "Coffee"
                      *           },
                      *           "updated_at": "2026-10-03T09:30:00.000Z",
-                     *           "version": 1791019800000
+                     *           "version": 1791019800000,
+                     *           "fingerprint": "1:aa06a2830490daa1bab7c96e0a66ac65f9c068db66366f998bba927491b5b7fb"
                      *         }
                      *       ],
                      *       "next_cursor": null
@@ -19389,7 +19444,8 @@ export interface operations {
                      *         "memo": "Coffee"
                      *       },
                      *       "updated_at": "2026-10-03T09:30:00.000Z",
-                     *       "version": 1791019800000
+                     *       "version": 1791019800000,
+                     *       "fingerprint": "1:aa06a2830490daa1bab7c96e0a66ac65f9c068db66366f998bba927491b5b7fb"
                      *     }
                      */
                     "application/json": components["schemas"]["TableRow"];
@@ -20558,6 +20614,7 @@ export interface operations {
                      *           "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "edge_type": "acme.deal-contact",
                      *           "version": 1,
+                     *           "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *           "created_at": "2026-10-03T09:41:50.646Z",
                      *           "updated_at": "2026-10-03T09:41:50.646Z",
                      *           "properties": {}
@@ -20742,6 +20799,7 @@ export interface operations {
                      *         "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *         "edge_type": "acme.deal-contact",
                      *         "version": 1,
+                     *         "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *         "created_at": "2026-10-03T09:41:50.646Z",
                      *         "updated_at": "2026-10-03T09:41:50.646Z",
                      *         "properties": {}
@@ -20773,6 +20831,7 @@ export interface operations {
                      *         "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *         "edge_type": "acme.deal-contact",
                      *         "version": 1,
+                     *         "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *         "created_at": "2026-10-03T09:41:50.646Z",
                      *         "updated_at": "2026-10-03T09:41:50.646Z",
                      *         "properties": {}
@@ -21000,6 +21059,7 @@ export interface operations {
                      *         "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *         "edge_type": "acme.deal-contact",
                      *         "version": 1,
+                     *         "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *         "created_at": "2026-10-03T09:41:50.646Z",
                      *         "updated_at": "2026-10-03T09:41:50.646Z",
                      *         "properties": {}
@@ -21392,6 +21452,7 @@ export interface operations {
                      *         "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *         "edge_type": "acme.deal-contact",
                      *         "version": 2,
+                     *         "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *         "created_at": "2026-10-03T09:41:50.646Z",
                      *         "updated_at": "2026-10-03T09:42:50.325Z",
                      *         "properties": {}
@@ -21861,6 +21922,7 @@ export interface operations {
                      *           "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "edge_type": "acme.deal-contact",
                      *           "version": 2,
+                     *           "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *           "created_at": "2026-10-03T09:41:50.646Z",
                      *           "updated_at": "2026-10-03T09:42:50.325Z",
                      *           "properties": {}
@@ -22037,6 +22099,7 @@ export interface operations {
                      *           "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "edge_type": "acme.deal-contact",
                      *           "version": 1,
+                     *           "fingerprint": "1:cf0d3d8f86e7d379dc9c15a573e7e4352eee1126f4ee1eaf22b848bd28b84b62",
                      *           "created_at": "2026-10-03T09:43:15.546Z",
                      *           "updated_at": "2026-10-03T09:43:15.546Z",
                      *           "properties": {}
@@ -22047,6 +22110,7 @@ export interface operations {
                      *           "to_id": "01a1011c-2f86-76b6-9594-050c109f4957",
                      *           "edge_type": "acme.deal-contact",
                      *           "version": 2,
+                     *           "fingerprint": "1:0fc6d420654cbee5a1a8fd5fdac1aac9357276749ef5c761d1a428fb6bcc4fb2",
                      *           "created_at": "2026-10-03T09:41:50.646Z",
                      *           "updated_at": "2026-10-03T09:42:50.325Z",
                      *           "properties": {}
@@ -22239,6 +22303,7 @@ export interface operations {
                      *             "source": "crm",
                      *             "source_id": "deal-1042",
                      *             "version": 2,
+                     *             "fingerprint": "1:9ebaea69227c8471b6668cdc5cf0c9e45be3bb65ef0b162c30fb21f3e8eb575e",
                      *             "schema_version": 1,
                      *             "trashed_at": null,
                      *             "restored_at": null,
@@ -33787,6 +33852,7 @@ export interface operations {
                      *         "occurred_at": "2026-10-03T09:57:30.610Z",
                      *         "source": "crm",
                      *         "version": 1,
+                     *         "fingerprint": "1:a1c950a658739b6f7dc10d6fc02e0b8e53774d5e0c30a87cd98b3dd60cd469fa",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -34046,6 +34112,7 @@ export interface operations {
                      *         "occurred_at": "2026-10-03T09:57:30.610Z",
                      *         "source": "crm",
                      *         "version": 2,
+                     *         "fingerprint": "1:faddf311e6527b001f1ca38a2ad82a8cc3df0ebb82363bbe2723091e4cffb9a2",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -34295,6 +34362,7 @@ export interface operations {
                      *         "occurred_at": "2026-10-03T09:57:30.610Z",
                      *         "source": "crm",
                      *         "version": 3,
+                     *         "fingerprint": "1:29b68cde8da322040c016b6bb3bcc10f16939a03618faa4bf0d0c33d01ce35f7",
                      *         "schema_version": 0,
                      *         "trashed_at": "2026-10-03T10:10:45.735Z",
                      *         "restored_at": null,
@@ -35073,6 +35141,7 @@ export interface operations {
                      *         "occurred_at": "2026-10-03T10:00:30.343Z",
                      *         "source": "crm",
                      *         "version": 1,
+                     *         "fingerprint": "1:860eeafe10e619fdbae85e35eefc6d34ddea1551ccc925cc337e54c51e0c3f7f",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": null,
@@ -35308,6 +35377,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "deal-1042",
                      *           "version": 2,
+                     *           "fingerprint": "1:9ebaea69227c8471b6668cdc5cf0c9e45be3bb65ef0b162c30fb21f3e8eb575e",
                      *           "schema_version": 1,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -35332,6 +35402,7 @@ export interface operations {
                      *           "source": "crm",
                      *           "source_id": "deal-1043",
                      *           "version": 1,
+                     *           "fingerprint": "1:aff6ad25014169fcdb64d890eeb8424487e8a5c83292a28cbdd9fe7b902e00d5",
                      *           "schema_version": 1,
                      *           "trashed_at": null,
                      *           "restored_at": null,
@@ -35883,6 +35954,7 @@ export interface operations {
                      *         "occurred_at": "2026-10-03T10:00:30.343Z",
                      *         "source": "crm",
                      *         "version": 2,
+                     *         "fingerprint": "1:54824eb3440dd5054fdf981f7affd466cdd9b6271006e826ac0e1d899b416e6d",
                      *         "schema_version": 0,
                      *         "trashed_at": null,
                      *         "restored_at": null,

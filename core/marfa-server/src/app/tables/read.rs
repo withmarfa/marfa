@@ -17,7 +17,7 @@ use crate::app::access::Caller;
 use crate::app::catalog::{self, Snapshot};
 use crate::app::faults::{FAIL_TABLE_ROWS_PAGE, FAIL_TABLE_ROWS_SCAN};
 use crate::app::housekeeping;
-use crate::app::items::{self, Reader, reading};
+use crate::app::items::{self, Reader, answered_digest, reading};
 use crate::app::query::{Position, Readable, Secret, Sql};
 use crate::app::refusal::{Refusal, Result};
 use crate::db::Write;
@@ -69,6 +69,7 @@ impl<'a> Shown<'a> {
         let mut withheld =
             self.sight
                 .withheld(self.tx, self.caller, &self.items, &held.values, &held.refs)?;
+        let fingerprint = held.fingerprint.filter(|_| withheld.is_empty());
         let mut values = held.values;
         for column in &withheld {
             values.remove(column);
@@ -82,6 +83,7 @@ impl<'a> Shown<'a> {
             "values": values,
             "updated_at": held.updated_at,
             "version": held.version,
+            "fingerprint": answered_digest(fingerprint.as_ref()),
         });
         if !withheld.is_empty() {
             row["withheld"] = json!(withheld);

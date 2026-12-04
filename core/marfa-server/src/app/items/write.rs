@@ -1468,6 +1468,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: put.capture_latitude,
                 capture_longitude: put.capture_longitude,
                 writer: writer.as_ref(),
+                asked_copy_of: None,
             },
         )?;
         decided.apply(tx, Referencing::Item(item.seq))?;
@@ -1987,6 +1988,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 capture_latitude: None,
                 capture_longitude: None,
                 writer: writer.as_ref(),
+                asked_copy_of: None,
             },
         )?;
         decided.apply(tx, Referencing::Item(copy.seq))?;

@@ -199,6 +199,7 @@ pub fn restore(
             capture_latitude: item.get("capture_latitude").and_then(Value::as_f64),
             capture_longitude: item.get("capture_longitude").and_then(Value::as_f64),
             writer: writer.as_ref(),
+            asked_copy_of: None,
         },
         &Restoring {
             version: item

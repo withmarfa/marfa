@@ -6,13 +6,14 @@ use serde::Serialize;
 use super::{Item, Keys, Mark, Snapshot, Writer};
 use crate::app::blobs::references;
 use crate::app::query::{Reach, Sql};
-use crate::app::refusal::Result;
+use crate::app::refusal::{Refusal, Result};
+use marfa_rules::fingerprint::{self, Digest};
 
 const ITEM: &str = "SELECT seq, id, type, state, tier, source, source_id, json(properties), \
      version, schema_version, occurred_at, created_at, updated_at, trashed_at, \
      capture_latitude, capture_longitude, link, trashed_by_kind, trashed_by_id, \
      trashed_by_name, trashed_with, trashed_with_type, went_with_hosts, last_activity_at, \
-     state_writer_kind, state_writer_id, state_writer_name, restored_at \
+     state_writer_kind, state_writer_id, state_writer_name, restored_at, fingerprint \
      FROM items";
 
 pub(super) struct Indexed {
@@ -59,8 +60,8 @@ pub(super) fn by_seqs(tx: &Transaction<'_>, seqs: &[i64]) -> Result<Vec<Item>> {
 }
 
 const SNAPSHOT: &str = "SELECT v.id, i.id, v.version, json(v.properties), v.type, v.tier, \
-     v.occurred_at, v.source_id, v.writer_kind, v.writer_id, v.writer_name, v.created_at \
-     FROM item_versions v JOIN items i ON i.seq = v.item_seq";
+     v.occurred_at, v.source_id, v.writer_kind, v.writer_id, v.writer_name, v.created_at, \
+     v.fingerprint FROM item_versions v JOIN items i ON i.seq = v.item_seq";
 
 fn writer_of(kind: Option<String>, id: Option<String>, name: Option<String>) -> Option<Writer> {
     kind.zip(id)
@@ -100,6 +101,7 @@ fn item_of(row: &Row<'_>) -> rusqlite::Result<Item> {
         last_activity_at: row.get(23)?,
         state_writer: writer_of(row.get(24)?, row.get(25)?, row.get(26)?),
         restored_at: row.get(27)?,
+        fingerprint: stored_digest(row.get(28)?),
     })
 }
 
@@ -115,7 +117,93 @@ fn snapshot_of(row: &Row<'_>) -> rusqlite::Result<Snapshot> {
         source_id: row.get(7)?,
         writer: writer_of(row.get(8)?, row.get(9)?, row.get(10)?),
         created_at: row.get(11)?,
+        fingerprint: stored_digest(row.get(12)?),
     })
+}
+
+pub(crate) fn stored_digest(column: Option<Vec<u8>>) -> Option<Digest> {
+    column.and_then(|bytes| Digest::try_from(bytes).ok())
+}
+
+// Gives each unfilled item or snapshot after `after` its fingerprint, and answers the last
+// position it walked, or `None` once nothing is left.
+pub(crate) fn fill_fingerprints(
+    tx: &Transaction<'_>,
+    snapshots: bool,
+    after: i64,
+    limit: i64,
+) -> Result<Option<i64>> {
+    let (select, update) = if snapshots {
+        (
+            "SELECT rowid, fingerprint IS NULL, type, tier, occurred_at, source_id, \
+             json(properties) FROM item_versions WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+            "UPDATE item_versions SET fingerprint = ?2 WHERE rowid = ?1",
+        )
+    } else {
+        (
+            "SELECT seq, fingerprint IS NULL, type, tier, occurred_at, source_id, \
+             json(properties) FROM items WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            "UPDATE items SET fingerprint = ?2 WHERE seq = ?1",
+        )
+    };
+    let mut last = None;
+    let mut filled = Vec::new();
+    let mut statement = tx.prepare_cached(select)?;
+    let mut found = statement.query(params![after, limit])?;
+    while let Some(row) = found.next()? {
+        let at: i64 = row.get(0)?;
+        last = Some(at);
+        if !row.get::<_, bool>(1)? {
+            continue;
+        }
+        let source_id: Option<String> = row.get(5)?;
+        match content_digest(
+            &row.get::<_, String>(2)?,
+            &row.get::<_, String>(3)?,
+            &row.get::<_, String>(4)?,
+            source_id.as_deref(),
+            &row.get::<_, String>(6)?,
+        ) {
+            Ok(digest) => filled.push((at, digest)),
+            Err(refusal) => tracing::warn!(
+                code = refusal.code.wire(),
+                "A stored version does not read, so its fingerprint stays unfilled"
+            ),
+        }
+    }
+    let mut update = tx.prepare_cached(update)?;
+    for (at, digest) in filled {
+        update.execute(params![at, digest.as_slice()])?;
+    }
+    Ok(last)
+}
+
+pub(super) fn content_digest(
+    type_id: &str,
+    tier: &str,
+    occurred_at: &str,
+    source_id: Option<&str>,
+    properties: &str,
+) -> Result<Digest> {
+    let properties = serde_json::from_str(properties)
+        .map_err(|_| Refusal::internal("stored properties do not read"))?;
+    Ok(fingerprint::item(
+        type_id,
+        tier,
+        Some(occurred_at),
+        source_id,
+        properties,
+    ))
+}
+
+fn row_digest(row: &NewRow<'_>) -> Result<Digest> {
+    content_digest(
+        row.type_id,
+        row.tier,
+        row.occurred_at,
+        row.source_id,
+        row.properties,
+    )
 }
 
 pub(super) fn by_seq(tx: &Transaction<'_>, seq: i64) -> Result<Option<Item>> {
@@ -257,6 +345,7 @@ pub(super) struct NewRow<'a> {
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     pub writer: Option<&'a Writer>,
+    pub asked_copy_of: Option<&'a str>,
 }
 
 pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
@@ -264,10 +353,12 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
         "INSERT INTO items (id, type, state, tier, source, source_id, properties, title_key, \
          version, schema_version, occurred_at, created_at, updated_at, trashed_at, \
          capture_latitude, capture_longitude, writer_kind, writer_id, writer_name, link, \
-         trashed_by_kind, trashed_by_id, trashed_by_name, last_activity_at) \
+         trashed_by_kind, trashed_by_id, trashed_by_name, last_activity_at, fingerprint, \
+         asked_copy_of) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, jsonb(?7), ?8, 1, ?9, ?10, ?11, ?11, ?12, ?13, ?14, \
-         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?11)",
+         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?11, ?22, ?23)",
     )?;
+    let digest = row_digest(row)?;
     statement.execute(params![
         row.id,
         row.type_id,
@@ -290,6 +381,8 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
         row.trashed_by.map(|by| &by.kind),
         row.trashed_by.map(|by| &by.id),
         row.trashed_by.map(|by| &by.name),
+        digest.as_slice(),
+        row.asked_copy_of,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
     stored(tx, row.id)
@@ -339,18 +432,29 @@ pub(super) fn advance(
     next: &Landed<'_>,
 ) -> Result<Item> {
     references::keep_version(tx, item.seq)?;
+    let left = match item.fingerprint {
+        Some(digest) => digest,
+        None => item.content_digest()?,
+    };
     tx.prepare_cached(
         "INSERT INTO item_versions (item_seq, version, id, properties, type, tier, occurred_at, \
-         source_id, writer_kind, writer_id, writer_name, created_at) \
+         source_id, writer_kind, writer_id, writer_name, created_at, fingerprint) \
          SELECT seq, version, ?2, properties, type, tier, occurred_at, source_id, writer_kind, \
-         writer_id, writer_name, ?3 FROM items WHERE seq = ?1",
+         writer_id, writer_name, ?3, ?4 FROM items WHERE seq = ?1",
     )?
-    .execute(params![item.seq, snapshot_id, next.at])?;
+    .execute(params![item.seq, snapshot_id, next.at, left.as_slice()])?;
+    let digest = content_digest(
+        next.type_id,
+        next.tier,
+        next.occurred_at,
+        next.source_id,
+        next.properties,
+    )?;
     tx.prepare_cached(
         "UPDATE items SET type = ?2, tier = ?3, source_id = ?4, properties = jsonb(?5), \
          title_key = ?6, version = version + 1, schema_version = ?7, occurred_at = ?8, \
          updated_at = ?9, last_activity_at = MAX(last_activity_at, ?9), writer_kind = ?10, \
-         writer_id = ?11, writer_name = ?12, link = ?13 WHERE seq = ?1",
+         writer_id = ?11, writer_name = ?12, link = ?13, fingerprint = ?14 WHERE seq = ?1",
     )?
     .execute(params![
         item.seq,
@@ -366,6 +470,7 @@ pub(super) fn advance(
         next.writer.map(|by| &by.id),
         next.writer.map(|by| &by.name),
         next.link,
+        digest.as_slice(),
     ])?;
     let same_link = next.link == item.link.as_deref() && next.type_id == item.type_id;
     let same_key = next.source_id == item.source_id.as_deref();
@@ -1156,10 +1261,12 @@ pub(super) fn insert_restored(
          version, schema_version, occurred_at, created_at, updated_at, trashed_at, \
          capture_latitude, capture_longitude, writer_kind, writer_id, writer_name, link, \
          trashed_by_kind, trashed_by_id, trashed_by_name, restored_at, last_activity_at, \
-         trashed_with, trashed_with_type, state_writer_kind, state_writer_id, state_writer_name) \
+         trashed_with, trashed_with_type, state_writer_kind, state_writer_id, state_writer_name, \
+         fingerprint, asked_copy_of) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, jsonb(?7), ?8, ?22, ?9, ?10, ?11, ?23, ?12, ?13, ?14, \
-         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
     )?;
+    let digest = row_digest(row)?;
     statement.execute(params![
         row.id,
         row.type_id,
@@ -1191,6 +1298,8 @@ pub(super) fn insert_restored(
         kept.state_writer.map(|by| &by.kind),
         kept.state_writer.map(|by| &by.id),
         kept.state_writer.map(|by| &by.name),
+        digest.as_slice(),
+        row.asked_copy_of,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
     stored(tx, row.id)
@@ -1212,8 +1321,8 @@ pub(super) struct NewSnapshot<'a> {
 pub(super) fn insert_snapshot(tx: &Transaction<'_>, snapshot: &NewSnapshot<'_>) -> Result<()> {
     tx.prepare_cached(
         "INSERT INTO item_versions (item_seq, version, id, properties, type, tier, occurred_at, \
-         source_id, writer_kind, writer_id, writer_name, created_at) \
-         VALUES (?1, ?2, ?3, jsonb(?4), ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+         source_id, writer_kind, writer_id, writer_name, created_at, fingerprint) \
+         VALUES (?1, ?2, ?3, jsonb(?4), ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
     )?
     .execute(params![
         snapshot.item_seq,
@@ -1228,6 +1337,14 @@ pub(super) fn insert_snapshot(tx: &Transaction<'_>, snapshot: &NewSnapshot<'_>) 
         snapshot.writer.map(|by| &by.id),
         snapshot.writer.map(|by| &by.name),
         snapshot.created_at,
+        content_digest(
+            snapshot.type_id,
+            snapshot.tier,
+            snapshot.occurred_at,
+            snapshot.source_id,
+            snapshot.properties,
+        )?
+        .as_slice(),
     ])?;
     Ok(())
 }
