@@ -1140,12 +1140,8 @@ impl Folder {
                 waiting.insert(at, String::new());
             }
         }
-        let waited: Vec<String> = waits_new
-            .keys()
-            .map(|at| scan.files[*at].key.clone())
-            .collect();
         let held_outside = self.hold_outside(scan, &claims, &waiting)?;
-        let held_back = self.hold_additions(scan, &claims, &waiting, &held_outside, &waited)?;
+        let held_back = self.hold_additions(scan, &claims, &waiting, &held_outside)?;
         let by_path = bound_by_path(&scan.snapshot);
         let (settings, catalog, edge_types) = (&scan.settings, &scan.catalog, &scan.edge_types);
         let (files, walked) = (&scan.files, &scan.walked);
@@ -1553,9 +1549,17 @@ impl Folder {
         {
             let scanned: HashSet<&str> = files.iter().map(|file| file.key.as_str()).collect();
             let conn = self.core.conn()?;
+            // A missing file's delete a hold put off is waited on until the sweep sends it.
+            let journaled: HashSet<String> = state::journaled(&conn)?
+                .into_iter()
+                .map(|row| row.path)
+                .collect();
             let mut waits: Vec<String> = state::removal_waits(&conn)?
                 .into_iter()
                 .filter(|path| !scanned.contains(path.as_str()))
+                .filter(|path| {
+                    scan.incomplete || scan.seen.contains(path) || journaled.contains(path)
+                })
                 .chain(removal_waits.0)
                 .collect();
             waits.sort();
@@ -1604,6 +1608,9 @@ impl Folder {
                 return judged.map(|_| ());
             }
             let rejudged = judged.is_ok();
+            if judged.as_ref().is_err_and(removal_holds) {
+                state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
+            }
             let outcome = judged.unwrap_or_else(|error| lines::Outcome {
                 links: pending.had_links.clone(),
                 embedded: pending.had_embeds.clone(),
@@ -2601,20 +2608,28 @@ impl Folder {
         claims: &[Option<Claim>],
         waiting: &Waiting,
         outside: &HashSet<usize>,
-        waited: &[String],
     ) -> Result<HashSet<usize>> {
         let conn = self.core.conn()?;
         let confirmed = state::additions_allowed(&conn)?;
         let every = self.every_addition.swap(false, Ordering::AcqRel);
         let first_scan = !state::additions_gated(&conn)?;
-        // A file a removal kept waiting keeps what would have let it in.
+        let waited: Vec<&String> = waiting
+            .keys()
+            .filter(|at| claims[**at].is_none())
+            .map(|at| &scan.files[*at].key)
+            .collect();
+        // A waiting file keeps what would have let it in, and a pause that held it back.
         let mut kept: Vec<String> = waited
             .iter()
             .filter(|path| every || first_scan || confirmed.contains(path))
-            .cloned()
+            .map(|path| (*path).clone())
             .collect();
         kept.sort();
         state::set_additions_allowed(&conn, &kept)?;
+        let still_paused: Vec<String> = state::paused_additions(&conn)?
+            .into_iter()
+            .filter(|path| waited.contains(&path) && !kept.contains(path))
+            .collect();
         if first_scan && !super::first::waiting(&conn)? {
             state::gate_additions(&conn)?;
         }
@@ -2637,7 +2652,7 @@ impl Folder {
         let mut held = HashSet::new();
         let mut paths = Vec::new();
         if !first_scan && !counted.is_empty() {
-            let standing = {
+            let standing = !still_paused.is_empty() || {
                 let held = state::paused_additions(&conn)?;
                 counted.iter().any(|at| held.contains(&scan.files[*at].key))
             };
@@ -2664,6 +2679,7 @@ impl Folder {
             }
         }
         state::set_additions_sent(&conn, &sent)?;
+        paths.extend(still_paused);
         paths.sort();
         state::set_paused_additions(&conn, &paths)?;
         scan.report.paused_additions = held.len();
@@ -3266,7 +3282,10 @@ impl Folder {
                             }
                         };
                         match deleted {
-                            None => return Ok(Missing::Changed("a removal holds its item")),
+                            None => {
+                                state::add_removal_wait(&*self.core.conn()?, path)?;
+                                return Ok(Missing::Changed("a removal holds its item"));
+                            }
                             Some(true) => break Missing::Deleted,
                             Some(false) => attempts += 1,
                         }

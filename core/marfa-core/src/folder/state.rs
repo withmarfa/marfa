@@ -1240,6 +1240,16 @@ pub fn set_removal_waits(conn: &Connection, paths: &[String]) -> Result<(), Core
     set_list(conn, REMOVAL_WAITS, paths)
 }
 
+pub fn add_removal_wait(conn: &Connection, path: &str) -> Result<(), CoreError> {
+    let mut waits = removal_waits(conn)?;
+    if !waits.iter().any(|wait| wait == path) {
+        waits.push(path.to_string());
+        waits.sort();
+        set_removal_waits(conn, &waits)?;
+    }
+    Ok(())
+}
+
 const HELD_OUTSIDE: &str = "folder_held_outside";
 
 pub fn held_outside(conn: &Connection) -> Result<Vec<String>, CoreError> {

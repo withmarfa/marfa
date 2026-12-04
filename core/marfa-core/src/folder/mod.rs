@@ -360,7 +360,9 @@ impl Flagged {
             .strip_prefix(state::EDGES)
             .or_else(|| held.strip_prefix(state::EDGES_WAITING))
         {
-            ("edges", reason)
+            let held_back = held.starts_with(state::EDGES_WAITING)
+                && reason.contains(crate::store::ITEM_BEING_REMOVED);
+            (if held_back { "waiting" } else { "edges" }, reason)
         } else if let Some(words) = over_limit_words(held) {
             return Flagged {
                 path: path.to_string(),

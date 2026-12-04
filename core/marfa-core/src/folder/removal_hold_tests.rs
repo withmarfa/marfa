@@ -2,10 +2,11 @@ use super::edge_refusal_tests::{
     FOLDER_ID, NOTE, SECOND, default_refusals, flagged_at, item_of, move_that_found_its_edge_gone,
     put_shelf, status_of_file,
 };
+use super::held_links_tests::{nothing_found, online_folder};
 #[cfg(debug_assertions)]
 use super::sweep_tests::scan_while_held;
 use super::test_support::{
-    BINNED_SHELF, SHELF, ScannedDir, bound_paths, deletes_queued, drop_notes,
+    BINNED_SHELF, SHELF, ScannedDir, bound_item, bound_paths, deletes_queued, drop_notes,
     folder_beside_shelves, folder_with, landed, past_the_grace, queued_kinds, scanned_folder,
     set_item_state,
 };
@@ -111,10 +112,7 @@ fn a_new_file_whose_default_parent_a_removal_holds_is_one_item_and_gets_its_edge
                     refused[0].reason.contains("item_being_removed"),
                     "{refused:?}"
                 );
-                assert_eq!(
-                    status_of_file(&folder, path).flag,
-                    Some("default_edge_refused")
-                );
+                assert_eq!(status_of_file(&folder, path).flag, Some("waiting"));
                 assert_eq!(
                     queued_between(&folder, parent, &item_of(&folder, path)),
                     0,
@@ -429,11 +427,118 @@ fn a_missing_file_whose_item_a_removal_holds_is_not_deleted_until_the_hold_ends(
         folder.scan().unwrap();
         assert!(deletes_queued(&folder).is_empty());
         assert_eq!(journaled_paths(&folder), ["note.md"]);
+        assert_eq!(folder.waiting_on_removals().unwrap(), ["note.md"]);
     }
 
     drop(held);
     folder.scan().unwrap();
     assert_eq!(deletes_queued(&folder).len(), 1);
+    folder.scan().unwrap();
+    assert!(folder.waiting_on_removals().unwrap().is_empty());
+}
+
+#[test]
+fn a_file_deleted_while_it_waited_on_a_hold_is_no_longer_waited_on() {
+    let (dir, folder) = scanned_folder();
+    std::fs::write(dir.path().join("a.md"), "a note\n").unwrap();
+    let _held = hold_for(&folder, EVERY_ITEM, Removing::Trash);
+    folder.scan().unwrap();
+    // The witness: the file waits while it is there.
+    assert_eq!(folder.waiting_on_removals().unwrap(), ["a.md"]);
+
+    std::fs::remove_file(dir.path().join("a.md")).unwrap();
+    let report = folder.scan().unwrap();
+    assert!(report.flagged.is_empty(), "{report:?}");
+    assert!(folder.waiting_on_removals().unwrap().is_empty());
+}
+
+#[test]
+fn an_edge_line_added_to_a_file_whose_item_a_removal_holds_waits_and_is_sent_after() {
+    let (dir, folder) = folder_beside_shelves(serde_json::json!({ "query": {} }));
+    std::fs::write(dir.path().join("note.md"), "note words\n").unwrap();
+    assert_eq!(folder.scan().unwrap().created, 1);
+    landed(&folder, "note.md");
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
+    let id = item_of(&folder, "note.md");
+
+    let held = hold_for(&folder, &id, Removing::Trash);
+    std::fs::write(
+        dir.path().join("note.md"),
+        format!("---\nin-collection: \"[[{SHELF}]]\"\n---\nnote words\n"),
+    )
+    .unwrap();
+    for pass in 0..2 {
+        let report = folder.scan().unwrap();
+        if pass == 0 {
+            assert_eq!(
+                flagged_at(&report, "note.md", "waiting").len(),
+                1,
+                "{report:?}"
+            );
+        }
+        assert!(
+            flagged_at(&report, "note.md", "edges").is_empty(),
+            "{report:?}"
+        );
+        assert_eq!(status_of_file(&folder, "note.md").flag, Some("waiting"));
+        assert_eq!(folder.waiting_on_removals().unwrap(), ["note.md"]);
+        assert_eq!(queued_between(&folder, &id, SHELF), 0);
+    }
+
+    drop(held);
+    folder.scan().unwrap();
+    assert_eq!(queued_between(&folder, &id, SHELF), 1);
+    assert_eq!(status_of_file(&folder, "note.md").flag, None);
+    folder.scan().unwrap();
+    assert!(folder.waiting_on_removals().unwrap().is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_paused_addition_that_waits_out_a_hold_on_every_item_stays_paused() {
+    let _clock = crate::clock::ManualClock::set(crate::clock::alone());
+    let (dir, folder) = folder_with(
+        FOLDER_ID,
+        serde_json::json!({ "query": {}, "addition_threshold": { "files": 2, "fraction": 0.0 } }),
+        None,
+    );
+    drop_notes(dir.path(), &["first.md"]);
+    assert_eq!(folder.scan().unwrap().created, 1);
+    drop_notes(dir.path(), &["a.md", "b.md"]);
+    assert_eq!(folder.scan().unwrap().created, 2);
+    drop_notes(dir.path(), &["c.md"]);
+    let report = folder.scan().unwrap();
+    assert_eq!(
+        (report.created, report.paused_additions),
+        (0, 1),
+        "{report:?}"
+    );
+
+    let held = hold_for(&folder, EVERY_ITEM, Removing::Trash);
+    let report = folder.scan().unwrap();
+    assert_eq!(
+        flagged_at(&report, "c.md", "waiting").len(),
+        1,
+        "{report:?}"
+    );
+    assert_eq!(
+        state::paused_additions(&folder.core.conn().unwrap()).unwrap(),
+        ["c.md"]
+    );
+    drop(held);
+    // Past the window, so only the standing pause keeps the file back.
+    crate::clock::advance(Duration::from_secs(20 * 60));
+    let report = folder.scan().unwrap();
+    assert_eq!(
+        (report.created, report.paused_additions),
+        (0, 1),
+        "{report:?}"
+    );
 }
 
 #[test]
@@ -626,4 +731,55 @@ fn a_settling_file_renamed_while_a_removal_holds_its_item_keeps_it() {
     assert_eq!(report.renamed, 1, "{report:?}");
     assert_eq!(bound_paths(&folder), [("moved.bin".into(), id)]);
     assert!(!folder.core.queue().unwrap().is_empty());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_watch_at_rest_reads_a_file_that_waited_on_a_hold_once_the_hold_ends() {
+    use super::probe::Probe;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+    let alone = crate::clock::alone();
+    let (dir, folder, server) = online_folder(nothing_found());
+    // No server, so no change from it wakes the watch.
+    drop(server);
+    std::fs::write(dir.path().join("a.md"), "a note\n").unwrap();
+    let held = hold_for(&folder, EVERY_ITEM, Removing::Trash);
+    let _clock = crate::clock::ManualClock::set(alone);
+    let probe = std::sync::Arc::new(Probe::default());
+    let stop = AtomicBool::new(false);
+    // Moves the manual clock a second at a time, each once the watch waits on it.
+    let seconds = |count: usize, done: &dyn Fn() -> bool| {
+        for _ in 0..count {
+            let by = Instant::now() + Duration::from_secs(20);
+            while !probe.waits_on_the_clock() {
+                assert!(Instant::now() < by, "the watch never waited on the clock");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if done() {
+                return true;
+            }
+            crate::clock::advance(Duration::from_secs(1));
+        }
+        false
+    };
+    std::thread::scope(|scope| {
+        let watching = scope.spawn(|| {
+            let _heard = probe.install();
+            folder.watch(&stop, |_| Ok::<(), ()>(()))
+        });
+        assert!(seconds(30, &|| folder.waiting_on_removals().unwrap() == ["a.md"]));
+        // Long enough for the watch to come to rest.
+        seconds(30, &|| false);
+        let resting = probe.passes();
+        seconds(30, &|| false);
+        assert_eq!(probe.passes(), resting, "the watch is not at rest");
+        assert!(bound_item(&folder, "a.md").is_none());
+
+        drop(held);
+        let read = seconds(5, &|| bound_item(&folder, "a.md").is_some());
+        stop.store(true, Ordering::SeqCst);
+        let _ = watching.join().unwrap();
+        assert!(read, "the watch never read the file");
+    });
 }
