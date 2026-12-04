@@ -2,11 +2,10 @@ use super::edge_refusal_tests::{
     FOLDER_ID, NOTE, SECOND, default_refusals, flagged_at, item_of, move_that_found_its_edge_gone,
     put_shelf, status_of_file,
 };
-use super::held_links_tests::{nothing_found, online_folder};
 #[cfg(debug_assertions)]
 use super::sweep_tests::scan_while_held;
 use super::test_support::{
-    BINNED_SHELF, SHELF, ScannedDir, bound_item, bound_paths, deletes_queued, drop_notes,
+    BINNED_SHELF, SHELF, ScannedDir, bound_paths, deletes_queued, drop_notes,
     folder_beside_shelves, folder_with, landed, past_the_grace, queued_kinds, scanned_folder,
     set_item_state,
 };
@@ -736,7 +735,9 @@ fn a_settling_file_renamed_while_a_removal_holds_its_item_keeps_it() {
 #[cfg(debug_assertions)]
 #[test]
 fn a_watch_at_rest_reads_a_file_that_waited_on_a_hold_once_the_hold_ends() {
+    use super::held_links_tests::{nothing_found, online_folder};
     use super::probe::Probe;
+    use super::test_support::bound_item;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant;
     let alone = crate::clock::alone();
