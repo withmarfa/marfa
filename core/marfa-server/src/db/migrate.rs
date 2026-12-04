@@ -242,7 +242,7 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 30,
         sql: include_str!("migrations/0030_item_fingerprints.sql"),
         done: Some(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'asked_copy_of')",
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'fingerprint')",
         ),
         fill: None,
     },

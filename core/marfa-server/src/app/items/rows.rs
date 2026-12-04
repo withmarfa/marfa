@@ -349,7 +349,6 @@ pub(super) struct NewRow<'a> {
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
     pub writer: Option<&'a Writer>,
-    pub asked_copy_of: Option<&'a str>,
 }
 
 pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
@@ -357,10 +356,9 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
         "INSERT INTO items (id, type, state, tier, source, source_id, properties, title_key, \
          version, schema_version, occurred_at, created_at, updated_at, trashed_at, \
          capture_latitude, capture_longitude, writer_kind, writer_id, writer_name, link, \
-         trashed_by_kind, trashed_by_id, trashed_by_name, last_activity_at, fingerprint, \
-         asked_copy_of) \
+         trashed_by_kind, trashed_by_id, trashed_by_name, last_activity_at, fingerprint) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, jsonb(?7), ?8, 1, ?9, ?10, ?11, ?11, ?12, ?13, ?14, \
-         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?11, ?22, ?23)",
+         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?11, ?22)",
     )?;
     let digest = row_digest(row)?;
     statement.execute(params![
@@ -386,7 +384,6 @@ pub(super) fn insert(tx: &Transaction<'_>, row: &NewRow<'_>) -> Result<Item> {
         row.trashed_by.map(|by| &by.id),
         row.trashed_by.map(|by| &by.name),
         digest.as_slice(),
-        row.asked_copy_of,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
     stored(tx, row.id)
@@ -1266,9 +1263,9 @@ pub(super) fn insert_restored(
          capture_latitude, capture_longitude, writer_kind, writer_id, writer_name, link, \
          trashed_by_kind, trashed_by_id, trashed_by_name, restored_at, last_activity_at, \
          trashed_with, trashed_with_type, state_writer_kind, state_writer_id, state_writer_name, \
-         fingerprint, asked_copy_of) \
+         fingerprint) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, jsonb(?7), ?8, ?22, ?9, ?10, ?11, ?23, ?12, ?13, ?14, \
-         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
+         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
     )?;
     let digest = row_digest(row)?;
     statement.execute(params![
@@ -1303,7 +1300,6 @@ pub(super) fn insert_restored(
         kept.state_writer.map(|by| &by.id),
         kept.state_writer.map(|by| &by.name),
         digest.as_slice(),
-        row.asked_copy_of,
     ])?;
     clear_tombstones(tx, row.type_id, row.link, row.source, row.source_id)?;
     stored(tx, row.id)
