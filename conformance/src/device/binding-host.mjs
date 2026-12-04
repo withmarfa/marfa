@@ -186,6 +186,14 @@ async function handle(message) {
         return null;
       }
       return reentryProbe.answers();
+    case "change-folder":
+      debugOnly("testHooks").changeFolder(
+        core(message.handle),
+        message.item,
+        message.changes,
+        message.version,
+      );
+      return null;
     case "hook":
       return debugOnly("testHooks")[message.name](message.point, message.arg);
     case "clock":

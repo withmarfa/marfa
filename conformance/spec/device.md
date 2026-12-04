@@ -7394,7 +7394,7 @@ While a purge is out, if a caller writes to its item, a create that names the it
 
 **Reason:** the purge checks for waiting writes before it is sent (`device/purge-waiting-write`), and a write made between that check and the call's return would reach a row that is gone. A purge is out from that check until the call returns.
 
-**Tests:** waiting on #3743.
+**Tests:** `device/trash-several.test.ts › refuses every write to an item a purge has out, until the purge returns`.
 
 ### `device/purge-other-instance`
 
@@ -7556,7 +7556,7 @@ While a several-item trash is out, if a caller writes to an item the trash names
 
 **Reason:** the trash checks for waiting writes before it is sent, and a write made between that check and the call's return would reach a row in the bin. A trash is out from that check until the call returns.
 
-**Tests:** waiting on #3743.
+**Tests:** `device/trash-several.test.ts › refuses every write to an item a trash names or takes, until the trash returns`.
 
 ### `device/trash-holds-items-cut`
 
@@ -7564,7 +7564,7 @@ While a several-item trash whose preview cut `takes` is out, if a caller writes 
 
 **Reason:** the items a cut `takes` leaves out cannot be known, so no write to an item that exists can be ruled out, and a create that names an ID or a natural key can be one of them. A create that names neither is not: the device mints its ID, so it is a new item, and an edge from it to a held item is allowed, as an edge to a held item always is. A new view or folder is likewise new.
 
-**Tests:** waiting on #3743.
+**Tests:** `device/trash-several.test.ts › refuses a write to any item, and a create naming an ID or a natural key, while a trash that cut what it takes is out`.
 
 ### `device/trash-held-again`
 
