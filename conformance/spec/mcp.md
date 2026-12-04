@@ -872,6 +872,14 @@ If the items the key can read that a `marfa_delete` call would trash, or their v
 
 **Tests:** `compliance/mcp.test.ts › refuses a confirmation when what would be trashed changed since the preview`, `› refuses a confirmation when an item past the preview's list changed`.
 
+### `mcp/delete-plan-fingerprint`
+
+If an item the key can read that a `marfa_delete` call would trash holds the version the preview that gave its `confirm` token read, with another fingerprint than it held then, then the server MUST refuse the call with the tool error code `confirmation_stale`.
+
+**Reason:** a server restored between the preview and the call can hold other content under the version the person saw. The server compares the fingerprints itself, and the agent sends none.
+
+**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a marfa_delete confirmation once an item it would trash holds other content at the version the preview read`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+
 ### `mcp/delete-plan-changed-after-check`
 
 If the items the key can read that trashing the named items would take, or their versions, change after a `marfa_delete` call checks its `confirm` token and before the trash commits, then the server MUST move no item to the trash and answer the tool error code `trash_plan_changed`.
@@ -963,6 +971,14 @@ If an item or edge the preview's walk took, or one the walk takes now, is not at
 **Reason:** the person agreed to what the preview showed, not to what the purge would take now.
 
 **Tests:** `compliance/mcp-purge.test.ts › refuses a confirmation when a named item changed since the preview, with a new preview`, `› counts an item and an edge the key cannot read as hidden, and refuses the confirmation once the hidden item leaves the trash`, `› refuses a confirmation when a tag, an extension or a table row was added while the item was out of the trash, though its version did not move`, `› refuses a confirmation when a connector wrote an agreement on the item while it was in the trash`.
+
+### `mcp/purge-changed-fingerprint`
+
+If an item or edge the walk of a `marfa_purge` call takes holds the version the preview that gave its `confirm` token read, with another fingerprint than it held then, then the server MUST refuse the call as `mcp/purge-changed` refuses one whose item or edge is at another version.
+
+**Reason:** a server restored between the preview and the call can hold other content under the version the person saw. The server compares the fingerprints itself and the agent sends none, so an item or edge the key may not read discloses nothing.
+
+**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a marfa_purge confirmation once an item it would purge holds other content at the version the preview read`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
 
 ### `mcp/purge-binds-held`
 

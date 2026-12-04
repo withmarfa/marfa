@@ -432,6 +432,30 @@ While the server holds no fingerprint yet for a version of an item, an edge or a
 
 **Tests:** `compliance/upgrade-fingerprint-fill.test.ts › answers requests while it fills, answers null for a version not yet filled, resumes after a restart, and fills as a second server on a copy fills`.
 
+### `versions/fingerprint-unfilled`
+
+If a write names a `fingerprint` beside a version the server holds no fingerprint for yet, then the server MUST judge the write as one that names a fingerprint other than the one the server holds for that version.
+
+**Reason:** nothing yet shows what the version held, so the base the write names is unproven until the upgrade fills it, and the server merges nothing against it and lays nothing on it (`versions/base-fingerprint-unproven`, `versions/exact-fingerprint`).
+
+**Tests:** `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+
+### `versions/fingerprint-unfilled-unequal`
+
+The server MUST NOT judge two versions to hold the same content because both answer a `null` fingerprint.
+
+**Reason:** `null` says the server holds no fingerprint for the version yet, not what the version holds, so two versions under one number that the upgrade has not reached can hold different content.
+
+**Tests:** `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+
+### `versions/fingerprint-unfilled-compared`
+
+When `POST /items/trash-preview`, `marfa_delete` or `marfa_purge` counts a version the server holds no fingerprint for yet, the server MUST compute that version's fingerprint from what it holds before it answers a `digest` or a `confirm` token.
+
+**Reason:** the digest and the token bind the fingerprint of each version they count (`items/trash-digest-fingerprint`, `mcp/delete-plan-fingerprint`, `mcp/purge-changed-fingerprint`). One bound to `null` would accept any content under the number, which is what a confirmation guards against.
+
+**Tests:** `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+
 ### `versions/fingerprint-replay`
 
 When the server replays a kept answer under the same `Idempotency-Key`, the server MUST carry each fingerprint the first answer carried that `versions/fingerprint-disclosure` lets it answer to the credential that repeats the request, and no other.
@@ -476,6 +500,145 @@ When the server computes the fingerprint of a content the table this section ope
 **Reason:** the table fixes scheme 1, so the server and any implementation that checks it agree byte for byte. A content in it need not be one any type would take.
 
 **Tests:** `compliance/version-fingerprints-restore.test.ts › gives each restored item and an edge between restored items the fingerprint of the contract's table`, `compliance/version-fingerprints.test.ts › answers a row's fingerprint, the digest of every value it holds, on a batch, a read and a page, whatever columns a read names`.
+
+## A write that names a fingerprint
+
+A write names its base, the version it was made from, and may name beside it the fingerprint it holds for that version. Each operation that takes an item's version, or an edge's or a row's, as a precondition takes a fingerprint in the same place and checks it in the same step:
+
+- `fingerprint` beside `version` in the body of `PATCH /items/{id}`, `POST /items`, an entry of `POST /items/bulk`, an entry of `POST /items/trash-named`, `PATCH /folders/{id}`, `PATCH /views/{id}`, `PATCH /edges/{id}` and an entry of `POST /edges/bulk`, and in a `put`, `patch` or `delete` of a table batch (`tables/rows-write-version`, `tables/rows-delete-fingerprint`).
+- `fingerprint` beside the `version` query parameter of `POST /items/{id}/transition`, `DELETE /items/{id}`, `POST /items/{id}/restore`, `POST /items/{id}/purge`, `POST /items/{id}/tags`, `DELETE /items/{id}/tags/{tag}` and `DELETE /edges/{id}`.
+- `from_fingerprint` beside `from_version` on `POST /edges` and `DELETE /edges/{id}`.
+- `fingerprint` beside the `version` of an edge named under `read_edges` (`edges/inline-read-fingerprint`).
+
+The `digest` of `POST /items/trash-preview` and the `confirm` tokens of `marfa_delete` and `marfa_purge` bind the fingerprint of each version they count (`items/trash-digest-fingerprint`, `mcp/delete-plan-fingerprint`, `mcp/purge-changed-fingerprint`). Each operation keeps its own authorization and the shape of its refusal. A base whose version the server holds with another fingerprint, now or in the history, or that the server holds no snapshot of, is unproven, and the server merges nothing against it. A write that names no fingerprint is judged on its version alone, so the private local command, whose summaries carry no fingerprint, keeps working.
+
+### `versions/base-fingerprint-form`
+
+If a write names a `fingerprint` or a `from_fingerprint` that is not in the form `versions/fingerprint-form` gives, a scheme other than `1` included, then the server MUST answer `400 validation_error` naming it, or refuse a bulk entry `validation_error`.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › refuses a fingerprint that is not scheme 1's form, or named without a version where the version is optional, with 400 validation_error naming it, and writes nothing`, `compliance/edge-fingerprint-writes.test.ts › asks an edge write's fingerprint form where it asks its version's, and its match where it asks whether that version is stale`, `compliance/table-rows-write-version.test.ts › refuses a fingerprint named alone, beside version 0 or out of its form, naming operations.N.fingerprint`.
+
+### `versions/base-fingerprint-alone`
+
+If a write that does not require a version names a `fingerprint` without a `version`, or a `from_fingerprint` without a `from_version`, then the server MUST answer `400 validation_error` naming it, or refuse a bulk entry `validation_error`.
+
+**Reason:** a fingerprint is the content of the version a write names, and it names nothing on its own. A write that requires a version and names none is answered as that operation answers a missing version (`versions/update-version-missing`).
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › refuses a fingerprint that is not scheme 1's form, or named without a version where the version is optional, with 400 validation_error naming it, and writes nothing`, `compliance/edge-fingerprint-writes.test.ts › answers an edge create and delete naming the from item's version with another from_fingerprint version_conflict, and changes no edge`, `› refuses a bulk upsert entry naming an edge's version with another fingerprint version_conflict, and writes the entry naming its own`, `compliance/table-rows-write-version.test.ts › refuses a fingerprint named alone, beside version 0 or out of its form, naming operations.N.fingerprint`.
+
+### `versions/base-fingerprint-absent`
+
+When a write names a `version` and no `fingerprint`, the server MUST judge it on the version alone, as the rest of this chapter states.
+
+**Reason:** a client that keeps no fingerprint, such as a script, keeps working, judged by number with what that misses after a restore.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › judges a write naming its version and no fingerprint on the version alone, and one naming the version's own fingerprint as that version alone`.
+
+### `versions/base-fingerprint-match`
+
+When a write names a `version` and the `fingerprint` the server holds for that version, the server MUST judge it as a write that names that version alone.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › judges a write naming its version and no fingerprint on the version alone, and one naming the version's own fingerprint as that version alone`.
+
+### `versions/base-fingerprint-current-first`
+
+When a write names `version_match: exact`, carries nothing to merge, or is a change of state, a delete, a restore, a purge, a tag write, an entry of `POST /items/trash-named` or an edge write, the server MUST judge its `version` and `fingerprint` against the item or edge as it stands, before and without looking up a snapshot.
+
+**Reason:** such a write is based on the state the writer inspected and merges nothing, so a version it names that the item no longer holds answers `version_conflict` (`versions/exact-match`, `versions/stale-bare`) whether its snapshot was thinned, is unreadable or never existed. Only a write that would merge looks up a snapshot, and only it is answered `ancestor_unavailable`.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers an exact write and a bare write naming the current version with another fingerprint version_conflict carrying current, before any merge`, `› answers a merging write naming a thinned version ancestor_unavailable with or without a fingerprint, and an exact one naming it version_conflict`, `› answers a change of state, a delete, a restore, a purge and a tag write naming the current version with another fingerprint as each answers a stale version, and moves nothing`.
+
+### `versions/base-fingerprint-unproven`
+
+If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and names a `version` with a `fingerprint` other than the one the server holds for that version, the item's current version included, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** after a restore a version can hold other content than the writer read under its number. The server holds nothing of what the writer's base was, so no merge can be proved, and a write on the current version would overwrite content the writer never saw. The writer compares content itself.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a merging update naming another fingerprint ancestor_unavailable, at the current version or an earlier one, and merges or resolves nothing whatever conflict asks`.
+
+### `versions/base-fingerprint-folder-view`
+
+If `PATCH /folders/{id}` or `PATCH /views/{id}` names a `version` with a `fingerprint` other than the one the server holds for that version, the item's current version included, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** a folder and a view are items whose update is merged as `PATCH /items/{id}` merges one, against the snapshot of the version named.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a folder and a view update naming another fingerprint ancestor_unavailable, and writes one naming its own`.
+
+### `versions/base-fingerprint-never-merged`
+
+When a write names a `version` with a `fingerprint` other than the one the server holds for that version, the server MUST NOT merge or resolve the write, whatever `conflict` it names.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a merging update naming another fingerprint ancestor_unavailable, at the current version or an earlier one, and merges or resolves nothing whatever conflict asks`.
+
+### `versions/base-fingerprint-create`
+
+If `POST /items` names a natural key that a live item holds, a `version`, and a `fingerprint` other than the one the server holds for that version, then the server MUST answer `409 ancestor_unavailable`.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a conditional create and a bulk upsert naming another fingerprint ancestor_unavailable, whether the bulk entry finds its item by natural key or by id`.
+
+### `versions/base-fingerprint-bulk`
+
+If an entry of `POST /items/bulk` under `mode: upsert` resolves a live item, by its natural key or by its `id`, and names a `version` and a `fingerprint` other than the one the server holds for that version, then the server MUST refuse the entry `ancestor_unavailable`.
+
+**Reason:** a bulk entry whose natural key resolves no item but whose `id` a live item holds updates that item, as one found by its natural key is updated, so the fingerprint guards both. `POST /items` updates only an item its natural key finds (`versions/base-fingerprint-create`).
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a conditional create and a bulk upsert naming another fingerprint ancestor_unavailable, whether the bulk entry finds its item by natural key or by id`.
+
+### `versions/base-fingerprint-bare`
+
+If `PATCH /items/{id}` carries only `edges`, or only `retype: true` with the item's own type, and names the item's current `version` with a `fingerprint` other than the item's, then the server MUST answer `409 version_conflict` with the envelope `versions/stale-bare-envelope` states.
+
+**Reason:** the write carries no field to merge, so the server looks up no snapshot, as `versions/stale-bare` says of a version the item no longer holds.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers an exact write and a bare write naming the current version with another fingerprint version_conflict carrying current, before any merge`.
+
+### `versions/base-fingerprint-unreadable`
+
+If a write that would merge against the snapshot of the version it names, as `versions/ancestor-unreadable`, `versions/ancestor-unreadable-create` and `versions/ancestor-unreadable-bulk` give, names a `fingerprint` with a `version` whose snapshot is of a type the credential may not read, then the server MUST answer `409 ancestor_unavailable`, or refuse a bulk entry `ancestor_unavailable`, whether or not the fingerprint is that snapshot's.
+
+**Reason:** an answer that turned on the fingerprint would tell the credential whether its guess at a snapshot it may not read was right (`versions/fingerprint-reach`). A write `versions/base-fingerprint-current-first` names looks up no snapshot, so this rule does not reach it.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a merging write naming a snapshot the key may not read ancestor_unavailable whether or not its fingerprint is the snapshot's`.
+
+### `versions/base-fingerprint-order`
+
+When a write that names a `fingerprint` meets more than one of the answers this chapter gives it, the server MUST ask whether the fingerprint is in its form where it asks whether the `version` is a whole number, and whether it is the server's for the version named where it asks whether that version is the one the item holds in a write `versions/base-fingerprint-current-first` names, and where it asks for a version no snapshot the credential may read covers in a write that would merge.
+
+**Reason:** the fingerprint is part of the base the version names, so it is asked in the place `versions/update-order` and `versions/create-order` give the version, and neither order changes.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › asks a fingerprint's form where it asks the version's, and its match where it asks for the snapshot, after the type and before a collision`.
+
+### `versions/exact-fingerprint`
+
+If `PATCH /items/{id}` names `version_match: exact`, the item's current `version` and a `fingerprint` other than the item's, then the server MUST answer `409 version_conflict` with the envelope `versions/exact-envelope` states, before attempting a merge, including under `conflict=auto`.
+
+**Reason:** an exact write is based on content the writer inspected (`versions/exact-match`), and the same number holding other content after a restore is not that content.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers an exact write and a bare write naming the current version with another fingerprint version_conflict carrying current, before any merge`.
+
+### `versions/lifecycle-fingerprint`
+
+If `POST /items/{id}/transition`, `DELETE /items/{id}`, `POST /items/{id}/restore` or `POST /items/{id}/purge` names the item's current `version` and a `fingerprint` query parameter other than the item's, then the server MUST answer as that operation answers a `version` the item no longer holds, before moving the item or anything its move would take with it.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a change of state, a delete, a restore, a purge and a tag write naming the current version with another fingerprint as each answers a stale version, and moves nothing`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+
+### `versions/tags-fingerprint`
+
+If `POST /items/{id}/tags` or `DELETE /items/{id}/tags/{tag}` names the item's current `version` and a `fingerprint` query parameter other than the item's, then the server MUST answer `409 version_conflict`, as `items/tags-version-stale` answers a stale version, and change no tag.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a change of state, a delete, a restore, a purge and a tag write naming the current version with another fingerprint as each answers a stale version, and moves nothing`.
+
+### `versions/trash-named-fingerprint`
+
+If an entry of `POST /items/trash-named` names its item's current `version` and a `fingerprint` other than the item's, then the server MUST answer `409 version_conflict`, as `items/trash-named-version` answers a stale version.
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a trash-named entry naming its item's version with another fingerprint version_conflict, and bins none of the named items`.
+
+### `versions/edge-from-fingerprint`
+
+If `POST /edges` or `DELETE /edges/{id}` names the from item's current version as `from_version` and a `from_fingerprint` query parameter other than the from item's, then the server MUST answer `409 version_conflict`, with the envelope `versions/from-exact-envelope` states, before changing an edge.
+
+**Tests:** `compliance/edge-fingerprint-writes.test.ts › answers an edge create and delete naming the from item's version with another from_fingerprint version_conflict, and changes no edge`.
 
 ## Who wrote a version
 
@@ -867,15 +1030,25 @@ When a stale `PATCH /items/{id}` carries only `tier`, `occurred_at` or `source_i
 
 ### `versions/ancestor-none`
 
-If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type and names a version other than the one the item holds, which no snapshot covers, 0 and a version never issued included, then the server MUST answer `409 ancestor_unavailable`.
+If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and so would merge against the version it names, and names a version other than the one the item holds, which no snapshot covers, 0 and a version never issued included, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** an exact write never merges, so a version it names that the item no longer holds answers `version_conflict` (`versions/base-fingerprint-current-first`). The two refusals lead a writer to different recoveries.
 
 **Tests:** `correctness/item-versioning.test.ts › a version no client ever read answers ancestor_unavailable`, `compliance/error-codes.test.ts › rejects an update naming a version that never existed`, `correctness/clear-properties.test.ts › answers a clear naming a version no snapshot covers ancestor_unavailable, and clears nothing`.
 
 ### `versions/ancestor-thinned`
 
-If `PATCH /items/{id}` carries `properties` and names a version whose snapshot the version thinner removed, then the server MUST answer `409 ancestor_unavailable`.
+If `PATCH /items/{id}` carries `properties`, names no `version_match: exact`, and so would merge against the version it names, and names a version whose snapshot the version thinner removed, then the server MUST answer `409 ancestor_unavailable`.
 
 **Tests:** `compliance/version-policy.test.ts › answers a write naming a version the thinner removed ancestor_unavailable, and never merges it, whatever conflict asks`.
+
+### `versions/ancestor-thinned-any`
+
+If `PATCH /items/{id}` carries `properties`, `clear_properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and names a version whose snapshot the version thinner removed, with or without a `fingerprint`, then the server MUST answer `409 ancestor_unavailable`.
+
+**Reason:** thinning removes the snapshot and with it the version's use as a merge base (`housekeeping/thinning-fingerprint-gone`), so a base it names is unproven whatever fingerprint the write sends, and no cause is told apart from another. An exact write never looks up a snapshot, so it is answered `version_conflict` (`versions/base-fingerprint-current-first`).
+
+**Tests:** `compliance/version-fingerprint-writes.test.ts › answers a merging write naming a thinned version ancestor_unavailable with or without a fingerprint, and an exact one naming it version_conflict`.
 
 ### `versions/ancestor-envelope`
 
@@ -893,7 +1066,7 @@ When `PATCH /items/{id}` names a version other than the one the item holds, whic
 
 ### `versions/ancestor-unreadable`
 
-If `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id` or a move to another type and names a version whose snapshot is of a type the credential may not read, then the server MUST answer `409 ancestor_unavailable`.
+If `PATCH /items/{id}` carries `properties`, `tier`, `occurred_at`, `source_id` or a move to another type, names no `version_match: exact`, and so would merge against the version it names, and names a version whose snapshot is of a type the credential may not read, then the server MUST answer `409 ancestor_unavailable`.
 
 **Reason:** the snapshot would be answered as `ancestor`, and it holds the properties of a type the credential may not read. The write is refused and merged nowhere.
 

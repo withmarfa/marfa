@@ -534,7 +534,7 @@ If `PATCH /edges/{id}` moves no end and names no `properties`, then the server M
 
 ## The fingerprint of an edge
 
-An edge's fingerprint is computed as an item's is (`versions/fingerprint-form` to `versions/fingerprint-strings`).
+An edge's fingerprint is computed as an item's is (`versions/fingerprint-form` to `versions/fingerprint-strings`). The server keeps no history of an edge, so a write names its base by the edge's current version and fingerprint. A write that names a `version` and no `fingerprint` is judged on its version alone.
 
 ### `edges/fingerprint`
 
@@ -551,6 +551,34 @@ The server MUST answer as an edge's `fingerprint` the fingerprint of the `edge_t
 **Reason:** these are what a write changes when it moves the edge's version. A move of an end changes `from_id` or `to_id`, and an update of `properties` changes `properties`, so each gives another fingerprint.
 
 **Tests:** `compliance/version-fingerprints.test.ts › answers an edge's fingerprint, the digest of its edge_type, from_id, to_id and properties, on its create, read, inline read and move`.
+
+### `edges/update-fingerprint`
+
+If `PATCH /edges/{id}` names the edge's current `version` and a `fingerprint` other than the edge's, then the server MUST answer `409 version_conflict`, as `edges/update-stale` answers a stale version.
+
+**Reason:** an edge has no history to merge against (`versions/edge-stale-bare`), so a write whose base holds other content is refused, and the writer reapplies its change over the `current` the answer carries.
+
+**Tests:** `compliance/edge-fingerprint-writes.test.ts › answers an edge update and delete naming the edge's version with another fingerprint version_conflict carrying current, and changes nothing`.
+
+### `edges/delete-fingerprint`
+
+If `DELETE /edges/{id}` names the edge's current `version` and a `fingerprint` query parameter other than the edge's, then the server MUST answer `409 version_conflict`, as `edges/delete-stale` answers a stale version.
+
+**Tests:** `compliance/edge-fingerprint-writes.test.ts › answers an edge update and delete naming the edge's version with another fingerprint version_conflict carrying current, and changes nothing`.
+
+### `edges/bulk-fingerprint`
+
+If a `POST /edges/bulk` entry under `mode: upsert` names a triple an edge holds, that edge's current `version` and a `fingerprint` other than the edge's, then the server MUST refuse the entry `version_conflict`, as `edges/bulk-version-stale` refuses a stale version.
+
+**Tests:** `compliance/edge-fingerprint-writes.test.ts › refuses a bulk upsert entry naming an edge's version with another fingerprint version_conflict, and writes the entry naming its own`.
+
+### `edges/fingerprint-order`
+
+When an edge write that names a `fingerprint` or `from_fingerprint` meets more than one of the answers this chapter gives it, the server MUST ask whether each is in its form where it asks whether the `version` or `from_version` beside it is well formed, and whether each is the one the server holds where it asks whether that `version` or `from_version` is stale.
+
+**Reason:** a fingerprint is part of the base its version names, so `edges/create-order` and `edges/delete-order` keep their order.
+
+**Tests:** `compliance/edge-fingerprint-writes.test.ts › asks an edge write's fingerprint form where it asks its version's, and its match where it asks whether that version is stale`.
 
 ## Moving an end of an edge
 
@@ -994,7 +1022,7 @@ When `PATCH /items/{id}` names an empty list for an edge type under `edges`, the
 
 ## The edges a write read
 
-`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`. So may `POST /items` and an entry of `POST /items/bulk`, which replace the edges of an item they resolve in the same way (`items/update-inline-edges`). An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
+`PATCH /items/{id}` may name, under `read_edges`, the outbound edges of each edge type it replaces as the writer read them, each by its `id` and `version`, and by the `fingerprint` the writer read with that version where it holds one. So may `POST /items` and an entry of `POST /items/bulk`, which replace the edges of an item they resolve in the same way (`items/update-inline-edges`). An item's version does not count its edges (`versions/update-edges-only`), so this is how a writer that replaces a list of edges learns that another writer changed it.
 
 ### `edges/inline-read-stale`
 
@@ -1032,7 +1060,7 @@ If `PATCH /items/{id}` or `POST /items` names under `read_edges` an edge type it
 
 ### `edges/inline-read-malformed`
 
-If `PATCH /items/{id}` or `POST /items` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string and a `version` that is a whole number of at least 1, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
+If `PATCH /items/{id}` or `POST /items` names `read_edges` that is not an object whose every value is a list of objects, each holding only an `id` that is a string, a `version` that is a whole number of at least 1 and, where it holds one, a `fingerprint` in the form `versions/fingerprint-form` gives, then the server MUST answer `400 validation_error` with a `details.field` that starts with `read_edges`.
 
 **Tests:** `compliance/edge-inline-read.test.ts › refuses read_edges that is not an object of lists of edges named by id and version, with 400 validation_error`, `compliance/edge-inline-read-upsert.test.ts › refuses read_edges on POST /items that is malformed or names an edge type it does not replace, with 400 validation_error`.
 
@@ -1097,6 +1125,14 @@ When `POST /items` or an entry of `POST /items/bulk` creates an item and names u
 If an entry of `POST /items/bulk` names `read_edges` that is malformed (`edges/inline-read-malformed`) or names an edge type it does not name under `edges` (`edges/inline-read-unreplaced`), then the server MUST refuse that entry `validation_error` with `read_edges` at the start of `details.field`.
 
 **Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses a bulk entry whose read_edges is malformed or names an edge type it does not replace, and writes the others`.
+
+### `edges/inline-read-fingerprint`
+
+If a write that takes `read_edges` names there an edge by its `id`, the `version` the edge holds and a `fingerprint` other than the edge's, then the server MUST answer it as `edges/inline-read-stale` answers a set of edges that differs from the one named, with what that refusal keeps and announces.
+
+**Reason:** a server restored to an earlier point can hold an edge under the same `id` and `version` with other properties or another end, and a set compared by `id` and `version` alone would replace it unseen. An entry that names no `fingerprint` is compared by `id` and `version`, as `edges/inline-read-stale` gives. The rule holds on every write that takes `read_edges`.
+
+**Tests:** `compliance/edge-inline-read.test.ts › refuses a write naming an edge under read_edges at the version it holds with another fingerprint as a set that differs, and takes one naming each edge's own`.
 
 ## Endpoint types
 

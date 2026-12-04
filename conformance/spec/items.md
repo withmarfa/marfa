@@ -1486,19 +1486,19 @@ If `POST /items/{id}/transition` carries a top-level body key the operation does
 
 ### `items/transition-from`
 
-If `POST /items/{id}/transition` names a `from` of `active`, `archived` or `trashed` other than the state the item is in, and names no `version` other than the item's current version, then the server MUST answer `409 state_conflict`.
+If `POST /items/{id}/transition` names a `from` of `active`, `archived` or `trashed` other than the state the item is in, and names no `version` other than the item's current version and no `fingerprint` other than the item's, then the server MUST answer `409 state_conflict`.
 
-**Reason:** a writer that decided on the item in one state, such as a device that queued an undo while offline, never overwrites a state another writer set since, such as a move to the bin that took other items with it. Any other `from` is refused as `items/transition-from-unknown-state` says, and a stale `version` as `items/transition-version-before-from` says.
+**Reason:** a writer that decided on the item in one state, such as a device that queued an undo while offline, never overwrites a state another writer set since, such as a move to the bin that took other items with it. Any other `from` is refused as `items/transition-from-unknown-state` says, and a stale `version` or `fingerprint` as `items/transition-version-before-from` says.
 
-**Tests:** `correctness/lifecycle-transitions.test.ts › refuses 409 state_conflict a transition whose from the item has left, naming both states, and moves nothing`, `› answers version_conflict rather than state_conflict when the version is stale and from is wrong`.
+**Tests:** `correctness/lifecycle-transitions.test.ts › refuses 409 state_conflict a transition whose from the item has left, naming both states, and moves nothing`, `› answers version_conflict rather than state_conflict when the version is stale and from is wrong`, `compliance/version-fingerprint-writes.test.ts › answers a transition with another fingerprint and a wrong from version_conflict, not state_conflict, and state_conflict only where the fingerprint is the item's`.
 
 ### `items/transition-version-before-from`
 
-If `POST /items/{id}/transition` names a `version` query parameter other than the item's current version and a `from` that names a lifecycle state other than the one the item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
+If `POST /items/{id}/transition` names a `version` query parameter other than the item's current version, or the item's current version and a `fingerprint` query parameter other than the item's, and a `from` that names a lifecycle state other than the one the item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
 
-**Reason:** the server checks the version before `from`, so a writer whose read is stale is told to read the item again, which also gives it the state.
+**Reason:** the server checks the version and its fingerprint (`versions/lifecycle-fingerprint`) before `from`, so a writer whose read is stale is told to read the item again, which also gives it the state.
 
-**Tests:** `correctness/lifecycle-transitions.test.ts › answers version_conflict rather than state_conflict when the version is stale and from is wrong`.
+**Tests:** `correctness/lifecycle-transitions.test.ts › answers version_conflict rather than state_conflict when the version is stale and from is wrong`, `compliance/version-fingerprint-writes.test.ts › answers a transition with another fingerprint and a wrong from version_conflict, not state_conflict, and state_conflict only where the fingerprint is the item's`.
 
 ### `items/transition-from-details`
 
@@ -1750,6 +1750,14 @@ When the server answers `POST /items/trash-preview`, the server MUST answer unde
 
 **Tests:** `compliance/trash-preview.test.ts › changes its digest when an item past its list changes, and not otherwise`.
 
+### `items/trash-digest-fingerprint`
+
+When the server computes the `digest` of `POST /items/trash-preview`, the server MUST include in it the fingerprint of each item `count` counts beside the item's version.
+
+**Reason:** a server restored between the preview and the trash can hold an item at the version the preview read with other content, and the person agreed to trash what the preview showed. `count` counts only items the key may read, so the digest discloses nothing the key may not read (`versions/fingerprint-disclosure`).
+
+**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a trash naming a preview's digest once an item it counts holds other content at the version the preview read, and takes one whose item holds what the preview read`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+
 ### `items/trash-several`
 
 When `POST /items/trash` names items, the server MUST move every named item, and every item trashing them together would take (`items/trash-cascade` and `edges/parts-trash-together`), to the bin.
@@ -1866,9 +1874,9 @@ When a `block` edge holds no item `POST /items/trash-named` names, the server MU
 
 ### `items/trash-named-repeat`
 
-If two entries of `POST /items/trash-named` name one item with different `version` values, an entry that names none counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
+If two entries of `POST /items/trash-named` name one item with different `version` or `fingerprint` values, an entry that names none of one of them counting as a value of its own, then the server MUST answer `400 validation_error` naming `items`.
 
-**Tests:** `compliance/trash-named.test.ts › refuses one item named with two versions, or with a version and without`, `› bins a named item once however often it is named`.
+**Tests:** `compliance/trash-named.test.ts › refuses one item named with two versions, or with a version and without`, `› bins a named item once however often it is named`, `compliance/version-fingerprint-writes.test.ts › answers a trash-named entry naming its item's version with another fingerprint version_conflict, and bins none of the named items`.
 
 ### `items/trash-named-bounds`
 
@@ -1878,7 +1886,9 @@ If `items` on `POST /items/trash-named` holds no entry or more than 20, then the
 
 ### `items/trash-named-malformed`
 
-If an entry of `POST /items/trash-named` holds a member other than `id` and `version`, no `id`, or a `version` that is not a positive whole number, then the server MUST answer `400`.
+If an entry of `POST /items/trash-named` holds a member other than `id`, `version` and `fingerprint`, no `id`, or a `version` that is not a positive whole number, then the server MUST answer `400`.
+
+**Reason:** a malformed `fingerprint` is answered under `versions/base-fingerprint-form`.
 
 **Tests:** `compliance/trash-named.test.ts › refuses an entry that does not read, binning nothing`.
 

@@ -313,6 +313,8 @@ describe("POST /items/trash-named", () => {
       { items: [{ id, digest: "x" }] },
       { items: [{ id, version: 0 }] },
       { items: [{ id, version: 1.5 }] },
+      { items: [{ id, version: 1, fingerprint: `2:${"0".repeat(64)}` }] },
+      { items: [{ id, fingerprint: `1:${"0".repeat(64)}` }] },
       { items: [{ id: "not-an-id" }] },
       { items: named(id), cascade: false },
       {},
