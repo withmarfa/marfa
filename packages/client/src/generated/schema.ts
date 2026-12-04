@@ -2428,7 +2428,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an app grant
-         * @description Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data stays unless `remove_data` is `true`. Data another sign-in of the app uses is removed too, and the answer names that sign-in. Requires `grants.manage`.
+         * @description Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`, which removes it even while another sign-in of the app uses it. Requires `grants.manage`.
          */
         delete: operations["revokeAppGrant"];
         options?: never;
@@ -2684,7 +2684,7 @@ export interface paths {
         post?: never;
         /**
          * End a sign-in
-         * @description Ends a sign-in at once: it can't refresh or make another request, even when it is your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`. Data another sign-in of the app uses is removed too, and the answer names that sign-in. Requires `sign_ins.manage`.
+         * @description Ends a sign-in at once, even your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`, which removes it even while another sign-in of the app uses it. Requires `sign_ins.manage`.
          */
         delete: operations["endSignIn"];
         options?: never;
