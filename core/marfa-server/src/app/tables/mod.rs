@@ -275,16 +275,28 @@ pub(crate) enum Changed {
     Deleted,
 }
 
-#[derive(Clone, Copy)]
 struct Stamped {
     version: i64,
     fingerprint: Option<Digest>,
+    // What a key must still read for a replay to carry the fingerprint.
+    covers: Vec<String>,
+    unrecorded: bool,
 }
 
 impl Stamped {
-    fn answer(self, result: &mut Value, version: &str, fingerprint: &str) {
+    fn answer(&self, result: &mut Value, version: &str, fingerprint: &str) {
         result[version] = json!(self.version);
         result[fingerprint] = json!(answered_digest(self.fingerprint.as_ref()));
+    }
+
+    fn keep(&self, claim: &Claim, pointer: String) {
+        if self.fingerprint.is_some() {
+            claim.note(Need::Discloses {
+                pointer,
+                items: self.covers.clone(),
+                every: self.unrecorded,
+            });
+        }
     }
 }
 
@@ -305,8 +317,12 @@ impl Landed {
 }
 
 // Judged against the rows as the batch found them: a version names a state its writer read, never one this batch made.
-fn refuse_stale(ops: &[Op], before: &HashMap<String, Stamped>) -> Result<()> {
-    let stale: Vec<Value> = ops
+fn refuse_stale(
+    ops: &[Op],
+    before: &HashMap<String, Stamped>,
+    claim: Option<&Claim>,
+) -> Result<()> {
+    let stale: Vec<(usize, &String, &Stamped)> = ops
         .iter()
         .enumerate()
         .filter_map(|(index, op)| match op {
@@ -316,21 +332,36 @@ fn refuse_stale(ops: &[Op], before: &HashMap<String, Stamped>) -> Result<()> {
                 ..
             } => before
                 .get(id)
-                .map(|held| held.version)
-                .filter(|held| held != named)
-                .map(|held| json!({ "operation": index, "id": id, "version": held })),
+                .filter(|held| held.version != *named)
+                .map(|held| (index, id, held)),
             _ => None,
         })
         .collect();
-    match stale.first().and_then(|first| first.get("operation")).cloned() {
-        None => Ok(()),
-        Some(first) => Err(Refusal::new(
-            Code::RowChanged,
-            "A row has changed since the version a delete names, so nothing of the batch was written. Read the row again.",
-        )
-        .with_detail("operation", first)
-        .with_detail("rows", stale)),
+    let Some(&(first, ..)) = stale.first() else {
+        return Ok(());
+    };
+    if let Some(claim) = claim {
+        for (at, (.., held)) in stale.iter().enumerate() {
+            held.keep(claim, format!("/error/details/rows/{at}/fingerprint"));
+        }
     }
+    let rows: Vec<Value> = stale
+        .iter()
+        .map(|(index, id, held)| {
+            json!({
+                "operation": index,
+                "id": id,
+                "version": held.version,
+                "fingerprint": answered_digest(held.fingerprint.as_ref()),
+            })
+        })
+        .collect();
+    Err(Refusal::new(
+        Code::RowChanged,
+        "A row has changed since the version a delete names, so nothing of the batch was written. Read the row again.",
+    )
+    .with_detail("operation", first)
+    .with_detail("rows", rows))
 }
 
 pub(crate) struct Sight {
@@ -412,8 +443,6 @@ struct Batch<'a, 'c> {
     logged: HashSet<String>,
     referenced: HashMap<String, Option<Named>>,
     sight: Sight,
-    // The items an answered fingerprint covers, which a replay must still let the key read.
-    disclosed: BTreeSet<String>,
     changed: Vec<(String, Changed)>,
     count: i64,
     bytes: i64,
@@ -639,36 +668,32 @@ impl Batch<'_, '_> {
 
     fn stamped(&mut self, held: &Held) -> Result<Stamped> {
         let shown = self.shown(&held.values, &held.refs)?;
-        Ok(self.disclosing(held.version, held.fingerprint.filter(|_| shown), &held.refs))
+        Ok(self.disclosing(
+            held.version,
+            held.fingerprint.filter(|_| shown),
+            &held.values,
+            &held.refs,
+        ))
     }
 
     fn disclosing(
-        &mut self,
+        &self,
         version: i64,
         fingerprint: Option<Digest>,
+        values: &Map<String, Value>,
         refs: &Map<String, Value>,
     ) -> Stamped {
-        if fingerprint.is_some() {
-            let named = refs.values().filter_map(Value::as_str).map(str::to_string);
-            self.disclosed.extend(named);
-        }
+        let items = self.table.item_names();
         Stamped {
             version,
             fingerprint,
+            covers: refs
+                .values()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            unrecorded: unrecorded(&items, values, refs).next().is_some(),
         }
-    }
-
-    fn note_disclosed(&self, claim: &Claim) -> Result<()> {
-        for id in &self.disclosed {
-            if let Some(type_id) = items::type_of(self.unit.tx(), id)? {
-                claim.note(Need::Item {
-                    id: id.clone(),
-                    type_id,
-                    write: false,
-                });
-            }
-        }
-        Ok(())
     }
 
     fn shown(&mut self, values: &Map<String, Value>, refs: &Map<String, Value>) -> Result<bool> {
@@ -709,7 +734,7 @@ impl Batch<'_, '_> {
                 version,
             },
         )?;
-        let stamped = self.disclosing(version, shown.then_some(fingerprint), &refs);
+        let stamped = self.disclosing(version, shown.then_some(fingerprint), &values, &refs);
         keys::keep(unit.tx(), table, id, &self.sorts)?;
         search::index(
             unit.tx(),
@@ -793,7 +818,12 @@ impl Batch<'_, '_> {
                     return Ok(Landed {
                         id,
                         outcome: Outcome::Unchanged,
-                        stamped: Some(self.disclosing(held.version, fingerprint, &held.refs)),
+                        stamped: Some(self.disclosing(
+                            held.version,
+                            fingerprint,
+                            &held.values,
+                            &held.refs,
+                        )),
                     });
                 }
                 let held = held.map(|held| held.bytes);
@@ -839,7 +869,12 @@ impl Batch<'_, '_> {
                     return Ok(Landed {
                         id,
                         outcome: Outcome::Unchanged,
-                        stamped: Some(self.disclosing(held.version, fingerprint, &held.refs)),
+                        stamped: Some(self.disclosing(
+                            held.version,
+                            fingerprint,
+                            &held.values,
+                            &held.refs,
+                        )),
                     });
                 }
                 refuse_wide(index, &next)?;
@@ -945,7 +980,6 @@ impl<'a, 'c> Batch<'a, 'c> {
             logged: HashSet::new(),
             referenced: HashMap::new(),
             sight: Sight::of(&unit.caller),
-            disclosed: BTreeSet::new(),
             changed: Vec::new(),
             count: 0,
             bytes: 0,
@@ -968,21 +1002,25 @@ pub async fn write(
         let table = table_of(&catalog, &host, &table)?;
         let mut batch = Batch::new(unit, &catalog, &host, &table, None)?;
         let before = batch.stamps_held(&ops)?;
-        refuse_stale(&ops, &before)?;
+        refuse_stale(&ops, &before, claim.as_ref())?;
         let mut results = Vec::with_capacity(ops.len());
         for (index, op) in ops.into_iter().enumerate() {
             let landed = batch.land(index, op)?;
             let mut result = json!({ "id": landed.id, "outcome": landed.outcome.word() });
             if let Some(stamped) = landed.stamped {
                 stamped.answer(&mut result, "version", "fingerprint");
-                if let Some(previous) = before.get(&landed.id) {
+                let previous = before.get(&landed.id);
+                if let Some(previous) = previous {
                     previous.answer(&mut result, "previous_version", "previous_fingerprint");
+                }
+                if let Some(claim) = &claim {
+                    stamped.keep(claim, format!("/results/{index}/fingerprint"));
+                    if let Some(previous) = previous {
+                        previous.keep(claim, format!("/results/{index}/previous_fingerprint"));
+                    }
                 }
             }
             results.push(result);
-        }
-        if let Some(claim) = &claim {
-            batch.note_disclosed(claim)?;
         }
         let batch_id = batch.batch_id.clone();
         let answer = match batch.settle(&host)? {

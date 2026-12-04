@@ -438,7 +438,7 @@ When the server replays a kept answer under the same `Idempotency-Key`, the serv
 
 **Reason:** a replayed answer is evidence of the write the first request made, so it names the version and fingerprint that write made, even once that version's snapshot is thinned or the item has moved on, and the fingerprint is authorized afresh as the rest of the answer is (`items/replay-reauthorized`). An answer kept from before the server kept fingerprints carries none. The answer grants no access: the credential may read the version or it gets no fingerprint.
 
-**Tests:** `compliance/version-fingerprints.test.ts › replays a create under its Idempotency-Key with the fingerprint the first answer carried, after the item has moved on`, `› replays a row batch under its Idempotency-Key with the fingerprints the first answer carried`.
+**Tests:** `compliance/version-fingerprints.test.ts › replays a create under its Idempotency-Key with the fingerprint the first answer carried, after the item has moved on`, `› replays a row batch under its Idempotency-Key with the fingerprints the first answer carried`, `› replays a row batch with a null fingerprint for each row the key may no longer read whole, and the rest as first answered`.
 
 ### `versions/fingerprint-event-kept`
 

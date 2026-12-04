@@ -224,8 +224,18 @@ describe("a delete that names the row's version", () => {
       details: {
         operation: 2,
         rows: [
-          { operation: 2, id: first, version: moved[0] },
-          { operation: 3, id: second, version: moved[1] },
+          {
+            operation: 2,
+            id: first,
+            version: moved[0],
+            fingerprint: (await held(item, first)).fingerprint,
+          },
+          {
+            operation: 3,
+            id: second,
+            version: moved[1],
+            fingerprint: (await held(item, second)).fingerprint,
+          },
         ],
       },
     });

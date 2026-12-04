@@ -19297,7 +19297,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` now.
+             * @description - `row_changed`: a row doesn't match an operation's `expect` or a `delete`'s `version`. Marfa wrote nothing. `details.operation` names the operation. For `expect`, `details.row` gives the row's `values` now, `null` where empty. For `version`, `details.rows` gives each stale row's `version` now and its `fingerprint`, `null` when you can't read the whole row.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
              */
             409: {

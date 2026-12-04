@@ -1012,7 +1012,7 @@ When each `delete` that names a `version` names the version its row had before t
 
 ### `tables/rows-delete-version-changed`
 
-If a `delete` names a `version` and the row the table held before the batch has another, then the server MUST answer `409 row_changed` with `details.operation` naming the first such operation and `details.rows` holding, for each such operation, its `operation`, the row's `id` and its `version` before the batch.
+If a `delete` names a `version` and the row the table held before the batch has another, then the server MUST answer `409 row_changed` with `details.operation` naming the first such operation and `details.rows` holding, for each such operation, its `operation`, the row's `id`, its `version` before the batch and, as `fingerprint`, its fingerprint then, `null` where `versions/fingerprint-disclosure` withholds it.
 
 **Reason:** another write changed the row after the writer read it, and the delete would remove what it never saw. The server writes none of the batch (`tables/rows-all-or-none`), and names every such row at once, so a writer settles them all before it sends again.
 

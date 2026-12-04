@@ -70,7 +70,7 @@ async function note(
 async function keyWith(
   types: Record<string, "read" | "write">,
   edges?: Record<string, "read" | "write">,
-): Promise<{ key: string; client: MarfaClient }> {
+): Promise<{ id: string; key: string; client: MarfaClient }> {
   counter += 1;
   const minted = await client.createKey({
     label: `${ctx.source}-${counter}`,
@@ -82,6 +82,7 @@ async function keyWith(
   expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
   trackKey(ctx, minted.data.id);
   return {
+    id: minted.data.id,
     key: minted.data.key,
     client: new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key }),
   };
@@ -524,6 +525,100 @@ describe("the fingerprint of a row", () => {
       replayed.data.results[0]!.fingerprint,
       rowFingerprint({ name: "first" }),
     );
+  });
+
+  it("replays a row batch with a null fingerprint for each row the key may no longer read whole, and the rest as first answered", async () => {
+    const hidden = await hiddenItem();
+    const hiddenType = (await client.getItem(hidden)).data!.item.type;
+    const { type, item } = await ledger();
+    const writer = await keyWith({ [type]: "write", [hiddenType]: "read" });
+    const pointing = await client.writeRows(item, "lines", {
+      operations: [
+        { op: "put", values: { name: "pointing", about: hidden } },
+        { op: "put", values: { name: "stale", about: hidden } },
+      ],
+    });
+    expect(pointing.status, JSON.stringify(pointing.error)).toBe(200);
+    const [held, stale] = pointing.data.results;
+    const moved = await client.writeRows(item, "lines", {
+      operations: [{ op: "patch", id: stale!.id, values: { name: "moved" } }],
+    });
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+
+    const batchKey = { "Idempotency-Key": `fingerprint-lost-${randomUUID()}` };
+    const send = () =>
+      writer.client.rawRequest<RowBatchAnswer>(
+        `/items/${item}/tables/lines/rows`,
+        {
+          method: "POST",
+          headers: batchKey,
+          body: {
+            operations: [
+              { op: "put", values: { name: "plain" } },
+              { op: "patch", id: held!.id, values: { name: "changed" } },
+            ],
+          },
+        },
+      );
+    const staleKey = { "Idempotency-Key": `fingerprint-stale-${randomUUID()}` };
+    const sendStale = () =>
+      writer.client.rawRequest<unknown>(`/items/${item}/tables/lines/rows`, {
+        method: "POST",
+        headers: staleKey,
+        body: {
+          operations: [
+            { op: "delete", id: stale!.id, version: stale!.version },
+          ],
+        },
+      });
+    const first = await send();
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    const refused = await sendStale();
+    expect(refused.status, JSON.stringify(refused.error)).toBe(409);
+    const staleRows = refused.error!.error.details!.rows as {
+      fingerprint: string | null;
+    }[];
+    // The witness: while the key reads the item the rows name, each fingerprint is answered.
+    const [plain, changed] = first.data.results;
+    expectFingerprint(plain!.fingerprint, rowFingerprint({ name: "plain" }));
+    expectFingerprint(
+      changed!.fingerprint,
+      rowFingerprint({ name: "changed", about: hidden }),
+    );
+    expectFingerprint(
+      changed!.previous_fingerprint,
+      rowFingerprint({ name: "pointing", about: hidden }),
+    );
+    expectFingerprint(
+      staleRows[0]!.fingerprint,
+      rowFingerprint({ name: "moved", about: hidden }),
+    );
+
+    const narrowed = await client.updateKey(writer.id, {
+      type_permissions: { [type]: "write" },
+    });
+    expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+
+    const replayed = await send();
+    expect(replayed.status, JSON.stringify(replayed.error)).toBe(200);
+    expect(replayed.data).toEqual({
+      ...first.data,
+      results: [
+        plain,
+        { ...changed, fingerprint: null, previous_fingerprint: null },
+      ],
+    });
+    const replayedStale = await sendStale();
+    expect(replayedStale.status, JSON.stringify(replayedStale.error)).toBe(409);
+    expect(replayedStale.error).toEqual({
+      error: {
+        ...refused.error!.error,
+        details: {
+          ...refused.error!.error.details,
+          rows: [{ ...staleRows[0], fingerprint: null }],
+        },
+      },
+    });
   });
 });
 
