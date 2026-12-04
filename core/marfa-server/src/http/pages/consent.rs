@@ -21,6 +21,11 @@ pub struct Consent {
     pub again: Option<Post>,
 }
 
+struct HolderRow {
+    name: String,
+    place: String,
+}
+
 struct Pick {
     value: String,
     word: &'static str,
@@ -344,6 +349,8 @@ struct ConsentBody<'a> {
     app_bracket: String,
     app_line: Option<String>,
     vendors_line: Option<String>,
+    holders_line: &'static str,
+    holders: Vec<HolderRow>,
     also_wants: bool,
     also_wants_heading: &'static str,
     allowed_heading: &'static str,
@@ -479,7 +486,17 @@ pub fn consent(view: &Consent) -> Result<Page> {
         more_access: offer.returning && offer.asks_new,
         app_bracket: words::app_bracket(&offer.app),
         app_line: words::app_line(&offer.app),
-        vendors_line: words::vendors_line(&offer.vendors),
+        vendors_line: words::vendors_line(&offer.reach.vendors),
+        holders_line: words::HOLDERS_LINE,
+        holders: offer
+            .reach
+            .holders
+            .iter()
+            .map(|holder| HolderRow {
+                name: holder.name.clone(),
+                place: words::holder_place(holder),
+            })
+            .collect(),
         also_wants: offer.returning && offer.asks_new,
         also_wants_heading: words::ALSO_WANTS,
         allowed_heading: words::ALREADY_ALLOWED,

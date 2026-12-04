@@ -1846,29 +1846,29 @@ describe("an app signed in again, or on another computer", () => {
     ).toMatchObject({ client_id: gone, software_id: software });
   });
 
-  it("refuses to remove a vendor's data while ending one of two standing sign-ins that hold it, and removes it with the last", async () => {
-    const software = freshSoftware();
-    const { vendor, first, item } = await claimed(software);
-    const second = await signedIn(REGISTERS, software);
+  async function remover(): Promise<string> {
     const made = await local.createKey({
       label: "removing vendor data",
       source: `removing-${randomUUID().slice(0, 8)}`,
-      permissions: ["grants.manage", "items.purge", "schema.write"],
+      permissions: [
+        "grants.manage",
+        "sign_ins.manage",
+        "items.purge",
+        "schema.write",
+      ],
       type_permissions: { "app.*": "write" },
     });
     expect(made.ok, JSON.stringify(made.error)).toBe(true);
-    const owner = made.data!.key;
-    const end = async (app: App, query: string) =>
-      answer(owner, `/grants/${await grantOf(app)}${query}`, {
-        method: "DELETE",
-      });
+    return made.data!.key;
+  }
 
-    const refused = await end(first.app, "?remove_data=true");
-    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
-    expect(refused.body.error).toMatchObject({
-      code: "conflict",
-      details: { vendor },
-    });
+  it("previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data", async () => {
+    const software = freshSoftware();
+    const { vendor, first, item } = await claimed(software);
+    const second = await signedIn(`${REGISTERS} keys.mint`, software);
+    const key = await appKey(second.token, { [`${vendor}.*`]: "read" });
+    expect(await reads(key, item)).toBe(true);
+    const owner = await remover();
     const mcp = await connectMcp(
       server.apiUrl,
       owner,
@@ -1876,24 +1876,149 @@ describe("an app signed in again, or on another computer", () => {
       "/mcp/admin",
     );
     try {
-      const preview = toolError(
+      const asked = { id: await grantOf(first.app), remove_data: true };
+      const preview = async () =>
+        toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      const before = await preview();
+      const used = {
+        client_id: second.app.clientId,
+        name: "signed-in fixture",
+        signed_in: true,
+        keys: 1,
+      };
+      expect(before.data).toMatchObject([{ vendor, still_used_by: [used] }]);
+      expect(before.next).toContain("still_used_by");
+
+      // Another key that reads the data changes what the person agreed to.
+      await appKey(second.token, { [`${vendor}.*`]: "read" });
+      const stale = toolError(
         await callTool(mcp, "marfa_end_sign_in", {
-          id: await grantOf(first.app),
-          remove_data: true,
+          ...asked,
+          confirm: before.confirm,
         }),
       );
-      expect(preview.code).toBe("conflict");
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await reads(first.token, item)).toBe(true);
+
+      const again = await preview();
+      expect(again.data).toMatchObject([
+        { vendor, still_used_by: [{ ...used, keys: 2 }] },
+      ]);
+      const ended = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: again.confirm,
+        }),
+      );
+      expect(ended.data).toEqual([
+        { vendor, still_used_by: [{ ...used, keys: 2 }] },
+      ]);
     } finally {
       await mcp.close();
     }
-    expect(await reads(first.token, item)).toBe(true);
-    expect(await reads(second.token, item)).toBe(true);
+    expect((await answer(owner, `/items/${item}`)).status).toBe(404);
+    expect(await reads(second.token, item)).toBe(false);
+    expect(await vendorsOf(second.app)).toEqual([vendor]);
+  });
 
-    expect((await end(second.app, "")).status).toBe(200);
-    const removed = await end(first.app, "?remove_data=true");
-    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
-    const gone = await answer(owner, `/items/${item}`);
-    expect(gone.status, JSON.stringify(gone.body)).toBe(404);
+  it("removes a vendor's data while ending a sign-in with remove_data, naming each other sign-in and key that used it", async () => {
+    const owner = await remover();
+    for (const path of ["/grants", "/owner/sign-ins"] as const) {
+      const software = freshSoftware();
+      const { vendor, first, item } = await claimed(software);
+      const standing = await signedIn(REGISTERS, software);
+      const gone = await signedIn(`${REGISTERS} keys.mint`, software);
+      const quiet = await signedIn(REGISTERS, software);
+      await appKey(gone.token, { [`${vendor}.*`]: "read" });
+      // A key naming nothing under app.* reaches no vendor, so it is no user.
+      await appKey(gone.token, { "core.note": "read" });
+      for (const app of [gone.app, quiet.app]) {
+        const ended = await answer(
+          server.managementKey,
+          `/grants/${await grantOf(app)}`,
+          { method: "DELETE" },
+        );
+        expect(ended.body, JSON.stringify(ended.body)).toEqual({ ok: true });
+      }
+
+      const removed = await answer(
+        owner,
+        `${path}/${await grantOf(first.app)}?remove_data=true`,
+        { method: "DELETE" },
+      );
+      expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+      await expectMatchesSchema("DELETE", `${path}/{id}`, 200, removed.body);
+      const data = removed.body.data as Array<{
+        vendor: string;
+        still_used_by: Array<{ client_id: string }>;
+      }>;
+      expect(data.map((one) => one.vendor)).toEqual([vendor]);
+      const users = new Map(
+        data[0]!.still_used_by.map((one) => [one.client_id, one]),
+      );
+      expect([...users.keys()].sort()).toEqual(
+        [standing.app.clientId, gone.app.clientId].sort(),
+      );
+      expect(users.get(standing.app.clientId)).toMatchObject({
+        name: "signed-in fixture",
+        signed_in: true,
+        keys: 0,
+      });
+      expect(users.get(gone.app.clientId)).toMatchObject({
+        signed_in: false,
+        keys: 1,
+      });
+      expect((await answer(owner, `/items/${item}`)).status).toBe(404);
+    }
+  });
+
+  it("names on both approval pages each sign-in that holds the vendor now, and draws them again when those change", async () => {
+    const software = freshSoftware();
+    const vendor = freshVendor();
+    const holding = async (name: string, redirects: string[]) => {
+      const app = await registerApp(server, REGISTERS, {
+        client_name: name,
+        software_id: software,
+        redirect_uris: redirects,
+      });
+      const got = await connect(server, origin, cookie, app, REGISTERS);
+      return { app, token: got.access_token! };
+    };
+    const web = await holding("Reader <web>", [
+      CALLBACK,
+      "https://reader.example.com/back",
+    ]);
+    expect(await registerType(web.token, `${vendor}.setting`)).toBe(201);
+
+    const sibling = await registerSibling(software);
+    const consent = await asked(sibling);
+    const drawn = await pageAt(consent.landed);
+    const device = await devicePage(sibling);
+    for (const html of [drawn, device.html]) {
+      expect(visibleText(html)).toContain("Reader <web> (reader.example.com)");
+      expect(visibleText(html)).not.toContain("(a device)");
+      expect(html).not.toContain("<web>");
+    }
+
+    await holding("Reader on a desk", [CALLBACK]);
+    const refused = await approveFields("/auth/consent", [
+      ["authorization_request", consent.landed.search.slice(1)],
+      ...asDrawn(drawn),
+    ]);
+    expect(refused.status).toBe(409);
+    const again = visibleText(await refused.text());
+    expect(again).toContain("Reader <web> (reader.example.com)");
+    expect(again).toContain("Reader on a desk (a device)");
+    expect(await vendorsOf(sibling)).toBeUndefined();
+
+    const cli = "so.marfa.cli";
+    const terminal = await signedIn(REGISTERS, cli);
+    const own = freshVendor();
+    expect(await registerType(terminal.token, `${own}.setting`)).toBe(201);
+    const other = await asked(await registerSibling(cli));
+    expect(visibleText(await pageAt(other.landed))).toContain(
+      "signed-in fixture (the command line)",
+    );
   });
 });
 

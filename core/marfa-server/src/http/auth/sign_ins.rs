@@ -68,6 +68,6 @@ pub async fn end(
     if ending.remove_data {
         caller.require(Permission::ItemsPurge)?;
     }
-    sign_ins::end(&app, &caller, id, ending, visit).await?;
-    Ok(json_answer(StatusCode::OK, &json!({ "ok": true })))
+    let ended = sign_ins::end(&app, &caller, id, ending, visit).await?;
+    Ok(json_answer(StatusCode::OK, &ended.answer()))
 }

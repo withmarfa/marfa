@@ -16,11 +16,3 @@ CREATE TABLE IF NOT EXISTS app_vendor_clients (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS app_vendor_clients_client ON app_vendor_clients (client_id);
-
-CREATE TRIGGER IF NOT EXISTS backup_app_vendor_clients_inserted AFTER INSERT ON app_vendor_clients BEGIN
-    INSERT INTO backup_state (id, changes) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET changes = changes + 1;
-END;
-
-CREATE TRIGGER IF NOT EXISTS backup_app_vendor_clients_deleted AFTER DELETE ON app_vendor_clients BEGIN
-    INSERT INTO backup_state (id, changes) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET changes = changes + 1;
-END;

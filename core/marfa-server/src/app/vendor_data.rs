@@ -5,9 +5,9 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::access::{Caller, Maker, Permission};
+use super::access::{self, Caller, Maker, Permission};
 use super::catalog::{self, Catalog, Snapshot};
-use super::oauth::store;
+use super::oauth::{grants, store};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use super::vendors::{self, Holder};
@@ -149,19 +149,76 @@ pub(crate) fn remove_in(
     remove_sets(unit, cache, &[(vendor.to_string(), set)])
 }
 
-fn require_unshared(tx: &Transaction<'_>, vendor: &str, client_id: &str) -> Result<()> {
-    for other in vendors::clients_of(tx, vendor)? {
-        if other != client_id && store::standing_consent_of_client(tx, &other)?.is_some() {
-            return Err(Refusal::new(
-                Code::Conflict,
-                format!(
-                    "Another sign-in of this app still uses {vendor}. End that sign-in first, or delete the data with DELETE /app-vendors/{vendor}/data."
-                ),
-            )
-            .with_detail("vendor", vendor));
-        }
+#[derive(Clone, Debug)]
+pub struct Sharer {
+    pub client_id: String,
+    pub name: String,
+    pub signed_in: bool,
+    pub keys: usize,
+}
+
+impl Sharer {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "client_id": self.client_id,
+            "name": self.name,
+            "signed_in": self.signed_in,
+            "keys": self.keys,
+        })
     }
-    Ok(())
+}
+
+#[derive(Clone, Debug)]
+pub struct StillUsed {
+    pub vendor: String,
+    pub still_used_by: Vec<Sharer>,
+}
+
+impl StillUsed {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "vendor": self.vendor,
+            "still_used_by": self.still_used_by.iter().map(Sharer::to_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
+fn sharers(
+    tx: &Transaction<'_>,
+    vendor: &str,
+    types: &[String],
+    ending: &str,
+    at: &str,
+) -> Result<Vec<Sharer>> {
+    let mut found = Vec::new();
+    for client_id in vendors::clients_of(tx, vendor)? {
+        if client_id == ending {
+            continue;
+        }
+        let consent = store::standing_consent_of_client(tx, &client_id)?;
+        let mut reaching = 0;
+        for key in keys::all_of_app(tx, &client_id, at)? {
+            let key = access::reaching(tx, &key)?;
+            if Caller::Key(Box::new(key)).reads_vendor(vendor, types.iter().map(String::as_str)) {
+                reaching += 1;
+            }
+        }
+        if consent.is_none() && reaching == 0 {
+            continue;
+        }
+        let name = match &consent {
+            Some(consent) => grants::sign_in_name(tx, consent)?,
+            None => store::client(tx, &client_id)?
+                .map_or_else(|| client_id.clone(), |client| client.name()),
+        };
+        found.push(Sharer {
+            client_id,
+            name,
+            signed_in: consent.is_some(),
+            keys: reaching,
+        });
+    }
+    Ok(found)
 }
 
 fn client_sets(
@@ -174,7 +231,6 @@ fn client_sets(
     for vendor in vendors::of_client(tx, client_id)? {
         caller.require_vendor_reach(tx, &vendor, &holder)?;
         let set = reached_set(tx, caller, &vendor, true)?;
-        require_unshared(tx, &vendor, client_id)?;
         sets.push((vendor, set));
     }
     Ok((holder, sets))
@@ -184,9 +240,19 @@ pub(crate) fn remove_of_client(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
     client_id: &str,
-) -> Result<Removal> {
+) -> Result<Vec<StillUsed>> {
     unit.caller.require(Permission::ItemsPurge)?;
     let (_, sets) = client_sets(unit.tx(), &unit.caller, client_id)?;
+    // Read before the removal, which deletes the types a key's map may name.
+    let used = sets
+        .iter()
+        .map(|(vendor, set)| {
+            Ok(StillUsed {
+                vendor: vendor.clone(),
+                still_used_by: sharers(unit.tx(), vendor, &set.all, client_id, &unit.at)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut total = 0;
     for (_, set) in &sets {
         total += item_total(unit.tx(), &set.all)?;
@@ -195,7 +261,8 @@ pub(crate) fn remove_of_client(
         let names: Vec<&str> = sets.iter().map(|(vendor, _)| vendor.as_str()).collect();
         return Err(over_cap(&names.join(", "), total, PAGED_CLI));
     }
-    remove_sets(unit, cache, &sets)
+    remove_sets(unit, cache, &sets)?;
+    Ok(used)
 }
 
 fn counts_json(types: &[String], counts: &[(String, String, i64)]) -> Vec<Value> {
@@ -284,10 +351,17 @@ pub(crate) fn held_of_client(
     tx: &Transaction<'_>,
     caller: &Caller,
     client_id: &str,
-) -> Result<Vec<Held>> {
+    at: &str,
+) -> Result<Vec<(Held, StillUsed)>> {
     let (holder, sets) = client_sets(tx, caller, client_id)?;
     sets.iter()
-        .map(|(vendor, set)| held_of_set(tx, vendor, &holder, set))
+        .map(|(vendor, set)| {
+            let used = StillUsed {
+                vendor: vendor.clone(),
+                still_used_by: sharers(tx, vendor, &set.all, client_id, at)?,
+            };
+            Ok((held_of_set(tx, vendor, &holder, set)?, used))
+        })
         .collect()
 }
 

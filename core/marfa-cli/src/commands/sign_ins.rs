@@ -38,7 +38,10 @@ pub enum SignInsCommand {
         /// For an app, also delete for good, in the same write, every item and
         /// type of the `app.<vendor>` namespaces it holds. Run `marfa backups
         /// run` first: only a backup taken before brings them back. Refused for
-        /// a browser or a key, and above 1,000 items.
+        /// a browser or a key, and above 1,000 items. It goes ahead while
+        /// another sign-in of the app uses that data, and then names the
+        /// sign-ins and keys that did. `marfa apps list` shows beforehand
+        /// which grants hold the same namespaces.
         #[arg(long, requires = "confirm")]
         remove_data: bool,
         /// Confirm --remove-data with `PURGE`.
@@ -113,9 +116,35 @@ pub fn run(command: SignInsCommand, remote: &Remote, out: &Printer) -> Result<()
             ..
         } => {
             let answer = remote.json(&end_request(&id, revoke_keys, remove_data))?;
-            out.report(&answer, |_| format!("ended sign-in {}", printable(&id)))
+            out.report(&answer, |answer| {
+                with_still_used(format!("ended sign-in {}", printable(&id)), answer)
+            })
         }
     }
+}
+
+pub fn with_still_used(done: String, answer: &Value) -> String {
+    let list = |value: &Value, key: &str| value[key].as_array().cloned().unwrap_or_default();
+    let text = |value: &Value, key: &str| printable(value[key].as_str().unwrap_or_default());
+    let mut lines = vec![done];
+    for vendor in list(answer, "data") {
+        for user in list(&vendor, "still_used_by") {
+            let signed_in = user["signed_in"].as_bool() == Some(true);
+            let how = match (signed_in, user["keys"].as_u64().unwrap_or(0)) {
+                (true, 0) => "signed in".to_string(),
+                (true, 1) => "signed in, and 1 key it made".to_string(),
+                (true, keys) => format!("signed in, and {keys} keys it made"),
+                (false, 1) => "1 key it made".to_string(),
+                (false, keys) => format!("{keys} keys it made"),
+            };
+            lines.push(format!(
+                "{} was also used by {} ({how})",
+                text(&vendor, "vendor"),
+                text(&user, "name"),
+            ));
+        }
+    }
+    lines.join("\n")
 }
 
 fn chosen(answer: &Value, kinds: &[Kind], keep: &[String]) -> Vec<String> {
@@ -283,6 +312,24 @@ fn listing(answer: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removal_names_each_other_user_of_the_data_it_removed() {
+        let used = |name: &str, signed_in: bool, keys: u64| json!({ "client_id": name, "name": name, "signed_in": signed_in, "keys": keys });
+        let answer = json!({ "ok": true, "data": [
+            { "vendor": "app.acme", "still_used_by": [used("Desk", true, 0), used("Old", false, 2)] },
+            { "vendor": "app.alone", "still_used_by": [] },
+        ] });
+        assert_eq!(
+            with_still_used("done".to_string(), &answer),
+            "done\napp.acme was also used by Desk (signed in)\n\
+             app.acme was also used by Old (2 keys it made)"
+        );
+        assert_eq!(
+            with_still_used("done".to_string(), &json!({ "ok": true })),
+            "done"
+        );
+    }
 
     #[test]
     fn a_listing_names_each_sign_in_on_a_line() {

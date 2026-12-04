@@ -106,11 +106,25 @@ Where a client being approved holds a vendor, or would hold one once approved (`
 
 **Tests:** `compliance/app-vendors.test.ts › names the vendor on the consent screen and the device approval page of an app that would reach it, and of no other`.
 
+### `keys-and-oauth/approval-vendor-holders`
+
+Where the consent screen or the device approval page names a vendor (`keys-and-oauth/approval-vendor-named`), the server MUST name on that page each other client holding the vendor that has a standing sign-in, by the name it registered, or its client ID where it registered none, and by where it sends the owner back.
+
+**Reason:** the owner sees who already reaches the data, so can tell an app of theirs from an impostor.
+
+**Tests:** `compliance/app-vendors.test.ts › names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
+
+### `keys-and-oauth/approval-vendor-holder-place`
+
+When the server names a client under `keys-and-oauth/approval-vendor-holders`, the server MUST give as where it sends the owner back the hosts, or for a private-use URI the scheme, of its redirect URIs outside the loopback, and where it has none `the command line` for a client that registered the `software_id` `so.marfa.cli` and `a device` for any other.
+
+**Tests:** `compliance/app-vendors.test.ts › names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
+
 ### `keys-and-oauth/approval-vendor-changed`
 
-If the vendors `keys-and-oauth/approval-vendor-named` names for a client changed after the consent screen or the device approval page was drawn, then the server MUST draw the page again as `keys-and-oauth/approval-held-changed-page` states, and grant and share nothing.
+If the vendors `keys-and-oauth/approval-vendor-named` names for a client, or the clients `keys-and-oauth/approval-vendor-holders` names, changed after the consent screen or the device approval page was drawn, then the server MUST draw the page again as `keys-and-oauth/approval-held-changed-page` states, and grant and share nothing.
 
-**Tests:** `compliance/app-vendors.test.ts › draws the page again and shares nothing when the vendors it named changed after it was drawn`.
+**Tests:** `compliance/app-vendors.test.ts › draws the page again and shares nothing when the vendors it named changed after it was drawn`, `› names on both approval pages each sign-in that holds the vendor now, and draws them again when those change`.
 
 ### `keys-and-oauth/consent-vendor-unshared`
 
@@ -3186,13 +3200,21 @@ If a key or an app's sign-in whose type map does not give write on every type un
 
 **Tests:** `compliance/app-data.test.ts › refuses a key whose map does not reach the vendor's types its list, its removal and remove_data, and changes nothing`, `› refuses a key whose map reads but cannot write the vendor's types its removal and remove_data, and changes nothing`.
 
-### `keys-and-oauth/app-data-remove-shared`
+### `keys-and-oauth/app-data-end-shared`
 
-If ending a client's sign-in with `remove_data` would remove the data of a vendor another client with a standing sign-in holds, then the server MUST answer `409 conflict` with `details.vendor` naming it, and remove and end nothing.
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` sets `remove_data` to `true` for a client whose vendor another client holds, the server MUST remove the vendor's data and end the client's sign-in, whatever sign-in or key of the other client still uses the data.
 
-**Reason:** that sign-in is the same app on another computer or signed in again, and still uses the data. The owner ends it first, or removes the data by the vendor's name with `DELETE /app-vendors/{vendor}/data`.
+**Reason:** the data is the owner's to remove. What else uses it is named in a preview (`mcp/end-sign-in-data-users`) and in the answer (`keys-and-oauth/app-data-end-users`), so the owner confirms knowing it rather than being refused.
 
-**Tests:** `compliance/app-vendors.test.ts › refuses to remove a vendor's data while ending one of two standing sign-ins that hold it, and removes it with the last`.
+**Tests:** `compliance/app-vendors.test.ts › removes a vendor's data while ending a sign-in with remove_data, naming each other sign-in and key that used it`, `› previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
+
+### `keys-and-oauth/app-data-end-users`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` ends an app with `remove_data` set to `true`, the server MUST answer under `data` each vendor the app holds, with its `vendor` and, under `still_used_by`, each other client holding it that has a standing sign-in or a live key reading the vendor's data, with the `client_id`, the `name`, `signed_in` and the number of those `keys`.
+
+**Reason:** those clients are the same app signed in again or on another computer, which finds the data gone.
+
+**Tests:** `compliance/app-vendors.test.ts › removes a vendor's data while ending a sign-in with remove_data, naming each other sign-in and key that used it`.
 
 ### `keys-and-oauth/app-data-remove-schema-write`
 

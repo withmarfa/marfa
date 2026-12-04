@@ -2,6 +2,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use super::PageArgs;
+use super::sign_ins::with_still_used;
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
 use crate::remote::{Remote, request::Request};
@@ -37,8 +38,10 @@ pub enum AppsCommand {
         /// Also delete for good, in the same write, every item and type of the
         /// `app.<vendor>` namespaces the app holds, as `marfa apps vendors data
         /// delete` does. Run `marfa backups run` first: only a backup taken
-        /// before brings them back. Refused, ending nothing, above 1,000 items,
-        /// or while another sign-in of the same app holds one of them.
+        /// before brings them back. Refused, ending nothing, above 1,000 items.
+        /// It goes ahead while another sign-in of the app uses that data, and
+        /// then names the sign-ins and keys that did. `marfa apps list` shows
+        /// beforehand which grants hold the same namespaces.
         #[arg(long, requires = "confirm")]
         remove_data: bool,
         /// Confirm --remove-data with `PURGE`.
@@ -306,9 +309,9 @@ pub fn run(command: AppsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             ..
         } => {
             let answer = remote.json(&revoke_request(&id, revoke_keys, remove_data))?;
-            out.report(&answer, |_| {
+            out.report(&answer, |answer| {
                 if remove_data {
-                    format!("revoked the app {id} and deleted its data")
+                    with_still_used(format!("revoked the app {id} and deleted its data"), answer)
                 } else {
                     format!("revoked the app {id}")
                 }

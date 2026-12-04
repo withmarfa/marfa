@@ -2618,14 +2618,6 @@ async fn upgrading_binds_each_vendor_to_the_software_id_its_holder_registered() 
             none("app.unnamed"),
         ]
     );
-    for change in [
-        "INSERT INTO app_vendor_clients (vendor, client_id) VALUES ('app.named', 'another')",
-        "DELETE FROM app_vendor_clients",
-    ] {
-        let before = backup_changes(&conn);
-        conn.execute(change, []).unwrap();
-        assert_eq!(backup_changes(&conn), before + 1, "{change}");
-    }
 }
 
 #[tokio::test]

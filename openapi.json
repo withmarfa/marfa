@@ -5954,43 +5954,6 @@
         ],
         "description": "An error response."
       },
-      "ConflictOrTypeHasSubtypesOrTypeInUseRefusal": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "type": "string",
-                "enum": [
-                  "conflict",
-                  "type_has_subtypes",
-                  "type_in_use"
-                ],
-                "description": "A machine-readable code for the error. Use it in your logic."
-              },
-              "message": {
-                "type": "string",
-                "description": "A description of the error for a person to read. It can change, so don't match on it."
-              },
-              "details": {
-                "type": "object",
-                "additionalProperties": {},
-                "description": "More about the error, such as the field it concerns. Each code defines its own details."
-              }
-            },
-            "required": [
-              "code",
-              "message"
-            ],
-            "description": "What went wrong."
-          }
-        },
-        "required": [
-          "error"
-        ],
-        "description": "An error response."
-      },
       "TypeMoveDryRun": {
         "type": "object",
         "properties": {
@@ -17389,44 +17352,6 @@
         ],
         "description": "An error response."
       },
-      "ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "object",
-            "properties": {
-              "code": {
-                "type": "string",
-                "enum": [
-                  "conflict",
-                  "instance_changed",
-                  "type_has_subtypes",
-                  "type_in_use"
-                ],
-                "description": "A machine-readable code for the error. Use it in your logic."
-              },
-              "message": {
-                "type": "string",
-                "description": "A description of the error for a person to read. It can change, so don't match on it."
-              },
-              "details": {
-                "type": "object",
-                "additionalProperties": {},
-                "description": "More about the error, such as the field it concerns. Each code defines its own details."
-              }
-            },
-            "required": [
-              "code",
-              "message"
-            ],
-            "description": "What went wrong."
-          }
-        },
-        "required": [
-          "error"
-        ],
-        "description": "An error response."
-      },
       "BulkCapExceededOrValidationErrorRefusal": {
         "type": "object",
         "properties": {
@@ -17836,6 +17761,82 @@
           "error"
         ],
         "description": "An error response."
+      },
+      "VendorUser": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The OAuth client ID of the other sign-in.",
+            "example": "01a10127-d974-7c54-8cc4-5c5581d45c4c"
+          },
+          "name": {
+            "type": "string",
+            "description": "The sign-in's name, or the name its client registered once the sign-in has ended.",
+            "example": "Reader on a laptop"
+          },
+          "signed_in": {
+            "type": "boolean",
+            "description": "Whether the client's sign-in still stands."
+          },
+          "keys": {
+            "type": "integer",
+            "description": "How many live keys the client made read the vendor's data.",
+            "example": 1
+          }
+        },
+        "required": [
+          "client_id",
+          "name",
+          "signed_in",
+          "keys"
+        ],
+        "description": "Another sign-in of the same app that uses a vendor's data, itself or by keys it made."
+      },
+      "RemovedVendorData": {
+        "type": "object",
+        "properties": {
+          "vendor": {
+            "type": "string",
+            "description": "The `app.<vendor>` namespace whose data was removed.",
+            "example": "app.acme"
+          },
+          "still_used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendorUser"
+            },
+            "description": "Each other sign-in of the app that used the namespace when its data was removed. Empty when there was none."
+          }
+        },
+        "required": [
+          "vendor",
+          "still_used_by"
+        ],
+        "description": "A vendor's data that ending a sign-in removed."
+      },
+      "SignInEnded": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Always `true`."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemovedVendorData"
+            },
+            "description": "With `remove_data` `true`, each namespace the app holds, whose data was removed. Left out otherwise."
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "description": "Confirms that the sign-in ended."
       }
     },
     "parameters": {},
@@ -70169,7 +70170,7 @@
           }
         ],
         "summary": "Revoke an app grant",
-        "description": "Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data stays unless `remove_data` is `true`. Requires `grants.manage`.",
+        "description": "Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data stays unless `remove_data` is `true`. Data another sign-in of the app uses is removed too, and the answer names that sign-in. Requires `grants.manage`.",
         "parameters": [
           {
             "schema": {
@@ -70204,14 +70205,27 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns `ok: true`. The app's grant is revoked.",
+            "description": "Returns `ok: true`. The app's grant is revoked. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Ok"
+                  "$ref": "#/components/schemas/SignInEnded"
                 },
                 "example": {
-                  "ok": true
+                  "ok": true,
+                  "data": [
+                    {
+                      "vendor": "app.acme",
+                      "still_used_by": [
+                        {
+                          "client_id": "01a10127-d974-7c54-8cc4-5c5581d45c4c",
+                          "name": "Reader on a laptop",
+                          "signed_in": true,
+                          "keys": 1
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             },
@@ -70309,11 +70323,11 @@
             }
           },
           "409": {
-            "description": "- `conflict`: another sign-in of the app holds a namespace (`details.vendor`) that `remove_data` would empty.\n- `type_in_use`: a folder, view, webhook or table column outside the app's namespaces names a type `remove_data` would delete.\n- `type_has_subtypes`: a type outside them inherits from one.\n\nNothing is revoked.",
+            "description": "- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.\n- `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictOrTypeHasSubtypesOrTypeInUseRefusal"
+                  "$ref": "#/components/schemas/TypeHasSubtypesOrTypeInUseRefusal"
                 }
               }
             },
@@ -74800,7 +74814,7 @@
           "Sign-ins and passkeys"
         ],
         "summary": "End a sign-in",
-        "description": "Ends a sign-in at once: it can't refresh or make another request, even when it is your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`. Requires `sign_ins.manage`.",
+        "description": "Ends a sign-in at once: it can't refresh or make another request, even when it is your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`. Data another sign-in of the app uses is removed too, and the answer names that sign-in. Requires `sign_ins.manage`.",
         "parameters": [
           {
             "schema": {
@@ -74845,14 +74859,27 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns `ok: true`. The sign-in has ended.",
+            "description": "Returns `ok: true`. The sign-in has ended. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Ok"
+                  "$ref": "#/components/schemas/SignInEnded"
                 },
                 "example": {
-                  "ok": true
+                  "ok": true,
+                  "data": [
+                    {
+                      "vendor": "app.acme",
+                      "still_used_by": [
+                        {
+                          "client_id": "01a10127-d974-7c54-8cc4-5c5581d45c4c",
+                          "name": "Reader on a laptop",
+                          "signed_in": true,
+                          "keys": 1
+                        }
+                      ]
+                    }
+                  ]
                 }
               }
             },
@@ -74950,11 +74977,11 @@
             }
           },
           "409": {
-            "description": "- `conflict`: another sign-in of the app holds a namespace (`details.vendor`) that `remove_data` would empty.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `type_in_use`: something outside the app's namespaces names a type `remove_data` would delete.\n- `type_has_subtypes`: a type outside them inherits from one.\n\nNothing ends.",
+            "description": "- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n\nNothing ends.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"
+                  "$ref": "#/components/schemas/InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"
                 }
               }
             },

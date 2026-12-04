@@ -13,6 +13,7 @@ use crate::app::mcp::sign_in::{self, AppEnding, Closing, Kind, Named};
 use crate::app::mcp::{app_data, confirm};
 use crate::app::oauth::grants::Ending;
 use crate::app::refusal::{Code, Refusal};
+use crate::app::vendor_data::StillUsed;
 use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, Stop, fit_list, json_length};
 
 pub const NAME: &str = sign_in::TOOL;
@@ -26,6 +27,7 @@ const APP_NEXT: &str = "Nothing has been ended. Ending this app ends its access 
 const PASSKEY_NEXT: &str = "Nothing has been removed. Removing this passkey means it can no longer sign the owner in. This cannot be undone: the owner adds a new passkey from a browser.";
 const OWN: &str = "This is the credential making this call. Ending it ends this connection at /mcp, /mcp/schema and /mcp/admin alike, so no call after the confirming one works until the app is connected again.";
 const DATA_GOES: &str = "With remove_data, every item of the app's own data in every state, the trash included, and the types it registered are deleted for good, and only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Items of other types that point at them keep their item and lose the link.";
+const DATA_SHARED: &str = "Other sign-ins of this app, or keys they made, still use that data: still_used_by names them. It is deleted for them too, so tell the person which.";
 const DATA_KEPT: &str =
     "The app's own data stays. To delete it with the app, preview again with remove_data.";
 const KEYS_KEPT: &str =
@@ -48,7 +50,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "End a sign-in, an app or a passkey",
-        description: "Use to end a browser sign-in or an app, as marfa_sign_ins lists them, or to remove a passkey. Ending an app ends its access, token chains and webhooks; with revoke_keys, it also revokes the keys the app made, and with remove_data it deletes the app's own data for good. A key is revoked with marfa_revoke_key instead. The first call only previews; show the person and ask. Only if they agree, call again with the same kind, id, revoke_keys and remove_data, and confirm. A confirmation works once, for this credential only. This cannot be undone.",
+        description: "Use to end a browser sign-in or an app, as marfa_sign_ins lists them, or to remove a passkey. Ending an app ends its access, token chains and webhooks; with revoke_keys, it also revokes the keys the app made, and with remove_data it deletes the app's own data for good, even where another sign-in of the same app still uses it, which the preview names. A key is revoked with marfa_revoke_key instead. The first call only previews; show the person and ask. Only if they agree, call again with the same kind, id, revoke_keys and remove_data, and confirm. A confirmation works once, for this credential only. This cannot be undone.",
         input: json!({
             "type": "object",
             "properties": {
@@ -83,7 +85,7 @@ pub fn definition() -> Definition {
                 "keys_kept": { "type": "integer",
                     "description": "Without revoke_keys, the app's keys, which keep working." },
                 "data": { "type": "array", "items": { "type": "object" },
-                    "description": "With remove_data, each vendor the app holds, with its types and how many items each holds by state, which are deleted with it." },
+                    "description": "With remove_data, each vendor the app holds. A preview gives its types and how many items each holds by state, which are deleted with it. still_used_by names each other sign-in of the app that uses the vendor, itself or by keys it made." },
                 "token_chains": { "type": "integer" },
                 "ends_this_connection": { "type": "boolean",
                     "description": "Whether ending the app ends the credential making this call." },
@@ -135,6 +137,9 @@ fn app_body(body: &mut Map<String, Value>, app: AppEnding) -> String {
         Some(data) => {
             body.insert("data".into(), Value::Array(data));
             next.push(DATA_GOES);
+            if app.shared {
+                next.push(DATA_SHARED);
+            }
         }
         None => next.push(DATA_KEPT),
     }
@@ -207,7 +212,7 @@ fn refused(refusal: Refusal) -> Stop {
     }
 }
 
-fn done(kind: Kind, total: i64, repeated: bool) -> Value {
+fn done(kind: Kind, total: i64, data: Option<&[StillUsed]>, repeated: bool) -> Value {
     let mut body = Map::new();
     body.insert("ended".into(), true.into());
     body.insert("kind".into(), kind.word().into());
@@ -222,6 +227,9 @@ fn done(kind: Kind, total: i64, repeated: bool) -> Value {
     };
     if repeated {
         body.insert("already_done".into(), true.into());
+    }
+    if let Some(data) = data {
+        body.insert("data".into(), data.iter().map(StillUsed::to_json).collect());
     }
     body.insert("next".into(), next.into());
     Value::Object(body)
@@ -259,8 +267,11 @@ pub async fn run(
     let (kind, confirmed) =
         sign_in::end_confirmed(app, caller, (named, id.clone(), asked), bound, visit).await?;
     match (kind, confirmed) {
-        (Some(kind), Confirmed::Done { total }) => Ok(done(kind, total, false)),
-        (Some(kind), Confirmed::Repeated { total }) => Ok(done(kind, total, true)),
+        (Some(kind), Confirmed::Done { total }) => {
+            let revoked = i64::try_from(total.revoked_keys).unwrap_or(i64::MAX);
+            Ok(done(kind, revoked, total.data.as_deref(), false))
+        }
+        (Some(kind), Confirmed::Repeated { total }) => Ok(done(kind, total, None, true)),
         (_, Confirmed::Changed) => {
             let read = sign_in::preview(app, caller, named, id.clone(), asked).await;
             match sign_in::read_now(read).map_err(refused)? {

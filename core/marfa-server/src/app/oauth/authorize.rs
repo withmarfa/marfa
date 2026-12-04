@@ -563,12 +563,12 @@ pub async fn screen(app: &Arc<App>, query: &str, owner: Option<&Caller>) -> Resu
             let named = registries.narrow(&linked.scope).kept;
             let held = store::held_scopes(tx, &client.id, &owner_id)?;
             let choosable = registries.choosable_types();
-            let vendors = vendors::on_approval(tx, &client.id)?;
+            let reach = offer::vendor_reach(tx, &client.id)?;
             let request = Request {
                 named: &named,
                 held: &held,
                 choosable: &choosable,
-                vendors: &vendors,
+                reach: &reach,
             };
             Ok(Screen::Offered(Box::new(
                 offer::build(&client, &request).named(tx, &catalog)?,
@@ -634,12 +634,12 @@ pub async fn decide(
         let owner_id = user_of(unit)?;
         let held = store::held_scopes(unit.tx(), &client.id, &owner_id)?;
         let choosable = registries.choosable_types();
-        let vendors = vendors::on_approval(unit.tx(), &client.id)?;
+        let reach = offer::vendor_reach(unit.tx(), &client.id)?;
         let request = Request {
             named: &named,
             held: &held,
             choosable: &choosable,
-            vendors: &vendors,
+            reach: &reach,
         };
         let approved = match offer::read_decision(&request, &post) {
             Decision::Approved(approved) => approved,
@@ -664,7 +664,7 @@ pub async fn decide(
         }
         let lacking = ceiling_lacks(&client, &approved);
         clients::catch_up(unit, &client, &lacking, "authorize")?;
-        if vendors::share(unit.tx(), &client.id, &vendors)? {
+        if vendors::share(unit.tx(), &client.id, &reach.vendors)? {
             instance::raise_reach(unit.tx())?;
         }
         let stood = grant::stand(unit, &cache, &client, &owner_id, &approved, CONSENT_SOURCE)?;

@@ -2428,7 +2428,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an app grant
-         * @description Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data stays unless `remove_data` is `true`. Requires `grants.manage`.
+         * @description Revokes the app's tokens and consent. Its keys stay unless `revoke_keys` is `true`, and its data stays unless `remove_data` is `true`. Data another sign-in of the app uses is removed too, and the answer names that sign-in. Requires `grants.manage`.
          */
         delete: operations["revokeAppGrant"];
         options?: never;
@@ -2684,7 +2684,7 @@ export interface paths {
         post?: never;
         /**
          * End a sign-in
-         * @description Ends a sign-in at once: it can't refresh or make another request, even when it is your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`. Requires `sign_ins.manage`.
+         * @description Ends a sign-in at once: it can't refresh or make another request, even when it is your own. An app's keys stay unless `revoke_keys` is `true`, and its data unless `remove_data` is `true`. Data another sign-in of the app uses is removed too, and the answer names that sign-in. Requires `sign_ins.manage`.
          */
         delete: operations["endSignIn"];
         options?: never;
@@ -5749,23 +5749,6 @@ export interface components {
                  * @enum {string}
                  */
                 code: "type_has_subtypes" | "type_in_use";
-                /** @description A description of the error for a person to read. It can change, so don't match on it. */
-                message: string;
-                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
-                details?: {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        /** @description An error response. */
-        ConflictOrTypeHasSubtypesOrTypeInUseRefusal: {
-            /** @description What went wrong. */
-            error: {
-                /**
-                 * @description A machine-readable code for the error. Use it in your logic.
-                 * @enum {string}
-                 */
-                code: "conflict" | "type_has_subtypes" | "type_in_use";
                 /** @description A description of the error for a person to read. It can change, so don't match on it. */
                 message: string;
                 /** @description More about the error, such as the field it concerns. Each code defines its own details. */
@@ -11013,23 +10996,6 @@ export interface components {
             };
         };
         /** @description An error response. */
-        ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal: {
-            /** @description What went wrong. */
-            error: {
-                /**
-                 * @description A machine-readable code for the error. Use it in your logic.
-                 * @enum {string}
-                 */
-                code: "conflict" | "instance_changed" | "type_has_subtypes" | "type_in_use";
-                /** @description A description of the error for a person to read. It can change, so don't match on it. */
-                message: string;
-                /** @description More about the error, such as the field it concerns. Each code defines its own details. */
-                details?: {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        /** @description An error response. */
         BulkCapExceededOrValidationErrorRefusal: {
             /** @description What went wrong. */
             error: {
@@ -11240,6 +11206,46 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+        };
+        /** @description Another sign-in of the same app that uses a vendor's data, itself or by keys it made. */
+        VendorUser: {
+            /**
+             * @description The OAuth client ID of the other sign-in.
+             * @example 01a10127-d974-7c54-8cc4-5c5581d45c4c
+             */
+            client_id: string;
+            /**
+             * @description The sign-in's name, or the name its client registered once the sign-in has ended.
+             * @example Reader on a laptop
+             */
+            name: string;
+            /** @description Whether the client's sign-in still stands. */
+            signed_in: boolean;
+            /**
+             * @description How many live keys the client made read the vendor's data.
+             * @example 1
+             */
+            keys: number;
+        };
+        /** @description A vendor's data that ending a sign-in removed. */
+        RemovedVendorData: {
+            /**
+             * @description The `app.<vendor>` namespace whose data was removed.
+             * @example app.acme
+             */
+            vendor: string;
+            /** @description Each other sign-in of the app that used the namespace when its data was removed. Empty when there was none. */
+            still_used_by: components["schemas"]["VendorUser"][];
+        };
+        /** @description Confirms that the sign-in ended. */
+        SignInEnded: {
+            /**
+             * @description Always `true`.
+             * @enum {boolean}
+             */
+            ok: true;
+            /** @description With `remove_data` `true`, each namespace the app holds, whose data was removed. Left out otherwise. */
+            data?: components["schemas"]["RemovedVendorData"][];
         };
     };
     responses: never;
@@ -41136,7 +41142,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. The app's grant is revoked. */
+            /** @description Returns `ok: true`. The app's grant is revoked. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -41146,10 +41152,23 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "ok": true
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "vendor": "app.acme",
+                     *           "still_used_by": [
+                     *             {
+                     *               "client_id": "01a10127-d974-7c54-8cc4-5c5581d45c4c",
+                     *               "name": "Reader on a laptop",
+                     *               "signed_in": true,
+                     *               "keys": 1
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": components["schemas"]["SignInEnded"];
                 };
             };
             /**
@@ -41207,11 +41226,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: another sign-in of the app holds a namespace (`details.vendor`) that `remove_data` would empty.
-             *     - `type_in_use`: a folder, view, webhook or table column outside the app's namespaces names a type `remove_data` would delete.
-             *     - `type_has_subtypes`: a type outside them inherits from one.
-             *
-             *     Nothing is revoked.
+             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.
+             *     - `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.
              */
             409: {
                 headers: {
@@ -41221,7 +41237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConflictOrTypeHasSubtypesOrTypeInUseRefusal"];
+                    "application/json": components["schemas"]["TypeHasSubtypesOrTypeInUseRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -43797,7 +43813,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. The sign-in has ended. */
+            /** @description Returns `ok: true`. The sign-in has ended. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -43807,10 +43823,23 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "ok": true
+                     *       "ok": true,
+                     *       "data": [
+                     *         {
+                     *           "vendor": "app.acme",
+                     *           "still_used_by": [
+                     *             {
+                     *               "client_id": "01a10127-d974-7c54-8cc4-5c5581d45c4c",
+                     *               "name": "Reader on a laptop",
+                     *               "signed_in": true,
+                     *               "keys": 1
+                     *             }
+                     *           ]
+                     *         }
+                     *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["Ok"];
+                    "application/json": components["schemas"]["SignInEnded"];
                 };
             };
             /**
@@ -43868,10 +43897,9 @@ export interface operations {
                 };
             };
             /**
-             * @description - `conflict`: another sign-in of the app holds a namespace (`details.vendor`) that `remove_data` would empty.
-             *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
-             *     - `type_in_use`: something outside the app's namespaces names a type `remove_data` would delete.
-             *     - `type_has_subtypes`: a type outside them inherits from one.
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
+             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
              *
              *     Nothing ends.
              */
@@ -43883,7 +43911,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConflictOrInstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"];
+                    "application/json": components["schemas"]["InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
