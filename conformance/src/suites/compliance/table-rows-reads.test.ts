@@ -457,6 +457,7 @@ describe("reading rows", () => {
       id,
       values: { amount: 3, memo: "three" },
       updated_at: written.last_activity_at,
+      version: written.results[0]!.version,
     });
     const missing = await client.getRow(item, "spend", uuidv7());
     expect(missing.status).toBe(404);

@@ -504,10 +504,12 @@ describe("one table on two devices", () => {
     ]);
     expect(verdictOf(report, edits.apart).verdict).toBe("accepted");
     expect(verdictOf(report, edits.own).verdict).toBe("accepted");
-    expect(verdictOf(report, edits.gone).verdict).toBe("conflicted");
-    expect(conflictsOf(verdictOf(report, edits.gone).conflicts)).toEqual([
-      `${r5}.amount`,
-    ]);
+    const stale = verdictOf(report, edits.gone);
+    expect(stale.verdict).toBe("refused");
+    expect(stale.refusal?.code).toBe("row_changed");
+    expect((await queued(b, edits.gone)).body).toEqual({
+      operations: [{ op: "delete", id: r5, version: expect.any(Number) }],
+    });
     const refused = verdictOf(report, edits.unfit);
     expect(refused.verdict).toBe("refused");
     expect(refused.refusal?.code).toBe("validation_error");
@@ -522,7 +524,7 @@ describe("one table on two devices", () => {
 
     const sentBatch = await queued(b, edits.clash);
     resent = (JSON.parse(sentBatch.answer!) as Batch).batch!;
-    for (const write of [edits.apart, edits.own, edits.gone]) {
+    for (const write of [edits.apart, edits.own]) {
       expect(
         (JSON.parse((await queued(b, write)).answer!) as Batch).batch,
       ).toBe(resent);
@@ -547,6 +549,7 @@ describe("one table on two devices", () => {
       [r2]: { name: "groceries", amount: 125, qty: 3, kind: "food" },
       [r3]: { name: "cinema", amount: 30, paid: true, kind: "food" },
       [r4]: { name: "gym", amount: 40, qty: 1 },
+      [r5]: { name: "taxi", amount: 55 },
       [r6]: { name: "phone", amount: 35 },
       [r7]: { name: "museum", amount: 22 },
       [r8]: { name: "flowers", amount: 12 },
@@ -555,7 +558,7 @@ describe("one table on two devices", () => {
     expect(await copyRows(a)).toEqual(expected);
     expect(await copyRows(b)).toEqual(expected);
     const ledger = await serverBatches();
-    expect(ledger.map((batch) => batch.rows).reverse()).toEqual([3, 3, 4, 5]);
+    expect(ledger.map((batch) => batch.rows).reverse()).toEqual([3, 3, 4, 4]);
   });
 
   it("puts back what device B's batch changed when device A undoes it, on the server and on both copies", async () => {

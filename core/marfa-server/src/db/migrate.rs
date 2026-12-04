@@ -221,6 +221,14 @@ pub const MIGRATIONS: &[Migration] = &[
         ),
         fill: None,
     },
+    Migration {
+        version: 28,
+        sql: include_str!("migrations/0028_row_versions.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('table_rows') WHERE name = 'version')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

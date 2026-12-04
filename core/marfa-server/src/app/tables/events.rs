@@ -44,10 +44,15 @@ fn logged_rows(announced: &Announced<'_>) -> (Vec<Value>, bool) {
         .map(|(id, change)| match change {
             Changed::Deleted => json!({ "id": id, "deleted": true }),
             Changed::Held { .. } if !included => json!({ "id": id }),
-            Changed::Held { values, refs } => {
+            Changed::Held {
+                values,
+                refs,
+                version,
+            } => {
                 let mut row = Map::new();
                 row.insert("id".into(), id.clone().into());
                 row.insert("values".into(), Value::Object(values.clone()));
+                row.insert("version".into(), (*version).into());
                 let mut named = Map::new();
                 let mut sources = Map::new();
                 for (column, target) in refs {

@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -23,7 +23,17 @@ pub(super) const UPGRADES: &[&str] = &[
     MADE_FOR_AND_ORDER,
     CLAIM_ANCHOR,
     TRASH_NAMED_KIND,
+    ROW_VERSIONS,
 ];
+
+// Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
+const ROW_VERSIONS: &str = "
+ALTER TABLE table_rows ADD COLUMN version INTEGER;
+ALTER TABLE rows_beneath ADD COLUMN version INTEGER;
+ALTER TABLE rows_laid ADD COLUMN version INTEGER;
+ALTER TABLE rows_laid ADD COLUMN previous INTEGER;
+UPDATE item_tables SET state = 'owed', cursor = NULL WHERE state IN ('filling', 'whole');
+";
 
 // SQLite cannot alter a CHECK; editing the stored statement is its own way to
 // loosen one (https://www.sqlite.org/lang_altertable.html). The table made and
@@ -142,7 +152,7 @@ ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if found == SCHEMA_VERSION || found == 15 {
+    if (15..=SCHEMA_VERSION).contains(&found) {
         Some((&[], ""))
     } else if found == 14 {
         Some((&["unanswered_sent_at", "claim_anchor"], ""))

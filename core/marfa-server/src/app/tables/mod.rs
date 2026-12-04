@@ -267,8 +267,53 @@ pub(crate) enum Changed {
     Held {
         values: Map<String, Value>,
         refs: Map<String, Value>,
+        version: i64,
     },
     Deleted,
+}
+
+struct Landed {
+    id: String,
+    outcome: Outcome,
+    version: Option<i64>,
+}
+
+impl Landed {
+    fn gone(id: String, outcome: Outcome) -> Landed {
+        Landed {
+            id,
+            outcome,
+            version: None,
+        }
+    }
+}
+
+// Judged against the rows as the batch found them: a version names a state its writer read, never one this batch made.
+fn refuse_stale(ops: &[Op], before: &HashMap<String, i64>) -> Result<()> {
+    let stale: Vec<Value> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(index, op)| match op {
+            Op::Delete {
+                id,
+                version: Some(named),
+                ..
+            } => before
+                .get(id)
+                .filter(|held| *held != named)
+                .map(|held| json!({ "operation": index, "id": id, "version": held })),
+            _ => None,
+        })
+        .collect();
+    match stale.first().and_then(|first| first.get("operation")).cloned() {
+        None => Ok(()),
+        Some(first) => Err(Refusal::new(
+            Code::RowChanged,
+            "A row has changed since the version a delete names, so nothing of the batch was written. Read the row again.",
+        )
+        .with_detail("operation", first)
+        .with_detail("rows", stale)),
+    }
 }
 
 pub(crate) struct Sight {
@@ -345,6 +390,7 @@ struct Batch<'a, 'c> {
     batch_id: String,
     undoes: Option<String>,
     batch_seq: Option<i64>,
+    version: Option<i64>,
     /// Capture each row only before its first change in the batch.
     logged: HashSet<String>,
     referenced: HashMap<String, Option<Named>>,
@@ -548,6 +594,32 @@ impl Batch<'_, '_> {
         Ok((table, batch))
     }
 
+    fn version(&mut self) -> Result<i64> {
+        if let Some(version) = self.version {
+            return Ok(version);
+        }
+        let version = store::next_version(self.unit.tx(), self.unit.instant.ms())?;
+        self.version = Some(version);
+        Ok(version)
+    }
+
+    fn versions_held(&self, ops: &[Op]) -> Result<HashMap<String, i64>> {
+        let mut held = HashMap::new();
+        let Some(table) = self.table_seq else {
+            return Ok(held);
+        };
+        let named = ops.iter().filter_map(|op| match op {
+            Op::Put { id, .. } => id.as_ref(),
+            Op::Patch { id, .. } | Op::Delete { id, .. } => Some(id),
+        });
+        for id in named {
+            if let Some(version) = store::version_of(self.unit.tx(), table, id)? {
+                held.insert(id.clone(), version);
+            }
+        }
+        Ok(held)
+    }
+
     fn store_row(
         &mut self,
         id: &str,
@@ -555,9 +627,10 @@ impl Batch<'_, '_> {
         values: Map<String, Value>,
         refs: Map<String, Value>,
         mark: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         let (table, own) = self.begin(id, held.is_some(), mark)?;
         let batch = mark.unwrap_or(own);
+        let version = self.version()?;
         let unit = self.unit;
         let body = Value::Object(values.clone()).to_string();
         store::put(
@@ -570,6 +643,7 @@ impl Batch<'_, '_> {
                 body: &body,
                 refs: refs_text(&refs).as_deref(),
                 order: self.table.kept.order.as_ref(),
+                version,
             },
         )?;
         keys::keep(unit.tx(), table, id, &self.sorts)?;
@@ -589,8 +663,15 @@ impl Batch<'_, '_> {
                 self.bytes += printed;
             }
         }
-        self.note(id, Changed::Held { values, refs });
-        Ok(())
+        self.note(
+            id,
+            Changed::Held {
+                values,
+                refs,
+                version,
+            },
+        );
+        Ok(version)
     }
 
     fn remove_row(&mut self, id: &str) -> Result<bool> {
@@ -612,7 +693,7 @@ impl Batch<'_, '_> {
         Ok(true)
     }
 
-    fn land(&mut self, index: usize, op: Op) -> Result<(String, Outcome)> {
+    fn land(&mut self, index: usize, op: Op) -> Result<Landed> {
         let tx = self.unit.tx();
         match op {
             Op::Put { id, values: sent } => {
@@ -639,19 +720,27 @@ impl Batch<'_, '_> {
                     }
                 }
                 refuse_wide(index, &values)?;
-                if held
+                if let Some(held) = held
                     .as_ref()
-                    .is_some_and(|held| number::same_object(&held.values, &values))
+                    .filter(|held| number::same_object(&held.values, &values))
                 {
-                    return Ok((id, Outcome::Unchanged));
+                    return Ok(Landed {
+                        id,
+                        outcome: Outcome::Unchanged,
+                        version: Some(held.version),
+                    });
                 }
                 let held = held.map(|held| held.bytes);
-                self.store_row(&id, held, values, refs, None)?;
+                let version = self.store_row(&id, held, values, refs, None)?;
                 let outcome = match held {
                     Some(_) => Outcome::Replaced,
                     None => Outcome::Created,
                 };
-                Ok((id, outcome))
+                Ok(Landed {
+                    id,
+                    outcome,
+                    version: Some(version),
+                })
             }
             Op::Patch { id, values, expect } => {
                 if let Some(expect) = &expect {
@@ -680,13 +769,21 @@ impl Batch<'_, '_> {
                     }
                 }
                 if number::same_object(&next, &held.values) {
-                    return Ok((id, Outcome::Unchanged));
+                    return Ok(Landed {
+                        id,
+                        outcome: Outcome::Unchanged,
+                        version: Some(held.version),
+                    });
                 }
                 refuse_wide(index, &next)?;
-                self.store_row(&id, Some(held.bytes), next, refs, None)?;
-                Ok((id, Outcome::Patched))
+                let version = self.store_row(&id, Some(held.bytes), next, refs, None)?;
+                Ok(Landed {
+                    id,
+                    outcome: Outcome::Patched,
+                    version: Some(version),
+                })
             }
-            Op::Delete { id, expect } => {
+            Op::Delete { id, expect, .. } => {
                 if let Some(expect) = &expect {
                     self.refuse_undeclared_expected(index, expect)?;
                     if let Some(held) = store::row(tx, self.table_seq, &id)? {
@@ -694,10 +791,11 @@ impl Batch<'_, '_> {
                         refuse_changed(index, &id, &held, expect)?;
                     }
                 }
-                match self.remove_row(&id)? {
-                    true => Ok((id, Outcome::Deleted)),
-                    false => Ok((id, Outcome::Absent)),
-                }
+                let outcome = match self.remove_row(&id)? {
+                    true => Outcome::Deleted,
+                    false => Outcome::Absent,
+                };
+                Ok(Landed::gone(id, outcome))
             }
         }
     }
@@ -776,6 +874,7 @@ impl<'a, 'c> Batch<'a, 'c> {
             batch_id: Uuid::now_v7().to_string(),
             undoes,
             batch_seq: None,
+            version: None,
             logged: HashSet::new(),
             referenced: HashMap::new(),
             sight: Sight::of(&unit.caller),
@@ -800,10 +899,19 @@ pub async fn write(
         let host = items::writable_host(unit, &catalog, claim.as_ref(), &item_id)?;
         let table = table_of(&catalog, &host, &table)?;
         let mut batch = Batch::new(unit, &catalog, &host, &table, None)?;
+        let before = batch.versions_held(&ops)?;
+        refuse_stale(&ops, &before)?;
         let mut results = Vec::with_capacity(ops.len());
         for (index, op) in ops.into_iter().enumerate() {
-            let (id, outcome) = batch.land(index, op)?;
-            results.push(json!({ "id": id, "outcome": outcome.word() }));
+            let landed = batch.land(index, op)?;
+            let mut result = json!({ "id": landed.id, "outcome": landed.outcome.word() });
+            if let Some(version) = landed.version {
+                result["version"] = json!(version);
+                if let Some(previous) = before.get(&landed.id) {
+                    result["previous_version"] = json!(previous);
+                }
+            }
+            results.push(result);
         }
         let batch_id = batch.batch_id.clone();
         let answer = match batch.settle(&host)? {

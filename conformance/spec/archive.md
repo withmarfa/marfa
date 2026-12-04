@@ -1,6 +1,6 @@
 # Archives
 
-An archive is the tar file that `GET /export?format=archive` writes and `POST /restore` reads. The statements on archives describe archive version 5 (`archive/archive-version`), and a restore reads versions 1 to 4 as `archive/restore-version-one`, `archive/restore-version-two`, `archive/restore-version-three` and `archive/restore-version-four` say. An archive that holds a new entry, a new line file or a new field that a restore must read is a later version, because a restore skips an entry, a field or a line kind it does not know (`archive/restore-unread-entry`, `archive/restore-unknown-field`, `archive/restore-unknown-line-kind`) and an older build would restore such an archive without it.
+An archive is the tar file that `GET /export?format=archive` writes and `POST /restore` reads. The statements on archives describe archive version 6 (`archive/archive-version`), and a restore reads versions 1 to 5 as `archive/restore-version-one`, `archive/restore-version-two`, `archive/restore-version-three`, `archive/restore-version-four` and `archive/restore-version-five` say. An archive that holds a new entry, a new line file or a new field that a restore must read is a later version, because a restore skips an entry, a field or a line kind it does not know (`archive/restore-unread-entry`, `archive/restore-unknown-field`, `archive/restore-unknown-line-kind`) and an older build would restore such an archive without it.
 
 ## What an archive is
 
@@ -14,7 +14,7 @@ When a credential that may export sends `GET /export?format=archive`, the server
 
 ### `archive/archive-version`
 
-When a credential that may export sends `GET /export?format=archive`, the server MUST write the archive's `manifest.json` with a `version` of 5.
+When a credential that may export sends `GET /export?format=archive`, the server MUST write the archive's `manifest.json` with a `version` of 6.
 
 **Reason:** the version is the one marker of the archive's layout, and a restore reads every version up to its own build's and refuses a later one (`archive/restore-version`). A field or a line kind added within a version is optional to a reader of that version (`archive/archive-version-additions`): a restore skips a field it does not read and a line kind it does not know, and names the kind (`archive/restore-unknown-field`, `archive/restore-unknown-line-kind`). An archive with a new entry, line file or field that a restore must read is a new version, because an older build would skip what it does not know.
 
@@ -1157,6 +1157,14 @@ When `POST /restore` inserts an item from an archive at version 4, the server MU
 **Reason:** version 4 carried no state writer, so a backup taken before version 5 still restores (`items/state-writer-restore-none`).
 
 **Tests:** `compliance/restore-release-archive.test.ts › writes each item a version 4 archive carries with no state writer, a trashed one included`.
+
+### `archive/restore-version-five`
+
+When `POST /restore` reads an archive at version 5, the server MUST read each line of `rows.ndjson.gz` without a `version`.
+
+**Reason:** version 5 carried no row version, so a backup taken before version 6 still restores (`tables/restore-row-version-absent`).
+
+**Tests:** `compliance/table-rows-archive.test.ts › gives each row of a version 5 archive a version`.
 
 ### `archive/restore-type-origin`
 

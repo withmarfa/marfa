@@ -77,7 +77,12 @@ impl<'a> Shown<'a> {
             values.retain(|column, _| chosen.contains(column));
             withheld.retain(|column| chosen.contains(column));
         }
-        let mut row = json!({ "id": held.id, "values": values, "updated_at": held.updated_at });
+        let mut row = json!({
+            "id": held.id,
+            "values": values,
+            "updated_at": held.updated_at,
+            "version": held.version,
+        });
         if !withheld.is_empty() {
             row["withheld"] = json!(withheld);
         }
@@ -541,8 +546,7 @@ struct Selected<'a> {
 }
 
 fn scanned_page(asked: &Selected<'_>, key: &Key, limit: i64) -> Result<Sql> {
-    let mut sql =
-        Sql::new("SELECT * FROM (SELECT r.id, r.updated_at, json(r.body), json(r.refs), ");
+    let mut sql = Sql::new(&format!("SELECT * FROM (SELECT {}, ", store::COLUMNS));
     sql.append(&key.expression());
     sql.push(" AS k");
     let index = matches!(key, Key::Updated).then_some("table_rows_updated");
@@ -607,9 +611,7 @@ impl Kept<'_> {
         limit: i64,
     ) -> Result<Sql> {
         let (rows, key, id) = self.rows(asked, None)?;
-        let mut sql = Sql::new(&format!(
-            "SELECT r.id, r.updated_at, json(r.body), json(r.refs), {key}"
-        ));
+        let mut sql = Sql::new(&format!("SELECT {}, {key}", store::COLUMNS));
         sql.append(&rows);
         sql.push(&format!(" AND {key} = "));
         sql.bind(value.clone());
@@ -625,9 +627,7 @@ impl Kept<'_> {
     fn beyond(&self, asked: &Selected<'_>, value: Option<&Bound>, limit: i64) -> Result<Sql> {
         let index = asked.descending.then_some("table_row_keys_descending");
         let (rows, key, id) = self.rows(asked, index)?;
-        let mut sql = Sql::new(&format!(
-            "SELECT r.id, r.updated_at, json(r.body), json(r.refs), {key}"
-        ));
+        let mut sql = Sql::new(&format!("SELECT {}, {key}", store::COLUMNS));
         sql.append(&rows);
         match (asked.descending, value) {
             (true, Some(value)) => {

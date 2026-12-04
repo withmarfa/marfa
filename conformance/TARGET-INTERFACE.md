@@ -395,6 +395,12 @@ stays because that thing is what it checks.
   file's version, store id and queue before and after the device opens it. No
   command can make an earlier release's store, and the dumps are frozen so that
   the fixture holds a build to what a release wrote.
+- `device/table-row-versions-live.test.ts` removes the row version columns from a
+  store its device filled and sets the schema version back to 16, so that the
+  next open upgrades a copy a live server filled. No command can make an earlier
+  schema's store, and a frozen dump names an instance no live server is. It also
+  sets a held row's version behind the server's, a state no event corrects and no
+  command makes.
 - `device/binding-reading-handle-writes-nothing.test.ts` compares the store
   file and its write-ahead log before and after the last connection closes.
   It opens a writable SQLite connection as a control. The binding exposes

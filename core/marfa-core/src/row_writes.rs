@@ -23,13 +23,29 @@ pub(crate) enum Op {
     },
     Delete {
         id: String,
+        /// The row's version the delete was made against, where it was read from the server.
+        version: Option<i64>,
     },
+}
+
+/// What a batch's answer said of a row it left: the version it made, and the one it replaced.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Made {
+    version: i64,
+    previous: Option<i64>,
+}
+
+impl Made {
+    /// Whether a state or a write made against `against` stands on what the batch made: a `put` left the row wholly the writer's own, and any other write only where the batch replaced the version named.
+    fn follows(self, put: bool, against: Option<i64>) -> bool {
+        put || against == self.previous
+    }
 }
 
 impl Op {
     pub(crate) fn id(&self) -> &str {
         match self {
-            Op::Put { id, .. } | Op::Patch { id, .. } | Op::Delete { id } => id,
+            Op::Put { id, .. } | Op::Patch { id, .. } | Op::Delete { id, .. } => id,
         }
     }
 
@@ -52,7 +68,11 @@ impl Op {
         match self {
             Op::Put { id, values } => json!({ "op": "put", "id": id, "values": values }),
             Op::Patch { id, values } => json!({ "op": "patch", "id": id, "values": values }),
-            Op::Delete { id } => json!({ "op": "delete", "id": id }),
+            Op::Delete {
+                id,
+                version: Some(version),
+            } => json!({ "op": "delete", "id": id, "version": version }),
+            Op::Delete { id, version: None } => json!({ "op": "delete", "id": id }),
         }
     }
 }
@@ -92,7 +112,7 @@ fn operations(sent: &[Value]) -> Result<Vec<Op>> {
                 "A device judges a write against the rows it holds, so it sends no expect.",
             )),
             rows::Op::Patch { id, values, .. } => Ok(Op::Patch { id, values }),
-            rows::Op::Delete { id, .. } => Ok(Op::Delete { id }),
+            rows::Op::Delete { id, version, .. } => Ok(Op::Delete { id, version }),
         })
         .collect()
 }
@@ -227,23 +247,32 @@ struct Held {
     values: Map<String, Value>,
     withheld: Vec<String>,
     updated_at: String,
+    /// The server's, which this device's writes keep until an answer or an event gives another.
+    version: Option<i64>,
 }
 
 fn held_row(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<Held>> {
-    let row: Option<(String, Option<String>, String)> = conn
+    let row: Option<(String, Option<String>, String, Option<i64>)> = conn
         .prepare_cached(
-            "SELECT body, withheld, updated_at FROM table_rows
+            "SELECT body, withheld, updated_at, version FROM table_rows
               WHERE item_id = ?1 AND name = ?2 AND id = ?3",
         )?
         .query_row(params![item, table, id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
-    row.map(|(body, withheld, updated_at)| read_held(&body, withheld.as_deref(), updated_at))
-        .transpose()
+    row.map(|(body, withheld, updated_at, version)| {
+        read_held(&body, withheld.as_deref(), updated_at, version)
+    })
+    .transpose()
 }
 
-fn read_held(body: &str, withheld: Option<&str>, updated_at: String) -> Result<Held> {
+fn read_held(
+    body: &str,
+    withheld: Option<&str>,
+    updated_at: String,
+    version: Option<i64>,
+) -> Result<Held> {
     let values = match serde_json::from_str(body)? {
         Value::Object(values) => values,
         _ => {
@@ -260,6 +289,7 @@ fn read_held(body: &str, withheld: Option<&str>, updated_at: String) -> Result<H
         values,
         withheld,
         updated_at,
+        version,
     })
 }
 
@@ -360,7 +390,7 @@ pub(crate) fn write(
     let completeness = store::refuse_unless_writable(conn)?;
     refuse_unheld(conn, completeness, item)?;
     let columns = columns_of(conn, item, table)?;
-    let ops = operations(sent)?;
+    let mut ops = operations(sent)?;
     for (index, op) in ops.iter().enumerate() {
         if let Some(values) = op.values() {
             judge_values(index, &columns, values, false, &[])?;
@@ -370,6 +400,16 @@ pub(crate) fn write(
     let laid = whole(&tx, item, table)?;
     let mut read = Map::new();
     if laid {
+        // A delete that names no version is made against the one the copy last had from the server.
+        for op in &mut ops {
+            if let Op::Delete {
+                id,
+                version: version @ None,
+            } = op
+            {
+                *version = answered_version(&tx, item, table, id)?;
+            }
+        }
         for (index, op) in ops.iter().enumerate() {
             let shown = held_row(&tx, item, table, op.id())?;
             if let (Some(shown), Some(values)) = (&shown, op.values())
@@ -478,33 +518,73 @@ pub(crate) fn undo(
     Ok(queued)
 }
 
-fn laid_over(
-    conn: &Connection,
-    item: &str,
-    table: &str,
-    id: &str,
-) -> Result<Vec<(i64, Vec<Op>, String)>> {
+struct Laid {
+    seq: i64,
+    ops: Vec<Op>,
+    at: String,
+    /// What its answer said it made, once the server has taken it.
+    made: Option<Made>,
+}
+
+type StoredLaid = (i64, String, String, Option<i64>, Option<i64>);
+
+fn stored_laid(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredLaid> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
+}
+
+fn read_laid((seq, ops, at, version, previous): StoredLaid) -> Result<Laid> {
+    Ok(Laid {
+        seq,
+        ops: queued_ops(&json!({ "operations": serde_json::from_str::<Value>(&ops)? }))?,
+        at,
+        made: version.map(|version| Made { version, previous }),
+    })
+}
+
+fn laid_over(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Vec<Laid>> {
     let mut query = conn.prepare_cached(
-        "SELECT l.seq, l.ops, l.at FROM rows_laid l LEFT JOIN queue q ON q.id = l.write_id
+        "SELECT l.seq, l.ops, l.at, l.version, l.previous
+           FROM rows_laid l LEFT JOIN queue q ON q.id = l.write_id
           WHERE l.item_id = ?1 AND l.name = ?2 AND l.id = ?3
             AND (l.batch IS NOT NULL
                  OR (q.id IS NOT NULL AND (q.verdict IS NULL OR q.verdict = ?4)))
           ORDER BY l.seq",
     )?;
-    let rows = query.query_map(params![item, table, id, Verdict::Blocked.as_str()], |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-        ))
-    })?;
-    let mut laid = Vec::new();
-    for row in rows {
-        let (seq, ops, at) = row?;
-        let ops = queued_ops(&json!({ "operations": serde_json::from_str::<Value>(&ops)? }))?;
-        laid.push((seq, ops, at));
+    let rows = query.query_map(
+        params![item, table, id, Verdict::Blocked.as_str()],
+        stored_laid,
+    )?;
+    rows.map(|row| read_laid(row?)).collect()
+}
+
+fn puts(ops: &[Op], id: &str) -> bool {
+    ops.iter()
+        .any(|op| op.id() == id && matches!(op, Op::Put { .. }))
+}
+
+/// `row` as a write the server took left its version.
+fn advance(mut row: Option<Held>, ops: &[Op], id: &str, made: Option<Made>) -> Option<Held> {
+    if let (Some(row), Some(made)) = (row.as_mut(), made)
+        && made.follows(puts(ops, id), row.version)
+    {
+        row.version = Some(made.version);
     }
-    Ok(laid)
+    row
+}
+
+fn lay_one(row: Option<Held>, laid: &Laid, id: &str) -> Option<Held> {
+    advance(
+        apply(row, &laid.ops, id, &laid.at),
+        &laid.ops,
+        id,
+        laid.made,
+    )
 }
 
 fn apply(row: Option<Held>, ops: &[Op], id: &str, at: &str) -> Option<Held> {
@@ -517,6 +597,7 @@ fn apply(row: Option<Held>, ops: &[Op], id: &str, at: &str) -> Option<Held> {
                     .filter(|(_, value)| !value.is_null())
                     .map(|(column, value)| (column.clone(), value.clone()))
                     .collect(),
+                version: before.as_ref().and_then(|before| before.version),
                 withheld: before.map(|before| before.withheld).unwrap_or_default(),
                 updated_at: at.to_string(),
             }),
@@ -541,19 +622,18 @@ fn apply(row: Option<Held>, ops: &[Op], id: &str, at: &str) -> Option<Held> {
 fn beneath(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<Option<Held>>> {
     let row: Option<Stored> = conn
         .prepare_cached(
-            "SELECT body, withheld, updated_at FROM rows_beneath
+            "SELECT body, withheld, updated_at, version FROM rows_beneath
               WHERE item_id = ?1 AND name = ?2 AND id = ?3",
         )?
         .query_row(params![item, table, id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
-    row.map(|(body, withheld, updated_at)| unstored(body, withheld, updated_at))
-        .transpose()
+    row.map(unstored).transpose()
 }
 
 /// A body of `None` is a row that is not there.
-type Stored = (Option<String>, Option<String>, Option<String>);
+type Stored = (Option<String>, Option<String>, Option<String>, Option<i64>);
 
 fn stored(row: Option<&Held>) -> Result<Stored> {
     Ok(match row {
@@ -563,18 +643,22 @@ fn stored(row: Option<&Held>) -> Result<Stored> {
                 .then(|| serde_json::to_string(&row.withheld))
                 .transpose()?,
             Some(row.updated_at.clone()),
+            row.version,
         ),
-        None => (None, None, None),
+        None => (None, None, None, None),
     })
 }
 
-fn unstored(
-    body: Option<String>,
-    withheld: Option<String>,
-    updated_at: Option<String>,
-) -> Result<Option<Held>> {
-    body.map(|body| read_held(&body, withheld.as_deref(), updated_at.unwrap_or_default()))
-        .transpose()
+fn unstored((body, withheld, updated_at, version): Stored) -> Result<Option<Held>> {
+    body.map(|body| {
+        read_held(
+            &body,
+            withheld.as_deref(),
+            updated_at.unwrap_or_default(),
+            version,
+        )
+    })
+    .transpose()
 }
 
 fn set_beneath(
@@ -584,14 +668,17 @@ fn set_beneath(
     id: &str,
     row: Option<&Held>,
 ) -> Result<()> {
-    let (body, withheld, updated_at) = stored(row)?;
+    let (body, withheld, updated_at, version) = stored(row)?;
     conn.prepare_cached(
-        "INSERT INTO rows_beneath (item_id, name, id, body, withheld, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO rows_beneath (item_id, name, id, body, withheld, updated_at, version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
          ON CONFLICT (item_id, name, id) DO UPDATE SET
-           body = excluded.body, withheld = excluded.withheld, updated_at = excluded.updated_at",
+           body = excluded.body, withheld = excluded.withheld, updated_at = excluded.updated_at,
+           version = excluded.version",
     )?
-    .execute(params![item, table, id, body, withheld, updated_at])?;
+    .execute(params![
+        item, table, id, body, withheld, updated_at, version
+    ])?;
     Ok(())
 }
 
@@ -603,9 +690,12 @@ fn hold(conn: &Connection, item: &str, table: &str, id: &str, row: Option<&Held>
                 item,
                 table,
                 id,
-                &row.values,
-                &row.withheld,
-                &row.updated_at,
+                &tables::RowState {
+                    values: &row.values,
+                    withheld: &row.withheld,
+                    updated_at: &row.updated_at,
+                    version: row.version,
+                },
             )?;
         }
         None => {
@@ -636,9 +726,7 @@ fn lay(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> {
             server
         }
     };
-    let shown = laid
-        .iter()
-        .fold(under, |row, (_, ops, at)| apply(row, ops, id, at));
+    let shown = laid.iter().fold(under, |row, laid| lay_one(row, laid, id));
     hold(conn, item, table, id, shown.as_ref())
 }
 
@@ -665,34 +753,55 @@ pub(crate) fn laid_or_beneath(conn: &Connection, item: &str, table: &str) -> Res
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// `(body, withheld, updated_at)` beneath the writes laid over it, with each the server took laid back on at its batch's time.
-pub(crate) fn answered(
-    conn: &Connection,
-    item: &str,
-    table: &str,
-    id: &str,
-) -> Result<Option<(String, Option<String>, String)>> {
+/// The row as the server last said it was: beneath the writes laid over it, with each the server took laid back on.
+fn as_answered(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<Held>> {
     let under = match beneath(conn, item, table, id)? {
         Some(under) => under,
         None => held_row(conn, item, table, id)?,
     };
     let mut query = conn.prepare_cached(
-        "SELECT ops, at FROM rows_laid
+        "SELECT seq, ops, at, version, previous FROM rows_laid
           WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND batch IS NOT NULL
           ORDER BY seq",
     )?;
     let taken = query
-        .query_map(params![item, table, id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
+        .query_map(params![item, table, id], stored_laid)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut row = under;
-    for (ops, at) in taken {
-        let ops = queued_ops(&json!({ "operations": serde_json::from_str::<Value>(&ops)? }))?;
-        row = apply(row, &ops, id, &at);
+    for laid in taken {
+        row = lay_one(row, &read_laid(laid)?, id);
     }
-    let (body, withheld, updated_at) = stored(row.as_ref())?;
-    Ok(body.map(|body| (body, withheld, updated_at.unwrap_or_default())))
+    Ok(row)
+}
+
+pub(crate) fn answered_version(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<i64>> {
+    Ok(as_answered(conn, item, table, id)?.and_then(|row| row.version))
+}
+
+pub(crate) fn forget_taken(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> {
+    conn.execute_cached(
+        "DELETE FROM rows_laid
+          WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND batch IS NOT NULL",
+        params![item, table, id],
+    )?;
+    Ok(())
+}
+
+/// `(body, withheld, updated_at)` of the row as the server last said it was.
+pub(crate) fn answered(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<RowText>> {
+    as_answered(conn, item, table, id)?
+        .map(|row| text_of(&row))
+        .transpose()
 }
 
 pub(crate) type RowText = (String, Option<String>, String);
@@ -704,15 +813,25 @@ pub(crate) fn laid_on(
     at: Option<&str>,
 ) -> Result<Option<RowText>> {
     let row = row
-        .map(|(body, withheld, updated_at)| read_held(&body, withheld.as_deref(), updated_at))
+        .map(|(body, withheld, updated_at)| read_held(&body, withheld.as_deref(), updated_at, None))
         .transpose()?;
     let at = at
         .map(str::to_string)
         .or_else(|| row.as_ref().map(|row| row.updated_at.clone()))
         .unwrap_or_default();
-    let row = apply(row, ops, id, &at);
-    let (body, withheld, updated_at) = stored(row.as_ref())?;
-    Ok(body.map(|body| (body, withheld, updated_at.unwrap_or_default())))
+    apply(row, ops, id, &at)
+        .map(|row| text_of(&row))
+        .transpose()
+}
+
+fn text_of(row: &Held) -> Result<RowText> {
+    Ok((
+        number::object(&row.values),
+        (!row.withheld.is_empty())
+            .then(|| serde_json::to_string(&row.withheld))
+            .transpose()?,
+        row.updated_at.clone(),
+    ))
 }
 
 pub(crate) fn unanswered_ops(
@@ -924,7 +1043,7 @@ pub(crate) fn take_server_row(
     item: &str,
     table: &str,
     id: &str,
-    row: Option<(&Map<String, Value>, &[String], &str)>,
+    row: Option<tables::RowState<'_>>,
 ) -> Result<bool> {
     let named = conn
         .prepare_cached(
@@ -934,15 +1053,16 @@ pub(crate) fn take_server_row(
         .optional()?
         .is_some();
     if named && whole(conn, item, table)? {
-        let row = row.map(|(values, withheld, updated_at)| {
-            let mut values = values.clone();
-            for column in withheld {
+        let row = row.map(|row| {
+            let mut values = row.values.clone();
+            for column in row.withheld {
                 values.remove(column);
             }
             Held {
                 values,
-                withheld: withheld.to_vec(),
-                updated_at: updated_at.to_string(),
+                withheld: row.withheld.to_vec(),
+                updated_at: row.updated_at.to_string(),
+                version: row.version,
             }
         });
         set_beneath(conn, item, table, id, row.as_ref())?;
@@ -950,9 +1070,7 @@ pub(crate) fn take_server_row(
         return Ok(true);
     }
     match row {
-        Some((values, withheld, updated_at)) => {
-            tables::hold_row(conn, item, table, id, values, withheld, updated_at)
-        }
+        Some(row) => tables::hold_row(conn, item, table, id, &row),
         None => tables::delete_row(conn, item, table, id),
     }
 }
@@ -1040,7 +1158,7 @@ pub(crate) fn before_batch<'a>(
             Some(under) => under,
             None => held_row(conn, item, table, id)?,
         };
-        let (body, withheld, updated_at) = stored(under.as_ref())?;
+        let (body, withheld, updated_at, _) = stored(under.as_ref())?;
         let kept = conn
             .prepare_cached(
                 "INSERT OR IGNORE INTO rows_seen_beneath
@@ -1071,13 +1189,14 @@ fn take_seen_beneath(conn: &Connection, batch: &str) -> Result<BTreeMap<String, 
     let rows = query.query_map([batch], |row| {
         Ok((
             row.get::<_, String>(0)?,
-            (row.get(1)?, row.get(2)?, row.get(3)?),
+            // Kept to judge conflicts by values, so no version.
+            (row.get(1)?, row.get(2)?, row.get(3)?, None),
         ))
     })?;
     let mut kept = BTreeMap::new();
     for row in rows {
-        let (id, (body, withheld, updated_at)) = row?;
-        kept.insert(id, unstored(body, withheld, updated_at)?);
+        let (id, row) = row?;
+        kept.insert(id, unstored(row)?);
     }
     Ok(kept)
 }
@@ -1273,11 +1392,13 @@ pub(crate) fn taken(
         }
     }
     let kept_whole = writes.iter().all(|taken| !taken.results.is_empty());
+    let made = made_by(writes, &written);
     for (taken, ops) in writes.iter().zip(&written) {
         let write = taken.write;
         let ids: BTreeSet<&str> = ops.iter().map(Op::id).collect();
         for id in ids {
             let waits = (laid || filling) && kept_whole && changed.contains(id) && !seen;
+            let left_at = made.get(id).copied();
             if laid && kept_whole && !changed.contains(id) {
                 let under = beneath(conn, item, table, id)?.flatten();
                 let at = under.as_ref().map(|row| row.updated_at.clone());
@@ -1287,12 +1408,20 @@ pub(crate) fn taken(
                     }
                     row
                 });
+                let left = advance(left, ops, id, left_at);
                 set_beneath(conn, item, table, id, left.as_ref())?;
             }
             match (waits, batch) {
                 (true, Some(batch)) => conn.execute_cached(
-                    "UPDATE rows_laid SET batch = ?3 WHERE write_id = ?1 AND id = ?2",
-                    params![write.id, id, batch],
+                    "UPDATE rows_laid SET batch = ?3, version = ?4, previous = ?5
+                      WHERE write_id = ?1 AND id = ?2",
+                    params![
+                        write.id,
+                        id,
+                        batch,
+                        left_at.map(|made| made.version),
+                        left_at.and_then(|made| made.previous)
+                    ],
                 )?,
                 _ => conn.execute_cached(
                     "DELETE FROM rows_laid WHERE write_id = ?1 AND id = ?2",
@@ -1304,7 +1433,87 @@ pub(crate) fn taken(
             }
         }
     }
+    carry_to_deletes(conn, item, table, writes, &written, &made)?;
     Ok(conflicts)
+}
+
+/// Each row the batch left, with the version its answer said it made and replaced.
+fn made_by<'a>(writes: &[Taken<'_>], written: &'a [Vec<Op>]) -> BTreeMap<&'a str, Made> {
+    let mut made = BTreeMap::new();
+    for (taken, ops) in writes.iter().zip(written) {
+        for (op, result) in ops.iter().zip(taken.results) {
+            match result.get("version").and_then(Value::as_i64) {
+                Some(version) => made.insert(
+                    op.id(),
+                    Made {
+                        version,
+                        previous: result.get("previous_version").and_then(Value::as_i64),
+                    },
+                ),
+                // A delete leaves no row.
+                None => made.remove(op.id()),
+            };
+        }
+    }
+    made
+}
+
+/// A delete queued after the batch was made against rows the batch has since written, so it names what the batch made where it stands on it. Only an unsent write changes: a sent one goes again as it went.
+fn carry_to_deletes(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    writes: &[Taken<'_>],
+    written: &[Vec<Op>],
+    made: &BTreeMap<&str, Made>,
+) -> Result<()> {
+    if made.is_empty() {
+        return Ok(());
+    }
+    let mut after = 0;
+    for taken in writes {
+        let seq: i64 = conn.query_row_cached(
+            "SELECT seq FROM queue WHERE id = ?1",
+            [&taken.write.id],
+            |row| row.get(0),
+        )?;
+        after = after.max(seq);
+    }
+    let later: Vec<(String, String)> = conn
+        .prepare_cached(
+            "SELECT id, payload FROM queue
+              WHERE kind = ?1 AND item_id = ?2 AND row_table = ?3 AND seq > ?4 AND sent = 0",
+        )?
+        .query_map(
+            params![WriteKind::WriteRows.as_str(), item, table, after],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    for (write, payload) in later {
+        let mut ops = queued_ops(&serde_json::from_str(&payload)?)?;
+        let mut moved = false;
+        for op in &mut ops {
+            let Op::Delete { id, version } = op else {
+                continue;
+            };
+            let Some(made) = made.get(id.as_str()) else {
+                continue;
+            };
+            let put = written.iter().any(|ops| puts(ops, id));
+            if made.follows(put, *version) && *version != Some(made.version) {
+                *version = Some(made.version);
+                moved = true;
+            }
+        }
+        if moved {
+            let payload = json!({ "operations": ops.iter().map(Op::printed).collect::<Vec<_>>() });
+            conn.execute_cached(
+                "UPDATE queue SET payload = ?2 WHERE id = ?1",
+                params![write, number::json(&payload)],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Null means no value; outer `None` means no operation sets the column.
@@ -1366,8 +1575,8 @@ fn clashes(
         };
         let before = laid_over(conn, item, table, id)?
             .into_iter()
-            .filter(|(at, _, _)| *at < seq)
-            .fold(under, |row, (_, ops, at)| apply(row, &ops, id, &at));
+            .filter(|laid| laid.seq < seq)
+            .fold(under, |row, laid| apply(row, &laid.ops, id, &laid.at));
         let server = before.as_ref().map(|row| &row.values);
         let mut columns: BTreeMap<&str, ()> = BTreeMap::new();
         for written in ops.iter().filter(|written| written.id() == id) {
@@ -1424,6 +1633,7 @@ mod tests {
             values: values(json!({ "count": 1 })),
             withheld: vec!["ref".into()],
             updated_at: "then".into(),
+            version: Some(3),
         };
         let patched = apply(
             None,
@@ -1742,6 +1952,7 @@ mod tests {
                 values: values(json!({ "count": 5 })),
                 withheld: Vec::new(),
                 updated_at: "2026-11-19T10:00:00.000Z".into(),
+                version: Some(2),
             };
             set_beneath(&conn, "item", "steps", A, Some(&theirs)).unwrap();
             let ops = json!([{ "op": "patch", "id": A, "values": { "count": 2 } }]);
@@ -1761,7 +1972,11 @@ mod tests {
             )
             .unwrap();
             if kept {
-                keep(&conn, "item", "steps", &[Op::Delete { id: B.into() }]).unwrap();
+                let delete = Op::Delete {
+                    id: B.into(),
+                    version: None,
+                };
+                keep(&conn, "item", "steps", &[delete]).unwrap();
             }
             let write = store::queued_write(&conn, "w").unwrap().unwrap();
             let results = [json!({ "id": A, "outcome": "patched" })];
@@ -1805,6 +2020,7 @@ mod tests {
             values: values(held),
             withheld: Vec::new(),
             updated_at: "2026-11-19T10:00:00.000Z".into(),
+            version: Some(2),
         };
         set_beneath(&conn, "item", "steps", NUMBER_ROW, Some(&held)).unwrap();
         conn.execute(
@@ -1923,6 +2139,7 @@ mod tests {
             values: values(json!({ "count": 1 })),
             withheld: Vec::new(),
             updated_at: "then".into(),
+            version: Some(3),
         };
         let put = apply(
             Some(held),

@@ -418,7 +418,7 @@ When the server answers a batch `200`, a device MUST record with each of its wri
 
 When the server answers a batch `200`, a device MUST give the verdict `conflicted` to each write of a table it holds whole that set a column, or deleted a row, whose value the copy last took from the server before the batch's own `rows.changed` differs both from the value the copy showed when the write was made and from the value the write sets, a number being the same as another when it reads as the same value.
 
-**Reason:** the later write takes a column (`tables/rows-patch`), and the value it replaced stays in the batch's change log, where an undo of the batch puts it back (`tables/undo`), together with every other write the device sent in that batch. A write that sets the value another writer already set replaced nothing, however it writes a number. A copy that holds a stream can apply the batch's own event before the answer arrives, so it keeps the value the batch replaced until the write is answered, withdrawn or discarded, whether it waits, is `blocked` or `dead`, or was released, and the verdict does not depend on which arrives first, within the bound `queue-and-verdicts/rows-conflict-unjudged` sets.
+**Reason:** the later write takes a column (`tables/rows-patch`), and the value it replaced stays in the batch's change log, where an undo of the batch puts it back (`tables/undo`), together with every other write the device sent in that batch. A write that sets the value another writer already set replaced nothing, however it writes a number. A `delete` that names a `version` the row no longer has is refused instead (`tables/rows-delete-version-changed`), so a deleted row is judged only where its `delete` named none, or a version later than the copy had applied. A copy that holds a stream can apply the batch's own event before the answer arrives, so it keeps the value the batch replaced until the write is answered, withdrawn or discarded, whether it waits, is `blocked` or `dead`, or was released, and the verdict does not depend on which arrives first, within the bound `queue-and-verdicts/rows-conflict-unjudged` sets.
 
 **Tests:** `device/table-writes-live.test.ts › records a write conflicted where it replaced a value the copy had not shown, and the value it replaced stays in the batch's change log`, `› names only the column whose value it replaced, where another writer set the other column to the value the write sets`, `› names no column whose value another writer set to the value the write sets, the number written another way`, `› holds a row an accepted write left unchanged as the write left it`, `› reports a write conflicted where a following copy applies the write's own rows.changed before the server's answer`, `› reports a write conflicted where its own rows.changed came while it was dead, and its answer came after it was released`.
 
@@ -511,6 +511,14 @@ When a device refuses a write under `queue-and-verdicts/rows-refused-operation`,
 **Reason:** the write holds the operations the person made, not the batch the device joined it to. An app shows the refusal, and a path or a message that names an operation the write does not have points the person at the wrong one. A path or a message that does not name the refused operation is not the device's to change.
 
 **Tests:** `device/table-writes-live.test.ts › keeps a refused write's refusal numbered by the write's own operation, in its message and in every error's path`.
+
+### `queue-and-verdicts/rows-refused-versions`
+
+When a device refuses a write under `queue-and-verdicts/rows-refused-operation` for the versions its deletes name, a device MUST keep in the refusal's `details.rows` only the entries of that write, each `operation` the operation's place in that write.
+
+**Reason:** the server names every such row of the batch (`tables/rows-delete-version-changed`); an entry of another write is told when that write is sent again.
+
+**Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`.
 
 ### `queue-and-verdicts/rows-refused-others`
 

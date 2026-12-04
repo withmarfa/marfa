@@ -739,7 +739,7 @@ pub(super) fn send_queue(
         let landed = matches!(class, Classified::Landed { .. } | Classified::Delivered);
         let taken = match store_fault(row) {
             Some(error) => Err(error),
-            None if row.kind.rows() => rows::settle(core, row, &answer, class, resent),
+            None if row.kind.rows() => rows::settle(core, stop, row, &answer, class, resent),
             None => settle(core, stop, row, &answer, class, shape, pass),
         };
         let mut settled = match taken {

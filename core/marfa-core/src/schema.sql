@@ -210,6 +210,7 @@ CREATE TRIGGER IF NOT EXISTS item_tables_change_delete AFTER DELETE ON item_tabl
     ON CONFLICT (item_id, name) DO UPDATE SET seq = excluded.seq;
 END;
 
+-- `version` is the server's, NULL on a row only this device's waiting writes show.
 CREATE TABLE IF NOT EXISTS table_rows (
   item_id TEXT NOT NULL,
   name TEXT NOT NULL,
@@ -217,6 +218,7 @@ CREATE TABLE IF NOT EXISTS table_rows (
   body TEXT NOT NULL,
   withheld TEXT,
   updated_at TEXT NOT NULL,
+  version INTEGER,
   PRIMARY KEY (item_id, name, id)
 ) WITHOUT ROWID;
 
@@ -245,6 +247,7 @@ CREATE TABLE IF NOT EXISTS rows_reread (
 
 -- Laid while its write waits, and once taken until the event naming `batch`,
 -- whether or not the queue still holds the write, so `ops` and `seq` are here.
+-- `version` and `previous` are what the answer said the batch made and replaced.
 CREATE TABLE IF NOT EXISTS rows_laid (
   write_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
@@ -254,6 +257,8 @@ CREATE TABLE IF NOT EXISTS rows_laid (
   ops TEXT NOT NULL,
   at TEXT NOT NULL,
   batch TEXT,
+  version INTEGER,
+  previous INTEGER,
   PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS rows_laid_row ON rows_laid (item_id, name, id);
@@ -266,6 +271,7 @@ CREATE TABLE IF NOT EXISTS rows_beneath (
   body TEXT,
   withheld TEXT,
   updated_at TEXT,
+  version INTEGER,
   PRIMARY KEY (item_id, name, id)
 ) WITHOUT ROWID;
 

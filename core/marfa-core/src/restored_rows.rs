@@ -294,13 +294,15 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         crate::catch_up::refuse_if_stopped(stop)?;
         let ids: Vec<String> = unseen.iter().map(|receipt| receipt.id.clone()).collect();
         let mut held: HashMap<String, Option<String>> = HashMap::new();
+        let fetch =
+            |params: &crate::tables::Params<'_>| http.table_rows(&item, &table, params, None);
         let read = crate::tables::read_named_or(
             core,
-            http,
             &item,
             &table,
             &ids,
             off_shape,
+            &fetch,
             &mut |id, row| {
                 let at = row
                     .get("updated_at")
@@ -381,29 +383,28 @@ fn hold_row(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> 
 }
 
 fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> {
-    let state: Option<String> = conn
+    // An owed table holds rows where an upgrade owes it.
+    let rows: Option<bool> = conn
         .query_row_cached(
-            "SELECT t.state FROM item_tables t JOIN items i ON i.id = t.item_id
+            "SELECT t.state IN ('filling', 'whole') OR t.rows > 0
+               FROM item_tables t JOIN items i ON i.id = t.item_id
               WHERE t.item_id = ?1 AND t.name = ?2 AND t.state <> 'online'
                 AND i.read_only = 0 AND i.type NOT LIKE 'system.%'",
             params![item, table],
             |row| row.get(0),
         )
         .optional()?;
-    let Some(state) = state else {
-        return Ok(None);
-    };
     if !store::untaken_creates_for_item(conn, item)?.is_empty() {
         return Ok(None);
     }
-    Ok(Some(state == "filling" || state == "whole"))
+    Ok(rows)
 }
 
 /// A row already set aside stays as it was first set aside (`device/restored-rows-kept`).
 pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
     let tables: Vec<(String, String)> = conn
         .prepare(
-            "SELECT item_id, name FROM item_tables WHERE state IN ('filling', 'whole')
+            "SELECT item_id, name FROM item_tables WHERE state IN ('filling', 'whole') OR rows > 0
              UNION
              SELECT r.item_id, r.name FROM row_receipts r
                JOIN item_tables t ON t.item_id = r.item_id AND t.name = r.name
@@ -492,7 +493,7 @@ pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A row the server holds at a later time was moved on by another writer; one at the same time is the same row only with the same values: rows carry no version.
+/// A row the server holds at a later time was moved on by another writer; one at the same time is the same row only with the same values, since a restored server may give a row a version the copy never read.
 fn behind(held: (&Value, &Value, &str), server: Option<(&Value, &Value, &str)>) -> bool {
     let Some((values, withheld, at)) = server else {
         return true;
@@ -578,7 +579,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
     }
     {
         let mut query = conn.prepare_cached(
-            "SELECT k.id, MAX(k.at), r.updated_at FROM row_receipts k
+            "SELECT k.id, MAX(k.at), r.updated_at, r.version FROM row_receipts k
                JOIN table_rows r ON r.item_id = k.item_id AND r.name = k.name AND r.id = k.id
               WHERE k.item_id = ?1 AND k.name = ?2 AND k.removal = 1 AND k.answered_at >= ?3
               GROUP BY k.id
@@ -589,12 +590,14 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, Option<i64>>(3)?,
             ))
         })?;
         for row in rows {
-            let (id, removed_at, server_at) = row?;
+            let (id, removed_at, server_at, version) = row?;
             if !set_aside.contains(&id) && earlier(&server_at, &removed_at) {
-                ops.push(Op::Delete { id });
+                // Against the row as the restored server brought it back.
+                ops.push(Op::Delete { id, version });
             }
         }
     }
@@ -642,9 +645,12 @@ mod tests {
             "item",
             "steps",
             id,
-            values.as_object().unwrap(),
-            &[],
-            at,
+            &crate::tables::RowState {
+                values: values.as_object().unwrap(),
+                withheld: &[],
+                updated_at: at,
+                version: Some(1),
+            },
         )
         .unwrap();
     }
@@ -741,9 +747,12 @@ mod tests {
             "item",
             "steps",
             id,
-            values.as_object().unwrap(),
-            &[],
-            at,
+            &crate::tables::RowState {
+                values: values.as_object().unwrap(),
+                withheld: &[],
+                updated_at: at,
+                version: Some(1),
+            },
         )
         .unwrap();
     }
@@ -763,6 +772,19 @@ mod tests {
             ),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_table_owed_while_it_still_holds_its_rows_has_them_set_aside() {
+        let conn = copy();
+        row(&conn, R, 1, TEN);
+        conn.execute("UPDATE item_tables SET state = 'owed'", [])
+            .unwrap();
+        hold_copy(&conn).unwrap();
+        let held: i64 = conn
+            .query_row("SELECT COUNT(*) FROM held_rows", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(held, 1);
     }
 
     #[test]
@@ -1303,7 +1325,7 @@ mod tests {
                 json!([
                     put("behind", 2),
                     put("gone", 3),
-                    { "op": "delete", "id": "removed" },
+                    { "op": "delete", "id": "removed", "version": 1 },
                 ])
             )]
         );
@@ -1533,6 +1555,7 @@ mod tests {
         let ops: Vec<Op> = (0..=most)
             .map(|at| Op::Delete {
                 id: format!("row-{at:05}"),
+                version: None,
             })
             .collect();
         let ids = row_writes::keep(&conn, "item", "steps", &ops).unwrap();
@@ -1547,8 +1570,11 @@ mod tests {
         let conn = copy();
         waiting(&conn, "first", 1, None, "a");
         waiting(&conn, "second", 2, Some("first"), "a");
-        let ids =
-            row_writes::keep(&conn, "item", "steps", &[Op::Delete { id: "b".into() }]).unwrap();
+        let delete = Op::Delete {
+            id: "b".into(),
+            version: None,
+        };
+        let ids = row_writes::keep(&conn, "item", "steps", &[delete]).unwrap();
         let order: Vec<(String, Option<String>)> = conn
             .prepare("SELECT id, follows FROM queue ORDER BY seq")
             .unwrap()
@@ -1576,6 +1602,7 @@ mod tests {
         let ops: Vec<Op> = (0..=marfa_rules::rows::MAX_OPERATIONS)
             .map(|at| Op::Delete {
                 id: format!("row-{at:05}"),
+                version: None,
             })
             .collect();
         let kept = row_writes::keep(&conn, "item", "steps", &ops).unwrap();

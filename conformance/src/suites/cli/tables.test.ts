@@ -93,7 +93,7 @@ describe("tables and rows from the terminal", () => {
       },
     );
     expect(batch.batch).not.toBeNull();
-    expect(batch.results).toEqual([
+    expect(batch.results).toMatchObject([
       { id: first, outcome: "created" },
       { id: second, outcome: "created" },
     ]);
@@ -119,7 +119,7 @@ describe("tables and rows from the terminal", () => {
       "--values",
       JSON.stringify({ memo: "Tea", kind: null }),
     ]);
-    expect(patch.results).toEqual([{ id: third, outcome: "patched" }]);
+    expect(patch.results).toMatchObject([{ id: third, outcome: "patched" }]);
 
     const row = await c.cli.json<Row>(["rows", "get", item, "lines", third]);
     expect(row.values).toEqual({ amount: 1, memo: "Tea" });
@@ -206,7 +206,7 @@ describe("tables and rows from the terminal", () => {
       page.data[0]!.id,
       gone,
     ]);
-    expect(removed.results).toEqual([
+    expect(removed.results).toMatchObject([
       { id: page.data[0]!.id, outcome: "deleted" },
       { id: gone, outcome: "absent" },
     ]);
@@ -248,7 +248,7 @@ describe("tables and rows from the terminal", () => {
       written.batch!,
     ]);
     expect(undone.undoes).toBe(written.batch);
-    expect(undone.results).toEqual([{ id: row, outcome: "deleted" }]);
+    expect(undone.results).toMatchObject([{ id: row, outcome: "deleted" }]);
     const missing = await c.cli.refused(["rows", "get", item, "lines", row]);
     expect(missing.envelope.error.server?.code).toBe("row_not_found");
 
@@ -259,7 +259,7 @@ describe("tables and rows from the terminal", () => {
       "lines",
       undone.batch!,
     ]);
-    expect(redone.results).toEqual([{ id: row, outcome: "created" }]);
+    expect(redone.results).toMatchObject([{ id: row, outcome: "created" }]);
     const back = await c.cli.json<Row>(["rows", "get", item, "lines", row]);
     expect(back.values).toEqual({ amount: 3 });
     await c.cli.json(["rows", "delete", item, "lines", row]);
@@ -469,7 +469,7 @@ describe("tables and rows from the terminal", () => {
       ...key("patch"),
     ];
     const patched = await c.cli.json<Batch>(patch);
-    expect(patched.results).toEqual([{ id: a, outcome: "patched" }]);
+    expect(patched.results).toMatchObject([{ id: a, outcome: "patched" }]);
     await c.cli.json<Batch>([
       "rows",
       "patch",
@@ -500,7 +500,7 @@ describe("tables and rows from the terminal", () => {
 
     const del = ["rows", "delete", keyed, "lines", b, ...key("delete")];
     const deleted = await c.cli.json<Batch>(del);
-    expect(deleted.results).toEqual([{ id: b, outcome: "deleted" }]);
+    expect(deleted.results).toMatchObject([{ id: b, outcome: "deleted" }]);
     expect(
       await c.cli.json<Batch>(del),
       "a repeated delete would answer absent",
@@ -515,7 +515,7 @@ describe("tables and rows from the terminal", () => {
       ...key("undo"),
     ];
     const undone = await c.cli.json<Batch>(undo);
-    expect(undone.results).toEqual([{ id: b, outcome: "created" }]);
+    expect(undone.results).toMatchObject([{ id: b, outcome: "created" }]);
     expect(await c.cli.json<Batch>(undo), "a repeated undo").toEqual(undone);
     expect(await rows()).toHaveLength(3);
 
@@ -580,7 +580,12 @@ describe("tables and rows from the terminal", () => {
       memo: "Bread",
     });
     for (const r of narrowed.data) {
-      expect(Object.keys(r).sort()).toEqual(["id", "updated_at", "values"]);
+      expect(Object.keys(r).sort()).toEqual([
+        "id",
+        "updated_at",
+        "values",
+        "version",
+      ]);
     }
     const one = await c.cli.json<Row>([
       "rows",

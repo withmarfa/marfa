@@ -166,6 +166,9 @@ pub struct RowChange {
     pub id: String,
     #[serde(default)]
     pub values: Option<Map<String, Value>>,
+    /// `None` on an event the server logged before rows had versions.
+    #[serde(default)]
+    pub version: Option<i64>,
     #[serde(default)]
     pub deleted: bool,
     #[serde(default)]

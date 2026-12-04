@@ -104,7 +104,9 @@ describe("a row operation that names what its writer last read", () => {
       ],
     });
     expect(patched.status, JSON.stringify(patched.error)).toBe(200);
-    expect(patched.data.results).toEqual([{ id: row, outcome: "patched" }]);
+    expect(patched.data.results).toMatchObject([
+      { id: row, outcome: "patched" },
+    ]);
     expect(await valuesOf(item, row)).toEqual({ amount: 2, memo: "one" });
 
     const deleted = await client.writeRows(item, "lines", {
@@ -113,7 +115,9 @@ describe("a row operation that names what its writer last read", () => {
       ],
     });
     expect(deleted.status, JSON.stringify(deleted.error)).toBe(200);
-    expect(deleted.data.results).toEqual([{ id: row, outcome: "deleted" }]);
+    expect(deleted.data.results).toMatchObject([
+      { id: row, outcome: "deleted" },
+    ]);
     expect((await client.getRow(item, "lines", row)).status).toBe(404);
   });
 
@@ -253,7 +257,7 @@ describe("a row operation that names what its writer last read", () => {
       operations: [{ op: "delete", id: row, expect: read }],
     });
     expect(remove.status, JSON.stringify(remove.error)).toBe(200);
-    expect(remove.data.results).toEqual([{ id: row, outcome: "absent" }]);
+    expect(remove.data.results).toMatchObject([{ id: row, outcome: "absent" }]);
     expect(remove.data.batch).toBeNull();
   });
 
@@ -379,7 +383,9 @@ describe("a row operation that names what its writer last read", () => {
       ],
     });
     expect(patched.status, JSON.stringify(patched.error)).toBe(200);
-    expect(patched.data.results).toEqual([{ id: row, outcome: "patched" }]);
+    expect(patched.data.results).toMatchObject([
+      { id: row, outcome: "patched" },
+    ]);
     expect(await valuesOf(item, row)).toEqual({ amount: 2 });
 
     // The witness: a number the row does not hold still refuses.
