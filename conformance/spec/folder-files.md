@@ -288,7 +288,7 @@ When a device keeps a file as a conflicted copy under `folder-files/unproven-dif
 
 If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, or to the ID `device/conflicted-copy-id-reused` records in its place.
 
-**Reason:** the file holds the person's content and still names the original, so a scan that read it unbound would judge it again and could send it as something else. The content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the ID the file is bound to (`device/conflicted-copy-released`).
+**Reason:** the file holds the person's content and still names the original, so a scan that read it unbound would judge it again and could send it as something else. The content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the ID the file is bound to, with a fresh idempotency key (`device/conflicted-copy-released`).
 
 **Tests:** waiting on #3542.
 

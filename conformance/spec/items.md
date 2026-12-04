@@ -1486,17 +1486,17 @@ If `POST /items/{id}/transition` carries a top-level body key the operation does
 
 ### `items/transition-from`
 
-If `POST /items/{id}/transition` names a `from` of `active`, `archived` or `trashed` other than the state the item is in, and names no `version` other than the item's current version, then the server MUST answer `409 state_conflict`.
+If `POST /items/{id}/transition` names a `from` of `active`, `archived` or `trashed` other than the state the item is in, and names no `version` other than the item's current version and no `fingerprint` other than the item's, then the server MUST answer `409 state_conflict`.
 
-**Reason:** a writer that decided on the item in one state, such as a device that queued an undo while offline, never overwrites a state another writer set since, such as a move to the bin that took other items with it. Any other `from` is refused as `items/transition-from-unknown-state` says, and a stale `version` as `items/transition-version-before-from` says.
+**Reason:** a writer that decided on the item in one state, such as a device that queued an undo while offline, never overwrites a state another writer set since, such as a move to the bin that took other items with it. Any other `from` is refused as `items/transition-from-unknown-state` says, and a stale `version` or `fingerprint` as `items/transition-version-before-from` says.
 
 **Tests:** `correctness/lifecycle-transitions.test.ts › refuses 409 state_conflict a transition whose from the item has left, naming both states, and moves nothing`, `› answers version_conflict rather than state_conflict when the version is stale and from is wrong`.
 
 ### `items/transition-version-before-from`
 
-If `POST /items/{id}/transition` names a `version` query parameter other than the item's current version and a `from` that names a lifecycle state other than the one the item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
+If `POST /items/{id}/transition` names a `version` query parameter other than the item's current version, or the item's current version and a `fingerprint` query parameter other than the item's, and a `from` that names a lifecycle state other than the one the item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
 
-**Reason:** the server checks the version before `from`, so a writer whose read is stale is told to read the item again, which also gives it the state.
+**Reason:** the server checks the version and its fingerprint (`versions/lifecycle-fingerprint`) before `from`, so a writer whose read is stale is told to read the item again, which also gives it the state.
 
 **Tests:** `correctness/lifecycle-transitions.test.ts › answers version_conflict rather than state_conflict when the version is stale and from is wrong`.
 
@@ -1854,7 +1854,7 @@ If an entry of `POST /items/trash-named` names a `version` other than the one it
 
 ### `items/trash-named-from`
 
-If an entry of `POST /items/trash-named` names a `from` of `active` or `archived` other than the state its item is in, and names no `version` other than the one its item holds, then the server MUST answer `409 state_conflict` with the state `from` named in `details.expected`, the state the item is in in `details.actual`, and the item's `id` in `details.id`.
+If an entry of `POST /items/trash-named` names a `from` of `active` or `archived` other than the state its item is in, and names no `version` other than the one its item holds and no `fingerprint` other than its item's, then the server MUST answer `409 state_conflict` with the state `from` named in `details.expected`, the state the item is in in `details.actual`, and the item's `id` in `details.id`.
 
 **Reason:** a change of state moves no version (`versions/state-keeps-version`), so a version alone does not show that another writer archived an item since the caller saw it active. A device that puts back a removal a restore lost names the state it saw (`device/restored-state-guarded`). Nothing moves (`items/trash-named-atomic`).
 
@@ -1870,9 +1870,9 @@ The server MUST judge the `from` of each entry of `POST /items/trash-named` in t
 
 ### `items/trash-named-version-before-from`
 
-If an entry of `POST /items/trash-named` names a `version` other than the one its item holds and a `from` other than the state its item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
+If an entry of `POST /items/trash-named` names a `version` other than the one its item holds, or the item's current `version` and a `fingerprint` other than the item's, and a `from` other than the state its item is in, then the server MUST answer `409 version_conflict`, not `409 state_conflict`.
 
-**Reason:** the server asks the version before `from`, as a transition does (`items/transition-version-before-from`), and the item it answers in `current` gives the writer its state too.
+**Reason:** the server asks the version and its fingerprint (`versions/trash-named-fingerprint`) before `from`, as a transition does (`items/transition-version-before-from`), and the item it answers in `current` gives the writer its state too.
 
 **Tests:** waiting on #3832.
 

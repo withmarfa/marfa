@@ -1498,17 +1498,17 @@ A client that holds content it cannot prove was based on the server's version ke
 
 ### `versions/copy-asked`
 
-When `POST /items` names `conflicted_copy_of` with the `id` of an item that the credential may read, a `type` that `versions/copy-asked-authorized` lets it create, and an `id` no item holds, the server MUST answer `201` with a conflicted copy of that item under that `id`, of the request's `type` and holding the request's `tier`, `occurred_at` and `properties`.
+When `POST /items` names `conflicted_copy_of` with the `id` of an item that the credential may read, a `type` that `versions/copy-asked-authorized` lets it write, and an `id` no item holds, the server MUST answer `201` with a conflicted copy of that item under that `id`, of the request's `type` and holding the request's `tier`, `occurred_at` and `properties`.
 
-**Reason:** the request is a create of the type under the original's source (`versions/copy-source`), so the credential needs read on the original and what a create of the type under that source needs, and nothing more. The server judges the properties as it judges a create of that type (`versions/copy-judged`), and the copy meets its type's link and edge rules. The type may differ from the original's, because a device keeps content of the type it held, and the original may have moved to another type since; a copy refused for that alone would be refused on every release.
+**Reason:** the copy is written under the original's source (`versions/copy-source`), so the credential needs read on the original and what an update of it into the request's type needs, and nothing more. The server judges the properties as it judges a create of that type (`versions/copy-judged`), and the copy meets its type's link and edge rules. The type may differ from the original's, because a device keeps content of the type it held, and the original may have moved to another type since; a copy refused for that alone would be refused on every release.
 
 **Tests:** waiting on #3832.
 
 ### `versions/copy-asked-authorized`
 
-When `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, the server MUST judge the credential's right to create an item of the request's `type` as it judges a `POST /items` that names the original's `source`, the type's source allow-list (`items/source-allow-list`) included, and answer a refusal as it answers that create.
+When `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, the server MUST judge the credential's right to write the copy as it judges the right to update that item so that it is of the request's `type`, the type's source allow-list under the original's `source` (`items/source-allow-list-patch`) included, and answer a refusal as it answers that update.
 
-**Reason:** the copy goes under the original's source (`versions/copy-source`), not the writer's, so a right to create the type under the writer's own source would let it write under a source it may not write. The server answers `404` for an original that is missing or that the credential may not read before it judges this (`versions/copy-asked-order`).
+**Reason:** the copy goes under the original's source (`versions/copy-source`), and a credential that may write the type under that source already writes under it, so the copy grants nothing the credential did not hold. A device that may edit an item another key wrote can then keep its unproven content beside that item, where judging the copy as a create naming the original's source would refuse it for a source the key does not hold and leave only a withdraw. The server answers `404` for an original that is missing or that the credential may not read before it judges this (`versions/copy-asked-order`).
 
 **Tests:** waiting on #3832.
 
@@ -1522,7 +1522,7 @@ When `POST /items` names `conflicted_copy_of` with the `id` of an item in the bi
 
 ### `versions/copy-asked-order`
 
-When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, the server MUST answer `404 not_found` as `versions/copy-asked-missing` gives, before it judges the request's `type`, the credential's right to create it, the `id` asked for the copy or the request's properties.
+When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, the server MUST answer `404 not_found` as `versions/copy-asked-missing` gives, before it judges the request's `type`, the credential's right to write it, the `id` asked for the copy or the request's properties.
 
 **Reason:** any other answer would turn on the original, and so tell the credential that an item it may not read exists under that `id`.
 
@@ -1562,9 +1562,9 @@ If `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or 
 
 ### `versions/copy-asked-id-taken`
 
-If `POST /items` names `conflicted_copy_of` and an `id` that an item holds other than a conflicted copy of that original that the credential may read, then the server MUST answer `409 id_reused` and write nothing.
+If `POST /items` names `conflicted_copy_of` and an `id` that an item holds other than a copy `versions/copy-asked-recorded` records as asked for of that original that the credential may read, then the server MUST answer `409 id_reused` and write nothing.
 
-**Reason:** a caller may name any `id`, so an item another writer placed at the `id`, or an item of the same type the caller made, would otherwise pass for the copy, and the content the device keeps would be taken as copied when it is not. A copy the server makes under `conflict=auto` takes an `id` derived from the instance's secret for the same reason. An item of a type the credential may not read is answered as `items/create-id-unreadable` answers it, so the refusal names nothing of it.
+**Reason:** a caller may name any `id`, so an item another writer placed at the `id`, or an item of the same type the caller made, would otherwise pass for the copy, and the content the device keeps would be taken as copied when it is not. A tag, a link or a `derived-from` edge does not make an item such a copy, since a writer can give one to any item. A copy the server makes under `conflict=auto` takes an `id` derived from the instance's secret for the same reason. An item of a type the credential may not read is answered as `items/create-id-unreadable` answers it, so the refusal names nothing of it.
 
 **Tests:** waiting on #3832.
 
@@ -1610,9 +1610,17 @@ If any part of a write for `POST /items` naming `conflicted_copy_of` fails, then
 
 ### `versions/copy-asked-repeat`
 
-When `POST /items` names `conflicted_copy_of` and an `id` that a conflicted copy of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original.
+When `POST /items` names `conflicted_copy_of` and an `id` that a copy `versions/copy-asked-recorded` records as asked for of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original.
 
 **Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made without overwriting an edit made to it since, even once the copy holds the link the request names. `items/create-repeat` covers a create that names no `conflicted_copy_of`.
+
+**Tests:** waiting on #3832.
+
+### `versions/copy-asked-recorded`
+
+When the server writes a conflicted copy that `POST /items` asks for, the server MUST record with the copy the `id` of the original that `conflicted_copy_of` named, apart from the copy's tags, edges and properties, and keep that record whatever is later written to the copy.
+
+**Reason:** `versions/copy-asked-repeat` and `versions/copy-asked-id-taken` judge an item at the asked `id` by this record, so a writer that tags an item `conflicted-copy`, gives it a link or an edge to the original, or removes the copy's tag or edge, neither makes an item pass for the copy nor makes the copy fail as one.
 
 **Tests:** waiting on #3832.
 

@@ -1682,9 +1682,9 @@ When a hydration brings an item or edge at an earlier version or time than the c
 
 ### `device/restored-aged-cursor-checked`
 
-When a device fills a copy in place because its cursor aged out (`device/expire-aged-cursor`), a device MUST queue under `device/restored-kept`, before the fill replaces it, a write for each item the copy holds whose version and fingerprint neither the item the fill brings nor that item's history holds.
+When a device fills a copy in place because its cursor aged out (`device/expire-aged-cursor`), a device MUST queue under `device/restored-kept`, before the fill replaces it, a write for each item the copy holds at the version and fingerprint the server answered for the last write from this device to that item in the last 30 days, where neither the item the fill brings nor that item's history holds that version and fingerprint.
 
-**Reason:** a write the stream showed retires its answer, so nothing else keeps it. A server restored to before it, on which another writer then reached a later version, gives the fill a later version and time with no sign of the write, and a fill that took it would drop the person's work with nothing queued (`device/restored-refused-older` sees only an earlier row). An item another writer moved on from the copy's version holds that version in its history, so it is taken and nothing is kept; one whose history was thinned past it is kept as `device/restored-same-content` keeps it, and the person decides. The device reads the history only of an item the fill brings at another version or fingerprint than the copy holds.
+**Reason:** a write the stream showed retires its answer, so what is left of it is the version and fingerprint of the device's last write to each item, which the device keeps for as long as the server's log keeps events by default (`event_log_retention_days`). A server restored to before that write, on which another writer then reached a later version, gives the fill a later version and time with no sign of the write, and a fill that took it would drop the person's work with nothing queued (`device/restored-refused-older` sees only an earlier row). An item whose copy holds another writer's version holds nothing of the person's, so the check passes over it, and a version thinned from the server's history keeps nothing blocked that the person did not write. An item another writer moved on from the copy's version holds that version in its history, so it is taken and nothing is kept; one whose history was thinned past it is kept as `device/restored-same-content` keeps it, and the person decides. The device reads the history only of such an item that the fill brings at another version or fingerprint than the copy holds.
 
 **Tests:** waiting on #3833.
 
@@ -2016,7 +2016,7 @@ When a person releases again writes kept blocked under `device/restored-original
 
 When a device keeps content as a conflicted copy, a device MUST ask the server for it with `POST /items` naming `conflicted_copy_of` with the original's ID, an ID the device made and recorded before it sent the request, the content it keeps, and the tags of what it keeps.
 
-**Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the authorization of a create of the type under the original's source (`versions/copy-asked-authorized`), of the type the device held even where the original has moved to another (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it (`folder-files/unproven-copy-bound`).
+**Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the authorization of an update of the original into the type (`versions/copy-asked-authorized`), so a key that may edit the original may ask for its copy, of the type the device held even where the original has moved to another (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it (`folder-files/unproven-copy-bound`).
 
 **Tests:** waiting on #3833.
 
@@ -2030,9 +2030,9 @@ If the server refuses a request `device/conflicted-copy-door` sends, other than 
 
 ### `device/conflicted-copy-released`
 
-When a person releases content kept under `device/conflicted-copy-refused`, a device MUST ask for the copy again under the ID it recorded for it under `device/conflicted-copy-door` or, since, under `device/conflicted-copy-id-reused`.
+When a person releases content kept under `device/conflicted-copy-refused`, a device MUST ask for the copy again under the ID it recorded for it under `device/conflicted-copy-door` or, since, under `device/conflicted-copy-id-reused`, and under the fresh idempotency key `device/restored-release-fresh-key` gives.
 
-**Reason:** a folder keeps the file bound to that ID (`folder-files/unproven-copy-refused`), and a refusal does not prove the copy was not written, so a request under another ID could make a second copy.
+**Reason:** a folder keeps the file bound to that ID (`folder-files/unproven-copy-refused`), and a refusal does not prove the copy was not written, so a request under another ID could make a second copy. The server kept the refusal under the old key, which would answer the same refusal again, and a copy already written at the ID is acknowledged as it stands (`versions/copy-asked-repeat`).
 
 **Tests:** waiting on #3833.
 
@@ -2062,7 +2062,7 @@ When a device puts back under `device/restored-kept` an item without a kept dele
 
 ### `device/restored-own-metadata`
 
-When a device puts back under `device/restored-kept` a change of state of this device that it keeps, a device MUST send it as `POST /items/{id}/transition` naming as `from` the state the server's item was in when the copy was compared, and that item's version and fingerprint then.
+When a device puts back under `device/restored-kept` a change of state of this device that it keeps, a device MUST send it as `POST /items/{id}/transition` naming as `from` the state the server's item was in when the copy was compared, and that item's version and fingerprint then, or the state, version and fingerprint `device/restored-lifecycle-changed-base` recorded since.
 
 **Reason:** a change of state is sent only from the person's own kept write, and only against the state and content the person's release was judged on, so another writer's change since is refused (`items/transition-from`, `versions/lifecycle-fingerprint`) rather than undone. A change of state moves no version (`versions/state-keeps-version`), so the version alone would not show that another writer archived an item the person saw active. A state or extension write alone keeps no fingerprint, so whether the server lost one is still judged by time (`device/restored-kept`).
 
@@ -2078,7 +2078,7 @@ When a device puts back under `device/restored-kept` a delete of an item of this
 
 ### `device/restored-restore-guarded`
 
-When a device puts back under `device/restored-kept` a restore of an item of this device that it keeps, a device MUST send it naming the version and fingerprint of the server's item when the copy was compared.
+When a device puts back under `device/restored-kept` a restore of an item of this device that it keeps, a device MUST send it naming the version and fingerprint of the server's item when the copy was compared, or those `device/restored-lifecycle-changed-base` recorded since.
 
 **Reason:** a restore acts only on an item in the bin (`items/restore`), so the state is checked by the operation itself, and the version and fingerprint check the content (`versions/lifecycle-fingerprint`).
 
@@ -2086,9 +2086,25 @@ When a device puts back under `device/restored-kept` a restore of an item of thi
 
 ### `device/restored-state-guarded`
 
-When a device puts back under `device/restored-trash-named` a trash of an item, a device MUST name in its entry, as `from`, the state the server's item was in when the copy was compared, and that item's version and fingerprint then.
+When a device puts back under `device/restored-trash-named` a trash of an item, a device MUST name in its entry, as `from`, the state the server's item was in when the copy was compared, and that item's version and fingerprint then, or the state, version and fingerprint `device/restored-lifecycle-changed-base` recorded since.
 
 **Reason:** a named trash takes only the items it names (`items/trash-named`), which an ordinary transition into the bin would not keep, and its entry checks the state in the write that moves the items (`items/trash-named-from`, `items/trash-named-from-same-write`), so another writer's archive since is refused rather than undone.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-lifecycle-changed`
+
+If the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, then a device MUST keep the write blocked with the reason `server_restored`.
+
+**Reason:** another writer changed the item's content or state after the person inspected it, so the person decides again on what the server now holds, and a removal or a move the person made is never refused and dropped.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-lifecycle-changed-base`
+
+When the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, a device MUST record as the write's base the state, version and fingerprint of the server's item, as the answer's `current` gives them or, where the answer carries no `current`, as a read of the item after the answer gives them.
+
+**Reason:** a release that named the old state, version and fingerprint again would be refused the same way on every release. The recorded base is the item the person is shown and decides on, so a release of it lands only on that item. A `state_conflict` carries no item (`items/transition-from-details`, `items/trash-named-from`), so the device reads it.
 
 **Tests:** waiting on #3833.
 
@@ -2158,17 +2174,17 @@ When the server answers a row write released under `device/restored-rows-release
 
 ### `device/restored-rebased-release-one`
 
-When a person releases every blocked write at once, a device MUST NOT send an edge or row write whose base `device/restored-edge-changed-base` or `device/restored-rows-changed-base` recorded.
+When a person releases every blocked write at once, a device MUST NOT send an edge, row or lifecycle write whose base `device/restored-edge-changed-base`, `device/restored-rows-changed-base` or `device/restored-lifecycle-changed-base` recorded.
 
-**Reason:** that base is another writer's change, which the person has not yet inspected, so only a release of that edge or row by the person sends a write over it. Releasing every blocked write at once is a choice to send the person's work, not to replace what another writer changed independently.
+**Reason:** that base is another writer's change, which the person has not yet inspected, so only a release of that edge, row or item by the person sends a write over it. Releasing every blocked write at once is a choice to send the person's work, not to replace what another writer changed independently.
 
 **Tests:** waiting on #3833.
 
 ### `device/restored-release-fresh-key`
 
-When a device sends a write kept under this section whose last send the server answered with a refusal, and sends it with a base, a body or an operation other than that send's, a device MUST send it under a fresh idempotency key.
+When a device sends again a write kept under this section, a request `device/conflicted-copy-door` sends included, whose last send the server answered with a refusal, a device MUST send it under a fresh idempotency key.
 
-**Reason:** the server holds the refusal under the old key, and a changed request under it is refused `422 idempotency_key_reused` (`items/idempotency-reused`) on every release, so an edge or row write rebased on what the server now holds (`device/restored-edge-changed-base`, `device/restored-rows-changed-base`), a patch sent as a put (`device/restored-rows-release-absent`) or a copy asked under a fresh ID (`device/conflicted-copy-id-reused`) could never land. The refusal was definitive, so the server applied nothing under the old key, and a fresh one writes nothing twice.
+**Reason:** the server keeps every refusal other than a `401`, a `403` or a `5xx` under its key (`items/idempotency-not-kept`), so the same request sent again under that key is answered from the record with the refusal it already had (`items/idempotency-replay`), and a changed one, such as an edge or row write rebased on what the server now holds (`device/restored-edge-changed-base`, `device/restored-rows-changed-base`), a patch sent as a put (`device/restored-rows-release-absent`) or a copy asked under a fresh ID (`device/conflicted-copy-id-reused`), is refused `422 idempotency_key_reused` (`items/idempotency-reused`), on every release. The refusal applied nothing, so a fresh key writes nothing twice, and a copy asked again under the ID the device recorded is found by that ID if it exists (`versions/copy-asked-repeat`). A send with no answer keeps its key (`device/restored-release-uncertain`).
 
 **Tests:** waiting on #3833.
 
