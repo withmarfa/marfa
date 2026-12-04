@@ -487,6 +487,17 @@ impl WatchRecord {
         publish(&self.path, self.pid, mine, Duration::from_secs(10)).map(|_| ())
     }
 
+    /// Moves the manual clock by `by` and returns once the watch has run a whole turn that read it.
+    #[cfg(all(test, debug_assertions))]
+    pub(crate) fn advance_and_settle(&self, by: Duration) {
+        crate::clock::advance(by);
+        // A turn counted after the move may have read the clock before it.
+        let target = self.inner().turns + 2;
+        while self.inner().turns < target {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn writing_turn(&self) -> MutexGuard<'_, ()> {
         self.writing
             .lock()
@@ -1131,13 +1142,7 @@ mod tests {
         record.listed(Path::new("/a"), "folder-a");
         let said = Mutex::new(Vec::new());
         let said_so_far = || said.lock().unwrap().clone();
-        let moved = |by: Duration| {
-            crate::clock::advance(by);
-            let target = record.inner().turns + 2;
-            while record.inner().turns < target {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        };
+        let moved = |by: Duration| record.advance_and_settle(by);
         let held = lock_held(temp.path());
         std::thread::scope(|scope| {
             scope.spawn(|| record.keep(|reason| said.lock().unwrap().push(reason.to_string())));
