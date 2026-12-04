@@ -1102,6 +1102,7 @@ const invocations: Record<string, () => string[]> = {
   "plugins pause": () => ["fixture"],
   "plugins resume": () => ["fixture"],
   "plugins run": () => ["fixture"],
+  "plugins interval": () => ["fixture", "30"],
   "plugins status": () => ["fixture"],
   "plugins install": () => [
     fileOf(

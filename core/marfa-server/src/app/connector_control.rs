@@ -96,9 +96,7 @@ struct Held {
     record: Record,
     paused: bool,
     run_requested_at: Option<String>,
-    /// The minutes between runs the plugin declares, or the default where it declares none.
     declared_every: i64,
-    /// The minutes between runs the owner chose.
     chosen_every: Option<i64>,
 }
 
@@ -108,7 +106,6 @@ impl Held {
     }
 }
 
-/// The minutes between runs a plugin's stored bundle declares.
 fn declared_every(name: &str, manifest: &Map<String, Value>) -> Result<i64> {
     manifest
         .get("connector")
@@ -152,7 +149,6 @@ fn held(tx: &Transaction<'_>, caller: &Caller, name: &str, door: Door) -> Result
     })
 }
 
-/// What the owner chose for a plugin's connector.
 pub(crate) struct Chosen {
     paused: bool,
     run_requested_at: Option<String>,
@@ -269,7 +265,6 @@ pub async fn run(app: &App, caller: &Caller, name: String) -> Result<Value> {
     .await
 }
 
-/// Stores the interval the owner chose for a plugin's connector. The same value again changes and records nothing.
 pub async fn set_interval(app: &App, caller: &Caller, name: String, minutes: i64) -> Result<Value> {
     app.write(caller, INTERVAL_SET, move |unit| {
         let mut held = held(unit.tx(), &unit.caller, &name, Door::Owner)?;
@@ -291,7 +286,6 @@ pub async fn set_interval(app: &App, caller: &Caller, name: String, minutes: i64
     .await
 }
 
-/// Removes the owner's choice, so the plugin's declared interval is the one in force.
 pub async fn clear_interval(app: &App, caller: &Caller, name: String) -> Result<Value> {
     app.write(caller, INTERVAL_CLEARED, move |unit| {
         let mut held = held(unit.tx(), &unit.caller, &name, Door::Owner)?;
@@ -309,7 +303,6 @@ pub async fn clear_interval(app: &App, caller: &Caller, name: String) -> Result<
     .await
 }
 
-/// The minutes a body of `PUT /plugins/{name}/connector/interval` asks for.
 pub fn interval_of(body: &Map<String, Value>) -> Result<i64> {
     let mut problems: Vec<Problem> = body
         .keys()
