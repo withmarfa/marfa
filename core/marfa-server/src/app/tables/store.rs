@@ -553,10 +553,14 @@ pub(super) fn holders_of_type(tx: &Transaction<'_>, type_id: &str) -> Result<Vec
     Ok(found.collect::<rusqlite::Result<_>>()?)
 }
 
-pub(super) fn naming_columns(tx: &Transaction<'_>, type_id: &str) -> Result<Vec<(String, String)>> {
+pub(super) fn naming_own_table(
+    tx: &Transaction<'_>,
+    type_id: &str,
+) -> Result<Vec<(String, String)>> {
     let mut statement = tx.prepare_cached(
         "SELECT id, json(properties) FROM items \
-         WHERE type = ?1 AND json_type(properties, '$.columns') IS NOT NULL ORDER BY seq",
+         WHERE type = ?1 AND (json_type(properties, '$.columns') IS NOT NULL \
+         OR json_type(properties, '$.order') IS NOT NULL) ORDER BY seq",
     )?;
     let found = statement.query_map([type_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(found.collect::<rusqlite::Result<_>>()?)

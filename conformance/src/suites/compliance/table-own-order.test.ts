@@ -325,4 +325,66 @@ describe("the order of an item's own table", () => {
     const taken = await client.replaceType(top, moved);
     expect(taken.status, JSON.stringify(taken.error)).toBe(200);
   });
+
+  it("refuses placing a type under core.table while an item holds an order and no columns", async () => {
+    const top = await subtype({ title: { type: "string" } });
+    const held = await client.createItem({
+      type: top,
+      source: ctx.source,
+      properties: { title: "Numbered", order: 3 },
+    });
+    expect(held.status, JSON.stringify(held.error)).toBe(201);
+    trackItem(ctx, held.data.item.id);
+    const moved = {
+      id: top,
+      parent: "core.table",
+      fields: { owner: { type: "string" } },
+    };
+    for (const force of [false, true]) {
+      const refused = await client.replaceType(top, moved, force);
+      expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+      expect(errorFields(refused.error)).toEqual(["parent"]);
+    }
+    expect((await client.getType(top)).data.parent).not.toBe("core.table");
+    expect(
+      (await client.getItem(held.data.item.id)).data.item.properties.order,
+    ).toBe(3);
+
+    const cleared = await clearOrder(held.data.item.id);
+    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+    const taken = await client.replaceType(top, moved);
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+  });
+
+  it("refuses dropping an order field while an item below holds an order that names none of its columns", async () => {
+    const parent = await subtype({ order: { type: "integer" } }, "core.table");
+    const child = await subtype({ owner: { type: "string" } }, parent);
+    const numbered = await table({ order: 3 }, child);
+    const dropped = { id: parent, parent: "core.table", fields: {} };
+    for (const force of [false, true]) {
+      const refused = await client.replaceType(parent, dropped, force);
+      expect(refused.status, JSON.stringify(refused.data)).toBe(400);
+      expect(refused.error?.error.code).toBe("invalid_schema");
+      expect(errorFields(refused.error)).toEqual(["fields.order"]);
+    }
+    expect((await client.getType(parent)).data.fields).toHaveProperty("order");
+
+    const cleared = await clearOrder(numbered);
+    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+    const taken = await client.replaceType(parent, dropped);
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+
+    // The witness: an order that names a column does not hold the field.
+    const named = await subtype({ order: { type: "string" } }, "core.table");
+    const ranked = await table({ order: "rank" }, named);
+    await put(ranked, ROWS);
+    expect(await names(ranked)).toEqual(["second", "third", "first"]);
+    const read = await client.replaceType(named, {
+      id: named,
+      parent: "core.table",
+      fields: {},
+    });
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    expect(await names(ranked)).toEqual(["first", "second", "third"]);
+  });
 });

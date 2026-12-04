@@ -2120,9 +2120,19 @@ If `PUT /types/{id}` would place a type at or below `core.table` while an item o
 
 ### `tables/own-order-reparented`
 
-If `PUT /types/{id}` would place a type at or below `core.table` while an item of it, or of a type below it, holds `columns` and an `order` that `tables/own-order-column` would refuse of them, then the server MUST answer `400 invalid_schema` naming the type's `parent`.
+If `PUT /types/{id}` would place a type at or below `core.table` while an item of it, or of a type below it, that would declare no `order` field holds, with or without `columns`, an `order` that `tables/own-order-column` would refuse of it, then the server MUST answer `400 invalid_schema` naming the type's `parent`.
 
-**Tests:** `compliance/table-own-order.test.ts › refuses placing a type under core.table while an item's order names none of its columns`.
+**Reason:** an item there reads its `order` as its own table's, so an archive holding the item would not restore (`tables/own-restore-order`). `force=true` does not take it, as it does not take columns under `tables/own-columns-reparented`, and no item's `order` is cleared.
+
+**Tests:** `compliance/table-own-order.test.ts › refuses placing a type under core.table while an item's order names none of its columns`, `› refuses placing a type under core.table while an item holds an order and no columns`.
+
+### `tables/own-order-field-dropped`
+
+If `PUT /types/{id}` would leave a type already below `core.table` that declares or inherits an `order` field without one while an item of that type holds an `order` that `tables/own-order-column` would then refuse of it, then the server MUST answer `400 invalid_schema` naming `fields.order`.
+
+**Reason:** without the field the item's `order` names the column its table is ordered by, so an archive holding the item would not restore (`tables/own-restore-order`). `force=true` does not take it, and no item's `order` is cleared, as for columns under `tables/own-columns-reparented`.
+
+**Tests:** `compliance/table-own-order.test.ts › refuses dropping an order field while an item below holds an order that names none of its columns`.
 
 ### `tables/own-change-in-use`
 

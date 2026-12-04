@@ -535,29 +535,44 @@ pub fn held_in_use(
     Ok(found.into_iter().collect())
 }
 
+pub struct Unkept {
+    pub type_id: String,
+    pub items: usize,
+    /// Whether the change brings the type under `core.table`.
+    pub placed: bool,
+}
+
+/// The items whose `columns` or `order` the type would start reading and could not keep.
 pub fn unkept_columns(
     tx: &Transaction<'_>,
     before: &Registry,
     after: &Registry,
     family: &[String],
-) -> Result<Vec<(String, usize)>> {
+) -> Result<Vec<Unkept>> {
     let mut found = Vec::new();
     for type_id in family {
-        if keeps_own_table(before, type_id) || !keeps_own_table(after, type_id) {
+        let placed = !keeps_own_table(before, type_id) && keeps_own_table(after, type_id);
+        let ordering = !reads_own_order(before, type_id) && reads_own_order(after, type_id);
+        if !placed && !ordering {
             continue;
         }
-        let mut refused = 0;
-        for (_, properties) in store::naming_columns(tx, type_id)? {
+        let mut items = 0;
+        for (_, properties) in store::naming_own_table(tx, type_id)? {
             let properties = parsed(&properties)?;
-            if judge_item_columns(properties.get(OWN_COLUMNS), Some(&properties), &|_| true)
-                .is_err()
-                || (reads_own_order(after, type_id) && judge_item_order(&properties).is_err())
-            {
-                refused += 1;
+            let columns = placed
+                && properties.get(OWN_COLUMNS).is_some_and(|columns| {
+                    judge_item_columns(Some(columns), Some(&properties), &|_| true).is_err()
+                });
+            if columns || (ordering && judge_item_order(&properties).is_err()) {
+                items += 1;
             }
         }
-        if refused > 0 {
-            found.push((type_id.clone(), refused));
+        if items > 0 {
+            found.push(Unkept {
+                type_id: type_id.clone(),
+                items,
+                placed,
+            });
         }
     }
     Ok(found)

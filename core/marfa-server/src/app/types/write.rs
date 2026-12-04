@@ -22,7 +22,7 @@ use crate::app::instance;
 use crate::app::items;
 use crate::app::oauth::scope::Registries;
 use crate::app::refusal::{Code, Refusal, Result};
-use crate::app::tables;
+use crate::app::tables::{self, Unkept};
 use crate::app::unit::Unit;
 
 pub(super) fn not_found(id: &str) -> Refusal {
@@ -400,13 +400,22 @@ fn refuse_unkept_columns(
     }
     let issues = unkept
         .iter()
-        .map(|(type_id, count)| {
-            Issue::new(
-                "parent",
-                "a parent under which every item's columns and order are ones a table takes",
-                format!("a parent at or under \"{OWN_TABLE_TYPE}\", while {count} item(s) of \"{type_id}\" hold columns or an order a table cannot take"),
-                "An item there keeps its own table from its columns and order. Correct or remove them first.",
-            )
+        .map(|Unkept { type_id, items, placed }| {
+            if *placed {
+                Issue::new(
+                    "parent",
+                    "a parent under which every item's columns and order are ones a table takes",
+                    format!("a parent at or under \"{OWN_TABLE_TYPE}\", while {items} item(s) of \"{type_id}\" hold columns or an order a table cannot take"),
+                    "An item there keeps its own table from its columns and order. Correct or remove them first.",
+                )
+            } else {
+                Issue::new(
+                    "fields.order",
+                    "an order field while any item holds an order its own table cannot take",
+                    format!("no order field, while {items} item(s) of \"{type_id}\" hold such an order"),
+                    "Without the field, order names the column an item's table is ordered by. Remove or correct those orders first.",
+                )
+            }
         })
         .collect();
     Err(schema_refusal(issues))
