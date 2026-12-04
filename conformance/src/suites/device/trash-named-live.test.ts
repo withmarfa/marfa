@@ -218,7 +218,11 @@ describe("a delete a device queues for one item alone", () => {
     const queued = value(await offline.trashNamedItem(held.id));
     expect(queued.kind).toBe("trash_named_item");
     expect(queued.base_version).toBe(held.version);
-    expect(await binned(offline)).toEqual([held.id]);
+    // The copy shares a server with other files, so only these three items are judged.
+    const ours = new Set([held.id, child.id, part.id]);
+    expect((await binned(offline)).filter((id) => ours.has(id))).toEqual([
+      held.id,
+    ]);
     for (const kept of [child.id, part.id])
       expect(value(await offline.get(kept)).state).toBe("active");
 
