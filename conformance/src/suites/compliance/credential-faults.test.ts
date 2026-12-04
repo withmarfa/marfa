@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { faultFired } from "../../utils/armed-faults.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -62,7 +63,7 @@ async function failing<T>(fault: string, during: () => Promise<T>): Promise<T> {
     return await during();
   } finally {
     const name = fault.split("=")[0]!;
-    const acted = (await server.faults()).find((f) => f.name === name)?.fired;
+    const acted = await faultFired(server, name);
     await server.clearFault();
     expect(acted, `${fault} acted`).toBe(1);
   }

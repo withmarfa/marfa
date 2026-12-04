@@ -94,7 +94,7 @@ async function dropAll(
     for (const id of ids) await client.deleteWebhook(id);
 }
 
-/** For a wait whose end is part of the claim: what it waits for must come before the stalled lookups could end. */
+/** For a wait whose end is part of the claim. */
 const within = (signal: AbortSignal, ms: number): AbortSignal =>
   AbortSignal.any([signal, AbortSignal.timeout(ms)]);
 
@@ -547,7 +547,7 @@ describe("webhook host-name lookups", () => {
             ? rows.data.data[0]
             : undefined;
         },
-        signal,
+        within(signal, 20_000),
       );
       expect(Date.now() - began).toBeGreaterThan(8_000);
       expect(timedOut).toMatchObject({ status: "pending", succeeded: false });

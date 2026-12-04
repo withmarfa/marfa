@@ -70,7 +70,7 @@ function until<T extends Answer = Answer>(
       last = await ask();
       return wanted(last) ? last : undefined;
     },
-    running,
+    AbortSignal.any([running, AbortSignal.timeout(WINDOW_MS + 8_000)]),
   );
 }
 

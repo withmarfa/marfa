@@ -37,6 +37,7 @@ import { same } from "../../utils/drill.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
@@ -60,7 +61,6 @@ const FOLDER_ONLY = {
 };
 let origin: FreshServer;
 let originId: string;
-const others: FreshServer[] = [];
 
 beforeAll(async () => {
   origin = await bootFreshServer("backup-folder-origin", {
@@ -72,8 +72,7 @@ beforeAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
-  for (const server of others) await server.stop();
-  await origin?.stop();
+  await stopFreshServers();
   rmSync(folder, { recursive: true, force: true });
   rmSync(away, { recursive: true, force: true });
 }, FRESH_SERVER_TIMEOUT_MS);
@@ -305,7 +304,6 @@ describe("backups to a folder", () => {
 
   it("restores a named backup into a fresh server on another data path from the folder alone, every line and file", async () => {
     const fresh = await bootFreshServer("backup-folder-fresh", FOLDER_ONLY);
-    others.push(fresh);
     expect(fresh.stateDir).not.toBe(origin.stateDir);
     expect(await instanceIdOf(fresh)).not.toBe(originId);
     const listed = await ownerOf(fresh).listBackups();
@@ -334,7 +332,6 @@ describe("backups to a folder", () => {
     rmSync(copy);
     try {
       const fresh = await bootFreshServer("backup-folder-lacking", FOLDER_ONLY);
-      others.push(fresh);
       const refused = await ownerOf(fresh).restoreBackup(originId, name);
       expect(refused.status, JSON.stringify(refused.data)).toBe(409);
       expect(refused.error?.error.code).toBe("backup_files_missing");
@@ -1561,7 +1558,6 @@ describe("a backup folder on a file system that takes no locks, or on a network 
       MARFA_BACKUP_INTERVAL_SECONDS: YEAR_SECONDS,
       ...(setting ? { [setting]: root } : {}),
     });
-    others.push(server);
     await afterFirstScheduledBackup(server);
     const area = join(root, "files", await instanceIdOf(server));
     return { server, root, area };
