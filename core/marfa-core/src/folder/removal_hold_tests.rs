@@ -437,6 +437,27 @@ fn a_missing_file_whose_item_a_removal_holds_is_not_deleted_until_the_hold_ends(
 }
 
 #[test]
+fn a_missing_files_delete_a_hold_put_off_is_waited_on_through_a_pass_that_sweeps_nothing() {
+    let (dir, folder) = answered(&[("note.md", b"note words\n")]);
+    let id = item_of(&folder, "note.md");
+    folder.pull().unwrap();
+    std::fs::remove_file(dir.path().join("note.md")).unwrap();
+    assert_eq!(folder.scan().unwrap().missing, 1);
+    past_the_grace(&folder, "note.md");
+    let held = hold_for(&folder, &id, Removing::Trash);
+    folder.scan().unwrap();
+    assert_eq!(folder.waiting_on_removals().unwrap(), ["note.md"]);
+
+    folder.scan_holding_missing().unwrap();
+    assert!(deletes_queued(&folder).is_empty());
+    assert_eq!(folder.waiting_on_removals().unwrap(), ["note.md"]);
+
+    drop(held);
+    folder.scan().unwrap();
+    assert_eq!(deletes_queued(&folder).len(), 1);
+}
+
+#[test]
 fn a_file_deleted_while_it_waited_on_a_hold_is_no_longer_waited_on() {
     let (dir, folder) = scanned_folder();
     std::fs::write(dir.path().join("a.md"), "a note\n").unwrap();
