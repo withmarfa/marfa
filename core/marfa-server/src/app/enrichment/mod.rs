@@ -873,7 +873,7 @@ mod tests {
             None,
             Change::Delete {
                 id: id.clone(),
-                version: None,
+                base: None,
             },
         )
         .await

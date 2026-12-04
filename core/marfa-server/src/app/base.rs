@@ -1,5 +1,3 @@
-//! The version a write was made from, with the fingerprint its writer read beside it.
-
 use marfa_rules::fingerprint::Digest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +14,7 @@ impl Base {
         }
     }
 
-    /// A held `None` is a version the fill has not reached, which proves no fingerprint named.
+    // A held `None` is a version the fill has not reached, which proves no fingerprint named.
     pub fn proves(&self, held: Option<&Digest>) -> bool {
         proves(self.fingerprint.as_ref(), held)
     }

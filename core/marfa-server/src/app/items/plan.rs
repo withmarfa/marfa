@@ -719,12 +719,15 @@ fn held(tx: &Transaction<'_>, item: &Item) -> Result<Held> {
     })
 }
 
+// Kind, id, version, fingerprint and, for an item, the digest of what it holds.
+type Taken<'a> = (char, &'a str, i64, [u8; 32], Option<&'a [u8; 32]>);
+
 pub(super) fn walk_held(tx: &Transaction<'_>, purging: &[Purging]) -> Result<(String, Vec<Held>)> {
     let holdings = purging
         .iter()
         .map(|going| held(tx, &going.item))
         .collect::<Result<Vec<Held>>>()?;
-    let mut taken: Vec<(char, &str, i64, [u8; 32], Option<&[u8; 32]>)> = Vec::new();
+    let mut taken: Vec<Taken<'_>> = Vec::new();
     for (going, holding) in purging.iter().zip(&holdings) {
         taken.push((
             'i',
@@ -743,9 +746,7 @@ pub(super) fn walk_held(tx: &Transaction<'_>, purging: &[Purging]) -> Result<(St
     for (kind, id, version, fingerprint, holds) in taken {
         let fingerprint = hex::encode(fingerprint);
         let holds = holds.map(hex::encode).unwrap_or_default();
-        digest.update(
-            format!("{kind}\0{id}\0{version}\0{fingerprint}\0{holds}\n").as_bytes(),
-        );
+        digest.update(format!("{kind}\0{id}\0{version}\0{fingerprint}\0{holds}\n").as_bytes());
     }
     Ok((hex::encode(digest.finalize()), holdings))
 }

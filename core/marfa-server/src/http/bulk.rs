@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 use super::answer::Answer;
 use super::body::{Bag, ReadBody, only_declared};
 use super::items::{
-    Sent, declared_type, inline_of, invalid_field, keyed, properties_of, strings_of, tags_of,
-    text_of, time_of, version_of, fingerprint_of,
+    Sent, declared_type, fingerprint_of, inline_of, invalid_field, keyed, properties_of,
+    strings_of, tags_of, text_of, time_of, version_of,
 };
 use super::query;
 use crate::app::App;

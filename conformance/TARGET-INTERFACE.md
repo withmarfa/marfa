@@ -153,6 +153,10 @@ stays because that thing is what it checks.
   with guidance and the working key's type map through the control socket after
   the start, their items through a key it mints there, and counts the items
   an app's vendor holds from its vendor data listing.
+- `compliance/fingerprint-unfilled.test.ts` loads the same dump and reads
+  nothing from the file after it. Versions the fill has not reached are a
+  state no operation on this build makes, and the fixture writes against them
+  before the fill does.
 - `compliance/upgrade-fingerprint-fill.test.ts` loads the same dump and adds a
   thousand snapshots to one of its items before the start, then reads the
   fill's progress and the snapshots still without a fingerprint from the file

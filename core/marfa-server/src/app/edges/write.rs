@@ -805,7 +805,10 @@ impl<'c> Writing<'_, '_, 'c> {
         let (edge, from) = self.readable(&update.id)?;
         self.require_row_write(&from)?;
         self.require_edge_write(&edge.edge_type)?;
-        if !update.version.holds(edge.version, edge.fingerprint.as_ref()) {
+        if !update
+            .version
+            .holds(edge.version, edge.fingerprint.as_ref())
+        {
             return Err(stale(&edge, update.version)?);
         }
         let new_from = update.from_id.filter(|id| *id != edge.from_id);

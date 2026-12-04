@@ -673,7 +673,6 @@ pub(super) fn stale_bare(row: &Item, named: i64) -> Result<Refusal> {
     .with_member("current", row.state_named()?))
 }
 
-/// A version the item holds with other content is refused as one it no longer holds.
 pub(super) fn stale_base(row: &Item, named: Base) -> Result<Refusal> {
     if named.version != row.version {
         return stale_bare(row, named.version);

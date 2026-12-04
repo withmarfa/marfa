@@ -49,9 +49,12 @@ function owner(): MarfaClient {
 }
 
 async function read(id: string): Promise<MarfaItem> {
-  const found = await key().rawRequest<{ item: MarfaItem }>(
-    `/items/${id}?include_trashed=true`,
-  );
+  let found = await key().rawRequest<{ item: MarfaItem }>(`/items/${id}`);
+  if (found.status === 404) {
+    found = await key().rawRequest<{ item: MarfaItem }>(
+      `/items/${id}?state=trashed`,
+    );
+  }
   expect(found.status, JSON.stringify(found.error)).toBe(200);
   return found.data.item;
 }

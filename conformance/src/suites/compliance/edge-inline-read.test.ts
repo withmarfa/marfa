@@ -205,7 +205,6 @@ describe("an edges list that names the edges it read", () => {
     expect(await targetsOf(id)).toEqual([c]);
   });
 
-
   it("replaces the edges when the edges named as read are the item's, in any order", async () => {
     const [a, b, c] = [await note(), await note(), await note()];
     const id = await note({ [edgeType]: [a, b] });
@@ -393,7 +392,11 @@ describe("an edges list that names the edges it read", () => {
       { [edgeType]: [{ id: edge, version: 1.5 }] },
       { [edgeType]: [{ id: edge, version: 1, edge_type: edgeType }] },
       { [edgeType]: [{ id: edge, version: 1, fingerprint: 7 }] },
-      { [edgeType]: [{ id: edge, version: 1, fingerprint: `2:${"0".repeat(64)}` }] },
+      {
+        [edgeType]: [
+          { id: edge, version: 1, fingerprint: `2:${"0".repeat(64)}` },
+        ],
+      },
       { [edgeType]: [{ id: edge, version: 1, fingerprint: "1:ABC" }] },
     ];
     for (const read of malformed) {

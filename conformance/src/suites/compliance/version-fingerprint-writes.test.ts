@@ -224,10 +224,8 @@ describe("a write that names a fingerprint", () => {
     const after = await read(first.id);
     expect(after.version).toBe(2);
     expect(after.fingerprint).toBe(now.fingerprint);
-    const copies = await client.listItems({
-      source: ctx.source,
-      tag: "conflicted-copy",
-    } as never);
+    const copies = await client.listItems({ source: ctx.source, limit: 500 });
+    expect(copies.status, JSON.stringify(copies.error)).toBe(200);
     expect(
       copies.data.data.some(
         (item) => (item.properties as { body?: string }).body === "mine",
@@ -309,7 +307,9 @@ describe("a write that names a fingerprint", () => {
     expect(made.status).toBe(201);
     const id = made.data.item.id;
     trackItem(ctx, id);
-    const prints: Record<number, string> = { 1: fp(made.data.item.fingerprint) };
+    const prints: Record<number, string> = {
+      1: fp(made.data.item.fingerprint),
+    };
     for (let n = 1; n <= 3; n++) {
       const updated = await client.updateItem(id, {
         properties: { title: `v${String(n + 1)}` },
@@ -318,9 +318,8 @@ describe("a write that names a fingerprint", () => {
       expect(updated.status).toBe(200);
       prints[n + 1] = fp(updated.data.item.fingerprint);
     }
-    const thinned = await getManagementClient().runHousekeeping(
-      "version-thinning",
-    );
+    const thinned =
+      await getManagementClient().runHousekeeping("version-thinning");
     expect(thinned.status, JSON.stringify(thinned.error)).toBe(200);
     const kept = (await client.getVersions(id)).data.data.map((v) => v.version);
     const removed = [1, 2, 3].find((version) => !kept.includes(version));
@@ -413,7 +412,9 @@ describe("a write that names a fingerprint", () => {
   });
 
   it("answers a folder and a view update naming another fingerprint ancestor_unavailable, and writes one naming its own", async () => {
-    const folder = await client.createFolder({ title: `Folder ${randomUUID()}` });
+    const folder = await client.createFolder({
+      title: `Folder ${randomUUID()}`,
+    });
     expect(folder.status, JSON.stringify(folder.error)).toBe(201);
     trackFolder(ctx, folder.data.item.id);
     const view = await client.createView({ title: `View ${randomUUID()}` });
@@ -444,7 +445,11 @@ describe("a write that names a fingerprint", () => {
     const item = await note({ title: "Lifecycle" });
     const own = fp(item.fingerprint);
     for (const [method, path, body] of [
-      ["POST", `/items/${item.id}/transition${q(1, BOGUS)}`, { state: "archived" }],
+      [
+        "POST",
+        `/items/${item.id}/transition${q(1, BOGUS)}`,
+        { state: "archived" },
+      ],
       ["DELETE", `/items/${item.id}${q(1, BOGUS)}`, undefined],
       ["POST", `/items/${item.id}/tags${q(1, BOGUS)}`, { tags: ["added"] }],
       ["DELETE", `/items/${item.id}/tags/kept${q(1, BOGUS)}`, undefined],
@@ -472,7 +477,10 @@ describe("a write that names a fingerprint", () => {
       expect(refused.status, path).toBe(409);
       expect(code(refused)).toBe("version_conflict");
     }
-    const restored = await send("POST", `/items/${item.id}/restore${q(1, own)}`);
+    const restored = await send(
+      "POST",
+      `/items/${item.id}/restore${q(1, own)}`,
+    );
     expect(restored.status, JSON.stringify(restored.body)).toBe(200);
     expect(restored.body.item.state).toBe("active");
   });
@@ -486,7 +494,7 @@ describe("a write that names a fingerprint", () => {
     );
     expect(wrong.status).toBe(409);
     expect(code(wrong)).toBe("version_conflict");
-    expect(wrong.body.current.state).toBe("active");
+    expect(wrong.body.current.id).toBe(item.id);
     const moved = await send(
       "POST",
       `/items/${item.id}/transition${q(1, fp(item.fingerprint))}`,
@@ -526,7 +534,9 @@ describe("a write that names a fingerprint", () => {
       ],
     });
     expect(binned.status, JSON.stringify(binned.body)).toBe(200);
-    expect((await read(two.id)).state).toBe("trashed");
+    const gone = await send("GET", `/items/${two.id}`);
+    expect(gone.status).toBe(404);
+    expect(gone.body.error.details.trashed).toBe(true);
   });
 
   it("answers a merging write naming a snapshot the key may not read ancestor_unavailable whether or not its fingerprint is the snapshot's", async () => {

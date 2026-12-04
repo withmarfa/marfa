@@ -57,11 +57,19 @@ async function booted(): Promise<{ client: MarfaClient; url: string }> {
     env: { MARFA_KEY_SALT: KEY_SALT, MARFA_TEST_TUNING: SLOW.join(",") },
   });
   stopServerAtCleanup(state);
-  return { client: new MarfaClient({ baseUrl: url, apiKey: WORKING_KEY }), url };
+  return {
+    client: new MarfaClient({ baseUrl: url, apiKey: WORKING_KEY }),
+    url,
+  };
 }
 
 async function item(client: MarfaClient, id: string): Promise<MarfaItem> {
-  const found = await client.rawRequest<{ item: MarfaItem }>(`/items/${id}`);
+  let found = await client.rawRequest<{ item: MarfaItem }>(`/items/${id}`);
+  if (found.status === 404) {
+    found = await client.rawRequest<{ item: MarfaItem }>(
+      `/items/${id}?state=trashed`,
+    );
+  }
   expect(found.status, JSON.stringify(found.error)).toBe(200);
   return found.data.item;
 }
@@ -111,7 +119,12 @@ describe("a version the fill has not reached", () => {
       const before = await digest(client, DELETED);
       const mcp = await connectMcp(url, WORKING_KEY);
       connections.push(mcp);
-      const admin = await connectMcp(url, WORKING_KEY, "2026-07-28", "/mcp/admin");
+      const admin = await connectMcp(
+        url,
+        WORKING_KEY,
+        "2026-07-28",
+        "/mcp/admin",
+      );
       connections.push(admin);
       const deleting = toolResult(
         await callTool(mcp, "marfa_delete", { ids: [DELETED] }),

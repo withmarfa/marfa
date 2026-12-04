@@ -280,7 +280,8 @@ pub(super) fn version_of(body: &Map<String, Value>) -> Result<Option<i64>> {
     }
 }
 
-const FINGERPRINT_FORM: &str = "is the scheme number 1, a colon and 64 lowercase hexadecimal digits.";
+const FINGERPRINT_FORM: &str =
+    "is the scheme number 1, a colon and 64 lowercase hexadecimal digits.";
 
 fn fingerprint_text(text: Option<&str>, field: &str) -> Result<Digest> {
     text.and_then(fingerprint::parse)
@@ -294,7 +295,6 @@ fn needs_version(field: &str, beside: &str) -> Refusal {
     )
 }
 
-/// `field` in the body, which names the content of the version in `beside`.
 pub(super) fn fingerprint_of(
     body: &Map<String, Value>,
     field: &str,
@@ -310,7 +310,6 @@ pub(super) fn fingerprint_of(
     Ok(Some(digest))
 }
 
-/// The base a query names in `version` and `fingerprint`, or in their `from_` pair.
 pub(super) fn base_in(
     pairs: &[(String, String)],
     version: Option<i64>,
@@ -408,7 +407,11 @@ fn read_edges_of(
                 .ok_or_else(refused)?;
             let fingerprint = match entry.get("fingerprint") {
                 None => None,
-                Some(sent) => Some(sent.as_str().and_then(fingerprint::parse).ok_or_else(refused)?),
+                Some(sent) => Some(
+                    sent.as_str()
+                        .and_then(fingerprint::parse)
+                        .ok_or_else(refused)?,
+                ),
             };
             held.push(ReadEdge {
                 id: id.to_string(),
@@ -997,7 +1000,6 @@ fn version_in(pairs: &[(String, String)]) -> Result<Option<i64>> {
         .ok_or_else(|| invalid_field("version", "version is a whole number of 1 or more."))
 }
 
-/// The `version` and `fingerprint` query parameters of a write on an item as it stands.
 pub(super) fn named_base(uri: &Uri) -> Result<Option<Base>> {
     query::only(uri, &["version", "fingerprint"])?;
     let pairs = query::pairs(uri)?;

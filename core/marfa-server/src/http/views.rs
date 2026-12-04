@@ -6,9 +6,7 @@ use serde_json::{Map, Value};
 
 use super::answer::{Answer, text_answer};
 use super::body::Bag;
-use super::items::{
-    Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, version_of,
-};
+use super::items::{Named, Sent, check_item_id, fingerprint_of, invalid_field, keyed, version_of};
 use super::listing::{Params, whole_limit};
 use super::query;
 use crate::app::App;

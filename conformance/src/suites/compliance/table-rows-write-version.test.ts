@@ -131,16 +131,28 @@ describe("a row written by the version its writer read", () => {
     const { id, was } = await seeded(item, { amount: 1 });
     const other = uuidv7();
     for (const [operation, named] of [
-      [{ op: "patch", id, values: { amount: 2 } }, { version: was.version + 1 }],
-      [{ op: "patch", id, values: { amount: 2 } }, { version: was.version, fingerprint: BOGUS }],
-      [{ op: "put", id, values: { amount: 2 } }, { version: was.version, fingerprint: BOGUS }],
+      [
+        { op: "patch", id, values: { amount: 2 } },
+        { version: was.version + 1 },
+      ],
+      [
+        { op: "patch", id, values: { amount: 2 } },
+        { version: was.version, fingerprint: BOGUS },
+      ],
+      [
+        { op: "put", id, values: { amount: 2 } },
+        { version: was.version, fingerprint: BOGUS },
+      ],
     ] as const) {
       const answered = await send(item, [
         { op: "put", id: other, values: { amount: 5 } },
         { ...operation, ...named },
       ]);
       refused(answered, 1);
-      const rows = answered.error?.error.details?.rows as Record<string, unknown>[];
+      const rows = answered.error?.error.details?.rows as Record<
+        string,
+        unknown
+      >[];
       expect(rows[0]).toMatchObject({ operation: 1, id, version: was.version });
     }
     expect(await values(item, id)).toEqual({ amount: 1 });
@@ -163,7 +175,10 @@ describe("a row written by the version its writer read", () => {
       ]),
       0,
     );
-    refused(await send(item, [{ op: "put", values: { amount: 1 }, version: 1 }]), 0);
+    refused(
+      await send(item, [{ op: "put", values: { amount: 1 }, version: 1 }]),
+      0,
+    );
     refused(
       await send(item, [{ op: "put", id, values: { amount: 4 }, version: 0 }]),
       0,
@@ -177,7 +192,13 @@ describe("a row written by the version its writer read", () => {
     const { id, was } = await seeded(item, { amount: 1, memo: "a" });
     const done = await write(item, [
       { op: "put", id, values: { amount: 1, memo: "a" }, version: 0 },
-      { op: "patch", id, values: { memo: "a" }, version: was.version, fingerprint: BOGUS },
+      {
+        op: "patch",
+        id,
+        values: { memo: "a" },
+        version: was.version,
+        fingerprint: BOGUS,
+      },
       { op: "patch", id, values: { amount: 1 }, version: was.version + 7 },
     ]);
     expect(done.results.map((result) => result.outcome)).toEqual([
@@ -220,7 +241,10 @@ describe("a row written by the version its writer read", () => {
     });
     expect(hidden.status).toBe(201);
     trackItem(ctx, hidden.data.item.id);
-    const secret = await seeded(item, { amount: 1, about: hidden.data.item.id });
+    const secret = await seeded(item, {
+      amount: 1,
+      about: hidden.data.item.id,
+    });
     counter += 1;
     const minted = await client.createKey({
       label: `${ctx.source}-narrow-${counter}`,
@@ -230,7 +254,10 @@ describe("a row written by the version its writer read", () => {
     });
     expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
     trackKey(ctx, minted.data.id);
-    const narrow = new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
+    const narrow = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
     refused(
       await send(
         item,
@@ -263,7 +290,10 @@ describe("a row written by the version its writer read", () => {
     });
     expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
     trackKey(ctx, minted.data.id);
-    const narrow = new MarfaClient({ baseUrl: apiUrl, apiKey: minted.data.key });
+    const narrow = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
     for (const fingerprint of [was.fingerprint, BOGUS]) {
       for (const operation of [
         { op: "patch", id, values: { amount: 2 } },
@@ -315,9 +345,25 @@ describe("a row written by the version its writer read", () => {
     const { id, was } = await seeded(item, { amount: 1 });
     for (const operation of [
       { op: "patch", id, values: { amount: 2 }, fingerprint: was.fingerprint },
-      { op: "put", id: uuidv7(), values: { amount: 2 }, version: 0, fingerprint: was.fingerprint },
-      { op: "delete", id, version: was.version, fingerprint: was.fingerprint.toUpperCase() },
-      { op: "delete", id, version: was.version, fingerprint: `2:${was.fingerprint.slice(2)}` },
+      {
+        op: "put",
+        id: uuidv7(),
+        values: { amount: 2 },
+        version: 0,
+        fingerprint: was.fingerprint,
+      },
+      {
+        op: "delete",
+        id,
+        version: was.version,
+        fingerprint: was.fingerprint.toUpperCase(),
+      },
+      {
+        op: "delete",
+        id,
+        version: was.version,
+        fingerprint: `2:${was.fingerprint.slice(2)}`,
+      },
     ]) {
       const answered = await send(item, [operation]);
       expect(answered.status, JSON.stringify(operation)).toBe(400);
@@ -333,7 +379,9 @@ describe("a row written by the version its writer read", () => {
     const { item } = await ledger();
     const { id, was } = await seeded(item, { amount: 1 });
     refused(
-      await send(item, [{ op: "delete", id, version: was.version, fingerprint: BOGUS }]),
+      await send(item, [
+        { op: "delete", id, version: was.version, fingerprint: BOGUS },
+      ]),
       0,
     );
     expect(await values(item, id)).toEqual({ amount: 1 });

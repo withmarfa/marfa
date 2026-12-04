@@ -365,7 +365,6 @@ fn refuse_stale(
     .with_detail("rows", rows))
 }
 
-// A row an operation names as read, as the batch found it.
 struct Found {
     version: i64,
     fingerprint: Option<Digest>,
@@ -393,7 +392,6 @@ fn read_of(op: &Op) -> Option<(&str, &Read)> {
     }
 }
 
-// Whether a put or a patch names a state other than the row's before the batch.
 fn unproven(read: Option<&Read>, found: Option<&Found>) -> bool {
     match (read, found) {
         (None, _) => false,
@@ -432,22 +430,36 @@ fn refuse_unproven(
     found: &HashMap<String, Found>,
     before: &HashMap<String, Stamped>,
 ) -> Result<()> {
-    let unproven = ops
-        .iter()
-        .enumerate()
-        .filter(|(_, op)| {
-            let Some((id, read)) = read_of(op) else {
-                return false;
-            };
-            match (op, found.get(id)) {
-                (_, Some(found)) if found.withholds(read) => true,
-                (Op::Delete { .. }, Some(found)) => !found.proves(read),
-                (Op::Put { .. }, None) => read.version != 0,
-                _ => false,
-            }
-        })
-        .filter_map(|(index, op)| read_of(op).map(|(id, _)| changed_entry(index, id, before)))
-        .collect();
+    let mut unproven = Vec::new();
+    for (index, op) in ops.iter().enumerate() {
+        if let Op::Put {
+            id: None,
+            read: Some(read),
+            ..
+        } = op
+            && read.version != 0
+        {
+            unproven.push(json!({
+                "operation": index,
+                "id": null,
+                "version": null,
+                "fingerprint": null,
+            }));
+            continue;
+        }
+        let Some((id, read)) = read_of(op) else {
+            continue;
+        };
+        let refused = match (op, found.get(id)) {
+            (_, Some(found)) if found.withholds(read) => true,
+            (Op::Delete { .. }, Some(found)) => !found.proves(read),
+            (Op::Put { .. }, None) => read.version != 0,
+            _ => false,
+        };
+        if refused {
+            unproven.push(changed_entry(index, id, before));
+        }
+    }
     row_changed(unproven)
 }
 
