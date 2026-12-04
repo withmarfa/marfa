@@ -7,7 +7,6 @@ use rusqlite::{OptionalExtension, Row, Transaction, params, params_from_iter};
 use super::{Edge, placement_names};
 use crate::app::blobs::references;
 use crate::app::catalog::Catalog;
-use crate::app::items::stored_digest;
 use crate::app::query::{Reach, Sql};
 use crate::app::refusal::{Refusal, Result};
 use marfa_rules::fingerprint::{self, Digest};
@@ -26,7 +25,7 @@ fn edge_of(row: &Row<'_>) -> rusqlite::Result<Edge> {
         version: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
-        fingerprint: stored_digest(row.get(9)?),
+        fingerprint: row.get(9)?,
     })
 }
 

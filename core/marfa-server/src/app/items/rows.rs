@@ -101,7 +101,7 @@ fn item_of(row: &Row<'_>) -> rusqlite::Result<Item> {
         last_activity_at: row.get(23)?,
         state_writer: writer_of(row.get(24)?, row.get(25)?, row.get(26)?),
         restored_at: row.get(27)?,
-        fingerprint: stored_digest(row.get(28)?),
+        fingerprint: row.get(28)?,
     })
 }
 
@@ -117,12 +117,8 @@ fn snapshot_of(row: &Row<'_>) -> rusqlite::Result<Snapshot> {
         source_id: row.get(7)?,
         writer: writer_of(row.get(8)?, row.get(9)?, row.get(10)?),
         created_at: row.get(11)?,
-        fingerprint: stored_digest(row.get(12)?),
+        fingerprint: row.get(12)?,
     })
-}
-
-pub(crate) fn stored_digest(column: Option<Vec<u8>>) -> Option<Digest> {
-    column.and_then(|bytes| Digest::try_from(bytes).ok())
 }
 
 // Gives each unfilled item or snapshot after `after` its fingerprint, and answers the last

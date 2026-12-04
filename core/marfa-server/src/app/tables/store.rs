@@ -7,7 +7,6 @@ use super::Kept;
 use super::search;
 use super::sort_key::Sorted;
 use crate::app::clock::{Stamp, Unread};
-use crate::app::items::stored_digest;
 use crate::app::query::Sql;
 use crate::app::refusal::{Refusal, Result};
 
@@ -43,7 +42,7 @@ fn object_of(text: &str) -> Result<Map<String, Value>> {
     }
 }
 
-type Stored = (String, String, String, Option<String>, i64, Option<Vec<u8>>);
+type Stored = (String, String, String, Option<String>, i64, Option<Digest>);
 
 fn stored_of(row: &Row<'_>) -> rusqlite::Result<Stored> {
     Ok((
@@ -60,7 +59,7 @@ fn held((id, updated_at, body, refs, version, fingerprint): Stored) -> Result<He
     let values = object_of(&body)?;
     Ok(Held {
         version,
-        fingerprint: stored_digest(fingerprint),
+        fingerprint,
         bytes: printed_len(&values),
         values,
         refs: refs
