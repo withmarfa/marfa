@@ -20,13 +20,14 @@ use std::sync::atomic::AtomicBool;
 
 use serde::Deserialize;
 
-use super::address::{Readiness, Shape, ends_the_drain, held_back, readiness};
+use super::address::{Readiness, Shape, held_back, readiness};
 use super::classify::{
     Classified, classify, failure_of, limited_by_server, not_the_writes, put_verdict, rate_limited,
 };
+use super::ends::ends_the_pass;
 use super::read_back::{Bin, ReachChange, ReadBack, Unreadable, apply_read_back, read_owed};
 use super::report::DrainReport;
-use super::send::{park_for_credential, store_fault, unavailable, unavailable_by, waited};
+use super::send::{park_for_credential, store_fault, unavailable};
 use super::settle::{Settled, committed, receipt_key, same_attempt, settle_success, verdict_of};
 use crate::error::CoreError;
 use crate::http::{Answer, BULK_GET_LIMIT, Http, INSTANCE_CHANGED, REQUEST_LIMIT};
@@ -654,7 +655,7 @@ fn send_page(
                 },
                 status = answer.status,
             },
-            unanswered ends_the_drain
+            unanswered super::ends::ends_the_drain
         );
         answer
     };
@@ -679,18 +680,15 @@ fn send_page(
             tx.commit()?;
             return Err(error);
         }
-        Err(error) if ends_the_drain(&error) || error == CoreError::Canceled => {
+        Err(error) if ends_the_pass(&error) => {
             return Err(error);
         }
         answer => answer,
     };
-    waited(
-        report,
-        match &answer {
-            Ok(answer) => answer.retry_after_seconds,
-            Err(error) => error.retry_after().map(|wait| wait.as_secs()),
-        },
-    );
+    report.waited(match &answer {
+        Ok(answer) => answer.retry_after_seconds,
+        Err(error) => error.retry_after().map(|wait| wait.as_secs()),
+    });
     match classify(&answer) {
         Classified::Success => {}
         Classified::Environmental => {
@@ -976,11 +974,7 @@ fn read_rest(http: &Http, stop: &AtomicBool, rows: &[&QueuedWrite], held: &mut H
                 move |http| http.item_edges_page(&source, &edge_type, Some(&at))
             }) {
                 Ok(page) => page,
-                Err(error)
-                    if error.is_environmental()
-                        || ends_the_drain(&error)
-                        || error == CoreError::Canceled =>
-                {
+                Err(error) if error.is_environmental() || ends_the_pass(&error) => {
                     return Err(error);
                 }
                 // The walk sends what the listing did not bring.
@@ -1064,9 +1058,7 @@ fn settle(
         Err(error) if error.is_environmental() => {
             telemetry::degraded!(&error);
             owe(core, report, standing, lane, created)?;
-            report.unavailable = unavailable_by(&error).or_else(|| Some(error.to_string()));
-            report.limited = error.is_limit_named();
-            waited(report, error.retry_after().map(|wait| wait.as_secs()));
+            report.unavailable_for(Unreadable::by(&error));
             return Ok(());
         }
         // The server took the page, so each create is owed its read, not sent
@@ -1180,13 +1172,9 @@ pub(super) fn settle_owed(
                 Ok(held) => held,
                 Err(error) if error.is_environmental() => {
                     telemetry::degraded!(&error);
-                    return Ok(Some(Unreadable {
-                        reason: unavailable_by(&error).unwrap_or_else(|| error.to_string()),
-                        limited: error.is_limit_named(),
-                        retry_after_seconds: error.retry_after().map(|wait| wait.as_secs()),
-                    }));
+                    return Ok(Some(Unreadable::by(&error)));
                 }
-                Err(error) if ends_the_drain(&error) || error == CoreError::Canceled => {
+                Err(error) if ends_the_pass(&error) => {
                     return Err(context.failed(core, error)?);
                 }
                 Err(_) => break,
@@ -1206,13 +1194,9 @@ pub(super) fn settle_owed(
                         Ok(read) => read,
                         Err(error) if error.is_environmental() => {
                             telemetry::degraded!(&error);
-                            return Ok(Some(Unreadable {
-                                reason: unavailable_by(&error).unwrap_or_else(|| error.to_string()),
-                                limited: error.is_limit_named(),
-                                retry_after_seconds: error.retry_after().map(|wait| wait.as_secs()),
-                            }));
+                            return Ok(Some(Unreadable::by(&error)));
                         }
-                        Err(error) if ends_the_drain(&error) || error == CoreError::Canceled => {
+                        Err(error) if ends_the_pass(&error) => {
                             return Err(error);
                         }
                         Err(_) => continue,

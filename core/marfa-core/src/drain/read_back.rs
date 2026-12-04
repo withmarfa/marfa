@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use super::address::Shape;
+use super::ends::ends_the_pass;
 use super::pages;
 use super::send::unavailable_by;
 use super::settle::{
@@ -65,12 +66,27 @@ pub(super) struct Unreadable {
     pub(super) retry_after_seconds: Option<u64>,
 }
 
+impl Unreadable {
+    // For an error already known to be the environment's, which is named whatever its kind.
+    pub(super) fn by(error: &CoreError) -> Unreadable {
+        Unreadable::because(
+            unavailable_by(error).unwrap_or_else(|| error.to_string()),
+            error,
+        )
+    }
+
+    pub(super) fn because(reason: String, error: &CoreError) -> Unreadable {
+        Unreadable {
+            reason,
+            limited: error.is_limit_named(),
+            retry_after_seconds: error.retry_after().map(|wait| wait.as_secs()),
+        }
+    }
+}
+
+// `None` for an error that is not one of the environment's.
 pub(super) fn unreadable(error: &CoreError) -> Option<Unreadable> {
-    Some(Unreadable {
-        reason: unavailable_by(error)?,
-        limited: error.is_limit_named(),
-        retry_after_seconds: error.retry_after().map(|wait| wait.as_secs()),
-    })
+    Some(Unreadable::because(unavailable_by(error)?, error))
 }
 
 pub(super) fn read_owed_backs(
@@ -166,23 +182,6 @@ pub(super) fn read_owed_backs(
         }
     }
     Ok(None)
-}
-
-pub(super) fn ends_the_pass(error: &CoreError) -> bool {
-    if let CoreError::RenewalFailed(_) = error {
-        return !error.is_environmental();
-    }
-    matches!(
-        error,
-        CoreError::Redirected { .. }
-            | CoreError::ContractMismatch { .. }
-            | CoreError::SignedOut { .. }
-            | CoreError::NoKeychain(_)
-            | CoreError::StorageFull(_)
-            | CoreError::CopyExpired { .. }
-            | CoreError::StreamIncomplete { .. }
-            | CoreError::Canceled
-    )
 }
 
 pub(super) fn apply_owed(core: &Core, owed: &store::Owed, read: &ReadBack) -> Result<()> {

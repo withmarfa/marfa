@@ -11,6 +11,7 @@ use crate::{Core, Result, reach, store};
 mod address;
 mod classify;
 mod create_edges;
+mod ends;
 mod pages;
 mod read_back;
 mod report;
@@ -21,7 +22,7 @@ mod settle;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use address::ends_the_drain;
+pub(crate) use ends::ends_the_drain;
 use read_back::ReachChange;
 pub(crate) use read_back::{ReadBack, apply_read_back, finds_made, read_back, withdraw_read_backs};
 pub(crate) use report::Cut;

@@ -375,20 +375,6 @@ pub(super) fn send_uploads_as(core: &Core, http: &Http) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn ends_the_drain(error: &CoreError) -> bool {
-    match error {
-        CoreError::RenewalFailed(_) => !error.is_environmental(),
-        CoreError::Redirected { .. }
-        | CoreError::ContractMismatch { .. }
-        | CoreError::SignedOut { .. }
-        | CoreError::NoKeychain(_)
-        | CoreError::StorageFull(_)
-        | CoreError::CopyExpired { .. }
-        | CoreError::StreamIncomplete { .. } => true,
-        _ => false,
-    }
-}
-
 /// No idempotency key: the door is idempotent by content and reads none.
 /// The stream is spent by a send, so a `401` renewed is sent again here from
 /// the start of the file.

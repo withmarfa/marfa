@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+use super::classify::held_to_most;
+use super::read_back::Unreadable;
 use crate::Result;
 use crate::error::CoreError;
 use crate::model::{Refusal, RowConflict, Verdict, WriteKind};
@@ -47,6 +49,19 @@ impl DrainReport {
             refused_by: None,
             unclaimed_sources: Vec::new(),
             retry_after_seconds: None,
+        }
+    }
+
+    pub(super) fn unavailable_for(&mut self, why: Unreadable) {
+        self.unavailable = Some(why.reason);
+        self.limited = why.limited;
+        self.waited(why.retry_after_seconds);
+    }
+
+    pub(super) fn waited(&mut self, wait: Option<u64>) {
+        if let Some(wait) = held_to_most(wait) {
+            self.retry_after_seconds =
+                Some(self.retry_after_seconds.map_or(wait, |held| held.max(wait)));
         }
     }
 

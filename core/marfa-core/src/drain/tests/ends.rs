@@ -1,6 +1,5 @@
-use crate::drain::address::ends_the_drain;
-use crate::drain::read_back::ends_the_pass;
-use crate::drain::send::{Failed, ends_the_settling, failed};
+use crate::drain::ends::{ends_taking_an_answer, ends_the_drain, ends_the_pass};
+use crate::drain::send::{Failed, failed};
 use crate::error::{ContractRefusal, CoreError, RenewalFailure};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -140,7 +139,7 @@ fn each_place_that_judges_an_error_decides_every_one_of_them() {
         let found = Decided {
             drain: ends_the_drain(&error),
             pass: ends_the_pass(&error),
-            settling: ends_the_settling(&error),
+            settling: ends_taking_an_answer(&error),
             lookup: match failed(error.clone()) {
                 Failed::Fatal(_) => Lookup::Fatal,
                 Failed::Unanswered(_) => Lookup::Unanswered,

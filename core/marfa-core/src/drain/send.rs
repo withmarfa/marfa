@@ -2,16 +2,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 
 use super::address::{
-    Door, Owned, Readiness, Sendable, Shape, address, ends_the_drain, held_back, readiness,
-    send_uploads_as, upload,
+    Door, Owned, Readiness, Sendable, Shape, address, held_back, readiness, send_uploads_as, upload,
 };
 use super::classify::{
     Classified, ENVIRONMENTAL_STREAK, Phase, Role, STREAK_FLOOR_MILLIS, Standing, Suspect,
-    block_failing_alone, classify, failure_of, held_to_most, leave_waiting, limiting, next_test,
-    not_the_writes, put_verdict, rate_limited, refine, refused_when_moved, set_aside, tell,
-    unconfirmed,
+    block_failing_alone, classify, failure_of, leave_waiting, limiting, next_test, not_the_writes,
+    put_verdict, rate_limited, refine, refused_when_moved, set_aside, tell, unconfirmed,
 };
-use super::read_back::{ReachChange, read_owed_backs, reconcile};
+use super::ends::{Ends, ends, ends_taking_an_answer, ends_the_pass};
+use super::read_back::{ReachChange, Unreadable, read_owed_backs, reconcile};
 use super::report::DrainReport;
 use super::resend::{self, Judged};
 use super::settle::{
@@ -53,10 +52,8 @@ pub(super) fn send_queue(
             Ok(()) => {}
             Err(error) if error.is_environmental() => {
                 telemetry::degraded!(&error);
-                report.unavailable = Some(unconfirmed(&error));
-                report.limited = error.is_limit_named();
+                report.unavailable_for(Unreadable::because(unconfirmed(&error), &error));
                 report.undelivered = waiting.len();
-                waited(report, error.retry_after().map(|wait| wait.as_secs()));
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -76,9 +73,7 @@ pub(super) fn send_queue(
             }
             Err(error) if error.is_environmental() => {
                 telemetry::degraded!(&error);
-                report.unavailable = Some(unconfirmed(&error));
-                report.limited = error.is_limit_named();
-                waited(report, error.retry_after().map(|wait| wait.as_secs()));
+                report.unavailable_for(Unreadable::because(unconfirmed(&error), &error));
                 Ok(false)
             }
             Err(error) => Err(error),
@@ -100,17 +95,13 @@ pub(super) fn send_queue(
     // A server that cannot be read cannot be written to either, so nothing is sent.
     let unconfirmed = owed && !confirm(report)?;
     if !unconfirmed && let Some(why) = read_owed_backs(core, stop, pass)? {
-        report.unavailable = Some(why.reason);
-        report.limited = why.limited;
-        waited(report, why.retry_after_seconds);
+        report.unavailable_for(why);
     }
     if !unconfirmed
         && report.unavailable.is_none()
         && let Some(why) = create_edges::read_all(core, pass, stop)?
     {
-        report.unavailable = Some(why.reason);
-        report.limited = why.limited;
-        waited(report, why.retry_after_seconds);
+        report.unavailable_for(why);
     }
 
     // Before the queue is read, so an edge a name now resolves to goes out in
@@ -387,13 +378,12 @@ pub(super) fn send_queue(
             }
             Err(error) => {
                 telemetry::degraded!(&error);
-                report.unavailable = Some(format!(
+                let mut why = Unreadable::by(&error);
+                why.reason = format!(
                     "the server could not say whether a row holds the natural key the create {} carries, so nothing more was sent: {}",
-                    row.id,
-                    unavailable_by(&error).unwrap_or_else(|| error.to_string())
-                ));
-                report.limited = error.is_limit_named();
-                waited(report, error.retry_after().map(|wait| wait.as_secs()));
+                    row.id, why.reason
+                );
+                report.unavailable_for(why);
                 waiting.insert(row.id.clone());
                 report.undelivered += 1;
                 continue;
@@ -555,7 +545,6 @@ pub(super) fn send_queue(
                     put_verdict(report, replacing, verdict_of(row, &settled, None));
                     continue;
                 }
-                Err(error) if error == CoreError::Canceled => return Err(error),
                 Err(CoreError::CopyExpired { reason, server }) if reason == INSTANCE_CHANGED => {
                     return Err(left_for_another_instance(core, row, generation, server)?);
                 }
@@ -567,13 +556,12 @@ pub(super) fn send_queue(
                     }
                     Failed::Unanswered(error) => {
                         telemetry::degraded!(&error);
-                        report.unavailable = Some(format!(
+                        let mut why = Unreadable::by(&error);
+                        why.reason = format!(
                             "the server could not say whether it holds the write {}, sent before under another credential, so it was not sent again: {}",
-                            row.id,
-                            unavailable_by(&error).unwrap_or_else(|| error.to_string())
-                        ));
-                        report.limited = error.is_limit_named();
-                        waited(report, error.retry_after().map(|wait| wait.as_secs()));
+                            row.id, why.reason
+                        );
+                        report.unavailable_for(why);
                         waiting.insert(row.id.clone());
                         report.undelivered += 1;
                         continue;
@@ -680,7 +668,7 @@ pub(super) fn send_queue(
                         },
                         status = answer.status,
                     },
-                    unanswered ends_the_drain
+                    unanswered super::ends::ends_the_drain
                 );
                 sent
             };
@@ -719,7 +707,7 @@ pub(super) fn send_queue(
                         refusal,
                     });
                 }
-                Err(error) if ends_the_drain(&error) || error == CoreError::Canceled => {
+                Err(error) if ends_the_pass(&error) => {
                     return Err(error);
                 }
                 answer => answer,
@@ -727,7 +715,7 @@ pub(super) fn send_queue(
             (answer, shape, resent)
         };
         if let Ok(answer) = &answer {
-            waited(report, answer.retry_after_seconds);
+            report.waited(answer.retry_after_seconds);
         }
         let class = if taken_as_applied {
             Classified::Success
@@ -777,7 +765,7 @@ pub(super) fn send_queue(
                     }
                     return Err(error);
                 }
-                if ends_the_settling(&error) {
+                if ends_taking_an_answer(&error) {
                     return Err(error);
                 }
                 let reason = format!("the copy could not take the answer: {error}");
@@ -847,7 +835,7 @@ pub(super) fn send_queue(
         } else if answer.is_err() && settled.unavailable.is_none() {
             report.unmade += 1;
         }
-        waited(report, settled.retry_after_seconds);
+        report.waited(settled.retry_after_seconds);
         answers.insert(row.id.clone(), settled.verdict);
         if row.kind == WriteKind::CreateItem
             && let Some(target) = store::meta_get(&*core.conn()?, &receipt_key(&row.id))?
@@ -1008,9 +996,7 @@ fn refuse_unsent(
         ),
     );
     if let Some(unread) = reconcile(core, stop, row, pass)? {
-        report.unavailable = Some(unread.reason);
-        report.limited = unread.limited;
-        waited(report, unread.retry_after_seconds);
+        report.unavailable_for(unread);
     }
     Ok(())
 }
@@ -1065,22 +1051,6 @@ impl Lookups {
     }
 }
 
-pub(super) fn ends_the_settling(error: &CoreError) -> bool {
-    matches!(
-        error,
-        CoreError::Redirected { .. }
-            | CoreError::ContractMismatch { .. }
-            | CoreError::RenewalFailed(_)
-            | CoreError::SignedOut { .. }
-            | CoreError::NoKeychain(_)
-            | CoreError::StorageFull(_)
-            | CoreError::StoreBusy(_)
-            | CoreError::CopyExpired { .. }
-            | CoreError::StreamIncomplete { .. }
-            | CoreError::Canceled
-    )
-}
-
 pub(super) enum Failed {
     Fatal(CoreError),
     Unanswered(CoreError),
@@ -1089,18 +1059,13 @@ pub(super) enum Failed {
 }
 
 pub(super) fn failed(error: CoreError) -> Failed {
+    if matches!(
+        ends(&error),
+        Ends::Drain | Ends::Stopped | Ends::BusyStore | Ends::StoreFault
+    ) {
+        return Failed::Fatal(error);
+    }
     match error {
-        CoreError::Redirected { .. }
-        | CoreError::ContractMismatch { .. }
-        | CoreError::SignedOut { .. }
-        | CoreError::NoKeychain(_)
-        | CoreError::StorageFull(_)
-        | CoreError::CopyExpired { .. }
-        | CoreError::StreamIncomplete { .. }
-        | CoreError::Store(_)
-        | CoreError::StoreBusy(_)
-        | CoreError::Canceled => Failed::Fatal(error),
-        CoreError::RenewalFailed(_) if !error.is_environmental() => Failed::Fatal(error),
         CoreError::Unauthorized { .. } => Failed::Unanswered(error),
         CoreError::Server { status, .. } if crate::error::environmental_status(status) => {
             Failed::Unanswered(error)
@@ -1357,16 +1322,6 @@ pub(super) fn store_fault(row: &QueuedWrite) -> Option<CoreError> {
         return Some(CoreError::StorageFull("database or disk is full".into()));
     }
     None
-}
-
-pub(super) fn waited(report: &mut DrainReport, wait: Option<u64>) {
-    if let Some(wait) = held_to_most(wait) {
-        report.retry_after_seconds = Some(
-            report
-                .retry_after_seconds
-                .map_or(wait, |held| held.max(wait)),
-        );
-    }
 }
 
 pub(super) fn unavailable(answer: &std::result::Result<Answer, CoreError>) -> Option<String> {

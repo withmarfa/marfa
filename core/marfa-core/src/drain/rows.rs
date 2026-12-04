@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::address::{Readiness, readiness};
 use super::classify::{Classified, limited_by_server};
-use super::read_back::ends_the_pass;
+use super::ends::ends_the_pass;
 use super::send::{store_fault, unavailable};
 use super::settle::{Settled, recorded, same_attempt, verdict_of};
 use crate::error::CoreError;
