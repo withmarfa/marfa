@@ -106,6 +106,21 @@ pub fn end(
     }
 }
 
+// The outcome first: with the record gone and no outcome kept, `last` is an earlier update's.
+fn close(
+    record: &Folder,
+    at: &str,
+    outcome: Outcome,
+    release: &str,
+    reason: Option<String>,
+    attempt: Option<&str>,
+) {
+    end(record, at, outcome, release, reason, attempt);
+    if let Err(error) = record.clear_pending() {
+        tracing::warn!("The ended update's record could not be cleared: {error}");
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Settled {
     Nothing,
@@ -145,11 +160,7 @@ pub fn settle(
         .iter()
         .all(|(name, said)| said.as_deref() == Some(format!("{name} {to}").as_str()));
     if finished.is_ok() && whole {
-        if let Err(error) = record.clear_pending() {
-            tracing::warn!("The settled update's record could not be cleared: {error}");
-            return Settled::Nothing;
-        }
-        end(record, at, Outcome::Succeeded, to, None, attempt);
+        close(record, at, Outcome::Succeeded, to, None, attempt);
         return Settled::Succeeded;
     }
     let problem = match finished {
@@ -203,16 +214,13 @@ pub fn settle(
     let marfa_replaced = marfa_moved || marfa_reports_new;
     match put_back(programs, marfa_replaced) {
         Ok(()) => {
-            if let Err(error) = record.clear_pending() {
-                tracing::warn!("The update's record could not be cleared: {error}");
-            }
             // Release `from` said it opens the database, and may keep no record of its own.
             if let Some(Err(error)) = database.map(|file| keep_served_release(file, from)) {
                 tracing::warn!(
                     "The release put back could not be named beside the database: {error}"
                 );
             }
-            end(
+            close(
                 record,
                 at,
                 Outcome::RolledBack,

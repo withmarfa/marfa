@@ -289,6 +289,12 @@ impl Install {
         }
     }
 
+    // The outcome first: with the record gone and no outcome kept, `last` is an earlier update's.
+    fn close(&self, sink: &Sink, pending: &Pending, outcome: Outcome, reason: String) {
+        self.end(sink, pending, outcome, reason);
+        self.clear(sink);
+    }
+
     /// A release put back may be one that keeps no such record itself.
     fn name_release(&self, sink: &Sink, release: &str) {
         if let Err(error) = keep_served_release(&self.database, release) {
@@ -407,8 +413,7 @@ impl Install {
         match put_back(programs, OWN == to.as_str()) {
             Ok(()) => {
                 self.name_release(sink, from);
-                self.clear(sink);
-                self.end(
+                self.close(
                     sink,
                     pending,
                     Outcome::RolledBack,
@@ -434,8 +439,7 @@ impl Install {
         let (from, to) = (&pending.from, &pending.to);
         match finish_swap(&pending.programs) {
             Ok(()) => {
-                self.clear(sink);
-                self.end(
+                self.close(
                     sink,
                     pending,
                     Outcome::Failed,
@@ -474,7 +478,6 @@ impl Install {
                 .and_then(|()| record::drop_next(programs))
                 .and_then(|()| record::sync_folder(programs));
             self.name_release(sink, from);
-            self.clear(sink);
             let (outcome, reason) = match restored {
                 Ok(()) => (
                     Outcome::RolledBack,
@@ -489,7 +492,7 @@ impl Install {
                     ),
                 ),
             };
-            self.end(sink, pending, outcome, reason);
+            self.close(sink, pending, outcome, reason);
             std::process::exit(RESTART);
         } else {
             let _ = record::drop_next(programs);
@@ -500,9 +503,9 @@ impl Install {
                 ),
             ))
         };
-        self.clear(sink);
-        if let Some((outcome, reason)) = reason {
-            self.end(sink, pending, outcome, reason);
+        match reason {
+            Some((outcome, reason)) => self.close(sink, pending, outcome, reason),
+            None => self.clear(sink),
         }
         false
     }
