@@ -6,6 +6,7 @@ import type {
   TypeSetting,
 } from "../../client/types.js";
 import { HOLD, queue } from "../../utils/bulk-jobs.js";
+import { callTool, connectMcp, toolResult } from "../../utils/mcp.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -513,6 +514,105 @@ describe("a type move that names the dry run it was agreed from", () => {
     expect(done.status, done.error).toBe("completed");
     expect(done.result).not.toHaveProperty("settings_left");
     expect((await settingsOf(met)).query).toEqual({ types: [plain.contract] });
+  });
+
+  it("rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran", async ({
+    signal,
+  }) => {
+    const schema = await connectMcp(
+      server.apiUrl,
+      server.workingKey,
+      "2026-07-28",
+      "/mcp/schema",
+    );
+    try {
+      const previewOf = async (from: string, to: string) =>
+        toolResult(await callTool(schema, "marfa_move_items", { from, to }));
+      const startedBy = async (
+        from: string,
+        to: string,
+        confirm: unknown,
+      ): Promise<string> => {
+        const started = toolResult(
+          await callTool(schema, "marfa_move_items", { from, to, confirm }),
+        );
+        const id = (started.job as { id: string }).id;
+        queued.push(id);
+        return id;
+      };
+
+      const types = await oneDeal();
+      const shown = await setting("view", { types: [types.deal] });
+      const hook = await hookOn(types.deal);
+      const preview = await previewOf(types.deal, types.contract);
+      expect(named(preview.settings as TypeSetting[])).toEqual(
+        [`${shown} query.types`, `${hook} type_filter`].sort(),
+      );
+
+      await server.setFault(HOLD.finishing);
+      const id = await startedBy(types.deal, types.contract, preview.confirm);
+      await server.waitForHold(HOLD.finishing, signal);
+      const lateView = await setting("view", { types: [types.deal] });
+      const lateHook = await hookOn(types.deal);
+      // A term no move can rewrite, which would stop every setting if it were listed.
+      const blocking = await setting("view", {
+        filter: `type starts_with "${types.deal.slice(0, -1)}"`,
+      });
+      await server.clearFault();
+
+      const ended = await working.pollBulkActionToTerminal(id, signal);
+      expect(ended.status, ended.error).toBe("completed");
+      expect(ended.result).toMatchObject({
+        succeeded: 1,
+        settings_rewritten: true,
+      });
+      const told = toolResult(
+        await callTool(schema, "marfa_move_items", { job_id: id }),
+      );
+      const result = (told.job as { result: Record<string, unknown> }).result;
+      expect(named(result.settings as TypeSetting[])).toEqual(
+        [`${shown} query.types`, `${hook} type_filter`].sort(),
+      );
+      expect(named(result.settings_left as TypeSetting[])).toEqual(
+        [
+          `${lateView} query.types`,
+          `${lateHook} type_filter`,
+          `${blocking} query.filter`,
+        ].sort(),
+      );
+      expect((await settingsOf(shown)).query).toEqual({
+        types: [types.contract],
+      });
+      expect(await filterOf(hook)).toBe(types.contract);
+      expect((await settingsOf(lateView)).query).toEqual({
+        types: [types.deal],
+      });
+      expect(await filterOf(lateHook)).toBe(types.deal);
+
+      // The witness: with no setting made while it ran, every listed setting is rewritten and none is left.
+      const calm = await oneDeal();
+      const calmView = await setting("view", { types: [calm.deal] });
+      const calmPreview = await previewOf(calm.deal, calm.contract);
+      await server.setFault(HOLD.finishing);
+      const calmId = await startedBy(
+        calm.deal,
+        calm.contract,
+        calmPreview.confirm,
+      );
+      await server.waitForHold(HOLD.finishing, signal);
+      await server.clearFault();
+      const calmEnded = await working.pollBulkActionToTerminal(calmId, signal);
+      expect(calmEnded.status, calmEnded.error).toBe("completed");
+      expect(calmEnded.result).toMatchObject({
+        settings_rewritten: true,
+        settings_left: [],
+      });
+      expect((await settingsOf(calmView)).query).toEqual({
+        types: [calm.contract],
+      });
+    } finally {
+      await schema.close();
+    }
   });
 
   const refusedOf = (settings: TypeSetting[] | undefined) =>

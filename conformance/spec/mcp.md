@@ -1630,6 +1630,20 @@ If the items a `marfa_move_items` call would move, or the settings that name the
 
 **Tests:** `compliance/mcp.test.ts › moves nothing when called without a confirmation, and refuses a confirmation when what would move changed`, `› refuses a move confirmation once a setting names the type after the preview`.
 
+### `mcp/move-confirm-listed`
+
+When a `marfa_move_items` call with a valid `confirm` token starts a move whose job rewrites settings, the server MUST rewrite, of what `types/move-settings` names, only the settings the preview that gave the token listed, each named by its kind, ID and field.
+
+**Reason:** the job finishes after the person agreed to the move, and a setting made while it ran is one the preview never showed them (`types/move-confirm-listed`).
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran`.
+
+### `mcp/move-confirm-left`
+
+When the job a confirmed `marfa_move_items` call started finishes, the server MUST answer in `job.result.settings_left` each setting that names the type then and that the preview did not list.
+
+**Tests:** `compliance/bulk-job-meanwhile.test.ts › rewrites only the settings a marfa_move_items preview listed, and answers each one made while it ran`.
+
 ## Health and sources
 
 ### `mcp/health-error-withheld`
