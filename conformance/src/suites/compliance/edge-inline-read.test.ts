@@ -137,7 +137,75 @@ async function refusedStale(
   expect(await targetsOf(id, kind)).toEqual([...new Set(edges)].sort());
 }
 
+async function readWithFingerprints(
+  id: string,
+): Promise<{ id: string; version: number; fingerprint: string }[]> {
+  const r = await client.listItemEdges(id, { edge_type: edgeType });
+  expect(r.status).toBe(200);
+  return r.data.data.map((edge) => {
+    trackEdge(ctx, edge.id);
+    expect(edge.fingerprint).toMatch(/^1:[0-9a-f]{64}$/);
+    return {
+      id: edge.id,
+      version: edge.version,
+      fingerprint: edge.fingerprint as string,
+    };
+  });
+}
+
 describe("an edges list that names the edges it read", () => {
+  it("refuses a write naming an edge under read_edges at the version it holds with another fingerprint as a set that differs, and takes one naming each edge's own", async () => {
+    const [a, b, c] = [await note(), await note(), await note()];
+    const id = await note({ [edgeType]: [a, b] });
+    const read = await readWithFingerprints(id);
+    expect(read).toHaveLength(2);
+    const other = read.map((edge, at) =>
+      at === 0 ? { ...edge, fingerprint: `1:${"0".repeat(64)}` } : edge,
+    );
+    await refusedStale(id, other, [a]);
+
+    const sourceId = `read-edges-${uuidv7()}`;
+    const keyed = await client.createItem(
+      createNote({ source: ctx.source, edges: { [edgeType]: [a] } }) as never,
+    );
+    expect(keyed.status).toBe(201);
+    trackItem(ctx, keyed.data.item.id);
+    const named = await client.updateItem(keyed.data.item.id, {
+      version: 1,
+      source_id: sourceId,
+    } as never);
+    expect(named.status, JSON.stringify(named.error)).toBe(200);
+    const [held] = await readWithFingerprints(keyed.data.item.id);
+    const upsert = (fingerprint: string) =>
+      client.createItem({
+        type: "core.note",
+        source: ctx.source,
+        source_id: sourceId,
+        properties: {},
+        edges: { [edgeType]: [b] },
+        read_edges: {
+          [edgeType]: [{ id: held?.id, version: held?.version, fingerprint }],
+        },
+      } as never);
+    const refused = await upsert(`1:${"0".repeat(64)}`);
+    expect(refused.status).toBe(409);
+    expect(refused.error?.error.code).toBe("version_conflict");
+    expect(await targetsOf(keyed.data.item.id)).toEqual([a]);
+    // The witness: the same writes naming each edge's own fingerprint land.
+    const upserted = await upsert(held?.fingerprint ?? "");
+    expect(upserted.status, JSON.stringify(upserted.error)).toBe(200);
+    expect(await targetsOf(keyed.data.item.id)).toEqual([b]);
+    const fresh = await readWithFingerprints(id);
+    const patched = await client.updateItem(id, {
+      version: await versionOf(id),
+      edges: { [edgeType]: [c] },
+      read_edges: { [edgeType]: fresh },
+    } as never);
+    expect(patched.status, JSON.stringify(patched.error)).toBe(200);
+    expect(await targetsOf(id)).toEqual([c]);
+  });
+
+
   it("replaces the edges when the edges named as read are the item's, in any order", async () => {
     const [a, b, c] = [await note(), await note(), await note()];
     const id = await note({ [edgeType]: [a, b] });
@@ -324,6 +392,9 @@ describe("an edges list that names the edges it read", () => {
       { [edgeType]: [{ id: edge, version: 0 }] },
       { [edgeType]: [{ id: edge, version: 1.5 }] },
       { [edgeType]: [{ id: edge, version: 1, edge_type: edgeType }] },
+      { [edgeType]: [{ id: edge, version: 1, fingerprint: 7 }] },
+      { [edgeType]: [{ id: edge, version: 1, fingerprint: `2:${"0".repeat(64)}` }] },
+      { [edgeType]: [{ id: edge, version: 1, fingerprint: "1:ABC" }] },
     ];
     for (const read of malformed) {
       const refused = await client.updateItem(id, {
