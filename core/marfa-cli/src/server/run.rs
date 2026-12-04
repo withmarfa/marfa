@@ -246,7 +246,7 @@ fn now() -> String {
 }
 
 enum Start {
-    Trial(Pending),
+    Trial { pending: Pending, counted: bool },
     Plain(String),
 }
 
@@ -393,20 +393,27 @@ impl Install {
             starts: pending.starts + 1,
             ..pending.clone()
         };
-        if let Err(error) = self.record.keep_pending(&counted) {
-            sink.say(&format!(
-                "This start of release {to} could not be counted, so it does not run: {error}"
-            ));
-            std::process::exit(RESTART);
-        }
+        // A release that runs is never kept from running by a disk too full to count its start.
+        let (trial, counted) = match self.record.keep_pending(&counted) {
+            Ok(()) => (counted, true),
+            Err(error) => {
+                sink.say(&format!(
+                    "This start of release {to} could not be counted, so it runs uncounted: {error}"
+                ));
+                (pending.clone(), false)
+            }
+        };
         match release_of(server, ASK_LIMIT) {
             Err(why) => {
                 sink.say(&format!(
-                    "{why}, so this start of release {to} is counted as one that ended before it settled; the service starts it again, and puts release {from} back after {UNFINISHED_STARTS} such starts."
+                    "{why}, so this start of release {to} ends before it settles; the service starts it again, and puts release {from} back after {UNFINISHED_STARTS} such starts that are counted."
                 ));
                 std::process::exit(RESTART);
             }
-            Ok(theirs) if self.reconcile(sink, &counted, &theirs) => Ok(Start::Trial(counted)),
+            Ok(theirs) if self.reconcile(sink, &trial, &theirs) => Ok(Start::Trial {
+                pending: trial,
+                counted,
+            }),
             Ok(theirs) => Ok(Start::Plain(theirs)),
         }
     }
@@ -614,7 +621,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         _ => Start::Plain(release(&server)?),
     };
     let trial = match start {
-        Start::Trial(pending) => supervising.map(|install| (install, pending)),
+        Start::Trial { pending, counted } => supervising.map(|install| (install, pending, counted)),
         Start::Plain(theirs) => {
             accept(install.as_ref(), &theirs)?;
             None
@@ -644,7 +651,7 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
         }
     }
     let (status, limit_ended) = match &trial {
-        Some((install, pending)) => on_trial(install, &sink, &mut child, pending)?,
+        Some((install, pending, _)) => on_trial(install, &sink, &mut child, pending)?,
         None => (child.wait()?, None),
     };
     for pump in pumps {
@@ -653,8 +660,16 @@ pub fn run(args: &RunArgs) -> Result<(), CliError> {
     CHILD.store(0, Ordering::SeqCst);
     // A start ended at the limit stays counted, whatever stop came after.
     let stopped = STOP.load(Ordering::SeqCst) && limit_ended.is_none();
-    if let Some((install, pending)) = &trial {
-        ended_trial(install, &sink, pending, status, stopped, limit_ended);
+    if let Some((install, pending, counted)) = &trial {
+        ended_trial(
+            install,
+            &sink,
+            pending,
+            *counted,
+            status,
+            stopped,
+            limit_ended,
+        );
     }
     if status.code() == Some(REFUSED) && !stopped {
         sink.say(&format!(
@@ -760,6 +775,7 @@ fn ended_trial(
     install: &Install,
     sink: &Sink,
     trial: &Pending,
+    counted: bool,
     status: ExitStatus,
     stopped: bool,
     limit_ended: Option<String>,
@@ -787,7 +803,10 @@ fn ended_trial(
             starts: pending.starts.saturating_sub(1),
             ..pending
         };
-        if let Err(error) = install.record.keep_pending(&uncounted) {
+        if let Err(error) = counted
+            .then(|| install.record.keep_pending(&uncounted))
+            .transpose()
+        {
             sink.say(&format!(
                 "This stop could not be taken off the starts of release {to}: {error}"
             ));
@@ -959,6 +978,48 @@ mod tests {
             "the witness: without a marker, the start ends the update"
         );
         assert!(start(true), "the record is left as it was");
+    }
+
+    #[test]
+    fn a_start_on_trial_that_cannot_be_counted_still_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (install, pending) = trial(dir.path());
+        let pending = Pending {
+            from: OWN.into(),
+            ..pending
+        };
+        install.record.keep_pending(&pending).unwrap();
+        let server = dir.path().join(SERVER);
+        std::fs::write(&server, "#!/bin/sh\necho 'marfa-server 0.0.75'\n").unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Stands in for a full disk: the record cannot be written again.
+        let partial = install.record.path().join("pending.json.partial");
+        std::fs::create_dir_all(&partial).unwrap();
+        let started = install
+            .begin(&Sink::Inherit, &server, pending.clone())
+            .unwrap();
+        assert!(matches!(
+            started,
+            Start::Trial { pending: ref trial, counted: false } if *trial == pending
+        ));
+        assert_eq!(install.record.pending().unwrap(), Some(pending.clone()));
+
+        std::fs::remove_dir(&partial).unwrap();
+        let started = install
+            .begin(&Sink::Inherit, &server, pending.clone())
+            .unwrap();
+        assert!(
+            matches!(
+                started,
+                Start::Trial { pending: ref trial, counted: true } if trial.starts == pending.starts + 1
+            ),
+            "the witness: with room, the start is counted"
+        );
+        assert_eq!(
+            install.record.pending().unwrap().unwrap().starts,
+            pending.starts + 1
+        );
     }
 
     #[test]
