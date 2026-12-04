@@ -105,6 +105,28 @@ fn a_new_file_whose_default_parent_a_removal_holds_is_one_item_and_gets_its_edge
             assert_eq!(report.created, if pass == 0 { 2 } else { 0 }, "{report:?}");
             assert_eq!(queued_kinds(&folder, WriteKind::CreateItem), 2, "{pass}");
             for path in paths {
+                // A pull reports the stored refusal's reason as it is.
+                let told: Vec<String> = report
+                    .flagged
+                    .iter()
+                    .filter(|flagged| flagged.path == path && flagged.flag == DEFAULT_EDGE_REFUSED)
+                    .map(|flagged| flagged.reason.clone())
+                    .chain(
+                        default_refusals(&folder, path)
+                            .into_iter()
+                            .map(|refused| refused.reason),
+                    )
+                    .collect();
+                assert_eq!(
+                    told.len(),
+                    if pass == 0 { 2 } else { 1 },
+                    "{path}: {told:?}"
+                );
+                assert!(
+                    told.iter()
+                        .all(|reason| reason.contains("sent once the removal ends")),
+                    "{told:?}"
+                );
                 let refused = default_refusals(&folder, path);
                 assert_eq!(refused.len(), 1, "{path}");
                 assert!(

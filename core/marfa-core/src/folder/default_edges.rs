@@ -29,7 +29,9 @@ impl Defaulted {
 }
 
 pub(super) fn default_reason(line: &state::Line, file: bool, reason: &str) -> String {
-    let how = if file {
+    let how = if reason.contains(crate::store::ITEM_BEING_REMOVED) {
+        "it is sent once the removal ends"
+    } else if file {
         "make that edge in an app, or take it out of the folder's defaults"
     } else {
         "write that line in the file to apply it"
