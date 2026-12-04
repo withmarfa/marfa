@@ -2613,12 +2613,17 @@ impl Folder {
         let confirmed = state::additions_allowed(&conn)?;
         let every = self.every_addition.swap(false, Ordering::AcqRel);
         let first_scan = !state::additions_gated(&conn)?;
-        let waited: Vec<&String> = waiting
-            .keys()
-            .filter(|at| claims[**at].is_none())
-            .map(|at| &scan.files[*at].key)
+        let waited: Vec<&String> = scan
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(at, file)| {
+                claims[*at].is_none()
+                    && (waiting.contains_key(at) || file.deferred || file.unreadable.is_some())
+            })
+            .map(|(_, file)| &file.key)
             .collect();
-        // A waiting file keeps what would have let it in, and a pause that held it back.
+        // A file this pass does not judge keeps what would have let it in, and a pause that held it back.
         let mut kept: Vec<String> = waited
             .iter()
             .filter(|path| every || first_scan || confirmed.contains(path))
@@ -2664,10 +2669,10 @@ impl Folder {
             } else {
                 lately
             };
-            let exceeded = scan
-                .settings
-                .addition_threshold
-                .exceeded(base + counted.len(), state::bound_count(&conn)?);
+            let exceeded = scan.settings.addition_threshold.exceeded(
+                base + counted.len() + still_paused.len(),
+                state::bound_count(&conn)?,
+            );
             if exceeded {
                 for at in &counted {
                     paths.push(scan.files[*at].key.clone());

@@ -718,3 +718,81 @@ fn a_confirmed_drop_does_not_let_through_files_that_arrived_after_the_pause() {
         ["d.md", "e.md", "f.md"]
     );
 }
+
+#[test]
+fn a_new_file_is_paused_while_paused_files_wait_on_their_own() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = folder_past_its_first_scan(
+        "01a00000-0000-7000-8000-00000000a031",
+        serde_json::json!({ "files": 2, "fraction": 0.0 }),
+    );
+    drop_notes(dir.path(), &["a.md", "b.md", "c.md"]);
+    assert_eq!(folder.scan().unwrap().paused_additions, 3);
+    {
+        // A narrowed copy with no server cannot read the item a file's id names, so the file waits.
+        let conn = folder.core.conn().unwrap();
+        crate::store::meta_set(&conn, crate::store::META_SLICE_QUERY, "{}").unwrap();
+    }
+    for name in ["a.md", "b.md"] {
+        std::fs::write(
+            dir.path().join(name),
+            "---\nmarfa_id: 01a00000-0000-7000-8000-0000000031e1\n---\nwords\n",
+        )
+        .unwrap();
+    }
+    drop_notes(dir.path(), &["d.md"]);
+    let report = folder.scan().unwrap();
+    for name in ["a.md", "b.md"] {
+        assert_eq!(
+            report
+                .flagged
+                .iter()
+                .filter(|flagged| flagged.path == name && flagged.flag == "waiting")
+                .count(),
+            1,
+            "{name}: {report:?}"
+        );
+    }
+    assert_eq!(
+        (report.created, report.paused_additions),
+        (0, 2),
+        "{report:?}"
+    );
+    assert_eq!(creates_queued(&folder), 1);
+    assert_eq!(
+        state::paused_additions(&folder.core.conn().unwrap()).unwrap(),
+        ["a.md", "b.md", "c.md", "d.md"]
+    );
+}
+
+#[test]
+fn a_paused_file_that_settles_at_a_watch_pass_stays_paused() {
+    let (_, _registry) = registry::tests::own_registry();
+    let (dir, folder) = folder_past_its_first_scan(
+        "01a00000-0000-7000-8000-00000000a032",
+        serde_json::json!({ "files": 2, "fraction": 0.0 }),
+    );
+    drop_notes(dir.path(), &["a.md", "b.md"]);
+    assert_eq!(folder.scan().unwrap().created, 2);
+    std::fs::write(dir.path().join("c.bin"), [0x80_u8, 0x81]).unwrap();
+    assert_eq!(folder.scan().unwrap().paused_additions, 1);
+
+    std::fs::write(dir.path().join("c.bin"), [0x80_u8, 0x81, 0x83]).unwrap();
+    let report = folder
+        .scan_watching(true, Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(report.settling, ["c.bin"], "{report:?}");
+    assert_eq!(
+        state::paused_additions(&folder.core.conn().unwrap()).unwrap(),
+        ["c.bin"]
+    );
+    // Past the window, so only the standing pause keeps the file back.
+    minutes_pass(&folder, 20);
+    let report = folder.scan().unwrap();
+    assert_eq!(
+        (report.created, report.paused_additions),
+        (0, 1),
+        "{report:?}"
+    );
+    assert_eq!(creates_queued(&folder), 3);
+}
