@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CliFolder } from "../../device/cli-adapter.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import { keychainEnv } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import {
@@ -76,8 +77,6 @@ const tight = {
   query: { types: ["core.note"] },
   removal_threshold: { files: 2, fraction: 0.25 },
 };
-/** Past the rename grace, which a confirm waits out too. */
-const pastTheGrace = () => new Promise((resolve) => setTimeout(resolve, 6_000));
 
 async function departing(
   label: string,

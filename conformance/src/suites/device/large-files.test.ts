@@ -10,6 +10,7 @@ import {
   startHarness,
   type Harness,
 } from "./harness.js";
+import { withFault } from "../../utils/device-faults.js";
 
 /** A budget of 1,000 bytes stands for one a long video is over, and a file of 5,000 bytes for the video: no fixture can fetch gigabytes. */
 
@@ -31,15 +32,6 @@ function bytesOf(seed: number, size = SIZE): Buffer {
     bytes[at] = (at * 7 + (at >> 8) * 13 + seed * 31) % 251;
   }
   return bytes;
-}
-
-async function withFault<T>(fault: string, call: () => Promise<T>): Promise<T> {
-  process.env.MARFA_TEST_FAULT = fault;
-  try {
-    return await call();
-  } finally {
-    delete process.env.MARFA_TEST_FAULT;
-  }
 }
 
 function volume(free: number): string {

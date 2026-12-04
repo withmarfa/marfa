@@ -145,19 +145,6 @@ export function saveAtomically(
   renameSync(beside, join(harness.dir, name));
 }
 
-/** Runs a command with a fault a debug build injects (`fault.rs` in the core), at the one moment a fixture cannot time from outside. */
-export async function withFault<T>(
-  fault: string,
-  run: () => Promise<T>,
-): Promise<T> {
-  process.env.MARFA_TEST_FAULT = fault;
-  try {
-    return await run();
-  } finally {
-    delete process.env.MARFA_TEST_FAULT;
-  }
-}
-
 export function scriptFolderWrites(
   harness: FolderHarness,
   options: {

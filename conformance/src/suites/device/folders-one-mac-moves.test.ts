@@ -33,7 +33,6 @@ import {
   scriptFolderWrites,
   sentCreates,
   sentUpdates,
-  withFault,
 } from "./folders.shared.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import {
@@ -41,10 +40,11 @@ import {
   createsSince,
   deletesOf,
   heldIn,
-  pastTheGrace,
   trashHeldFiles,
   oneMacKeeping,
 } from "./folders-one-mac.shared.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
+import { withFault } from "../../utils/device-faults.js";
 
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;

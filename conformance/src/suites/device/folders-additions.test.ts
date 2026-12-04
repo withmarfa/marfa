@@ -261,8 +261,14 @@ describe("a watch over a large drop", () => {
     );
     edit(harness, "note-1.md", "body", "an edit during the pause");
     await vi.waitFor(() => expect(sentUpdates(harness)).toHaveLength(1), WAIT);
-    // Passes enough for a line said at every one to show more than once.
-    await new Promise((resolve) => setTimeout(resolve, 4_000));
+    // Two later passes: a line said at every one would show again by now.
+    for (const [at, file] of ["note-2.md", "note-3.md"].entries()) {
+      edit(harness, file, "body", "a later edit during the pause");
+      await vi.waitFor(
+        () => expect(sentUpdates(harness)).toHaveLength(at + 2),
+        WAIT,
+      );
+    }
     expect(
       watching.stdout.split("a large addition waits").length - 1,
       `a watch said the same paused addition at every pass: ${watching.stdout}`,

@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { pastTheGrace } from "../../utils/core-waits.js";
 import {
   copyItemEvent,
   wireEdge,
@@ -18,11 +19,6 @@ import { ScriptedServer } from "../../device/scripted-server.js";
 import { EdgeDoor, scriptFolderWrites } from "./folders.shared.js";
 
 export const SAME_FOLDER = Symbol("the same folder");
-
-/** Past the grace a missing file is journaled for (`folder-files/delete-grace`). */
-export async function pastTheGrace(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 6_000));
-}
 
 export function createsSince(
   server: ScriptedServer,

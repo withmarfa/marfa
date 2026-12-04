@@ -22,10 +22,10 @@ import {
   refusal,
   writeAnswers,
 } from "../../device/marfa-answers.js";
-import { withFault } from "./folders.shared.js";
 import { FolderDoor } from "../../device/folder-door.js";
 import { folderHarness, folderItem, scriptWrites } from "./harness.js";
 import type { FolderHarness, FolderItem } from "./harness.js";
+import { withFault } from "../../utils/device-faults.js";
 
 function treeBytes(root: string): Record<string, string> {
   const entries: Record<string, string> = {};

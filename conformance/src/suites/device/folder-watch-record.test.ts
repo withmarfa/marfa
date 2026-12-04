@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { dirname, join } from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { answers } from "../../device/marfa-answers.js";
+import { pastSilentTurns } from "../../utils/core-waits.js";
 import { KEY, folderHarness, scriptFolderItem } from "./harness.js";
 import type { HeldCommand } from "../../device/cli-adapter.js";
 import type { FolderHarness, FolderItem } from "./harness.js";
@@ -277,8 +278,14 @@ describe("the record of folder watches", () => {
         expect(entry, `${watch.stdout}${watch.stderr}`).toBeDefined();
         expect(entry?.watching).toBe(true);
       }, WAIT);
-      // The watch's passes run while the page is held.
-      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      // Passes run while the page is held. By the third, two have ended, and the wait before it gave the record time to take up what they found.
+      await vi.waitFor(() => {
+        const usage = processOf(a, pid)?.usage;
+        expect(
+          (usage?.full_passes ?? 0) + (usage?.quick_passes ?? 0),
+          `${watch.stdout}${watch.stderr}`,
+        ).toBeGreaterThanOrEqual(3);
+      }, WAIT);
       const entry = entryOf(a, pid, a.dir);
       expect(
         entry?.problems ?? [],
@@ -600,7 +607,7 @@ describe("the record of folder watches", () => {
         interval: 200,
       });
       expect(JSON.stringify(said()[0])).toContain("lock");
-      await new Promise((resolve) => setTimeout(resolve, 7_000));
+      await pastSilentTurns(7_000);
       expect(said(), "said again unchanged").toHaveLength(1);
       expect(watch.running(), watch.stderr).toBe(true);
 
@@ -675,7 +682,7 @@ describe("the record of folder watches", () => {
     );
     expect(every.running(), every.stderr).toBe(true);
     // Past a heartbeat: not said again.
-    await new Promise((resolve) => setTimeout(resolve, 7_000));
+    await pastSilentTurns(7_000);
     expect(said()).toHaveLength(1);
     rmSync(blocked, { recursive: true });
     await vi.waitFor(
@@ -696,7 +703,7 @@ describe("the record of folder watches", () => {
       () => expect(alone.stderr).toContain("folder-watch.json"),
       WAIT,
     );
-    await new Promise((resolve) => setTimeout(resolve, 7_000));
+    await pastSilentTurns(7_000);
     expect(alone.stderr.split("folder-watch.json").length - 1).toBe(1);
     expect(alone.running(), alone.stderr).toBe(true);
   });

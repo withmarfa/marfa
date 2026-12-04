@@ -1,4 +1,3 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import {
   createServer,
@@ -7,7 +6,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { Readable } from "node:stream";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -28,6 +27,7 @@ import {
 import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 import { requireBinary, requireModule } from "./harness.js";
+import { Gate } from "../../utils/device-faults.js";
 
 let server: FreshServer;
 let working: MarfaClient;
@@ -197,35 +197,6 @@ async function keyFor(
   });
   expect(minted.status, JSON.stringify(minted.error)).toBe(201);
   return { id: minted.data.id, key: minted.data.key };
-}
-
-class Gate {
-  readonly path: string;
-
-  constructor(
-    base: string,
-    readonly fault: string,
-  ) {
-    this.path = join(base, fault);
-  }
-
-  get env(): NodeJS.ProcessEnv {
-    return { MARFA_TEST_FAULT: `${this.fault}=${this.path}` };
-  }
-
-  reached(): number {
-    try {
-      return Number(readFileSync(`${this.path}.ready`, "utf8").trim()) || 0;
-    } catch {
-      return 0;
-    }
-  }
-
-  release(through: number | "all"): void {
-    const next = `${this.path}.release.next`;
-    writeFileSync(next, String(through));
-    renameSync(next, `${this.path}.release`);
-  }
 }
 
 type Reply =

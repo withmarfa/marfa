@@ -39,10 +39,10 @@ import { openBindingFolder } from "./binding-folders.shared.js";
 import {
   deletesOf,
   heldIn,
-  pastTheGrace,
   trashHeldFiles,
   oneMacKeeping,
 } from "./folders-one-mac.shared.js";
+import { pastTheGrace } from "../../utils/core-waits.js";
 
 let harness: FolderHarness | undefined;
 let second: FolderHarness | undefined;

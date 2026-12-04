@@ -18,16 +18,13 @@ import {
 import type { FolderHarness } from "./harness.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import type { HeldCommand, FolderSettings } from "../../device/cli-adapter.js";
+import { pastSilentTurns, pastTheGrace } from "../../utils/core-waits.js";
 import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
-import {
-  put,
-  scriptFolderWrites,
-  sentTitles,
-  withFault,
-} from "./folders.shared.js";
+import { put, scriptFolderWrites, sentTitles } from "./folders.shared.js";
 import { ownKeychain } from "../../utils/keychain.js";
 import { ON_MACOS } from "../../utils/platform.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { withFault } from "../../utils/device-faults.js";
 
 const made: FolderHarness[] = [];
 const held: HeldCommand[] = [];
@@ -84,7 +81,7 @@ async function takenByAnother(
     WAIT,
   );
   // A deliberately delayed observer must still find the command holding the folder.
-  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  await pastSilentTurns(2_500);
   expect(scanning.running(), scanning.stderr).toBe(true);
   expect(handovers(holder, dir)).toEqual(["let go"]);
   process.kill(holder.pid(), "SIGSTOP");
@@ -114,6 +111,17 @@ async function takenByAnother(
 }
 
 const WAIT = { timeout: 30_000, interval: 100 };
+
+// A command creates the file it locks to ask for a folder, so its being there says one has asked.
+const requestFile = (harness: FolderHarness): string =>
+  join(harness.dir, ".marfa", "core.sqlite.handover-lock");
+
+async function untilAsked(harness: FolderHarness): Promise<void> {
+  await vi.waitFor(
+    () => expect(existsSync(requestFile(harness))).toBe(true),
+    WAIT,
+  );
+}
 
 function hold(command: HeldCommand): HeldCommand {
   held.push(command);
@@ -253,8 +261,8 @@ describe("handing a folder to a command", () => {
       ).toBe(true);
     }, WAIT);
     expect(gone.map((id) => deletesOf(a, id))).toEqual([0, 0, 0]);
-    // Past the rename grace, which the confirm waits out too.
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    // The confirm waits out the rename grace too.
+    await pastTheGrace();
 
     const confirmed = await a.folder.confirm();
     expect(confirmed.ok, JSON.stringify(confirmed)).toBe(true);
@@ -422,9 +430,9 @@ describe("handing a folder to a command", () => {
     await vi.waitFor(() => expect(watch.stderr).toContain("watching"), WAIT);
 
     process.kill(watch.pid(), "SIGSTOP");
+    expect(existsSync(requestFile(harness))).toBe(false);
     const asking = hold(harness.folder.hold(["folders", "scan", harness.dir]));
-    // Long enough to have asked, well inside its wait.
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await untilAsked(harness);
     expect(asking.running(), asking.stderr).toBe(true);
     process.kill(asking.pid(), "SIGKILL");
     await asking.exited();
@@ -435,8 +443,12 @@ describe("handing a folder to a command", () => {
       () => expect(sentTitles(harness)).toContain("After the kill"),
       WAIT,
     );
-    // Past a few looks for a request: none stands.
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    // The watch has looked for a request again by the time it sends a later file.
+    put(harness, "Later.md", note("Later"));
+    await vi.waitFor(
+      () => expect(sentTitles(harness)).toContain("Later"),
+      WAIT,
+    );
     expect(
       handovers(watch),
       "the watch let the folder go to a command that had ended",
@@ -548,12 +560,14 @@ describe("handing a folder to a command", () => {
     await vi.waitFor(() => expect(sentTitles(harness)).toContain("Slow"), WAIT);
 
     let scannedAt: number | undefined;
+    expect(existsSync(requestFile(harness))).toBe(false);
     const scanning = harness.folder.scan().then((outcome) => {
       scannedAt = Date.now();
       return outcome;
     });
     // The watch has been asked, and still waits on the answer.
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await untilAsked(harness);
+    await pastSilentTurns(2_500);
     expect(
       scannedAt,
       "the folder was let go while its pass waited on a write's answer",
@@ -665,7 +679,7 @@ describe("handing a folder to a command", () => {
         listed: false,
       });
     }, WAIT);
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await pastSilentTurns(2_500);
     expect(listedDirs(other)).not.toContain(other.dir);
   });
 
@@ -702,7 +716,7 @@ describe("handing a folder to a command", () => {
       },
       { timeout: 40_000, interval: 200 },
     );
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    await pastSilentTurns(6_000);
     expect(heldLines(), "said again unchanged").toHaveLength(1);
     another.interrupt();
     await another.exited();
@@ -741,7 +755,7 @@ describe("handing a folder to a command", () => {
       },
       { timeout: 40_000, interval: 200 },
     );
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await pastSilentTurns(3_000);
     expect(heldLines()).toHaveLength(1);
     another.interrupt();
     await another.exited();

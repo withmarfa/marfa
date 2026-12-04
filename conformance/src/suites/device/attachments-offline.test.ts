@@ -32,6 +32,7 @@ import {
   startHarness,
   type Harness,
 } from "./harness.js";
+import { withFault } from "../../utils/device-faults.js";
 
 let harness: Harness | undefined;
 
@@ -50,15 +51,6 @@ function bytesOf(seed: number, size: number): Buffer {
     bytes[at] = (at * 7 + (at >> 8) * 13 + seed * 31) % 251;
   }
   return bytes;
-}
-
-async function withFault<T>(fault: string, call: () => Promise<T>): Promise<T> {
-  process.env.MARFA_TEST_FAULT = fault;
-  try {
-    return await call();
-  } finally {
-    delete process.env.MARFA_TEST_FAULT;
-  }
 }
 
 function note(id: string): { item: WireItemOptions } {
