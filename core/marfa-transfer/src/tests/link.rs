@@ -488,3 +488,69 @@ fn a_link_whose_item_went_to_the_bin_after_the_preview_is_not_counted_removed() 
     assert_eq!(server.edges.len(), 1);
     assert_eq!(report.total(), 1);
 }
+
+#[test]
+fn links_are_sent_in_pages_under_the_body_limit() {
+    let mut server = Server::new();
+    companies(&mut server, &["Acme"]);
+    let text: String = std::iter::once("id,Title,Company\n".to_string())
+        .chain((0..5000).map(|n| format!("{n},Person {n},Acme\n")))
+        .collect();
+    // The stand-in refuses a page over the server's 1 MiB.
+    let report = import(&mut server, &text, titled(false), 0);
+    assert!(report.complete(), "{:?}", report.stopped);
+    assert_eq!(
+        (report.undo.added_links.len(), server.edges.len()),
+        (5000, 5000)
+    );
+    let pages = server.requests.iter().filter(|r| r.path == "/edges/bulk");
+    assert!(pages.count() > 1);
+}
+
+#[test]
+fn a_link_edited_while_removals_run_is_not_removed() {
+    let mut server = Server::new();
+    companies(&mut server, &["Acme"]);
+    import(
+        &mut server,
+        "id,Title,Company\n1,Ada,Acme\n2,Grace,Acme\n",
+        titled(false),
+        0,
+    );
+    let mut options = titled(false);
+    options.clear = true;
+    let mut machine = Machine::with_ids(
+        plan("id,Title,Company\n1,Ada,\n2,Grace,\n", contacts(), options).unwrap(),
+        false,
+        Box::new(Counter(100)),
+    );
+    drive(&mut machine, &mut server);
+    let mut step = machine.confirm();
+    let mut edited = None;
+    let report = loop {
+        match step {
+            crate::Step::Done(report) => break *report,
+            crate::Step::Send(request) => {
+                if request.method == Method::Delete && edited.is_none() {
+                    // Someone edits the link after the import last read it.
+                    let id = request.path.trim_start_matches("/edges/").to_string();
+                    server.edges.get_mut(&id).unwrap().version += 1;
+                    edited = Some(id);
+                }
+                step = machine.feed(server.handle(&request));
+            }
+        }
+    };
+    let edited = edited.unwrap();
+    assert_eq!(
+        server.edges.keys().collect::<Vec<_>>(),
+        [&edited],
+        "{report:?}"
+    );
+    assert_eq!(report.undo.removed_links.len(), 1, "{report:?}");
+    assert_eq!(
+        (report.updated, report.changed_since_preview.len()),
+        (1, 1),
+        "{report:?}"
+    );
+}

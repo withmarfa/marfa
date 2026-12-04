@@ -783,6 +783,60 @@ describe("rows import when the key is refused", () => {
   });
 });
 
+describe("rows import when the resend of a lost write is refused", () => {
+  it("leaves the rows of a saved write unsettled where its resend is refused for the credential, the contract or the key", async () => {
+    for (const [status, refusal] of [
+      [401, "unauthorized"],
+      [403, "forbidden"],
+      [412, "contract_mismatch"],
+      [422, "idempotency_key_reused"],
+    ] as const) {
+      const item = await ledger();
+      let sent = 0;
+      let answered = 0;
+      const rows = (method: string, path: string) =>
+        method === "POST" && path.endsWith("/tables/lines/rows");
+      const proxy = await front({
+        // The first send is saved and its answer dropped.
+        after: async (method, path) => {
+          if (!rows(method, path)) return;
+          answered += 1;
+          return answered === 1;
+        },
+        reply: async (method, path) => {
+          if (!rows(method, path)) return;
+          sent += 1;
+          if (sent === 1) return;
+          return {
+            status,
+            body: { error: { code: refusal, message: "Refused." } },
+          };
+        },
+      });
+      const out = await c.cli
+        .at(proxy)
+        .run([
+          "--json",
+          "rows",
+          "import",
+          item,
+          "lines",
+          write("resent.csv", "Code,Name\nK1,One\nK2,Two\n"),
+          "--match-key",
+          "Code",
+          "--yes",
+        ]);
+      expect(sent, refusal).toBe(2);
+      expect(out.code, refusal).not.toBe(0);
+      const run = JSON.parse(out.stdout) as Run;
+      expect(run.report!.unsettled, refusal).toHaveLength(2);
+      expect(run.report!.failed, refusal).toEqual([]);
+      // The witness: the write the refusal followed had been saved.
+      expect(await rowsOf(item, "lines"), refusal).toHaveLength(2);
+    }
+  });
+});
+
 describe("rows import when Marfa asks it to wait", () => {
   const limited = (seconds: number, times: number): Hooks => {
     let sent = 0;

@@ -3590,11 +3590,11 @@ If Ctrl-C ends an import between two requests or while it waits to send again, t
 
 ### `cli/transfer-finish-command`
 
-If an import into an existing table or of items ends with a record not sent, refused by Marfa or unsettled, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
+If an import into an existing table or of items ends with a record not sent, refused by Marfa or unsettled, or with a link not written, and a second run would not add a saved record again, then the CLI MUST print the command that runs the import again, with the options that read the file.
 
 **Reason:** a person who stopped an import, or whose connection dropped, finishes it by running the command, with no flag to recall.
 
-**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import again when it holds a key, as text and as the report's finish`.
+**Tests:** `cli/rows-transfer.test.ts › prints the command that runs a stopped import again when it holds a key, as text and as the report's finish`, `cli/items-links.test.ts › reports a link Marfa refuses beside the saved record, exits 1 and prints the command that finishes it`.
 
 ### `cli/transfer-finish-new-table`
 
@@ -3696,11 +3696,19 @@ If a write of an import was lost before Marfa saved it, and another writer then 
 
 ### `cli/transfer-refused-failed`
 
-If Marfa answers a write of an import with 403, then the CLI MUST report each record of that write as failed and none as unsettled.
+If Marfa answers `403` to the first send of a write of an import, then the CLI MUST report each record of that write as failed and none as unsettled.
 
-**Reason:** a refusal says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
+**Reason:** a refusal of the first send says the write was not made, unlike an answer that never came (`cli/transfer-lost-answer`).
 
 **Tests:** `cli/rows-transfer.test.ts › records the rows of a write the key may not make as failed, sends no more, and saves nothing`.
+
+### `cli/transfer-refused-resend`
+
+If Marfa answers a resend of a write of rows or items with `401`, `403`, `412` or a code that begins `idempotency_`, other than `idempotency_key_in_flight`, then the CLI MUST report each record of that write as unsettled.
+
+**Reason:** such a refusal judges who asks or the key, and says nothing of what the earlier send did.
+
+**Tests:** `cli/rows-transfer.test.ts › leaves the rows of a saved write unsettled where its resend is refused for the credential, the contract or the key`.
 
 ### `cli/transfer-refused-sends-no-more`
 
@@ -3971,6 +3979,14 @@ While `--blanks` is not `clear`, the CLI MUST leave a record's links as they are
 Where `--blanks clear` is given, when a record's linking cell is blank, the CLI MUST remove the edges of the linked type from the record's item that carry the import's source.
 
 **Tests:** `cli/items-links.test.ts › removes the links it wrote for a blank cell only under --blanks clear`.
+
+### `cli/transfer-link-removal-changed`
+
+If an edge that an import is removing for `--link` has changed since the CLI read it, then the CLI MUST leave the edge.
+
+**Reason:** the removal was decided on what the CLI read, and the change is another writer's.
+
+**Tests:** `cli/items-links.test.ts › keeps a link edited just before its removal arrives, reports it as changed since the preview and removes the others`.
 
 ### `cli/transfer-link-held`
 

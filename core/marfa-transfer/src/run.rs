@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::import::{Change, Class, Existing, Held, Import, Key, Preview, Reason, same_time};
 use crate::link::{
-    self, Ask, Candidate, HeldEdge, LINK_MARK, LinkAction, LinkBy, LinkChange, Resolved, held_edge,
+    self, Ask, Candidate, LINK_MARK, LinkAction, LinkBy, LinkChange, Resolved, held_edge,
 };
 use crate::sheet::Position;
 use crate::target::Target;
@@ -20,6 +20,7 @@ pub const MAX_ROW_BATCH_BYTES: usize = 900 * 1024;
 pub const MAX_ITEM_PAGE: usize = 5000;
 pub const MAX_ITEM_PAGE_BYTES: usize = 15 * 1024 * 1024;
 const MAX_EDGE_PAGE: usize = 5000;
+const MAX_EDGE_PAGE_BYTES: usize = MAX_ROW_BATCH_BYTES;
 const MAX_TRIES: u8 = 4;
 /// The longest the import waits because Marfa asked it to, in seconds.
 const MAX_WAIT_SECS: u64 = 300;
@@ -1685,9 +1686,9 @@ impl Machine {
 
     // Additions go before removals, so a link is never dropped before its replacement is there.
     fn next_link(&mut self) -> Step {
-        let mut adds = self.waiting_links(|action| matches!(action, LinkAction::Add { .. }));
+        let adds = self.waiting_links(|action| matches!(action, LinkAction::Add { .. }));
         if !adds.is_empty() {
-            adds.truncate(MAX_EDGE_PAGE);
+            let adds = self.edge_page(adds);
             let request = self.add_request(&adds, 0);
             self.pending = Pending::Add {
                 ops: adds,
@@ -1707,8 +1708,7 @@ impl Machine {
                 .map(|at| self.item_of(self.links[*at].index))
                 .filter(|id| seen.insert(id.clone()))
                 .collect();
-            let reader = Reader::with_edges(Source::Get { ids }, self.linking_types());
-            return self.read_next(reader, ReadFor::Removals);
+            return self.read_next(Reader::new(Source::Get { ids }), ReadFor::Removals);
         }
         let next = self.waiting_links(|action| !matches!(action, LinkAction::Add { .. }));
         if let Some(&op) = next.first() {
@@ -1749,67 +1749,56 @@ impl Machine {
         }
     }
 
-    // A delete takes no version, so removals are checked against a read made just before.
+    // A read leaves out an item in the bin, which still holds its edges and would let one be removed.
     fn check_removals(&mut self, held: &[Held]) -> Step {
         let read: HashSet<&str> = held.iter().map(|item| item.id.as_str()).collect();
-        let items: Vec<String> = (0..self.links.len())
-            .map(|at| self.item_of(self.links[at].index))
+        let gone: Vec<usize> = self
+            .waiting_links(|action| matches!(action, LinkAction::Remove { .. }))
+            .into_iter()
+            .filter(|at| !read.contains(self.item_of(self.links[*at].index).as_str()))
             .collect();
-        let edges: HashMap<&str, &HeldEdge> = held
-            .iter()
-            .flat_map(|item| &item.edges)
-            .map(|edge| (edge.id.as_str(), edge))
-            .collect();
-        for (op, item) in self.links.iter_mut().zip(items) {
-            let LinkAction::Remove {
-                edge,
-                version,
-                from,
-            } = &op.change.action
-            else {
-                continue;
-            };
-            if op.state != Linked::Waiting {
-                continue;
-            }
-            match edges.get(edge.as_str()) {
-                // A read leaves out an item in the bin, which still holds its edges.
-                _ if !read.contains(item.as_str()) => {
-                    op.state = Linked::Changed(
-                        "Its item was removed after the preview, so the link was left as it is."
-                            .into(),
-                    );
-                }
-                None => op.state = Linked::Done(Done::Already),
-                Some(now) if now.version != *version || now.to != *from => {
-                    op.state = Linked::Changed(
-                        "The link changed after the preview, so it was left as it is.".into(),
-                    );
-                }
-                Some(_) => {}
-            }
-        }
+        self.set_links(
+            &gone,
+            &Linked::Changed(
+                "Its item was removed after the preview, so the link was left as it is.".into(),
+            ),
+        );
         self.next_link()
     }
 
-    fn add_request(&self, ops: &[usize], delay_secs: u64) -> Request {
-        let source = self.import.source();
-        let edges: Vec<Value> = ops
+    fn edge_page(&self, mut ops: Vec<usize>) -> Vec<usize> {
+        let mut bytes = 64;
+        let fits = ops
             .iter()
-            .filter_map(|at| {
-                let op = &self.links[*at];
-                let LinkAction::Add { to } = &op.change.action else {
-                    return None;
-                };
-                Some(json!({
-                    "id": op.id,
-                    "from_id": self.item_of(op.index),
-                    "to_id": to,
-                    "edge_type": op.change.edge_type,
-                    "properties": { LINK_MARK: source },
-                }))
+            .take(MAX_EDGE_PAGE)
+            .take_while(|at| {
+                bytes += self
+                    .edge_of(**at)
+                    .and_then(|edge| number::to_vec(&edge).ok())
+                    .map_or(0, |written| written.len() + 1);
+                bytes <= MAX_EDGE_PAGE_BYTES
             })
-            .collect();
+            .count();
+        ops.truncate(fits.max(1));
+        ops
+    }
+
+    fn edge_of(&self, at: usize) -> Option<Value> {
+        let op = &self.links[at];
+        let LinkAction::Add { to } = &op.change.action else {
+            return None;
+        };
+        Some(json!({
+            "id": op.id,
+            "from_id": self.item_of(op.index),
+            "to_id": to,
+            "edge_type": op.change.edge_type,
+            "properties": { LINK_MARK: self.import.source() },
+        }))
+    }
+
+    fn add_request(&self, ops: &[usize], delay_secs: u64) -> Request {
+        let edges: Vec<Value> = ops.iter().filter_map(|at| self.edge_of(*at)).collect();
         let mut request = Request::post(
             "/edges/bulk".into(),
             json!({ "mode": "create_only", "atomic": false, "edges": edges }),
@@ -1829,8 +1818,10 @@ impl Machine {
                 json!({ "version": version, "to_id": to }),
                 op.key.clone(),
             ),
-            LinkAction::Remove { edge, .. } => {
-                Request::delete(format!("/edges/{edge}"), op.key.clone())
+            LinkAction::Remove { edge, version, .. } => {
+                let mut removal = Request::delete(format!("/edges/{edge}"), op.key.clone());
+                removal.query = vec![("version".into(), version.to_string())];
+                removal
             }
             LinkAction::Add { .. } => return self.add_request(&[at], delay_secs),
         };

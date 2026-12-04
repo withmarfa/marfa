@@ -348,12 +348,15 @@ impl Server {
             (Method::Post, ["items", "titles"]) => self.titles(&body),
             (Method::Post, ["items", "lookup"]) => self.lookup(&body),
             (Method::Get, ["items", id, "edges"]) => self.item_edges(id, request),
-            (Method::Post, ["edges", "bulk"]) => self.bulk_edges(&body),
+            (Method::Post, ["edges", "bulk"]) => {
+                assert!(
+                    serde_json::to_vec(&body).unwrap().len() <= 1024 * 1024,
+                    "an edge page is over the body limit"
+                );
+                self.bulk_edges(&body)
+            }
             (Method::Patch, ["edges", id]) => self.move_edge(id, &body),
-            (Method::Delete, ["edges", id]) => match self.edges.remove(*id) {
-                Some(_) => Answer::reply(200, json!({ "ok": true })),
-                None => failure(404, "edge_not_found", Value::Null),
-            },
+            (Method::Delete, ["edges", id]) => self.delete_edge(id, request),
             (Method::Post, ["items", "bulk-get"]) => self.bulk_get(&body),
             (Method::Get, ["items"]) => self.list_items(request),
             (Method::Get, ["items", id]) => match self.items.get(*id) {
@@ -626,6 +629,17 @@ impl Server {
             })
             .collect();
         Answer::reply(200, json!({ "results": results }))
+    }
+
+    fn delete_edge(&mut self, id: &str, request: &Request) -> Answer {
+        let Some(edge) = self.edges.get(id) else {
+            return failure(404, "edge_not_found", Value::Null);
+        };
+        if query(request, "version").is_some_and(|version| version != edge.version.to_string()) {
+            return failure(409, "version_conflict", Value::Null);
+        }
+        self.edges.remove(id);
+        Answer::reply(200, json!({ "ok": true }))
     }
 
     fn move_edge(&mut self, id: &str, body: &Value) -> Answer {

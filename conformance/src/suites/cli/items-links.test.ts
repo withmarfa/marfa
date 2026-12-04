@@ -320,6 +320,54 @@ describe("items import with --link", () => {
     expect((await edgesFrom(ada)).map((edge) => edge.to_id)).toEqual([held.id]);
   });
 
+  it("keeps a link edited just before its removal arrives, reports it as changed since the preview and removes the others", async () => {
+    const employer = await company();
+    const name = unique("edited");
+    const args = options(name, [`Employer=about:${companyType}`]);
+    const first = await k.importing("items", c.cli, [
+      ...args,
+      write(
+        `ID,Title,Employer\n1,Ada,${employer.title}\n2,Grace,${employer.title}\n`,
+      ),
+    ]);
+    expect(first.code, first.stderr).toBe(0);
+    const [ada, grace] = [await contact(name, "1"), await contact(name, "2")];
+    let edited: string | undefined;
+    // The edit lands after the import's last read of the link.
+    const proxy = await front({
+      before: async (method, path) => {
+        if (method !== "DELETE" || edited !== undefined) return;
+        edited = path.split("?")[0]!.split("/").pop()!;
+        await c.cli.json([
+          "edges",
+          "update",
+          edited,
+          "--version",
+          "1",
+          "--properties",
+          '{"note":"kept"}',
+        ]);
+      },
+    });
+    const { code, run } = await k.importing("items", c.cli.at(proxy), [
+      ...args,
+      "--blanks",
+      "clear",
+      write("ID,Title,Employer\n1,Ada,\n2,Grace,\n"),
+    ]);
+    expect(code).toBe(1);
+    expect(run.report).toMatchObject({
+      updated: 1,
+      complete: false,
+    });
+    expect(run.report!.changed_since_preview).toHaveLength(1);
+    expect(run.report!.undo).toMatchObject({
+      removed_links: [expect.anything()],
+    });
+    const held = [...(await edgesFrom(ada)), ...(await edgesFrom(grace))];
+    expect(held.map((edge) => edge.id)).toEqual([edited]);
+  });
+
   it("reports a link Marfa refuses beside the saved record, exits 1 and prints the command that finishes it", async () => {
     const gone = await company();
     const name = unique("refused");
