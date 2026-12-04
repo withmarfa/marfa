@@ -6,7 +6,10 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
-import { CAPTURE_V1 } from "../../utils/fault-sinks.js";
+import {
+  CAPTURE_V1,
+  COLLECTOR_TEST_TIMEOUT_MS,
+} from "../../utils/fault-sinks.js";
 import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, with a receiver the fixture runs as the OTLP collector and the PostHog host at once.
@@ -79,10 +82,6 @@ afterAll(async () => {
     receiver?.closeAllConnections();
   });
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
-
-/** Spans leave on a few seconds' delay and exceptions on a longer one. */
-const COLLECTOR_BUDGET_MS = 60_000;
-const COLLECTOR_TEST_TIMEOUT_MS = COLLECTOR_BUDGET_MS + 15_000;
 
 function until<T>(
   what: string,
