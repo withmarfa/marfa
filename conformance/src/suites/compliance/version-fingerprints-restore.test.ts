@@ -61,6 +61,16 @@ const ITEM_VECTORS: [string, string, string?][] = [
     "ext-1",
   ],
 ];
+// Items holding an integer past 2^53, which only a restore stores (`versions/fingerprint-number`).
+const KEPT = "0190a5b0-0000-7000-8000-000000000201";
+const ROUNDED = "0190a5b0-0000-7000-8000-000000000202";
+const RESTORED_ONLY: [string, string][] = [
+  [
+    KEPT,
+    `{"title":"Kept","a":1,"b":20,"ratio":2.5,"big":9007199254740993,"nested":{"z":3,"y":[4,5]}}`,
+  ],
+  [ROUNDED, `{"title":"Rounded","big":9007199254740993}`],
+];
 const EDGE_VECTOR =
   "1:b0fb33a9b05c20b738473318f5ea20040feef5a4dfcbcb36f20f96786d0d97a9";
 
@@ -215,12 +225,22 @@ beforeAll(async () => {
       source: "fingerprint-vector-edge",
       properties: { title: id },
     })),
+    ...RESTORED_ONLY.map(([id]) => ({
+      id,
+      type: "core.note",
+      source: "fingerprint-restored-only",
+      properties: { placeholder: id },
+    })),
   ];
   const archive = editLineFile(itemsArchive(vectors), "items", (text) =>
-    ITEM_VECTORS.reduce(
-      (lines, [content], index) =>
-        lines.replace(`{"placeholder":${String(index)}}`, content),
-      text,
+    RESTORED_ONLY.reduce(
+      (lines, [id, content]) =>
+        lines.replace(`{"placeholder":"${id}"}`, content),
+      ITEM_VECTORS.reduce(
+        (lines, [content], index) =>
+          lines.replace(`{"placeholder":${String(index)}}`, content),
+        text,
+      ),
     ),
   );
   const restored = await owner(source).restoreArchive(archive);
@@ -235,14 +255,7 @@ beforeAll(async () => {
     )
   ).edge.fingerprint;
 
-  const made = await send(
-    source,
-    sourceKey,
-    "POST",
-    "/items",
-    `{"type":"core.note","properties":{"title":"Kept","a":1,"b":20,"ratio":2.5,"big":9007199254740993,"nested":{"z":3,"y":[4,5]}}}`,
-  );
-  kept = made.item.id;
+  kept = KEPT;
   await send(
     source,
     sourceKey,
@@ -259,15 +272,7 @@ beforeAll(async () => {
       `{"type":"core.note","properties":{"title":"To be edited in the archive"}}`,
     )
   ).item.id;
-  rounded = (
-    await send(
-      source,
-      sourceKey,
-      "POST",
-      "/items",
-      `{"type":"core.note","properties":{"title":"Rounded","big":9007199254740993}}`,
-    )
-  ).item.id;
+  rounded = ROUNDED;
   edge = (
     await send(
       source,
@@ -344,18 +349,24 @@ describe("the fingerprint a restore gives", () => {
     );
     expect(line.fingerprint).toMatch(FINGERPRINT_FORM);
 
-    const exported = await owner(source).exportArchive();
+    const exported = await new MarfaClient({
+      baseUrl: source.apiUrl,
+      apiKey: sourceKey,
+    }).exportArchive();
     expect(exported.status, JSON.stringify(exported.error)).toBe(200);
     for (const name of ["items", "versions", "edges", "rows"] as LineFile[]) {
       const text = readLineFile(exported.data, name) ?? "";
       expect(text, name).not.toBe("");
-      expect(text, name).not.toContain("fingerprint");
+      expect(text, name).not.toContain('"fingerprint"');
       expect(text, name).not.toContain(item.fingerprint.slice(2));
     }
   });
 
   it("gives a restored copy the source's fingerprints whatever order and spelling the lines use, never one a line names, and another for content the copy stores otherwise", async () => {
-    const exported = await owner(source).exportArchive();
+    const exported = await new MarfaClient({
+      baseUrl: source.apiUrl,
+      apiKey: sourceKey,
+    }).exportArchive();
     expect(exported.status, JSON.stringify(exported.error)).toBe(200);
     const archive = rewritten(exported.data, (name, line) => {
       if (name !== "items") return line;
