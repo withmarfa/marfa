@@ -69,6 +69,7 @@ async function note(
 
 async function keyWith(
   types: Record<string, "read" | "write">,
+  edges?: Record<string, "read" | "write">,
 ): Promise<{ key: string; client: MarfaClient }> {
   counter += 1;
   const minted = await client.createKey({
@@ -76,6 +77,7 @@ async function keyWith(
     source: `${ctx.source}-${counter}`,
     sources: [ctx.source],
     type_permissions: types,
+    ...(edges ? { edge_permissions: edges } : {}),
   });
   expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
   trackKey(ctx, minted.data.id);
@@ -163,12 +165,13 @@ describe("the fingerprint of an item", () => {
     const row = listed.data.data.find((found) => found.id === item.id);
     expectFingerprint(row?.fingerprint, expected);
 
-    const hydrated = await client.rawRequest<{ data: MarfaItem[] }>(
+    const hydrated = await client.rawRequest<{ data: { item: MarfaItem }[] }>(
       `/items?source=${encodeURIComponent(ctx.source)}&state=any&include=edges,metadata&limit=500`,
     );
     expect(hydrated.status, JSON.stringify(hydrated.error)).toBe(200);
     expectFingerprint(
-      hydrated.data.data.find((found) => found.id === item.id)?.fingerprint,
+      hydrated.data.data.find((found) => found.item.id === item.id)?.item
+        .fingerprint,
       expected,
     );
   });
@@ -530,7 +533,10 @@ describe("the fingerprint on an event", () => {
   }) => {
     const hidden = await hiddenItem();
     const { type, item: host } = await ledger();
-    const narrow = await keyWith({ "core.note": "read", [type]: "read" });
+    const narrow = await keyWith(
+      { "core.note": "read", [type]: "read" },
+      { "parent-of": "read" },
+    );
     const items = (events: SseEvent[], id: string) =>
       events.filter(
         (e) =>
