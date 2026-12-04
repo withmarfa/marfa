@@ -24,7 +24,7 @@ use super::{
 struct RemovalWaits(Vec<String>);
 
 impl RemovalWaits {
-    /// The answer, or `None` where a removal's hold refused it: the file is flagged and read again once the hold ends.
+    /// The answer, or `None` where a hold refused it and the file now waits.
     fn of<T>(&mut self, done: Result<T>, path: &str, report: &mut ScanReport) -> Result<Option<T>> {
         match done {
             Ok(done) => Ok(Some(done)),
@@ -295,7 +295,7 @@ impl Folder {
             ControlFlow::Continue(start) => start,
         };
         if mode == Files::Write {
-            // Before the files are read, so a state a hold kept back is not read as the file's change.
+            // Before the files are read, so a held-back state is not read as the file's change.
             self.settle_held_states()?;
         }
         let reread_embeds = crate::store::meta_get(&*self.core.conn()?, EMBEDS_REREAD)?.is_none();
@@ -1130,7 +1130,7 @@ impl Folder {
         scan.removing = self.settle_taken()?;
         let (mode, settle) = (scan.mode, scan.settle);
         let reread_embeds = scan.reread_embeds;
-        // Decided before the additions are counted, so a file that waits spends no allowance.
+        // Before the additions are counted, so a waiting file spends no allowance.
         let mut removal_waits = RemovalWaits::default();
         let mut allowed_waits: Vec<String> = Vec::new();
         let mut waits_new: HashMap<usize, String> = HashMap::new();
@@ -2839,7 +2839,7 @@ impl Folder {
         state::journal_clear(&conn, &file.key, &bound.item_id)
     }
 
-    /// Moves the binding to the file's new path and keeps the path it left, with the item's record as it was: nothing of the rename is sent, and the old path is not missing, until the hold ends (`Self::rename_held_back`).
+    /// Binds the file at its new path and keeps the path it left, sending nothing until the hold ends.
     fn keep_renamed_while_held(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
         let mut kept = bound.clone();
         kept.writes.renamed_from = Some(
@@ -2862,7 +2862,7 @@ impl Folder {
         Ok(())
     }
 
-    /// A binding a hold kept at its new path is read again as the rename, once the hold has ended and while its item is live. `Err` is the hold still refusing it.
+    /// Reads a binding a hold kept at its new path as the rename once the hold ends; `Err` while it lasts.
     fn rename_held_back(
         &self,
         claim: Option<Claim>,
@@ -3236,7 +3236,7 @@ impl Folder {
                             return Ok(missing);
                         }
                         // Queued only while the item is as the decision read it, so a change heard meanwhile is decided again.
-                        // A trash or a purge out for the item answers for it; the journal keeps the path until it is answered.
+                        // A removal out for the item answers for it; the journal keeps the path meanwhile.
                         let delete = || -> Result<Option<bool>> {
                             if self.core.refuse_removing(item_id).is_err() {
                                 return Ok(None);

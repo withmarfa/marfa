@@ -919,7 +919,7 @@ pub(super) const NOTE: &str = "01a00000-0000-7000-8000-0000000000e1";
 const FIRST: &str = "01a00000-0000-7000-8000-0000000000e2";
 pub(super) const SECOND: &str = "01a00000-0000-7000-8000-0000000000e3";
 
-/// A note whose file moved its `in-thread` edge to `SECOND`, the answer that another machine deleted the edge first, and the move's write.
+/// A note whose edge move found the edge deleted elsewhere, and the move's write.
 pub(super) fn move_that_found_its_edge_gone() -> (ScannedDir, Folder, crate::model::QueuedWrite) {
     let (dir, folder) = folder_beside_shelves(serde_json::json!({ "query": {} }));
     let held = |id: &str, title: &str, state: &str| {

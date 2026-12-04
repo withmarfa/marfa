@@ -74,7 +74,7 @@ fn refuse_edge_move(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> R
     )
 }
 
-/// The edge's source and a new source are refused first while a removal holds either: the checks after skip an item in the bin.
+/// Refuses a held source or new source first: the checks after skip an item in the bin.
 fn refuse_unqueueable_edit(conn: &Connection, held: &model::Edge, edit: &EdgeEdit) -> Result<()> {
     if edit.is_empty() {
         return Ok(());

@@ -453,8 +453,8 @@ impl Folder {
         Ok(())
     }
 
-    /// Sends a state a removal's hold refused once nothing holds the item. One the item stands at already, or whose item has left the copy, is let go.
-    /// The files a removal's hold kept waiting or left a refusal on, each read again once a hold ends.
+    /// Sends a state a hold refused once it ends, or drops it where the item is there already or gone.
+    /// The files to read again once a hold ends.
     pub(super) fn waiting_on_removals(&self) -> Result<Vec<String>> {
         let conn = self.core.conn()?;
         let mut paths = state::removal_waits(&conn)?;

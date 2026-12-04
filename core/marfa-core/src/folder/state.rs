@@ -48,7 +48,7 @@ pub struct Writes {
     pub refused_lookups: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unattached: Vec<String>,
-    /// The path the file left while a removal held its item: the rename is sent once the hold ends.
+    /// The path the file left while a hold kept its rename back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renamed_from: Option<String>,
 }

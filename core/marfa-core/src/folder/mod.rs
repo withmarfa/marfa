@@ -1573,7 +1573,7 @@ fn local_admission_refusal(error: &CoreError) -> bool {
         || matches!(error, CoreError::UnknownType { .. })
 }
 
-/// Whether a trash or a purge now out at the server is all that refused the write, which is taken once that is answered.
+/// Whether only a trash or a purge out at the server refused the write.
 fn removal_holds(error: &CoreError) -> bool {
     matches!(error, CoreError::Validation { code, server: None, .. }
         if code == crate::store::ITEM_BEING_REMOVED)

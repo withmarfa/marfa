@@ -76,7 +76,7 @@ fn journaled_paths(folder: &Folder) -> Vec<String> {
         .collect()
 }
 
-/// A document and a file whose bytes are no document, each with the name it is renamed to.
+/// A document and a file of other bytes, each with its new name.
 const RENAMED: [(&str, &str, &[u8]); 2] = [
     ("note.md", "moved.md", b"note words\n"),
     ("archive.bin", "moved.bin", &[0x80, 0x81, 0x82]),
