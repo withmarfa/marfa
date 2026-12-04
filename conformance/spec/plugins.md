@@ -186,6 +186,14 @@ If `POST /plugins` sends a bundle whose `connector` object lacks a field `Plugin
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`.
 
+### `plugins/connector-interval`
+
+If a bundle's `connector.runs.every_minutes` is present and is not a whole number from 5 to 1440, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.runs.every_minutes`, and install nothing.
+
+**Reason:** the interval is how often a connector host starts the connector, so a bundle declares it as a whole number of minutes, and the bounds keep a connector from running more than every five minutes or less than daily. A bundle that declares none runs every 15 minutes.
+
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector's runs.every_minutes that is not a whole number from 5 to 1440, naming its path and installing nothing, and installs it at both bounds`.
+
 ### `plugins/connector-source`
 
 If a bundle's `connector.source` has Unicode `White_Space` at either end, is empty, is longer than 200 characters, is `.` or `..`, or, ignoring case, starts with `oauth:`, `restored:`, `connector-host:` or `import:`, then the server MUST answer `400 validation_error` with `details.errors` naming `connector.source`.
@@ -522,7 +530,7 @@ When the server refuses a restore under `plugins/restore-connector-permission` o
 
 A connector host is one machine that runs connectors. The owner makes a host and links it once with a one-time link; the host then holds a key of its own and mints a key for each connector assigned to it. Every door in this section but `POST /connector-hosts/redeem` and the operations under `/connector-hosts/self` needs `connectors.manage`.
 
-The doors judge in this order and answer the first refusal. `POST /connector-hosts`: the caller's permission, then the body. `GET /connector-hosts/{id}`, `POST /connector-hosts/{id}/link` and `DELETE /connector-hosts/{id}`: the caller's permission, then the host. `PUT /plugins/{name}/connector`: the caller's permission, the body, the plugin, its connector, then the host. `POST /connector-hosts/redeem`: the rate limit, the instance `X-Marfa-Instance-Id` names, the body, then the code. `GET /connector-hosts/self`: the credential. `POST /connector-hosts/self/connectors/{plugin}/key`: the credential, then the plugin. `PUT /connector-hosts/self/connectors/{plugin}/sandbox`: the credential, the body, then the assignment and its current key.
+The doors judge in this order and answer the first refusal. `POST /connector-hosts`: the caller's permission, then the body. `GET /connector-hosts/{id}`, `POST /connector-hosts/{id}/link` and `DELETE /connector-hosts/{id}`: the caller's permission, then the host. `PUT /plugins/{name}/connector`: the caller's permission, the body, the plugin, its connector, then the host. `PUT /plugins/{name}/connector/interval`: the caller's permission, the body, the plugin, then its connector. `POST /connector-hosts/redeem`: the rate limit, the instance `X-Marfa-Instance-Id` names, the body, then the code. `GET /connector-hosts/self`: the credential. `POST /connector-hosts/self/connectors/{plugin}/key`: the credential, then the plugin. `PUT /connector-hosts/self/connectors/{plugin}/sandbox`: the credential, the body, then the assignment and its current key.
 
 ### `plugins/host-create`
 
@@ -676,11 +684,11 @@ If a valid credential other than a host's key sends `GET /connector-hosts/self`,
 
 ### `plugins/host-self`
 
-When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused` and `run_requested_at` as `plugins/control-read` gives them.
+When a host's key sends `GET /connector-hosts/self`, the server MUST answer `200` with the host's `id` and `name`, and `connectors` listing, for each plugin whose connector is assigned to the host, its `plugin`, `version`, `fingerprint`, its connector section as `connector`, `registration_id` naming the registration the connector's current key made or `null`, `key_minted`, `key_id` naming its live minted key or `null`, `sandbox_start_sequence` as `plugins/host-sandbox-sequence` gives it, and `paused`, `run_requested_at` and `run_every_minutes` as `plugins/control-read` gives them.
 
-**Reason:** a host skips starting a connector the owner paused, and starts one the owner asked to run now.
+**Reason:** a host skips starting a connector the owner paused, starts one the owner asked to run now, and starts each at the interval in force.
 
-**Tests:** `compliance/connector-hosts.test.ts › answers a host only the connectors assigned to it, and records when it was last seen`, `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `compliance/plugin-connectors.test.ts › answers a connector's code unchanged to its host, and takes a newer version that changes or drops it`.
+**Tests:** `compliance/connector-hosts.test.ts › answers a host only the connectors assigned to it, and records when it was last seen`, `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`, `compliance/plugin-connectors.test.ts › answers a connector's code unchanged to its host, and takes a newer version that changes or drops it`.
 
 ### `plugins/host-mint`
 
@@ -1934,15 +1942,15 @@ If a caller other than the plugin's connector key or local authority sends `POST
 
 ## Pausing and running a connector
 
-The owner pauses a plugin's connector, resumes it, or asks it to run now. The server stores each choice on the plugin's connector, and the connector reads it and follows it: the server never starts or stops a connector itself.
+The owner pauses a plugin's connector, resumes it, asks it to run now, or sets how often it runs. The server stores each choice on the plugin's connector, and the connector reads it and follows it: the server never starts or stops a connector itself.
 
 ### `plugins/control-read`
 
-When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, and `host_sandbox` as `plugins/host-sandbox-current` gives it.
+When a caller holding `connectors.manage`, or the plugin's connector key, sends `GET /plugins/{name}/connector` for an installed plugin with a `connector`, the server MUST answer `200` with `plugin`, `source`, `host`, `registration` naming the registration the connector's current key made or `null`, `paused`, `run_requested_at`, `mapping_version` as `GET /plugins/{name}/connector/mapping` gives `version`, `rewrites` holding the number of rewrite requests waiting, and `previews` holding the number of mapping previews pending, `host_sandbox` as `plugins/host-sandbox-current` gives it, `run_every_minutes` holding the interval in force, `run_every_minutes_default` holding the plugin's declared interval or 15, and `run_every_minutes_set` holding the owner's choice or `null`.
 
 **Reason:** a connector checks one door each run, and an app draws the connector's page from the same answer.
 
-**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`.
+**Tests:** `compliance/connector-control.test.ts › stores a pause, a resume and a run request, answering each on the connector's door and to its host`, `› answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`.
 
 ### `plugins/control-read-permission`
 
@@ -2000,6 +2008,72 @@ If a caller without `connectors.manage` sends `POST /plugins/{name}/connector/pa
 
 **Tests:** `compliance/connector-control.test.ts › answers the connector's door to its own key and not to another plugin's key or a key without connectors.manage`.
 
+### `plugins/interval-set`
+
+When a caller holding `connectors.manage` sends `PUT /plugins/{name}/connector/interval` with `every_minutes` a whole number from 5 to 1440, the server MUST store it as the owner's choice and answer `200` as `plugins/control-read` gives it.
+
+**Reason:** a plugin declares how often its connector runs (`plugins/connector-interval`), and the owner may want it more or less often than the plugin chose.
+
+**Tests:** `compliance/connector-control.test.ts › answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`.
+
+### `plugins/interval-same`
+
+When a caller holding `connectors.manage` sends `PUT /plugins/{name}/connector/interval` with the value already stored as the owner's choice, the server MUST answer `200` as `plugins/control-read` gives it, and record no audit entry.
+
+**Reason:** setting what is already set changes nothing, so it is not an error.
+
+**Tests:** `compliance/connector-control.test.ts › answers the same value set again as it stood, and records nothing for it`.
+
+### `plugins/interval-clear`
+
+When a caller holding `connectors.manage` sends `DELETE /plugins/{name}/connector/interval`, the server MUST remove the owner's choice and answer `200` as `plugins/control-read` gives it.
+
+**Reason:** the interval in force is then the plugin's declared one, which follows the plugin's updates.
+
+**Tests:** `compliance/connector-control.test.ts › answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force`.
+
+### `plugins/interval-invalid`
+
+If a caller sends `PUT /plugins/{name}/connector/interval` with an `every_minutes` that is not a whole number from 5 to 1440, a `null`, a member other than `every_minutes`, or no body, then the server MUST answer `400 validation_error` with `details.errors` naming each path, and store nothing.
+
+**Reason:** clearing the choice is `DELETE`, so a `null` is refused.
+
+**Tests:** `compliance/connector-control.test.ts › refuses 400 validation_error an interval that is not a whole number from 5 to 1440, a null, another member or no body, naming each path and storing nothing`.
+
+### `plugins/interval-permission`
+
+If a caller without `connectors.manage` sends `PUT` or `DELETE` to `/plugins/{name}/connector/interval`, then the server MUST answer `403 forbidden` with `details.required_scope` `connectors.manage`, and store nothing.
+
+**Reason:** the connector follows the owner's choice and never sets it.
+
+**Tests:** `compliance/connector-control.test.ts › answers the interval doors 403 to a key without connectors.manage and to the connector's own key, and 404 for a plugin not installed or with no connector`.
+
+### `plugins/interval-not-found`
+
+If a caller holding `connectors.manage` sends `PUT` or `DELETE` to `/plugins/{name}/connector/interval` for a name no installed plugin has, then the server MUST answer `404 plugin_not_found`, and for an installed plugin with no `connector` as `plugins/mapping-not-found` reads it, `404 plugin_connector_not_found`.
+
+**Tests:** `compliance/connector-control.test.ts › answers the interval doors 403 to a key without connectors.manage and to the connector's own key, and 404 for a plugin not installed or with no connector`.
+
+### `plugins/interval-audited`
+
+When the server stores or clears a connector's interval, the server MUST record an audit entry with `action` `connector.interval` or `connector.interval_clear`, `resource_type` `plugin` and `resource_id` the plugin's name.
+
+**Tests:** `compliance/connector-control.test.ts › audits setting and clearing an interval`.
+
+### `plugins/interval-survives-update`
+
+When `POST /plugins` takes a later version of an installed plugin, the server MUST keep the interval the owner chose for its connector.
+
+**Tests:** `compliance/connector-control.test.ts › keeps the owner's interval through a newer version, follows a newer default where none is chosen, and drops the choice with the plugin`.
+
+### `plugins/interval-follows-default`
+
+While the owner has chosen no interval for a plugin's connector, the server MUST give as `run_every_minutes` the interval the installed version of the plugin declares, or 15 where it declares none.
+
+**Reason:** a plugin that changes its declared interval in a newer version changes how often it runs for every owner who left it as it came.
+
+**Tests:** `compliance/connector-control.test.ts › keeps the owner's interval through a newer version, follows a newer default where none is chosen, and drops the choice with the plugin`.
+
 ### `plugins/run-cleared`
 
 When the plugin's connector key reports a run with `POST /connectors/{id}/runs` whose `run_requested_at` names the same instant as the connector's stored `run_requested_at`, the server MUST set `run_requested_at` to `null` in the same write.
@@ -2032,11 +2106,11 @@ When the server pauses a connector, resumes it or stores a run request for it, t
 
 ### `plugins/control-removed`
 
-When the server removes a plugin, the server MUST remove its connector's pause, run request and mapping previews in the same write.
+When the server removes a plugin, the server MUST remove its connector's pause, run request, interval choice and mapping previews in the same write.
 
 **Reason:** they are the connector's working state, so installing the plugin again starts it afresh.
 
-**Tests:** `compliance/connector-control.test.ts › removes the pause, the run request and the previews with the plugin`.
+**Tests:** `compliance/connector-control.test.ts › removes the pause, the run request and the previews with the plugin`, `› keeps the owner's interval through a newer version, follows a newer default where none is chosen, and drops the choice with the plugin`.
 
 ## Mapping previews
 

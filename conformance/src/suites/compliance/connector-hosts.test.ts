@@ -424,6 +424,7 @@ describe("a host's key", () => {
           sandbox_start_sequence: 0,
           paused: false,
           run_requested_at: null,
+          run_every_minutes: 15,
         },
       ],
     });

@@ -138,6 +138,9 @@ describe("pausing and running a connector", () => {
       run_requested_at: null,
       mapping_version: 0,
       rewrites: 0,
+      run_every_minutes: 15,
+      run_every_minutes_default: 15,
+      run_every_minutes_set: null,
       previews: 0,
     });
     expect(await hosted(host, plugin.name)).toMatchObject({
@@ -394,6 +397,256 @@ describe("pausing and running a connector", () => {
       201,
     );
     expect((await control(plugin.name)).paused).toBe(false);
+  });
+});
+
+async function interval(name: string, every: unknown) {
+  return owner.setConnectorInterval(name, { every_minutes: every });
+}
+
+async function newerVersion(
+  plugin: ConnectorPlugin,
+  every?: unknown,
+  version = "1.1.0",
+) {
+  const bundle = connectorBundle(plugin);
+  bundle.version = version;
+  (bundle.connector as Record<string, unknown>).runs =
+    every === undefined ? { on: "host" } : { on: "host", every_minutes: every };
+  return owner.installPlugin(bundle);
+}
+
+function errorPaths(answer: { error?: any }): string[] {
+  return (answer.error?.error.details?.errors ?? []).map(
+    (fault: { path: string }) => fault.path,
+  );
+}
+
+describe("how often a connector runs", () => {
+  it("answers the interval in force, the plugin's default and the owner's choice, and gives the host the interval in force", async () => {
+    const plain = await installed(owner);
+    const declared = await installed(owner, (bundle) => {
+      bundle.connector.runs.every_minutes = 60;
+    });
+    const { host } = await connectorKey(server, plain);
+    const { host: declaredHost } = await connectorKey(server, declared);
+
+    expect(await control(plain.name)).toMatchObject({
+      run_every_minutes: 15,
+      run_every_minutes_default: 15,
+      run_every_minutes_set: null,
+    });
+    expect(await control(declared.name)).toMatchObject({
+      run_every_minutes: 60,
+      run_every_minutes_default: 60,
+      run_every_minutes_set: null,
+    });
+    expect(await hosted(host, plain.name)).toMatchObject({
+      run_every_minutes: 15,
+    });
+    expect(await hosted(declaredHost, declared.name)).toMatchObject({
+      run_every_minutes: 60,
+    });
+
+    const set = await interval(declared.name, 5);
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    await expectMatchesSchema(
+      "PUT",
+      "/plugins/{name}/connector/interval",
+      200,
+      set.data,
+    );
+    expect(set.data).toMatchObject({
+      run_every_minutes: 5,
+      run_every_minutes_default: 60,
+      run_every_minutes_set: 5,
+    });
+    expect(await control(declared.name)).toEqual(set.data);
+    expect(await hosted(declaredHost, declared.name)).toMatchObject({
+      run_every_minutes: 5,
+    });
+
+    const top = await interval(plain.name, 1440);
+    expect(top.status, JSON.stringify(top.error)).toBe(200);
+    expect(top.data).toMatchObject({
+      run_every_minutes: 1440,
+      run_every_minutes_default: 15,
+      run_every_minutes_set: 1440,
+    });
+
+    const cleared = await owner.clearConnectorInterval(declared.name);
+    expect(cleared.status, JSON.stringify(cleared.error)).toBe(200);
+    await expectMatchesSchema(
+      "DELETE",
+      "/plugins/{name}/connector/interval",
+      200,
+      cleared.data,
+    );
+    expect(cleared.data).toMatchObject({
+      run_every_minutes: 60,
+      run_every_minutes_default: 60,
+      run_every_minutes_set: null,
+    });
+    expect(await hosted(declaredHost, declared.name)).toMatchObject({
+      run_every_minutes: 60,
+    });
+    const again = await owner.clearConnectorInterval(declared.name);
+    expect(again.status, JSON.stringify(again.error)).toBe(200);
+    expect(again.data).toEqual(cleared.data);
+  });
+
+  it("answers the same value set again as it stood, and records nothing for it", async () => {
+    const plugin = await installed(owner);
+    const first = await interval(plugin.name, 30);
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    await server.advanceClock(1_000);
+    const second = await interval(plugin.name, 30);
+    expect(second.status, JSON.stringify(second.error)).toBe(200);
+    expect(second.data).toEqual(first.data);
+    const entries = await owner.listAudit({
+      action: "connector.interval",
+      resource_id: plugin.name,
+    });
+    expect(entries.status, JSON.stringify(entries.error)).toBe(200);
+    expect(entries.data.data).toHaveLength(1);
+    // The witness: another value is recorded.
+    expect((await interval(plugin.name, 31)).status).toBe(200);
+    const after = await owner.listAudit({
+      action: "connector.interval",
+      resource_id: plugin.name,
+    });
+    expect(after.data.data).toHaveLength(2);
+  });
+
+  it("refuses 400 validation_error an interval that is not a whole number from 5 to 1440, a null, another member or no body, naming each path and storing nothing", async () => {
+    const plugin = await installed(owner);
+    // The witness: both bounds are taken.
+    for (const edge of [5, 1440]) {
+      expect((await interval(plugin.name, edge)).status, `${edge}`).toBe(200);
+    }
+    for (const odd of ["30", 30.5, 4, 1441, 0, -15, null, true, [], {}]) {
+      const refused = await interval(plugin.name, odd);
+      expect(refused.status, JSON.stringify(odd)).toBe(400);
+      expect(refused.error?.error.code, JSON.stringify(odd)).toBe(
+        "validation_error",
+      );
+      expect(errorPaths(refused), JSON.stringify(odd)).toEqual([
+        "every_minutes",
+      ]);
+    }
+    const empty = await owner.setConnectorInterval(plugin.name, {});
+    expect(empty.status).toBe(400);
+    expect(empty.error?.error.code).toBe("validation_error");
+    expect(errorPaths(empty)).toEqual(["every_minutes"]);
+
+    const extra = await owner.setConnectorInterval(plugin.name, {
+      every_minutes: 20,
+      note: "x",
+    });
+    expect(extra.status).toBe(400);
+    expect(extra.error?.error.code).toBe("validation_error");
+    expect(errorPaths(extra)).toEqual(["note"]);
+
+    const none = await owner.setConnectorInterval(plugin.name);
+    expect(none.status).toBe(400);
+    expect(none.error?.error.code).toBe("validation_error");
+    expect((await control(plugin.name)).run_every_minutes_set).toBe(1440);
+  });
+
+  it("answers the interval doors 403 to a key without connectors.manage and to the connector's own key, and 404 for a plugin not installed or with no connector", async () => {
+    const plugin = await installed(owner);
+    const { client: own } = await connectorKey(server, plugin);
+    for (const by of [own, stranger]) {
+      refusedForScope(
+        await by.setConnectorInterval(plugin.name, { every_minutes: 20 }),
+      );
+      refusedForScope(await by.clearConnectorInterval(plugin.name));
+    }
+    expect((await control(plugin.name)).run_every_minutes_set).toBeNull();
+
+    const missing = `absent-${fresh()}`;
+    for (const answer of [
+      await interval(missing, 20),
+      await owner.clearConnectorInterval(missing),
+    ]) {
+      expect(answer.status).toBe(404);
+      expect(answer.error?.error.code).toBe("plugin_not_found");
+    }
+    const part = fresh();
+    const bare = connectorBundle({
+      name: `bare-${part}`,
+      source: `bare${part}`,
+      issue: `bare${part}.issue`,
+      comment: `bare${part}.comment`,
+      ticket: "",
+    });
+    delete bare.connector;
+    expect((await owner.installPlugin(bare)).status).toBe(201);
+    for (const answer of [
+      await interval(`bare-${part}`, 20),
+      await owner.clearConnectorInterval(`bare-${part}`),
+    ]) {
+      expect(answer.status).toBe(404);
+      expect(answer.error?.error.code).toBe("plugin_connector_not_found");
+    }
+  });
+
+  it("audits setting and clearing an interval", async () => {
+    const plugin = await installed(owner);
+    await interval(plugin.name, 45);
+    await owner.clearConnectorInterval(plugin.name);
+    for (const action of ["connector.interval", "connector.interval_clear"]) {
+      const entries = await owner.listAudit({
+        action,
+        resource_id: plugin.name,
+      });
+      expect(entries.status, JSON.stringify(entries.error)).toBe(200);
+      expect(entries.data.data, action).toHaveLength(1);
+      expect(entries.data.data[0]).toMatchObject({
+        action,
+        resource_type: "plugin",
+        resource_id: plugin.name,
+      });
+    }
+  });
+
+  it("keeps the owner's interval through a newer version, follows a newer default where none is chosen, and drops the choice with the plugin", async () => {
+    const chosen = await installed(owner);
+    const unchosen = await installed(owner);
+    await interval(chosen.name, 90);
+
+    for (const plugin of [chosen, unchosen]) {
+      const updated = await newerVersion(plugin, 120);
+      expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    }
+    expect(await control(chosen.name)).toMatchObject({
+      run_every_minutes: 90,
+      run_every_minutes_default: 120,
+      run_every_minutes_set: 90,
+    });
+    expect(await control(unchosen.name)).toMatchObject({
+      run_every_minutes: 120,
+      run_every_minutes_default: 120,
+      run_every_minutes_set: null,
+    });
+
+    const refused = await newerVersion(unchosen, 4, "1.2.0");
+    expect(refused.status, JSON.stringify(refused.error)).toBe(400);
+    expect(errorPaths(refused)).toContain("connector.runs.every_minutes");
+    expect((await control(unchosen.name)).run_every_minutes).toBe(120);
+
+    const dropped = await newerVersion(unchosen, undefined, "1.2.0");
+    expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
+    expect((await control(unchosen.name)).run_every_minutes).toBe(15);
+
+    expect((await owner.removePlugin(chosen.name)).status).toBe(200);
+    expect((await owner.installPlugin(connectorBundle(chosen))).status).toBe(
+      201,
+    );
+    expect(await control(chosen.name)).toMatchObject({
+      run_every_minutes: 15,
+      run_every_minutes_set: null,
+    });
   });
 });
 
@@ -894,6 +1147,7 @@ describe("an archive", () => {
   it("carries no pause, run request or preview in an archive, and a restore leaves the connector running with none", async () => {
     const plugin = await installed(owner);
     await acted(plugin.name, "run");
+    await interval(plugin.name, 45);
     const preview = await previewed(plugin.name, { kind: "issue" });
     const asked = await owner.exportArchive({ state: "any" });
     expect(asked.status).toBe(200);
@@ -915,6 +1169,7 @@ describe("an archive", () => {
       const text = JSON.stringify(lines);
       expect(text).not.toContain("run_requested_at");
       expect(text).not.toContain('"paused"');
+      expect(text).not.toContain("every_minutes");
       expect(text).not.toContain(preview.id);
     }
 
@@ -923,6 +1178,8 @@ describe("an archive", () => {
     expect(await control(plugin.name, local(destination))).toMatchObject({
       paused: false,
       run_requested_at: null,
+      run_every_minutes: 15,
+      run_every_minutes_set: null,
       previews: 0,
     });
   });

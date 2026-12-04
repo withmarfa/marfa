@@ -1990,11 +1990,11 @@ If the bundle a release serves has another SHA-256 than its `plugins.json` lists
 
 ### `cli/plugins-check-judges`
 
-When `marfa plugins check` is given a source folder, the CLI MUST report every problem installing its bundle would be refused for, with no server: each problem of `plugin.json` with its path, each edge type as installing judges it (`plugins/install-edge-conflict`, `plugins/install-edge-refused`) against the shipped edge types and the folder's own, and each file in `types/` as `cli/types-check-judges` reports it, except that a type under `common` is taken and a type under `core`, `system`, `marfa`, `app` or `user` is refused `forbidden`, each `default_mapping` of its connector's kinds as installing judges it (`plugins/connector-default-mapping`) against the shipped types and the folder's own, and its connector's `edge_types` as installing judges them (`plugins/connector-edge-types`) against the shipped edge types and the folder's own.
+When `marfa plugins check` is given a source folder, the CLI MUST report every problem installing its bundle would be refused for, with no server: each problem of `plugin.json` with its path, each edge type as installing judges it (`plugins/install-edge-conflict`, `plugins/install-edge-refused`) against the shipped edge types and the folder's own, and each file in `types/` as `cli/types-check-judges` reports it, except that a type under `common` is taken and a type under `core`, `system`, `marfa`, `app` or `user` is refused `forbidden`, its connector's `runs.every_minutes` as installing judges it (`plugins/connector-interval`), each `default_mapping` of its connector's kinds as installing judges it (`plugins/connector-default-mapping`) against the shipped types and the folder's own, and its connector's `edge_types` as installing judges them (`plugins/connector-edge-types`) against the shipped edge types and the folder's own.
 
 **Reason:** the plugins repository checks a plugin as installing will, while `marfa types check` keeps judging as `POST /types` does.
 
-**Tests:** `device/plugins-check.test.ts › judges a source folder as installing would: takes common.ticket, which types check refuses, and refuses user.ticket, which types check takes`, `› refuses an edge type that redefines a shipped one, or names a shipped edge as its reverse, as installing does`, `› refuses a connector default mapping from a field its type lacks, as installing does`, `› refuses a connector edge type that is unknown, named twice or on a system type, as installing does`, `› refuses a connector code that is not https, or a sha256 that is not 64 hex characters, as installing does`.
+**Tests:** `device/plugins-check.test.ts › judges a source folder as installing would: takes common.ticket, which types check refuses, and refuses user.ticket, which types check takes`, `› refuses an edge type that redefines a shipped one, or names a shipped edge as its reverse, as installing does`, `› refuses a connector default mapping from a field its type lacks, as installing does`, `› refuses a connector edge type that is unknown, named twice or on a system type, as installing does`, `› refuses a connector code that is not https, or a sha256 that is not 64 hex characters, as installing does`, `› refuses a connector's runs.every_minutes that is not a whole number from 5 to 1440, as installing does`.
 
 ### `cli/plugins-file-name`
 
@@ -2073,6 +2073,14 @@ When `marfa plugins remove` removes a plugin with a connector, the CLI MUST prin
 When `marfa plugins pause`, `marfa plugins resume`, `marfa plugins run` or `marfa plugins status` is given a plugin, the CLI MUST send `POST /plugins/{name}/connector/pause`, `POST /plugins/{name}/connector/resume`, `POST /plugins/{name}/connector/run` or `GET /plugins/{name}/connector`, and print the connector's state the server answers.
 
 **Tests:** `cli/connector-control.test.ts › pauses, resumes and runs a connector now, and shows what the owner chose`.
+
+### `cli/plugins-interval`
+
+When `marfa plugins interval` is given a plugin and a number of minutes, or a plugin and `--default`, the CLI MUST send `PUT /plugins/{name}/connector/interval` with that number as `every_minutes`, or `DELETE /plugins/{name}/connector/interval`, print the connector's state the server answers with the interval in force and whether it is the plugin's default or the owner's choice, and leave a number the server refuses to the server's refusal.
+
+**Reason:** the bounds are the server's (`plugins/interval-invalid`), so the CLI keeps no copy of them.
+
+**Tests:** `cli/connector-control.test.ts › sets how often a connector runs, clears it back to the plugin's default, shows which is in force, and prints the server's refusal of a number out of range`.
 
 ### `cli/plugins-preview-draft`
 

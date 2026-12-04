@@ -375,6 +375,51 @@ describe("the connector section", () => {
     expect(taken.data.connector).toEqual(connector);
   });
 
+  it("refuses 400 validation_error a connector's runs.every_minutes that is not a whole number from 5 to 1440, naming its path and installing nothing, and installs it at both bounds", async () => {
+    const part = fresh();
+    const root = `every${part}`;
+    const type = `${root}.entry`;
+    const source = `every-${part}`;
+    const name = `every-${part}`;
+    const runs = (every: unknown) => ({ on: "host", every_minutes: every });
+    const cases: [string, unknown][] = [
+      ["text", "30"],
+      ["a fraction", 30.5],
+      ["below the bound", 4],
+      ["past the bound", 1441],
+      ["zero", 0],
+      ["negative", -15],
+      ["null", null],
+      ["a boolean", true],
+      ["an object", {}],
+    ];
+    for (const [label, every] of cases) {
+      const refused = await owner.installPlugin(
+        connectorBundle(name, root, source, {
+          connector: connectorSection(type, source, { runs: runs(every) }),
+        }),
+      );
+      expect(refused.status, label).toBe(400);
+      expect(refused.error?.error.code, label).toBe("validation_error");
+      expect(errorPaths(refused), label).toEqual([
+        "connector.runs.every_minutes",
+      ]);
+      expect((await owner.getPlugin(name)).status, label).toBe(404);
+    }
+    // The witness: the same bundle installs at the bounds and with none declared.
+    for (const every of [5, 1440, undefined]) {
+      const connector = connectorSection(type, source, {
+        runs: every === undefined ? { on: "host" } : runs(every),
+      });
+      const taken = await owner.installPlugin(
+        connectorBundle(name, root, source, { connector }),
+      );
+      expect(taken.status, JSON.stringify(taken.error)).toBeLessThan(300);
+      expect(taken.data.connector).toEqual(connector);
+      expect((await owner.removePlugin(name)).status).toBe(200);
+    }
+  });
+
   it("answers a connector's code unchanged to its host, and takes a newer version that changes or drops it", async () => {
     const part = fresh();
     const root = `hostcode${part}`;

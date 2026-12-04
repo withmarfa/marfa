@@ -508,7 +508,7 @@ When the credential requesting `GET /export?format=archive` holds `connectors.ma
 
 ### `archive/connector-control-not-carried`
 
-The server MUST NOT carry in an archive whether a plugin's connector is paused, its `run_requested_at` or its mapping previews.
+The server MUST NOT carry in an archive whether a plugin's connector is paused, its `run_requested_at`, the interval its owner chose or its mapping previews.
 
 **Reason:** they are the connector's working state, which a restored connector starts afresh.
 
