@@ -4,6 +4,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import { operatorOf } from "../../utils/moved-clock.js";
 import { DISK_ONLY, ownObjectStore } from "../../utils/own-blob-server.js";
@@ -30,11 +31,10 @@ const EVERY_INSTANCE = [
 /** A receiver that nothing listens at: the listing is read, no heartbeat is. */
 const RECEIVER = { MARFA_HEARTBEAT_URL: "http://127.0.0.1:9/heartbeat" };
 
-const servers: FreshServer[] = [];
 const folders: string[] = [];
 
 afterAll(async () => {
-  await Promise.all(servers.map((server) => server.stop()));
+  await stopFreshServers();
   for (const folder of folders)
     rmSync(folder, { recursive: true, force: true });
 }, FRESH_SERVER_TIMEOUT_MS);
@@ -44,7 +44,6 @@ async function listed(
   settings: Record<string, string>,
 ): Promise<{ names: string[]; server: FreshServer }> {
   const server = await bootFreshServer(label, settings);
-  servers.push(server);
   const listing = await operatorOf(server).listHousekeeping();
   expect(listing.status).toBe(200);
   return { names: listing.data.data.map((row) => row.name).sort(), server };

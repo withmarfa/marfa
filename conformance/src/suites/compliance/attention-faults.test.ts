@@ -16,6 +16,7 @@ import {
   type Received,
   type Receiver,
 } from "../../utils/webhook-receiver.js";
+import { collectToSentinel } from "../../utils/sentinel.js";
 
 // Boots a server of its own: the list is the instance's, and a fault fails writes for everyone.
 let server: FreshServer;
@@ -104,13 +105,6 @@ const attentionTo = (events: SseEvent[], reference: string) =>
         ?.reference === reference,
   );
 
-const created = (events: SseEvent[], id: string) =>
-  events.some(
-    (event) =>
-      event.event === "item.created" &&
-      (event.data as { item?: { id?: string } }).item?.id === id,
-  );
-
 it(
   "lists a fault once for where it happened, with a fixed description, counting each time it happens",
   // The fault stays listed, so a second run would find nothing new to announce.
@@ -148,12 +142,7 @@ it(
           },
         ]);
         const sentinel = (await writeNote()).id;
-        const rest = await collectUntil(
-          held,
-          (events) => created(events, sentinel),
-          "the sentinel note",
-          signal,
-        );
+        const rest = await collectToSentinel(held, sentinel, signal);
         expect(attentionTo(rest.events, reference)).toEqual([]);
       },
     );

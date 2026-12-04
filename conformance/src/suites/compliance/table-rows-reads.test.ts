@@ -10,6 +10,7 @@ import {
   cleanup,
 } from "../../utils/setup.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -72,6 +73,41 @@ async function put(
   const res = await client.writeRows(item, "spend", { operations });
   expect(res.status, JSON.stringify(res.error)).toBe(200);
   return res.data;
+}
+
+/** Runs `table-row-cleanup` until a run started after `since` has ended well, telling `seen` each such run met on the way. */
+async function cleanedUp(
+  since: string,
+  signal: AbortSignal,
+  seen: (started: string, result: unknown) => void = () => undefined,
+): Promise<void> {
+  const management = getManagementClient();
+  let asked = false;
+  await pollUntil(
+    "table-row-cleanup to finish a run",
+    async () => {
+      const job = (await management.listHousekeeping()).data.data.find(
+        (row) => row.name === "table-row-cleanup",
+      );
+      if (job?.last_started_at && job.last_started_at > since) {
+        seen(job.last_started_at, job.last_result);
+        if (
+          job.last_finished_at &&
+          job.last_finished_at >= job.last_started_at &&
+          !job.running_since
+        ) {
+          expect(job.last_outcome).toBe("succeeded");
+          return true;
+        }
+      }
+      if (!asked && !job?.running_since) {
+        asked = (await management.runHousekeeping("table-row-cleanup")).ok;
+      }
+      return undefined;
+    },
+    signal,
+    20,
+  );
 }
 
 describe("reading rows", () => {
@@ -1285,7 +1321,9 @@ describe("sorting by a table's order", () => {
     expect(shown.values.about).toBe(target.data.item.id);
   });
 
-  it("sorts by a new order at once, while table-row-cleanup rewrites the kept order of a large table", async () => {
+  it("sorts by a new order at once, while table-row-cleanup rewrites the kept order of a large table", async ({
+    signal,
+  }) => {
     const columns = { rank: { type: "integer" }, label: { type: "string" } };
     const { type, item, table } = await ordered(columns, "rank");
     const count = 1_500;
@@ -1342,30 +1380,7 @@ describe("sorting by a table's order", () => {
     await sorted();
 
     // The change brings the job forward, so the scheduler may run it before this fixture asks.
-    const management = getManagementClient();
-    const deadline = Date.now() + 60_000;
-    let asked = false;
-    for (;;) {
-      const job = (await management.listHousekeeping()).data.data.find(
-        (row) => row.name === "table-row-cleanup",
-      );
-      if (
-        job?.last_started_at &&
-        job.last_started_at > changedAt &&
-        job.last_finished_at &&
-        job.last_finished_at >= job.last_started_at &&
-        !job.running_since
-      ) {
-        expect(job.last_outcome).toBe("succeeded");
-        break;
-      }
-      if (!asked && !job?.running_since) {
-        asked = (await management.runHousekeeping("table-row-cleanup")).ok;
-      } else {
-        await new Promise((r) => setTimeout(r, 100));
-      }
-      expect(Date.now()).toBeLessThan(deadline);
-    }
+    await cleanedUp(changedAt, signal);
     await sorted();
   });
 
@@ -1419,7 +1434,9 @@ describe("sorting by a table's order", () => {
     }
   });
 
-  it("rewrites the kept order of many small tables mostly in table-row-cleanup, sorting every page right meanwhile", async () => {
+  it("rewrites the kept order of many small tables mostly in table-row-cleanup, sorting every page right meanwhile", async ({
+    signal,
+  }) => {
     const columns = { rank: { type: "integer" }, label: { type: "string" } };
     const { type, item: first, table } = await ordered(columns, "rank");
     const items = [first];
@@ -1474,37 +1491,10 @@ describe("sorting by a table's order", () => {
     expect(moved.status, JSON.stringify(moved.error)).toBe(200);
     await sorted();
 
-    const management = getManagementClient();
-    const deadline = Date.now() + 60_000;
     const runs = new Map<string, number>();
-    let asked = false;
-    for (;;) {
-      const job = (await management.listHousekeeping()).data.data.find(
-        (row) => row.name === "table-row-cleanup",
-      );
-      if (job?.last_started_at && job.last_started_at > changedAt) {
-        runs.set(
-          job.last_started_at,
-          (job.last_result as { reordered: number }).reordered,
-        );
-      }
-      if (
-        job?.last_started_at &&
-        job.last_started_at > changedAt &&
-        job.last_finished_at &&
-        job.last_finished_at >= job.last_started_at &&
-        !job.running_since
-      ) {
-        expect(job.last_outcome).toBe("succeeded");
-        break;
-      }
-      if (!asked && !job?.running_since) {
-        asked = (await management.runHousekeeping("table-row-cleanup")).ok;
-      } else {
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      expect(Date.now()).toBeLessThan(deadline);
-    }
+    await cleanedUp(changedAt, signal, (started, result) => {
+      runs.set(started, (result as { reordered: number }).reordered);
+    });
     // The type write rewrites at most one page of rows itself and leaves the rest to the job.
     const left = [...runs.values()].reduce((sum, n) => sum + n, 0);
     expect(left).toBeGreaterThanOrEqual(items.length * rows - 1_000);

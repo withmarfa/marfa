@@ -9,9 +9,10 @@ import {
 } from "../../utils/fresh-server.js";
 import { controlRequest } from "../../utils/control-request.js";
 import type { SseEvent } from "../../utils/sse.js";
-import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
+import { withStreamAtCursor } from "../../utils/stream.js";
 import { waitFor } from "../../utils/wait.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { collectToSentinel, writeSentinel } from "../../utils/sentinel.js";
 
 // Boots a server of its own: the attention list is the instance's own.
 let server: FreshServer;
@@ -55,35 +56,12 @@ async function check(): Promise<void> {
   expect(listed.status).toBe(200);
 }
 
-async function sentinel(): Promise<string> {
-  const response = await fetch(`${server.apiUrl}/items`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${writer}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      type: "core.note",
-      properties: { title: `sentinel ${randomUUID()}` },
-    }),
-  });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { item: { id: string } }).item.id;
-}
-
 const attentionTo = (events: SseEvent[], reference: string) =>
   events.filter(
     (event) =>
       event.event === "attention.raised" &&
       (event.data as { attention?: { reference?: string } }).attention
         ?.reference === reference,
-  );
-
-const created = (events: SseEvent[], id: string) =>
-  events.some(
-    (event) =>
-      event.event === "item.created" &&
-      (event.data as { item?: { id?: string } }).item?.id === id,
   );
 
 it("sends a new attention entry once on the stream of a credential holding instance.read, and to no other", async ({
@@ -109,13 +87,8 @@ it("sends a new attention entry once on the stream of a credential holding insta
           await check();
           const second = await ending();
           await check();
-          const last = await sentinel();
-          const seen = await collectUntil(
-            held,
-            (events) => created(events, last),
-            "the sentinel note",
-            signal,
-          );
+          const last = await writeSentinel(server.apiUrl, writer);
+          const seen = await collectToSentinel(held, last, signal);
           const firstFrames = attentionTo(seen.events, first.id);
           expect(firstFrames).toHaveLength(1);
           expect(attentionTo(seen.events, second.id)).toHaveLength(1);
@@ -128,12 +101,7 @@ it("sends a new attention entry once on the stream of a credential holding insta
               (firstFrames[0]!.data as { attention: object }).attention,
             ).sort(),
           ).toEqual(["description", "kind", "reference"]);
-          const elsewhere = await collectUntil(
-            without,
-            (events) => created(events, last),
-            "the sentinel note",
-            signal,
-          );
+          const elsewhere = await collectToSentinel(without, last, signal);
           expect(
             elsewhere.events.filter(
               (event) => event.event === "attention.raised",
@@ -163,21 +131,11 @@ it("sends no attention entry on a stream that names a type", async ({
         async (whole) => {
           const key = await ending();
           await check();
-          const last = await sentinel();
+          const last = await writeSentinel(server.apiUrl, writer);
           // The witness: the same credential's unfiltered stream gets it.
-          const seen = await collectUntil(
-            whole,
-            (events) => created(events, last),
-            "the sentinel note",
-            signal,
-          );
+          const seen = await collectToSentinel(whole, last, signal);
           expect(attentionTo(seen.events, key.id)).toHaveLength(1);
-          const narrowed = await collectUntil(
-            filtered,
-            (events) => created(events, last),
-            "the sentinel note",
-            signal,
-          );
+          const narrowed = await collectToSentinel(filtered, last, signal);
           expect(attentionTo(narrowed.events, key.id)).toEqual([]);
         },
       ),
@@ -207,13 +165,8 @@ it("announces an entry from the attention-check job when nobody reads the list",
         outcome: "succeeded",
         result: { raised: 1 },
       });
-      const last = await sentinel();
-      const seen = await collectUntil(
-        stream,
-        (events) => created(events, last),
-        "the sentinel note",
-        signal,
-      );
+      const last = await writeSentinel(server.apiUrl, writer);
+      const seen = await collectToSentinel(stream, last, signal);
       expect(attentionTo(seen.events, key.id)).toHaveLength(1);
     },
   );
@@ -313,13 +266,8 @@ it("sends an entry's kind, reference and a fixed description, never the path the
             (entry) => entry.kind === "backup" && entry.reference === "store",
           );
           expect(store?.description).toContain(backups);
-          const last = await sentinel();
-          const seen = await collectUntil(
-            stream,
-            (events) => created(events, last),
-            "the sentinel note",
-            signal,
-          );
+          const last = await writeSentinel(server.apiUrl, writer);
+          const seen = await collectToSentinel(stream, last, signal);
           const frames = attentionTo(seen.events, "store");
           expect(frames).toHaveLength(1);
           const sent = (
@@ -382,13 +330,8 @@ it(
         await server.clearFault("hold:write");
         expect((await older.answer).status).toBe(200);
 
-        const last = await sentinel();
-        const seen = await collectUntil(
-          stream,
-          (events) => created(events, last),
-          "the sentinel note",
-          signal,
-        );
+        const last = await writeSentinel(server.apiUrl, writer);
+        const seen = await collectToSentinel(stream, last, signal);
         expect(attentionTo(seen.events, kept.id)).toHaveLength(1);
         expect(attentionTo(seen.events, gone.id)).toEqual([]);
       },
@@ -414,7 +357,7 @@ it(
         renameSync(backups, away);
         try {
           // A change since the last backup, so the job puts one rather than finding nothing new.
-          await sentinel();
+          await writeSentinel(server.apiUrl, writer);
           const ran = await controlRequest(
             server.controlSocket,
             "/housekeeping/backup/run",
@@ -441,13 +384,8 @@ it(
               reference: "Health",
             }),
           );
-          const last = await sentinel();
-          const seen = await collectUntil(
-            stream,
-            (events) => created(events, last),
-            "the sentinel note",
-            signal,
-          );
+          const last = await writeSentinel(server.apiUrl, writer);
+          const seen = await collectToSentinel(stream, last, signal);
           expect(attentionTo(seen.events, "Health")).toHaveLength(1);
           expect(
             attentionTo(seen.events, "backup").filter(

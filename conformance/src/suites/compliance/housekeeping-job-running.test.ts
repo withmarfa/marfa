@@ -11,6 +11,7 @@ import {
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own, because the receiver is a setting: it takes the heartbeat request and never answers, so the boot's run stays open.
 let server: FreshServer | undefined;
@@ -75,14 +76,17 @@ async function listedHeartbeat(): Promise<{ running_since: string | null }> {
 }
 
 describe("POST /housekeeping/{name}/run while the job is in the middle of a run", () => {
-  it("answers 409 housekeeping_job_running, and runs once the earlier run has ended", async () => {
+  it("answers 409 housekeeping_job_running, and runs once the earlier run has ended", async ({
+    signal,
+  }) => {
     // The scheduler starts the heartbeat on its own at boot, and the receiver
     // holds that request, so the run is in the middle of its work.
-    const deadline = Date.now() + 60_000;
-    while (received === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    expect(received, "the scheduler never started the heartbeat").toBe(1);
+    await pollUntil(
+      "the scheduler to start the heartbeat",
+      () => (received > 0 ? true : undefined),
+      signal,
+    );
+    expect(received).toBe(1);
     expect((await listedHeartbeat()).running_since).not.toBeNull();
 
     const refused = await runHeartbeat();
@@ -100,11 +104,14 @@ describe("POST /housekeeping/{name}/run while the job is in the middle of a run"
     // the refusal was the overlap and not the job or the door.
     answerAtOnce = true;
     for (const response of held.splice(0)) response.writeHead(204).end();
-    let ended = await runHeartbeat();
-    for (let attempt = 0; attempt < 200 && ended.status === 409; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      ended = await runHeartbeat();
-    }
+    const ended = await pollUntil(
+      "a run to be admitted",
+      async () => {
+        const answer = await runHeartbeat();
+        return answer.status === 409 ? undefined : answer;
+      },
+      signal,
+    );
     expect(ended.status).toBe(200);
     expect(await ended.json()).toMatchObject({
       name: "heartbeat",
@@ -112,15 +119,18 @@ describe("POST /housekeeping/{name}/run while the job is in the middle of a run"
     });
     expect((await listedHeartbeat()).running_since).toBeNull();
   });
-  it("runs another job while one is held, and lists when the held run started", async () => {
+  it("runs another job while one is held, and lists when the held run started", async ({
+    signal,
+  }) => {
     answerAtOnce = false;
     const before = received;
     const heldRun = runHeartbeat();
-    const deadline = Date.now() + 10_000;
-    while (received === before && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    expect(received, "the run never reached the receiver").toBe(before + 1);
+    await pollUntil(
+      "the run to reach the receiver",
+      () => (received > before ? true : undefined),
+      signal,
+    );
+    expect(received).toBe(before + 1);
     const runningSince = (await listedHeartbeat()).running_since;
     expect(runningSince).not.toBeNull();
 
@@ -133,25 +143,27 @@ describe("POST /housekeeping/{name}/run while the job is in the middle of a run"
     );
     expect(other.status).toBe(200);
 
-    let dueRan = false;
-    const dueBy = Date.now() + 15_000;
-    while (!dueRan && Date.now() < dueBy) {
-      const listed = await fetch(`${server!.apiUrl}/housekeeping`, {
-        headers: { Authorization: `Bearer ${server!.managementKey}` },
-      });
-      const rows = (
-        (await listed.json()) as {
-          data: { name: string; last_started_at: string | null }[];
-        }
-      ).data;
-      const started = rows.find(
-        (job) => job.name === "feed-expiry",
-      )?.last_started_at;
-      dueRan =
-        started != null && Date.parse(started) > Date.parse(runningSince!);
-      if (!dueRan) await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    expect(dueRan, "no due job ran while the heartbeat was held").toBe(true);
+    await pollUntil(
+      "a due job to run while the heartbeat is held",
+      async () => {
+        const listed = await fetch(`${server!.apiUrl}/housekeeping`, {
+          headers: { Authorization: `Bearer ${server!.managementKey}` },
+        });
+        const rows = (
+          (await listed.json()) as {
+            data: { name: string; last_started_at: string | null }[];
+          }
+        ).data;
+        const started = rows.find(
+          (job) => job.name === "feed-expiry",
+        )?.last_started_at;
+        return started != null &&
+          Date.parse(started) > Date.parse(runningSince!)
+          ? true
+          : undefined;
+      },
+      signal,
+    );
     expect((await listedHeartbeat()).running_since).toBe(runningSince);
 
     answerAtOnce = true;

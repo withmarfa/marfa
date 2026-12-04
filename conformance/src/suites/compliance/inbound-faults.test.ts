@@ -19,6 +19,7 @@ import {
 import { controlRequest } from "../../utils/control-request.js";
 import { idOf, send } from "../../utils/inbound-sender.js";
 import { DAY_MS, QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // The target fails the statement through `fail:inbound-receipt` and `fail:inbound-cleanup`, so the receipt's content is among the bound values.
 let server: FreshServer;
@@ -61,9 +62,6 @@ async function endpoint() {
   };
 }
 
-const firedCount = async (name: string) =>
-  (await server.faults()).find((fault) => fault.name === name)?.fired;
-
 describe("a run of inbound-delivery-cleanup that fails while it removes deliveries", () => {
   it("keeps every delivery it was removing, with its body, and removes them on the run after", async () => {
     const { client, id, path } = await endpoint();
@@ -99,7 +97,7 @@ describe("a run of inbound-delivery-cleanup that fails while it removes deliveri
     await server.setFault("fail:inbound-cleanup");
     const failed = await operator().runHousekeeping("inbound-delivery-cleanup");
     // The witness that the fault ended the run after it chose what to remove.
-    expect(await firedCount("fail:inbound-cleanup")).toBe(1);
+    expect(await faultFired(server, "fail:inbound-cleanup")).toBe(1);
     expect(failed.status).toBe(200);
     expect(failed.data.outcome).toBe("failed");
     expect(await kept()).toEqual(
@@ -170,7 +168,7 @@ describe("a receipt whose storing fails on a database fault", () => {
     const requestId = String(refused.headers["x-request-id"]);
     expect(requestId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
     expect(requestId).not.toBe(callerId);
-    expect(await firedCount("fail:inbound-receipt")).toBe(1);
+    expect(await faultFired(server, "fail:inbound-receipt")).toBe(1);
     const listed = await client.listInboundDeliveries(id, {
       state: "any",
       limit: 200,

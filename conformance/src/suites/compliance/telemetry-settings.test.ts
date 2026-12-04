@@ -5,36 +5,36 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import { startFaultSinks, type FaultSinks } from "../../utils/fault-sinks.js";
 import { clientsFor, everythingClient } from "../../utils/own-blob-server.js";
 
 // A server of its own for each case, with a receiver the fixture runs. A stop sends what the server holds, so each case reads what arrived once the server has stopped; a change drops what was queued before it, so each counts only what arrived after its change was answered.
-const started: { stop(): Promise<void> }[] = [];
+const receivers: { close(): Promise<void> }[] = [];
 
 afterEach(async () => {
-  for (const one of started.splice(0).reverse()) await one.stop();
+  await stopFreshServers();
+  for (const sinks of receivers.splice(0)) await sinks.close();
 }, 3 * FRESH_SERVER_TIMEOUT_MS);
 
 const BUDGET = 3 * FRESH_SERVER_TIMEOUT_MS;
 
 async function receiver(): Promise<FaultSinks> {
   const sinks = await startFaultSinks();
-  started.push({ stop: () => sinks.close() });
+  receivers.push(sinks);
   return sinks;
 }
 
-async function boot(
+function boot(
   name: string,
   env: Record<string, string> = {},
 ): Promise<FreshServer> {
-  const server = await bootFreshServer(name, {
+  return bootFreshServer(name, {
     // Every trace, so a request that succeeds is exported too.
     MARFA_OTEL_SAMPLE_RATIO: "1",
     ...env,
   });
-  started.push(server);
-  return server;
 }
 
 async function configure(

@@ -19,6 +19,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import {
   objectStoreProxy,
@@ -39,7 +40,6 @@ interface Arranged {
 }
 
 let proxy: ObjectStoreProxy;
-const servers: FreshServer[] = [];
 
 beforeAll(async () => {
   ownObjectStore();
@@ -47,7 +47,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const server of servers) await server.stop();
+  await stopFreshServers();
   await proxy?.close();
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -89,7 +89,6 @@ async function twoBackups(): Promise<Arranged> {
     MARFA_BACKUP_INTERVAL_SECONDS: "0",
     MARFA_TEST_TUNING: "blob_read_idle_ms=2000",
   });
-  servers.push(server);
   const bucket = bucketAt(store.MARFA_OBJECT_STORE_PREFIX!);
   const instance = await instanceIdOf(server);
   const backedUp = async (title: string) => {

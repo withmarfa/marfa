@@ -672,11 +672,11 @@ describe("the connector's own settings", () => {
     expect(entry(reread, "token").value).toBe(secret);
   });
 
+  // A failed try can leave the hold armed, which a retry would meet.
   it(
     "refuses the connector's settings 401 when its key is revoked while the read waits",
     { retry: 0 },
     async () => {
-      // A failed try can leave the hold armed, which a retry would meet.
       const name = `waiting-${fresh()}`;
       await installed(owner, name);
       expect(

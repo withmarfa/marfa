@@ -12,6 +12,7 @@ import {
   tapStream,
   type StreamTap,
 } from "../../utils/stream-tap.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // Failure faults act once; hold faults stay armed until cleared.
 
@@ -59,10 +60,6 @@ const named =
   (events: SseEvent[]): boolean =>
     events.some((event) => event.event === name);
 
-async function fired(name: string): Promise<number | undefined> {
-  return (await server.faults()).find((fault) => fault.name === name)?.fired;
-}
-
 function incomplete(events: SseEvent[]): { reason: string; cursor: unknown } {
   const frame = events.find((event) => event.event === "stream_incomplete");
   expect(frame, "the stream did not say it was incomplete").toBeDefined();
@@ -106,7 +103,7 @@ describe("a stream whose read of the log fails", () => {
       reason: "read_failed",
       cursor: null,
     });
-    expect(await fired("fail:stream-head")).toBe(1);
+    expect(await faultFired(server, "fail:stream-head")).toBe(1);
 
     const again = await open();
     await again.until(named("stream_live"), "the same stream live");
@@ -127,7 +124,7 @@ describe("a stream whose read of the log fails", () => {
       reason: "read_failed",
       cursor: null,
     });
-    expect(await fired("fail:stream-replay")).toBe(1);
+    expect(await faultFired(server, "fail:stream-replay")).toBe(1);
 
     const again = await open({ lastEventId: before });
     const events = await again.until(named("stream_live"), "the replay done");
@@ -145,7 +142,7 @@ describe("a stream whose read of the log fails", () => {
       "stream_incomplete",
     ]);
     expect(incomplete(tap.events).reason).toBe("read_failed");
-    expect(await fired("fail:stream-credential")).toBe(1);
+    expect(await faultFired(server, "fail:stream-credential")).toBe(1);
 
     const again = await open({ lastEventId: before });
     const events = await again.until(named("stream_live"), "the replay done");
@@ -166,7 +163,7 @@ describe("a live stream that cannot go on delivering", () => {
       cursor: null,
     });
     expect(tap.events.some(announces(sent))).toBe(false);
-    expect(await fired("fail:stream-credential")).toBe(1);
+    expect(await faultFired(server, "fail:stream-credential")).toBe(1);
 
     const head = await streamHead(server.apiUrl, server.workingKey);
     const again = await open({ lastEventId: String(BigInt(head) - 1n) });
@@ -184,6 +181,6 @@ describe("a live stream that cannot go on delivering", () => {
     expect(
       tap.events.filter((event) => event.event !== "stream_incomplete"),
     ).toHaveLength(2);
-    expect(await fired("fail:stream-credential")).toBe(1);
+    expect(await faultFired(server, "fail:stream-credential")).toBe(1);
   }, 60_000);
 });

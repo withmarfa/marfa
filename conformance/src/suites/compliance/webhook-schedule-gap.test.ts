@@ -8,7 +8,7 @@ import {
   serverOutput,
 } from "../../utils/fresh-server.js";
 import { streamHead } from "../../utils/stream-tap.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -124,8 +124,6 @@ beforeAll(async () => {
   });
   expect(created.status, JSON.stringify(created.error)).toBe(201);
   webhookId = created.data.id;
-  await write(3);
-  await caughtUp();
 }, FRESH_SERVER_TIMEOUT_MS);
 
 afterAll(async () => {
@@ -175,11 +173,11 @@ async function queued(): Promise<number> {
   return listed.data.data.length;
 }
 
-async function caughtUp(): Promise<void> {
-  await waitFor(
+async function caughtUp(signal: AbortSignal): Promise<void> {
+  await pollUntil(
     `all ${String(written)} notes to be delivered`,
-    async () => (sent().length >= written ? true : undefined),
-    30_000,
+    () => (sent().length >= written ? true : undefined),
+    signal,
   );
   expect(new Set(sent()).size, sent().join(",")).toBe(written);
   expect(sent()).toHaveLength(written);
@@ -224,7 +222,11 @@ const gaps: readonly {
 ];
 
 describe("the place the server keeps in the event log for webhooks", () => {
-  it("reports a place the log cannot account for as an unhandled fault, and queues nothing past it", async () => {
+  it("reports a place the log cannot account for as an unhandled fault, and queues nothing past it", async ({
+    signal,
+  }) => {
+    await write(3);
+    await caughtUp(signal);
     for (const gap of gaps) {
       // The witness, before each gap: every event so far was queued and
       // sent, with no fault reported.
@@ -236,10 +238,10 @@ describe("the place the server keeps in the event log for webhooks", () => {
       await server!.setFault(fault);
       await write(gap.writes);
       await wake();
-      await waitFor(
+      await pollUntil(
         `a fault report with the position ${gap.name}`,
         async () => ((await unhandled()) > reported ? true : undefined),
-        30_000,
+        signal,
       );
       expect(await queued(), `with the position ${gap.name}`).toBe(
         queuedBefore,
@@ -247,7 +249,7 @@ describe("the place the server keeps in the event log for webhooks", () => {
 
       await server!.clearFault(fault.split("=")[0]);
       await wake();
-      await caughtUp();
+      await caughtUp(signal);
     }
   });
 });

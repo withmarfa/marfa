@@ -12,6 +12,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import {
   objectStoreProxy,
@@ -31,30 +32,26 @@ const YEAR_SECONDS = "31536000";
 const ARCHIVED = { status: 403, code: "InvalidObjectState" };
 
 let proxy: ObjectStoreProxy;
-const servers: FreshServer[] = [];
-
 beforeAll(async () => {
   ownObjectStore();
   proxy = await objectStoreProxy(process.env.MARFA_OBJECT_STORE_ENDPOINT!);
 });
 
 afterAll(async () => {
-  for (const server of servers) await server.stop();
+  await stopFreshServers();
   await proxy?.close();
 }, FRESH_SERVER_TIMEOUT_MS);
 
-async function booted(
+function booted(
   name: string,
   store: Record<string, string>,
   interval = "0",
 ): Promise<FreshServer> {
-  const server = await bootFreshServer(name, {
+  return bootFreshServer(name, {
     ...store,
     MARFA_OBJECT_STORE_ENDPOINT: proxy.endpoint,
     MARFA_BACKUP_INTERVAL_SECONDS: interval,
   });
-  servers.push(server);
-  return server;
 }
 
 function archive(key: string): void {

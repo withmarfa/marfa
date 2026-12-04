@@ -11,6 +11,7 @@ import {
   trackType,
   trackWebhook,
 } from "../../utils/setup.js";
+import { pollUntil } from "../../utils/wait.js";
 import {
   ADMIN_TOOLS,
   ADMIN_TOOLS_BY_PERMISSION,
@@ -1988,7 +1989,9 @@ describe("marfa_move_items", () => {
     return read.ok ? read.data.item.type : undefined;
   }
 
-  it("moves nothing when called without a confirmation, and refuses a confirmation when what would move changed", async () => {
+  it("moves nothing when called without a confirmation, and refuses a confirmation when what would move changed", async ({
+    signal,
+  }) => {
     const first = await lead("Ada");
     const preview = toolResult(
       await callTool(schema, "marfa_move_items", { from, to }),
@@ -2017,16 +2020,17 @@ describe("marfa_move_items", () => {
       }),
     );
     const job = started.job as { id: string };
-    const deadline = Date.now() + 30_000;
-    let status = "queued";
-    while (Date.now() < deadline) {
-      const progress = toolResult(
-        await callTool(schema, "marfa_move_items", { job_id: job.id }),
-      );
-      status = (progress.job as { status: string }).status;
-      if (status === "completed" || status === "failed") break;
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
+    const status = await pollUntil(
+      "the move's job to end",
+      async () => {
+        const progress = toolResult(
+          await callTool(schema, "marfa_move_items", { job_id: job.id }),
+        );
+        const now = (progress.job as { status: string }).status;
+        return now === "completed" || now === "failed" ? now : undefined;
+      },
+      signal,
+    );
     expect(status).toBe("completed");
     expect(await typeOf(first)).toBe(to);
     expect(await typeOf(second)).toBe(to);

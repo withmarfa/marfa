@@ -21,6 +21,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { damageBlobs } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
+import { faultWaiting } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: a hold acts on every store of its server, and each boot waits for the first scheduled runs so that no run between two steps is one the case did not ask for.
 let server: FreshServer;
@@ -59,12 +60,6 @@ async function waiting(): Promise<number> {
   return (await server.faults())
     .filter((fault) => HOLDS.includes(fault.name))
     .reduce((sum, fault) => sum + fault.waiting, 0);
-}
-
-async function waitingAt(name: string): Promise<number> {
-  return (
-    (await server.faults()).find((fault) => fault.name === name)?.waiting ?? 0
-  );
 }
 
 async function objectStore(): Promise<string> {
@@ -278,11 +273,11 @@ describe("a store's delete that does not answer", () => {
     await server.setFault("hold:blob-delete");
     const checked = await runJob(operator, "blob-integrity");
     expect(checked.result).toMatchObject({ struck: 0, unreachable: 1 });
-    expect(await waitingAt("hold:blob-delete")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
 
     const copied = await runJob(operator, "blob-replicate", "failed");
     expect(copied.result).toMatchObject({ copied: 0, remaining: 1 });
-    expect(await waitingAt("hold:blob-delete")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
     expect(
       (await operator.listBlobCopies(hash)).data.data.map((copy) => copy.kind),
     ).toEqual(["disk"]);
@@ -325,7 +320,7 @@ describe("a strike whose delete does not answer", () => {
     await server.setFault("hold:blob-delete");
     const run = await runJob(operator, "blob-integrity");
     expect(run.result).toMatchObject({ struck: 1, unreachable: 1 });
-    expect(await waitingAt("hold:blob-delete")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
     const kinds = async (hash: string) =>
       (await operator.listBlobCopies(hash)).data.data
         .map((copy) => copy.kind)
@@ -364,7 +359,7 @@ describe("an upload while the disk does not finish a queued deletion of its byte
     const refused = await working.uploadBlob(content, "text/plain");
     expect(refused.status).toBe(503);
     expect(refused.error?.error.code).toBe("blob_store_unavailable");
-    expect(await waitingAt("hold:blob-delete")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-delete")).toBe(1);
 
     await server.clearFault();
     await waitFor("the upload stored once the disk answers", async () => {
@@ -389,11 +384,11 @@ describe("a store's write that does not answer", () => {
     await server.setFault("hold:blob-write");
     const run = await runJob(operator, "blob-replicate", "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
-    expect(await waitingAt("hold:blob-write")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
 
     const later = await runJob(operator, "blob-replicate", "failed");
     expect(later.result).toMatchObject({ copied: 0, remaining: 1 });
-    expect(await waitingAt("hold:blob-write")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
     expect(
       (await operator.listBlobCopies(hash!)).data.data.map((copy) => copy.kind),
     ).toEqual(["disk"]);
@@ -420,12 +415,12 @@ describe("a drop while a store does not finish a write of the blob's bytes", () 
     await server.setFault("hold:blob-write");
     const run = await runJob(operator, "blob-replicate", "failed");
     expect(run.result).toMatchObject({ copied: 0, remaining: 1 });
-    expect(await waitingAt("hold:blob-write")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
 
     const refused = await operator.deleteBlobCopy(hash!, disk);
     expect(refused.status).toBe(503);
     expect(refused.error?.error.code).toBe("blob_store_unavailable");
-    expect(await waitingAt("hold:blob-write")).toBe(1);
+    expect(await faultWaiting(server, "hold:blob-write")).toBe(1);
     expect(
       (await operator.listBlobCopies(hash!)).data.data.map((copy) => copy.kind),
     ).toEqual(["disk"]);
@@ -459,6 +454,6 @@ describe("a read of a blob's bytes while a store does not open them", () => {
     const served = await working.downloadBlob(hash);
     expect(served.status, JSON.stringify(served.error)).toBe(200);
     expect(new Uint8Array(served.data)).toEqual(content);
-    expect(await waitingAt("hold:blob-read")).toBe(0);
+    expect((await faultWaiting(server, "hold:blob-read")) ?? 0).toBe(0);
   });
 });

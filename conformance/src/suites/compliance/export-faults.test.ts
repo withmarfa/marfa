@@ -9,6 +9,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { clientsFor, DISK_ONLY } from "../../utils/own-blob-server.js";
 import { waitFor } from "../../utils/wait.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // Attaches only the disk store: another store holding the blob would serve it when the first read fails (`archive/archive-blob-any-store`).
 const BLOB_BYTES = 1024 * 1024;
@@ -61,10 +62,6 @@ function exportArchive(): Promise<Response> {
   });
 }
 
-async function fired(name: string): Promise<number | undefined> {
-  return (await server.faults()).find((fault) => fault.name === name)?.fired;
-}
-
 describe("an archive export that reads everything", () => {
   it("answers a whole archive carrying both blobs and leaves nothing in the spool, which is the witness for the cases below", async () => {
     const response = await exportArchive();
@@ -85,7 +82,7 @@ describe("an archive export whose read of a page of items fails", () => {
     const response = await exportArchive();
     expect(response.status).toBe(500);
     await response.arrayBuffer();
-    expect(await fired("fail:export-read")).toBe(1);
+    expect(await faultFired(server, "fail:export-read")).toBe(1);
     await waitFor("the spool to empty", () =>
       spooled().then((files) => (files.length === 0 ? true : undefined)),
     );
@@ -101,7 +98,7 @@ describe("an archive export whose read of a blob fails after the body has begun"
     // The connection is cut short, which a clean end of the body would not be:
     // the gzip stream without its end is how the cut shows in the bytes.
     await expect(response.arrayBuffer()).rejects.toThrow();
-    expect(await fired("fail:blob-read")).toBe(1);
+    expect(await faultFired(server, "fail:blob-read")).toBe(1);
     await waitFor("the spool to empty", () =>
       spooled().then((files) => (files.length === 0 ? true : undefined)),
     );

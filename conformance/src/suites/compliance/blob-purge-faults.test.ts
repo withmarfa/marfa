@@ -13,6 +13,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { diskHolds } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: the shared server's sweep runs on its own clock, and a run between two steps would purge what the file means to report. `beforeAll` waits for the sweep's first run, thirty seconds after boot.
 let server: FreshServer;
@@ -65,10 +66,6 @@ async function reported(): Promise<string[]> {
   return (await operator.listBlobOrphans()).data.data.map((row) => row.hash);
 }
 
-async function fired(name: string): Promise<number | undefined> {
-  return (await server.faults()).find((fault) => fault.name === name)?.fired;
-}
-
 async function reportedBlob(words: string): Promise<Bytes> {
   const blob = await unreferenced(words);
   await runJob(operator, "blob-orphans");
@@ -103,7 +100,7 @@ describe("an orphan purge cut short after the blob left the registry", () => {
     const blob = await reportedBlob("purge cut short at the delete");
     await server.setFault("fail:blob-delete");
     const cut = await runJob<{ purged: number }>(operator, "blob-orphans");
-    expect(await fired("fail:blob-delete")).toBe(1);
+    expect(await faultFired(server, "fail:blob-delete")).toBe(1);
     expect(cut.result.purged).toBe(1);
 
     expect(await listed(blob.hash)).toBe(false);
@@ -136,7 +133,7 @@ describe("an orphan purge that is cut short", () => {
     const before = await reportedBlob("cut short before the registry lets go");
     await server.setFault("fail:audit=blob.purge");
     await runJob(operator, "blob-orphans");
-    expect(await fired("fail:audit")).toBe(1);
+    expect(await faultFired(server, "fail:audit")).toBe(1);
     expect(await listed(before.hash)).toBe(true);
     expect(await diskHolds(server.controlSocket, before.hash)).toBe(true);
     const read = await operator.downloadBlob(before.hash);
@@ -148,7 +145,7 @@ describe("an orphan purge that is cut short", () => {
     const after = await reportedBlob("cut short after the registry lets go");
     await server.setFault("fail:blob-delete");
     await runJob(operator, "blob-orphans");
-    expect(await fired("fail:blob-delete")).toBe(1);
+    expect(await faultFired(server, "fail:blob-delete")).toBe(1);
     expect(await listed(after.hash)).toBe(false);
     expect(await diskHolds(server.controlSocket, after.hash)).toBe(true);
 

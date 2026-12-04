@@ -5,6 +5,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import {
   startFaultSinks,
@@ -13,27 +14,19 @@ import {
 } from "../../utils/fault-sinks.js";
 
 // A server collects metrics once a minute, which no fixture waits for: a stop sends one last collection, so each case reads what arrived once the server has stopped.
-const started: { stop(): Promise<void> }[] = [];
+const receivers: { close(): Promise<void> }[] = [];
 
 afterEach(async () => {
-  for (const one of started.splice(0).reverse()) await one.stop();
+  await stopFreshServers();
+  for (const sinks of receivers.splice(0)) await sinks.close();
 }, 3 * FRESH_SERVER_TIMEOUT_MS);
 
 const BUDGET = 3 * FRESH_SERVER_TIMEOUT_MS;
 
 async function receiver(): Promise<FaultSinks> {
   const sinks = await startFaultSinks();
-  started.push({ stop: () => sinks.close() });
+  receivers.push(sinks);
   return sinks;
-}
-
-async function boot(
-  name: string,
-  env: Record<string, string> = {},
-): Promise<FreshServer> {
-  const server = await bootFreshServer(name, env);
-  started.push(server);
-  return server;
 }
 
 async function configured(
@@ -142,7 +135,7 @@ describe("the metrics", () => {
     "export the request duration and the process memory to the base endpoint when the server stops, with the unit, attributes and resource of each",
     async () => {
       const sinks = await receiver();
-      const server = await boot("telemetry-metrics-export", {
+      const server = await bootFreshServer("telemetry-metrics-export", {
         ...sinks.serverEnv(),
         MARFA_OTEL_SAMPLE_RATIO: "0",
         MARFA_OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=test,team=a",
@@ -278,13 +271,16 @@ describe("the metrics", () => {
         expect(answer.status).toBe(200);
       };
 
-      const off = await boot("telemetry-metrics-off", sinks.serverEnv());
+      const off = await bootFreshServer(
+        "telemetry-metrics-off",
+        sinks.serverEnv(),
+      );
       await configured(off, { telemetry_enabled: false });
       await touch(off);
       await off.stop();
       expect(sinks.metrics).toEqual([]);
 
-      const unset = await boot("telemetry-metrics-unset");
+      const unset = await bootFreshServer("telemetry-metrics-unset");
       await configured(unset, {
         otel_exporter_otlp_endpoint:
           sinks.serverEnv().MARFA_OTEL_EXPORTER_OTLP_ENDPOINT,
@@ -296,7 +292,10 @@ describe("the metrics", () => {
 
       // The witness: with the endpoint and the switch left as they were, the
       // same request is exported at the stop.
-      const on = await boot("telemetry-metrics-on", sinks.serverEnv());
+      const on = await bootFreshServer(
+        "telemetry-metrics-on",
+        sinks.serverEnv(),
+      );
       await touch(on);
       await on.stop();
       expect(sinks.metrics).not.toEqual([]);
@@ -309,7 +308,7 @@ describe("the metrics", () => {
     async () => {
       const base = await receiver();
       const own = await receiver();
-      const server = await boot("telemetry-metrics-settings");
+      const server = await bootFreshServer("telemetry-metrics-settings");
       await configured(server, {
         otel_exporter_otlp_endpoint:
           base.serverEnv().MARFA_OTEL_EXPORTER_OTLP_ENDPOINT,
@@ -344,7 +343,7 @@ describe("the metrics", () => {
       const plantedOrigin =
         planted.serverEnv().MARFA_OTEL_EXPORTER_OTLP_ENDPOINT!;
       const plantedValue = `planted-${randomUUID()}`;
-      const server = await boot("telemetry-metrics-environment", {
+      const server = await bootFreshServer("telemetry-metrics-environment", {
         ...sinks.serverEnv(),
         MARFA_OTEL_EXPORTER_OTLP_HEADERS: "authorization=stored",
         OTEL_METRIC_EXPORT_INTERVAL: "100",

@@ -9,7 +9,7 @@ import {
   trackWebhook,
 } from "../../utils/setup.js";
 import { createNote } from "../../generators/items.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let client: MarfaClient;
 let ctx: TestContext;
@@ -134,7 +134,9 @@ const eventIdOf = (arrival: Arrival): bigint =>
   BigInt((JSON.parse(arrival.body) as { event_id: string }).event_id);
 
 describe("the attempts a webhook receiver is sent", () => {
-  it("sends a later event before the retry of an earlier one, whose event_id gives the order", async () => {
+  it("sends a later event before the retry of an earlier one, whose event_id gives the order", async ({
+    signal,
+  }) => {
     // The first attempt is held open until the second event exists, so the
     // second note is written before the first attempt's retry wait begins.
     let release!: () => void;
@@ -149,17 +151,19 @@ describe("the attempts a webhook receiver is sent", () => {
     const id = await subscribe(hook, "/order");
     try {
       const first = await makeNote("order-first");
-      await waitFor("the first attempt", async () =>
-        hook.arrivals.length >= 1 ? true : undefined,
+      await pollUntil(
+        "the first attempt",
+        () => (hook.arrivals.length >= 1 ? true : undefined),
+        signal,
       );
       const second = await makeNote("order-second");
       release();
       // The retry of the first event waits a second; the second event is
       // due at once.
-      await waitFor(
+      await pollUntil(
         "the second event and the first event's retry",
-        async () => (hook.arrivals.length >= 3 ? true : undefined),
-        15_000,
+        () => (hook.arrivals.length >= 3 ? true : undefined),
+        signal,
       );
       const bodies = hook.arrivals.map((a) => JSON.parse(a.body) as unknown);
       const carries = (n: number, note: string) =>
@@ -176,18 +180,20 @@ describe("the attempts a webhook receiver is sent", () => {
     }
   });
 
-  it("holds at most one attempt in flight for a subscription, and one for each of two", async () => {
+  it("holds at most one attempt in flight for a subscription, and one for each of two", async ({
+    signal,
+  }) => {
     const hook = await startHook(() => ({ status: 200, afterMs: 600 }));
     const ids = [await subscribe(hook, "/one"), await subscribe(hook, "/two")];
     try {
       for (let n = 1; n <= 4; n += 1) await makeNote(`inflight-${String(n)}`);
       const noteCount = (path: string) =>
         hook.arrivals.filter((a) => a.path === path).length;
-      await waitFor(
+      await pollUntil(
         "four deliveries to each subscription",
-        async () =>
+        () =>
           noteCount("/one") >= 4 && noteCount("/two") >= 4 ? true : undefined,
-        30_000,
+        signal,
       );
       // The two subscriptions overlap, which shows the receiver would have
       // counted two attempts of one subscription.
@@ -204,7 +210,7 @@ describe("the attempts a webhook receiver is sent", () => {
   it(
     "ends an attempt the receiver has not answered 10 seconds after it started, and takes one answered within it",
     { retry: 0 },
-    async () => {
+    async ({ signal }) => {
       const hook = await startHook((path) =>
         path === "/slow" ? { status: 200, afterMs: 6_000 } : undefined,
       );
@@ -216,7 +222,7 @@ describe("the attempts a webhook receiver is sent", () => {
           id: string,
           done: (r: WebhookDelivery) => boolean,
         ) =>
-          waitFor(
+          pollUntil(
             `the delivery of ${id} to record an attempt`,
             async () => {
               const rows = await client.listWebhookDeliveries(id);
@@ -224,7 +230,7 @@ describe("the attempts a webhook receiver is sent", () => {
               const row = rows.data.data[0];
               return row !== undefined && done(row) ? row : undefined;
             },
-            30_000,
+            signal,
           );
         let silentEnded = 0;
         const ended = await record(silent, (r) => {

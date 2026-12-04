@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { untilFired } from "../../utils/armed-faults.js";
 import {
   HOLD,
   idsWith,
@@ -33,21 +34,6 @@ afterEach(async () => {
 afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
-
-async function firedAtLeast(name: string, times: number): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    const fired =
-      (await server.faults()).find((fault) => fault.name === name)?.fired ?? 0;
-    if (fired >= times) return;
-    if (Date.now() > deadline) {
-      throw new Error(
-        `${name} acted ${String(fired)} of ${String(times)} times`,
-      );
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-  }
-}
 
 async function run(tag: string, marker: string) {
   const job = await client.pollBulkActionToTerminal(
@@ -119,13 +105,15 @@ describe("a fault that stops a job's write", () => {
     expect(await idsWith(client, `${tag}-written`)).toHaveLength(3);
   });
 
-  it("waits out its pause before each try, so jobs queued and canceled meanwhile spend none of its tries", async () => {
+  it("waits out its pause before each try, so jobs queued and canceled meanwhile spend none of its tries", async ({
+    signal,
+  }) => {
     const tag = "finish-stalled";
     await seed(client, tag, 3);
 
     await server.setFault(`${FINISH}@always`);
     const id = await mark(client, tag, `${tag}-written`);
-    await firedAtLeast("fail:commit", 1);
+    await untilFired(server, "fail:commit", 1, signal);
     // Each queue and cancel wakes the worker. The pauses before the job's
     // tries add up to seconds, far longer than these requests take.
     for (let other = 0; other < 4; other += 1) {
@@ -139,7 +127,9 @@ describe("a fault that stops a job's write", () => {
     expect(await idsWith(client, `${tag}-written`)).toHaveLength(3);
   });
 
-  it("reads its jobs again, unasked, once a read fault that outlasted its tries clears", async () => {
+  it("reads its jobs again, unasked, once a read fault that outlasted its tries clears", async ({
+    signal,
+  }) => {
     const tag = "read-fault";
     await seed(client, tag, 3);
 
@@ -149,7 +139,7 @@ describe("a fault that stops a job's write", () => {
     await server.setFault("refuse:read");
     await server.clearFault(HOLD.selected);
     const id = await queued;
-    await firedAtLeast("refuse:read", 1);
+    await untilFired(server, "refuse:read", 1, signal);
     // Longer than the tries the last case gives a job before it ends failed.
     await new Promise((resolveWait) =>
       setTimeout(resolveWait, OUTLASTS_TRIES_MS),
