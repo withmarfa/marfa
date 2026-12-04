@@ -407,7 +407,7 @@ pub(crate) fn write(
                 version: version @ None,
             } = op
             {
-                *version = as_answered(&tx, item, table, id)?.and_then(|row| row.version);
+                *version = answered_version(&tx, item, table, id)?;
             }
         }
         for (index, op) in ops.iter().enumerate() {
@@ -772,6 +772,24 @@ fn as_answered(conn: &Connection, item: &str, table: &str, id: &str) -> Result<O
         row = lay_one(row, &read_laid(laid)?, id);
     }
     Ok(row)
+}
+
+pub(crate) fn answered_version(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<i64>> {
+    Ok(as_answered(conn, item, table, id)?.and_then(|row| row.version))
+}
+
+pub(crate) fn forget_taken(conn: &Connection, item: &str, table: &str, id: &str) -> Result<()> {
+    conn.execute_cached(
+        "DELETE FROM rows_laid
+          WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND batch IS NOT NULL",
+        params![item, table, id],
+    )?;
+    Ok(())
 }
 
 /// `(body, withheld, updated_at)` of the row as the server last said it was.

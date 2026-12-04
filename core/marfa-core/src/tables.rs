@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::Http;
 use crate::reach::Context;
@@ -861,6 +862,8 @@ fn advance(
             if !still(tx)? {
                 return Ok(false);
             }
+            // A table an upgrade owes still holds its rows.
+            crate::restored_rows::hold_named(tx, Some((item, table)))?;
             empty_rows(tx, item, table)?;
             match next {
                 WHOLE => become_whole(tx, item, table)?,
@@ -1049,16 +1052,19 @@ fn read_named(
     ids: &[String],
     found: &mut dyn FnMut(String, Value),
 ) -> Result<bool> {
-    read_named_or(core, http, item, table, ids, invalid, found)
+    let fetch = |params: &Params<'_>| http.table_rows(item, table, params, None);
+    read_named_or(core, item, table, ids, invalid, &fetch, found)
 }
+
+pub(crate) type Params<'a> = [(&'a str, &'a str)];
 
 pub(crate) fn read_named_or(
     core: &Core,
-    http: &Http,
     item: &str,
     table: &str,
     ids: &[String],
     off_shape: fn() -> CoreError,
+    fetch: &dyn Fn(&Params<'_>) -> Result<Value>,
     found: &mut dyn FnMut(String, Value),
 ) -> Result<bool> {
     let mut ids = ids.to_vec();
@@ -1087,7 +1093,7 @@ pub(crate) fn read_named_or(
             if let Some(cursor) = &cursor {
                 params.push(("cursor", cursor.as_str()));
             }
-            let page = match http.table_rows(item, table, &params, None) {
+            let page = match fetch(&params) {
                 Err(error) if is_gone(&error) => return Ok(false),
                 other => other?,
             };
@@ -1283,6 +1289,71 @@ pub(crate) fn take_reread(conn: &Connection, reread: &Reread) -> Result<Vec<(Str
     drop(read);
     forget_reread(conn)?;
     Ok(changed)
+}
+
+pub(crate) fn take_again(
+    core: &Core,
+    item: &str,
+    table: &str,
+    ids: &[String],
+    stop: &AtomicBool,
+) -> Result<()> {
+    let (context, before) = {
+        let conn = core.conn()?;
+        if !holds_rows(&conn, item, table)? {
+            return Ok(());
+        }
+        let before = ids
+            .iter()
+            .map(|id| crate::row_writes::answered_version(&conn, item, table, id))
+            .collect::<Result<Vec<_>>>()?;
+        (Context::capture(&conn)?, before)
+    };
+    let http = context.http(core.http()?);
+    let mut rows = HashMap::new();
+    // A stopped drain does not wait on this read.
+    let fetch = |params: &Params<'_>| {
+        let (item, table) = (item.to_string(), table.to_string());
+        let params: Vec<(String, String)> = params
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        ask_unless_stopped(stop, &http, move |http| {
+            let params: Vec<(&str, &str)> = params
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            http.table_rows(&item, &table, &params, None)
+        })
+    };
+    let found = &mut |id, row| {
+        rows.insert(id, row);
+    };
+    let read = read_named_or(core, item, table, ids, invalid, &fetch, found)
+        .map_err(|error| context.failed(core, error).unwrap_or_else(|error| error))?;
+    if !read {
+        return Ok(());
+    }
+    crate::busy::transaction(core, &context, stop, |tx| {
+        if !holds_rows(tx, item, table)? {
+            return Ok(());
+        }
+        for (id, before) in ids.iter().zip(&before) {
+            // An event applied while the read was out may be later than it.
+            if crate::row_writes::answered_version(tx, item, table, id)? != *before {
+                continue;
+            }
+            // The read holds what the server took before it. Left laid, a taken write would show
+            // its own values under the later version read here, which a delete would then name.
+            crate::row_writes::forget_taken(tx, item, table, id)?;
+            match rows.get(id) {
+                Some(row) => hold_answered(tx, item, table, row)?,
+                None => read_gone(tx, item, table, id)?,
+            };
+        }
+        past_cap(tx, item, table)?;
+        Ok(())
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

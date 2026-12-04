@@ -4436,6 +4436,14 @@ When a device upgrades a store, a device MUST keep every write its queue holds, 
 
 **Tests:** `device/store-upgrade.test.ts › keeps every write the store release %s wrote holds, as it held it`.
 
+### `device/schema-upgrade-row-versions`
+
+When a device upgrades a store of a schema version that holds no row versions, a device MUST fill again every table the store holds whole or is filling.
+
+**Reason:** an earlier build dropped the versions the server gave it, so the copy cannot say which version a row has, and a `delete` naming a guess would be refused. Until the fill, the device holds no such table whole: it reads the table from the server, and a `delete` it queues names no `version` (`device/table-write-delete-version-none`). The rows are set aside first where `device/restored-checked-before-clear` says.
+
+**Tests:** `device/table-row-versions-live.test.ts › fills a held table again after an upgrade from a store without row versions, and its delete is taken`.
+
 ### `device/schema-version-names-kinds`
 
 A device MUST make a store whose queue refuses a write kind or a verdict that the store's schema version does not name.
@@ -7268,9 +7276,9 @@ When the server takes a batch that left a row, a device MUST name the version th
 
 When the server refuses a device's `delete` for its `version`, a device MUST keep the write `refused` in the queue and answer the row as the server holds it.
 
-**Reason:** the other writer's value stands, and the person's delete is kept where they can send it again on what they now see.
+**Reason:** the other writer's value stands, and the person's delete is kept where they can send it again on what they now see. The device reads the rows the refusal names from the server, since its copy may hold a version no event will move on, which every later delete would name and the server would refuse. Where that read fails, the next refusal reads them again.
 
-**Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`.
+**Tests:** `device/table-row-versions-live.test.ts › sends a queued delete with the version it read, and keeps a row another writer changed since`, `› reads a row again once its delete is refused, so the next delete is taken`.
 
 ## A file's size
 

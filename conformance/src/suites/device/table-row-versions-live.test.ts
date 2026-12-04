@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { MarfaClient } from "../../client/api.js";
@@ -356,5 +357,65 @@ describe("a device and the version of a row", () => {
       count: 2,
       note: "theirs",
     });
+  });
+
+  it("reads a row again once its delete is refused, so the next delete is taken", async () => {
+    const type = await tableType();
+    const item = await itemOf(type);
+    const row = uuidv7();
+    await write(item, [{ op: "put", id: row, values: { count: 1 } }]);
+    const device = await holding(type, "again");
+    const given = (await serverRows(item)).get(row)!.version;
+    // A copy behind the server with no event left to move it on.
+    const db = new DatabaseSync(device.store);
+    try {
+      db.exec("UPDATE table_rows SET version = 1");
+    } finally {
+      db.close();
+    }
+    const refused = await queue(device, item, [{ op: "delete", id: row }]);
+    expect(await drained(device, [refused])).toEqual(["refused"]);
+
+    expect((await deviceRows(device, item)).get(row)!.version).toBe(given);
+    const deleted = await queue(device, item, [{ op: "delete", id: row }]);
+    expect(await drained(device, [deleted])).toEqual(["accepted"]);
+    expect((await serverRows(item)).size).toBe(0);
+  });
+
+  it("fills a held table again after an upgrade from a store without row versions, and its delete is taken", async () => {
+    const type = await tableType();
+    const item = await itemOf(type);
+    const [row, made] = [uuidv7(), uuidv7()];
+    await write(item, [{ op: "put", id: row, values: { count: 1 } }]);
+    const device = await holding(type, "upgrade");
+    const waiting = await queue(device, item, [
+      { op: "put", id: made, values: { count: 1 } },
+    ]);
+    // The store as the schema before row versions had it.
+    const db = new DatabaseSync(device.store);
+    try {
+      db.exec(
+        `ALTER TABLE table_rows DROP COLUMN version;
+         ALTER TABLE rows_beneath DROP COLUMN version;
+         ALTER TABLE rows_laid DROP COLUMN version;
+         ALTER TABLE rows_laid DROP COLUMN previous;
+         PRAGMA user_version = 16;`,
+      );
+    } finally {
+      db.close();
+    }
+
+    value(await device.catchUp());
+    const held = await deviceRows(device, item);
+    expect(held.get(row)!.version).toBe(
+      (await serverRows(item)).get(row)!.version,
+    );
+    expect(held.get(made)).toMatchObject({ values: { count: 1 } });
+    const deleted = await queue(device, item, [{ op: "delete", id: row }]);
+    expect(await drained(device, [waiting, deleted])).toEqual([
+      "accepted",
+      "accepted",
+    ]);
+    expect([...(await serverRows(item)).keys()]).toEqual([made]);
   });
 });

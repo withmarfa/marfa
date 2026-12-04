@@ -1,17 +1,19 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 
 use rusqlite::{Connection, params};
 use serde_json::{Map, Value, json};
 
 use super::address::{Readiness, readiness};
 use super::classify::{Classified, limited_by_server};
+use super::read_back::ends_the_pass;
 use super::send::{store_fault, unavailable};
 use super::settle::{Settled, recorded, same_attempt, verdict_of};
 use crate::error::CoreError;
 use crate::http::{Answer, REQUEST_LIMIT};
 use crate::model::{QueuedWrite, RowConflict, Verdict, WriteKind};
 use crate::row_writes::{self, Op, Taken};
-use crate::{Core, Result, store};
+use crate::{Core, Result, store, telemetry};
 use marfa_rules::rows::MAX_OPERATIONS;
 
 pub(super) struct Standing<'a> {
@@ -224,6 +226,7 @@ fn lead_with_joined(mut told: Vec<(Settled, crate::drain::DrainVerdict)>) -> Res
 /// the key's record then says no attempt under the record wrote the batch.
 pub(super) fn settle(
     core: &Core,
+    stop: &AtomicBool,
     row: &QueuedWrite,
     answer: &std::result::Result<Answer, CoreError>,
     class: Classified,
@@ -247,12 +250,46 @@ pub(super) fn settle(
         }
         (WriteKind::WriteRows, Classified::Delivered, Ok(_)) => taken(core, &writes, None),
         (WriteKind::WriteRows, Classified::Contract, Ok(refused)) => {
-            match operation_of(refused, &writes).filter(|_| !resent || refused.replayed) {
-                Some(at) => split(core, &writes, refused, at),
-                None => whole(core, &writes, answer, class),
-            }
+            let settled =
+                match operation_of(refused, &writes).filter(|_| !resent || refused.replayed) {
+                    Some(at) => split(core, &writes, refused, at),
+                    None => whole(core, &writes, answer, class),
+                }?;
+            take_changed(core, stop, row, refused)?;
+            Ok(settled)
         }
         _ => whole(core, &writes, answer, class),
+    }
+}
+
+// The copy may hold a version no event will move on, which every later delete would name.
+fn take_changed(core: &Core, stop: &AtomicBool, row: &QueuedWrite, refused: &Answer) -> Result<()> {
+    let (Some(item), Some(table)) = (row.item_id.as_deref(), row.table.as_deref()) else {
+        return Ok(());
+    };
+    if refused.code != "row_changed" {
+        return Ok(());
+    }
+    let body: Value = serde_json::from_str(&refused.body)?;
+    let ids: Vec<String> = body
+        .pointer("/error/details/rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| valid_id(row.get("id")))
+        .map(str::to_string)
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    match crate::tables::take_again(core, item, table, &ids, stop) {
+        Err(error) if ends_the_pass(&error) => Err(error),
+        Err(error) => {
+            // The refusal stands, and the next one reads the rows again.
+            telemetry::degraded!(&error);
+            Ok(())
+        }
+        Ok(()) => Ok(()),
     }
 }
 

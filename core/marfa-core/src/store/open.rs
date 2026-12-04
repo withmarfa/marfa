@@ -26,17 +26,14 @@ pub(super) const UPGRADES: &[&str] = &[
     ROW_VERSIONS,
 ];
 
-// The server gave every row it held version 1 when rows got versions, so a held row takes it too.
+// A held row takes no version, since the copy cannot know it and a delete naming a guess is
+// refused. The rows stay for the fill, which may need to set them aside.
 const ROW_VERSIONS: &str = "
 ALTER TABLE table_rows ADD COLUMN version INTEGER;
 ALTER TABLE rows_beneath ADD COLUMN version INTEGER;
 ALTER TABLE rows_laid ADD COLUMN version INTEGER;
 ALTER TABLE rows_laid ADD COLUMN previous INTEGER;
-UPDATE table_rows SET version = 1
-  WHERE NOT EXISTS (SELECT 1 FROM rows_beneath b
-                     WHERE b.item_id = table_rows.item_id AND b.name = table_rows.name
-                       AND b.id = table_rows.id AND b.body IS NULL);
-UPDATE rows_beneath SET version = 1 WHERE body IS NOT NULL;
+UPDATE item_tables SET state = 'owed', cursor = NULL WHERE state IN ('filling', 'whole');
 ";
 
 // SQLite cannot alter a CHECK; editing the stored statement is its own way to
