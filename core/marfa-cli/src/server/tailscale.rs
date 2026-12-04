@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use serde_json::Value;
 
 use crate::error::CliError;
+use crate::test_hooks;
 
 const MAC_APP: &str = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
@@ -80,39 +81,17 @@ struct Setup<'a> {
     processes: &'a dyn Fn() -> Result<String, CliError>,
 }
 
-/// A test names the process list in `MARFA_TEST_TAILSCALE_PROCESSES`; a release build reads no such variable.
-fn listed_by_test() -> Option<Result<String, CliError>> {
-    #[cfg(debug_assertions)]
-    if let Some(file) = std::env::var_os("MARFA_TEST_TAILSCALE_PROCESSES") {
-        return Some(
-            std::fs::read_to_string(&file).map_err(|error| {
-                CliError::Install(format!("cannot read the process list: {error}"))
-            }),
-        );
-    }
-    None
-}
-
-/// A test names the app path in `MARFA_TEST_TAILSCALE_APP`; a release build reads no such variable.
-fn app_by_test() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
-    if let Some(app) = std::env::var_os("MARFA_TEST_TAILSCALE_APP") {
-        return Some(PathBuf::from(app));
-    }
-    None
-}
-
 fn run(args: &[&str]) -> Result<String, CliError> {
     let named = std::env::var_os("MARFA_TAILSCALE");
     let path = std::env::var_os("PATH");
-    let app = app_by_test();
+    let app = test_hooks::tailscale_app();
     run_with(
         &Setup {
             named: named.as_deref(),
             path: path.as_deref(),
             app: app.as_deref().unwrap_or(Path::new(MAC_APP)),
             guarded: cfg!(target_os = "macos"),
-            processes: &|| listed_by_test().unwrap_or_else(list_processes),
+            processes: &|| test_hooks::tailscale_processes().unwrap_or_else(list_processes),
         },
         args,
     )
