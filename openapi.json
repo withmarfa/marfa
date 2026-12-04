@@ -22011,6 +22011,9 @@
                 "schema": {
                   "anyOf": [
                     {
+                      "$ref": "#/components/schemas/ItemStaleVersion"
+                    },
+                    {
                       "$ref": "#/components/schemas/InstanceChangedRefusal"
                     },
                     {
