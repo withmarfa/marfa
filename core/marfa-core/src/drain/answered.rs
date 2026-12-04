@@ -40,10 +40,11 @@ impl Walk<'_> {
         let environmental = class == Classified::Environmental;
         let mut settled = settle_answer(pass, row, &sent, class, turn)?;
         let answer = sent.answer;
+        // A split batch and a write waiting for its bytes were answered too, so each gets through.
         if matches!(turn, Turn::Test)
-            && (settled.again
-                || settled.bytes_again
-                || answer.is_ok() && !environmental && !settled.stops_the_drain)
+            && answer.is_ok()
+            && !environmental
+            && !settled.stops_the_drain
             && let Some(stuck) = self.suspect.as_mut()
         {
             stuck.test_got_through();
