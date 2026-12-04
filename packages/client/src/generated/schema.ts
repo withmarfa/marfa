@@ -15396,7 +15396,7 @@ export interface operations {
                         edges?: {
                             [key: string]: string[];
                         };
-                        /** @description For each edge type in `edges`, the outbound edges of that type you read. If the item holds a different set, the entry is refused as `version_conflict`. Only empty lists create an item. Leave it out to replace the edges as they stand. */
+                        /** @description For each edge type in `edges`, the outbound edges of that type you read. If the entry would write to an item that holds a different set, the entry is refused as `version_conflict`. Only empty lists create an item. Leave it out to replace the edges as they stand. */
                         read_edges?: {
                             [key: string]: components["schemas"]["ReadEdge"][];
                         };

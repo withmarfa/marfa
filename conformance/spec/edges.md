@@ -1020,7 +1020,7 @@ If `PATCH /items/{id}` or `POST /items` names `read_edges` that is not an object
 
 If `POST /items` without `mode: create_only` resolves an item out of the bin by its natural key and names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not the same set, by `id` and `version`, as the edges listed, then the server MUST answer `409 version_conflict` with the item now in `current`, whether or not the write would change the item or its edges.
 
-**Reason:** the write replaces the edges of each type it names, as `PATCH /items/{id}` does (`edges/inline-read-stale`). A write that resolves an item in the bin, or that names `mode: create_only`, writes nothing, so its edges are not compared (`edges/inline-read-upsert-unwritten`).
+**Reason:** the write replaces the edges of each type it names, as `PATCH /items/{id}` does (`edges/inline-read-stale`). A write that resolves an item in the bin, or that resolves one under `mode: create_only`, writes nothing to it, so its edges are not compared (`edges/inline-read-upsert-unwritten`).
 
 **Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses an upsert by natural key whose read edges are stale, and lands it once they are current`, `› refuses a stale read where the upsert would otherwise change nothing`.
 
@@ -1028,7 +1028,7 @@ If `POST /items` without `mode: create_only` resolves an item out of the bin by 
 
 If an entry of `POST /items/bulk` under `mode: upsert` resolves an item out of the bin and names a list under `read_edges` for an edge type, and the item's outbound edges of that type are not the same set, by `id` and `version`, as the edges listed, then the server MUST refuse that entry `version_conflict`.
 
-**Reason:** the server compares the edges in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error and the other entries are written, and under `atomic: true` it rolls the page back (`items/bulk-atomic`). An entry that resolves an item in the bin (`items/bulk-trashed`), or that names `mode: create_only` (`items/bulk-create-only`), writes nothing, so it is not compared (`edges/inline-read-bulk-unwritten`). An entry that would leave the item unchanged is compared.
+**Reason:** the server compares the edges in the transaction that writes the entry. Under `atomic: false` the refusal is that entry's error and the other entries are written, and under `atomic: true` it rolls the page back (`items/bulk-atomic`). An entry that resolves an item in the bin (`items/bulk-trashed`), or that resolves one under `mode: create_only` (`items/bulk-create-only`, `items/bulk-create-only-id`), writes nothing to it, so it is not compared (`edges/inline-read-bulk-unwritten`). An entry that would leave the item unchanged is compared.
 
 **Tests:** `compliance/edge-inline-read-upsert.test.ts › refuses only the bulk entries whose read edges are stale, and writes the others`, `› rolls an atomic bulk page back for one entry whose read edges are stale`.
 
@@ -1042,7 +1042,7 @@ If `POST /items` resolves an item in the bin by its natural key, or names `mode:
 
 ### `edges/inline-read-bulk-unwritten`
 
-If an entry of `POST /items/bulk` under `mode: upsert` resolves an item in the bin, or under `mode: create_only` resolves an item, and it names a list under `read_edges` that is not the item's edges, then the server MUST report that entry as it reports the same entry without `read_edges` (`items/bulk-trashed`, `items/bulk-create-only`).
+If an entry of `POST /items/bulk` under `mode: upsert` resolves an item in the bin, or under `mode: create_only` resolves an item, and it names a list under `read_edges` that is not the item's edges, then the server MUST report that entry as it reports the same entry without `read_edges` (`items/bulk-trashed`, `items/bulk-create-only`, `items/bulk-create-only-id`).
 
 **Tests:** `compliance/edge-inline-read-upsert.test.ts › skips a bulk entry that resolves an item in the bin as trashed, whatever its read edges name`, `› skips a bulk entry naming create_only that resolves an item as duplicate_source, whatever its read edges name`.
 
