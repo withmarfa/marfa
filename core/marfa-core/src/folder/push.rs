@@ -453,7 +453,6 @@ impl Folder {
         Ok(())
     }
 
-    /// Sends a state a hold refused once it ends, or drops it where the item is there already or gone.
     /// The files to read again once a hold ends.
     pub(super) fn waiting_on_removals(&self) -> Result<Vec<String>> {
         let conn = self.core.conn()?;
@@ -469,6 +468,7 @@ impl Folder {
         Ok(paths)
     }
 
+    /// Sends a state a hold refused once it ends, or drops it where the item is there already or gone.
     pub(super) fn settle_held_states(&self) -> Result<()> {
         let bounds = state::bound_refused(&*self.core.conn()?)?;
         for mut bound in bounds {
