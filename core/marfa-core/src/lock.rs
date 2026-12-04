@@ -912,6 +912,67 @@ mod tests {
         }
     }
 
+    // Waits for the "go" file, claims, says its role and holds until the "release" file or a long cap.
+    #[cfg(unix)]
+    #[test]
+    fn racing_claimer() {
+        let Ok(dir) = std::env::var("MARFA_TEST_LOCK_RACE") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let waiting = std::time::Instant::now();
+        while !dir.join("go").exists() && waiting.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        let lock = WriterLock::claim(Some(&dir.join("core.sqlite"))).unwrap();
+        println!("role {:?}", lock.handle());
+        let holding = std::time::Instant::now();
+        while !dir.join("release").exists()
+            && holding.elapsed() < std::time::Duration::from_secs(60)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn of_three_processes_claiming_a_store_at_once_exactly_one_is_the_writer() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let exe = std::env::current_exe().unwrap();
+        for round in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let mut children: Vec<_> = (0..3)
+                .map(|_| {
+                    Command::new(&exe)
+                        .args(["--exact", "lock::tests::racing_claimer", "--nocapture"])
+                        .env("MARFA_TEST_LOCK_RACE", dir.path())
+                        .stdout(Stdio::piped())
+                        .spawn()
+                        .unwrap()
+                })
+                .collect();
+            std::fs::write(dir.path().join("go"), b"").unwrap();
+            // Each child holds its claim until every role is in, so no claim is made after another has ended.
+            let roles: Vec<String> = children
+                .iter_mut()
+                .map(|child| {
+                    let lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
+                    lines
+                        .map(|line| line.unwrap())
+                        .find(|line| line.starts_with("role "))
+                        .expect("a claimer ended without saying its role")
+                })
+                .collect();
+            std::fs::write(dir.path().join("release"), b"").unwrap();
+            for mut child in children {
+                assert!(child.wait().unwrap().success());
+            }
+            let writers = roles.iter().filter(|role| *role == "role Writer").count();
+            assert_eq!(writers, 1, "round {round}: {roles:?}");
+        }
+    }
+
     #[test]
     fn two_stores_sharing_a_stem_each_have_a_writer() {
         let dir = tempfile::tempdir().unwrap();
