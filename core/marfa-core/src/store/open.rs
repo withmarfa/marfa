@@ -26,8 +26,7 @@ pub(super) const UPGRADES: &[&str] = &[
     ROW_VERSIONS,
 ];
 
-// A held row takes no version, since the copy cannot know it and a delete naming a guess is
-// refused. The rows stay for the fill, which may need to set them aside.
+// Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
 const ROW_VERSIONS: &str = "
 ALTER TABLE table_rows ADD COLUMN version INTEGER;
 ALTER TABLE rows_beneath ADD COLUMN version INTEGER;

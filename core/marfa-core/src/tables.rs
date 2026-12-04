@@ -1343,8 +1343,7 @@ pub(crate) fn take_again(
             if crate::row_writes::answered_version(tx, item, table, id)? != *before {
                 continue;
             }
-            // The read holds what the server took before it. Left laid, a taken write would show
-            // its own values under the later version read here, which a delete would then name.
+            // Left laid, a taken write would show its values under the version read here.
             crate::row_writes::forget_taken(tx, item, table, id)?;
             match rows.get(id) {
                 Some(row) => hold_answered(tx, item, table, row)?,
