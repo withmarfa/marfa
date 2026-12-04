@@ -243,7 +243,7 @@ describe("a run that outlives its deadline", () => {
         expect(await binned(doomed)).toBe(true);
 
         await server.clearFault();
-        // The server says when the given-up run ends, which is after anything it could record.
+        // Only the server's log says that the given-up run has ended.
         await pollUntil(
           "the run past its deadline to end",
           async () =>
