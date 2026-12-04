@@ -60,6 +60,7 @@ build_and_check() {
     cp "$CARGO_TARGET_DIR/$TARGET/release/$program" "$OUT/$program"
     check_program "$OUT/$program"
   done
+  "$REPO/scripts/release/no-test-hooks.sh" "$OUT/marfa"
 
   echo "programs: gather the licences"
   "$NATIVE/licenses.sh" "$TARGET" --out "$OUT/NOTICES.txt" marfa-server marfa-cli

@@ -25,6 +25,7 @@ mod server;
 mod storage;
 mod style;
 mod telemetry;
+mod test_hooks;
 mod values;
 mod watch;
 mod writing;
@@ -604,10 +605,7 @@ fn keychain_profile_refusal(command: &Command, named: &Named) -> Result<(), CliE
 }
 
 fn run(cli: Cli) -> Result<Exit, CliError> {
-    #[cfg(debug_assertions)]
-    if let Ok(message) = std::env::var("MARFA_TEST_PANIC") {
-        panic!("{message}");
-    }
+    test_hooks::panic_if_asked();
     if cli.allow_http || cleartext::allowed_by_environment() {
         cleartext::allow();
     }

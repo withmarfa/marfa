@@ -1,0 +1,86 @@
+#[cfg(not(debug_assertions))]
+pub use absent::*;
+#[cfg(debug_assertions)]
+pub use injected::*;
+
+#[cfg(debug_assertions)]
+mod injected {
+    use crate::error::CliError;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    pub fn panic_if_asked() {
+        if let Ok(message) = std::env::var("MARFA_TEST_PANIC") {
+            panic!("{message}");
+        }
+    }
+
+    pub fn new_build_check(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_NEW_BUILD_CHECK_MS", otherwise)
+    }
+
+    pub fn let_go_wait(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_LET_GO_MS", otherwise)
+    }
+
+    pub fn trial_limit(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_TRIAL_LIMIT_MS", otherwise)
+    }
+
+    pub fn upgrade_limit(otherwise: Duration) -> Duration {
+        milliseconds("MARFA_TEST_UPGRADE_LIMIT_MS", otherwise)
+    }
+
+    pub fn tailscale_processes() -> Option<Result<String, CliError>> {
+        let file = std::env::var_os("MARFA_TEST_TAILSCALE_PROCESSES")?;
+        Some(
+            std::fs::read_to_string(file).map_err(|error| {
+                CliError::Install(format!("cannot read the process list: {error}"))
+            }),
+        )
+    }
+
+    pub fn tailscale_app() -> Option<PathBuf> {
+        std::env::var_os("MARFA_TEST_TAILSCALE_APP").map(PathBuf::from)
+    }
+
+    fn milliseconds(name: &str, otherwise: Duration) -> Duration {
+        std::env::var(name)
+            .ok()
+            .and_then(|ms| ms.parse().ok())
+            .map_or(otherwise, Duration::from_millis)
+    }
+}
+
+#[cfg(not(debug_assertions))]
+mod absent {
+    use crate::error::CliError;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    pub fn panic_if_asked() {}
+
+    pub fn new_build_check(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn let_go_wait(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn trial_limit(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn upgrade_limit(otherwise: Duration) -> Duration {
+        otherwise
+    }
+
+    pub fn tailscale_processes() -> Option<Result<String, CliError>> {
+        None
+    }
+
+    pub fn tailscale_app() -> Option<PathBuf> {
+        None
+    }
+}

@@ -50,7 +50,7 @@ pub fn look_out(ends: bool, json: bool) {
         return;
     };
     let mut tracker = Tracker::new(started, ends);
-    let every = check_every();
+    let every = crate::test_hooks::new_build_check(CHECK);
     let stop = interrupt::stop();
     let _ = interrupt::spawn_apart("new-build", move || {
         let _lowered = marfa_core::priority::lowered();
@@ -75,18 +75,6 @@ pub fn look_out(ends: bool, json: bool) {
             }
         }
     });
-}
-
-fn check_every() -> Duration {
-    // A fixture waits a moment, not ten seconds, for the watch to look.
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("MARFA_TEST_NEW_BUILD_CHECK_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-    {
-        return Duration::from_millis(ms);
-    }
-    CHECK
 }
 
 pub fn running() -> &'static str {

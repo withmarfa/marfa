@@ -1,5 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -79,5 +81,27 @@ describe("the test hooks and what is released", () => {
       /MARFA_SERVER_FEATURES: test-hooks\n\s+run: core\/marfa-enrichment\/native\/release\.sh "\$TARGET" --server/,
     );
     expect(workflows("release.yml")).not.toContain("test-hooks");
+  });
+
+  it("refuses a released marfa that names a test variable", () => {
+    const check = `${root}scripts/release/no-test-hooks.sh`;
+    const scratch = mkdtempSync(join(tmpdir(), "marfa-hooks-"));
+    try {
+      const run = (name: string, bytes?: string) => {
+        const program = join(scratch, name);
+        if (bytes !== undefined) writeFileSync(program, bytes);
+        return spawnSync("bash", [check, program], { encoding: "utf8" });
+      };
+      expect(run("clean", "\x7fELF\0MARFA_API_URL\0").status).toBe(0);
+      const hooked = run("hooked", "\x7fELF\0\x01MARFA_TEST_PANIC\0");
+      expect(hooked.status).toBe(1);
+      expect(hooked.stderr).toContain("MARFA_TEST_");
+      expect(run("absent").status).toBe(2);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    expect(
+      readFileSync(`${root}scripts/release/build-programs.sh`, "utf8"),
+    ).toContain('"$REPO/scripts/release/no-test-hooks.sh" "$OUT/marfa"');
   });
 });

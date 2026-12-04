@@ -21,6 +21,7 @@ use std::os::unix::process::ExitStatusExt;
 use crate::error::CliError;
 use crate::server::logs::{self, RotatingLog};
 use crate::server::{Folder, RunArgs, files, launchd, native, shell_word};
+use crate::test_hooks;
 
 /// A refusal of the database, which a restart will not change.
 pub const REFUSED: i32 = 78;
@@ -96,15 +97,6 @@ fn die_with_the_parent(command: &mut Command) {
 
 #[cfg(not(target_os = "linux"))]
 fn die_with_the_parent(_command: &mut Command) {}
-
-fn limit(name: &str, otherwise: Duration) -> Duration {
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var(name).ok().and_then(|ms| ms.parse().ok()) {
-        return Duration::from_millis(ms);
-    }
-    let _ = name;
-    otherwise
-}
 
 fn spoken(limit: Duration) -> String {
     match limit.as_secs() {
@@ -316,7 +308,7 @@ impl Install {
     }
 
     fn still_held(&self) -> Option<&Path> {
-        let wait = limit("MARFA_TEST_LET_GO_MS", LET_GO_WAIT);
+        let wait = test_hooks::let_go_wait(LET_GO_WAIT);
         let began = Instant::now();
         loop {
             match self.server_locks.iter().find(|lock| held(lock)) {
@@ -335,7 +327,7 @@ impl Install {
             sink.say(&format!(
                 "The last server of this install still holds {} after {}, so this start of release {} is not counted and ends for the service to start it again.",
                 lock.display(),
-                spoken(limit("MARFA_TEST_LET_GO_MS", LET_GO_WAIT)),
+                spoken(test_hooks::let_go_wait(LET_GO_WAIT)),
                 pending.to
             ));
             std::process::exit(RESTART);
@@ -658,8 +650,8 @@ fn on_trial(
     child: &mut Child,
     trial: &Pending,
 ) -> std::io::Result<(ExitStatus, Option<String>)> {
-    let settle_limit = limit("MARFA_TEST_TRIAL_LIMIT_MS", TRIAL_LIMIT);
-    let upgrade_limit = limit("MARFA_TEST_UPGRADE_LIMIT_MS", UPGRADE_LIMIT);
+    let settle_limit = test_hooks::trial_limit(TRIAL_LIMIT);
+    let upgrade_limit = test_hooks::upgrade_limit(UPGRADE_LIMIT);
     let allowed = |stage| match stage {
         Stage::Upgrading => upgrade_limit,
         Stage::Starting | Stage::Upgraded => settle_limit,

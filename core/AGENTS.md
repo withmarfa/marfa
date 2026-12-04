@@ -34,6 +34,7 @@ These rules add to the root `AGENTS.md` for work under `core/`. Under `core/marf
 
 - The `crate::fault` helpers in `marfa-core/src/fault.rs` exist only with debug assertions. CI also checks every target in release, so gate a test or a line that uses them on `#[cfg(debug_assertions)]`. A missing gate fails only in CI.
 - A benchmark that runs in release with fault points needs `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`.
+- Release code reaches a test hook only through a gated function whose release stub gives the production answer: `crate::fault` in the core, `marfa-cli/src/test_hooks.rs` in the command line. A helper that does a fixture's work, such as writing or renaming a file, goes in a gated module of its own, such as `marfa-core/src/folder/landing/hooks.rs`. The release build refuses a `marfa` that names a `MARFA_TEST_` variable (`scripts/release/no-test-hooks.sh`).
 
 ## Tests send no telemetry and touch no keychain
 
