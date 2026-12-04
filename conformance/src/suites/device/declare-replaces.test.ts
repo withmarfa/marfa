@@ -73,6 +73,11 @@ describe("a hydration of a copy that declared types", () => {
       head: "10",
       catalog: () => typeCatalog(held),
     });
+    harness.server.answer("GET", /^\/types\/app\./, (request) => ({
+      kind: "json",
+      status: 200,
+      body: { id: request.pathname.slice("/types/".length), revision: "held" },
+    }));
     value(await harness.device.status());
     return harness;
   }
@@ -108,8 +113,14 @@ describe("a hydration of a copy that declared types", () => {
     expect(replaced(harness!)).toEqual([`/types/${ENTRY.id}`]);
     const sent = JSON.parse(
       server.requests.find((request) => request.method === "PUT")!.body,
-    ) as { fields: Record<string, unknown> };
+    ) as { fields: Record<string, unknown>; revision?: string };
     expect(Object.keys(sent.fields).sort()).toEqual(["mood", "title"]);
+    // The one the type read with, asked for before the replacement.
+    expect(sent.revision).toBe("held");
+    const asked = server.requests
+      .filter((request) => request.pathname === `/types/${ENTRY.id}`)
+      .map((request) => request.method);
+    expect(asked).toEqual(["GET", "PUT"]);
   });
 
   it("keeps the server's definition of a type it refuses to replace, says why, and finishes the hydration", async () => {

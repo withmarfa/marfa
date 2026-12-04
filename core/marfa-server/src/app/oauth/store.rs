@@ -354,6 +354,15 @@ pub fn standing_consents(tx: &Connection, owner_id: &str) -> Result<Vec<Consent>
         .collect::<rusqlite::Result<_>>()?)
 }
 
+pub fn standing_grant_ids(tx: &Connection) -> Result<Vec<String>> {
+    Ok(tx
+        .prepare(
+            "SELECT grant_id FROM oauth_consents WHERE withdrawn_at IS NULL ORDER BY grant_id",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn held_scopes(tx: &Connection, client_id: &str, owner_id: &str) -> Result<ScopeSet> {
     Ok(consent(tx, client_id, owner_id)?
         .filter(Consent::stands)

@@ -271,7 +271,7 @@ impl Folder {
     ) -> Option<String> {
         let renamed = format!(
             "{}{}",
-            crate::body::embed::dir_of(path),
+            marfa_rules::resolve::dir_of(path),
             names::renamed_for(name_of(path), title)
         );
         let taken = |candidate: &str| {

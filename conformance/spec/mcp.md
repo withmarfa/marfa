@@ -166,6 +166,14 @@ When `marfa_sign_ins` answers, the server MUST answer as `owner_page` the addres
 
 **Tests:** `compliance/mcp.test.ts › names the page where the owner adds a passkey or changes the password in the sign-ins tool, and that page answers`.
 
+### `mcp/settings-revision`
+
+When a `marfa_change_settings` call names `enforcement_revision`, the server MUST hold the change to it as `PATCH /config` holds one (`instance/config-revision-stale`).
+
+**Reason:** an agent composes the three levers from what `marfa_settings` answered earlier, which another write may have changed.
+
+**Tests:** `compliance/enforcement-writes.test.ts › holds the settings tool to the revision it is sent`.
+
 ### `mcp/settings-step-up-withheld`
 
 If a `marfa_change_settings` call names `sign_in_address`, then the server MUST answer the call, whatever the credential, with the tool error code `not_offered_over_mcp` and a message that names `marfa config set sign_in_address`.

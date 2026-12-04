@@ -704,6 +704,7 @@ export interface BulkActionResponse {
   remaining?: number;
   remaining_hidden?: boolean;
   settings?: TypeSetting[];
+  settings_left?: TypeSetting[];
   settings_rewritten?: boolean;
   settings_error?: {
     code: string;
@@ -718,6 +719,11 @@ export interface TypeSetting {
   field: string;
   reason?: "not_permitted" | "filter_term" | "placement_conflict" | "subtypes";
   message?: string;
+  error?: {
+    code: string;
+    message: string;
+    details?: Record<string, unknown>;
+  };
 }
 
 export interface TypeMoveDryRun {
@@ -728,6 +734,7 @@ export interface TypeMoveDryRun {
   ids: string[];
   settings: TypeSetting[];
   grants: { kind: "key" | "app"; id: string; label?: string }[];
+  confirm: string;
 }
 
 export type BulkActionJobStatus =
@@ -780,6 +787,7 @@ export interface RestoreArchiveResponse {
   secrets_to_set: string[];
   enforcement_added: string[];
   enforcement_skipped: string[];
+  types_without_writer?: string[];
   not_restored: { kind: string; message: string }[];
   previous_instance?: {
     instance_id: string;

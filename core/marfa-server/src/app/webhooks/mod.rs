@@ -20,6 +20,7 @@ use super::events::fanout;
 use super::housekeeping::{self, DAY_MS};
 use super::outbound::{self, Asker, Reach};
 use super::refusal::{Code, Refusal, Result};
+use super::types::missing_field;
 use super::unit::Unit;
 use super::{App, keys, oauth};
 use crate::settings::registry::AUDIT_RETENTION_DAYS;
@@ -374,6 +375,9 @@ pub async fn get(app: &App, caller: &Caller, id: String) -> Result<Value> {
 
 pub async fn update(app: &App, caller: &Caller, id: String, request: Update) -> Result<Value> {
     let maker = caller.webhook_maker()?;
+    if request.version.is_none() {
+        return Err(missing_field("version"));
+    }
     if let Some(address) = &request.url {
         check_address(app, &maker, address).await?;
     }

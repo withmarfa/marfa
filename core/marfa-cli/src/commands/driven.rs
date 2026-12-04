@@ -306,6 +306,8 @@ fn file_body(words: &[String]) -> &'static str {
 fn given(words: &[String]) -> Vec<(String, Option<String>)> {
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["config", "unset"] => vec![("<NAME>".into(), Some("version_recent_days".into()))],
+        // Without one the command reads first, and the walk leaves out an option named `version`.
+        ["webhooks", "update"] => vec![("--version <VERSION>".into(), Some("1".into()))],
         // A host named by its ID is sent at once; a name is looked up first.
         ["hosts", "get" | "link" | "remove"] => vec![(
             "<HOST>".into(),

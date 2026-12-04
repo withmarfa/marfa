@@ -107,7 +107,7 @@ const OPERATIONS: Record<string, () => Promise<Setup>> = {
     return {
       method: "PATCH",
       path: `/webhooks/${created.data.id}`,
-      body: { active: false },
+      body: { active: false, version: created.data.version },
       seen: async () => (await client.getWebhook(created.data.id)).data,
     };
   },

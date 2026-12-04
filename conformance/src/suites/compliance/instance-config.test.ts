@@ -31,6 +31,14 @@ function configKey(): MarfaClient {
   });
 }
 
+function answered(
+  instance_id: string,
+  settings: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const enforcement_revision = expect.any(String) as unknown;
+  return { instance_id, enforcement_revision, ...settings };
+}
+
 async function rootIdentity(of: FreshServer): Promise<string> {
   const answer = await fetch(`${of.apiUrl}/`);
   expect(answer.status).toBe(200);
@@ -167,10 +175,7 @@ describe("the order PUT /config refuses in", () => {
     expect(errorsOf(identity)[0]?.path).toBe("instance_id");
 
     const after = await client.getConfig();
-    expect(after.data).toEqual({
-      instance_id: minted,
-      audit_retention_days: 31,
-    });
+    expect(after.data).toEqual(answered(minted, { audit_retention_days: 31 }));
     await client.updateConfig({});
   }, 120_000);
 
@@ -400,21 +405,23 @@ describe("GET /config and PUT /config", () => {
     const minted = await rootIdentity(server!);
 
     await put(client, {});
-    expect(await read(client)).toEqual({ instance_id: minted });
+    expect(await read(client)).toEqual(answered(minted));
 
     try {
       const written = await put(client, EVERYTHING);
-      expect(written).toEqual({ instance_id: minted, ...EVERYTHING });
-      expect(await read(client)).toEqual({
-        instance_id: minted,
-        ...EVERYTHING,
-      });
+      // No key holds `listed`, so the write, and only the write, names the type.
+      expect(written).toEqual(
+        answered(minted, {
+          ...EVERYTHING,
+          types_without_writer: ["core.note"],
+        }),
+      );
+      expect(await read(client)).toEqual(answered(minted, EVERYTHING));
 
       await put(client, { trash_retention_days: 30 });
-      expect(await read(client)).toEqual({
-        instance_id: minted,
-        trash_retention_days: 30,
-      });
+      expect(await read(client)).toEqual(
+        answered(minted, { trash_retention_days: 30 }),
+      );
     } finally {
       await put(client, {});
     }
@@ -434,7 +441,11 @@ describe("GET /config and PUT /config", () => {
         const after = await read(client);
         expect(after, field).not.toHaveProperty(field);
         expect(Object.keys(after).sort(), field).toEqual(
-          ["instance_id", ...Object.keys(without)].sort(),
+          [
+            "enforcement_revision",
+            "instance_id",
+            ...Object.keys(without),
+          ].sort(),
         );
       }
     } finally {
@@ -500,21 +511,19 @@ describe("GET /config and PUT /config", () => {
       });
       expect(first.status, JSON.stringify(first.error)).toBe(200);
       expect(second.status, JSON.stringify(second.error)).toBe(200);
-      const both = {
-        instance_id: minted,
+      const both = answered(minted, {
         trash_retention_days: 30,
         audit_retention_days: 31,
         event_log_retention_days: 100,
-      };
+      });
       expect(second.data).toEqual(both);
       expect(await read(client)).toEqual(both);
 
       // The witness: a PUT of one setting does remove the rest.
       await put(client, { event_log_retention_days: 100 });
-      expect(await read(client)).toEqual({
-        instance_id: minted,
-        event_log_retention_days: 100,
-      });
+      expect(await read(client)).toEqual(
+        answered(minted, { event_log_retention_days: 100 }),
+      );
 
       await put(client, EVERYTHING);
       const cleared = await client.patchConfig({
@@ -525,7 +534,7 @@ describe("GET /config and PUT /config", () => {
       const { trash_retention_days, enforcement, ...kept } = EVERYTHING;
       expect(trash_retention_days).toBeDefined();
       expect(enforcement).toBeDefined();
-      expect(await read(client)).toEqual({ instance_id: minted, ...kept });
+      expect(await read(client)).toEqual(answered(minted, kept));
     } finally {
       await put(client, {});
     }

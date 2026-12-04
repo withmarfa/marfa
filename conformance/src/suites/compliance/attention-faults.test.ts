@@ -465,6 +465,11 @@ it(
 
     await faults();
     const sentinel = "database:PATCH /webhooks/{id}";
+    const held = await fetch(`${server.apiUrl}/webhooks/${good.id}`, {
+      headers: { authorization: `Bearer ${good.key.key}` },
+    });
+    expect(held.status).toBe(200);
+    const { version } = (await held.json()) as { version: number };
     await failAt("webhook.update", async () => {
       const changed = await fetch(`${server.apiUrl}/webhooks/${good.id}`, {
         method: "PATCH",
@@ -472,7 +477,7 @@ it(
           authorization: `Bearer ${good.key.key}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ events: ["attention.raised"] }),
+        body: JSON.stringify({ events: ["attention.raised"], version }),
       });
       return changed.status;
     });

@@ -1079,10 +1079,13 @@ describe("what a vendor's removal judges", () => {
   it("lists and removes the items of a type deleted with force=true under the vendor", async () => {
     const { vendor, items } = await appWithData();
     const gone = `${vendor}.cache`;
+    const held = ok(await answer(server.managementKey, `/types/${gone}`));
     ok(
-      await answer(owner, `/types/${gone}?force=true`, {
-        method: "DELETE",
-      }),
+      await answer(
+        owner,
+        `/types/${gone}?force=true&revision=${String(held.revision)}`,
+        { method: "DELETE" },
+      ),
     );
     expect(await typeExists(gone)).toBe(false);
     const listed = await dataOf(owner, vendor);

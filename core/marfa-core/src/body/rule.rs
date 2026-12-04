@@ -7,10 +7,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::embed::{
-    Candidate, FILE_TYPE, Pick, blob_ref_of, bytes_of, file_like, held, is_note, pick, read_as,
-};
-use super::resolve::{Names, Others, Paths, Resolved, Resolver, resolve_reference};
+use super::embed::{blob_ref_of, bytes_of};
+use super::resolve::{Names, Others, Paths, Resolver};
 use crate::error::CoreError;
 use crate::folder::fields;
 use crate::model::{Edge, EdgeDraft, Item, Verdict, WriteKind};
@@ -19,6 +17,10 @@ use crate::{Core, Result, store};
 use marfa_rules::body::{self as text, Embed, Typed, is_id};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::names::{folded, name_of};
+use marfa_rules::resolve::{
+    Candidate, FILE_TYPE, Pick, Resolved, file_like, held, is_note, pick, read_as,
+    resolve_reference,
+};
 
 pub(crate) const LINK_EDGE: &str = "references";
 pub(crate) const ATTACHMENT_EDGE: &str = "attached-to";
@@ -141,20 +143,15 @@ pub(crate) fn body_of<'a>(catalog: &Catalog, item: &'a Item) -> &'a str {
 }
 
 fn candidate(conn: &Connection, catalog: &Catalog, item: &Item) -> Result<Candidate> {
-    let paths = Placements.of(conn, &item.id)?;
-    let mut names: Vec<String> = paths.iter().map(|path| folded(name_of(path))).collect();
-    if let Some(title) = item
+    let title = item
         .properties
         .get(fields::title_field(catalog, &item.r#type))
-        .and_then(Value::as_str)
-    {
-        names.push(folded(title.trim()));
-    }
-    Ok(Candidate {
-        id: item.id.clone(),
-        paths,
-        names,
-    })
+        .and_then(Value::as_str);
+    Ok(Candidate::new(
+        &item.id,
+        title,
+        Placements.of(conn, &item.id)?,
+    ))
 }
 
 fn referenced_files(
@@ -327,22 +324,7 @@ fn link_offline(
     {
         return Ok(found(id));
     }
-    let Some(named) = references.named(conn, &typed.name)? else {
-        return Ok(Resolved::Waiting);
-    };
-    let Resolved::Found { id, .. } = &named else {
-        return Ok(named);
-    };
-    if typed.raw != typed.name && !by_id {
-        match references.named(conn, &typed.raw)? {
-            Some(Resolved::Found { id: whole, .. }) if whole != *id => {
-                return Ok(Resolved::Ambiguous);
-            }
-            Some(Resolved::Ambiguous) => return Ok(Resolved::Ambiguous),
-            _ => {}
-        }
-    }
-    Ok(named)
+    Ok(references.among(typed).unwrap_or(Resolved::Waiting))
 }
 
 fn references_of(conn: &Connection, host: &str) -> Result<Vec<String>> {
@@ -3493,35 +3475,6 @@ mod tests {
             core.embed_text(&host, &host).is_err(),
             "a note is no file to embed"
         );
-    }
-
-    #[test]
-    fn a_path_reads_from_where_the_host_is_placed_and_else_by_its_name() {
-        let held = |id: &str, paths: &[&str], title: &str| Candidate {
-            id: id.into(),
-            paths: paths.iter().map(|path| path.to_string()).collect(),
-            names: paths
-                .iter()
-                .map(|path| folded(name_of(path)))
-                .chain([folded(title)])
-                .collect(),
-        };
-        let files = [
-            held("a", &["notes/img/pic.png"], "pic.png"),
-            held("b", &["other/pic.png"], "pic.png"),
-        ];
-        let host = ["notes/day.md".to_string()];
-        assert!(matches!(pick(&files, &host, "img/pic.png", false), Pick::One(id) if id == "a"));
-        assert!(
-            matches!(pick(&files, &host, "../other/pic.png", false), Pick::One(id) if id == "b")
-        );
-        assert!(matches!(
-            pick(&files, &[], "img/pic.png", false),
-            Pick::Many
-        ));
-        assert!(matches!(pick(&files, &host, "PIC.png", true), Pick::Many));
-        assert!(matches!(pick(&files[..1], &[], "Pic.PNG", true), Pick::One(id) if id == "a"));
-        assert!(matches!(pick(&files, &host, "none.png", true), Pick::None));
     }
 
     #[test]

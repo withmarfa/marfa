@@ -12,6 +12,7 @@ use crate::Result;
 use crate::error::CoreError;
 use crate::http::{Call, CallBody, Http, Method};
 use crate::priority::inheriting;
+use marfa_rules::mime;
 
 pub(crate) const PREFIX: &str = "sha256:";
 
@@ -1452,55 +1453,12 @@ fn open(link: &str, from: u64) -> std::result::Result<Opened, Refusal> {
     })
 }
 
-const MIME_TYPES: &[(&str, &[&str])] = &[
-    ("image/png", &["png"]),
-    ("image/jpeg", &["jpg", "jpeg"]),
-    ("image/gif", &["gif"]),
-    ("image/webp", &["webp"]),
-    ("image/svg+xml", &["svg"]),
-    ("image/heic", &["heic"]),
-    ("application/pdf", &["pdf"]),
-    ("application/epub+zip", &["epub"]),
-    (
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        &["docx"],
-    ),
-    (
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        &["xlsx"],
-    ),
-    (
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        &["pptx"],
-    ),
-    ("text/plain", &["txt"]),
-    ("text/markdown", &["md", "markdown"]),
-    ("text/html", &["html", "htm"]),
-    ("application/xhtml+xml", &["xhtml"]),
-    ("application/json", &["json"]),
-    ("text/csv", &["csv"]),
-    ("text/vtt", &["vtt"]),
-    ("audio/mpeg", &["mp3"]),
-    ("audio/mp4", &["m4a"]),
-    ("audio/wav", &["wav"]),
-    ("video/mp4", &["mp4", "m4v"]),
-    ("video/quicktime", &["mov"]),
-    ("application/zip", &["zip"]),
-];
-
 pub fn mime_type_for(path: &Path, given: Option<&str>) -> String {
     if let Some(given) = given {
         return given.to_string();
     }
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    MIME_TYPES
-        .iter()
-        .find(|(_, extensions)| extensions.contains(&extension.as_str()))
-        .map_or("application/octet-stream", |(mime, _)| mime)
+    mime::of_extension(path)
+        .unwrap_or("application/octet-stream")
         .to_string()
 }
 
@@ -1514,7 +1472,7 @@ pub fn extension_for_mime(mime_type: &str) -> Option<&'static str> {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    MIME_TYPES
+    mime::TYPES
         .iter()
         .find(|(mime, _)| *mime == essence)
         .map(|(_, extensions)| extensions[0])
@@ -3090,7 +3048,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_mime_type_names_the_extension_that_types_back_to_it() {
-        for (mime, extensions) in MIME_TYPES {
+        for (mime, extensions) in marfa_rules::mime::TYPES {
             let extension = extension_for_mime(mime).unwrap();
             assert_eq!(extension, extensions[0]);
             assert_eq!(

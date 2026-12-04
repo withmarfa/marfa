@@ -1196,7 +1196,14 @@
             "items": {
               "$ref": "#/components/schemas/TypeSetting"
             },
-            "description": "On a type move, every folder, view and webhook setting that named the old type when the job finished. Absent otherwise."
+            "description": "On a type move, every folder, view and webhook setting that named the old type when the job finished, or, for a move sent with `confirm`, those of them the dry run listed, less any Marfa couldn't rewrite. Absent otherwise."
+          },
+          "settings_left": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeSetting"
+            },
+            "description": "On a type move sent with `confirm`, every setting naming the old type when the job finished that the dry run didn't list, and each listed one Marfa couldn't rewrite, which has `error`. Marfa left each as it was. Absent otherwise."
           },
           "remaining": {
             "type": "integer",
@@ -1208,11 +1215,11 @@
           },
           "settings_rewritten": {
             "type": "boolean",
-            "description": "On a type move, `true` if Marfa rewrote `settings` to name the new type. `false` if an item of the old type remains, a setting has a `reason`, or `settings_error` names a refusal; then none was rewritten. Absent otherwise."
+            "description": "On a type move, `true` if Marfa rewrote `settings`. `false`, with none rewritten, if an old-type item remains, `settings_error` names a refusal or, without `confirm`, a setting has a `reason`. Absent otherwise."
           },
           "settings_error": {
             "type": "object",
-            "description": "On a type move, why Marfa rewrote none of `settings` once no item of the old type remained: the new type is gone, or a folder or view would refuse its rewrite. Change the setting or register the type, then run the move again. Absent otherwise.",
+            "description": "On a type move, why Marfa rewrote none of `settings`: the new type is gone or, without `confirm`, a folder or view would refuse its rewrite. Fix that, then run the move again. Absent otherwise.",
             "properties": {
               "code": {
                 "type": "string",
@@ -1306,6 +1313,29 @@
           "message": {
             "type": "string",
             "description": "What to change before moving, for a person to read. Present with `reason`."
+          },
+          "error": {
+            "type": "object",
+            "description": "Why Marfa left a setting the dry run listed: the refusal its own rewrite gave, or `type_move_blocked`. Present only in a job's `result.settings_left`, and absent there for a setting the dry run didn't list.",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "A machine-readable code for the refusal. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the refusal for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the refusal, as the setting's own operation or the move gives it."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
           }
         },
         "required": [
@@ -5864,7 +5894,7 @@
           },
           "revision": {
             "type": "string",
-            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Leave it out to replace whatever the type holds."
+            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and writes nothing, even with `force=true`. Marfa never stores it. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none."
           },
           "creatable": {
             "type": "boolean",
@@ -6005,6 +6035,10 @@
               "$ref": "#/components/schemas/TypeGrant"
             },
             "description": "The keys and apps whose type map names `from`, which the move doesn't change. Keys are listed if you have `keys.manage`, and apps if you have `grants.manage`."
+          },
+          "confirm": {
+            "type": "string",
+            "description": "Stands for what this dry run found: `to`, the items and the settings. Send it as `confirm` to move only that."
           }
         },
         "required": [
@@ -6014,7 +6048,8 @@
           "matched",
           "ids",
           "settings",
-          "grants"
+          "grants",
+          "confirm"
         ],
         "description": "What a type move would do, written nowhere."
       },
@@ -6056,6 +6091,41 @@
                 "enum": [
                   "core_type_immutable",
                   "type_not_permitted"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "ConfirmationStaleRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "confirmation_stale"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -9541,6 +9611,21 @@
             "description": "`true` if Marfa may send webhooks, the heartbeat, exception reports and object store requests to loopback, private and other addresses that aren't public. Changing it needs a sign-in from the last fifteen minutes. Absent: `false`.",
             "default": false
           },
+          "enforcement_revision": {
+            "type": "string",
+            "description": "Identifies the stored `enforcement`, or that none is stored: equal enforcement has an equal value. Send it with a change to `enforcement` so a change made since you read isn't undone.",
+            "example": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
+          },
+          "types_without_writer": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Types the `source_allowlist` you sent names that no key or app may create items of under a listed source. Present only in the answer to a write that sets the list and leaves such a type.",
+            "example": [
+              "core.note"
+            ]
+          },
           "secrets_set": {
             "type": "array",
             "items": {
@@ -9787,7 +9872,8 @@
           }
         },
         "required": [
-          "instance_id"
+          "instance_id",
+          "enforcement_revision"
         ],
         "description": "The instance configuration: its display name, enforcement levers and live settings, with the instance's ID."
       },
@@ -12110,6 +12196,45 @@
                   "instance_changed",
                   "sign_in_address_change_unconfirmed",
                   "sign_in_address_check_failed"
+                ],
+                "description": "A machine-readable code for the error. Use it in your logic."
+              },
+              "message": {
+                "type": "string",
+                "description": "A description of the error for a person to read. It can change, so don't match on it."
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": {},
+                "description": "More about the error, such as the field it concerns. Each code defines its own details."
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "description": "What went wrong."
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "description": "An error response."
+      },
+      "ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "conflict",
+                  "instance_changed",
+                  "sign_in_address_change_unconfirmed",
+                  "sign_in_address_check_failed",
+                  "version_conflict"
                 ],
                 "description": "A machine-readable code for the error. Use it in your logic."
               },
@@ -47562,7 +47687,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `fields` is missing.\n- `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.\n- `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors` names each path).\n- `property_shadows_field`: a field has the name of one every item has.\n- `inheritance_violation`: a field's shape differs in a parent or subtype.",
+            "description": "- `missing_required_field`: no `fields` or `revision`.\n- `validation_error`: `id` is malformed, or `parent` isn't registered or chains badly.\n- `invalid_schema`: the schema is invalid, or has an unknown key or overlong text (`details.errors`).\n- `property_shadows_field`: a field has the name of one every item has.\n- `inheritance_violation`: a field's shape differs in a parent or subtype.",
             "content": {
               "application/json": {
                 "schema": {
@@ -47874,10 +47999,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Leave it out to delete whatever the type holds."
+              "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none."
             },
             "required": false,
-            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Leave it out to delete whatever the type holds.",
+            "description": "The `revision` you read. If the type changed since, Marfa returns `409 version_conflict` and deletes nothing, even with `force=true`. Required, except for a type that doesn't read (`409 type_chain_unresolvable`), which has none.",
             "name": "revision",
             "in": "query"
           },
@@ -47915,11 +48040,11 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take.",
+            "description": "- `missing_required_field`: `revision` is missing.\n- `validation_error`: the query has a parameter this endpoint doesn't take.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
                 }
               }
             },
@@ -48219,6 +48344,10 @@
                   "dry_run": {
                     "type": "boolean",
                     "description": "`true` returns the items and settings the move would change and writes nothing. Defaults to `false`."
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The `confirm` a dry run returned. The move then starts only if the items and settings are still what the dry run found, and rewrites only those settings. One it can't rewrite by then is left, in `result.settings_left` with an `error`, and the others are still rewritten. Not taken with `dry_run`."
                   }
                 },
                 "required": [
@@ -48258,7 +48387,8 @@
                       "id": "01a1011b-b5e5-7be6-8f3b-77492475b5a4",
                       "label": "CRM sync"
                     }
-                  ]
+                  ],
+                  "confirm": "4f1c7a0b2d9e86c35a17f0e4b8d26c91e3a75f08b4c1d6a2958e7b3f0c4a1d5e"
                 }
               }
             },
@@ -48299,7 +48429,7 @@
             }
           },
           "400": {
-            "description": "- `missing_required_field`: `to` is missing.\n- `validation_error`: `to` is malformed or names the type itself.\n- `unknown_type`: no type has the identifier `to`.",
+            "description": "- `missing_required_field`: `to` is missing.\n- `validation_error`: `to` is malformed or names the type itself, or `confirm` is sent with `dry_run`.\n- `unknown_type`: no type has the identifier `to`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -48404,13 +48534,16 @@
             }
           },
           "409": {
-            "description": "- `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite. `details.settings` lists each, with its `reason`. Change them, then move.\n- `type_move_blocked`: an item holds rows in a table the target type doesn't declare. `details.tables` lists them.",
+            "description": "- `type_move_blocked`: a folder, view or webhook names the type in a way the move can't rewrite (`details.settings`). Change them, then move.\n- `type_move_blocked`: items hold rows in tables the target type doesn't declare (`details.tables`).\n- `confirmation_stale`: the items, settings or `to` differ from the dry run that gave `confirm`. Nothing moves.",
             "content": {
               "application/json": {
                 "schema": {
                   "anyOf": [
                     {
                       "$ref": "#/components/schemas/TypeMoveBlockedRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConfirmationStaleRefusal"
                     },
                     {
                       "$ref": "#/components/schemas/InstanceChangedRefusal"
@@ -54004,9 +54137,12 @@
                   "version": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "The version of the webhook you read. If the webhook has changed since, Marfa refuses the change. Leave it out to change the webhook whatever its version."
+                    "description": "The version of the webhook you read. If the webhook has changed since, Marfa refuses the change."
                   }
                 },
+                "required": [
+                  "version"
+                ],
                 "additionalProperties": false
               }
             }
@@ -54046,11 +54182,11 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: a field is invalid. For example, `url` isn't `http` or `https`, carries a user name or password, or names an IP address that isn't public; `events` is empty or names an unknown event or `*`; or `type_filter` is `*`, malformed or a list; or the body has a field this endpoint doesn't take.",
+            "description": "- `missing_required_field`: `version` is missing.\n- `validation_error`: a field is invalid. For example, `url` isn't `http` or `https`, carries a user name or password, or names an IP address that isn't public; `events` is empty or names an unknown event or `*`; or `type_filter` is `*`, malformed or a list; or the body has a field this endpoint doesn't take.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
                 }
               }
             },
@@ -77268,7 +77404,8 @@
                   "$ref": "#/components/schemas/InstanceConfig"
                 },
                 "example": {
-                  "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f"
+                  "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
+                  "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                 }
               }
             },
@@ -77782,6 +77919,12 @@
                     "description": "Attributes Marfa adds to everything it exports, as comma-separated `key=value` pairs with percent-encoded values. One named here replaces Marfa's own of the same name, such as `service.version`. An archive doesn't carry it.",
                     "example": "deployment.environment=staging"
                   },
+                  "enforcement_revision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The `enforcement_revision` you read. A write that would change `enforcement` is refused if it has changed since. Leave it out to write over whatever it holds.",
+                    "example": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
+                  },
                   "secrets_set": {
                     "type": "array",
                     "items": {
@@ -78029,7 +78172,8 @@
                 },
                 "example": {
                   "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
-                  "name": "Example instance"
+                  "name": "Example instance",
+                  "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                 }
               }
             },
@@ -78130,11 +78274,11 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.\n- `sign_in_address_check_failed`: the new sign-in address did not answer as this instance. `details.reason` says why.",
+            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: send `confirm_sign_in_address_change: true`. See `details.consequences`.\n- `sign_in_address_check_failed`: see `details.reason`.\n- `version_conflict`: `enforcement` changed since your `enforcement_revision`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedRefusal"
+                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal"
                 }
               }
             },
@@ -78750,6 +78894,12 @@
                     "description": "Attributes Marfa adds to everything it exports, as comma-separated `key=value` pairs with percent-encoded values. One named here replaces Marfa's own of the same name, such as `service.version`. An archive doesn't carry it. `null` removes it, so the server's default applies.",
                     "example": "deployment.environment=staging"
                   },
+                  "enforcement_revision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The `enforcement_revision` you read. A write that would change `enforcement` is refused if it has changed since. Leave it out to write over whatever it holds.",
+                    "example": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
+                  },
                   "secrets_set": {
                     "type": "array",
                     "items": {
@@ -79096,7 +79246,8 @@
                 },
                 "example": {
                   "instance_id": "01a10127-86fe-728c-8cf8-38e902e15d4f",
-                  "name": "Example instance"
+                  "name": "Example instance",
+                  "enforcement_revision": "9f2c4a71d0b8e3f65a1c7d94b2e80f3a6c5d1e7b4a29f8c03d6e5b1a7c4f9e20"
                 }
               }
             },
@@ -79197,11 +79348,11 @@
             }
           },
           "409": {
-            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: the body lacks `confirm_sign_in_address_change: true`. `details.consequences` lists the effects.\n- `sign_in_address_check_failed`: the new sign-in address did not answer as this instance. `details.reason` says why.",
+            "description": "- `conflict`: the settings changed during the address check. Send it again.\n- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `sign_in_address_change_unconfirmed`: send `confirm_sign_in_address_change: true`. See `details.consequences`.\n- `sign_in_address_check_failed`: see `details.reason`.\n- `version_conflict`: `enforcement` changed since your `enforcement_revision`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedRefusal"
+                  "$ref": "#/components/schemas/ConflictOrInstanceChangedOrSignInAddressChangeUnconfirmedOrSignInAddressCheckFailedOrVersionConflictRefusal"
                 }
               }
             },
@@ -83770,6 +83921,13 @@
                       },
                       "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
                     },
+                    "types_without_writer": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type."
+                    },
                     "connector_states_added": {
                       "type": "number",
                       "description": "How many connector state documents Marfa stored, for sources the instance held none for."
@@ -85224,6 +85382,13 @@
                         ]
                       },
                       "description": "The archive's enforcement settings Marfa skipped, because the instance already stores each one or stores enforcement settings that don't read."
+                    },
+                    "types_without_writer": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Types the `source_allowlist` the restore added names that no key or app may create items of under a listed source. Present only when the restore adds the list and it leaves such a type."
                     },
                     "connector_states_added": {
                       "type": "number",
