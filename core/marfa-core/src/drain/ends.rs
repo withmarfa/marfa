@@ -1,5 +1,6 @@
 // How far an error met while draining reaches. Every place that goes on past some errors and not others answers from `ends`.
 
+use super::send::unavailable_by;
 use crate::error::CoreError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,4 +49,34 @@ pub(super) fn ends_the_pass(error: &CoreError) -> bool {
 // Whether a failure to take an answer ends the drain rather than being counted against the write.
 pub(super) fn ends_taking_an_answer(error: &CoreError) -> bool {
     !matches!(ends(error), Ends::StoreFault | Ends::Nothing)
+}
+
+// What a request made before a write goes out comes to.
+pub(super) enum Failed {
+    Fatal(CoreError),
+    Unanswered(CoreError),
+    // For good. `true` where a smaller request might be answered.
+    Refused(bool),
+}
+
+pub(super) fn failed(error: CoreError) -> Failed {
+    if matches!(
+        ends(&error),
+        Ends::Drain | Ends::Stopped | Ends::BusyStore | Ends::StoreFault
+    ) {
+        return Failed::Fatal(error);
+    }
+    match error {
+        CoreError::Unauthorized { .. } => Failed::Unanswered(error),
+        CoreError::Server { status, .. } if crate::error::environmental_status(status) => {
+            Failed::Unanswered(error)
+        }
+        error if error.is_environmental() || unavailable_by(&error).is_some() => {
+            Failed::Unanswered(error)
+        }
+        CoreError::Validation { .. } | CoreError::Server { status: 413, .. } => {
+            Failed::Refused(true)
+        }
+        _ => Failed::Refused(false),
+    }
 }

@@ -542,8 +542,16 @@ pub(super) fn recorded<T>(core: &Core, write: impl FnMut() -> Result<T>) -> Resu
     crate::busy::retrying(&core.conn, &AtomicBool::new(false), write)
 }
 
-/// `read` is a page's read of what its create made at version 1, made before the answer was settled; the row can have moved past 1 since.
-#[allow(clippy::too_many_arguments)]
+// Where an answer being settled came from.
+pub(super) enum Seen {
+    // This request: only then is a change to the reach known to be this write's.
+    Now,
+    // Kept from an earlier pass.
+    Before,
+    // A page, which already read what its create made at version 1; the row can have moved past 1 since.
+    Read(Box<ReadBack>),
+}
+
 pub(super) fn settle_success(
     core: &Core,
     stop: &AtomicBool,
@@ -551,8 +559,7 @@ pub(super) fn settle_success(
     answer: &Answer,
     shape: Shape,
     pass: &mut ReachChange,
-    answered_now: bool,
-    read: Option<ReadBack>,
+    seen: Seen,
 ) -> Result<Settled> {
     let item = if shape == Shape::Item {
         serde_json::from_str::<WireWriteAnswer>(&answer.body).ok()
@@ -657,17 +664,13 @@ pub(super) fn settle_success(
     let Some(owed) = owed else {
         return Ok(settled);
     };
-    let made = read.is_some().then_some(1);
-    let read = match read.map(Ok).unwrap_or_else(|| {
-        read_owed(
-            core,
-            stop,
-            &owed,
-            Bin::Held,
-            pass,
-            answered_now && changes_reach(row),
-        )
-    }) {
+    let made = matches!(seen, Seen::Read(_)).then_some(1);
+    let reach_write = matches!(seen, Seen::Now) && changes_reach(row);
+    let found = match seen {
+        Seen::Read(read) => Ok(*read),
+        Seen::Now | Seen::Before => read_owed(core, stop, &owed, Bin::Held, pass, reach_write),
+    };
+    let read = match found {
         Ok(read) => read,
         Err(error) if error.is_environmental() => {
             telemetry::degraded!(&error);
@@ -953,8 +956,7 @@ pub(super) fn settle(
             answer.as_ref().expect("a success has a response"),
             shape,
             pass,
-            true,
-            None,
+            Seen::Now,
         ),
         Classified::Environmental => Ok(Settled {
             retry_after_seconds: answer
@@ -1143,7 +1145,7 @@ fn settle_delivered(
         }
     };
     let (answer, shape) = found_answer(row, shape, read);
-    settle_success(core, stop, row, &answer, shape, pass, true, None)
+    settle_success(core, stop, row, &answer, shape, pass, Seen::Now)
 }
 
 pub(super) fn found_answer(

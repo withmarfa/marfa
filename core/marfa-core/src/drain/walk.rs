@@ -1,0 +1,321 @@
+//! The queue, one write at a time in its order, each on its own door.
+
+use std::collections::{HashMap, HashSet};
+
+use super::address::{Readiness, held_back, readiness};
+use super::classify::put_verdict;
+use super::lookups::Lookups;
+use super::send::{Pass, refuse_unsent};
+use super::settle::{Settled, verdict_of};
+use super::stuck::{Suspect, Turn, leave_waiting, next_turn};
+use super::{judged, pages, rows};
+use crate::Result;
+use crate::model::{QueuedWrite, Verdict};
+use crate::store;
+
+// Where the walk goes when a write is not carried to its next step.
+pub(super) enum Flow {
+    Next,
+    End,
+}
+
+pub(super) type Step<T> = Result<std::result::Result<T, Flow>>;
+
+macro_rules! step {
+    ($step:expr) => {
+        match $step {
+            Ok(value) => value,
+            Err(flow) => return Ok(Err(flow)),
+        }
+    };
+}
+
+// A write as it goes out: its row as the body was decided, the writes batched with it, and that body.
+pub(super) struct Going {
+    pub(super) row: QueuedWrite,
+    pub(super) batched: Vec<QueuedWrite>,
+    pub(super) payload: String,
+    pub(super) body: serde_json::Value,
+}
+
+// What the walk has decided so far in this pass, over the queue as the pass read it.
+pub(super) struct Walk<'a> {
+    pub(super) all: &'a [QueuedWrite],
+    pub(super) rows: &'a HashMap<&'a str, &'a QueuedWrite>,
+    pub(super) answers: HashMap<String, Option<Verdict>>,
+    pub(super) landing: HashMap<String, String>,
+    // Sent and unanswered, or held, this pass. A write to the same subject
+    // behind one waits for the next pass: once sent under its key, a body
+    // cannot be moved onto the answer ahead of it.
+    pub(super) waiting: HashSet<String>,
+    pub(super) lookups: Lookups,
+    pub(super) suspect: Option<Suspect>,
+    pub(super) tested: HashSet<String>,
+    pub(super) cursor: usize,
+}
+
+// Sends what waits in the queue: first the creates that go in pages, then the rest one at a time.
+pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
+    let all = store::queued_writes(&*pass.core.conn()?)?;
+    let rows: HashMap<&str, &QueuedWrite> = all.iter().map(|row| (row.id.as_str(), row)).collect();
+    let mut walk = Walk {
+        all: &all,
+        rows: &rows,
+        answers: all
+            .iter()
+            .map(|row| (row.id.clone(), row.verdict))
+            .collect(),
+        landing: store::pending_landings(&*pass.core.conn()?)?,
+        waiting: HashSet::new(),
+        lookups: Lookups::new(),
+        suspect: None,
+        tested: HashSet::new(),
+        cursor: 0,
+    };
+    walk.send_pages(pass)?;
+    loop {
+        crate::catch_up::refuse_if_stopped(pass.stop)?;
+        if pass.report.stopped.is_some() {
+            break;
+        }
+        if let Err(Flow::End) = walk.turn(pass)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+impl Walk<'_> {
+    fn send_pages(&mut self, pass: &mut Pass<'_>) -> Result<()> {
+        if pass.report.unavailable.is_some() || pass.reach.changed() {
+            return Ok(());
+        }
+        let defer = !pass.reach.later;
+        let deferred = pages::send(
+            pass,
+            &mut pages::Standing {
+                all: self.all,
+                rows: self.rows,
+                answers: &mut self.answers,
+                landing: &self.landing,
+            },
+            defer,
+        )?;
+        pass.reach.deferred += deferred.len();
+        self.tested.extend(deferred);
+        Ok(())
+    }
+
+    // One write, from choosing it to taking its answer.
+    fn turn(&mut self, pass: &mut Pass<'_>) -> Step<()> {
+        let (row, turn) = step!(self.choose(pass)?);
+        let row = step!(self.read_again(pass, row, &turn)?);
+        step!(self.admit(pass, &row, &turn)?);
+        let batched = self.batch(pass, &row)?;
+        let going = step!(self.decide_body(pass, row, batched, &turn)?);
+        let sendable = step!(self.open(pass, &going, &turn)?);
+        let judgment = step!(self.judge(pass, &going, &sendable, &turn)?);
+        let sent = step!(self.dispatch(pass, &going, sendable, judgment, &turn)?);
+        self.take(pass, &going, sent, &turn)
+    }
+
+    // The suspect's turn comes before the walk's own next write.
+    fn choose(&mut self, pass: &mut Pass<'_>) -> Step<(QueuedWrite, Turn)> {
+        if pass.report.unavailable.is_some()
+            && let Some(stuck) = self.suspect.take()
+        {
+            leave_waiting(&stuck, pass.report);
+        }
+        let standing = rows::Standing {
+            rows: self.rows,
+            answers: &self.answers,
+            waiting: &self.waiting,
+            landing: &self.landing,
+        };
+        if let Some((at, turn)) = next_turn(
+            pass.core,
+            &mut self.suspect,
+            self.all,
+            self.cursor,
+            &mut self.tested,
+            &standing,
+            pass.report,
+        )? {
+            return Ok(Ok((self.all[at].clone(), turn)));
+        }
+        let Some(row) = self.all.get(self.cursor) else {
+            return Ok(Err(Flow::End));
+        };
+        self.cursor += 1;
+        if self.tested.contains(&row.id) {
+            return Ok(Err(Flow::Next));
+        }
+        Ok(Ok((row.clone(), Turn::Walk)))
+    }
+
+    // Read again: an earlier answer this pass can have moved the row onto
+    // the one a create landed on.
+    fn read_again(
+        &mut self,
+        pass: &mut Pass<'_>,
+        row: QueuedWrite,
+        turn: &Turn,
+    ) -> Step<QueuedWrite> {
+        if self.answers.get(&row.id).and_then(Option::as_ref).is_some() {
+            return Ok(Err(Flow::Next));
+        }
+        if let Turn::Resend(stuck) = turn {
+            // Released, withdrawn or answered while the test was out: not the same attempt any more, so nothing is sent for it.
+            let same = store::queued_write(&*pass.core.conn()?, &row.id)?
+                .is_some_and(|now| stuck.same_attempt_as(&now));
+            if !same {
+                return Ok(Err(Flow::Next));
+            }
+        }
+        let current = store::queued_write(&*pass.core.conn()?, &row.id)?;
+        let answered = current.as_ref().and_then(|now| now.verdict);
+        let row = current.unwrap_or(row);
+        if row.batched_with.is_some() {
+            return Ok(Err(Flow::Next));
+        }
+        let Some(answered) = answered else {
+            return Ok(Ok(row));
+        };
+        if answered == Verdict::Blocked {
+            self.waiting.insert(row.id.clone());
+        }
+        self.answers.insert(row.id.clone(), Some(answered));
+        if answered != Verdict::Blocked {
+            pass.report.unsent += 1;
+            put_verdict(
+                pass.report,
+                turn.replacing(),
+                verdict_of(
+                    &row,
+                    &Settled::plain(Some(answered), row.reason.clone(), row.refusals),
+                    None,
+                ),
+            );
+        }
+        Ok(Err(Flow::Next))
+    }
+
+    // Left for the next pass.
+    pub(super) fn postpone(&mut self, pass: &mut Pass<'_>, id: &str) {
+        self.waiting.insert(id.to_string());
+        pass.report.undelivered += 1;
+    }
+
+    // Whether the write can go now; one that cannot is held, refused or left to wait here.
+    fn admit(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, turn: &Turn) -> Step<()> {
+        let waits = held_back(&*pass.core.conn()?, row)?;
+        let ready = match readiness(
+            row,
+            self.rows,
+            &self.answers,
+            &self.waiting,
+            &self.landing,
+            waits,
+        ) {
+            Readiness::Ready => match crate::body::rule::lost_body(&*pass.core.conn()?, row)? {
+                Some(reason) => Readiness::RefusedWith(reason),
+                None => Readiness::Ready,
+            },
+            other => other,
+        };
+        // Ready when first sent this pass: what changed since is not for a send again to decide, so it waits as it was.
+        if let Turn::Resend(stuck) = turn
+            && !matches!(ready, Readiness::Ready)
+        {
+            leave_waiting(stuck, pass.report);
+            return Ok(Err(Flow::Next));
+        }
+        match ready {
+            Readiness::Held => self.hold(pass, row)?,
+            _ if pass.report.unavailable.is_some() => self.postpone(pass, &row.id),
+            Readiness::RefusedWith(_) | Readiness::Ready if !pass.confirm()? => {
+                self.postpone(pass, &row.id)
+            }
+            Readiness::RefusedWith(reason) => {
+                refuse_unsent(pass, row, reason, None, turn.replacing())?;
+                self.answers.insert(row.id.clone(), Some(Verdict::Refused));
+            }
+            Readiness::Ready => return Ok(Ok(())),
+        }
+        Ok(Err(Flow::Next))
+    }
+
+    // Decided on the verdicts read when the pass began, which a withdraw or a
+    // discard since may have answered, or a hydration from another instance
+    // blocked (`device/queue-other-instance-held`): their verdict stands.
+    fn hold(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite) -> Result<()> {
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("drain-holding:{}", row.id));
+        let mut conn = pass.core.conn()?;
+        let tx = conn.transaction()?;
+        let now = store::queued_write(&tx, &row.id)?;
+        match now.as_ref().map(|now| (now.verdict, now.reason.as_deref())) {
+            None => return Ok(()),
+            Some((None, _))
+            | Some((Some(Verdict::Blocked), Some(crate::model::AWAITING_DEPENDENCY))) => {}
+            Some((answered, _)) => {
+                if answered == Some(Verdict::Blocked) {
+                    self.waiting.insert(row.id.clone());
+                }
+                self.answers.insert(row.id.clone(), answered);
+                return Ok(());
+            }
+        }
+        store::record_verdict(
+            &tx,
+            &row.id,
+            &store::Answered {
+                verdict: Verdict::Blocked,
+                reason: Some(crate::model::AWAITING_DEPENDENCY),
+                answer: None,
+                conflicted_copy_id: None,
+            },
+        )?;
+        tx.commit()?;
+        self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
+        self.waiting.insert(row.id.clone());
+        pass.report.held += 1;
+        Ok(())
+    }
+
+    // The writes behind this one that go in its request.
+    fn batch(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite) -> Result<Vec<QueuedWrite>> {
+        let after = self
+            .all
+            .iter()
+            .position(|queued| queued.id == row.id)
+            .map_or(&self.all[..0], |at| &self.all[at + 1..]);
+        let batched = rows::gather(
+            pass.core,
+            row,
+            after,
+            &rows::Standing {
+                rows: self.rows,
+                answers: &self.answers,
+                waiting: &self.waiting,
+                landing: &self.landing,
+            },
+        )?;
+        // Here rather than as the drain starts, so writes queued ahead are not held.
+        if !*pass.caught_up {
+            let conn = pass.core.conn()?;
+            let mut judging = judged(&conn, row)?;
+            for joined in &batched {
+                judging = judging || judged(&conn, joined)?;
+            }
+            drop(conn);
+            if judging {
+                *pass.caught_up = true;
+                pass.core.catch_up_before_rows(pass.stop)?;
+            }
+        }
+        Ok(batched)
+    }
+}
+
+pub(super) use step;

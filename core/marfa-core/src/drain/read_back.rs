@@ -7,7 +7,7 @@ use super::ends::ends_the_pass;
 use super::pages;
 use super::send::unavailable_by;
 use super::settle::{
-    land, land_item_answer, move_edits_back, receipt_key, same_attempt, settle_success,
+    Seen, land, land_item_answer, move_edits_back, receipt_key, same_attempt, settle_success,
 };
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
@@ -152,7 +152,7 @@ pub(super) fn read_owed_backs(
                 "edge" => Shape::Edge,
                 _ => Shape::Plain,
             };
-            settle_success(core, stop, &row, &answer, shape, pass, false, None)?
+            settle_success(core, stop, &row, &answer, shape, pass, Seen::Before)?
         };
         if let Some(reason) = settled.unavailable {
             return Ok(Some(Unreadable {

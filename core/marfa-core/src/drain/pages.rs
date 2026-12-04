@@ -27,8 +27,10 @@ use super::classify::{
 use super::ends::ends_the_pass;
 use super::read_back::{Bin, ReachChange, ReadBack, Unreadable, apply_read_back, read_owed};
 use super::report::DrainReport;
-use super::send::{park_for_credential, store_fault, unavailable};
-use super::settle::{Settled, committed, receipt_key, same_attempt, settle_success, verdict_of};
+use super::send::{Pass, park_for_credential, store_fault, unavailable};
+use super::settle::{
+    Seen, Settled, committed, receipt_key, same_attempt, settle_success, verdict_of,
+};
 use crate::error::CoreError;
 use crate::http::{Answer, BULK_GET_LIMIT, Http, INSTANCE_CHANGED, REQUEST_LIMIT};
 use crate::model::{ItemState, QueuedWrite, Subject, Verdict, WriteKind};
@@ -137,14 +139,6 @@ impl Lane {
     }
 }
 
-/// What every page of a pass is sent with.
-pub(super) struct Sender<'a> {
-    pub core: &'a Core,
-    pub http: &'a Http,
-    pub generation: u64,
-    pub stop: &'a AtomicBool,
-}
-
 /// What the pass has decided so far, which the pages add to.
 pub(super) struct Standing<'a, 'b> {
     pub all: &'a [QueuedWrite],
@@ -159,29 +153,26 @@ pub(super) struct Standing<'a, 'b> {
 ///
 /// With `defer`, the ids of the edge creates left for a later pass are returned (see `hold_back`).
 pub(super) fn send(
-    sender: &Sender<'_>,
-    pass: &mut ReachChange,
-    report: &mut DrainReport,
+    pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
-    confirm: &mut dyn FnMut(&mut DrainReport) -> Result<bool>,
     defer: bool,
 ) -> Result<HashSet<String>> {
     let mut deferred = HashSet::new();
     for lane in [Lane::Items, Lane::Edges] {
-        if report.unavailable.is_some() || pass.changed() {
+        if pass.report.unavailable.is_some() || pass.reach.changed() {
             return Ok(deferred);
         }
         let led = (defer && lane == Lane::Edges).then(|| led(standing));
         let Found {
             ready: mut waiting,
             deferrable,
-        } = candidates(sender.core, lane, standing, led.as_ref())?;
-        if waiting.len() + deferrable.len() < FLOOR || !confirm(report)? {
+        } = candidates(pass.core, lane, standing, led.as_ref())?;
+        if waiting.len() + deferrable.len() < FLOOR || !pass.confirm()? {
             continue;
         }
         // The root was read just now. A create over its limit meets the walk,
         // so whether it goes does not depend on what else waits.
-        if let Some(limit) = store::request_limit(&*sender.core.conn()?)? {
+        if let Some(limit) = store::request_limit(&*pass.core.conn()?)? {
             waiting.retain(|candidate| candidate.size <= limit);
             if waiting.len() + deferrable.len() < FLOOR {
                 continue;
@@ -197,11 +188,11 @@ pub(super) fn send(
         }
         if waiting.len() >= FLOOR {
             for page in pages(&waiting) {
-                crate::catch_up::refuse_if_stopped(sender.stop)?;
-                if report.unavailable.is_some() {
+                crate::catch_up::refuse_if_stopped(pass.stop)?;
+                if pass.report.unavailable.is_some() {
                     return Ok(deferred);
                 }
-                if !send_page(sender, pass, report, standing, lane, &page)? {
+                if !send_page(pass, standing, lane, &page)? {
                     // The server would not take the page whole: what is left
                     // goes on its own doors.
                     return Ok(deferred);
@@ -565,21 +556,14 @@ struct PageResult {
 /// the rest of the pass goes on the walk, or refused its credential and
 /// parked the queue.
 fn send_page(
-    sender: &Sender<'_>,
-    pass: &mut ReachChange,
-    report: &mut DrainReport,
+    pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
     lane: Lane,
     page: &[&Candidate<'_>],
 ) -> Result<bool> {
     // Checked and marked sent in one transaction: a write changed since the
     // pass read the queue is left to the walk, which reads it again.
-    let Sender {
-        core,
-        http,
-        generation,
-        stop,
-    } = *sender;
+    let (core, http, generation, stop) = (pass.core, pass.http, pass.generation, pass.stop);
     let credential = store::credential_digest(&http.authorization());
     let (sent, payloads, tagged) = {
         let mut conn = core.conn()?;
@@ -685,7 +669,7 @@ fn send_page(
         }
         answer => answer,
     };
-    report.waited(match &answer {
+    pass.report.waited(match &answer {
         Ok(answer) => answer.retry_after_seconds,
         Err(error) => error.retry_after().map(|wait| wait.as_secs()),
     });
@@ -704,16 +688,16 @@ fn send_page(
             }
             // The walk counts each write undelivered, as it counts every
             // write it reaches once the server cannot take writes.
-            report.unavailable =
+            pass.report.unavailable =
                 unavailable(&answer).or_else(|| answer.as_ref().err().map(CoreError::to_string));
-            report.limited = limited_by_server(&answer);
+            pass.report.limited = limited_by_server(&answer);
             return Ok(true);
         }
         // A write sent on its own door would meet the same refusal, under a
         // key that then keeps it out of every later page.
         Classified::BlockQueue(_) => {
             let refusal = answer.as_ref().ok().map(crate::http::Answer::server_answer);
-            park_for_credential(core, report, refusal)?;
+            park_for_credential(core, pass.report, refusal)?;
             return Ok(false);
         }
         _ => return Ok(false),
@@ -723,14 +707,14 @@ fn send_page(
     };
     // A stop ends the drain after the creates it left owed have their tags
     // settled, so the next drain sends neither on its own door.
-    let settled = settle(core, stop, pass, report, standing, lane, &created);
+    let settled = settle(pass, standing, lane, &created);
     if matches!(settled, Ok(()) | Err(CoreError::Canceled)) {
         for (row, entry) in &created {
             // A create the page settles goes before its tags, as on the walk;
             // one it leaves to the walk leaves its tags to it too.
             let accepted = standing.answers.get(&row.id) == Some(&Some(Verdict::Accepted));
             if let (true, Some(tags)) = (accepted, tagged.get(&row.id)) {
-                settle_carried(core, report, standing, tags, entry)?;
+                settle_carried(core, pass.report, standing, tags, entry)?;
             }
         }
     }
@@ -1043,28 +1027,26 @@ fn found(
 /// would be answered (`queue-and-verdicts/not-retained-accepted`). A write
 /// the read does not find is left to the walk.
 fn settle(
-    core: &Core,
-    stop: &AtomicBool,
-    pass: &mut ReachChange,
-    report: &mut DrainReport,
+    pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
     lane: Lane,
     created: &[(&QueuedWrite, String)],
 ) -> Result<()> {
+    let (core, stop) = (pass.core, pass.stop);
     let rows: Vec<&QueuedWrite> = created.iter().map(|(row, _)| *row).collect();
-    let (context, before) = capture(core, pass, lane, &rows)?;
+    let (context, before) = capture(core, pass.reach, lane, &rows)?;
     let held = match read(core, stop, &context, lane, &rows) {
         Ok(held) => held,
         Err(error) if error.is_environmental() => {
             telemetry::degraded!(&error);
-            owe(core, report, standing, lane, created)?;
-            report.unavailable_for(Unreadable::by(&error));
+            owe(core, pass.report, standing, lane, created)?;
+            pass.report.unavailable_for(Unreadable::by(&error));
             return Ok(());
         }
         // The server took the page, so each create is owed its read, not sent
         // again.
         Err(CoreError::Canceled) => {
-            owe(core, report, standing, lane, created)?;
+            owe(core, pass.report, standing, lane, created)?;
             return Err(CoreError::Canceled);
         }
         Err(error) => return Err(context.failed(core, error)?),
@@ -1078,7 +1060,7 @@ fn settle(
         if context.check(&*core.conn()?).is_err() {
             continue;
         }
-        settle_one(core, stop, pass, report, standing, lane, row, found)?;
+        settle_one(pass, standing, lane, row, found)?;
     }
     Ok(())
 }
@@ -1214,16 +1196,8 @@ pub(super) fn settle_owed(
                     contract_named: true,
                     request_id: None,
                 };
-                settle_success(
-                    core,
-                    stop,
-                    row,
-                    &answer,
-                    lane.shape(),
-                    pass,
-                    false,
-                    Some(read),
-                )?;
+                let seen = Seen::Read(Box::new(read));
+                settle_success(core, stop, row, &answer, lane.shape(), pass, seen)?;
             }
             // Each round settles at least one write, or the copy changed
             // under every read and the pass ends.
@@ -1298,17 +1272,14 @@ fn edge_in(
     Some((edge, whole))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn settle_one(
-    core: &Core,
-    stop: &AtomicBool,
-    pass: &mut ReachChange,
-    report: &mut DrainReport,
+    pass: &mut Pass<'_>,
     standing: &mut Standing<'_, '_>,
     lane: Lane,
     row: &QueuedWrite,
     (body, read): (serde_json::Value, ReadBack),
 ) -> Result<()> {
+    let core = pass.core;
     let shape = lane.shape();
     let answer = Answer {
         status: 201,
@@ -1319,7 +1290,8 @@ fn settle_one(
         contract_named: true,
         request_id: None,
     };
-    let settled = match settle_success(core, stop, row, &answer, shape, pass, true, Some(read)) {
+    let seen = Seen::Read(Box::new(read));
+    let settled = match settle_success(core, pass.stop, row, &answer, shape, pass.reach, seen) {
         Ok(settled) => settled,
         Err(error) => {
             // As on the walk: a verdict committed before the error is told
@@ -1327,9 +1299,9 @@ fn settle_one(
             if let Some(current) = store::queued_write(&*core.conn()?, &row.id)?
                 && current.verdict.is_some()
             {
-                report.answered += 1;
+                pass.report.answered += 1;
                 put_verdict(
-                    report,
+                    pass.report,
                     None,
                     verdict_of(
                         &current,
@@ -1341,12 +1313,12 @@ fn settle_one(
             return Err(error);
         }
     };
-    report.answered += 1;
+    pass.report.answered += 1;
     standing.answers.insert(row.id.clone(), settled.verdict);
     let answered = store::queued_write(&*core.conn()?, &row.id)?;
     let answered = answered.as_ref().unwrap_or(row);
     put_verdict(
-        report,
+        pass.report,
         None,
         verdict_of(answered, &settled, answered.answer.as_deref()),
     );

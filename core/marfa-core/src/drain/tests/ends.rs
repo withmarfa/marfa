@@ -1,5 +1,4 @@
-use crate::drain::ends::{ends_taking_an_answer, ends_the_drain, ends_the_pass};
-use crate::drain::send::{Failed, failed};
+use crate::drain::ends::{Failed, ends_taking_an_answer, ends_the_drain, ends_the_pass, failed};
 use crate::error::{ContractRefusal, CoreError, RenewalFailure};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -9,9 +9,12 @@ use crate::telemetry;
 use crate::{Core, Result, reach, store};
 
 mod address;
+mod answered;
 mod classify;
 mod create_edges;
 mod ends;
+mod lookups;
+mod outgoing;
 mod pages;
 mod read_back;
 mod report;
@@ -19,15 +22,17 @@ mod resend;
 mod rows;
 mod send;
 mod settle;
+mod stuck;
 #[cfg(test)]
 mod tests;
+mod walk;
 
 pub(crate) use ends::ends_the_drain;
 use read_back::ReachChange;
 pub(crate) use read_back::{ReadBack, apply_read_back, finds_made, read_back, withdraw_read_backs};
 pub(crate) use report::Cut;
 pub use report::{DrainReport, DrainVerdict};
-use send::send_queue;
+use send::{Pass, send_queue};
 
 fn judged(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<bool> {
     let (WriteKind::WriteRows, Some(item), Some(table)) =
@@ -126,7 +131,7 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
     pass.confirmation = http.confirmation().cloned();
     let mut report = DrainReport::empty();
     let mut caught_up = false;
-    let mut sent = send_queue(
+    let mut sent = send_queue(&mut Pass::new(
         core,
         &http,
         generation,
@@ -134,7 +139,7 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
         &mut pass,
         &mut report,
         &mut caught_up,
-    );
+    ));
     // No host owes a drain for a write it was not told is waiting, so one an
     // answer queued goes out in this drain, as a pass of its own, as does an
     // edge create held back for the answers of its ends.
@@ -147,7 +152,7 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
         pass.deferred = 0;
         pass.later = true;
         let mut later = DrainReport::empty();
-        sent = send_queue(
+        sent = send_queue(&mut Pass::new(
             core,
             &http,
             generation,
@@ -155,7 +160,7 @@ fn drain_inner(core: &Core, stop: &AtomicBool) -> std::result::Result<DrainRepor
             &mut pass,
             &mut later,
             &mut caught_up,
-        );
+        ));
         report.absorb(later);
     }
     // Held back for a pass that did not run, they still wait.
