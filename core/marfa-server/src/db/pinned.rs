@@ -156,6 +156,26 @@ const PINS: &[Pin] = &[
         file: "20f87da5126cbdd24f009f1943de181fd28ae48bdbdd886dab8b12802c93b77b",
         holds: "65740d017ae471f1a8d721e7a868cd8782f8103a73e409cc986d3328ef7ac406",
     },
+    Pin {
+        version: 30,
+        file: "c25e0585d2c8f1d46d178024aea89c9d35b79fc4c73fa3443ea2786c7f1bd2f6",
+        holds: "669019f2cfa8ad07e7ed33c44685decd4c5bb3ede38d5e43d639d6e239daff3f",
+    },
+    Pin {
+        version: 31,
+        file: "3bf5846f611e98729d27d69a8bd1987450c9962d1efbe53c3364cdbd317a9456",
+        holds: "d66bd9381309b4b601e73ca03133a1f56c761e3a7d0a7938851bdd8613b53cf2",
+    },
+    Pin {
+        version: 32,
+        file: "370ab5a47680bcfdce11f3d2002d48fc9fbc7c09c38c698f8387badc65e54975",
+        holds: "e3bb40d434f06bdb4dbad70a1d985a841645127acf2b08b35e2ba4dfd5756490",
+    },
+    Pin {
+        version: 33,
+        file: "189a87fc6a92555005c1f22f11527e45c442c211d0fedcd00000001fb252e126",
+        holds: "f1c6413af87d92a775d56b2261f0dce1771f7f6b5e3997ca4caf8aa85fba6c4f",
+    },
 ];
 
 const MIGRATION_CHANGED: &str = "A migration that a published release contains is never edited, \
