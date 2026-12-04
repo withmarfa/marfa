@@ -1,5 +1,3 @@
-//! Which creates go in a page, and which edge creates are held for the pass after.
-
 use super::BYTES;
 use super::ENTRIES;
 use super::FLOOR;

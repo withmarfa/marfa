@@ -1,6 +1,3 @@
-//! Taking the answer to the walk's write: settling it, filling the report, and what it means for
-//! the writes behind it and for a suspect.
-
 use super::classify::{
     Classified, classify, not_the_writes, put_verdict, refine, refused_when_moved, tell,
 };
@@ -101,7 +98,6 @@ impl Walk<'_> {
         Ok(Ok(()))
     }
 
-    // A split batch: the writes settled are told, and the walk comes to this one again.
     fn go_again(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, settled: Settled, turn: &Turn) {
         if matches!(turn, Turn::Test) {
             self.tested.remove(&row.id);
@@ -274,7 +270,6 @@ fn tell_committed(
     Ok(())
 }
 
-// An answer the copy could not take is counted against the write, and the writes batched with it.
 fn count_untaken(
     core: &Core,
     row: &QueuedWrite,

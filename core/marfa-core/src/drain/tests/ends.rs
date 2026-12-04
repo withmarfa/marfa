@@ -9,7 +9,6 @@ enum Lookup {
     RefusedTooBig,
 }
 
-/// What each place that judges an error decides of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Decided {
     drain: bool,
@@ -50,7 +49,7 @@ fn renewal(cause: CoreError) -> CoreError {
     CoreError::RenewalFailed(Box::new(cause))
 }
 
-/// The `match` has no catch-all, so a new variant fails to compile until it has a row.
+// The `match` has no catch-all, so a new variant fails to compile until it has a row.
 macro_rules! every_variant {
     ($($pattern:pat => $example:expr => $expected:expr,)*) => {{
         #[allow(dead_code)]
@@ -150,7 +149,6 @@ fn each_place_that_judges_an_error_decides_every_one_of_them() {
     }
 }
 
-/// A request's own failure ends the pass where it ends the drain or the caller stopped it.
 #[test]
 fn a_pass_ends_where_the_drain_does_and_at_a_stop() {
     for (error, _) in rows() {

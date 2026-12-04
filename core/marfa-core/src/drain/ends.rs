@@ -1,5 +1,3 @@
-// How far an error met while draining reaches. Every place that goes on past some errors and not others answers from `ends`.
-
 use super::send::unavailable_by;
 use crate::error::CoreError;
 
@@ -18,6 +16,7 @@ pub(super) enum Ends {
     Nothing,
 }
 
+// Every place in the drain that goes on past some errors and not others answers from this.
 pub(super) fn ends(error: &CoreError) -> Ends {
     match error {
         CoreError::RenewalFailed(_) if error.is_environmental() => Ends::RenewalForNow,

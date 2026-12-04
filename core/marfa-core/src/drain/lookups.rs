@@ -1,6 +1,3 @@
-//! Whether a row already holds the natural key a create carries, asked in batches, and the source
-//! this credential's writes are stamped with.
-
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 

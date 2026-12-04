@@ -1,6 +1,3 @@
-//! The walk's write from its body to its answer: what is sent, whether it must be judged first,
-//! the mark that it was sent, and the request.
-
 use super::address::{Door, Owned, Sendable, Shape, address, upload};
 use super::classify::put_verdict;
 use super::ends::{Failed, ends_the_pass, failed};
@@ -51,8 +48,6 @@ impl Walk<'_> {
         turn: &Turn,
     ) -> Step<Going> {
         let payload = step!(self.payload(pass, &row, &batched)?);
-        // Read again where the body was decided, so the answer is taken as
-        // the answer to the body sent.
         let body: serde_json::Value = serde_json::from_str(&payload)?;
         let row = if body == row.body {
             row
@@ -171,7 +166,6 @@ impl Walk<'_> {
         Ok(())
     }
 
-    // Counted as a failure of the environment, and set aside once it has failed alike for long enough.
     fn bytes_unopened(
         &mut self,
         pass: &mut Pass<'_>,
@@ -208,7 +202,6 @@ impl Walk<'_> {
         Ok(())
     }
 
-    // A write sent before under another credential is judged by what the server holds now.
     pub(super) fn judge(
         &mut self,
         pass: &mut Pass<'_>,
@@ -459,7 +452,7 @@ fn transmit(
             },
             status = answer.status,
         },
-        unanswered super::ends::ends_the_drain
+        unanswered crate::drain::ends::ends_the_drain
     );
     Ok(sent)
 }

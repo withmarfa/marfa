@@ -1,5 +1,3 @@
-//! What a page created, read back and settled, or owed where the read could not be made.
-
 use super::Lane;
 use super::Standing;
 use crate::Core;

@@ -1,5 +1,3 @@
-//! The queue, one write at a time in its order, each on its own door.
-
 use std::collections::{HashMap, HashSet};
 
 use super::address::{Readiness, held_back, readiness};
@@ -30,7 +28,7 @@ macro_rules! step {
     };
 }
 
-// A write as it goes out: its row as the body was decided, the writes batched with it, and that body.
+// `row` is read again where deciding the body changed it, so the answer is taken as the answer to what was sent.
 pub(super) struct Going {
     pub(super) row: QueuedWrite,
     pub(super) batched: Vec<QueuedWrite>,
@@ -38,7 +36,7 @@ pub(super) struct Going {
     pub(super) body: serde_json::Value,
 }
 
-// What the walk has decided so far in this pass, over the queue as the pass read it.
+// `all` and `rows` are the queue as the pass began; `answers` is what it has decided since.
 pub(super) struct Walk<'a> {
     pub(super) all: &'a [QueuedWrite],
     pub(super) rows: &'a HashMap<&'a str, &'a QueuedWrite>,
@@ -54,7 +52,6 @@ pub(super) struct Walk<'a> {
     pub(super) cursor: usize,
 }
 
-// Sends what waits in the queue: first the creates that go in pages, then the rest one at a time.
 pub(super) fn send_waiting(pass: &mut Pass<'_>) -> Result<()> {
     let all = store::queued_writes(&*pass.core.conn()?)?;
     let rows: HashMap<&str, &QueuedWrite> = all.iter().map(|row| (row.id.as_str(), row)).collect();
@@ -106,7 +103,6 @@ impl Walk<'_> {
         Ok(())
     }
 
-    // One write, from choosing it to taking its answer.
     fn turn(&mut self, pass: &mut Pass<'_>) -> Step<()> {
         let (row, turn) = step!(self.choose(pass)?);
         let row = step!(self.read_again(pass, row, &turn)?);
@@ -119,7 +115,6 @@ impl Walk<'_> {
         self.take(pass, &going, sent, &turn)
     }
 
-    // The suspect's turn comes before the walk's own next write.
     fn choose(&mut self, pass: &mut Pass<'_>) -> Step<(QueuedWrite, Turn)> {
         if pass.report.unavailable.is_some()
             && let Some(stuck) = self.suspect.take()
@@ -200,13 +195,11 @@ impl Walk<'_> {
         Ok(Err(Flow::Next))
     }
 
-    // Left for the next pass.
     pub(super) fn postpone(&mut self, pass: &mut Pass<'_>, id: &str) {
         self.waiting.insert(id.to_string());
         pass.report.undelivered += 1;
     }
 
-    // Whether the write can go now; one that cannot is held, refused or left to wait here.
     fn admit(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite, turn: &Turn) -> Step<()> {
         let waits = held_back(&*pass.core.conn()?, row)?;
         let ready = match readiness(
@@ -283,7 +276,6 @@ impl Walk<'_> {
         Ok(())
     }
 
-    // The writes behind this one that go in its request.
     fn batch(&mut self, pass: &mut Pass<'_>, row: &QueuedWrite) -> Result<Vec<QueuedWrite>> {
         let after = self
             .all

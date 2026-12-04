@@ -1,7 +1,3 @@
-//! A write that fails on its own, again and again, while the server may be taking others. It is
-//! tested by sending another write: where that gets through, the first is sent once more, and set
-//! aside if it fails again (`queue-and-verdicts/stuck-write-resent`).
-
 use std::collections::{HashMap, HashSet};
 
 use super::address::{Readiness, held_back, readiness};
@@ -15,6 +11,8 @@ use crate::model::{BlockedReason, LastFailure, QueuedWrite, Verdict, WriteKind};
 use crate::store;
 use crate::{Core, Result};
 
+// A write that keeps failing alone is tested by sending another: where that gets through it is sent
+// once more, and set aside if it fails again (`queue-and-verdicts/stuck-write-resent`).
 const ENVIRONMENTAL_STREAK: i64 = 3;
 
 const STREAK_FLOOR_MILLIS: i64 = 5 * 60 * 1000;
@@ -24,7 +22,6 @@ pub(super) fn long_enough(streak: &store::Streak) -> bool {
         && store::now_millis() - streak.began_ms >= STREAK_FLOOR_MILLIS
 }
 
-// What the walk comes to a write for.
 pub(super) enum Turn {
     Walk,
     // Sent to test the suspect.
@@ -80,7 +77,6 @@ impl Suspect {
         }
     }
 
-    // The one change of phase: a test got through, so the suspect goes again.
     pub(super) fn test_got_through(&mut self) {
         self.phase = Phase::Resending;
     }
@@ -91,7 +87,6 @@ impl Suspect {
     }
 }
 
-// The write the suspect calls for next, with its place in the queue: itself again, or one to test it with.
 pub(super) fn next_turn(
     core: &Core,
     suspect: &mut Option<Suspect>,
@@ -181,7 +176,6 @@ pub(super) fn leave_waiting(stuck: &Suspect, report: &mut DrainReport) {
     }
 }
 
-// What a write's failure for the environment counts toward.
 pub(super) enum Met {
     Nothing,
     // Failed long enough on the walk to be tested.

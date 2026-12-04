@@ -1,5 +1,3 @@
-//! One page: marked sent, posted, and its answer taken.
-
 use super::Lane;
 use super::Standing;
 use super::choosing::{Candidate, fits, tags_of};
@@ -132,7 +130,7 @@ pub(super) fn send_page(
                 },
                 status = answer.status,
             },
-            unanswered super::ends::ends_the_drain
+            unanswered crate::drain::ends::ends_the_drain
         );
         answer
     };

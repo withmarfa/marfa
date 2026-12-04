@@ -13,7 +13,6 @@ use crate::store;
 use crate::telemetry;
 use crate::{Core, Result};
 
-// What one pass over the queue sends with, and what it has met.
 pub(super) struct Pass<'a> {
     pub(super) core: &'a Core,
     pub(super) http: &'a Http,
