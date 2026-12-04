@@ -23,6 +23,8 @@ const SCRIPT = join(ROOT, "scripts", "install.sh");
 const NAMES = ["darwin-arm64", "linux-x86_64", "linux-aarch64"];
 const PROGRAMS = ["marfa", "marfa-server"];
 const CONNECTOR = "cloudflared";
+const BUNDLE =
+  '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}\n';
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -56,7 +58,7 @@ function systemTools(): string {
       "shasum",
       "grep",
       "tail",
-      "jq",
+      "cat",
       "gzip",
     ]) {
       let found: string;
@@ -85,6 +87,7 @@ function release(
     says?: Record<string, string>;
     programs?: string[];
     connector?: "broken" | "none";
+    proof?: string | null;
   } = {},
 ) {
   const programs = [
@@ -128,6 +131,12 @@ function release(
     join(base, `marfa-${version}-checksums.txt`),
     `${lines.join("\n")}\n`,
   );
+  if (options.proof !== null) {
+    writeFileSync(
+      join(base, `marfa-${version}-checksums.txt.sigstore.json`),
+      options.proof ?? BUNDLE,
+    );
+  }
   return base;
 }
 
@@ -415,7 +424,9 @@ case "$*" in *--help*) ${
               ? 'echo "--certificate-github-workflow-trigger"'
               : 'echo "--new-bundle-format --certificate-github-workflow-trigger"'
           }; exit 0 ;; esac
-case "$1" in version) echo "GitVersion: v2.2.0"; exit 0 ;; esac\n`;
+case "$1" in version) echo "GitVersion: v2.2.0"; exit 0 ;; esac
+for each; do [ "$before" = --bundle ] && bundle=$each; before=$each; done
+[ "$(cat "$bundle")" = '${BUNDLE.trim()}' ] || { echo "error reading bundle" >&2; exit 1; }\n`;
     writeFileSync(
       join(path, name),
       `#!/bin/sh\n${body}echo "$*" >> "${log}"\nexit ${String(exit)}\n`,
@@ -423,20 +434,25 @@ case "$1" in version) echo "GitVersion: v2.2.0"; exit 0 ;; esac\n`;
     chmodSync(join(path, name), 0o755);
   }
 
-  function curlStandIn(path: string, log: string, status = 200) {
+  type Reply = { status: number } | { exit: number };
+
+  function curlStandIn(path: string, log: string, reply?: Reply) {
     const real = execFileSync("sh", ["-c", "command -v curl"], {
       encoding: "utf8",
     }).trim();
+    const answer =
+      reply === undefined
+        ? ""
+        : "exit" in reply
+          ? `echo "curl: (${String(reply.exit)}) connection dropped" >&2; exit ${String(reply.exit)}`
+          : `printf '%s' ${String(reply.status)}; exit 0`;
     writeFileSync(
       join(path, "curl"),
       `#!/bin/sh
-case "$*" in
-  *api.github.com*)
-    echo "$*" >> "${log}.curl"
-    while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
-    printf '{"attestations":[{"bundle":{"mediaType":"bundle"}}]}' > "$out"
-    printf '%s' ${String(status)}
-    exit 0 ;;
+for last; do :; done
+echo "$last" >> "${log}.curl"
+case "$last" in
+  *.sigstore.json) ${answer} ;;
 esac
 exec "${real}" "$@"
 `,
@@ -447,12 +463,12 @@ exec "${real}" "$@"
   function withTools(
     names: ("gh" | "cosign")[],
     exit: number,
-    options: Stand & { api?: number } = {},
+    options: Stand & { reply?: Reply } = {},
   ) {
     const path = folder();
     const log = join(folder(), "calls");
     for (const name of names) standIn(path, name, log, exit, options);
-    if (names.includes("cosign")) curlStandIn(path, log, options.api);
+    if (names.includes("cosign")) curlStandIn(path, log, options.reply);
     return { env: { PATH: `${path}:${systemTools()}` }, log };
   }
 
@@ -492,22 +508,21 @@ exec "${real}" "$@"
     expect(installed(done.dir)).toBe(false);
   });
 
-  it("uses cosign when there is no GitHub CLI, holding the bundle to the same workflow and tag", () => {
+  it("uses cosign when there is no GitHub CLI, reading the proof from the release and holding it to the same workflow and tag", () => {
     const { env, log } = withTools(["cosign"], 0);
     const base = release("0.0.23");
     const done = install(base, { env });
     expect(done.status, done.err).toBe(0);
     expect(installed(done.dir)).toBe(true);
-    const digest = createHash("sha256")
-      .update(readFileSync(join(base, "marfa-0.0.23-checksums.txt")))
-      .digest("hex");
-    expect(readFileSync(`${log}.curl`, "utf8")).toContain(
-      `https://api.github.com/repos/withmarfa/marfa/attestations/sha256:${digest}?per_page=100`,
-    );
+    const asked = readFileSync(`${log}.curl`, "utf8");
+    expect(asked).toContain("marfa-0.0.23-checksums.txt.sigstore.json");
+    expect(asked).not.toContain("api.github.com");
     const verifies = calls(log).filter((line) =>
       line.startsWith("verify-blob-attestation"),
     );
     expect(verifies).toHaveLength(2);
+    expect(verifies[0]).toMatch(/marfa-0\.0\.23-checksums\.txt$/);
+    expect(verifies[1]).toMatch(/marfa-0\.0\.23-[a-z0-9_-]+\.tar\.gz$/);
     for (const line of verifies) {
       expect(line).toContain("--new-bundle-format");
       expect(line).toContain("--type slsaprovenance1");
@@ -520,6 +535,14 @@ exec "${real}" "$@"
       );
       expect(line).toContain("--certificate-github-workflow-trigger push");
     }
+  });
+
+  it("needs no jq", () => {
+    const { env } = withTools(["cosign"], 0);
+    expect(existsSync(join(systemTools(), "jq"))).toBe(false);
+    const done = install(release("0.0.23"), { env });
+    expect(done.status, done.err).toBe(0);
+    expect(done.out).toContain("with cosign");
   });
 
   it("refuses a release cosign does not vouch for, and installs nothing", () => {
@@ -652,20 +675,72 @@ exec "${real}" "$@"
     expect(done.out).toContain("could not check who made this release");
   });
 
+  it("refuses a release that has no proof file, and says what to do", () => {
+    const { env, log } = withTools(["cosign"], 0);
+    const done = install(release("0.0.23", { proof: null }), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("could not be downloaded");
+    expect(done.err).toContain("Nothing was installed");
+    expect(installed(done.dir)).toBe(false);
+    expect(calls(log).some((line) => line.startsWith("verify-blob"))).toBe(
+      false,
+    );
+  });
+
+  it("refuses with the reason when GitHub answers 404 for the proof file", () => {
+    const { env, log } = withTools(["cosign"], 0, { reply: { status: 404 } });
+    const done = install(release("0.0.23"), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("has no proof file");
+    expect(done.err).toContain("marfa-0.0.23-checksums.txt.sigstore.json");
+    expect(done.err).toContain("GitHub CLI");
+    expect(done.err).toContain("newer release");
+    expect(done.err).toContain("Nothing was installed");
+    expect(installed(done.dir)).toBe(false);
+    expect(calls(log).some((line) => line.startsWith("verify-blob"))).toBe(
+      false,
+    );
+  });
+
+  it("refuses with a true reason when GitHub answers another error for the proof file", () => {
+    const { env } = withTools(["cosign"], 0, { reply: { status: 503 } });
+    const done = install(release("0.0.23"), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("answered 503");
+    expect(installed(done.dir)).toBe(false);
+  });
+
+  it("refuses when the connection drops while the proof file downloads", () => {
+    const { env } = withTools(["cosign"], 0, { reply: { exit: 56 } });
+    const done = install(release("0.0.23"), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("could not be downloaded");
+    expect(done.err).toContain("connection dropped");
+    expect(done.err).toContain("Nothing was installed");
+    expect(installed(done.dir)).toBe(false);
+  });
+
   it.each([
-    [403, "asked it too often"],
-    [429, "asked it too often"],
-    [404, "has no proof"],
-    [500, "answered 500"],
-  ])(
-    "refuses with a true reason when GitHub answers %i for the proof",
-    (api, said) => {
-      const { env } = withTools(["cosign"], 0, { api });
-      const done = install(release("0.0.23"), { env });
-      expect(done.status).not.toBe(0);
-      expect(done.err).toContain(said);
-      expect(done.err).toContain("Nothing was installed");
-      expect(installed(done.dir)).toBe(false);
-    },
-  );
+    ["a truncated bundle", '{"mediaType":"application/vnd.dev.sigstore.bun'],
+    ["another bundle", '{"mediaType":"something else"}\n'],
+  ])("refuses %s, and installs nothing", (_name, proof) => {
+    const { env } = withTools(["cosign"], 0);
+    const done = install(release("0.0.23", { proof }), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("did not hold");
+    expect(done.err).toContain("error reading bundle");
+    expect(done.err).toContain("Nothing was installed");
+    expect(installed(done.dir)).toBe(false);
+  });
+
+  it("refuses an empty proof file", () => {
+    const { env, log } = withTools(["cosign"], 0);
+    const done = install(release("0.0.23", { proof: "" }), { env });
+    expect(done.status).not.toBe(0);
+    expect(done.err).toContain("is empty");
+    expect(installed(done.dir)).toBe(false);
+    expect(calls(log).some((line) => line.startsWith("verify-blob"))).toBe(
+      false,
+    );
+  });
 });
