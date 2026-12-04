@@ -15,6 +15,7 @@ import {
   runJob,
   writerOf,
 } from "../../utils/moved-clock.js";
+import { pollUntil } from "../../utils/wait.js";
 
 afterAll(stopFreshServers, 2 * FRESH_SERVER_TIMEOUT_MS);
 
@@ -193,7 +194,7 @@ describe("a run that outlives its deadline", () => {
 
   it(
     "does not record what the run finishes with if it later finishes",
-    async () => {
+    async ({ signal }) => {
       const server = await bootFreshServer(
         "housekeeping-deadline-late",
         QUIET_SCHEDULE,
@@ -242,13 +243,18 @@ describe("a run that outlives its deadline", () => {
         expect(await binned(doomed)).toBe(true);
 
         await server.clearFault();
-        const deadline = Date.now() + 20_000;
-        while ((await binned(doomed)) && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-        }
-        expect(await binned(doomed), "the run never finished").toBe(false);
-        // Nothing it finished with is the job's record; the pause lets a wrongly written one appear.
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        // Only the server's log says that the given-up run has ended.
+        await pollUntil(
+          "the run past its deadline to end",
+          async () =>
+            (await server.output()).includes(
+              "A run past its deadline has ended",
+            )
+              ? true
+              : undefined,
+          signal,
+        );
+        expect(await binned(doomed), "the run did nothing").toBe(false);
 
         expect((await jobs(server))["trash-purge"]).toEqual(recorded);
 

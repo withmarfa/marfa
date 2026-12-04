@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   approvedAppToken,
   bootFreshServer,
@@ -8,6 +8,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { QUIET_SCHEDULE } from "../../utils/moved-clock.js";
 import { withInstanceDatabase } from "../../utils/instance-database.js";
+import { pollUntil } from "../../utils/wait.js";
 
 // A server of its own: only a `refuse:` fault makes a component `down`. The write probe commits once per ten seconds, so a write fault is polled for.
 let server: FreshServer | undefined;
@@ -38,7 +39,11 @@ interface Answer {
 }
 
 const WINDOW_MS = 10_000;
-const POLL_BUDGET_MS = WINDOW_MS + 8_000;
+
+let running: AbortSignal;
+beforeEach(({ signal }) => {
+  running = signal;
+});
 
 const COMPONENTS = ["blob_storage", "database", "database_write", "disk"];
 
@@ -53,23 +58,26 @@ async function health(credential?: string): Promise<Answer> {
   };
 }
 
-async function until(
+function until<T extends Answer = Answer>(
+  wanted: (answer: T) => boolean,
+  ask: () => Promise<T>,
+): Promise<T> {
+  let last: T | undefined;
+  return pollUntil(
+    () =>
+      `/health to reach the state asked for; the last answer was ${JSON.stringify(last)}`,
+    async () => {
+      last = await ask();
+      return wanted(last) ? last : undefined;
+    },
+    AbortSignal.any([running, AbortSignal.timeout(WINDOW_MS + 8_000)]),
+  );
+}
+
+const untilHealth = (
   wanted: (answer: Answer) => boolean,
   credential?: string,
-): Promise<Answer> {
-  const deadline = Date.now() + POLL_BUDGET_MS;
-  let last = await health(credential);
-  while (!wanted(last)) {
-    if (Date.now() > deadline) {
-      throw new Error(
-        `/health never reached the state asked for; the last answer was ${String(last.httpStatus)} ${JSON.stringify(last.body)}`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    last = await health(credential);
-  }
-  return last;
-}
+): Promise<Answer> => until(wanted, () => health(credential));
 
 const isOk = (answer: Answer): boolean =>
   answer.httpStatus === 200 && answer.body.status === "ok";
@@ -83,50 +91,50 @@ function othersOf(answer: Pick<Answer, "body">, except: string): string[] {
 describe("GET /health when a component is down", () => {
   it("answers 503 with the database down when the database refuses a read, and 200 once it answers", async () => {
     // The witness: before the fault the answer is `200` and `ok`.
-    const before = await until(isOk);
+    const before = await untilHealth(isOk);
     expect(Object.keys(before.body.components).sort()).toEqual(COMPONENTS);
 
     await server!.setFault("refuse:read");
     let down: Answer;
     try {
-      down = await until((answer) => answer.httpStatus === 503);
+      down = await untilHealth((answer) => answer.httpStatus === 503);
     } finally {
       await server!.clearFault("refuse:read");
     }
     expect(down.body.status).toBe("down");
     expect(down.body.components.database?.status).toBe("down");
 
-    const after = await until(isOk);
+    const after = await untilHealth(isOk);
     expect(after.httpStatus).toBe(200);
     expect(after.body.components.database?.status).toBe("ok");
   }, 120_000);
 
   it("answers claimed true to a caller with no credential, and null while the database refuses a read", async () => {
-    const before = await until(isOk);
+    const before = await untilHealth(isOk);
     expect(before.body.claimed).toBe(true);
 
     await server!.setFault("refuse:read");
     let down: Answer;
     try {
-      down = await until((answer) => answer.httpStatus === 503);
+      down = await untilHealth((answer) => answer.httpStatus === 503);
     } finally {
       await server!.clearFault("refuse:read");
     }
     expect(down.body.components.database?.status).toBe("down");
     expect(down.body).toHaveProperty("claimed", null);
 
-    expect((await until(isOk)).body.claimed).toBe(true);
+    expect((await untilHealth(isOk)).body.claimed).toBe(true);
   }, 120_000);
 
   it("answers 503 with the database write down when the database refuses a write, and 200 once it takes one", async () => {
     // Reads answer throughout: the database that cannot be written to is not
     // the one that cannot be read, and only a committed write shows it.
-    expect((await until(isOk)).httpStatus).toBe(200);
+    expect((await untilHealth(isOk)).httpStatus).toBe(200);
 
     await server!.setFault("refuse:write");
     let down: Answer;
     try {
-      down = await until((answer) => answer.httpStatus === 503);
+      down = await untilHealth((answer) => answer.httpStatus === 503);
     } finally {
       await server!.clearFault("refuse:write");
     }
@@ -134,17 +142,17 @@ describe("GET /health when a component is down", () => {
     expect(down.body.components.database_write?.status).toBe("down");
     expect(down.body.components.database?.status).toBe("ok");
 
-    const after = await until(isOk);
+    const after = await untilHealth(isOk);
     expect(after.body.components.database_write?.status).toBe("ok");
   }, 120_000);
 
   it("answers 503 with blob storage down when the disk store refuses, and 200 once it answers", async () => {
-    expect((await until(isOk)).httpStatus).toBe(200);
+    expect((await untilHealth(isOk)).httpStatus).toBe(200);
 
     await server!.setFault("refuse:blob-store");
     let down: Answer;
     try {
-      down = await until((answer) => answer.httpStatus === 503);
+      down = await untilHealth((answer) => answer.httpStatus === 503);
     } finally {
       await server!.clearFault("refuse:blob-store");
     }
@@ -152,19 +160,21 @@ describe("GET /health when a component is down", () => {
     expect(down.body.components.blob_storage?.status).toBe("down");
     expect(down.body.components.database?.status).toBe("ok");
 
-    const after = await until(isOk);
+    const after = await untilHealth(isOk);
     expect(after.body.components.blob_storage?.status).toBe("ok");
   }, 120_000);
 });
 
 describe("GET /health while another connection holds the write lock", () => {
   it("answers 200 and degraded while the write is refused, and ok once the lock is released", async () => {
-    expect((await until(isOk)).httpStatus).toBe(200);
+    expect((await untilHealth(isOk)).httpStatus).toBe(200);
 
     await server!.setFault("refuse:write-lock");
     let degraded: Answer;
     try {
-      degraded = await until((answer) => answer.body.status === "degraded");
+      degraded = await untilHealth(
+        (answer) => answer.body.status === "degraded",
+      );
     } finally {
       await server!.clearFault("refuse:write-lock");
     }
@@ -172,18 +182,18 @@ describe("GET /health while another connection holds the write lock", () => {
     expect(degraded.body.components.database_write?.status).toBe("degraded");
     expect(othersOf(degraded, "database_write")).toEqual(["ok", "ok", "ok"]);
 
-    const after = await until(isOk);
+    const after = await untilHealth(isOk);
     expect(after.body.components.database_write?.status).toBe("ok");
   }, 120_000);
 });
 
 describe("the write probe", () => {
   it("answers the calls within ten seconds of its last write with that write's outcome, and writes again after", async () => {
-    expect((await until(isOk)).httpStatus).toBe(200);
+    expect((await untilHealth(isOk)).httpStatus).toBe(200);
 
     await server!.setFault("refuse:write-lock");
     try {
-      await until((answer) => answer.body.status === "degraded");
+      await untilHealth((answer) => answer.body.status === "degraded");
     } finally {
       await server!.clearFault("refuse:write-lock");
     }
@@ -198,17 +208,17 @@ describe("the write probe", () => {
       ).toBe("degraded");
     }
 
-    const after = await until(isOk);
+    const after = await untilHealth(isOk);
     expect(after.body.components.database_write?.status).toBe("ok");
   }, 120_000);
 
   it("commits its write once in ten seconds however many callers ask", async () => {
-    await until(isOk);
+    await untilHealth(isOk);
     // The probe's next write fails, once. A probe that wrote on every call
     // would answer `ok` from the second call on; one that writes once per
     // window answers every call in it with that one failure.
     await server!.setFault("fail:health-write");
-    const first = await until((answer) => answer.httpStatus === 503);
+    const first = await untilHealth((answer) => answer.httpStatus === 503);
     expect(first.body.components.database_write?.status).toBe("down");
 
     const started = Date.now();
@@ -228,14 +238,14 @@ describe("the write probe", () => {
     );
     expect(armed?.fired).toBe(1);
 
-    const after = await until(isOk);
+    const after = await untilHealth(isOk);
     expect(after.body.components.database_write?.status).toBe("ok");
   }, 120_000);
 });
 
 describe("the error text of GET /health", () => {
   it("is given to a key with instance.read and withheld without that permission", async () => {
-    expect((await until(isOk)).httpStatus).toBe(200);
+    expect((await untilHealth(isOk)).httpStatus).toBe(200);
     const appToken = await approvedAppToken(server!);
     const strangers: [string, string | undefined][] = [
       ["a working key", server!.workingKey],
@@ -254,7 +264,7 @@ describe("the error text of GET /health", () => {
     try {
       // The management key is told what the database said, which is the witness
       // that there is text to leave out.
-      const told = await until(
+      const told = await untilHealth(
         (answer) => answer.httpStatus === 503,
         server!.managementKey,
       );
@@ -285,13 +295,13 @@ describe("the error text of GET /health", () => {
       ["a key the instance does not hold", "marfa_a-key-no-instance-holds"],
       ["no credential", undefined],
     ];
-    expect((await until(isOk)).httpStatus).toBe(200);
+    expect((await untilHealth(isOk)).httpStatus).toBe(200);
 
     await server!.setFault("refuse:write");
     try {
       // The write refusal, with the keys readable: the management key is
       // told, so there is text to leave out below.
-      const told = await until(
+      const told = await untilHealth(
         (answer) => answer.httpStatus === 503,
         server!.managementKey,
       );
@@ -367,15 +377,7 @@ describe("GET /health while the write outlasts its two seconds", () => {
     try {
       // The write that answered above is reused for ten seconds, so the
       // first call that is not `ok` is the one that attempts a write.
-      const deadline = Date.now() + POLL_BUDGET_MS;
-      silent = await ask();
-      while (silent.body.status === "ok") {
-        if (Date.now() > deadline) {
-          throw new Error("the write probe never met the held lock");
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        silent = await ask();
-      }
+      silent = await until((answer) => answer.body.status !== "ok", ask);
     } finally {
       await patient.clearFault("refuse:write-lock");
     }
@@ -393,15 +395,7 @@ describe("GET /health while the write outlasts its two seconds", () => {
       /no write committed within 2000ms/,
     );
 
-    const deadline = Date.now() + POLL_BUDGET_MS;
-    let after = await ask();
-    while (after.body.status !== "ok") {
-      if (Date.now() > deadline) {
-        throw new Error(`/health never recovered: ${JSON.stringify(after)}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      after = await ask();
-    }
+    const after = await until((answer) => answer.body.status === "ok", ask);
     expect(after.httpStatus).toBe(200);
   }, 120_000);
 });

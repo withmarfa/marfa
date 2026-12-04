@@ -26,6 +26,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { HOUR_MS, movedClock } from "../../utils/moved-clock.js";
 import { pause, slowPost } from "../../utils/slow-body.js";
+import { pollUntil } from "../../utils/wait.js";
 
 let ctx: TestContext;
 let client: MarfaClient;
@@ -298,7 +299,9 @@ describe("endpoints", () => {
     expect(codeOf(answer)).toBe("not_found");
   });
 
-  it("refuses an endpoint on a registration whose key is revoked or has expired, naming the key, and makes none", async () => {
+  it("refuses an endpoint on a registration whose key is revoked or has expired, naming the key, and makes none", async ({
+    signal,
+  }) => {
     const manager = getManagementClient();
     const count = async (id: string): Promise<number> => {
       const listed = await manager.listInboundEndpoints(id);
@@ -324,14 +327,13 @@ describe("endpoints", () => {
       "endpoint-key-expiring",
       new Date(Date.now() + 5_000).toISOString(),
     );
-    const deadline = Date.now() + 30_000;
-    while (
-      (await expiring.own.getCurrentKey()).status !== 401 &&
-      Date.now() < deadline
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    expect((await expiring.own.getCurrentKey()).status).toBe(401);
+    await pollUntil(
+      "the expiring key to be refused",
+      async () =>
+        (await expiring.own.getCurrentKey()).status === 401 ? true : undefined,
+      signal,
+      500,
+    );
 
     for (const dead of [revoked, expiring]) {
       const refused = await manager.createInboundEndpoint(dead.id);
@@ -373,7 +375,9 @@ describe("endpoints", () => {
     expect(fresh.data.data).toEqual([]);
   });
 
-  it("audits a creation and a retirement once each, and neither a receipt nor a handled mark", async () => {
+  it("audits a creation and a retirement once each, and neither a receipt nor a handled mark", async ({
+    signal,
+  }) => {
     const owner = await connector("endpoint-audit");
     const made = await endpoint(owner);
     const delivery = idOf(await send(apiUrl, made.path, "audited?"));
@@ -388,19 +392,22 @@ describe("endpoints", () => {
     for (let i = 0; i < 2; i++) {
       await owner.client.retireInboundEndpoint(owner.id, made.id);
     }
-    let actions: string[] = [];
-    for (let attempt = 0; attempt < 50; attempt++) {
-      const rows = await client.listAudit({ resource_id: made.id });
-      actions = rows.data.data.map((row) => row.action).sort();
-      if (actions.length >= 2) break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    // The pause lets a second retirement's record, had one been written, land beside the first.
-    await new Promise((r) => setTimeout(r, 300));
-    actions = (await client.listAudit({ resource_id: made.id })).data.data
-      .map((row) => row.action)
-      .sort();
-    expect(actions).toEqual([
+    const audited = async (id: string): Promise<string[]> =>
+      (await client.listAudit({ resource_id: id })).data.data
+        .map((row) => row.action)
+        .sort();
+    // A later retirement's record is the sentinel: once it is listed, a second one of the first would be too.
+    const later = await endpoint(owner);
+    await owner.client.retireInboundEndpoint(owner.id, later.id);
+    await pollUntil(
+      "the later retirement's record",
+      async () =>
+        (await audited(later.id)).includes("inbound_endpoint.retire")
+          ? true
+          : undefined,
+      signal,
+    );
+    expect(await audited(made.id)).toEqual([
       "inbound_endpoint.create",
       "inbound_endpoint.retire",
     ]);

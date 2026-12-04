@@ -28,6 +28,7 @@ import type { SseEvent } from "../../utils/sse.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
+import { collectToSentinel } from "../../utils/sentinel.js";
 
 // Every test boots a server and a fake Cloud of its own: a link moves the sign-in address and ends the server's sessions.
 const clouds: FakeCloud[] = [];
@@ -1957,12 +1958,6 @@ describe("events and the audit log", () => {
       });
       const changes = (events: SseEvent[]) =>
         events.filter((event) => event.event === "cloud_link.changed");
-      const created = (events: SseEvent[], id: string) =>
-        events.some(
-          (event) =>
-            event.event === "item.created" &&
-            (event.data as { item?: { id?: string } }).item?.id === id,
-        );
       await withStreamAtCursor(
         linkable.server.apiUrl,
         reader,
@@ -1990,12 +1985,7 @@ describe("events and the audit log", () => {
               );
               expect(note.status, JSON.stringify(note.body)).toBe(201);
               const last = note.body.item.id as string;
-              const seen = await collectUntil(
-                held,
-                (events) => created(events, last),
-                "the sentinel note",
-                signal,
-              );
+              const seen = await collectToSentinel(held, last, signal);
               const frames = changes(seen.events);
               const states = frames
                 .map((frame) => (frame.data as any).cloud_link.state as string)
@@ -2010,12 +2000,7 @@ describe("events and the audit log", () => {
               expect(rest).toEqual(link);
               expect(shown.state).toEqual(expect.any(String));
               expect(read.state).toEqual(expect.any(String));
-              const elsewhere = await collectUntil(
-                without,
-                (events) => created(events, last),
-                "the sentinel note",
-                signal,
-              );
+              const elsewhere = await collectToSentinel(without, last, signal);
               expect(changes(elsewhere.events)).toEqual([]);
             },
           ),

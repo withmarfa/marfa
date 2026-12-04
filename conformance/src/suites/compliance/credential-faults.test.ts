@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { faultFired } from "../../utils/armed-faults.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -18,6 +19,7 @@ import {
 } from "../../utils/signed-in.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import type { SseEvent } from "../../utils/sse.js";
+import { collectToSentinel, writeSentinel } from "../../utils/sentinel.js";
 
 let server: FreshServer;
 let origin: string;
@@ -61,7 +63,7 @@ async function failing<T>(fault: string, during: () => Promise<T>): Promise<T> {
     return await during();
   } finally {
     const name = fault.split("=")[0]!;
-    const acted = (await server.faults()).find((f) => f.name === name)?.fired;
+    const acted = await faultFired(server, name);
     await server.clearFault();
     expect(acted, `${fault} acted`).toBe(1);
   }
@@ -192,22 +194,6 @@ function announcesGrant(event: SseEvent, clientId: string): boolean {
   );
 }
 
-async function sentinel(): Promise<string> {
-  const response = await fetch(`${server.apiUrl}/items`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${server.workingKey}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      type: "core.note",
-      properties: { body: "sentinel" },
-    }),
-  });
-  expect(response.status).toBe(201);
-  return ((await response.json()) as { item: { id: string } }).item.id;
-}
-
 describe("a consent", () => {
   it("whose audit record cannot be committed grants nothing and publishes no event", async ({
     signal,
@@ -249,16 +235,8 @@ describe("a consent", () => {
           accept(cookie, consent!),
         );
         expect(refused.status).toBe(500);
-        const marker = await sentinel();
-        const { events } = await collectUntil(
-          stream,
-          (seen) =>
-            seen.some(
-              (e) =>
-                (e.data as { item?: { id?: string } })?.item?.id === marker,
-            ),
-          "the sentinel note",
-        );
+        const marker = await writeSentinel(server.apiUrl, server.workingKey);
+        const { events } = await collectToSentinel(stream, marker, signal);
         expect(events.some((e) => announcesGrant(e, app.clientId))).toBe(false);
         expect(await grantFor(app.clientId)).toBeUndefined();
         const again = await sentTo(
@@ -300,16 +278,8 @@ describe("a grant's withdrawal", () => {
       async (stream) => {
         const refused = await failing("fail:audit", withdraw);
         expect(refused.status).toBe(500);
-        const marker = await sentinel();
-        const { events } = await collectUntil(
-          stream,
-          (seen) =>
-            seen.some(
-              (e) =>
-                (e.data as { item?: { id?: string } })?.item?.id === marker,
-            ),
-          "the sentinel note",
-        );
+        const marker = await writeSentinel(server.apiUrl, server.workingKey);
+        const { events } = await collectToSentinel(stream, marker, signal);
         expect(
           events.some(aboutGrant),
           "a refused withdrawal was announced",

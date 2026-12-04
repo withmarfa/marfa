@@ -14,6 +14,7 @@ import { HOLD, mark, seed } from "../../utils/bulk-jobs.js";
 import { collectUntil, withStreamAtCursor } from "../../utils/stream.js";
 import { waitFor } from "../../utils/wait.js";
 import { startReceiver } from "../../utils/webhook-receiver.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // The failure is set through the target interface's `fail` faults on a server of its own that nothing else writes to, so the count a fault is aimed at is the fixture's own.
 // A commit the database refuses leaves the server unable to say whether it landed, as does one that landed and was answered with an error; the server settles the second by reading back the audit entry its write recorded and reports the first as unknown, so a fixture sets the fault that produces one and reads the stored state to say which it was.
@@ -56,10 +57,6 @@ async function stored(tag: string): Promise<MarfaItem[]> {
   return listed.data.data;
 }
 
-async function fired(name: string): Promise<number | undefined> {
-  return (await server.faults()).find((fault) => fault.name === name)?.fired;
-}
-
 async function auditCount(action: string): Promise<number> {
   const listed = await working.listAudit({ action, limit: 200 });
   expect(listed.status).toBe(200);
@@ -92,7 +89,7 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
         last!,
       ],
     });
-    expect(await fired("fail:commit")).toBe(1);
+    expect(await faultFired(server, "fail:commit")).toBe(1);
 
     expect(page.status).toBe(200);
     const body: BulkResponse = page.data;
@@ -134,7 +131,7 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
       });
     await server.setFault("fail:commit=items.bulk");
     const unknown = await send();
-    expect(await fired("fail:commit")).toBe(1);
+    expect(await faultFired(server, "fail:commit")).toBe(1);
     expect(unknown.data.counts.errored).toBe(2);
     for (const entry of unknown.data.results) {
       expect(entry.error?.message).toMatch(KEY_ADVICE);
@@ -163,7 +160,7 @@ describe("a page under atomic: false whose commit cannot be confirmed", () => {
         edge_type: "references",
       })),
     });
-    expect(await fired("fail:commit")).toBe(1);
+    expect(await faultFired(server, "fail:commit")).toBe(1);
 
     expect(page.status).toBe(200);
     const body: BulkEdgeResponse = page.data;
@@ -192,7 +189,7 @@ describe("a single write whose commit cannot be confirmed", () => {
       properties: { body: tag },
       tags: [tag],
     });
-    expect(await fired("fail:commit")).toBe(1);
+    expect(await faultFired(server, "fail:commit")).toBe(1);
     expect(refused.status).toBe(500);
     expect(refused.error?.error.code).toBe("internal_error");
     expect(await stored(tag)).toHaveLength(0);
@@ -208,7 +205,7 @@ describe("a write whose volume turns away its commit", () => {
       properties: { body: tag },
       tags: [tag],
     });
-    expect(await fired("fail:commit-full")).toBe(1);
+    expect(await faultFired(server, "fail:commit-full")).toBe(1);
     expect(refused.status).toBe(507);
     expect(refused.error?.error.code).toBe("insufficient_storage");
     expect(refused.error?.error.details).toEqual({ write_outcome: "unknown" });
@@ -234,7 +231,7 @@ describe("a change that has committed", () => {
       properties: { body: tag },
       tags: [tag],
     });
-    expect(await fired("fail:commit-ack")).toBe(1);
+    expect(await faultFired(server, "fail:commit-ack")).toBe(1);
     expect(created.status).toBe(201);
     expect(await stored(tag)).toHaveLength(1);
     expect(await auditCount("item.create")).toBe(before + 1);
@@ -247,7 +244,7 @@ describe("a change that has committed", () => {
       atomic: false,
       items: notes(3, tag),
     });
-    expect(await fired("fail:commit-ack")).toBe(1);
+    expect(await faultFired(server, "fail:commit-ack")).toBe(1);
     expect(page.status).toBe(200);
     expect(page.data.counts).toEqual({
       created: 3,
@@ -270,7 +267,7 @@ describe("a change that has committed", () => {
         edge_type: "references",
       })),
     });
-    expect(await fired("fail:commit-ack")).toBe(1);
+    expect(await faultFired(server, "fail:commit-ack")).toBe(1);
     expect(page.status).toBe(200);
     expect(page.data.counts.created).toBe(3);
   });
@@ -282,7 +279,7 @@ describe("a change that has committed", () => {
       atomic: true,
       items: notes(2, tag),
     });
-    expect(await fired("fail:commit-ack")).toBe(1);
+    expect(await faultFired(server, "fail:commit-ack")).toBe(1);
     expect(page.status).toBe(200);
     expect(page.data.counts.created).toBe(2);
     expect(await stored(tag)).toHaveLength(2);
@@ -314,7 +311,7 @@ describe("a page under atomic: false that meets the write lock", () => {
     await server.setFault("fail:lock=1");
     await server.clearFault(HOLD.claimed);
     const job = await working.pollBulkActionToTerminal(queued);
-    expect(await fired("fail:lock")).toBe(0);
+    expect(await faultFired(server, "fail:lock")).toBe(0);
     // Witness: the server's own write ran to its end after the fault was set.
     expect(job.status).toBe("completed");
     const refused = await working.bulkItems({
@@ -323,7 +320,7 @@ describe("a page under atomic: false that meets the write lock", () => {
     });
     expect(refused.status).toBe(503);
     expect(refused.error?.error.code).toBe("write_contention");
-    expect(await fired("fail:lock")).toBe(1);
+    expect(await faultFired(server, "fail:lock")).toBe(1);
   });
 });
 
@@ -344,7 +341,7 @@ describe("a write whose audit entry cannot be recorded", () => {
           properties: { body: tag },
           tags: [tag],
         });
-        expect(await fired("fail:audit")).toBe(1);
+        expect(await faultFired(server, "fail:audit")).toBe(1);
         expect(refused.status).toBe(500);
         expect(await stored(tag)).toHaveLength(0);
         expect(await auditCount("item.create")).toBe(audited);
@@ -389,7 +386,7 @@ describe("a write whose audit entry cannot be recorded", () => {
       atomic: false,
       items: notes(3, tag),
     });
-    expect(await fired("fail:audit")).toBe(1);
+    expect(await faultFired(server, "fail:audit")).toBe(1);
     expect(page.status).toBe(200);
     expect(page.data.results.map((entry) => entry.outcome)).toEqual([
       "created",
@@ -440,7 +437,7 @@ describe("a redelivery whose audit entry cannot be recorded", () => {
 
       await server.setFault("fail:audit=webhook.delivery.redeliver");
       const refused = await working.rawRequest(path, { method: "POST" });
-      expect(await fired("fail:audit")).toBe(1);
+      expect(await faultFired(server, "fail:audit")).toBe(1);
       expect(refused.status).toBe(500);
       expect(await delivery()).toEqual(failed);
       expect(await auditCount("webhook.delivery.redeliver")).toBe(before);

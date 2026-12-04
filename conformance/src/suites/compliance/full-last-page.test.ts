@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
-  type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import { controlRequest, localFetch } from "../../utils/control-request.js";
 import { MarfaClient } from "../../client/api.js";
@@ -44,7 +44,6 @@ let ctx: TestContext;
 let receiver: Receiver;
 const extra: TestContext[] = [];
 let registered: RegisteredConnector | undefined;
-const isolated: FreshServer[] = [];
 const appVendors: string[] = [];
 
 beforeAll(async () => {
@@ -62,7 +61,7 @@ afterAll(async () => {
     });
   }
   await receiver.close();
-  for (const server of isolated) await server.stop();
+  await stopFreshServers();
   for (const own of extra) await cleanup(own);
   await cleanup(ctx);
 });
@@ -163,7 +162,6 @@ async function trashSummaryPage(): Promise<Read> {
 const seeds: Record<string, () => Promise<Read>> = {
   "GET /folders": async () => {
     const server = await bootFreshServer("full-last-page-folders");
-    isolated.push(server);
     const writer = new MarfaClient({
       baseUrl: server.apiUrl,
       apiKey: server.workingKey,

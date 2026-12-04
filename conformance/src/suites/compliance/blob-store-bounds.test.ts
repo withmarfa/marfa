@@ -13,6 +13,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import {
   bytesOf,
@@ -28,8 +29,6 @@ import { damageBlobs } from "../../utils/store-faults.js";
 import { getManagementClient } from "../../utils/setup.js";
 
 // Own servers: a bound is a setting and the run's server has the defaults. The integrity job's first run on its own clock is a minute after boot, and these tests finish well inside it.
-const servers: FreshServer[] = [];
-
 async function boot(
   label: string,
   settings: Record<string, string>,
@@ -42,13 +41,10 @@ async function boot(
     ...ownObjectStore(),
     ...settings,
   });
-  servers.push(server);
   return { server, ...clientsFor(server) };
 }
 
-afterAll(async () => {
-  await Promise.all(servers.map((server) => server.stop()));
-}, FRESH_SERVER_TIMEOUT_MS);
+afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");

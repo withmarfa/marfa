@@ -24,6 +24,7 @@ import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import {
@@ -280,11 +281,7 @@ interface Installed {
   runs(): string[];
 }
 
-const stopped: FreshServer[] = [];
-
-afterAll(async () => {
-  await Promise.all(stopped.map((server) => server.stop()));
-}, FRESH_SERVER_TIMEOUT_MS);
+afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 /** Hashes a file a chunk at a time, so a server program is never held whole. */
 function digest(path: string): string {
@@ -328,7 +325,6 @@ async function installed(
     },
     copy,
   );
-  stopped.push(server);
   const operator = new MarfaClient({
     baseUrl: server.apiUrl,
     apiKey: server.managementKey,

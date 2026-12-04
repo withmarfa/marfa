@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { faultFired, untilFired } from "../../utils/armed-faults.js";
 import {
   HOLD,
   idsWith,
@@ -34,21 +35,6 @@ afterAll(async () => {
   await server.stop();
 }, 2 * FRESH_SERVER_TIMEOUT_MS);
 
-async function firedAtLeast(name: string, times: number): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    const fired =
-      (await server.faults()).find((fault) => fault.name === name)?.fired ?? 0;
-    if (fired >= times) return;
-    if (Date.now() > deadline) {
-      throw new Error(
-        `${name} acted ${String(fired)} of ${String(times)} times`,
-      );
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
-  }
-}
-
 async function run(tag: string, marker: string) {
   const job = await client.pollBulkActionToTerminal(
     await mark(client, tag, marker),
@@ -67,11 +53,8 @@ describe("a fault that ends a job's write partway through a chunk", () => {
 
     await server.setFault("fail:job-row=2");
     const { job, errors } = await run(tag, "written");
-    const acted = (await server.faults()).find(
-      (fault) => fault.name === "fail:job-row",
-    );
     // The witness that the fault acted once, on an item.
-    expect(acted?.fired).toBe(1);
+    expect(await faultFired(server, "fail:job-row")).toBe(1);
 
     const written = await idsWith(client, "written");
     const everyone = await idsWith(client, tag);
@@ -108,24 +91,23 @@ describe("a fault that stops a job's write", () => {
 
     await server.setFault(FINISH);
     const { job, errors } = await run(tag, `${tag}-written`);
-    const acted = (await server.faults()).find(
-      (fault) => fault.name === "fail:commit",
-    );
     // The witness that the job's last step failed once before it ended.
-    expect(acted?.fired).toBe(1);
+    expect(await faultFired(server, "fail:commit")).toBe(1);
     expect(job.status, job.error).toBe("completed");
     expect(errors).toEqual([]);
     expect(job).toMatchObject({ matched: 3, processed: 3, succeeded: 3 });
     expect(await idsWith(client, `${tag}-written`)).toHaveLength(3);
   });
 
-  it("waits out its pause before each try, so jobs queued and canceled meanwhile spend none of its tries", async () => {
+  it("waits out its pause before each try, so jobs queued and canceled meanwhile spend none of its tries", async ({
+    signal,
+  }) => {
     const tag = "finish-stalled";
     await seed(client, tag, 3);
 
     await server.setFault(`${FINISH}@always`);
     const id = await mark(client, tag, `${tag}-written`);
-    await firedAtLeast("fail:commit", 1);
+    await untilFired(server, "fail:commit", 1, signal);
     // Each queue and cancel wakes the worker. The pauses before the job's
     // tries add up to seconds, far longer than these requests take.
     for (let other = 0; other < 4; other += 1) {
@@ -139,7 +121,9 @@ describe("a fault that stops a job's write", () => {
     expect(await idsWith(client, `${tag}-written`)).toHaveLength(3);
   });
 
-  it("reads its jobs again, unasked, once a read fault that outlasted its tries clears", async () => {
+  it("reads its jobs again, unasked, once a read fault that outlasted its tries clears", async ({
+    signal,
+  }) => {
     const tag = "read-fault";
     await seed(client, tag, 3);
 
@@ -149,7 +133,7 @@ describe("a fault that stops a job's write", () => {
     await server.setFault("refuse:read");
     await server.clearFault(HOLD.selected);
     const id = await queued;
-    await firedAtLeast("refuse:read", 1);
+    await untilFired(server, "refuse:read", 1, signal);
     // Longer than the tries the last case gives a job before it ends failed.
     await new Promise((resolveWait) =>
       setTimeout(resolveWait, OUTLASTS_TRIES_MS),
@@ -167,10 +151,7 @@ describe("a fault that stops a job's write", () => {
 
     await server.setFault(`${FINISH}@always`);
     const { job } = await run(tag, `${tag}-written`);
-    const acted = (await server.faults()).find(
-      (fault) => fault.name === "fail:commit",
-    );
-    expect(acted?.fired).toBeGreaterThan(1);
+    expect(await faultFired(server, "fail:commit")).toBeGreaterThan(1);
     expect(job.status).toBe("failed");
     expect(job.error).toEqual(expect.any(String));
     expect(job.result).toMatchObject({ matched: 3, succeeded: 3, errored: 0 });
@@ -239,10 +220,7 @@ describe("a fault that stops the last write of a type move", () => {
 
     await server.setFault(`${FINISH}@always`);
     const failed = await move(from, to);
-    const acted = (await server.faults()).find(
-      (fault) => fault.name === "fail:commit",
-    );
-    expect(acted?.fired).toBeGreaterThan(1);
+    expect(await faultFired(server, "fail:commit")).toBeGreaterThan(1);
     expect(failed.status).toBe("failed");
     expect(failed.result?.settings_rewritten).not.toBe(true);
     expect(await types()).toEqual(before);
@@ -263,11 +241,8 @@ describe("a fault that stops the last write of a type move", () => {
     const { from, to, types } = await named("once");
     await server.setFault(FINISH);
     const job = await move(from, to);
-    const acted = (await server.faults()).find(
-      (fault) => fault.name === "fail:commit",
-    );
     // The witness that the last write failed once before the job ended.
-    expect(acted?.fired).toBe(1);
+    expect(await faultFired(server, "fail:commit")).toBe(1);
     expect(job.status, job.error).toBe("completed");
     expect(job.result?.settings_rewritten).toBe(true);
     expect(await types()).toEqual({

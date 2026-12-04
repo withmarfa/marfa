@@ -5,7 +5,7 @@ import {
   approvedAppToken,
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
-  type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import { storeSettingRow } from "../../utils/instance-database.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
@@ -20,11 +20,8 @@ import {
 } from "../../utils/own-blob-server.js";
 
 // Own servers: the run's server has the defaults.
-const servers: FreshServer[] = [];
-
 async function boot(label: string, settings: Record<string, string>) {
   const server = await bootFreshServer(label, settings);
-  servers.push(server);
   return { server, ...clientsFor(server) };
 }
 
@@ -32,9 +29,7 @@ function hashOf(bytes: Uint8Array): string {
   return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }
 
-afterAll(async () => {
-  await Promise.all(servers.map((server) => server.stop()));
-}, FRESH_SERVER_TIMEOUT_MS);
+afterAll(stopFreshServers, FRESH_SERVER_TIMEOUT_MS);
 
 describe("a minimum of copies above the default", () => {
   it(

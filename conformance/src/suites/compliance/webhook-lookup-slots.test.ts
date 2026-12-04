@@ -6,8 +6,9 @@ import {
   stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
+import { faultFired, untilFired } from "../../utils/armed-faults.js";
 import { PUBLIC_ONLY } from "../../utils/own-blob-server.js";
-import { waitFor } from "../../utils/wait.js";
+import { pollUntil } from "../../utils/wait.js";
 import { startReceiver, type Receiver } from "../../utils/webhook-receiver.js";
 
 const TIMED_OUT = "The receiver did not answer in time.";
@@ -93,8 +94,54 @@ async function dropAll(
     for (const id of ids) await client.deleteWebhook(id);
 }
 
+/** For a wait whose end is part of the claim. */
+const within = (signal: AbortSignal, ms: number): AbortSignal =>
+  AbortSignal.any([signal, AbortSignal.timeout(ms)]);
+
+function untilReceived(
+  path: string,
+  signal: AbortSignal,
+  times = 1,
+): Promise<true> {
+  return pollUntil(
+    `${String(times)} deliveries at ${path}`,
+    () =>
+      receiver.received.filter((r) => r.path === path).length >= times
+        ? true
+        : undefined,
+    signal,
+  );
+}
+
+/** The receiver answers before the server records an outcome, so once none is pending nothing more is on its way. */
+async function untilSettled(
+  hooks: string[],
+  signal: AbortSignal,
+): Promise<void> {
+  const everyone = new MarfaClient({
+    baseUrl: server.apiUrl,
+    apiKey: server.managementKey,
+  });
+  await pollUntil(
+    "every delivery to be settled",
+    async () => {
+      for (const hook of hooks) {
+        const listed = await everyone.listWebhookDeliveries(hook);
+        expect(listed.ok, JSON.stringify(listed.error)).toBe(true);
+        const rows = listed.data.data;
+        if (rows.length === 0 || rows.some((row) => row.status === "pending"))
+          return undefined;
+      }
+      return true;
+    },
+    signal,
+  );
+}
+
 describe("webhook host-name lookups", () => {
-  it("delivers to a maker whose host name resolves while another maker's lookups do not finish", async () => {
+  it("delivers to a maker whose host name resolves while another maker's lookups do not finish", async ({
+    signal,
+  }) => {
     await server.setFault("resolve:stalled.test=stall:8000");
     const stuck = await makerKey("stuck");
     const well = await makerKey("well");
@@ -114,14 +161,7 @@ describe("webhook host-name lookups", () => {
       // By now the stalled lookups hold every slot a shared pool would have.
       await new Promise((resolve) => setTimeout(resolve, 1_500));
       await write("one maker still stalls");
-      await waitFor(
-        "both deliveries to the maker whose host name resolves",
-        async () =>
-          receiver.received.filter((r) => r.path === "/hook/well").length >= 2
-            ? true
-            : undefined,
-        8_000,
-      );
+      await untilReceived("/hook/well", within(signal, 8_000), 2);
       const rows = await well.listWebhookDeliveries(made[8]!.id);
       expect(rows.data.data.map((row) => row.error)).toEqual([null, null]);
     } finally {
@@ -160,13 +200,13 @@ describe("webhook host-name lookups", () => {
     }
   }, 120_000);
 
-  it("counts an attempt for a delivery that has had no lookup slot for 10 seconds, and offers it none meanwhile", async () => {
+  it("counts an attempt for a delivery that has had no lookup slot for 10 seconds, and offers it none meanwhile", async ({
+    signal,
+  }) => {
     await server.setFault("resolve:stalled.test=stall:30000");
     const stuck = await makerKey("stuck-limit");
     const ids: string[] = [];
-    const offers = async (): Promise<number | undefined> =>
-      (await server.faults()).find((f) => f.name === "resolve:stalled.test")
-        ?.fired;
+    const offers = () => faultFired(server, "resolve:stalled.test");
     try {
       for (let i = 0; i < 8; i++) {
         ids.push(await subscribe(stuck, "stalled.test", `limit-${String(i)}`));
@@ -178,7 +218,7 @@ describe("webhook host-name lookups", () => {
       expect(before, "lookups offered").toBeGreaterThanOrEqual(8);
       await new Promise((resolve) => setTimeout(resolve, 3_000));
       expect(await offers(), "no offer while no slot can be free").toBe(before);
-      await waitFor(
+      await pollUntil(
         "every delivery to count an attempt before the stalled lookups end",
         async () => {
           const rows = await Promise.all(
@@ -191,7 +231,7 @@ describe("webhook host-name lookups", () => {
             ? rows
             : undefined;
         },
-        12_000,
+        within(signal, 12_000),
       );
     } finally {
       for (const id of ids) await stuck.deleteWebhook(id);
@@ -225,7 +265,9 @@ describe("webhook host-name lookups", () => {
     }
   }, 120_000);
 
-  it("delivers to a healthy maker without a failed attempt while another maker's lookups end and free their slots", async () => {
+  it("delivers to a healthy maker without a failed attempt while another maker's lookups end and free their slots", async ({
+    signal,
+  }) => {
     const victim = await makerKey("victim");
     const other = await makerKey("other");
     const made: { client: MarfaClient; id: string }[] = [];
@@ -255,22 +297,15 @@ describe("webhook host-name lookups", () => {
       await server.setFault("resolve:localhost=stall:2000");
       await write("the healthy delivery waits for the victim's own slots");
       // The other maker's slot comes back at about 6 seconds, the victim's own four at about 8.
-      await waitFor(
-        "the healthy delivery to reach its receiver",
-        async () =>
-          receiver.received.some((r) => r.path === "/hook/good")
-            ? true
-            : undefined,
-        20_000,
-      );
+      await untilReceived("/hook/good", signal);
       // The receiver answers before the server records the outcome.
-      const rows = await waitFor(
+      const rows = await pollUntil(
         "the delivery's attempt to be recorded",
         async () => {
           const listed = (await victim.listWebhookDeliveries(good)).data.data;
           return listed.every((row) => row.attempt >= 1) ? listed : undefined;
         },
-        10_000,
+        signal,
       );
       expect(rows.map((row) => [row.attempt, row.error])).toEqual([[1, null]]);
     } finally {
@@ -279,7 +314,9 @@ describe("webhook host-name lookups", () => {
     }
   }, 120_000);
 
-  it("leaves every delivery of a healthy maker uncharged while other makers hold every slot of the shared pool, more of them than its share", async () => {
+  it("leaves every delivery of a healthy maker uncharged while other makers hold every slot of the shared pool, more of them than its share", async ({
+    signal,
+  }) => {
     await server.pauseClock(true);
     await server.setFault("resolve:busy.test=stall:30000");
     const busy = await fillPool(() => "busy.test");
@@ -310,13 +347,13 @@ describe("webhook host-name lookups", () => {
         "no delivery is charged for other makers' lookups",
       ).toEqual(ids.map(() => ["pending", 0, null]));
       // The receiver answers before the server records the outcome.
-      const rows = await waitFor(
+      const rows = await pollUntil(
         "every healthy delivery to be recorded once the pool has slots",
         async () => {
           const now = await listed();
           return now.every(([, attempt]) => attempt >= 1) ? now : undefined;
         },
-        30_000,
+        signal,
       );
       expect(rows).toEqual(ids.map(() => ["succeeded", 1, null]));
     } finally {
@@ -326,7 +363,9 @@ describe("webhook host-name lookups", () => {
     }
   }, 120_000);
 
-  it("serves the makers waiting for the shared pool in turn, oldest first within each maker", async () => {
+  it("serves the makers waiting for the shared pool in turn, oldest first within each maker", async ({
+    signal,
+  }) => {
     await server.pauseClock(true);
     // Each busy maker's four slots come back together, one maker's after another's.
     const busy = await fillPool((m) => `busy-${String(m)}.test`);
@@ -358,14 +397,7 @@ describe("webhook host-name lookups", () => {
       });
       expect(updated.ok, JSON.stringify(updated.error)).toBe(true);
       // The first four slots come back at about 9 seconds, and each passes on at about 11.
-      await waitFor(
-        "the second maker's delivery to reach its receiver",
-        async () =>
-          receiver.received.some((r) => r.path === "/hook/single")
-            ? true
-            : undefined,
-        20_000,
-      );
+      await untilReceived("/hook/single", signal);
       const crowded = new Set(
         receiver.received
           .filter((r) => r.path.startsWith("/hook/crowd-"))
@@ -383,7 +415,9 @@ describe("webhook host-name lookups", () => {
     }
   }, 120_000);
 
-  it("sends no delivery whose key is revoked or loses webhooks.manage while its receiver's name is looked up, and sends one whose key stands", async () => {
+  it("sends no delivery whose key is revoked or loses webhooks.manage while its receiver's name is looked up, and sends one whose key stands", async ({
+    signal,
+  }) => {
     const mint = async (label: string) => {
       const minted = await owner().createKey({
         label,
@@ -403,21 +437,15 @@ describe("webhook host-name lookups", () => {
     const revoked = await mint("revoked");
     const narrowed = await mint("narrowed");
     const standing = await mint("standing");
-    await subscribe(revoked.client, "localhost", "revoked");
-    await subscribe(narrowed.client, "localhost", "narrowed");
-    await subscribe(standing.client, "localhost", "standing");
+    const hooks = [
+      await subscribe(revoked.client, "localhost", "revoked"),
+      await subscribe(narrowed.client, "localhost", "narrowed"),
+      await subscribe(standing.client, "localhost", "standing"),
+    ];
     await server.setFault("resolve:localhost=stall:1500");
     try {
       await write("looked up while its key changes");
-      await waitFor(
-        "all three lookups to begin",
-        async () =>
-          ((await server.faults()).find((f) => f.name === "resolve:localhost")
-            ?.fired ?? 0) >= 3
-            ? true
-            : undefined,
-        8_000,
-      );
+      await untilFired(server, "resolve:localhost", 3, signal);
       expect((await owner().revokeKey(revoked.id)).ok).toBe(true);
       const narrowing = await owner().updateKey(narrowed.id, {
         permissions: [],
@@ -425,22 +453,17 @@ describe("webhook host-name lookups", () => {
       expect(narrowing.ok, JSON.stringify(narrowing.error)).toBe(true);
 
       // The witness: the lookups take as long for each, and the delivery whose key stands arrives.
-      await waitFor(
-        "the delivery whose key stands",
-        async () =>
-          receiver.received.some((r) => r.path === "/hook/standing")
-            ? true
-            : undefined,
-        20_000,
-      );
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await untilReceived("/hook/standing", signal);
+      await untilSettled(hooks, signal);
       expect(receiver.received.map((r) => r.path)).toEqual(["/hook/standing"]);
     } finally {
       await server.clearFault();
     }
   }, 120_000);
 
-  it("sends nothing of a delivery whose key is revoked or loses webhooks.manage once its connection is ready, cancels it, and sends one whose key stands", async () => {
+  it("sends nothing of a delivery whose key is revoked or loses webhooks.manage once its connection is ready, cancels it, and sends one whose key stands", async ({
+    signal,
+  }) => {
     const mint = async (label: string) => {
       const minted = await owner().createKey({
         label,
@@ -460,13 +483,17 @@ describe("webhook host-name lookups", () => {
     const revoked = await mint("revoked");
     const narrowed = await mint("narrowed");
     const standing = await mint("standing");
-    await subscribe(revoked.client, "localhost", "revoked");
+    const revokedHook = await subscribe(revoked.client, "localhost", "revoked");
     const narrowedHook = await subscribe(
       narrowed.client,
       "localhost",
       "narrowed",
     );
-    await subscribe(standing.client, "localhost", "standing");
+    const standingHook = await subscribe(
+      standing.client,
+      "localhost",
+      "standing",
+    );
     await server.setFault("hold:webhook:connected");
     try {
       await write("written while its connection waits");
@@ -482,15 +509,8 @@ describe("webhook host-name lookups", () => {
     }
 
     // The witness: the same wait, and the delivery whose key stands arrives.
-    await waitFor(
-      "the delivery whose key stands",
-      async () =>
-        receiver.received.some((r) => r.path === "/hook/standing")
-          ? true
-          : undefined,
-      20_000,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await untilReceived("/hook/standing", signal);
+    await untilSettled([revokedHook, narrowedHook, standingHook], signal);
     expect(receiver.received.map((r) => r.path)).toEqual(["/hook/standing"]);
 
     const restored = await owner().updateKey(narrowed.id, {
@@ -508,7 +528,9 @@ describe("webhook host-name lookups", () => {
     });
   }, 120_000);
 
-  it("ends an attempt as not answered in time when the check of its key outlasts the 10 second bound, sends nothing, and delivers when the same wait is short", async () => {
+  it("ends an attempt as not answered in time when the check of its key outlasts the 10 second bound, sends nothing, and delivers when the same wait is short", async ({
+    signal,
+  }) => {
     const maker = await makerKey("slow-check");
     const slow = await subscribe(maker, "localhost", "slow");
     await server.setFault("hold:webhook:connected");
@@ -516,7 +538,7 @@ describe("webhook host-name lookups", () => {
       await write("written while its check outlasts the bound");
       await server.waitForHold("hold:webhook:connected", 1);
       const began = Date.now();
-      const timedOut = await waitFor(
+      const timedOut = await pollUntil(
         "the attempt to be recorded as not answered in time",
         async () => {
           const rows = await maker.listWebhookDeliveries(slow);
@@ -525,7 +547,7 @@ describe("webhook host-name lookups", () => {
             ? rows.data.data[0]
             : undefined;
         },
-        20_000,
+        within(signal, 20_000),
       );
       expect(Date.now() - began).toBeGreaterThan(8_000);
       expect(timedOut).toMatchObject({ status: "pending", succeeded: false });
@@ -545,13 +567,6 @@ describe("webhook host-name lookups", () => {
     } finally {
       await server.clearFault("hold:webhook:connected");
     }
-    await waitFor(
-      "the delivery after the short wait",
-      async () =>
-        receiver.received.some((r) => r.path === "/hook/short")
-          ? true
-          : undefined,
-      20_000,
-    );
+    await untilReceived("/hook/short", signal);
   }, 120_000);
 });

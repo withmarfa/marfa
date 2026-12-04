@@ -6,6 +6,7 @@ import {
   approvedApp,
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
+  stopFreshServers,
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { connectorOn } from "../../utils/registered-connector.js";
@@ -44,12 +45,10 @@ beforeAll(async () => {
 }, FRESH_SERVER_TIMEOUT_MS);
 
 const connections: McpConnection[] = [];
-const ownServers: FreshServer[] = [];
 
 afterAll(async () => {
   await Promise.all(connections.map((connection) => connection.close()));
-  await Promise.all(ownServers.map((own) => own.stop()));
-  await server.stop();
+  await stopFreshServers();
   rmSync(backups, { recursive: true, force: true });
 }, FRESH_SERVER_TIMEOUT_MS);
 
@@ -1328,7 +1327,6 @@ describe("the owner tasks at /mcp/admin", () => {
         "owner-tasks-retention",
         QUIET_SCHEDULE,
       );
-      ownServers.push(own);
       const connection = await (async () => {
         const minted = await controlRequest(own.controlSocket, "/keys", {
           method: "POST",

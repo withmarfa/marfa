@@ -11,6 +11,7 @@ import {
   tapStream,
   type StreamTap,
 } from "../../utils/stream-tap.js";
+import { faultWaiting } from "../../utils/armed-faults.js";
 
 let server: FreshServer;
 let stopped: FreshServer;
@@ -58,10 +59,6 @@ async function note(label: string): Promise<string> {
   return created.data.item.id;
 }
 
-async function waiting(name: string): Promise<number | undefined> {
-  return (await server.faults()).find((fault) => fault.name === name)?.waiting;
-}
-
 describe("several streams held at one point", () => {
   it.each([["stream-head"], ["stream-replay"]] as const)(
     "all go on when the hold at %s is cleared, and each receives what was written meanwhile",
@@ -75,7 +72,7 @@ describe("several streams held at one point", () => {
       const three = await open(resume);
       const count = 3;
       await server.waitForHold(name, count);
-      expect(await waiting(name)).toBe(count);
+      expect(await faultWaiting(server, name)).toBe(count);
 
       const written = await note(`written-while-held-at-${point}`);
       await server.clearFault(name);
@@ -105,7 +102,7 @@ describe("a client that leaves while its stream is held", () => {
       await server.waitForHold(name);
       await tap.close();
       await server.clearFault(name);
-      expect(await waiting(name)).toBeUndefined();
+      expect(await faultWaiting(server, name)).toBeUndefined();
 
       const again = await open();
       await again.until(named("stream_live"), "a later stream live");

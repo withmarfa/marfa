@@ -49,6 +49,19 @@ async function note(label: string): Promise<string> {
   return created.data.item.id;
 }
 
+/** Writes a note and returns once a plain stream, which `hold:stream-drain` does not stop, has been sent it. */
+async function sentNote(label: string): Promise<string> {
+  const witness = await tapStream(server.apiUrl, server.workingKey, {});
+  taps.push(witness);
+  await witness.until(named("stream_cursor"), "the plain stream's cursor");
+  const id = await note(label);
+  await witness.until(
+    (events) => events.some(announces(id)),
+    "the note on a plain stream",
+  );
+  return id;
+}
+
 async function reader(label: string): Promise<{
   key: string;
   narrow(): Promise<void>;
@@ -150,9 +163,8 @@ describe("a copy stream with a frame written while it opened when its reach chan
     await server.setFault("hold:stream-drain");
     const tap = await open(who.key);
     await server.waitForHold("hold:stream-drain");
-    const held = await note("held-frame");
-    // The frame is in the log before the reach changes, so the end is the drain's to decide.
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // The frame is out before the reach changes, so the end is the drain's to decide.
+    const held = await sentNote("held-frame");
     await who.narrow();
     await server.clearFault("hold:stream-drain");
     await tap.untilClosed();
@@ -165,8 +177,7 @@ describe("a copy stream with a frame written while it opened when its reach chan
     await server.setFault("hold:stream-drain");
     const tap = await open(who.key);
     await server.waitForHold("hold:stream-drain");
-    const held = await note("held-frame-unchanged");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    const held = await sentNote("held-frame-unchanged");
     await server.clearFault("hold:stream-drain");
     const events = await tap.until(named("stream_live"), "the stream live");
     expect(events.some(announces(held))).toBe(true);

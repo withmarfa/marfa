@@ -43,6 +43,7 @@ import {
 import { diskHolds, inspectStores } from "../../utils/store-faults.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { waitFor } from "../../utils/wait.js";
+import { faultFired, faultWaiting } from "../../utils/armed-faults.js";
 
 // Servers of their own, so the clock, the stores' faults and the backup folder can be scripted.
 const CONFIRMATION_LIFE_MS = 5 * 60 * 1000;
@@ -210,18 +211,6 @@ async function stale(
   return refused;
 }
 
-async function waiting(server: FreshServer, name: string): Promise<number> {
-  return (
-    (await server.faults()).find((fault) => fault.name === name)?.waiting ?? 0
-  );
-}
-
-async function fired(server: FreshServer, name: string): Promise<number> {
-  return (
-    (await server.faults()).find((fault) => fault.name === name)?.fired ?? 0
-  );
-}
-
 async function fileItem(
   server: FreshServer,
   words: string,
@@ -386,7 +375,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
       confirm: shown.confirm,
     });
     expect(removed).toMatchObject({ removed: true, bytes: "queued" });
-    expect(await fired(copies, "fail:blob-delete")).toBe(1);
+    expect(await faultFired(copies, "fail:blob-delete")).toBe(1);
     await copies.clearFault();
     expect(await diskHolds(copies.controlSocket, hash)).toBe(true);
     expect(
@@ -548,7 +537,7 @@ describe("marfa_remove_file_copy removes a copy of a file", () => {
       const refused = await stale(filesAdmin, REMOVE, { ...args, confirm });
       expect(refused.confirm).toBeUndefined();
     }
-    expect(await waiting(copies, "hold:blob-has")).toBe(0);
+    expect((await faultWaiting(copies, "hold:blob-has")) ?? 0).toBe(0);
     expect(await kinds(copies, hash)).toEqual(["disk", "s3"]);
 
     // The witness: a confirmation that holds asks the stores, and waits on them.
@@ -992,14 +981,16 @@ describe("marfa_adopt_backup_folder adopts the backup folder", () => {
     expect(removed.status, JSON.stringify(removed.error)).toBe(200);
     await folder.setFault("fail:backup-folder-write");
     await runJob(operator, "blob-replicate", "either");
-    expect(await fired(folder, "fail:backup-folder-write")).toBeGreaterThan(0);
+    expect(
+      await faultFired(folder, "fail:backup-folder-write"),
+    ).toBeGreaterThan(0);
     await folder.clearFault("fail:backup-folder-write");
     expect(await kinds(folder, failed.hash)).toEqual(["disk"]);
     // Last, since a replication run first retries the deletions queued.
     await folder.setFault("fail:blob-delete");
     const dropped = await operator.deleteBlobCopy(queued.hash, store.id);
     expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
-    expect(await fired(folder, "fail:blob-delete")).toBe(1);
+    expect(await faultFired(folder, "fail:blob-delete")).toBe(1);
     await folder.clearFault("fail:blob-delete");
 
     await loseTheDisk();
@@ -1313,7 +1304,7 @@ describe("a confirmation of a removal or an adopt", () => {
       confirm: shown.confirm,
     });
     // The witness that the fault acted inside the change, before it committed.
-    expect(await fired(copies, "fail:audit")).toBe(1);
+    expect(await faultFired(copies, "fail:audit")).toBe(1);
     expect(failed.isError).toBe(true);
     expect(await kinds(copies, hash)).toEqual(["disk", "s3"]);
     expect(await diskHolds(copies.controlSocket, hash)).toBe(true);
@@ -1338,7 +1329,7 @@ describe("a confirmation of a removal or an adopt", () => {
     const failedAdopt = await callTool(backupsAdmin, ADOPT, {
       confirm: adopting.confirm,
     });
-    expect(await fired(folder, "fail:audit")).toBe(1);
+    expect(await faultFired(folder, "fail:audit")).toBe(1);
     expect(failedAdopt.isError).toBe(true);
     expect((await folderStore()).id).toBe(old.id);
     expect(markerNow()).toBeUndefined();
@@ -1379,7 +1370,7 @@ describe("a confirmation of a removal or an adopt", () => {
         confirm: removing.confirm,
       });
       expect(refused.confirm).toBeUndefined();
-      expect(await waiting(copies, "hold:blob-has")).toBe(0);
+      expect((await faultWaiting(copies, "hold:blob-has")) ?? 0).toBe(0);
       const refusedAdopt = await stale(backupsAdmin, ADOPT, {
         confirm: adopting.confirm,
       });

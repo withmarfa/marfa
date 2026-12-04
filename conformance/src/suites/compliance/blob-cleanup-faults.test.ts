@@ -14,6 +14,7 @@ import {
 } from "../../utils/own-blob-server.js";
 import { diskHolds } from "../../utils/store-faults.js";
 import { waitFor } from "../../utils/wait.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // Boots a server of its own: the shared server's scheduler runs these jobs on its own clock, and a run between two steps would do the retry the case watches for. Each boot waits for the first scheduled runs.
 let server: FreshServer;
@@ -82,17 +83,11 @@ async function replicated(words: string): Promise<string> {
   return hash;
 }
 
-async function fired(): Promise<number | undefined> {
-  return (await server.faults()).find(
-    (fault) => fault.name === "fail:blob-delete",
-  )?.fired;
-}
-
 async function dropWithTheStoreFailing(hash: string): Promise<void> {
   await server.setFault("fail:blob-delete");
   const dropped = await operator.deleteBlobCopy(hash, diskStoreId);
   expect(dropped.status, JSON.stringify(dropped.error)).toBe(200);
-  expect(await fired()).toBe(1);
+  expect(await faultFired(server, "fail:blob-delete")).toBe(1);
   const copies = (await operator.listBlobCopies(hash)).data.data;
   expect(copies.map((copy) => copy.kind)).toEqual(["s3"]);
   expect(await diskHolds(server.controlSocket, hash)).toBe(true);
@@ -112,7 +107,7 @@ describe("the bytes of a copy that was dropped", () => {
 
     await runJob(operator, "blob-integrity");
     expect(await diskHolds(server.controlSocket, hash)).toBe(false);
-    expect(await fired()).toBe(1);
+    expect(await faultFired(server, "fail:blob-delete")).toBe(1);
   });
 });
 
@@ -125,7 +120,7 @@ describe("the bytes of other copies, while a store keeps failing to delete one",
 
     await server.setFault("fail:blob-delete");
     await runJob(operator, "blob-integrity");
-    expect(await fired()).toBe(1);
+    expect(await faultFired(server, "fail:blob-delete")).toBe(1);
     expect(await diskHolds(server.controlSocket, stuck)).toBe(true);
     expect(await diskHolds(server.controlSocket, other)).toBe(true);
 

@@ -11,6 +11,7 @@ import {
   tapStream,
   type StreamTap,
 } from "../../utils/stream-tap.js";
+import { faultFired } from "../../utils/armed-faults.js";
 
 // Failure faults act once; hold faults stay armed until cleared.
 
@@ -63,10 +64,6 @@ const named =
   (events: SseEvent[]): boolean =>
     events.some((event) => event.event === name);
 
-async function fired(name: string): Promise<number | undefined> {
-  return (await server.faults()).find((fault) => fault.name === name)?.fired;
-}
-
 async function copyProof(): Promise<{ cursor: string; reach: string }> {
   const tap = await open({ query: COPY_QUERY });
   const events = await tap.until(named("stream_live"), "the copy stream live");
@@ -117,7 +114,7 @@ describe("a stream whose read of the log fails", () => {
       "stream_incomplete",
     ]);
     expect(incomplete(tap.events).reason).toBe("read_failed");
-    expect(await fired("fail:stream-head")).toBe(1);
+    expect(await faultFired(server, "fail:stream-head")).toBe(1);
 
     const proof = await copyProof();
     expect(proof.reach).toMatch(/^[0-9a-f]{64}$/);
@@ -138,7 +135,7 @@ describe("a stream whose read of the log fails", () => {
       "stream_incomplete",
     ]);
     expect(incomplete(tap.events).reason).toBe("read_failed");
-    expect(await fired("fail:stream-replay")).toBe(1);
+    expect(await faultFired(server, "fail:stream-replay")).toBe(1);
   });
 
   it("ends a copy stream's replay with read_failed when its credential cannot be read", async () => {
@@ -152,7 +149,7 @@ describe("a stream whose read of the log fails", () => {
     });
     await tap.untilClosed();
     expect(incomplete(tap.events).reason).toBe("read_failed");
-    expect(await fired("fail:stream-credential")).toBe(1);
+    expect(await faultFired(server, "fail:stream-credential")).toBe(1);
   });
 });
 
@@ -164,6 +161,6 @@ describe("a live stream that cannot go on delivering", () => {
     await note("copy-live-credential-fails");
     await tap.untilClosed();
     expect(incomplete(tap.events).reason).toBe("read_failed");
-    expect(await fired("fail:stream-credential")).toBe(1);
+    expect(await faultFired(server, "fail:stream-credential")).toBe(1);
   });
 });

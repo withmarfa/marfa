@@ -7,6 +7,7 @@ import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
   type FreshServer,
+  stopFreshServers,
 } from "../../utils/fresh-server.js";
 import {
   bytesOf,
@@ -20,21 +21,18 @@ const SETTINGS = {
   MARFA_BACKUP_INTERVAL_SECONDS: "0",
   MARFA_BLOB_CLEANUP_GRACE_SECONDS: "0",
 };
-const servers: FreshServer[] = [];
 const images: string[] = [];
 
 afterAll(async () => {
-  for (const server of servers) await server.stop();
+  await stopFreshServers();
   for (const image of images) rmSync(image, { recursive: true, force: true });
 }, FRESH_SERVER_TIMEOUT_MS);
 
-async function boot(
+function boot(
   name: string,
   store: Record<string, string>,
 ): Promise<FreshServer> {
-  const server = await bootFreshServer(name, { ...store, ...SETTINGS });
-  servers.push(server);
-  return server;
+  return bootFreshServer(name, { ...store, ...SETTINGS });
 }
 
 async function replicated(operator: MarfaClient): Promise<void> {

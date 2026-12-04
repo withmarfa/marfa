@@ -17,6 +17,7 @@ import {
   signIn as ownerCookie,
 } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
+import { faultFired, untilFired } from "../../utils/armed-faults.js";
 
 let server: FreshServer;
 let origin: string;
@@ -104,15 +105,8 @@ function clientId(): string {
   return `https://${HOST}/clients/${String(clients)}.json`;
 }
 
-async function stalls(): Promise<number> {
-  const armed = await server.faults();
-  return armed.find((fault) => fault.name === `resolve:${STALLED}`)?.fired ?? 0;
-}
-
-async function lookups(): Promise<number> {
-  const armed = await server.faults();
-  return armed.find((fault) => fault.name === `resolve:${HOST}`)?.fired ?? 0;
-}
+const lookups = async (): Promise<number> =>
+  (await faultFired(server, `resolve:${HOST}`)) ?? 0;
 
 async function deviceCode(id: string, address: string): Promise<string> {
   const response = await fetch(`${server.apiUrl}/oauth/device-authorization`, {
@@ -246,7 +240,9 @@ describe("client ID metadata documents", () => {
     expect(await refused(silent)).toBe("temporarily_unavailable");
   });
 
-  it("answers a signed-out browser as before when the client's host does not answer or every fetch is in use", async () => {
+  it("answers a signed-out browser as before when the client's host does not answer or every fetch is in use", async ({
+    signal,
+  }) => {
     await server.setFault(`resolve:${STALLED}=stall:4000`);
     try {
       const stalled = [1, 2, 3, 4].map((a) =>
@@ -255,9 +251,7 @@ describe("client ID metadata documents", () => {
           `192.0.2.${String(100 + a)}`,
         ),
       );
-      while ((await stalls()) < 4) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await untilFired(server, `resolve:${STALLED}`, 4, signal);
       const busy = await authorizing(clientId(), "192.0.2.110");
       expect(await refused(busy)).toBe("temporarily_unavailable");
       for (const answer of await Promise.all(stalled)) {
