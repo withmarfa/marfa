@@ -166,17 +166,12 @@ pub fn settle_when_up(app: &Arc<App>) {
     let Some(record) = app.updates.record.clone() else {
         return;
     };
-    let service = matches!(app.updates.install, Install::Service { .. });
+    if !matches!(app.updates.install, Install::Service { .. }) {
+        return;
+    }
     let database = app.settings.start.database.file();
     let app = app.clone();
     tokio::spawn(async move {
-        {
-            let record = record.clone();
-            let _ = tokio::task::spawn_blocking(move || pending::unmark(&record)).await;
-        }
-        if !service {
-            return;
-        }
         let unsettled = {
             let record = record.clone();
             tokio::task::spawn_blocking(move || record.pending())
