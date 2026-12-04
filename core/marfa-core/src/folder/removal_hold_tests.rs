@@ -36,7 +36,7 @@ fn queued_between(folder: &Folder, from: &str, to: &str) -> usize {
         .count()
 }
 
-/// Each queued write's kind and item, in order.
+/// Each queued write's kind and item, sorted.
 fn queued(folder: &Folder) -> Vec<String> {
     let mut queued: Vec<String> = folder
         .core
