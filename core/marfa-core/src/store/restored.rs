@@ -601,7 +601,7 @@ pub(crate) fn held_back(conn: &Connection) -> Result<(Vec<Item>, Vec<Edge>), Cor
     Ok((items, edges))
 }
 
-// The filled copy's edges count too: one filled again since the trash may have set none of them aside.
+// The filled copy's edges count too: the rows set aside may hold none of the item's edges.
 pub(crate) fn reaching_out_of_bin(
     conn: &Connection,
     ids: &[&str],
