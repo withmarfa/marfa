@@ -1020,7 +1020,7 @@ If the server's event log no longer holds the events after the head an interrupt
 
 If the server's event log ends before the head an interrupted hydration started from, then a device MUST read the slice again from its first page and report the hydration `restarted` with `head_past_log`.
 
-**Tests:** `device/hydration.test.ts › starts again from the first page when the log ends before the head it started from`.
+**Tests:** `device/hydration.test.ts › starts again from the first page when the log ends before the head it started from`, `› starts again from the first page when the log ends before the head it started from, after an upgrade of the store`.
 
 ### `device/hydrate-restart-cursor`
 
@@ -1090,7 +1090,7 @@ When a hydration completes, a device MUST report whether it was a refill as `in_
 
 ### `device/refill-in-place-only`
 
-If a caller asks a hydration to fill its copy only in place, and the hydration would not be a refill, or would remove the items and edges of the copy under `device/refill-restart-clears` or `device/refill-restored-clears`, then a device MUST end the hydration `copy_expired` before it removes anything, with the reason `instance_changed` for a copy built from another instance, `not_stale` for any other copy that is not stale, `reach_changed` for another reach, `slice_changed` for other types, tier, edge types or query, and `head_past_log` for a server restored behind the copy.
+If a caller asks a hydration to fill its copy only in place, and the hydration would not be a refill, or would remove the items and edges of the copy under `device/refill-restart-clears`, `device/refill-restored-clears` or `device/schema-upgrade-refill-compares`, then a device MUST end the hydration `copy_expired` before it removes anything, with the reason `instance_changed` for a copy built from another instance, `not_stale` for any other copy that is not stale, `reach_changed` for another reach, `slice_changed` for other types, tier, edge types or query, and `head_past_log` for a server restored behind the copy.
 
 **Reason:** an app that refills a stale copy by itself can ask for a fill only in place, so that a copy is never emptied, or its queued writes sent to another server, without a person seeing why. The reason says what the person decides between: hydrate the copy afresh, or keep it stale.
 
@@ -1658,11 +1658,11 @@ When the read after an answer or a refusal finds no item or edge, the server's b
 
 ### `device/restored-kept`
 
-When a device hydrates a copy it expired under `device/expire-log-behind`, `device/expire-last-event-other`, `device/expire-write-lost` or `device/expire-rows-lost`, or that a refill clears under `device/refill-restart-clears` or `device/refill-restored-clears`, a device MUST queue a write for each item, item's tags, edge and removal the copy held that the server now lacks or holds at an earlier point, and an upload for each file such a write names whose bytes the cache holds.
+When a device hydrates a copy it expired under `device/expire-log-behind`, `device/expire-last-event-other`, `device/expire-write-lost` or `device/expire-rows-lost`, or that a refill clears under `device/refill-restart-clears`, `device/refill-restored-clears` or `device/schema-upgrade-refill-compares`, a device MUST queue a write for each item, item's tags, edge and removal the copy held that the server now lacks or holds at an earlier point, and an upload for each file such a write names whose bytes the cache holds.
 
 **Reason:** the work a person did after the point the server was restored to is in the copy and nowhere else. The device keeps only what it held: an item the copy held in the bin or revoked is not created again, a purge is not put back, a removal is put back only where this device made it, and a copy built again from another instance keeps nothing. An item or edge the server holds at a later time than the copy did, at a later version, or at the same version with the same fields, was moved on by another writer, and nothing of it is kept. A kept create names the source the copy held the item under, so the item keeps its natural key, and a create under a source the key does not claim is blocked as any other is (`queue-and-verdicts/unclaimed-source-blocks`).
 
-**Tests:** `device/server-restored-live.test.ts › keeps an item made since the backup, blocked until released, where the copy had not caught up past it`, `› keeps an item made since the backup where the server's log ends behind the copy's cursor`, `› keeps an item made since the backup where the restored server has written past the copy's cursor`, `› puts back an edit the restored server lost to an item it still holds`, `› removes again an edge the restored server holds after this device deleted it`, `› puts back the tags the restored server lost from an item it still holds`, `› puts back in the bin an item the restored server holds out of it after this device trashed it`, `› keeps a file attached since the backup, with an upload of the bytes the restored server lacks`, `› keeps nothing of a change another client made at the version the copy held`, `› keeps an item made since the backup under a source its key claims, under that source`, `› keeps an item made since the backup under a source the restored key does not claim, blocked until it does`, `device/refill.test.ts › clears rather than fill again where the log ends before the head its refill started from`, `› clears rather than fill again where the server was restored before its refill began`.
+**Tests:** `device/server-restored-live.test.ts › keeps an item made since the backup, blocked until released, where the copy had not caught up past it`, `› keeps an item made since the backup where the server's log ends behind the copy's cursor`, `› keeps an item made since the backup where the restored server has written past the copy's cursor`, `› keeps an item made since the backup where the restored server has written past the cursor of a copy an upgrade keeps to refill`, `› puts back an edit the restored server lost to an item it still holds`, `› removes again an edge the restored server holds after this device deleted it`, `› puts back the tags the restored server lost from an item it still holds`, `› puts back in the bin an item the restored server holds out of it after this device trashed it`, `› keeps a file attached since the backup, with an upload of the bytes the restored server lacks`, `› keeps nothing of a change another client made at the version the copy held`, `› keeps an item made since the backup under a source its key claims, under that source`, `› keeps an item made since the backup under a source the restored key does not claim, blocked until it does`, `device/refill.test.ts › clears rather than fill again where the log ends before the head its refill started from`, `› clears rather than fill again where the server was restored before its refill began`.
 
 ### `device/restored-kept-tags-read`
 
@@ -4438,11 +4438,19 @@ When a device upgrades a store, other than a folder's, whose items held no `rest
 
 **Tests:** `device/restored-at-live.test.ts › reads restored_at on a copy upgraded from before it held it, once the refill the upgrade owes has run`.
 
+### `device/schema-upgrade-refill-compares`
+
+If the server's event log holds, at the id of the last event a copy took before an upgrade kept it as a stale copy (`device/schema-upgrade-refill`), an event of another event type, item, edge, version or time than the one the copy took there, then a device MUST remove the items and edges of the copy before the refill reads a listing page, and report the hydration as not in place.
+
+**Reason:** a catch-up of the stale copy is refused, so the refill compares that event as the copy's next catch-up would have (`device/expire-last-event-other`). A server restored from a backup that has since written past the copy's cursor would otherwise be filled over in place, and the sweep would remove the items the server lost. What the copy held that the server lacks is queued to be put back (`device/restored-kept`). A log that no longer holds that event leaves nothing to compare, and the refill fills in place.
+
+**Tests:** `device/server-restored-live.test.ts › keeps an item made since the backup where the restored server has written past the cursor of a copy an upgrade keeps to refill`.
+
 ### `device/schema-upgrade-restarts-fill`
 
 When a device hydrates a store, other than a folder's, upgraded from one whose items held no `restored_at`, holding a hydration that had not completed, a device MUST read each listing from its first page.
 
-**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without the field.
+**Reason:** a fill carried on from the page it had reached would leave the items of the pages before it without the field. The device still reads the log from the head that hydration started from first, so a server restored behind it is found as for any interrupted hydration (`device/hydrate-restart-head-past-log`).
 
 **Tests:** `device/hydration.test.ts › starts from the first page after an upgrade of the store from before an item held restored_at`.
 

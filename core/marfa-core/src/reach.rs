@@ -345,6 +345,7 @@ pub(crate) fn expire(conn: &Connection) -> Result<()> {
     store::meta_delete(conn, store::META_ITEMS_EXPECTED)?;
     store::meta_delete(conn, store::META_ITEMS_LISTED)?;
     store::meta_delete(conn, store::META_HYDRATE_RESUME)?;
+    store::meta_delete(conn, store::META_HYDRATE_FROM_START)?;
     store::meta_delete(conn, store::META_REFILL)?;
     store::restored::forget_anchor(conn)?;
     store::meta_delete(conn, FENCE)
@@ -356,9 +357,11 @@ fn keep_for_refill(conn: &Connection, refill: &store::Refill) -> Result<()> {
 
 /// Has every item the copy holds read again, keeping them, its queue and its files meanwhile.
 pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
-    // A fill that resumed would skip the pages it had already read.
-    store::meta_delete(conn, store::META_HYDRATE_RESUME)?;
     if !store::hydrated(conn)? {
+        // The resume point stays so the log is still read from its head.
+        if store::meta_get(conn, store::META_HYDRATE_RESUME)?.is_some() {
+            store::meta_set(conn, store::META_HYDRATE_FROM_START, "1")?;
+        }
         return Ok(());
     }
     let (Some(instance), Some(reach), Some(cursor)) = (
@@ -368,7 +371,12 @@ pub(crate) fn owe_refill(conn: &Connection) -> Result<()> {
     ) else {
         return Ok(());
     };
+    // `device/schema-upgrade-refill-compares`.
+    let anchor = store::restored::anchor(conn)?;
     expire(conn)?;
+    if let Some((id, print)) = anchor {
+        store::restored::set_anchor(conn, &id.to_string(), &print)?;
+    }
     keep_for_refill(
         conn,
         &store::Refill {

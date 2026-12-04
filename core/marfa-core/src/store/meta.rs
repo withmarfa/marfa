@@ -42,6 +42,9 @@ pub const META_ITEMS_LISTED: &str = "items_listed";
 
 pub const META_HYDRATE_RESUME: &str = "hydrate_resume";
 
+/// Set where an upgrade left the pages already read without a field, so the hydration they belong to cannot resume.
+pub const META_HYDRATE_FROM_START: &str = "hydrate_from_start";
+
 pub const META_REFILL: &str = "refill";
 
 /// Absent until a catalog is first held, which is how a copy that has never held one is told from an instance with no types.

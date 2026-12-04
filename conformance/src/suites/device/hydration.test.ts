@@ -1556,15 +1556,18 @@ describe("an interrupted hydration", () => {
     reason: "head_aged_out" | "head_past_log",
     gap: SseFrame,
     head: string,
+    upgraded = false,
   ): Promise<void> {
     let now = "10";
-    const { server, device } = await interrupted(`restart-${reason}`, {
+    const label = `restart-${reason}${upgraded ? "-upgraded" : ""}`;
+    const { server, device } = await interrupted(label, {
       head: () => now,
       replay: (cursor) =>
         cursor === "10"
           ? { kind: "sse", frames: [connected, copyStreamCursor(now), gap] }
           : copyReplay(now, []),
     });
+    if (upgraded) asStoreBeforeRestoredAt((device as CliDevice).store);
     now = head;
     const again = await device.hydrate(["core.note"], "library");
     expect(again.ok, JSON.stringify(again)).toBe(true);
@@ -1586,6 +1589,10 @@ describe("an interrupted hydration", () => {
 
   it("starts again from the first page when the log ends before the head it started from", async () => {
     await startsAgainOnGap("head_past_log", cursorAhead("10", "5"), "5");
+  });
+
+  it("starts again from the first page when the log ends before the head it started from, after an upgrade of the store", async () => {
+    await startsAgainOnGap("head_past_log", cursorAhead("10", "5"), "5", true);
   });
 
   it("starts again from the first page, once, when the server refuses the cursor it kept", async () => {

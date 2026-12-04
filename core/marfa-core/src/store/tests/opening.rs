@@ -1446,6 +1446,7 @@ fn a_complete_copy_upgraded_from_schema_17_owes_a_refill_in_place_with_its_queue
     let conn = open(&path).unwrap();
     assert!(hydrated(&conn).unwrap());
     assert_eq!(refill(&conn).unwrap(), None);
+    crate::store::restored::set_anchor(&conn, "7", "item.created a 1 t").unwrap();
     drop(conn);
 
     as_schema_17(&path);
@@ -1459,6 +1460,11 @@ fn a_complete_copy_upgraded_from_schema_17_owes_a_refill_in_place_with_its_queue
         })
     );
     assert_eq!(meta_get(&conn, META_EVENT_CURSOR).unwrap(), None);
+    assert_eq!(
+        crate::store::restored::anchor(&conn).unwrap(),
+        Some((7, "item.created a 1 t".into())),
+        "the refill has no last event to compare with a restored server's log"
+    );
     assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
 }
 
@@ -1472,9 +1478,23 @@ fn a_fill_interrupted_before_the_upgrade_from_schema_17_starts_from_its_first_pa
     meta_set(&conn, META_HYDRATE_RESUME, "{}").unwrap();
     drop(conn);
 
+    // The witness: an open at this version keeps the fill resumable.
+    assert_eq!(
+        meta_get(&open(&path).unwrap(), META_HYDRATE_FROM_START).unwrap(),
+        None
+    );
+
     as_schema_17(&path);
     let conn = open(&path).unwrap();
-    assert_eq!(meta_get(&conn, META_HYDRATE_RESUME).unwrap(), None);
+    assert_eq!(
+        meta_get(&conn, META_HYDRATE_RESUME).unwrap().as_deref(),
+        Some("{}"),
+        "the next hydration cannot read the log from the head the fill started from"
+    );
+    assert_eq!(
+        meta_get(&conn, META_HYDRATE_FROM_START).unwrap().as_deref(),
+        Some("1")
+    );
     assert!(!hydration_complete(&conn).unwrap());
     assert_eq!(refill(&conn).unwrap(), None);
     assert_eq!(queued(&path), [("q1".into(), "k1".into())]);

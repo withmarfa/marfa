@@ -60,6 +60,10 @@ impl Opening {
         }
     }
 
+    pub(crate) fn anchored(&self) -> bool {
+        self.anchor.is_some()
+    }
+
     pub(crate) fn from(&self) -> String {
         match &self.anchor {
             Some((id, _)) => (id - 1).to_string(),
