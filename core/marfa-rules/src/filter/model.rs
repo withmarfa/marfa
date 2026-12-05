@@ -9,7 +9,6 @@ use super::{
     parse, refused, system_literal, term,
 };
 use crate::error::Result;
-use crate::number;
 
 /// One level of a filter: its conditions and groups joined by `AND`, or all by `OR`, never both. The grammar allows a group inside the expression and no group inside a group, which `encode` and `decode` refuse.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -465,10 +464,7 @@ impl FilterValue {
             // Rust writes the fewest digits that read back as the same double, in fixed notation: the grammar takes no exponent.
             FilterValue::Number(number) => {
                 if !number.is_finite() {
-                    return Err(refused(format!(
-                        "Number out of range \"{}\"",
-                        number::text(*number)
-                    )));
+                    return Err(refused(format!("Number out of range \"{number}\"")));
                 }
                 Ok(number.to_string())
             }

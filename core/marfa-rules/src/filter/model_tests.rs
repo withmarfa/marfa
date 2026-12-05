@@ -381,3 +381,22 @@ fn reads_its_json_form_with_numbers_as_written() {
         "properties.rank gt 2 OR edge[about] exists"
     );
 }
+
+#[test]
+fn names_a_number_that_is_not_finite_as_it_is_when_refusing_it() {
+    for (number, shown) in [
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "inf"),
+        (f64::NEG_INFINITY, "-inf"),
+    ] {
+        let model = condition(
+            property("pages"),
+            FilterOperator::Eq,
+            Some(FilterValue::Number(number)),
+        );
+        assert_eq!(
+            refusal(model.encode()).1,
+            format!("Number out of range \"{shown}\""),
+        );
+    }
+}
