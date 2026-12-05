@@ -58,7 +58,7 @@ pub enum FilterField {
     },
     Tags,
     StatusGroup,
-    /// Out of the bin, with a host out of the bin. Compared with `eq` or `neq` and a boolean.
+    /// Out of the bin, with a host out of the bin. Compared with `eq`, `neq` or `in` and booleans.
     Part,
     Edge {
         edge_type: String,
