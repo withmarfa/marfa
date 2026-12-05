@@ -145,4 +145,19 @@ describe("the fingerprint a fixture computes", () => {
       itemFingerprint({ ...FIRST, properties: { count: 9007199254740992 } }),
     );
   });
+
+  it("fingerprints content as JSON carries it, a key set to undefined absent and an element null", () => {
+    const sent = { query: { types: ["core.note"] }, defaults: undefined };
+    expect(itemFingerprint({ ...FIRST, properties: sent })).toBe(
+      itemFingerprint({
+        ...FIRST,
+        properties: parseExact(JSON.stringify(sent)),
+      }),
+    );
+    expect(
+      fingerprintOf("row", { list: [undefined] as unknown as Exact }),
+    ).toBe(
+      fingerprintOf("row", parseExact(JSON.stringify({ list: [undefined] }))),
+    );
+  });
 });
