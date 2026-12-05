@@ -613,10 +613,24 @@ pub(crate) fn hold_before_taking(
         ),
         (None, None) => return Ok(()),
     };
+    let unconfirmed = receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0 AND removal = 0",
+        params![subject_name(subject), id],
+    )?;
+    if unconfirmed.is_empty() {
+        return Ok(());
+    }
+    // A row whose stored properties do not read holds nothing a fingerprint proves.
     let held = match subject {
         Subject::Item => match beneath_item(conn, id)? {
             Some(item) => Some(item),
-            None => super::reads::items_by_ids(conn, std::slice::from_ref(id))?.pop(),
+            None => super::reads::items_by_ids_with(
+                conn,
+                std::slice::from_ref(id),
+                &mut super::reads::Unreadable::Keep(Default::default()),
+            )?
+            .pop(),
         }
         .and_then(|item| Some((item.version, item.fingerprint()?))),
         Subject::Edge => match beneath_edge(conn, id)? {
@@ -628,14 +642,9 @@ pub(crate) fn hold_before_taking(
     let Some(held) = held else {
         return Ok(());
     };
-    if Some(&held.1) == print.as_ref() && held.0 == version {
+    if held.0 == version && Some(&held.1) == print.as_ref() {
         return Ok(());
     }
-    let unconfirmed = receipts_where(
-        conn,
-        "WHERE subject = ?1 AND id = ?2 AND seen = 0 AND removal = 0",
-        params![subject_name(subject), id],
-    )?;
     if unconfirmed
         .iter()
         .any(|receipt| receipt.answered() == Some((held.0, held.1.as_str())))
