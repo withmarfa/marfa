@@ -1080,6 +1080,9 @@ mod tests {
             removal,
             answered_at: 0,
             seen: false,
+            fingerprint: None,
+            kind: None,
+            base: store::restored::Base::Unproven,
         }
     }
 

@@ -1239,3 +1239,12 @@ mod tests {
         assert_eq!(anchor(&conn).unwrap(), None);
     }
 }
+
+/// Whether a released recovery edit goes for the server to merge against its base (`device/restored-release-merge`).
+pub(crate) fn merges(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND phase = 'merge'")?
+        .query_row([write_id], |_| Ok(()))
+        .optional()?
+        .is_some())
+}

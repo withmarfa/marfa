@@ -160,7 +160,7 @@ impl Named {
     pub(super) fn of(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<Named> {
         Ok(Named {
             fingerprint: store::base_fingerprint(conn, &row.id)?,
-            merge: crate::recovery::merges(conn, &row.id)?,
+            merge: store::restored::merges(conn, &row.id)?,
         })
     }
 

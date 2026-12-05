@@ -556,7 +556,7 @@ pub fn rebase(conn: &Connection, id: &str, version: i64) -> Result<(), CoreError
     if let Some(body) = payload.as_object_mut() {
         body.insert("version".into(), Value::from(version));
     }
-    let fingerprint = match queued_write(conn, id)? {
+    let fingerprint = match super::queue::queued_write(conn, id)? {
         Some(row) => base_fingerprint_of(conn, &row, version)?,
         None => None,
     };
