@@ -134,7 +134,9 @@ CREATE TABLE IF NOT EXISTS recoveries (
   copy_id TEXT NOT NULL,
   found_id TEXT,
   phase TEXT NOT NULL CHECK (
-    phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
+    phase IN (
+      'kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied', 'unproven'
+    )
   ),
   rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
   next_base TEXT

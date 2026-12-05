@@ -1393,6 +1393,8 @@ pub(crate) enum Phase {
     Refused,
     Gone,
     Occupied,
+    /// Released with a base the server has not proven: decided from a fresh read.
+    Unproven,
 }
 
 impl Phase {
@@ -1406,6 +1408,7 @@ impl Phase {
             Phase::Refused => "refused",
             Phase::Gone => "gone",
             Phase::Occupied => "occupied",
+            Phase::Unproven => "unproven",
         }
     }
 
@@ -1419,6 +1422,7 @@ impl Phase {
             "refused" => Phase::Refused,
             "gone" => Phase::Gone,
             "occupied" => Phase::Occupied,
+            "unproven" => Phase::Unproven,
             other => {
                 return Err(CoreError::Store(format!(
                     "a recovery names {other:?}, which is no phase"
@@ -1459,7 +1463,7 @@ pub(crate) fn keep_recovery(
     Ok(())
 }
 
-/// An update that named a fingerprint and was refused its base as unproven goes, once released, as a conflicted copy of the item as the copy holds it (`device/unproven-edit-released`).
+/// An update that named a fingerprint and was refused its base as unproven is decided from a fresh read once released (`device/unproven-edit-released`).
 pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
     if in_folder(conn)? {
         return Ok(());
@@ -1467,25 +1471,38 @@ pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<()
     let Some(row) = super::queue::queued_write(conn, write_id)? else {
         return Ok(());
     };
-    let Some(item_id) = row.item_id.as_deref() else {
-        return Ok(());
-    };
     if row.body.get("fingerprint").is_none() {
         return Ok(());
     }
-    let Some(mut held) = super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() else {
+    keep_unproven(conn, &row)?;
+    // The edit goes under the fresh key the release gives, as a copy with a body of its own or as queued.
+    super::verdicts::mark_unsent(conn, write_id)
+}
+
+/// Keeps `row` for a release decided from a fresh read of what it names: an update with the item as the copy holds it with the edit laid on, so a copy keeps the edit whole.
+pub(crate) fn keep_unproven(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    let Some(subject) = row.subject_id() else {
         return Ok(());
     };
-    // A later edit the server took may cover what the copy shows of it, and the copy keeps the edit whole.
-    let read: Option<serde_json::Value> = super::verdicts::read_of(conn, write_id)?
-        .map(|read| serde_json::from_str(&read))
-        .transpose()?;
-    let mut tags = held.tags.clone();
-    super::laying::lay_write(conn, &mut held, &mut tags, &row, read.as_ref())?;
-    keep_recovery(conn, write_id, item_id, Some(&held))?;
-    set_phase(conn, write_id, Phase::Copy)?;
-    // The copy goes under the fresh key the release gives, with a body of its own.
-    super::verdicts::mark_unsent(conn, write_id)
+    let held = match (row.kind, row.item_id.as_deref()) {
+        (WriteKind::UpdateItem, Some(item_id)) => {
+            match super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() {
+                Some(mut held) => {
+                    // A later edit the server took may cover what the copy shows of it.
+                    let read: Option<serde_json::Value> = super::verdicts::read_of(conn, &row.id)?
+                        .map(|read| serde_json::from_str(&read))
+                        .transpose()?;
+                    let mut tags = held.tags.clone();
+                    super::laying::lay_write(conn, &mut held, &mut tags, row, read.as_ref())?;
+                    Some(held)
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    keep_recovery(conn, &row.id, subject, held.as_ref())?;
+    set_phase(conn, &row.id, Phase::Unproven)
 }
 
 pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {

@@ -23,6 +23,8 @@ pub(crate) enum Decided {
     Held,
     /// Kept blocked `server_restored`: a folder's store makes no copy that no file is bound to.
     Kept,
+    /// Rebased on a fresh read, and sent on a later pass from the row as it now stands.
+    Again,
 }
 
 /// The door a recovery edit goes through once decided.
@@ -49,6 +51,12 @@ pub(crate) fn decide(
     };
     if row.kind == WriteKind::UpdateEdge && recovery.phase == Phase::Gone {
         return edge_again(core, row);
+    }
+    if recovery.phase == Phase::Unproven {
+        if !store::unsent(&*core.conn()?, &row.id)? {
+            return Ok(None);
+        }
+        return unproven(core, http, stop, row, &recovery);
     }
     let Some(copy) = recovery.copy.clone() else {
         return Ok(None);
@@ -116,6 +124,80 @@ pub(crate) fn decide(
             copy_body(&copy, &copy.id, &recovery.copy_id)?,
         ),
     }
+}
+
+// `device/unproven-edit-released` and `device/write-unproven-blocked`: an update goes as queued where a read proves the base it names, else as a copy; any other write is rebased on the read.
+fn unproven(
+    core: &Core,
+    http: &Http,
+    stop: &AtomicBool,
+    row: &QueuedWrite,
+    recovery: &Recovery,
+) -> Result<Option<Decided>> {
+    let Some(copy) = recovery.copy.clone() else {
+        return rebased_on_read(core, http, stop, row);
+    };
+    let named = store::base_fingerprint(&*core.conn()?, &row.id)?.or_else(|| {
+        row.body
+            .get("fingerprint")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    });
+    let Some((server, read)) = read_whole(http, stop, &copy.id)? else {
+        store::restored::forget_recovery(&*core.conn()?, &row.id)?;
+        return Ok(None);
+    };
+    if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
+        held(core, row, &server, &read, None)?;
+        return Ok(Some(Decided::Held));
+    }
+    let proves = match (row.base_version, named) {
+        _ if server.state == ItemState::Trashed.as_str() => false,
+        (Some(version), Some(print)) if server.version == version => {
+            server.fingerprint().as_deref() == Some(print.as_str())
+        }
+        (Some(version), Some(print)) if server.version > version => {
+            history(http, stop, &copy.id, server.version)?.contains(&(version, print))
+        }
+        _ => false,
+    };
+    if proves {
+        store::restored::forget_recovery(&*core.conn()?, &row.id)?;
+        return Ok(None);
+    }
+    send(
+        core,
+        row,
+        Phase::Copy,
+        copy_body(&copy, &copy.id, &recovery.copy_id)?,
+    )
+}
+
+// The person released it, so it names the version and fingerprint the server holds now.
+fn rebased_on_read(
+    core: &Core,
+    http: &Http,
+    stop: &AtomicBool,
+    row: &QueuedWrite,
+) -> Result<Option<Decided>> {
+    let read = match (row.kind.subject(), row.subject_id()) {
+        (Some(crate::model::Subject::Item), Some(id)) => read_item(http, stop, id)?
+            .map(|item| (item.version, item.fingerprint(), Some(item.state.clone()))),
+        (Some(crate::model::Subject::Edge), Some(id)) => {
+            let id = id.to_string();
+            ask_unless_stopped(stop, http, move |http| http.edge(&id))?.map(|edge| (edge.version, Some(edge.fingerprint()), None))
+        }
+        _ => None,
+    };
+    let conn = core.conn()?;
+    store::restored::forget_recovery(&conn, &row.id)?;
+    let Some((version, print, state)) = read else {
+        return Ok(None);
+    };
+    let body = rebased_body(row, version, state.as_deref()).to_string();
+    store::set_base(&conn, &row.id, version, print.as_deref())?;
+    store::set_unsent_payload(&conn, &row.id, &body)?;
+    Ok(Some(Decided::Again))
 }
 
 // `device/restored-edge-gone`: the edge as the copy holds it, made again under its own ID.

@@ -1788,6 +1788,30 @@ When a device sends a write that names the version of an item, an edge or a row 
 
 **Tests:** waiting on #3833.
 
+### `device/write-unproven-blocked`
+
+When a device opens a store that kept no fingerprints, a device MUST keep blocked with the reason `server_restored` each unsent write that names a version of an item or an edge the copy holds no fingerprint for.
+
+**Reason:** the server takes a write that names no fingerprint as proven at its version (`versions/base-fingerprint-unproven`), so a write queued before the device kept fingerprints, sent after a restore, would land on other content at that number. Where the copy holds the version, the write names its fingerprint (`device/write-names-fingerprint`) and drains as before; only a write whose base the copy has moved past waits, and a release decides it from a fresh read (`device/write-unproven-released`).
+
+**Tests:** `device/server-restored-live.test.ts › sends a write queued before the upgrade naming the fingerprint the copy holds, and keeps blocked one whose base the copy has moved past until a release decides it from a read`.
+
+### `device/write-unproven-released`
+
+When a caller releases a write `device/write-unproven-blocked` kept, a device MUST read what the write names, and send an update of an item as `device/unproven-edit-released` gives and any other write naming the version and fingerprint the read gives.
+
+**Reason:** an update has no fingerprint to prove its base, so it goes as a conflicted copy unless the server already holds what the copy holds, and the person's edit is never laid on text they never saw. A removal, a state change, a tag or an edge write the person released changes what the server holds now, as `device/restored-lifecycle-changed-base` and `device/restored-edge-changed-base` give.
+
+**Tests:** `device/server-restored-live.test.ts › sends a write queued before the upgrade naming the fingerprint the copy holds, and keeps blocked one whose base the copy has moved past until a release decides it from a read`.
+
+### `device/restored-rows-kept-unbased`
+
+When a device opens a store that kept no row bases, a device MUST record, as the base of each operation of a write kept under `device/restored-rows-kept`, the row the copy holds beneath this device's writes, and keep in a kept write of its own, unsent, each operation whose row the copy knows nothing of.
+
+**Reason:** a kept write is sent only against the row the person inspected (`device/restored-rows-release`), and a write kept before the device recorded bases names none, so the server would take it over whatever the row holds now. The row beneath the copy's writes is the row the comparison found or a later event brought.
+
+**Tests:** waiting on #3833.
+
 ### `device/receipt-keeps-base`
 
 When the server answers a write from a device that changes an item, an edge or a row, a device MUST keep, for as long as it keeps the answer under `device/expire-write-lost` or `device/expire-rows-lost`, the write as it sent it, the base it was made from and the version and fingerprint the answer gave.
@@ -1998,11 +2022,11 @@ When a person releases again writes kept blocked under `device/restored-release-
 
 ### `device/unproven-edit-released`
 
-When a caller releases an update of an item that named a fingerprint and is blocked `ancestor_unavailable`, a device MUST keep the copy's item as a conflicted copy (`device/conflicted-copy-door`) in place of sending the update again.
+When a caller releases an update of an item that named a fingerprint and is blocked `ancestor_unavailable`, a device MUST read the item and send the update again where the server's item or its history holds the version the update names with the fingerprint it names, and otherwise keep the copy's item as a conflicted copy (`device/conflicted-copy-door`) in place of sending the update.
 
-**Reason:** the server refused the base as unproven, after a restore, a thinning or on a second server, and refuses it the same way on every send, so a release that sent it again would leave a withdraw, which loses the work, as the only way out. The copy keeps the work beside the item.
+**Reason:** the server refuses a base as unproven where it holds other text at that version, after a restore, a thinning or on a second server, and refuses it the same way on every send, so a release that sent it again would leave a withdraw, which loses the work, as the only way out; the copy keeps the work beside the item. The server also refuses a base whose fingerprint it has not filled yet (`versions/fingerprint-unfilled-null`). A read whose content at that version gives the fingerprint the update named shows the same text, so the update goes again and the server takes it once filled, with no spare copy.
 
-**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`.
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`, `› sends an update blocked ancestor_unavailable again on release where a read shows the server holds its base with the fingerprint it named`.
 
 ### `device/restored-original-absent`
 

@@ -654,6 +654,30 @@ fn beneath(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Optio
     row.map(unstored).transpose()
 }
 
+/// The values, whether a value is withheld, and the version of the row the server held beneath this device's laid writes: `None` where the copy knows nothing of it, `Some(None)` where the server holds none.
+pub(crate) fn server_held(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<Option<(Map<String, Value>, bool, Option<i64>)>>> {
+    let shown = |held: Held| (held.values, !held.withheld.is_empty(), held.version);
+    Ok(match beneath(conn, item, table, id)? {
+        Some(under) => Some(under.map(shown)),
+        None => held_row(conn, item, table, id)?.map(|held| Some(shown(held))),
+    })
+}
+
+/// The row as the copy shows it, and whether a value of it is withheld.
+pub(crate) fn shown_row(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<(Map<String, Value>, bool)>> {
+    Ok(held_row(conn, item, table, id)?.map(|held| (held.values, !held.withheld.is_empty())))
+}
+
 /// A body of `None` is a row that is not there.
 type Stored = (Option<String>, Option<String>, Option<String>, Option<i64>);
 

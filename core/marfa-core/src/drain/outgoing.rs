@@ -128,6 +128,10 @@ impl Walk<'_> {
                 pass.report.held += 1;
                 return Ok(Err(Flow::Next));
             }
+            Ok(Some(crate::recovery::Decided::Again)) => {
+                self.postpone(pass, &row.id);
+                return Ok(Err(Flow::Next));
+            }
             Ok(Some(crate::recovery::Decided::Held)) => {
                 self.answers.insert(row.id.clone(), Some(Verdict::Accepted));
                 pass.report.answered += 1;

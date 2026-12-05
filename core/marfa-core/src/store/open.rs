@@ -194,7 +194,9 @@ CREATE TABLE recoveries (
   copy_id TEXT NOT NULL,
   found_id TEXT,
   phase TEXT NOT NULL CHECK (
-    phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
+    phase IN (
+      'kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied', 'unproven'
+    )
   ),
   rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
   next_base TEXT
@@ -234,6 +236,9 @@ END;
 // A column added to `items` is empty on every row held until the row is read again.
 // A folder reads no `restored_at`, and a stale copy would stop its offline scan.
 fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
+    if from < 19 {
+        super::prove_queued(conn)?;
+    }
     if from < 18 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
         crate::reach::owe_refill(conn)?;
     }

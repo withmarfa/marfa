@@ -983,7 +983,8 @@ fn an_edit_released_from_ancestor_unavailable_asks_for_a_copy_and_sends_it_again
         &door(),
         vec![
             certified(scripted::refusal(409, "ancestor_unavailable")),
-            read(1, "base", "active"),
+            // The server holds other text at the base the edit named.
+            read(1, "other", "active"),
         ],
     );
     core.drain().unwrap();

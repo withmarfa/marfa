@@ -81,6 +81,8 @@ mod recovery;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
+mod unproven_tests;
+#[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
 mod relocation_tests;

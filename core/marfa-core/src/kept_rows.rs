@@ -146,7 +146,7 @@ pub(crate) fn kept(conn: &Connection, write: &str) -> Result<bool> {
 }
 
 /// The operation a base sends: a patch of an absent row as a put of the whole row the copy held (`device/restored-rows-release-absent`), and a put of a row holding a withheld value as a patch of the columns the key may read (`device/restored-rows-release-withheld`). `None` where nothing is left to send: a delete of a row already gone.
-fn reshaped(op: Op, base: &Base) -> Option<Op> {
+pub(crate) fn reshaped(op: Op, base: &Base) -> Option<Op> {
     match op {
         Op::Patch { id, .. } if base.absent() && base.whole.is_some() => Some(Op::Put {
             id,
@@ -232,6 +232,101 @@ pub(crate) fn prepare(conn: &Connection, write: &QueuedWrite) -> Result<Option<P
     Ok(Some(Prepared::Send(number::json(
         &json!({ "operations": sent }),
     ))))
+}
+
+/// Moves `alone` into a kept write of its own with their bases, so the rest of `write` is not held with them (`device/restored-rows-absent-partial`).
+fn set_apart(
+    conn: &Connection,
+    write: &QueuedWrite,
+    alone: &[Op],
+    bases: &mut BTreeMap<String, (Base, bool)>,
+) -> Result<()> {
+    let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
+        return Ok(());
+    };
+    for split in row_writes::keep(conn, item, table, alone)? {
+        let named: Vec<String> = conn
+            .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
+            .query_map([&split], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in named {
+            if let Some((base, rebased)) = bases.remove(&id) {
+                record(conn, &split, &id, &base, rebased)?;
+                conn.prepare_cached("DELETE FROM row_bases WHERE write_id = ?1 AND id = ?2")?
+                    .execute(params![write.id, id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A kept write queued before the store kept bases names the row the copy holds beneath it; a row the copy knows nothing of stays blocked in a kept write of its own (`device/write-unproven-blocked`).
+pub(crate) fn rebuild(conn: &Connection, write: &QueuedWrite) -> Result<()> {
+    if write.kind != WriteKind::WriteRows
+        || write.blocked_reason() != Some(crate::model::BlockedReason::ServerRestored)
+        || kept(conn, &write.id)?
+    {
+        return Ok(());
+    }
+    let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
+        return Ok(());
+    };
+    let mut bases = BTreeMap::new();
+    let (mut sendable, mut alone) = (Vec::new(), Vec::new());
+    for op in row_writes::queued_ops(&write.body)? {
+        let id = op.id().to_string();
+        let base = match row_writes::server_held(conn, item, table, &id)? {
+            Some(Some((values, withheld, Some(version)))) => Base {
+                version,
+                fingerprint: (!withheld).then(|| crate::fingerprints::of_row(&values)),
+                expect: withheld.then_some(values),
+                ..Base::default()
+            },
+            Some(None) => {
+                let shown = row_writes::shown_row(conn, item, table, &id)?;
+                Base {
+                    partial: shown.as_ref().is_some_and(|(_, withheld)| *withheld),
+                    whole: shown.map(|(values, _)| values),
+                    ..Base::default()
+                }
+            }
+            _ => Base {
+                partial: true,
+                ..Base::default()
+            },
+        };
+        let Some(op) = reshaped(op, &base) else {
+            continue;
+        };
+        match op {
+            Op::Put { .. } if base.absent() && !base.partial => sendable.push(op),
+            _ if base.absent() => alone.push(op),
+            _ => sendable.push(op),
+        }
+        bases.insert(id, (base, false));
+    }
+    if !sendable.is_empty() && !alone.is_empty() {
+        set_apart(conn, write, &alone, &mut bases)?;
+    } else {
+        sendable.append(&mut alone);
+    }
+    for (id, (base, rebased)) in &bases {
+        record(conn, &write.id, id, base, *rebased)?;
+    }
+    row_writes::reshape(conn, write, &sendable)?;
+    if sendable.is_empty() {
+        store::record_verdict(
+            conn,
+            &write.id,
+            &store::Answered {
+                verdict: Verdict::Accepted,
+                reason: None,
+                answer: None,
+                conflicted_copy_id: None,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// What the answer to a kept write left, settled here.
@@ -333,24 +428,8 @@ pub(crate) fn answered(
             None => kept.push(op),
         }
     }
-    // `device/restored-rows-absent-partial`: a row never sent goes in a kept write of its own, so the others in this one are not held with it.
     if !kept.is_empty() && !alone.is_empty() {
-        let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
-            return Ok(None);
-        };
-        for split in row_writes::keep(&tx, item, table, &alone)? {
-            let named: Vec<String> = tx
-                .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
-                .query_map([&split], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            for id in named {
-                if let Some((base, rebased)) = bases.remove(&id) {
-                    record(&tx, &split, &id, &base, rebased)?;
-                    tx.prepare_cached("DELETE FROM row_bases WHERE write_id = ?1 AND id = ?2")?
-                        .execute(params![write.id, id])?;
-                }
-            }
-        }
+        set_apart(&tx, write, &alone, &mut bases)?;
     } else {
         kept.append(&mut alone);
     }

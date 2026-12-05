@@ -413,3 +413,76 @@ fn a_partly_readable_row_a_404_records_absent_goes_in_a_kept_write_of_its_own_an
         .unwrap();
     assert_eq!(left, vec![("blocked server_restored".into(), R.to_string())]);
 }
+
+#[test]
+fn a_kept_row_write_queued_before_the_store_kept_bases_names_the_row_the_copy_holds_beneath_it() {
+    const B: &str = "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f7b";
+    for rebuilt in [false, true] {
+        let server = Scripted::start();
+        let core = copy(&server);
+        let write = {
+            let conn = core.conn().unwrap();
+            crate::tables::hold_row(
+                &conn,
+                "item",
+                "steps",
+                R,
+                &crate::tables::RowState {
+                    values: &values(json!({ "count": 1 })),
+                    withheld: &[],
+                    updated_at: AT,
+                    version: Some(3),
+                },
+            )
+            .unwrap();
+            let ops = [
+                Op::Put {
+                    id: R.into(),
+                    values: values(json!({ "count": 9 })),
+                },
+                Op::Put {
+                    id: B.into(),
+                    values: values(json!({ "count": 2 })),
+                },
+            ];
+            let write = crate::row_writes::keep(&conn, "item", "steps", &ops)
+                .unwrap()
+                .remove(0);
+            crate::row_writes::flush(&conn).unwrap();
+            if rebuilt {
+                let queued = store::queued_write(&conn, &write).unwrap().unwrap();
+                kept_rows::rebuild(&conn, &queued).unwrap();
+            }
+            write
+        };
+        assert_eq!(state(&core, &write), blocked());
+        assert!(core.release(&write).unwrap());
+        server.on(
+            PATH,
+            vec![taken(json!([
+                { "id": R, "outcome": "replaced" },
+                { "id": B, "outcome": "created" },
+            ]))],
+        );
+        core.drain().unwrap();
+        let sends = sent(&server);
+        if !rebuilt {
+            // The witness: with no base the write goes as queued, naming nothing.
+            assert_eq!(
+                sends[0].0,
+                json!([
+                    { "op": "put", "id": R, "values": { "count": 9 } },
+                    { "op": "put", "id": B, "values": { "count": 2 } },
+                ])
+            );
+            continue;
+        }
+        assert_eq!(
+            sends[0].0,
+            json!([
+                { "op": "put", "id": R, "values": { "count": 9 }, "version": 3, "fingerprint": print(json!({ "count": 1 })) },
+                { "op": "put", "id": B, "values": { "count": 2 }, "version": 0 },
+            ])
+        );
+    }
+}

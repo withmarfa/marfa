@@ -2814,6 +2814,74 @@ describe("table rows a server restored behind lost", () => {
   );
 });
 
+describe("a write queued before the device kept fingerprints", () => {
+  it(
+    "sends a write queued before the upgrade naming the fingerprint the copy holds, and keeps blocked one whose base the copy has moved past until a release decides it from a read",
+    async () => {
+      const w = await world("unproven-upgrade");
+      const [proven, moved] = [
+        await note(w.client(), "proven base"),
+        await note(w.client(), "moved base"),
+      ];
+      value(await w.device.hydrate(["core.note"], "library"));
+      value(await w.device.catchUp());
+      for (const { id, version } of [proven, moved])
+        value(
+          await w.device.update(id, {
+            properties: { title: `mine on ${id}` },
+            version,
+          }),
+        );
+      const theirs = await w.client().updateItem(moved.id, {
+        properties: { title: "theirs" },
+        version: moved.version,
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+      value(await w.device.catchUp());
+      asStoreBeforeRestoredAt(w.device.store);
+
+      const queued = await queue(w.device);
+      const of = (id: string) => queued.find((write) => write.item_id === id);
+      expect(
+        [of(moved.id)?.verdict, of(moved.id)?.reason],
+        "an edit whose base the copy no longer holds was left to go with no fingerprint",
+      ).toEqual(["blocked", "server_restored"]);
+      // The witness: an edit whose base the copy holds drains, naming its fingerprint.
+      expect(of(proven.id)?.verdict).toBeNull();
+      const from = w.writes.length;
+      value(await w.device.drain());
+      const patches = w.writes
+        .slice(from)
+        .filter((write) => write.line.startsWith("PATCH /items/"));
+      expect(patches.map((write) => write.line)).toEqual([
+        `PATCH /items/${proven.id}`,
+      ]);
+      expect(await title(w.client(), proven.id)).toBe(`mine on ${proven.id}`);
+      expect(patches[0]?.body.fingerprint).toBeTypeOf("string");
+      expect(await title(w.client(), moved.id)).toBe("theirs");
+
+      value(await w.device.release({ id: of(moved.id)?.id ?? "" }));
+      value(await w.device.drain());
+      expect(
+        w.writes
+          .slice(from)
+          .filter((write) => write.line === `PATCH /items/${moved.id}`),
+        "an edit whose base no read proves was laid on another writer's text",
+      ).toEqual([]);
+      const copy = w.writes
+        .slice(from)
+        .find((write) => write.line === "POST /items");
+      expect(copy?.body.conflicted_copy_of).toBe(moved.id);
+      expect(await title(w.client(), moved.id)).toBe("theirs");
+      expect(
+        await title(w.client(), String(copy?.body.id)),
+        "the conflicted copy does not carry the edit",
+      ).toBe(`mine on ${moved.id}`);
+    },
+    TIMEOUT,
+  );
+});
+
 describe("a server that was not restored", () => {
   it(
     "reads no item again after this device trashed it and another client took it out of the bin",
