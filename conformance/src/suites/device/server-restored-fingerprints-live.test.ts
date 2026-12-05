@@ -1397,13 +1397,22 @@ describe("a restore keeps what the person did, whatever the copy last read of it
       await w.restore(image);
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
-      expect(await keptBlocked(w.device)).toEqual([
-        ["transition_item", root.id],
+      // The delete stays answered in the queue, its read-back owed.
+      expect(
+        (await queue(w.device)).map((write) => [
+          write.kind,
+          write.item_id,
+          write.verdict,
+          write.reason ?? null,
+        ]),
+      ).toEqual([
+        ["delete_item", root.id, "accepted", null],
+        ["transition_item", root.id, "blocked", "server_restored"],
       ]);
 
       await released(w);
       for (const id of [root.id, child.id]) {
-        const read = await w.client().getItem(id);
+        const read = await w.client().getItem(id, "any");
         expect(read.ok, JSON.stringify(read.error)).toBe(true);
         expect(read.data.item.state, id).toBe("trashed");
       }

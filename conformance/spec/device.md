@@ -1726,7 +1726,7 @@ When a device first sets aside what its copy holds for a comparison under `devic
 
 **Reason:** the rows set aside leave out `system.` items, which no device writes as items (`items/system-types`), and before a fill in place every row no unseen write names, so only this record tells an item the copy did not hold from one it did not set aside (`device/restored-trash-kept-out`, `device/restored-trash-reaches-kept`). A read-only item is locked only in a client's view (`items/read-only-true`): any client can still trash and restore it. A later set-aside before the same comparison may hold what a fill brought, so the first is kept. A comparison that set nothing aside takes the record from the copy as it stands when it judges a removal.
 
-**Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`, `› puts back this device's delete of a read-only item another client restored and trashed alone since as a trash of it alone`.
+**Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`, `› puts back this device's delete of a read-only item another client restored and trashed alone since as a trash of it alone`, `device/server-restored-fingerprints-live.test.ts › puts back this device's delete whose read-back the restored server answered with the row from before it, with what it took`.
 
 ### `device/restored-held-reaches`
 
@@ -1742,7 +1742,7 @@ If the record of `device/restored-held-states` holds an item out of the bin with
 
 **Reason:** the copy saw another writer take the item out of the bin after the person's removal, or the person did, and the restore lost that too, so putting the removal back would bin what was kept. The state the person last saw is the item out of the bin. An item held out of the bin from no later than the removal is a row from before it, such as one a fill brought back, and says nothing about what anyone kept. The time of a removal is as `device/restored-trash-retrashed` gives it.
 
-**Tests:** `device/server-restored-live.test.ts › puts back nothing of this device's delete of an item another client restored since`.
+**Tests:** `device/server-restored-live.test.ts › puts back nothing of this device's delete of an item another client restored since`, `device/server-restored-fingerprints-live.test.ts › puts back this device's delete whose read-back the restored server answered with the row from before it, with what it took`.
 
 ### `device/restored-trash-retrashed`
 
@@ -6114,7 +6114,7 @@ A device MUST NOT refuse or hold a write because of an item's `read_only`.
 
 **Reason:** the server takes the write (`items/read-only-writable`), so a device that stopped it would make the copy stricter than the server.
 
-**Tests:** `device/read-only.test.ts › sends an edit of a read-only item, and holds the answer's read_only`.
+**Tests:** `device/read-only.test.ts › sends an edit of a read-only item, and holds the answer's read_only`, `device/server-restored-fingerprints-live.test.ts › puts back this device's edit of a read-only item a restored server lost`.
 
 ## Certified read access
 
