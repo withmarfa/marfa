@@ -135,7 +135,8 @@ async fn receive(
     read.ended = true;
     let received = receiving.finish().await?;
     let answer = app
-        .restore(&caller, started_at, received, false, app.blobs.kept())
-        .await?;
+        .restore(&caller, started_at, received, false, app.blobs.kept(), None)
+        .await?
+        .done()?;
     Ok(json_answer(StatusCode::OK, &answer))
 }

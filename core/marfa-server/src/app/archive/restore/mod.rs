@@ -22,6 +22,7 @@ use crate::app::blobs::Kept;
 use crate::app::blobs::restore::{self as blobs, Named, Sealed};
 use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::faults::HOLD_RESTORE_SETTINGS;
+use crate::app::mcp::guard::{Guard, Halt};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::{connector_settings, edge_types, plugins, stored, types};
 use crate::app::{provenance, restore_running};
@@ -103,7 +104,7 @@ fn telemetry_note(secrets_to_set: &Value) -> Option<Value> {
 
 /// The instance that wrote an archive, and where the backup destination in use keeps what it
 /// wrote. Nothing here is known to be unused: that instance may still run, or be restored again.
-fn previous_instance(kept_here: Option<Kept>, id: &str) -> Value {
+pub(crate) fn previous_instance(kept_here: Option<Kept>, id: &str) -> Value {
     const WHEN: &str =
         "Delete them only once that instance no longer runs and nothing else restores from them.";
     let (destination, kept, message) = match kept_here {
@@ -219,6 +220,29 @@ pub(crate) fn files_missing(
     } else {
         refusal.with_detail("archived_blobs", archived)
     }
+}
+
+/// How a restore ended: done, or halted by the confirmation it was to spend.
+#[derive(Debug)]
+pub enum Restoring {
+    Done(Value),
+    Halted(Halt),
+}
+
+impl Restoring {
+    /// The answer of a restore no confirmation could halt.
+    pub fn done(self) -> Result<Value> {
+        match self {
+            Restoring::Done(answer) => Ok(answer),
+            Restoring::Halted(_) => Err(Refusal::internal("a restore with no confirmation halted")),
+        }
+    }
+}
+
+/// A confirmation the restore's write spends, and the digest of what it was given for.
+pub struct Confirmed {
+    pub guard: Guard,
+    pub digest: String,
 }
 
 pub struct Receiving {
@@ -373,7 +397,8 @@ impl App {
         received: Received,
         whole: bool,
         kept_here: Option<Kept>,
-    ) -> Result<Value> {
+        confirmed: Option<Confirmed>,
+    ) -> Result<Restoring> {
         caller.require_step_up(Permission::BackupsManage, &started_at)?;
         let holding = self.db.hold_writes(restore_running::refusal())?;
         let permit = holding.permit();
@@ -392,16 +417,20 @@ impl App {
             let placed = app
                 .place_files(carried, absent, &needed, kept_here.as_ref())
                 .await?;
-            let commit = Commit::new(&app, started_at, archive, &placed);
+            let commit = Commit::new(&app, started_at, archive, &placed, confirmed);
             let written = app
                 .write(&caller, "restore_archive", move |unit| commit.write(unit))
                 .await;
             drop(placed);
             drop(holding);
-            let (answer, staged) = written?;
-            Ok(app
-                .finish_restore(answer, staged, &unreadable, previous, kept_here)
-                .await)
+            let (answer, staged) = match written? {
+                Ok(written) => written,
+                Err(halt) => return Ok(Restoring::Halted(halt)),
+            };
+            Ok(Restoring::Done(
+                app.finish_restore(answer, staged, &unreadable, previous, kept_here)
+                    .await,
+            ))
         };
         tokio::spawn(provenance::carried(permit.run(task)))
             .await

@@ -39,8 +39,9 @@ pub async fn restore(
     query::only(&uri, &[ALLOW_MISSING_FILES])?;
     let whole = !query::flag(&uri, ALLOW_MISSING_FILES)?.unwrap_or(false);
     let answer = app
-        .restore_backup(&caller, started_at, &instance, &name, whole)
-        .await?;
+        .restore_backup(&caller, started_at, &instance, &name, whole, None)
+        .await?
+        .done()?;
     Ok(json_answer(StatusCode::OK, &answer))
 }
 

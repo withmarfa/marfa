@@ -79,6 +79,26 @@ pub enum State {
     Lost,
 }
 
+impl State {
+    pub fn named(text: &str) -> Option<State> {
+        match text {
+            "carried" => Some(State::Carried),
+            "not_carried" => Some(State::NotCarried),
+            "lost" => Some(State::Lost),
+            _ => None,
+        }
+    }
+
+    /// Whether a file in this state, of `size_bytes`, is one a whole restore needs.
+    pub fn held(self, size_bytes: Option<u64>) -> bool {
+        match self {
+            State::Carried => true,
+            State::NotCarried => size_bytes.is_some(),
+            State::Lost => false,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Listed {
     pub mime_type: Option<String>,
@@ -101,11 +121,7 @@ impl Manifest {
     pub fn held_files(&self) -> HashSet<String> {
         self.files
             .iter()
-            .filter(|(_, listed)| match listed.state {
-                State::Carried => true,
-                State::NotCarried => listed.size_bytes.is_some(),
-                State::Lost => false,
-            })
+            .filter(|(_, listed)| listed.state.held(listed.size_bytes))
             .map(|(hash, _)| hash.clone())
             .collect()
     }
@@ -420,11 +436,12 @@ impl Rows {
         else {
             return Err(wrong("hash", "a sha256: hash"));
         };
-        let state = match object.get("state").and_then(Value::as_str) {
-            Some("carried") => State::Carried,
-            Some("not_carried") => State::NotCarried,
-            Some("lost") => State::Lost,
-            _ => return Err(wrong("state", "carried, not_carried or lost")),
+        let Some(state) = object
+            .get("state")
+            .and_then(Value::as_str)
+            .and_then(State::named)
+        else {
+            return Err(wrong("state", "carried, not_carried or lost"));
         };
         let mime_type = match object.get("mime_type") {
             Some(Value::String(mime)) => Some(served_type(mime)),

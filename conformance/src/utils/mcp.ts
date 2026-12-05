@@ -125,6 +125,7 @@ export const ADMIN_TOOLS_BY_PERMISSION: Readonly<Record<string, string[]>> = {
   "backups.manage": [
     "marfa_adopt_backup_folder",
     "marfa_backups",
+    "marfa_restore_backup",
     "marfa_take_backup",
   ],
   "blobs.manage": ["marfa_files", "marfa_remove_file_copy"],

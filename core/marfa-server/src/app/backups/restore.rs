@@ -3,23 +3,68 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use super::Flagged;
 use super::destination::{Destination, Got, Stored, blocking};
-use super::parts::{self, Checked, Part};
+use super::parts::{self, Checked, Manifest, Part};
 use super::stock;
 use super::wording::{counted, first_ten};
 use super::{instance_of, parse};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
+use crate::app::archive::restore::{Confirmed, Restoring};
 use crate::app::archive::tar::{BLOCK, END, header, padding};
-use crate::app::archive::{self, MANIFEST};
+use crate::app::archive::{self, FILES, MANIFEST};
 use crate::app::blobs::Kept;
 use crate::app::blobs::folder::{Area, Folder};
 use crate::app::blobs::restore::{Named, Readable};
 use crate::app::faults::HOLD_RESTORE_REFUSED;
+use crate::app::mcp::confirm;
+use crate::app::mcp::guard::Guard;
 use crate::app::refusal::{Code, Refusal, Result};
+
+/// What a restore of one backup would read, as a preview shows it before anything is read whole.
+pub struct BackupPreview {
+    pub instance_id: String,
+    pub name: String,
+    pub archive: Map<String, Value>,
+    pub size_bytes: u64,
+    pub previous_instance: Option<Value>,
+    /// `None` where backups go to an object store, which is asked only as a restore places files.
+    pub missing_files: Option<Vec<String>>,
+    manifest_digest: String,
+}
+
+impl BackupPreview {
+    pub fn digest(&self, whole: bool) -> String {
+        let left_out = if whole {
+            None
+        } else {
+            self.missing_files.as_deref()
+        };
+        restore_digest(&self.manifest_digest, whole, left_out)
+    }
+}
+
+/// What a confirmation of a restore names: one backup of one instance.
+pub fn restore_target(instance: &str, name: &str) -> String {
+    confirm::ids_digest(&[format!("backup {instance}/{name}")])
+}
+
+fn manifest_digest(manifest: &Manifest) -> Result<String> {
+    Ok(hex::encode(Sha256::digest(manifest.to_bytes()?)))
+}
+
+fn restore_digest(manifest_digest: &str, whole: bool, left_out: Option<&[String]>) -> String {
+    let mut bound = format!("{manifest_digest}\nwhole={whole}");
+    if let Some(left_out) = left_out {
+        bound.push_str("\nleft_out=");
+        bound.push_str(&left_out.join(","));
+    }
+    hex::encode(Sha256::digest(bound.as_bytes()))
+}
 
 impl App {
     pub async fn restore_backup(
@@ -29,7 +74,8 @@ impl App {
         instance: &str,
         name: &str,
         whole: bool,
-    ) -> Result<Value> {
+        guard: Option<Guard>,
+    ) -> Result<Restoring> {
         caller.require_step_up(Permission::BackupsManage, &started_at)?;
         let attached = self.backup_stores().await?;
         let destination = Destination::required(&attached)?;
@@ -46,7 +92,35 @@ impl App {
                 return Err(destination.not_found(instance, name));
             }
         }
-        let mut received = self.receive_backup(&destination, instance, name).await?;
+        let (_, manifest) = self
+            .read_backup_manifest(&destination, instance, name)
+            .await?;
+        let left_out = match (&guard, &destination) {
+            (Some(_), Destination::Folder(folder)) if !whole => Some(
+                self.lacking_in_folder(folder, &destination, instance, name, &manifest)
+                    .await?,
+            ),
+            _ => None,
+        };
+        let confirmed = match guard {
+            None => None,
+            Some(guard) => {
+                let digest =
+                    restore_digest(&manifest_digest(&manifest)?, whole, left_out.as_deref());
+                let (peeked, looked, now) = (guard.clone(), digest.clone(), self.clock.instant());
+                let halt = self
+                    .db
+                    .read(move |tx| peeked.peek_at(tx, now, Some(&looked)))
+                    .await?;
+                if let Some(halt) = halt {
+                    return Ok(Restoring::Halted(halt));
+                }
+                Some(Confirmed { guard, digest })
+            }
+        };
+        let mut received = self
+            .receive_backup(&destination, instance, name, &manifest)
+            .await?;
         drop(restoring);
         drop(reading);
         if let Destination::Folder(folder) = &destination {
@@ -77,37 +151,99 @@ impl App {
             }
             received.carried.extend(copies);
         }
-        let mut answer = self
-            .restore(caller, started_at, received, whole, attached.kept())
+        let restored = self
+            .restore(
+                caller,
+                started_at,
+                received,
+                whole,
+                attached.kept(),
+                confirmed,
+            )
             .await?;
-        answer["backup"] = json!({ "name": name, "instance_id": instance });
-        Ok(answer)
+        Ok(match restored {
+            Restoring::Done(mut answer) => {
+                answer["backup"] = json!({ "name": name, "instance_id": instance });
+                Restoring::Done(answer)
+            }
+            halted => halted,
+        })
     }
 
-    /// Reads backup `name` of `instance` as one archive: its manifest, then each part it names,
-    /// each checked against the hash and size the manifest gives. A part missing or altered
-    /// refuses the restore before it writes anything.
-    async fn receive_backup(
+    /// Refuses as the restore would where a part is missing, without reading the backup whole.
+    pub async fn backup_restore_preview(
+        self: &Arc<App>,
+        caller: &Caller,
+        started_at: &str,
+        instance: &str,
+        name: &str,
+    ) -> Result<BackupPreview> {
+        caller.require_step_up(Permission::BackupsManage, started_at)?;
+        let attached = self.backup_stores().await?;
+        let destination = Destination::required(&attached)?;
+        if !instance_of(instance) || parse(name).is_none() {
+            return Err(destination.not_found(instance, name));
+        }
+        if instance == self.instance_id && self.refused_in(&destination).await?.contains(name) {
+            return Err(destination.not_found(instance, name));
+        }
+        let (length, manifest) = self
+            .read_backup_manifest(&destination, instance, name)
+            .await?;
+        self.check_parts(&destination, instance, name, &manifest)
+            .await?;
+        let missing_files = match &destination {
+            Destination::Folder(folder) => Some(
+                self.lacking_in_folder(folder, &destination, instance, name, &manifest)
+                    .await?,
+            ),
+            Destination::Bucket(_) => None,
+        };
+        let previous_instance = manifest
+            .archive
+            .get("instance_id")
+            .and_then(Value::as_str)
+            .filter(|id| *id != self.instance_id)
+            .map(|id| archive::restore::previous_instance(attached.kept(), id));
+        Ok(BackupPreview {
+            instance_id: instance.to_string(),
+            name: name.to_string(),
+            size_bytes: manifest.size(length),
+            manifest_digest: manifest_digest(&manifest)?,
+            archive: manifest.archive,
+            previous_instance,
+            missing_files,
+        })
+    }
+
+    async fn read_backup_manifest(
         &self,
         destination: &Destination,
         instance: &str,
         name: &str,
-    ) -> Result<archive::restore::intake::Received> {
-        let idle = self.blob_read_idle();
+    ) -> Result<(u64, Manifest)> {
         let read = destination
-            .manifest(instance, name, idle)
+            .manifest(instance, name, self.blob_read_idle())
             .await
             .map_err(|error| destination.unreachable("reading the backup", &error))?;
-        let manifest = match read {
-            None => return Err(destination.not_found(instance, name)),
-            Some((_, Err(why))) => {
-                return Err(Refusal::validation(format!(
-                    "Nothing was restored: the manifest of the backup {name} from instance \
-                     {instance} does not read, because {why}."
-                )));
-            }
-            Some((_, Ok(manifest))) => manifest,
-        };
+        match read {
+            None => Err(destination.not_found(instance, name)),
+            Some((_, Err(why))) => Err(Refusal::validation(format!(
+                "Nothing was restored: the manifest of the backup {name} from instance \
+                 {instance} does not read, because {why}."
+            ))),
+            Some((length, Ok(manifest))) => Ok((length, manifest)),
+        }
+    }
+
+    /// Refuses a backup whose parts are missing or held at another size than the manifest's.
+    async fn check_parts(
+        &self,
+        destination: &Destination,
+        instance: &str,
+        name: &str,
+        manifest: &Manifest,
+    ) -> Result<()> {
         let stored = destination
             .parts_in(instance)
             .await
@@ -130,6 +266,23 @@ impl App {
             }
             return Err(parts_missing(name, absent));
         }
+        Ok(())
+    }
+
+    /// Reads backup `name` of `instance` as one archive: its manifest, then each part it names,
+    /// each checked against the hash and size the manifest gives. A part missing or altered
+    /// refuses the restore before it writes anything.
+    async fn receive_backup(
+        &self,
+        destination: &Destination,
+        instance: &str,
+        name: &str,
+        manifest: &Manifest,
+    ) -> Result<archive::restore::intake::Received> {
+        let idle = self.blob_read_idle();
+        let own = instance == self.instance_id;
+        self.check_parts(destination, instance, name, manifest)
+            .await?;
         let head = serde_json::to_vec(&manifest.archive)
             .map_err(|_| Refusal::internal("a backup's archive manifest did not print"))?;
         let entry = |size: u64| BLOCK as u64 + size + padding(size) as u64;
@@ -206,8 +359,76 @@ impl App {
         whole: bool,
     ) -> Result<Vec<Named>> {
         let needed = received.manifest.held_files();
+        let (reading, lacking) = self
+            .folder_lacks(folder, instance, received.absent(), &needed)
+            .await?;
+        if whole && !lacking.is_empty() {
+            return Err(archive::restore::files_missing(
+                lacking,
+                Vec::new(),
+                Some(&Kept::Folder(folder.clone())),
+            ));
+        }
+        Ok(reading)
+    }
+
+    /// The files of `manifest`'s files part a whole restore needs and the folder cannot give.
+    async fn lacking_in_folder(
+        &self,
+        folder: &Arc<Folder>,
+        destination: &Destination,
+        instance: &str,
+        name: &str,
+        manifest: &Manifest,
+    ) -> Result<Vec<String>> {
+        let unreachable =
+            |error: std::io::Error| destination.unreachable("reading the backup's files", &error);
+        let Some(part) = manifest.parts.iter().find(|part| part.entry == FILES) else {
+            return Err(Refusal::internal("a read manifest names no files part"));
+        };
+        let named = parts::name_of(&part.sha256);
+        let got = destination
+            .get(Area::Parts, instance, &named, self.blob_read_idle())
+            .await
+            .map_err(unreachable)?;
+        let listed = match got {
+            Some(got) => parts::files_listed(part, got.bytes)
+                .await
+                .map_err(unreachable)?,
+            None => None,
+        };
+        let Some(lines) = listed else {
+            return Err(parts_missing(name, vec![named]));
+        };
+        let needed: HashSet<String> = lines
+            .iter()
+            .filter(|line| line.held)
+            .map(|line| line.hash.as_str().to_string())
+            .collect();
+        let absent = lines
+            .into_iter()
+            .map(|line| Named {
+                hash: line.hash,
+                mime_type: None,
+                size_bytes: line.size_bytes,
+            })
+            .collect();
+        let (_, mut lacking) = self.folder_lacks(folder, instance, absent, &needed).await?;
+        lacking.sort();
+        lacking.dedup();
+        Ok(lacking)
+    }
+
+    /// The files to read from the folder, and the hashes of those `needed` that it lacks.
+    async fn folder_lacks(
+        &self,
+        folder: &Arc<Folder>,
+        instance: &str,
+        absent: Vec<Named>,
+        needed: &HashSet<String>,
+    ) -> Result<(Vec<Named>, Vec<String>)> {
         let (mut reading, mut lacking) = (Vec::new(), Vec::new());
-        for named in received.absent() {
+        for named in absent {
             match self.readable(&named.hash).await? {
                 Readable::Whole => continue,
                 Readable::Silent => {
@@ -240,14 +461,7 @@ impl App {
                 lacking.push(named.hash.as_str().to_string());
             }
         }
-        if whole && !lacking.is_empty() {
-            return Err(archive::restore::files_missing(
-                lacking,
-                Vec::new(),
-                Some(&Kept::Folder(folder.clone())),
-            ));
-        }
-        Ok(reading)
+        Ok((reading, lacking))
     }
 }
 

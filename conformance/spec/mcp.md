@@ -90,7 +90,7 @@ When a credential calls `/mcp/schema`, the server MUST list to it the tools `/mc
 
 ### `mcp/tools-for-admin`
 
-When a credential calls `/mcp/admin`, the server MUST list to it the tools `/mcp` lists it, with `marfa_health` while it holds `instance.read` or `connectors.manage`, `marfa_audit` while it holds `audit.read`, `marfa_keys`, `marfa_manage_key` and `marfa_revoke_key` while it holds `keys.mint` or `keys.manage`, `marfa_webhooks` and `marfa_manage_webhook` while it holds `webhooks.manage`, `marfa_settings` and `marfa_change_settings` while it holds `config.manage`, `marfa_trash` and `marfa_purge` while it holds `items.purge`, `marfa_apps`, `marfa_narrow_app` and `marfa_app_data` while it holds `grants.manage`, `marfa_end_sign_in` while it holds `sign_ins.manage` or `grants.manage`, `marfa_backups`, `marfa_take_backup` and `marfa_adopt_backup_folder` while it holds `backups.manage`, `marfa_maintain` and `marfa_update_server` while it holds `instance.maintain`, `marfa_connectors`, `marfa_make_endpoint`, `marfa_delete_connector` and `marfa_retire_endpoint` while it holds `connectors.manage`, `marfa_files` and `marfa_remove_file_copy` while it holds `blobs.manage`, and `marfa_sign_ins` and `marfa_rename_sign_in` while it holds `sign_ins.manage`.
+When a credential calls `/mcp/admin`, the server MUST list to it the tools `/mcp` lists it, with `marfa_health` while it holds `instance.read` or `connectors.manage`, `marfa_audit` while it holds `audit.read`, `marfa_keys`, `marfa_manage_key` and `marfa_revoke_key` while it holds `keys.mint` or `keys.manage`, `marfa_webhooks` and `marfa_manage_webhook` while it holds `webhooks.manage`, `marfa_settings` and `marfa_change_settings` while it holds `config.manage`, `marfa_trash` and `marfa_purge` while it holds `items.purge`, `marfa_apps`, `marfa_narrow_app` and `marfa_app_data` while it holds `grants.manage`, `marfa_end_sign_in` while it holds `sign_ins.manage` or `grants.manage`, `marfa_backups`, `marfa_take_backup`, `marfa_adopt_backup_folder` and `marfa_restore_backup` while it holds `backups.manage`, `marfa_maintain` and `marfa_update_server` while it holds `instance.maintain`, `marfa_connectors`, `marfa_make_endpoint`, `marfa_delete_connector` and `marfa_retire_endpoint` while it holds `connectors.manage`, `marfa_files` and `marfa_remove_file_copy` while it holds `blobs.manage`, and `marfa_sign_ins` and `marfa_rename_sign_in` while it holds `sign_ins.manage`.
 
 **Reason:** a credential that holds a permission can do the owner task it opens through the API, so an agent holding it does the same from MCP, except for the tasks `mcp/tools-withheld` names.
 
@@ -152,9 +152,9 @@ If the rows of a page that `marfa_trash` or `marfa_connectors` answers do not al
 
 ### `mcp/tools-withheld`
 
-The server MUST NOT list at any MCP endpoint a tool that claims the instance, recovers a lost password, chooses or changes the owner's password, adds a passkey, exports the instance or restores a backup or an archive.
+The server MUST NOT list at any MCP endpoint a tool that claims the instance, recovers a lost password, chooses or changes the owner's password, adds a passkey, exports the instance or restores an archive the caller sends.
 
-**Reason:** claiming happens in the sign-in page an MCP client opens, and recovering a lost password starts where the server runs. A password chosen through a tool would pass through the model, so the owner chooses it on the server's page that `marfa_sign_ins` names, or with `marfa owner password`, which asks for it with no echo. Adding a passkey needs the browser's passkey sheet, on that same page. An export archive does not fit in a tool's answer: `marfa_take_backup` makes a copy from MCP, and `marfa export` and `GET /export` stream one. A restore replaces the calling app's grant and the confirmations already spent, so a retried call could not say what was done, and no confirmation binds it yet.
+**Reason:** claiming happens in the sign-in page an MCP client opens, and recovering a lost password starts where the server runs. A password chosen through a tool would pass through the model, so the owner chooses it on the server's page that `marfa_sign_ins` names, or with `marfa owner password`, which asks for it with no echo. Adding a passkey needs the browser's passkey sheet, on that same page. An archive does not fit in a tool's answer or its arguments: `marfa_take_backup` makes a copy from MCP and `marfa_restore_backup` restores one by name, while `marfa export` and `GET /export` stream an archive out and `POST /restore` takes one in.
 
 **Tests:** `compliance/mcp.test.ts › lists every admin tool at /mcp/admin to a credential that holds every permission and reaches no type`, `› lists the eight tools and every schema tool at /mcp/schema to a credential that may use each`.
 
@@ -214,7 +214,7 @@ If an API key calls `marfa_change_settings` to change `allow_private_addresses`,
 
 ### `mcp/settings-step-up-renewal`
 
-When `marfa_change_settings` or `marfa_save_type` refuses with `insufficient_user_authentication` an app's access token whose browser session began at or after the time the app's consent already asks a browser session to begin after, or an app whose consent asks for no such time, the server MUST send to sign in again, before it issues a code or approves a device code for that app while the app's grant has not ended since the refusal, any browser session that began before the refusal.
+When `marfa_change_settings`, `marfa_save_type` or `marfa_restore_backup` refuses with `insufficient_user_authentication` an app's access token whose browser session began at or after the time the app's consent already asks a browser session to begin after, or an app whose consent asks for no such time, the server MUST send to sign in again, before it issues a code or approves a device code for that app while the app's grant has not ended since the refusal, any browser session that began before the refusal.
 
 **Reason:** an MCP client cannot send the person through the authorization endpoint with `max_age`, so the app's own next authorization asks for the new sign-in instead, and the token that follows passes. Only the end of the app's grant clears the mark (`mcp/settings-step-up-renewal-ended`): a browser session begun after the refusal satisfies it at every endpoint. The check is made when the code is issued, so a consent page opened before the refusal also asks.
 
@@ -222,7 +222,7 @@ When `marfa_change_settings` or `marfa_save_type` refuses with `insufficient_use
 
 ### `mcp/settings-step-up-renewal-kept`
 
-If `marfa_change_settings` or `marfa_save_type` refuses with `insufficient_user_authentication` an app's access token whose browser session began before the time the app's consent already asks a browser session to begin after, then the server MUST leave that time as it is.
+If `marfa_change_settings`, `marfa_save_type` or `marfa_restore_backup` refuses with `insufficient_user_authentication` an app's access token whose browser session began before the time the app's consent already asks a browser session to begin after, then the server MUST leave that time as it is.
 
 **Reason:** a retry by a token from before the person signed in again would otherwise move the time past the new sign-in, and the new connection would be sent to sign in again without end.
 
@@ -238,7 +238,7 @@ While an app's consent asks a browser session to begin after a time (`mcp/settin
 
 ### `mcp/settings-step-up-renewal-ended`
 
-When the person approves again an app whose grant ended after `marfa_change_settings` or `marfa_save_type` refused it with `insufficient_user_authentication`, the server MUST NOT refuse under `mcp/settings-step-up-refresh` the refresh of a token that approval issued, whenever the browser session that approved it began.
+When the person approves again an app whose grant ended after `marfa_change_settings`, `marfa_save_type` or `marfa_restore_backup` refused it with `insufficient_user_authentication`, the server MUST NOT refuse under `mcp/settings-step-up-refresh` the refresh of a token that approval issued, whenever the browser session that approved it began.
 
 **Reason:** ending the grant ends every token chain the refusal's time exists to stop, and a token whose browser session is not recent is still refused the settings and the guidance changes that need one (`mcp/settings-step-up-refused`, `mcp/save-type-guidance-step-up`).
 
@@ -246,7 +246,7 @@ When the person approves again an app whose grant ended after `marfa_change_sett
 
 ### `mcp/settings-step-up-renewal-own`
 
-When `marfa_change_settings` or `marfa_save_type` refuses an app with `insufficient_user_authentication`, the server MUST answer another app's authorization as it would have before the refusal.
+When `marfa_change_settings`, `marfa_save_type` or `marfa_restore_backup` refuses an app with `insufficient_user_authentication`, the server MUST answer another app's authorization as it would have before the refusal.
 
 **Reason:** the refusal marks only the calling app's own consent.
 
@@ -254,9 +254,9 @@ When `marfa_change_settings` or `marfa_save_type` refuses an app with `insuffici
 
 ### `mcp/open-world-hint`
 
-When the server lists its tools, the server MUST annotate `marfa_create`, `marfa_manage_webhook`, `marfa_take_backup`, `marfa_maintain`, `marfa_change_settings`, `marfa_update_server` and `marfa_remove_file_copy` with `openWorldHint` `true` and every other tool with `openWorldHint` `false`.
+When the server lists its tools, the server MUST annotate `marfa_create`, `marfa_manage_webhook`, `marfa_take_backup`, `marfa_restore_backup`, `marfa_maintain`, `marfa_change_settings`, `marfa_update_server` and `marfa_remove_file_copy` with `openWorldHint` `true` and every other tool with `openWorldHint` `false`.
 
-**Reason:** `marfa_create` fetches a file from a web address the agent gives it, `marfa_manage_webhook` has the instance send events to one, `marfa_take_backup` can upload a backup to an object store, `marfa_remove_file_copy` asks the other stores for their copies and can delete one from an object store, `marfa_maintain` can send the heartbeat, `marfa_change_settings` can set where errors are sent, and `marfa_update_server` downloads a release; a client asks the person differently before a tool that reaches outside the instance.
+**Reason:** `marfa_create` fetches a file from a web address the agent gives it, `marfa_manage_webhook` has the instance send events to one, `marfa_take_backup` can upload a backup to an object store, `marfa_restore_backup` can read one from it, `marfa_remove_file_copy` asks the other stores for their copies and can delete one from an object store, `marfa_maintain` can send the heartbeat, `marfa_change_settings` can set where errors are sent, and `marfa_update_server` downloads a release; a client asks the person differently before a tool that reaches outside the instance.
 
 **Tests:** `compliance/mcp.test.ts › marks marfa_create as reaching outside the instance and no other tool`, `› marks each tool that can send something outside the instance as reaching outside it, and no other tool`.
 
@@ -276,9 +276,9 @@ When the server lists `marfa_overview`, `marfa_find`, `marfa_get`, `marfa_read_r
 
 ### `mcp/hints-destructive`
 
-When the server lists `marfa_delete`, `marfa_update`, `marfa_write_rows`, `marfa_save_type`, `marfa_save_view`, `marfa_bulk_save`, `marfa_move_items`, `marfa_manage_key`, `marfa_revoke_key`, `marfa_manage_webhook`, `marfa_purge`, `marfa_narrow_app`, `marfa_app_data`, `marfa_end_sign_in`, `marfa_maintain`, `marfa_update_server`, `marfa_delete_connector`, `marfa_retire_endpoint`, `marfa_remove_file_copy` or `marfa_adopt_backup_folder`, the server MUST annotate it with `readOnlyHint` `false`, `destructiveHint` `true` and `idempotentHint` `false`.
+When the server lists `marfa_delete`, `marfa_update`, `marfa_write_rows`, `marfa_save_type`, `marfa_save_view`, `marfa_bulk_save`, `marfa_move_items`, `marfa_manage_key`, `marfa_revoke_key`, `marfa_manage_webhook`, `marfa_purge`, `marfa_narrow_app`, `marfa_app_data`, `marfa_end_sign_in`, `marfa_maintain`, `marfa_update_server`, `marfa_delete_connector`, `marfa_retire_endpoint`, `marfa_remove_file_copy`, `marfa_adopt_backup_folder` or `marfa_restore_backup`, the server MUST annotate it with `readOnlyHint` `false`, `destructiveHint` `true` and `idempotentHint` `false`.
 
-**Reason:** each can remove, end, replace or overwrite what exists, so a client asks the person first.
+**Reason:** each can remove, end, replace or overwrite what exists, so a client asks the person first. A restore changes nothing the instance holds, but it adds a whole instance's data that cannot be taken back out as one.
 
 **Tests:** `compliance/mcp.test.ts › annotates every tool with the four hints its kind of tool gives it`.
 
@@ -316,7 +316,7 @@ When a client starts a session at `/mcp`, `/mcp/schema` or `/mcp/admin`, the ser
 
 ### `mcp/instructions-admin-confirm`
 
-When a client starts a session at `/mcp/admin`, the server MUST answer `instructions` that say the tools that remove, end, replace or restart something preview first and act only once the person agrees.
+When a client starts a session at `/mcp/admin`, the server MUST answer `instructions` that say the tools that remove, end, replace, restore or restart something preview first and act only once the person agrees.
 
 **Tests:** `compliance/mcp.test.ts › gives each endpoint instructions of at most 512 characters that name only tools it lists`.
 
@@ -918,7 +918,7 @@ When the server lists `marfa_purge`, the server MUST annotate it with `destructi
 
 **Reason:** a purge cannot be undone, and a client asks the person differently before a tool that destroys data.
 
-**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
+**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, restoring a backup, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
 
 ### `mcp/purge-preview`
 
@@ -1242,7 +1242,7 @@ When the server lists `marfa_delete_connector` or `marfa_retire_endpoint`, the s
 
 **Reason:** neither change can be undone, and a client asks the person differently before a tool that destroys data.
 
-**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
+**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, restoring a backup, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
 
 ### `mcp/connector-acts-gone`
 
@@ -1574,6 +1574,180 @@ When a call to `marfa_adopt_backup_folder` carries a `confirm` token that an ear
 
 **Tests:** `compliance/mcp-file-acts.test.ts › changes nothing more on an adopt's confirmation an earlier call used, and reads the folder now`, `› says the marker is unknown when the folder does not answer in time, and marked once it has`, `› answers already done to a call with a confirmation that another call spent while it waited`.
 
+## Restoring a backup
+
+`marfa_restore_backup` restores one backup by its `instance_id` and `name`, as `POST /backups/{instance_id}/{name}/restore` does, in two calls: a preview with a `confirm` token, and a call that sends that token with the same arguments.
+
+The server holds in memory the outcome of each restore the tool started that restored, from the restore's end until five minutes after it or until its token expires, whichever is later. This section calls that time the restore's outcome window. A restart of the server ends every outcome window.
+
+### `mcp/restore-preview`
+
+When `marfa_restore_backup` is called without `confirm`, the server MUST NOT restore anything.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores nothing without a confirmation, and previews what the backup holds and that a restore only adds`.
+
+### `mcp/restore-preview-shows`
+
+When `marfa_restore_backup` previews, the server MUST answer the backup's `instance_id` and `name`, the `created_at` and `written_by` its archive manifest records, its size in `size_bytes`, under `holds` each count its archive manifest records, in `from_this_instance` whether this instance took it, in `adds` that a restore adds what the instance lacks and changes nothing it holds, and in `not_restored` what no restore carries.
+
+**Reason:** the person agrees to a restore knowing what it would add and what they must set again after it.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores nothing without a confirmation, and previews what the backup holds and that a restore only adds`.
+
+### `mcp/restore-preview-missing-files`
+
+While the instance's backups go to a backup folder, when `marfa_restore_backup` previews, the server MUST answer in `missing_files` each file the backup needs that the instance does not hold whole and the folder holds no copy of at the size the backup recorded, as many as fit, with `missing_files_left_out` counting the rest when any are left out.
+
+**Reason:** a restore of such a backup is refused with `backup_files_missing` unless `allow_missing_files` is `true` (`instance/backup-folder-restore-lacking`), so the person decides before the confirmation whether to put the files back or restore without them. The preview reads no file whole, so it judges the folder's copies by presence and size. With `allow_missing_files` `true`, the confirmation binds the files the preview found the folder lacking (`mcp/restore-missing-changed`), and a copy found damaged on reading, or a file lost while the restore runs, is also left out and named in `blobs_missing` (`instance/backup-restore-allow-missing`): the flag consents to restoring without files the folder cannot supply, and `blobs_missing` reports every one.
+
+**Tests:** `compliance/mcp-restore.test.ts › lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
+
+### `mcp/restore-preview-previous`
+
+When `marfa_restore_backup` previews a backup another instance took, the server MUST answer `previous_instance` as the restore door answers it.
+
+**Reason:** the person learns before the restore that the backups and file copies of that instance stay where it keeps them.
+
+**Tests:** `compliance/mcp-restore.test.ts › previews a backup another instance took with where that instance keeps its backups, and restores it`.
+
+### `mcp/restore-not-found`
+
+If `marfa_restore_backup` names a backup the restore door would answer `404 backup_not_found` for, then the server MUST answer the tool error code `backup_not_found`.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores nothing without a confirmation, and previews what the backup holds and that a restore only adds`.
+
+### `mcp/restore-refused-as-door`
+
+If the restore door would refuse a restore of the backup `marfa_restore_backup` names, with the arguments the call sends, for what the backup or the instance holds, then the server MUST answer, to a preview or to a call with a `confirm` token that holds, the tool error code the door answers.
+
+**Reason:** the tool is another door to the same restore, so a backup with a part missing, or with files the folder lacks, is refused the same way.
+
+**Tests:** `compliance/mcp-restore.test.ts › keeps the confirmation unspent when the restore is refused for a missing part, and restores on it once the part is back`, `› lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`.
+
+### `mcp/restore-step-up-recent`
+
+When an app's access token whose browser session began within the recent sign-in window of `keys-and-oauth/step-up-recent` calls `marfa_restore_backup`, the server MUST preview or restore as the call asks.
+
+**Reason:** the restore door admits such a token, so the same credential may restore through the tool.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`.
+
+### `mcp/restore-step-up-refused`
+
+If an app's access token whose browser session began more than 900 seconds before the call calls `marfa_restore_backup`, then the server MUST answer the tool error code `insufficient_user_authentication` with `details.max_age` set to `900`, and write nothing but the app's own consent mark of `mcp/settings-step-up-renewal`.
+
+**Reason:** a restore needs a recent sign-in at its door (`keys-and-oauth/step-up-challenge`). The check is made on the preview too, so the person signs in again before agreeing, and again on the confirmation, since the sign-in may lapse between the two.
+
+**Tests:** `compliance/mcp-restore.test.ts › refuses an app whose sign-in is no longer recent, on the preview and on the confirmation, and restores nothing`.
+
+### `mcp/restore-step-up-key`
+
+If an API key calls `marfa_restore_backup`, then the server MUST answer the tool error code `app_sign_in_required` and restore nothing.
+
+**Reason:** a key has no sign-in to renew (`keys-and-oauth/step-up-key-refused`).
+
+**Tests:** `compliance/mcp-restore.test.ts › refuses a key with app_sign_in_required, on the preview and on the confirmation, and restores nothing`.
+
+### `mcp/restore-confirmed`
+
+When `marfa_restore_backup` is called with the `confirm` token its preview gave, by the same credential, within five minutes of the preview, with the same `allow_missing_files`, while the backup's manifest stands as the preview read it and, where `allow_missing_files` is `true` and backups go to a backup folder, while the files the preview found the folder lacking, judged by presence and size as `mcp/restore-preview-missing-files` judges them, are still those it listed in `missing_files`, the server MUST restore the backup as the restore door does and answer `status` `restored`, `restored` `true` and the counts the door answers.
+
+**Reason:** the confirmation binds the files the preview found the folder lacking, by presence and size. With `allow_missing_files` `true`, a copy found damaged on reading, or a file lost while the restore runs, is also left out and named in `blobs_missing`, as the door does (`instance/backup-restore-allow-missing`): the flag consents to restoring without files the folder cannot supply, and `blobs_missing` reports every one.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› previews a backup another instance took with where that instance keeps its backups, and restores it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
+
+### `mcp/restore-outlasts-token`
+
+When a restore that `marfa_restore_backup` started on a `confirm` token sent within five minutes of its preview still runs when those five minutes end, the server MUST commit it as `mcp/restore-confirmed` says.
+
+**Reason:** the five minutes are judged when the call is made, since reading a large backup and placing its files can take longer than that.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
+
+### `mcp/restore-repeated`
+
+When a call to `marfa_restore_backup` carries a `confirm` token that an earlier restore by the same credential spent, within five minutes of the preview or within that restore's outcome window, the server MUST answer `restored` and `already_done` as `true` and restore nothing more.
+
+**Reason:** the server records a spent token in its database until the token expires, and holds the outcome window only in memory, so after a restart a call within five minutes of the preview answers `already_done` without the counts.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› answers already done to a spent confirmation after the server restarts`, `› restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
+
+### `mcp/restore-changed`
+
+If a call to `marfa_restore_backup` carries a `confirm` token that holds, and the backup's manifest no longer reads as the preview read it, then the server MUST answer the tool error code `confirmation_stale` with a new preview and restore nothing.
+
+**Reason:** a backup can be replaced under the same name, as when a folder is copied back from elsewhere, and the person agreed to the one the preview showed.
+
+**Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when the backup was replaced under the same name`.
+
+### `mcp/restore-missing-changed`
+
+If a call to `marfa_restore_backup` carries a `confirm` token whose preview was asked with `allow_missing_files` `true` while backups go to a backup folder, and the files the folder lacks, judged by presence and size as `mcp/restore-preview-missing-files` judges them before any file is read, are not those the preview listed in `missing_files`, then the server MUST answer the tool error code `confirmation_stale` with a new preview and restore nothing.
+
+**Reason:** the confirmation binds the files the preview found the folder lacking, by presence and size. A copy found damaged on reading, or a file lost while the restore runs, does not make the confirmation stale: it is also left out and named in `blobs_missing` (`mcp/restore-confirmed`), since the flag consents to restoring without files the folder cannot supply, and `blobs_missing` reports every one.
+
+**Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
+
+### `mcp/restore-flag-changed`
+
+If a call to `marfa_restore_backup` carries a `confirm` token whose preview was asked with another `allow_missing_files`, then the server MUST answer the tool error code `confirmation_stale` with a new preview and restore nothing.
+
+**Reason:** leaving files out is part of what the person agreed to.
+
+**Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when allow_missing_files differs from the preview's`.
+
+### `mcp/restore-other-target`
+
+If a call to `marfa_restore_backup` carries a `confirm` token that a preview of another backup gave, or that a preview gave another credential, then the server MUST answer the tool error code `confirmation_stale` without a new preview and restore nothing.
+
+**Tests:** `compliance/mcp-restore.test.ts › refuses as stale, without a preview, a confirmation of another backup, another credential or one past five minutes`.
+
+### `mcp/restore-expired`
+
+If a call to `marfa_restore_backup` carries a `confirm` token from a preview more than five minutes earlier, and no restore this server started on it is running or within its outcome window, then the server MUST answer the tool error code `confirmation_stale` without a new preview and restore nothing.
+
+**Tests:** `compliance/mcp-restore.test.ts › refuses as stale, without a preview, a confirmation of another backup, another credential or one past five minutes`, `› restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
+
+### `mcp/restore-spent-on-commit`
+
+If a restore that `marfa_restore_backup` started on a `confirm` token fails before it commits, then the server MUST restore on the same token when a call sends it again within five minutes of the preview.
+
+**Reason:** the token is recorded as used in the transaction of the restore it allowed, so a restore that never happened does not use it up. The call that sends it again is held to the recent sign-in again.
+
+**Tests:** `compliance/mcp-restore.test.ts › keeps the confirmation unspent when the restore is refused for a missing part, and restores on it once the part is back`.
+
+### `mcp/restore-running`
+
+If the restore that a call to `marfa_restore_backup` started has not ended 25 seconds after the call, then the server MUST answer `status` `running` and a `next` that says to call again with the same token for the outcome.
+
+**Reason:** a client may end a tool call that takes longer than a minute or so, and a restore of a large instance takes longer than that.
+
+**Tests:** `compliance/mcp-restore.test.ts › answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends`.
+
+### `mcp/restore-runs-on`
+
+When a call to `marfa_restore_backup` that started a restore answers `running`, or its client ends the call, the server MUST go on with the restore.
+
+**Reason:** a restore stopped part way would leave its work to be done again on a token the person already agreed to.
+
+**Tests:** `compliance/mcp-restore.test.ts › answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends`.
+
+### `mcp/restore-outcome-repeat`
+
+When a call to `marfa_restore_backup` carries the `confirm` token of a restore this server started and has not restarted since, the server MUST answer `status` `running` while that restore runs, its counts as `mcp/restore-confirmed` answers them with `already_done` `true` within the outcome window of a restore that restored, and its refusal to a call made while a restore that was refused ran.
+
+**Reason:** the call that started the restore may have answered `running`, so a later call with the same token is how the agent learns the outcome. A refused restore spent nothing and keeps no outcome, so a call after its refusal is answered may start it again (`mcp/restore-spent-on-commit`).
+
+**Tests:** `compliance/mcp-restore.test.ts › answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends`, `› restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
+
+### `mcp/restore-once`
+
+When calls to `marfa_restore_backup` by the same credential send the same `confirm` token while a restore started on it runs, the server MUST NOT start another restore on it.
+
+**Reason:** two agents, or one that retries, may confirm the same token at once, and the person agreed to one restore.
+
+**Tests:** `compliance/mcp-restore.test.ts › starts one restore for calls that send the same confirmation at once`.
+
 ## A confirmation of a removal or an adopt
 
 These statements hold for `marfa_remove_file_copy` and `marfa_adopt_backup_folder`.
@@ -1584,7 +1758,7 @@ When the server lists `marfa_remove_file_copy` or `marfa_adopt_backup_folder`, t
 
 **Reason:** neither change can be undone.
 
-**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
+**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, restoring a backup, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
 
 ### `mcp/file-acts-other-credential`
 
@@ -1764,7 +1938,7 @@ When the server lists `marfa_end_sign_in`, the server MUST annotate it with `des
 
 **Reason:** none of the three can be undone: a browser and an app must sign in again, and a passkey must be added again from a browser.
 
-**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
+**Tests:** `compliance/mcp.test.ts › marks narrowing an app, purging, deleting a connector, retiring an endpoint, ending a sign-in, removing a copy of a file, adopting the backup folder, restoring a backup, the maintenance tool and changing settings as destructive, the other owner-task changes as not, and each listing tool as read-only`.
 
 ### `mcp/end-sign-in-preview`
 

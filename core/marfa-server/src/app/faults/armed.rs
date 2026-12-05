@@ -14,8 +14,8 @@ use tokio::sync::watch;
 use super::super::blobs::Hash;
 use super::super::{attention, housekeeping};
 use super::{
-    ARCHIVE_LINE_LANE, DEVICE_OWNER_INSTANCE_LANE, Lie, ReleaseFeed, ReleaseProof, Resolved,
-    SignInProvider, TYPE_DEFINITION, Volume,
+    ARCHIVE_LINE_LANE, DEVICE_OWNER_INSTANCE_LANE, Lie, MCP_RESTORE_WAIT_LANE, ReleaseFeed,
+    ReleaseProof, Resolved, SignInProvider, TYPE_DEFINITION, Volume,
 };
 use crate::db::Pulse;
 
@@ -307,7 +307,11 @@ fn unfold_deadline_of(arg: Option<&str>) -> Result<u64, String> {
             format!("{UNFOLD_DEADLINE} takes a deadline check number, from 1 to {MAX_NTH}")
         })
 }
-const LIMIT_LANES: [&str; 2] = [DEVICE_OWNER_INSTANCE_LANE, ARCHIVE_LINE_LANE];
+const LIMIT_LANES: [&str; 3] = [
+    DEVICE_OWNER_INSTANCE_LANE,
+    ARCHIVE_LINE_LANE,
+    MCP_RESTORE_WAIT_LANE,
+];
 const MAX_LIMIT: u64 = 1_000_000;
 
 const UNREADABLE_STORED: [&str; 1] = [TYPE_DEFINITION];
