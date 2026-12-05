@@ -159,22 +159,22 @@ const PINS: &[Pin] = &[
     Pin {
         version: 30,
         file: "0f3a2e55ac9caaaef6d1c75635f2cee3eec436c51b446ae16b9e745bf6104d41",
-        holds: "01a786ae2939bcf8c8c85ba79087fb047b5977283527e692e23cc55b7c7fd63b",
+        holds: "64269a55be03e4b52ab43cb8458d4b1a079e788cd0948a0b6f7ea701991068ea",
     },
     Pin {
         version: 31,
         file: "3bf5846f611e98729d27d69a8bd1987450c9962d1efbe53c3364cdbd317a9456",
-        holds: "8f6f9b93efbcc2dc686e1a15c8df293e6ea29e6c3dc77ee51282581ff46ef628",
+        holds: "5356526baf22cc9aea7500da0c5d03b745d1d94e0d0956da5b82b7d5ce005dfb",
     },
     Pin {
         version: 32,
         file: "370ab5a47680bcfdce11f3d2002d48fc9fbc7c09c38c698f8387badc65e54975",
-        holds: "d2f65945fed6343e1fee5fd15bfe53f4418b72fd88aa00d0179091fe610a9639",
+        holds: "3b71fa8cb1bc03f94893d376379cf5d39357561e4c0eb0f86401cf1e25b0d909",
     },
     Pin {
         version: 33,
         file: "189a87fc6a92555005c1f22f11527e45c442c211d0fedcd00000001fb252e126",
-        holds: "af45ecf367488a982a3aea90b41239997fe77944368594cd8108cdedc9cebe8b",
+        holds: "0f69a53c87b6e6a857453d089c817a270f6a9b504859bbe7a4d7a6474e560f99",
     },
 ];
 
