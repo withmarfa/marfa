@@ -186,10 +186,15 @@ fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
 }
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if (15..=SCHEMA_VERSION).contains(&found) {
+    if found == SCHEMA_VERSION {
         Some((&[], ""))
+    } else if (15..SCHEMA_VERSION).contains(&found) {
+        Some((&["base_fingerprint"], ""))
     } else if found == 14 {
-        Some((&["unanswered_sent_at", "claim_anchor"], ""))
+        Some((
+            &["unanswered_sent_at", "claim_anchor", "base_fingerprint"],
+            "",
+        ))
     } else if upgraded(found) {
         Some((
             &[
@@ -199,6 +204,7 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "answered_after_seq",
                 "unanswered_sent_at",
                 "claim_anchor",
+                "base_fingerprint",
             ],
             fill_made_for!(),
         ))
