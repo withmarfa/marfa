@@ -51,7 +51,7 @@ pub enum FilterField {
     Property {
         name: String,
     },
-    /// `properties.<field>.<member>`: a member of the objects in the list `<field>` holds, compared with `eq` only.
+    /// `properties.<field>.<member>`: a member of the objects in the list `<field>` holds, compared with `eq` or `in`.
     Member {
         field: String,
         member: String,

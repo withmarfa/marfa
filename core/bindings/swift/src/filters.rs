@@ -44,7 +44,7 @@ pub enum FilterField {
     Property {
         name: String,
     },
-    /// `properties.<field>.<member>`, compared with `eq` only.
+    /// `properties.<field>.<member>`, compared with `eq` or `in`.
     Member {
         field: String,
         member: String,
