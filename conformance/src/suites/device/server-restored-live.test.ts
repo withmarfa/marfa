@@ -29,7 +29,11 @@ import {
 } from "../../../scripts/marfa-server.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
-import { asStoreBeforeRestoredAt, requireBinary } from "./harness.js";
+import {
+  asStoreBeforeFingerprints,
+  asStoreBeforeRestoredAt,
+  requireBinary,
+} from "./harness.js";
 
 const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
 const proxies: Server[] = [];
@@ -2584,7 +2588,7 @@ describe("table rows a server restored behind lost", () => {
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate([type], "library"));
       // The patch whose answer was lost goes again, and the restored server takes it onto the backup's row.
-      value(await w.device.drain());
+      await sent(w.device);
       expect((await serverRows(w.client(), item))[row]?.values).toEqual({
         count: 1,
         note: "x",
@@ -2840,7 +2844,7 @@ describe("a write queued before the device kept fingerprints", () => {
       });
       expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
       value(await w.device.catchUp());
-      asStoreBeforeRestoredAt(w.device.store);
+      asStoreBeforeFingerprints(w.device.store);
 
       const queued = await queue(w.device);
       const of = (id: string) => queued.find((write) => write.item_id === id);

@@ -50,6 +50,22 @@ export const KEY = "device-fixture-key";
 
 /** Leaves a store as schema 17 held it, before its items held `restored_at`. */
 export function asStoreBeforeRestoredAt(store: string): void {
+  asStoreBeforeFingerprints(store);
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "ALTER TABLE items DROP COLUMN restored_at",
+        "PRAGMA user_version = 17",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** A store as a build before devices kept fingerprints left it, at schema 18. */
+export function asStoreBeforeFingerprints(store: string): void {
   const db = new DatabaseSync(store);
   try {
     db.exec(
@@ -75,8 +91,7 @@ export function asStoreBeforeRestoredAt(store: string): void {
         "ALTER TABLE queue DROP COLUMN base_fingerprint",
         "ALTER TABLE row_receipts DROP COLUMN fingerprint",
         "DROP TABLE recoveries",
-        "ALTER TABLE items DROP COLUMN restored_at",
-        "PRAGMA user_version = 17",
+        "PRAGMA user_version = 18",
       ].join("; "),
     );
   } finally {
