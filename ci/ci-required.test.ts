@@ -1379,6 +1379,7 @@ describe("the contract's chapters", () => {
       "conformance/src/suites/compliance/error-codes.test.ts",
       "conformance/src/suites/compliance/instance.test.ts",
       "conformance/src/suites/device/error-codes.test.ts",
+      "conformance/src/suites/device/oldest-server.test.ts",
     ]);
     for (const [chapter, shards] of Object.entries(READ_AT_RUN_TIME)) {
       expect([...affected(`conformance/spec/${chapter}`)], chapter).toEqual(
