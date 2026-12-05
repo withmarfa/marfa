@@ -445,6 +445,25 @@ export class FolderDoor {
       : answers.updated(this.wire(id), row.tags ?? []);
   }
 
+  /** The item's history, oldest first: every version it left and the one it holds. */
+  versions(id: string): Answer {
+    const row = this.rows.get(id);
+    if (row === undefined || !this.reads(row.type ?? "core.note")) {
+      return answers.itemNotFound();
+    }
+    const held = [...(this.snapshots.get(id)?.values() ?? []), row].sort(
+      (a, b) => a.version - b.version,
+    );
+    return {
+      kind: "json",
+      status: 200,
+      body: {
+        data: held.map((version) => this.wireOf(id, version)),
+        next_cursor: null,
+      },
+    };
+  }
+
   transition(id: string, state: string): Answer {
     const row = this.rows.get(id);
     if (!this.shows(row)) {
@@ -491,7 +510,10 @@ export class FolderDoor {
   }
 
   wire(id: string): Record<string, unknown> {
-    const row = this.rows.get(id)!;
+    return this.wireOf(id, this.rows.get(id)!);
+  }
+
+  private wireOf(id: string, row: DoorItem): Record<string, unknown> {
     return wireItem({
       id,
       version: row.version,

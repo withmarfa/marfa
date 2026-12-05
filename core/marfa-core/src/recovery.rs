@@ -58,14 +58,8 @@ pub(crate) fn decide(
     }
     let original = recovery.found_id.as_deref().unwrap_or(&copy.id);
     if recovery.phase == Phase::Copy {
-        if store::restored::in_folder(&*core.conn()?)? {
-            return Ok(Some(Decided::Kept));
-        }
-        return Ok(Some(Decided::Send(copy_body(
-            &copy,
-            original,
-            &recovery.copy_id,
-        )?)));
+        let body = copy_body(&copy, original, &recovery.copy_id)?;
+        return send(core, row, Phase::Copy, body);
     }
     if original != copy.id {
         return decide_found(core, http, stop, row, &copy, &recovery, original);

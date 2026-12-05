@@ -2332,14 +2332,56 @@ describe("a blocked write a later accepted edit covers", () => {
         relaid.ok && relaid.value.properties,
         "the release did not lay the write's whole edit over the copy again",
       ).toMatchObject({ title: "older", body: "older body" });
+      const patches = () =>
+        server.requests.filter((request) => request.method === "PATCH");
+      const patchedBefore = patches().length;
+      if (reason === "ancestor_unavailable") {
+        scriptWrites(server, {
+          create: [
+            (request) =>
+              answers.created(
+                wireItem({
+                  ...(JSON.parse(request.body) as Record<string, never>),
+                  version: 1,
+                }),
+              ),
+          ],
+          read: [() => current],
+        });
+      }
       expect((await device.drain()).ok).toBe(true);
-      const sent = server.requests
-        .filter((request) => request.method === "PATCH")
-        .at(-1);
-      expect(
-        (JSON.parse(sent?.body ?? "{}") as { properties?: unknown }).properties,
-        "the release did not send the write's whole body",
-      ).toEqual({ title: "older", body: "older body" });
+      if (reason === "ancestor_unavailable") {
+        // `device/unproven-edit-released`: the update named a fingerprint, so the server refuses its base the same way on every send.
+        expect(
+          patches().length,
+          "the update the server refused its base for was sent again",
+        ).toBe(patchedBefore);
+        const copy = server.requests
+          .filter(
+            (request) =>
+              request.method === "POST" && request.pathname === "/items",
+          )
+          .at(-1);
+        const asked = JSON.parse(copy?.body ?? "{}") as {
+          conflicted_copy_of?: string;
+          properties?: unknown;
+        };
+        expect(
+          asked.conflicted_copy_of,
+          "the release kept no conflicted copy of the item",
+        ).toBe(HELD.id);
+        expect(
+          asked.properties,
+          "the copy did not carry the write's whole edit",
+        ).toMatchObject({ title: "older", body: "older body" });
+      } else {
+        const sent = patches().at(-1);
+        expect(
+          (JSON.parse(sent?.body ?? "{}") as { properties?: unknown })
+            .properties,
+          "the release did not send the write's whole body",
+        ).toEqual({ title: "older", body: "older body" });
+      }
       expect(server.unmatchedRequests).toEqual([]);
     },
   );

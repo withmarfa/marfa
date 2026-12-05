@@ -958,3 +958,61 @@ fn a_rebased_recovery_write_is_told_in_the_drain_s_report_as_blocked() {
         "{report:?}"
     );
 }
+
+#[test]
+fn an_edit_released_from_ancestor_unavailable_asks_for_a_copy_and_sends_it_again_unchanged() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    holding_a_catalog(&core);
+    {
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        store::put_server_item(&conn, &item(1, "base").as_wire(), Some(&[]), &catalog).unwrap();
+    }
+    let queued = core
+        .update_item(
+            ITEM,
+            &crate::Edit {
+                properties: json!({ "title": "mine" }).as_object().unwrap().clone(),
+                base_version: Some(1),
+                ..crate::Edit::default()
+            },
+        )
+        .unwrap();
+    server.on(
+        &door(),
+        vec![
+            certified(scripted::refusal(409, "ancestor_unavailable")),
+            read(1, "base", "active"),
+        ],
+    );
+    core.drain().unwrap();
+    let copy_id = {
+        core.release(&queued.id).unwrap();
+        copy_id(&core, &queued.id)
+    };
+    server.on(
+        "/items",
+        vec![
+            certified(scripted::refusal(503, "unavailable")),
+            copy_written(&copy_id),
+        ],
+    );
+    let _ = core.drain();
+    core.drain().unwrap();
+
+    let posts = sent(&server, "POST", "/items");
+    assert_eq!(posts.len(), 2, "{:?}", server.paths());
+    for (_, body, _) in &posts {
+        assert_eq!(body["conflicted_copy_of"], ITEM, "{body}");
+        assert_eq!(body["id"], copy_id);
+        assert_eq!(body["properties"]["title"], "mine");
+        assert!(body.get("version").is_none(), "{body}");
+    }
+    assert_eq!(
+        posts[0].1, posts[1].1,
+        "an unanswered copy request went again changed"
+    );
+    assert_eq!(posts[0].2, posts[1].2);
+    assert_eq!(verdict(&core, &queued.id).0, Some(Verdict::Conflicted));
+}

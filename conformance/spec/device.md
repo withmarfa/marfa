@@ -2002,7 +2002,7 @@ When a caller releases an update of an item that named a fingerprint and is bloc
 
 **Reason:** the server refused the base as unproven, after a restore, a thinning or on a second server, and refuses it the same way on every send, so a release that sent it again would leave a withdraw, which loses the work, as the only way out. The copy keeps the work beside the item.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/classification.test.ts › shows the later edit the server took over a write blocked %s to the same field, and lays the write whole again on release`.
 
 ### `device/restored-original-absent`
 

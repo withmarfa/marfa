@@ -207,7 +207,7 @@ fn retain_cleared(body: &mut Map<String, Value>, keep: impl Fn(&str) -> bool) {
     }
 }
 
-fn lay_write(
+pub(super) fn lay_write(
     conn: &Connection,
     item: &mut Item,
     tags: &mut Vec<String>,

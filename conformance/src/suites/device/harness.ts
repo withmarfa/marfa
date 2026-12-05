@@ -764,6 +764,8 @@ export interface ScriptedWrites {
   lookup?: Responder[];
   update?: Responder[];
   read?: Responder[];
+  /** `GET /items/{id}/versions`, which a device reads with no reach proof. */
+  history?: Responder[];
   tags?: Responder[];
   extensions?: Responder[];
   edges?: Responder[];
@@ -786,6 +788,8 @@ export function scriptWrites(
   // A receipt cannot establish present read access (`device/read-back-keeps-verdict`), so reconciliation after an accepted or refused write needs a certified read.
   if (options.read !== undefined)
     server.copyAnswer("GET", /^\/items\/[^/]+$/, ...options.read);
+  if (options.history !== undefined)
+    server.answer("GET", /^\/items\/[^/]+\/versions$/, ...options.history);
   if (options.tags !== undefined) {
     server.answer("POST", /^\/items\/[^/]+\/tags$/, ...options.tags);
     server.answer("DELETE", /^\/items\/[^/]+\/tags\/[^/]+$/, ...options.tags);

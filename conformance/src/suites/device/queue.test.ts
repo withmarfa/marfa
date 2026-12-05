@@ -5912,6 +5912,9 @@ describe("an edit behind an edit of the same item", () => {
         },
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     return door;
   }

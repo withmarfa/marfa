@@ -1414,11 +1414,19 @@ pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<()
     if row.body.get("fingerprint").is_none() {
         return Ok(());
     }
-    let Some(held) = super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() else {
+    let Some(mut held) = super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() else {
         return Ok(());
     };
+    // A later edit the server took may cover what the copy shows of it, and the copy keeps the edit whole.
+    let read: Option<serde_json::Value> = super::verdicts::read_of(conn, write_id)?
+        .map(|read| serde_json::from_str(&read))
+        .transpose()?;
+    let mut tags = held.tags.clone();
+    super::laying::lay_write(conn, &mut held, &mut tags, &row, read.as_ref())?;
     keep_recovery(conn, write_id, item_id, Some(&held))?;
-    set_phase(conn, write_id, Phase::Copy)
+    set_phase(conn, write_id, Phase::Copy)?;
+    // The copy goes under the fresh key the release gives, with a body of its own.
+    super::verdicts::mark_unsent(conn, write_id)
 }
 
 pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
