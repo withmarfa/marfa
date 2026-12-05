@@ -15679,8 +15679,7 @@
             "type": "integer",
             "minimum": 5,
             "maximum": 1440,
-            "default": 15,
-            "description": "How many minutes the connector's host waits between runs. The owner may choose another interval."
+            "description": "How many minutes the connector's host waits between runs, 15 when the plugin declares none. The owner may choose another interval."
           }
         },
         "required": [
