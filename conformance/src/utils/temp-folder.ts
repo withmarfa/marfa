@@ -134,27 +134,71 @@ export function unlockAndRemove(path: string): void {
   rmSync(path, { recursive: true, force: true });
 }
 
-export function detachImage(mount: string): void {
-  if (process.platform !== "darwin") return;
-  if (!mounted(mount)) return;
-  if (spawnSync("hdiutil", ["detach", mount]).status === 0) return;
-  const forced = spawnSync("hdiutil", ["detach", "-force", mount]);
-  if (forced.status !== 0 && mounted(mount)) {
+interface AttachedImage {
+  path: string;
+  device: string;
+  mounts: string[];
+}
+
+function attachedImages(): AttachedImage[] {
+  const listed = spawnSync("hdiutil", ["info"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (listed.error !== undefined || listed.status !== 0) {
     throw new Error(
-      `could not detach the disk image at ${mount}: ${String(forced.stderr)}`,
+      `could not list the attached disk images: ${listed.error ?? String(listed.stderr)}`,
     );
+  }
+  const images: AttachedImage[] = [];
+  for (const block of listed.stdout.split(/^=+$/m)) {
+    const path = /^image-path\s*:\s*(.+)$/m.exec(block)?.[1];
+    const device = /^(\/dev\/disk\d+)\t/m.exec(block)?.[1];
+    if (path === undefined || device === undefined) continue;
+    const mounts = block
+      .split("\n")
+      .filter((line) => line.startsWith("/dev/"))
+      .map((line) => line.split("\t")[2])
+      .filter((mount): mount is string => mount !== undefined && mount !== "");
+    images.push({ path, device, mounts });
+  }
+  return images;
+}
+
+// Unmounting a volume leaves its image attached, so this checks the image, not the mount point.
+function detachImageFile(path: string): void {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  const end = Date.now() + 15_000;
+  for (let force = false; ; force = true) {
+    const image = attachedImages().find((one) => one.path === path);
+    if (image === undefined) return;
+    if (Date.now() > end) {
+      throw new Error(`could not detach the disk image ${path}`);
+    }
+    spawnSync("hdiutil", [
+      "detach",
+      ...(force ? ["-force"] : []),
+      image.device,
+    ]);
+    Atomics.wait(pause, 0, 0, 100);
   }
 }
 
-function mounted(mount: string): boolean {
-  const listed = spawnSync("hdiutil", ["info"], { encoding: "utf8" });
-  return listed.stdout.split("\n").some((line) => line.endsWith(`\t${mount}`));
+export function detachImage(mount: string): void {
+  if (process.platform !== "darwin") return;
+  const image = attachedImages().find((one) => one.mounts.includes(mount));
+  if (image !== undefined) detachImageFile(image.path);
 }
 
-// Call it straight after the attach.
+// Call it straight after the attach, while the mount point still names the image.
 export function detachImageAtCleanup(mount: string): void {
+  if (process.platform !== "darwin") return;
+  const image = attachedImages().find((one) => one.mounts.includes(mount));
+  if (image === undefined) {
+    throw new Error(`no disk image is attached at ${mount}`);
+  }
   onCleanup(() => {
-    detachImage(mount);
+    detachImageFile(image.path);
   });
 }
 
