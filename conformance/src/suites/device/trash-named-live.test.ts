@@ -15,6 +15,7 @@ import {
   trackItem,
   trackKey,
 } from "../../utils/setup.js";
+import { itemFingerprint } from "../../utils/fingerprint.js";
 import { requireBinary } from "./harness.js";
 
 let client: MarfaClient;
@@ -142,7 +143,9 @@ async function keyOf(label: string): Promise<string> {
   return minted.data.key;
 }
 
-async function note(title: string): Promise<{ id: string; version: number }> {
+async function note(
+  title: string,
+): Promise<{ id: string; version: number; fingerprint: string | null }> {
   const made = await client.createItem({
     type: "core.note",
     source: ctx.source,
@@ -151,7 +154,23 @@ async function note(title: string): Promise<{ id: string; version: number }> {
   });
   expect(made.ok, JSON.stringify(made.error)).toBe(true);
   trackItem(ctx, made.data.item.id);
-  return { id: made.data.item.id, version: made.data.item.version };
+  return {
+    id: made.data.item.id,
+    version: made.data.item.version,
+    fingerprint: made.data.item.fingerprint,
+  };
+}
+
+/** The fingerprint the server gives the item once its title is the one named. */
+async function fingerprintTitled(id: string, title: string): Promise<string> {
+  const read = await client.getItem(id);
+  expect(read.ok, JSON.stringify(read.error)).toBe(true);
+  const item = read.data.item;
+  expect(itemFingerprint(item)).toBe(item.fingerprint);
+  return itemFingerprint({
+    ...item,
+    properties: { ...item.properties, title },
+  });
 }
 
 async function link(from: string, to: string, edgeType: string) {
@@ -230,7 +249,9 @@ describe("a delete a device queues for one item alone", () => {
     expect((await row(device, queued))?.verdict).toBe("accepted");
     expect(path.writes.map((sent) => sent.door)).toEqual([NAMED]);
     expect(JSON.parse(path.writes[0]!.body)).toEqual({
-      items: [{ id: held.id, version: held.version }],
+      items: [
+        { id: held.id, version: held.version, fingerprint: held.fingerprint },
+      ],
     });
     expect(await stateOf(held.id)).toBe("trashed");
     expect(await stateOf(child.id)).toBe("active");
@@ -280,12 +301,17 @@ describe("a delete a device queues for one item alone", () => {
       }),
     );
     const queued = value(await device.trashNamedItem(held.id));
+    const edited = await fingerprintTitled(held.id, "edited here");
 
     value(await device.drain());
     expect((await row(device, queued))?.verdict).toBe("accepted");
     const named = path.writes.filter((sent) => sent.door === NAMED);
     expect(named.map((sent) => JSON.parse(sent.body) as unknown)).toEqual([
-      { items: [{ id: held.id, version: held.version + 1 }] },
+      {
+        items: [
+          { id: held.id, version: held.version + 1, fingerprint: edited },
+        ],
+      },
     ]);
     expect(await stateOf(held.id)).toBe("trashed");
     expect(await stateOf(child.id)).toBe("active");

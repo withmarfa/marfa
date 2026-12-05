@@ -13,6 +13,7 @@ import {
   typeCatalog,
   wireItem,
 } from "../../device/marfa-answers.js";
+import type { Outcome, QueuedWrite } from "../../device/protocol.js";
 import type { SseFrame } from "../../device/scripted-server.js";
 import {
   newStore,
@@ -38,6 +39,20 @@ afterEach(async () => {
   harness = undefined;
 });
 const id = "01a00000-0000-7000-8000-00000000000a";
+
+/** The queue as read before a send, with the edit's body as it was first sent. */
+function kept(
+  before: Outcome<QueuedWrite[]>,
+  sent: Record<string, unknown>,
+): Outcome<QueuedWrite[]> {
+  if (!before.ok) return before;
+  return {
+    ok: true,
+    value: before.value.map((row) =>
+      row.item_id === id ? { ...row, body: sent } : row,
+    ),
+  };
+}
 async function prepared() {
   harness = await hydratedHarness("cli-outcomes", {
     items: {
@@ -195,6 +210,21 @@ describe("CLI outcomes preserve the result", () => {
     async (location) => {
       const h = await prepared();
       const before = await h.device.queue();
+      // `device/write-names-fingerprint`: the first send keeps the body it sent, fingerprint and all.
+      const sent = () => {
+        const bodies = h.server.requests
+          .filter(
+            (request) =>
+              request.method === "PATCH" && request.pathname === `/items/${id}`,
+          )
+          .map(
+            (request) => JSON.parse(request.body) as Record<string, unknown>,
+          );
+        expect(bodies.length).toBeGreaterThan(0);
+        for (const body of bodies) expect(body).toEqual(bodies[0]);
+        expect(bodies[0]).toHaveProperty("fingerprint", expect.any(String));
+        return bodies[0]!;
+      };
       scriptWrites(h.server, {
         update: [
           {
@@ -221,7 +251,7 @@ describe("CLI outcomes preserve the result", () => {
         expect(error.server.status).toBe(307);
         expect(error.message).toContain(h.server.url);
         expect(error.message).toContain(location ?? "nowhere it named");
-        expect(await h.device.queue()).toEqual(before);
+        expect(await h.device.queue()).toEqual(kept(before, sent()));
       }
       expect(
         h.server.requests.filter((request) => request.pathname === "/next"),

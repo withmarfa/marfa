@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { MarfaClient } from "../../client/api.js";
@@ -43,9 +44,10 @@ it.each(["edit", "create", "metadata", "edge", "extension"] as const)(
       metadata_permissions: { "*": "read" },
       extension_permissions: { "*": "write" },
     };
+    const run = randomUUID().slice(0, 8);
     const minted = await client.createKey({
-      label: `${ctx.source}-${kind}`,
-      source: `${ctx.source}-${kind}`,
+      label: `${ctx.source}-${kind}-${run}`,
+      source: `${ctx.source}-${kind}-${run}`,
       default_tier: "library",
       ...rights,
     });
@@ -129,7 +131,15 @@ it.each(["edit", "create", "metadata", "edge", "extension"] as const)(
       const held = value(await device.queue()).find(
         (row) => row.id === write.id,
       );
-      expect(held?.body).toEqual(write.body);
+      // `device/write-names-fingerprint`: the refused send kept the body it sent, which names the seed's fingerprint.
+      expect(held?.body).toEqual(
+        kind === "edit"
+          ? {
+              ...(write.body as Record<string, unknown>),
+              fingerprint: seed.data.item.fingerprint,
+            }
+          : write.body,
+      );
       expect(held?.idempotency_key).toBe(write.idempotency_key);
       expect(value(await device.drain()).verdicts[0]?.verdict).toBe("blocked");
       const restored = await client.updateKey(minted.data.id, rights);
@@ -174,9 +184,10 @@ it.each(["edit", "create", "metadata", "edge", "extension"] as const)(
 );
 
 it("keeps a folder's edit and create and sends both when its grant returns", async () => {
+  const run = randomUUID().slice(0, 8);
   const minted = await client.createKey({
-    label: `${ctx.source}-folder`,
-    source: `${ctx.source}-folder`,
+    label: `${ctx.source}-folder-${run}`,
+    source: `${ctx.source}-folder-${run}`,
     type_permissions: { "*": "write" },
     edge_permissions: { "*": "write" },
     metadata_permissions: { "*": "read" },
