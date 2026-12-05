@@ -369,6 +369,67 @@ fn an_exact_edit_the_item_changed_under_ends_in_a_copy_asked_under_a_fresh_key()
 }
 
 #[test]
+fn an_exact_edit_refused_where_the_server_has_not_filled_its_fingerprint_goes_again_rather_than_as_a_copy()
+ {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+    answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
+    let mut current = wire(1, "base", "active");
+    current["fingerprint"] = Value::Null;
+    let unfilled = certified(scripted::json(
+        409,
+        &json!({ "error": { "code": "ancestor_unavailable", "message": "scripted" },
+                 "current": current })
+        .to_string(),
+    ));
+    server.on(
+        &door(),
+        vec![
+            read(1, "base", "active"),
+            unfilled,
+            read(1, "base", "active"),
+            written(2, "mine"),
+            read(2, "mine", "active"),
+        ],
+    );
+    server.on(
+        &format!("{}/versions", door()),
+        vec![history(&[]), history(&[])],
+    );
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &write),
+        (None, None),
+        "the edit was not sent again"
+    );
+    core.drain().unwrap();
+
+    let patches = sent(&server, "PATCH", &door());
+    assert_eq!(patches.len(), 2, "{:?}", server.paths());
+    for (_, body, _) in &patches {
+        assert_eq!(
+            (
+                &body["version"],
+                &body["fingerprint"],
+                &body["version_match"]
+            ),
+            (&json!(1), &json!(print("base")), &json!("exact"))
+        );
+    }
+    assert_ne!(
+        patches[0].2, patches[1].2,
+        "the edit went under the refused key"
+    );
+    assert!(
+        sent(&server, "POST", "/items").is_empty(),
+        "a copy was asked for"
+    );
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Accepted));
+}
+
+#[test]
 fn a_release_makes_the_item_again_only_where_no_item_holds_its_id() {
     let server = Scripted::start();
     let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
