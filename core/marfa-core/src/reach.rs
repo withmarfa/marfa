@@ -237,6 +237,9 @@ impl Context {
             {
                 store::restored::hold_copy(tx)?;
             }
+            if in_place {
+                store::restored::hold_answered(tx)?;
+            }
             expire_for(tx, reason)?;
             if in_place && let Some(cursor) = cursor {
                 keep_for_refill(

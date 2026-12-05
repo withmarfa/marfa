@@ -700,6 +700,34 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
     super::meta_set(conn, META_CHECKING, "true")
 }
 
+/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last write to it in the last 30 days, before a fill in place replaces it.
+pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let last: Vec<(String, i64, String)> = conn
+        .prepare_cached(
+            "SELECT id, version, fingerprint FROM (
+               SELECT id, version, fingerprint,
+                      row_number() OVER (PARTITION BY id ORDER BY answered_at DESC, write_id DESC) AS n
+                 FROM answer_receipts
+                WHERE subject = 'item' AND removal = 0 AND answered_at >= ?1
+                  AND version IS NOT NULL AND fingerprint IS NOT NULL)
+              WHERE n = 1",
+        )?
+        .query_map([floor], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut ids = Vec::new();
+    for (id, version, print) in last {
+        let Some(item) = super::reads::items_by_ids(conn, std::slice::from_ref(&id))?.pop() else {
+            continue;
+        };
+        let held = beneath_item(conn, &id)?.unwrap_or(item);
+        if held.version == version && held.fingerprint().as_deref() == Some(print.as_str()) {
+            ids.push((Subject::Item, id));
+        }
+    }
+    hold_named(conn, &ids)
+}
+
 pub(crate) fn restore_held(conn: &Connection) -> Result<bool, CoreError> {
     Ok(super::meta_get(conn, META_RESTORE_FOUND)?.is_some())
 }
