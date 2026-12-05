@@ -2550,6 +2550,71 @@ describe("table rows a server restored behind lost", () => {
   );
 
   it(
+    "keeps the column an earlier write set that the restored server lacks after it answers a later write to the row sent before the restore",
+    async () => {
+      const w = await world("restored-rows-later-answer");
+      const row = uuidv7();
+      const { type, items } = await steps(
+        w.client(),
+        "restored-rows-later-answer",
+        [[put(row, 1)]],
+      );
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.writeRows(item, "steps", [
+          { op: "patch", id: row, values: { count: 10 } },
+        ]),
+      );
+      await sent(w.device);
+      value(
+        await w.device.writeRows(item, "steps", [
+          { op: "patch", id: row, values: { note: "x" } },
+        ]),
+      );
+      const rows = `/items/${item}/tables/steps/rows`;
+      w.loseAnswers((method, path) => method === "POST" && path === rows);
+      value(await w.device.drain());
+      w.loseAnswers(() => false);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      // The patch whose answer was lost goes again, and the restored server takes it onto the backup's row.
+      value(await w.device.drain());
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        count: 1,
+        note: "x",
+      });
+      value(await w.device.fillTables());
+
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      const held = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(rowWritesTo(w, item, from)).toEqual([
+        [
+          {
+            op: "patch",
+            id: row,
+            values: { count: 10, note: "x" },
+            ...named(held[row]),
+          },
+        ],
+      ]);
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        count: 10,
+        note: "x",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
     "puts back a sent row edit the backup lacks before the unsent one queued after it, naming a base only for the first",
     async () => {
       const w = await world("restored-rows-unsent");

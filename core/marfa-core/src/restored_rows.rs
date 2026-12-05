@@ -780,17 +780,33 @@ fn withholds(withheld: Option<&str>) -> Result<bool> {
         .is_some_and(|withheld| !withheld.is_empty()))
 }
 
-/// Where the server's row shows the final outcome; a withheld row shows none, and an answer kept with no fingerprint is judged by time (`device/fingerprint-missing-compared`).
-fn shows(outcome: &Outcome, server: Option<&ServerRow>) -> bool {
-    match (&outcome.effect, server) {
-        (Effect::Delete, server) => server.is_none(),
-        (_, None) => false,
-        (_, Some(row)) if row.withheld => false,
-        (_, Some(row)) => match &outcome.fingerprint {
-            Some(own) => crate::fingerprints::of_row(&row.values) == *own,
-            None => !earlier(&row.updated_at, &outcome.at),
-        },
+/// Where the server's row holds what the final outcome leaves: no row for a delete, the row the copy held for a put, each column a patch sets at its value. The last answer's fingerprint proves only the row that answer left, never what earlier writes composed with it set. A withheld row shows none, and an answer kept with no fingerprint is judged by time (`device/fingerprint-missing-compared`).
+fn shows(
+    outcome: &Outcome,
+    held: Option<&row_writes::RowText>,
+    server: Option<&ServerRow>,
+) -> Result<bool> {
+    let row = match (&outcome.effect, server) {
+        (Effect::Delete, server) => return Ok(server.is_none()),
+        (_, None) => return Ok(false),
+        (_, Some(row)) if row.withheld => return Ok(false),
+        (_, Some(row)) => row,
+    };
+    if outcome.fingerprint.is_none() {
+        return Ok(!earlier(&row.updated_at, &outcome.at));
     }
+    Ok(match &outcome.effect {
+        Effect::Patch(set) => set.iter().all(|(name, value)| match row.values.get(name) {
+            Some(held) => number::same_value(value, held),
+            None => value.is_null(),
+        }),
+        _ => match held {
+            Some((body, withheld, _)) if !withholds(withheld.as_deref())? => {
+                number::same_object(&object_of(body)?, &row.values)
+            }
+            _ => false,
+        },
+    })
 }
 
 /// The write kept for a row and the base it is sent against (`device/restored-rows-release`); `None` where the copy holds no row to put back.
@@ -840,6 +856,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
         return Ok(());
     }
     let mut copy: BTreeMap<String, row_writes::RowText> = BTreeMap::new();
+    let mut answered: BTreeMap<String, row_writes::RowText> = BTreeMap::new();
     let mut ids: BTreeSet<String> = BTreeSet::new();
     {
         let mut query = conn.prepare_cached(
@@ -860,6 +877,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
             let (id, held) = row?;
             ids.insert(id.clone());
             let unanswered = row_writes::unanswered_ops(conn, item, table, &id)?;
+            answered.insert(id.clone(), held.clone());
             let held = if unanswered.is_empty() {
                 Some(held)
             } else {
@@ -888,7 +906,7 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
     for id in ids {
         let server = server_row(conn, item, table, &id)?;
         let effect = match outcomes.remove(&id) {
-            Some(outcome) if shows(&outcome, server.as_ref()) => continue,
+            Some(outcome) if shows(&outcome, answered.get(&id), server.as_ref())? => continue,
             Some(outcome) => outcome.effect,
             None if server.is_none() && copy.contains_key(&id) => Effect::Put,
             None => continue,
@@ -1186,13 +1204,78 @@ mod tests {
     }
 
     #[test]
+    fn a_column_an_earlier_lost_write_set_is_kept_after_the_restored_server_answers_a_later_one() {
+        let score = || json!([{ "op": "patch", "id": R, "values": { "score": 1 } }]);
+        let note = || json!([{ "op": "patch", "id": R, "values": { "note": "x" } }]);
+        for (label, folded) in [("answered before the hold", false), ("answered while held", true)] {
+            let conn = copy();
+            server_row(&conn, R, json!({ "name": "Ada", "score": 1 }), TEN);
+            let first = queued(&conn, "w1", 1, score(), true);
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "score": 1 })) })];
+            keep_receipts(&conn, &first, "b1", TEN, &results, true).unwrap();
+            conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
+                .unwrap();
+            let second = queued(&conn, "w2", 2, note(), true);
+            // The restored server took the second write onto the backup's row, which lacks `score`.
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "note": "x" })) })];
+            if folded {
+                hold_copy(&conn).unwrap();
+                keep_receipts(&conn, &second, "b2", LATER, &results, false).unwrap();
+                fold(&conn, &second, Some(LATER), &results).unwrap();
+            } else {
+                keep_receipts(&conn, &second, "b2", LATER, &results, true).unwrap();
+                row_writes::taken(
+                    &conn,
+                    "item",
+                    "steps",
+                    Some("b2"),
+                    &[row_writes::Taken { write: &second, results: &results }],
+                )
+                .unwrap();
+                hold_copy(&conn).unwrap();
+            }
+            conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
+                .unwrap();
+            conn.execute("DELETE FROM table_rows", []).unwrap();
+            server_row(&conn, R, json!({ "name": "Ada", "note": "x" }), LATER);
+            keep_lost(&conn, "item", "steps").unwrap();
+            assert_eq!(
+                kept(&conn).first().map(|kept| kept.3.clone()),
+                Some(json!([{ "op": "patch", "id": R, "values": { "note": "x", "score": 1 } }])),
+                "{label}"
+            );
+
+            // The witness: a server row holding both columns shows the outcome.
+            let conn = copy();
+            server_row(&conn, R, json!({ "name": "Ada" }), TEN);
+            let first = queued(&conn, "w1", 1, score(), true);
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "score": 1 })) })];
+            keep_receipts(&conn, &first, "b1", TEN, &results, true).unwrap();
+            let second = queued(&conn, "w2", 2, note(), true);
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "score": 1, "note": "x" })) })];
+            keep_receipts(&conn, &second, "b2", LATER, &results, true).unwrap();
+            conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
+                .unwrap();
+            hold_copy(&conn).unwrap();
+            conn.execute("DELETE FROM table_rows", []).unwrap();
+            server_row(&conn, R, json!({ "name": "Ada", "score": 1.0, "note": "x" }), LATER);
+            keep_lost(&conn, "item", "steps").unwrap();
+            assert!(kept(&conn).is_empty(), "{label}");
+        }
+    }
+
+    #[test]
     fn a_row_is_compared_by_fingerprint_whatever_spelling_its_numbers_take() {
         for (label, server, expected) in [
             ("the same value", json!({ "count": 1, "extra": 1 }), 0),
             ("another value", json!({ "count": 1, "extra": 2 }), 1),
         ] {
             let conn = copy();
-            row(&conn, R, 1, TEN);
+            server_row(&conn, R, json!({ "count": 1.0, "extra": 1.0 }), TEN);
             answered_put(&conn, R, json!({ "count": 1.0, "extra": 1.0 }));
             hold_copy(&conn).unwrap();
             conn.execute("DELETE FROM table_rows", []).unwrap();
