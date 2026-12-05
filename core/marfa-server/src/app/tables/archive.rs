@@ -292,7 +292,7 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
             values.get(column).is_some_and(Value::is_string) && !refs.contains_key(column)
         });
         let body = Value::Object(values.clone()).to_string();
-        store::insert(
+        let fingerprint = store::insert(
             tx,
             &store::Written {
                 table: run.table_seq,
@@ -334,11 +334,13 @@ impl<'a, 'u, 'c> Restoring<'a, 'u, 'c> {
                 values: Map::new(),
                 refs: Map::new(),
                 version,
+                fingerprint,
             },
             false => Changed::Held {
                 values,
                 refs,
                 version,
+                fingerprint,
             },
         };
         run.changed.push((key.id, change));

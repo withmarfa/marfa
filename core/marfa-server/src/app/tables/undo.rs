@@ -233,6 +233,7 @@ mod tests {
             refs: Map::new(),
             bytes: 0,
             version: 1,
+            fingerprint: None,
         }
     }
 

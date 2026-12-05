@@ -685,7 +685,7 @@ fn select<W: RowSink>(
             }
             let text = format!(
                 "{{\"edge\":{},\"lending_blobs\":{}}}",
-                edge.answered()?,
+                edge.archive_line()?,
                 print(&lending)?
             );
             let value = line_value(&text)?;

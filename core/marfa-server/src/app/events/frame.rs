@@ -140,7 +140,7 @@ impl Judge<'_> {
         }
         let shown = match kind {
             Kind::Item => self.item(entry, &mut body)?,
-            Kind::Edge => self.edge(entry, &body),
+            Kind::Edge => self.edge(entry, &mut body),
             Kind::Rows | Kind::Attention | Kind::CloudLink => None,
         };
         Ok(match shown {
@@ -155,9 +155,14 @@ impl Judge<'_> {
         })
     }
 
-    fn edge(&self, entry: &Head<'_>, body: &Map<String, Value>) -> Option<bool> {
-        let edge_type = body.get("edge")?.get("edge_type")?.as_str()?;
+    fn edge(&self, entry: &Head<'_>, body: &mut Map<String, Value>) -> Option<bool> {
+        let Some(Value::Object(edge)) = body.get_mut("edge") else {
+            return None;
+        };
+        edge.entry("fingerprint").or_insert(Value::Null);
+        let edge_type = edge.get("edge_type")?.as_str()?.to_owned();
         body.get("from_type")?.as_str()?;
+        let edge_type = edge_type.as_str();
         Some(if self.own {
             self.caller
                 .may_read_edge_from(edge_type, entry.type_id, entry.source)
@@ -180,6 +185,7 @@ impl Judge<'_> {
             Err(refused) if refused.unread => return Ok(None),
             Err(refused) => return Err(refused),
         };
+        item.entry("fingerprint").or_insert(Value::Null);
         *item = before_properties(std::mem::take(item), read_only, self.links);
         let with_type = body.remove("restored_with_type");
         self.named_to_readers(body, "restored_with", with_type);

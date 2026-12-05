@@ -17,6 +17,7 @@ pub mod write;
 
 use marfa_rules::catalog::Catalog as Rules;
 use marfa_rules::conflict::ItemFields;
+use marfa_rules::fingerprint::{self, Digest};
 use marfa_rules::{display, names};
 use rusqlite::{Connection, Transaction};
 use serde::Serialize;
@@ -41,6 +42,7 @@ pub use read::{
 pub(crate) use read::{
     Reader, listed, listed_rows, readable_tags, reading, reading_background, reading_under,
 };
+pub(crate) use rows::fill_fingerprints;
 pub(crate) use write::settle_late_part;
 
 pub(crate) fn version_of(tx: &Connection, id: &str) -> Result<Option<i64>> {
@@ -111,6 +113,7 @@ pub struct Item {
     trashed_by: Option<Writer>,
     state_writer: Option<Writer>,
     mark: Option<Mark>,
+    fingerprint: Option<Digest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +142,7 @@ pub struct Snapshot {
     pub source_id: Option<String>,
     pub writer: Option<Writer>,
     pub created_at: String,
+    fingerprint: Option<Digest>,
 }
 
 #[derive(Clone, Copy)]
@@ -170,6 +174,9 @@ struct ItemHead<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     source_id: Option<&'a str>,
     version: i64,
+    // `None` leaves the member out: an archive line holds none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<Option<String>>,
     schema_version: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     capture_latitude: Option<f64>,
@@ -200,6 +207,8 @@ struct SnapshotHead<'a> {
     id: &'a str,
     item_id: &'a str,
     version: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<Option<String>>,
     #[serde(rename = "type")]
     type_id: &'a str,
     tier: &'a str,
@@ -218,6 +227,10 @@ pub(crate) fn with_properties(head: &impl Serialize, properties: &str) -> Result
         .strip_suffix('}')
         .ok_or_else(|| Refusal::internal("an item did not print as an object"))?;
     Ok(format!("{open},\"properties\":{properties}}}"))
+}
+
+pub(crate) fn answered_digest(digest: Option<&Digest>) -> Option<String> {
+    digest.map(fingerprint::text)
 }
 
 pub(crate) fn parsed(text: &str) -> Result<Map<String, Value>> {
@@ -246,6 +259,7 @@ impl Item {
             source: &self.source,
             source_id: self.source_id.as_deref(),
             version: self.version,
+            fingerprint: Some(answered_digest(self.fingerprint.as_ref())),
             schema_version: self.schema_version,
             capture_latitude: self.capture_latitude,
             capture_longitude: self.capture_longitude,
@@ -294,6 +308,7 @@ impl Item {
         Ok(json!({
             "id": self.id,
             "version": self.version,
+            "fingerprint": answered_digest(self.fingerprint.as_ref()),
             "properties": Value::Object(parsed(&self.properties)?),
             "type": self.type_id,
             "tier": self.tier,
@@ -309,14 +324,33 @@ impl Item {
             source_id: self.source_id.clone(),
         }
     }
+
+    fn content_digest(&self) -> Result<Digest> {
+        rows::content_digest(
+            &self.type_id,
+            &self.tier,
+            &self.occurred_at,
+            self.source_id.as_deref(),
+            &self.properties,
+        )
+    }
 }
 
 impl Snapshot {
     fn answered(&self) -> Result<String> {
+        self.printed(Some(answered_digest(self.fingerprint.as_ref())))
+    }
+
+    fn archive_line(&self) -> Result<String> {
+        self.printed(None)
+    }
+
+    fn printed(&self, fingerprint: Option<Option<String>>) -> Result<String> {
         let head = SnapshotHead {
             id: &self.id,
             item_id: &self.item_id,
             version: self.version,
+            fingerprint,
             type_id: &self.type_id,
             tier: &self.tier,
             occurred_at: &self.occurred_at,
@@ -331,6 +365,7 @@ impl Snapshot {
         Ok(json!({
             "id": self.item_id,
             "version": self.version,
+            "fingerprint": answered_digest(self.fingerprint.as_ref()),
             "properties": Value::Object(parsed(&self.properties)?),
             "type": self.type_id,
             "tier": self.tier,

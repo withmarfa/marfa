@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
+use marfa_rules::fingerprint;
+
 use super::{Changed, Named, unrecorded};
 use crate::app::access::Caller;
 use crate::app::events::Event;
@@ -48,11 +50,13 @@ fn logged_rows(announced: &Announced<'_>) -> (Vec<Value>, bool) {
                 values,
                 refs,
                 version,
+                fingerprint,
             } => {
                 let mut row = Map::new();
                 row.insert("id".into(), id.clone().into());
                 row.insert("values".into(), Value::Object(values.clone()));
                 row.insert("version".into(), (*version).into());
+                row.insert("fingerprint".into(), fingerprint::text(fingerprint).into());
                 let mut named = Map::new();
                 let mut sources = Map::new();
                 for (column, target) in refs {
@@ -130,6 +134,9 @@ pub fn judged(
     for row in rows {
         let row = row.as_object_mut()?;
         row.get("id")?.as_str()?;
+        if row.contains_key("version") {
+            row.entry("fingerprint").or_insert(Value::Null);
+        }
         let sources = match row.remove(ITEM_SOURCES) {
             None => Map::new(),
             Some(Value::Object(sources)) => sources,
@@ -156,6 +163,7 @@ pub fn judged(
             }
         }
         if !withheld.is_empty() {
+            row.insert("fingerprint".into(), Value::Null);
             row.insert("withheld".into(), Value::Array(withheld));
         }
     }

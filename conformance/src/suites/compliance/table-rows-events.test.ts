@@ -154,6 +154,7 @@ describe("announcing rows", () => {
           id: written.data.results[0]!.id,
           values: { count: 2 },
           version: written.data.results[0]!.version,
+          fingerprint: written.data.results[0]!.fingerprint,
         },
         { id: gone, deleted: true },
       ]);

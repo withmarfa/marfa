@@ -581,6 +581,7 @@ describe("tables and rows from the terminal", () => {
     });
     for (const r of narrowed.data) {
       expect(Object.keys(r).sort()).toEqual([
+        "fingerprint",
         "id",
         "updated_at",
         "values",

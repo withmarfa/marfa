@@ -48,7 +48,7 @@ pub fn versions(
         let held = parsed(&snapshot.properties)?;
         each(Version {
             version: snapshot.version,
-            line: snapshot.answered()?,
+            line: snapshot.archive_line()?,
             digests: references::digests(&held),
             file_refs: file_ref(catalog, &snapshot.type_id, &held)
                 .into_iter()
@@ -134,6 +134,7 @@ fn one(
         }
         let mut head = row.head(None, None, Marks::To(caller));
         head.restored_at = None;
+        head.fingerprint = None;
         let item = with_properties(&head, &row.properties)?;
         let trashed_by: Option<&Writer> = row.trashed_by.as_ref();
         format!(

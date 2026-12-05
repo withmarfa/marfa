@@ -722,6 +722,10 @@ pub async fn trash_preview(app: &App, caller: &Caller, ids: Vec<String>) -> Resu
             .filter(|item| read.caller.may_read_type(&item.type_id))
             .map(|item| (item.id.as_str(), item))
             .collect();
+        let fingerprint = |item: &Item| {
+            let reads = read.caller.may_read_item(&item.type_id, &item.source);
+            super::answered_digest(item.fingerprint.as_ref().filter(|_| reads))
+        };
         let items: Vec<Value> = plan
             .named
             .iter()
@@ -737,10 +741,18 @@ pub async fn trash_preview(app: &App, caller: &Caller, ids: Vec<String>) -> Resu
                     "id": item.id,
                     "type": item.type_id,
                     "version": item.version,
+                    "fingerprint": fingerprint(item),
                     "takes": beneath
                         .iter()
                         .take(MAX_TAKES)
-                        .map(|row| json!({ "id": row.id, "type": row.type_id, "version": row.version }))
+                        .map(|row| {
+                            json!({
+                                "id": row.id,
+                                "type": row.type_id,
+                                "version": row.version,
+                                "fingerprint": fingerprint(row),
+                            })
+                        })
                         .collect::<Vec<Value>>(),
                     "count": beneath.len() + 1,
                 });
@@ -974,6 +986,7 @@ pub struct Going {
     pub type_id: String,
     pub name: String,
     pub version: i64,
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1069,6 +1082,11 @@ pub async fn purge_preview(app: &App, caller: &Caller, choosing: Choosing) -> Re
                     type_id: item.type_id.clone(),
                     name: shown.name.unwrap_or_else(|| super::UNTITLED.to_string()),
                     version: item.version,
+                    fingerprint: super::answered_digest(
+                        item.fingerprint
+                            .as_ref()
+                            .filter(|_| read.caller.may_read_item(&item.type_id, &item.source)),
+                    ),
                 });
                 let held = &mut preview.goes_with;
                 held.versions += holding.versions;

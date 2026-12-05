@@ -464,6 +464,36 @@ it("keeps item content out of every answer to an owner trash action, the current
   expect(seen).toContain(200);
 });
 
+it("carries no fingerprint in an answer to an owner trash action, the current summary of a stale version included", async () => {
+  const made = await key("/items", {
+    type: "core.note",
+    properties: { title: "Owner fingerprint", body: "private-trash-body" },
+  });
+  expect(made.status).toBe(201);
+  const { item } = (await made.json()) as {
+    item: { id: string; fingerprint: string | null };
+  };
+  // The witness: the item the actions name is answered its fingerprint through a key.
+  expect(item.fingerprint).toMatch(/^1:[0-9a-f]{64}$/);
+  const seen: number[] = [];
+  for (const [action, version] of [
+    ["trash", 2],
+    ["trash", 1],
+    ["restore", 2],
+    ["restore", 1],
+    ["trash", 1],
+    ["purge", 2],
+    ["purge", 1],
+  ] as const) {
+    const answer = await act(item.id, action, version);
+    seen.push(answer.status);
+    const text = await answer.text();
+    expect(text, `${action} ${String(version)}`).not.toContain('"fingerprint"');
+    expect(text).not.toContain(item.fingerprint!);
+  }
+  expect(seen).toEqual([409, 200, 409, 200, 200, 409, 200]);
+});
+
 it("answers a stale version with 409 version_conflict and the item's current summary, leaving it unchanged", async () => {
   const item = await note("Owner version");
   for (const action of ["trash", "restore", "purge"]) {

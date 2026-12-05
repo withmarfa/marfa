@@ -238,6 +238,40 @@ pub const MIGRATIONS: &[Migration] = &[
         ),
         fill: None,
     },
+    Migration {
+        version: 30,
+        sql: include_str!("migrations/0030_item_fingerprints.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'fingerprint')",
+        ),
+        fill: None,
+    },
+    Migration {
+        version: 31,
+        sql: include_str!("migrations/0031_snapshot_fingerprints.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_versions') \
+             WHERE name = 'fingerprint')",
+        ),
+        fill: None,
+    },
+    Migration {
+        version: 32,
+        sql: include_str!("migrations/0032_edge_fingerprints.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('edges') WHERE name = 'fingerprint')",
+        ),
+        fill: None,
+    },
+    Migration {
+        version: 33,
+        sql: include_str!("migrations/0033_row_fingerprints.sql"),
+        done: Some(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('table_rows') \
+             WHERE name = 'fingerprint')",
+        ),
+        fill: None,
+    },
 ];
 
 const WAY_FORWARD: &str = "Export with the build that wrote the file, start on a fresh file and \

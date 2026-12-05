@@ -73,6 +73,13 @@ pub enum Need {
         id: String,
         type_id: String,
     },
+    // A replay answers the fingerprint at `pointer` as null unless the key may still read it all.
+    Discloses {
+        pointer: String,
+        items: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        every: bool,
+    },
 }
 
 impl Need {
@@ -87,6 +94,7 @@ impl Need {
             Need::Extension { .. } => 4,
             Need::Edge { .. } | Need::CascadeTo { .. } => 5,
             Need::Source { .. } => 6,
+            Need::Discloses { .. } => 7,
         }
     }
 }
@@ -271,6 +279,9 @@ async fn replay(app: &App, caller: &Caller, key: &str, record: Held) -> Result<K
         .read(move |tx| {
             let at = clock.stamp();
             let caller = caller.current(tx, &at)?;
+            let (disclosed, needs): (Vec<Need>, Vec<Need>) = needs
+                .into_iter()
+                .partition(|need| matches!(need, Need::Discloses { .. }));
             authorize(tx, &caller, needs)?;
             if record.contract != contract {
                 return Err(Refusal::new(
@@ -294,6 +305,7 @@ async fn replay(app: &App, caller: &Caller, key: &str, record: Held) -> Result<K
                 )
                 .with_detail("original_status", status.as_u16()));
             };
+            let body = withheld(tx, &caller, &disclosed, body)?;
             Ok(Kept {
                 status,
                 body: with_current_read_only(
@@ -305,6 +317,49 @@ async fn replay(app: &App, caller: &Caller, key: &str, record: Held) -> Result<K
             })
         })
         .await
+}
+
+fn withheld(
+    tx: &Transaction<'_>,
+    caller: &Caller,
+    disclosed: &[Need],
+    body: Vec<u8>,
+) -> Result<Vec<u8>> {
+    let mut gone = Vec::new();
+    for need in disclosed {
+        let Need::Discloses {
+            pointer,
+            items: covered,
+            every,
+        } = need
+        else {
+            continue;
+        };
+        let mut reads = !*every || caller.may_read_every_type();
+        for id in covered {
+            if !reads {
+                break;
+            }
+            reads = items::type_and_source_of(tx, id)?
+                .is_some_and(|(type_id, source)| caller.may_read_item(&type_id, &source));
+        }
+        if !reads {
+            gone.push(pointer);
+        }
+    }
+    if gone.is_empty() {
+        return Ok(body);
+    }
+    let mut answer: Value = serde_json::from_slice(&body)
+        .map_err(|_| Refusal::internal("a kept answer does not read"))?;
+    for pointer in gone {
+        match answer.pointer_mut(pointer) {
+            Some(held) => *held = Value::Null,
+            None => tracing::warn!(pointer, "a kept answer lacks a fingerprint it disclosed"),
+        }
+    }
+    marfa_rules::number::to_vec(&answer)
+        .map_err(|_| Refusal::internal("a kept answer did not print"))
 }
 
 fn may_not_read() -> Refusal {
@@ -394,6 +449,7 @@ fn authorize(tx: &Transaction<'_>, caller: &Caller, mut needs: Vec<Need>) -> Res
                 Some(source) => caller.require_cascade_onto(&name, &source)?,
                 None => caller.require_cascade_to(&name)?,
             },
+            Need::Discloses { .. } => {}
             Need::Source {
                 name,
                 disclosed,

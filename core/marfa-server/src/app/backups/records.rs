@@ -34,6 +34,12 @@ pub fn changes(tx: &Transaction<'_>) -> Result<i64> {
         .unwrap_or(0))
 }
 
+pub fn put_back_changes(tx: &Transaction<'_>, changes: i64) -> Result<()> {
+    tx.prepare_cached("UPDATE backup_state SET changes = ?1 WHERE id = 1")?
+        .execute([changes])?;
+    Ok(())
+}
+
 pub(super) fn state(tx: &Transaction<'_>) -> Result<State> {
     let found = tx
         .prepare_cached(

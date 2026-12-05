@@ -9,9 +9,10 @@ use crate::app::blobs::references;
 use crate::app::catalog::Catalog;
 use crate::app::query::{Reach, Sql};
 use crate::app::refusal::{Refusal, Result};
+use marfa_rules::fingerprint::{self, Digest};
 
 const EDGE: &str = "SELECT seq, id, from_id, to_id, edge_type, json(properties), version, \
-     created_at, updated_at FROM edges";
+     created_at, updated_at, fingerprint FROM edges";
 
 fn edge_of(row: &Row<'_>) -> rusqlite::Result<Edge> {
     Ok(Edge {
@@ -24,7 +25,61 @@ fn edge_of(row: &Row<'_>) -> rusqlite::Result<Edge> {
         version: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
+        fingerprint: row.get(9)?,
     })
+}
+
+fn content_digest(edge_type: &str, from_id: &str, to_id: &str, properties: &str) -> Result<Digest> {
+    let properties = serde_json::from_str(properties)
+        .map_err(|_| Refusal::internal("an edge's properties do not read"))?;
+    Ok(fingerprint::edge(edge_type, from_id, to_id, properties))
+}
+
+// Gives each unfilled edge after `after` its fingerprint, and answers the last position it
+// walked, or `None` once nothing is left.
+pub(crate) fn fill_fingerprints(
+    tx: &Transaction<'_>,
+    after: i64,
+    limit: i64,
+) -> Result<Option<i64>> {
+    let mut last = None;
+    let mut filled = Vec::new();
+    let mut statement = tx.prepare_cached(
+        "SELECT seq, fingerprint IS NULL, edge_type, from_id, to_id, \
+         CASE WHEN json_valid(properties, 8) THEN json(properties) END \
+         FROM edges WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+    )?;
+    let mut found = statement.query(params![after, limit])?;
+    while let Some(row) = found.next()? {
+        let at: i64 = row.get(0)?;
+        last = Some(at);
+        if !row.get::<_, bool>(1)? {
+            continue;
+        }
+        let properties: Option<String> = row.get(5)?;
+        let digest = properties
+            .ok_or_else(|| Refusal::internal("an edge's properties do not read"))
+            .and_then(|properties| {
+                content_digest(
+                    &row.get::<_, String>(2)?,
+                    &row.get::<_, String>(3)?,
+                    &row.get::<_, String>(4)?,
+                    &properties,
+                )
+            });
+        match digest {
+            Ok(digest) => filled.push((at, digest)),
+            Err(refusal) => tracing::warn!(
+                code = refusal.code.wire(),
+                "A stored edge does not read, so its fingerprint stays unfilled"
+            ),
+        }
+    }
+    let mut update = tx.prepare_cached("UPDATE edges SET fingerprint = ?2 WHERE seq = ?1")?;
+    for (at, digest) in filled {
+        update.execute(params![at, digest.as_slice()])?;
+    }
+    Ok(last)
 }
 
 pub(super) fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Edge>> {
@@ -79,10 +134,16 @@ pub(super) struct NewEdge<'a> {
     pub at: &'a str,
 }
 
+impl NewEdge<'_> {
+    fn digest(&self) -> Result<Digest> {
+        content_digest(self.edge_type, self.from_id, self.to_id, self.properties)
+    }
+}
+
 pub(super) fn insert(tx: &Transaction<'_>, edge: &NewEdge<'_>) -> Result<Edge> {
     tx.prepare_cached(
         "INSERT INTO edges (id, from_id, to_id, edge_type, properties, version, \
-         created_at, updated_at) VALUES (?1, ?2, ?3, ?4, jsonb(?5), 1, ?6, ?6)",
+         created_at, updated_at, fingerprint) VALUES (?1, ?2, ?3, ?4, jsonb(?5), 1, ?6, ?6, ?7)",
     )?
     .execute(params![
         edge.id,
@@ -90,7 +151,8 @@ pub(super) fn insert(tx: &Transaction<'_>, edge: &NewEdge<'_>) -> Result<Edge> {
         edge.to_id,
         edge.edge_type,
         edge.properties,
-        edge.at
+        edge.at,
+        edge.digest()?.as_slice()
     ])?;
     written(tx, edge.id)
 }
@@ -103,7 +165,7 @@ pub(super) fn insert_restored(
 ) -> Result<Edge> {
     tx.prepare_cached(
         "INSERT INTO edges (id, from_id, to_id, edge_type, properties, version, \
-         created_at, updated_at) VALUES (?1, ?2, ?3, ?4, jsonb(?5), ?6, ?7, ?8)",
+         created_at, updated_at, fingerprint) VALUES (?1, ?2, ?3, ?4, jsonb(?5), ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         edge.id,
@@ -113,7 +175,8 @@ pub(super) fn insert_restored(
         edge.properties,
         version,
         edge.at,
-        updated_at
+        updated_at,
+        edge.digest()?.as_slice()
     ])?;
     written(tx, edge.id)
 }
@@ -128,14 +191,15 @@ pub(super) struct Landed<'a> {
 pub(super) fn advance(tx: &Transaction<'_>, edge: &Edge, next: &Landed<'_>) -> Result<Edge> {
     tx.prepare_cached(
         "UPDATE edges SET from_id = ?2, to_id = ?3, properties = jsonb(?4), \
-         version = version + 1, updated_at = ?5 WHERE seq = ?1",
+         version = version + 1, updated_at = ?5, fingerprint = ?6 WHERE seq = ?1",
     )?
     .execute(params![
         edge.seq,
         next.from_id,
         next.to_id,
         next.properties,
-        next.at
+        next.at,
+        content_digest(&edge.edge_type, next.from_id, next.to_id, next.properties)?.as_slice()
     ])?;
     written(tx, &edge.id)
 }
@@ -324,7 +388,8 @@ pub(super) struct Page<'a> {
 }
 
 const EDGE_FROM: &str = "SELECT e.seq, e.id, e.from_id, e.to_id, e.edge_type, json(e.properties), \
-     e.version, e.created_at, e.updated_at FROM edges e JOIN items f ON f.id = e.from_id";
+     e.version, e.created_at, e.updated_at, e.fingerprint FROM edges e \
+     JOIN items f ON f.id = e.from_id";
 
 /// The fewest edges a narrowed page walks in order before it asks the other indexes.
 const WINDOW: i64 = 1_000;
@@ -567,8 +632,9 @@ fn window_sql(page: &Page<'_>, from: Option<&Reach>, window: i64) -> Sql {
     readable(&mut sql, page, from, (true, true));
     sql.push(
         ") THEN (SELECT json(held.properties) FROM edges held WHERE held.seq = e.seq) END, \
-         e.version, e.created_at, e.updated_at FROM (SELECT e.seq, e.id, e.from_id, e.to_id, \
-         e.edge_type, e.version, e.created_at, e.updated_at FROM edges e WHERE 1 = 1",
+         e.version, e.created_at, e.updated_at, e.fingerprint FROM (SELECT e.seq, e.id, \
+         e.from_id, e.to_id, e.edge_type, e.version, e.created_at, e.updated_at, e.fingerprint \
+         FROM edges e WHERE 1 = 1",
     );
     bounds(&mut sql, page);
     ordered(&mut sql, page);
@@ -720,7 +786,8 @@ pub(super) fn with_ends(
 ) -> Result<Vec<(Edge, End, End)>> {
     let mut statement = tx.prepare_cached(
         "SELECT e.seq, e.id, e.from_id, e.to_id, e.edge_type, json(e.properties), \
-         e.version, e.created_at, e.updated_at, s.seq, s.type, s.state, t.seq, t.type, t.state \
+         e.version, e.created_at, e.updated_at, e.fingerprint, s.seq, s.type, s.state, t.seq, \
+         t.type, t.state \
          FROM edges e JOIN items s ON s.id = e.from_id JOIN items t ON t.id = e.to_id \
          WHERE e.seq > ?1 ORDER BY e.seq LIMIT ?2",
     )?;
@@ -728,14 +795,14 @@ pub(super) fn with_ends(
         Ok((
             edge_of(row)?,
             End {
-                seq: row.get(9)?,
-                type_id: row.get(10)?,
-                state: row.get(11)?,
+                seq: row.get(10)?,
+                type_id: row.get(11)?,
+                state: row.get(12)?,
             },
             End {
-                seq: row.get(12)?,
-                type_id: row.get(13)?,
-                state: row.get(14)?,
+                seq: row.get(13)?,
+                type_id: row.get(14)?,
+                state: row.get(15)?,
             },
         ))
     })?;

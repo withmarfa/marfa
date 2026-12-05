@@ -99,6 +99,42 @@ describe("version thinning by the instance defaults", () => {
   );
 
   it(
+    "answers no fingerprint of a snapshot it thinned, and keeps the fingerprint of each snapshot it kept",
+    async ({ signal }) => {
+      await awayFromMidnight(clock);
+      const id = await item(writer, await register(writer));
+      await update(writer, id, 4);
+      const before = await writer.getVersions(id);
+      expect(before.status, JSON.stringify(before.error)).toBe(200);
+      const prints = new Map(
+        before.data.data.map((v) => [v.version, v.fingerprint]),
+      );
+      // The witness: before the run, every snapshot is answered its own fingerprint.
+      expect([...prints.keys()]).toEqual([1, 2, 3, 4]);
+      expect(new Set(prints.values()).size).toBe(4);
+      for (const print of prints.values()) {
+        expect(print).toMatch(/^1:[0-9a-f]{64}$/);
+      }
+
+      await clock.advance(1.5 * DAY_MS);
+      await thin(server, signal);
+
+      const after = await writer.getVersions(id);
+      expect(after.data.data.map((v) => [v.version, v.fingerprint])).toEqual([
+        [4, prints.get(4)],
+      ]);
+      const text = JSON.stringify([
+        after.data,
+        (await writer.getItem(id)).data,
+      ]);
+      for (const version of [1, 2, 3]) {
+        expect(text).not.toContain(prints.get(version));
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS,
+  );
+
+  it(
     "takes daily_snapshot_days from the instance default when no type in the chain declares it",
     async ({ signal }) => {
       // A Monday noon, so the snapshots of a Monday and a Tuesday share a

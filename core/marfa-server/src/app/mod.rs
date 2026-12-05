@@ -25,6 +25,7 @@ pub mod enrichment;
 pub mod events;
 pub mod faults;
 pub mod fingerprint;
+mod fingerprint_fill;
 pub mod folders;
 pub mod health;
 pub mod housekeeping;
@@ -309,6 +310,7 @@ impl App {
             .await
             .map_err(|refused| Failure::start(refused.to_string()))?;
         reindex::start(&app);
+        fingerprint_fill::start(&app);
         Ok(app)
     }
 

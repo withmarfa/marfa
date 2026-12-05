@@ -140,6 +140,8 @@ describe("POST /items/trash-preview", () => {
     expect(item.id).toBe(parent);
     expect(item.type).toBe("core.note");
     expect(item.version).toBe(read.data.item.version);
+    expect(item.fingerprint).toMatch(/^1:[0-9a-f]{64}$/);
+    expect(item.fingerprint).toBe(read.data.item.fingerprint);
     expect(item.count).toBe(4);
     expect(preview.data.count).toBe(4);
     expect(item.truncated).toBeUndefined();
@@ -152,7 +154,9 @@ describe("POST /items/trash-preview", () => {
         id: entry.id,
         type: "core.note",
         version: now.data.item.version,
+        fingerprint: now.data.item.fingerprint,
       });
+      expect(entry.fingerprint).toMatch(/^1:[0-9a-f]{64}$/);
     }
 
     const deleted = await client.trashItems([parent], preview.data.digest);

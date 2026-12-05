@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type { RestoreArchiveResponse } from "../../client/types.js";
-import { archiveManifest } from "../../utils/archive.js";
+import { archiveManifest, readLineFile } from "../../utils/archive.js";
+import {
+  edgeFingerprint,
+  FINGERPRINT_FORM,
+  itemFingerprint,
+} from "../../utils/fingerprint.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -164,6 +169,30 @@ describe("restoring an archive an earlier release wrote", () => {
     const trashed = await operator.getItem(TRASHED_NOTE, "trashed");
     expect(trashed.status, JSON.stringify(trashed.error)).toBe(200);
     expect(trashed.data.item.state).toBe("trashed");
+  });
+
+  it("gives each item, snapshot and edge an archive written before the server kept fingerprints carries the fingerprint of the content it stores", async () => {
+    const operator = await everythingClient(target);
+    // The witness: the archive names no fingerprint, so each one below is computed by the restore.
+    for (const name of ["items", "versions", "edges", "rows"] as const) {
+      expect(readLineFile(ARCHIVE, name) ?? "", name).not.toContain(
+        "fingerprint",
+      );
+    }
+    const note = await operator.getItem(NOTE);
+    expect(note.data.item.fingerprint).toMatch(FINGERPRINT_FORM);
+    expect(note.data.item.fingerprint).toBe(itemFingerprint(note.data.item));
+    const versions = await operator.getVersions(NOTE);
+    expect(versions.data.data.length).toBeGreaterThan(0);
+    for (const snapshot of versions.data.data) {
+      expect(snapshot.fingerprint).toBe(itemFingerprint(snapshot));
+    }
+    expect(
+      versions.data.data.find((one) => one.version === 1)?.fingerprint,
+    ).not.toBe(note.data.item.fingerprint);
+    const edge = await operator.getEdge(EDGE);
+    expect(edge.data.edge.fingerprint).toMatch(FINGERPRINT_FORM);
+    expect(edge.data.edge.fingerprint).toBe(edgeFingerprint(edge.data.edge));
   });
 
   it("writes each item a version 4 archive carries with no state writer, a trashed one included", async () => {
