@@ -2034,7 +2034,7 @@ When a device keeps content as a conflicted copy, a device MUST ask the server f
 
 **Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the right to write the copy's type under the original's source (`versions/copy-asked-authorized`), so a key that may write the type the device held under that source may ask for the copy, even where the original is in the bin or has moved to another type (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`.
 
 ### `device/conflicted-copy-refused`
 
@@ -2202,7 +2202,7 @@ When a device sends again a write kept under this section, a request `device/con
 
 **Reason:** the server keeps every refusal other than a `401`, a `403` or a `5xx` under its key (`items/idempotency-not-kept`), so the same request sent again under that key is answered from the record with the refusal it already had (`items/idempotency-replay`), and a changed one, such as an edge or row write rebased on what the server now holds (`device/restored-edge-changed-base`, `device/restored-rows-changed-base`), a patch sent as a put (`device/restored-rows-release-absent`) or a copy asked under a fresh ID (`device/conflicted-copy-id-reused`), is refused `422 idempotency_key_reused` (`items/idempotency-reused`), on every release. The refusal applied nothing, so a fresh key writes nothing twice, and a copy asked again under the ID the device recorded is found by that ID if it exists (`versions/copy-asked-repeat`). A send with no answer keeps its key (`device/restored-release-uncertain`), and so does one answered `409 idempotency_key_in_flight`, which says nothing of whether the first send commits.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release`.
 
 ### `device/restored-release-uncertain`
 

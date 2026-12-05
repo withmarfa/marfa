@@ -390,6 +390,9 @@ describe("every write names the version it read", () => {
         (request) => door.create(JSON.parse(request.body) as DoorCreate).answer,
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     server.answer("DELETE", /^\/items\/[^/]+$/, (request) => {
       door.trash(request.pathname.split("/").at(-1) ?? "");
@@ -4055,6 +4058,9 @@ describe("an answer the device applies keeps what it has not had answered", () =
         (request) => door.create(JSON.parse(request.body) as DoorCreate).answer,
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     // The witness: a create under a key that names nothing lands, so the
     // refusal below is the bin's and not the door's.
@@ -8764,6 +8770,9 @@ describe("an edit behind an edit of the same item", () => {
         ],
         read: [
           (request) => door.read(request.pathname.split("/").at(-1) ?? ""),
+        ],
+        history: [
+          (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
         ],
       });
       expect((await device.hydrate(["core.note"], "library")).ok).toBe(true);

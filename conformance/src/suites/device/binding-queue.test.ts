@@ -439,37 +439,36 @@ describe("a drain while another call changes the copy", () => {
       baseVersion: HELD.version,
     });
     expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    const edited = wireItem({
+      id: HELD.id,
+      version: HELD.version + 1,
+      properties: { title: "edited", body: "held" },
+    });
+    const theirs = wireItem({
+      id: HELD.id,
+      version: HELD.version + 3,
+      properties: { title: "theirs", body: "theirs" },
+    });
     scriptWrites(server, {
-      update: [
-        answers.updated(
-          wireItem({
-            id: HELD.id,
-            version: HELD.version + 1,
-            properties: { title: "edited", body: "held" },
-          }),
-        ),
-      ],
+      update: [answers.updated(edited)],
       read: [
         {
           kind: "gated",
           until: reading.until,
           then: refusal(404, "item_not_found", "Item not found"),
         },
+        // The catch-up's check of the drain's answer (`device/expire-write-lost`), which the server's history confirms.
+        answers.updated(theirs),
+      ],
+      history: [
+        {
+          kind: "json",
+          status: 200,
+          body: { data: [edited, theirs], next_cursor: null },
+        },
       ],
     });
-    events.set(
-      copyReplay("11", [
-        copyItemEvent(
-          "11",
-          "item.updated",
-          wireItem({
-            id: HELD.id,
-            version: HELD.version + 3,
-            properties: { title: "theirs", body: "theirs" },
-          }),
-        ),
-      ]),
-    );
+    events.set(copyReplay("11", [copyItemEvent("11", "item.updated", theirs)]));
 
     const draining = device.drain();
     await vi.waitFor(() => {

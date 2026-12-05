@@ -971,6 +971,9 @@ describe("identity", () => {
           ),
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     new EdgeDoor().script(harness.server);
     put(harness, "mine.md", "---\ntitle: Mine\n---\nnot allowed\n");
@@ -1032,6 +1035,9 @@ describe("identity", () => {
           ),
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     new EdgeDoor().script(harness.server);
     put(harness, "a.md", "---\ntitle: Lost\n---\nnot allowed\n");
@@ -1082,6 +1088,9 @@ describe("identity", () => {
           ),
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     new EdgeDoor().script(harness.server);
     put(harness, "a.md", "---\ntitle: Lost\n---\nnot allowed\n");
@@ -1118,6 +1127,9 @@ describe("identity", () => {
         (request) => door.create(JSON.parse(request.body) as DoorCreate).answer,
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     new EdgeDoor().script(harness.server);
     put(harness, "mine.md", "---\ntitle: Mine\n---\nnot allowed\n");
@@ -1150,6 +1162,9 @@ describe("identity", () => {
         },
       ],
       read: [(request) => door.read(request.pathname.split("/").at(-1) ?? "")],
+      history: [
+        (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+      ],
     });
     new EdgeDoor().script(harness.server);
     put(harness, "mine.md", "---\ntitle: Mine\n---\nnot allowed\n");
