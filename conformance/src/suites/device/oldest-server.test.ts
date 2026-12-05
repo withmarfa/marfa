@@ -188,6 +188,15 @@ describe("a server at or past the oldest release, or one whose release cannot be
 });
 
 describe("a root that names no release", () => {
+  it("names in the contract the oldest release the core holds", () => {
+    const chapter = readFileSync(join(here, "../../../spec/device.md"), "utf8");
+    const section = chapter.slice(
+      chapter.indexOf("## The oldest server a device works with"),
+    );
+    expect(section).toContain(`The oldest is release ${OLDEST},`);
+    expect(section).toContain(`works with, ${OLDEST}, the first`);
+  });
+
   it("is hydrated from, though its root names no release", async () => {
     harness = await startHarness("oldest-server-unnamed");
     const { server, device } = harness;

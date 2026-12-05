@@ -552,6 +552,23 @@ pub fn release_tracking_instance_changes(
         )?;
     }
     let rows = kind.parse::<WriteKind>()?.rows();
+    // `device/restored-release-fresh-key`: the server keeps the refusal under the key.
+    if verdict == Some(Verdict::Blocked)
+        && reason.as_deref() == Some(BlockedReason::ServerRestored.as_str())
+        && sent
+    {
+        for write in &batch {
+            crate::row_writes::spend_key(conn, write)?;
+            mark_unsent(conn, write)?;
+        }
+    }
+    // `device/unproven-edit-released`.
+    if verdict == Some(Verdict::Blocked)
+        && reason.as_deref() == Some(BlockedReason::AncestorUnavailable.as_str())
+        && kind.parse::<WriteKind>()? == WriteKind::UpdateItem
+    {
+        super::restored::copy_unproven_edit(conn, id)?;
+    }
     if fresh_key_on_release(verdict, reason.as_deref()) {
         crate::row_writes::spend_key(conn, &batch[0])?;
         forget_versions_named(conn, &batch[0])?;

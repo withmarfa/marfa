@@ -120,19 +120,12 @@ interface Page {
   next_cursor: string | null;
 }
 
-/** The server's answer as a device's copy holds a row: the device core does not keep a version's fingerprint yet. */
-function withoutFingerprint<T extends object>(row: T): Omit<T, "fingerprint"> {
-  const { fingerprint: _kept, ...rest } = row as T & { fingerprint?: unknown };
-  return rest;
-}
-
 async function serverPage(
   item: string,
   query: Record<string, string> = {},
   client = working,
 ): Promise<Page> {
-  const page = await passedThroughPage(item, query, client);
-  return { ...page, data: page.data.map(withoutFingerprint) };
+  return passedThroughPage(item, query, client);
 }
 
 /** A page exactly as the server answers it, which is what the command line prints when the copy does not hold the table. */
@@ -1582,7 +1575,7 @@ describe("choosing the columns of a read on a device", () => {
         const remote = await reader.getRow(item, "steps", row, columns);
         expect(remote.status, JSON.stringify(remote.error)).toBe(200);
         expect(local, columns).toEqual({
-          ...withoutFingerprint(remote.data),
+          ...remote.data,
           held: true,
         });
       }

@@ -159,6 +159,9 @@ pub(super) fn take(
                 reach::set_listed(&tx, &item.id, payload.listed == Some(true))?;
             }
         }
+        if !outside {
+            store::restored::hold_before_taking(&tx, payload)?;
+        }
         let applied =
             !outside && apply(&tx, catalog, slice, kind, payload, entering.tags.as_deref())?;
         if applied {

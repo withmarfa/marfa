@@ -49,6 +49,9 @@ pub(super) fn gather(
     if !store::unsent(&conn, &lead.id)? {
         return joined(&conn, &lead.id);
     }
+    if crate::kept_rows::kept(&conn, &lead.id)? {
+        return Ok(Vec::new());
+    }
     let limit =
         store::request_limit(&conn)?.map_or(REQUEST_LIMIT, |limit| limit.min(REQUEST_LIMIT));
     let mut operations = operations_of(lead).len();
@@ -69,6 +72,9 @@ pub(super) fn gather(
         };
         if settled(next.verdict) {
             continue;
+        }
+        if crate::kept_rows::kept(&conn, &next.id)? {
+            break;
         }
         let same = next.kind == WriteKind::WriteRows
             && next.verdict.is_none()

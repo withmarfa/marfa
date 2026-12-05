@@ -1241,10 +1241,14 @@ fn receipt_of(core: &Core, subject: &str, id: &str, version: i64, removal: bool,
         .unwrap();
 }
 
-fn receipts(core: &Core) -> i64 {
+fn unseen_receipts(core: &Core) -> i64 {
     core.conn()
         .unwrap()
-        .query_row("SELECT count(*) FROM answer_receipts", [], |row| row.get(0))
+        .query_row(
+            "SELECT count(*) FROM answer_receipts WHERE seen = 0",
+            [],
+            |row| row.get(0),
+        )
         .unwrap()
 }
 
@@ -1279,7 +1283,7 @@ fn a_restore_comparison_sets_aside_a_removal_whose_read_says_nothing() {
     );
     assert_eq!(kept_blocked(&core), held_lost());
     assert_eq!(
-        receipts(&core),
+        unseen_receipts(&core),
         0,
         "the unreadable removal stayed to be read"
     );
@@ -1307,7 +1311,7 @@ fn a_refill_of_the_same_instance_reads_no_row_it_brought_back_as_the_server_answ
         "a row the refill brought at the stamp its receipt names was read again"
     );
     assert!(core.queue().unwrap().is_empty());
-    assert_eq!(receipts(&core), 0);
+    assert_eq!(unseen_receipts(&core), 0);
 }
 
 #[test]
@@ -1457,7 +1461,7 @@ fn a_refill_in_place_puts_back_in_the_bin_an_item_the_server_holds_out_of_it() {
     assert!(report.in_place);
     assert_eq!(
         kept_blocked(&core),
-        [("DeleteItem".to_string(), "kept".to_string())],
+        [("TransitionItem".to_string(), "kept".to_string())],
         "the refill judged the removal by the copy's own row in the bin"
     );
     assert_eq!(
@@ -1603,6 +1607,17 @@ fn a_write_answered_while_a_refill_lists_its_row_takes_the_later_row_the_server_
         "active",
         "2026-01-03T00:00:00Z",
     ));
+    // The server's history holds the version the copy holds, so another writer moved it on.
+    let mut held =
+        row_as("kept", 2, "kept, edited", "active", "2026-01-02T00:00:00Z")["item"].clone();
+    held["fingerprint"] = Value::Null;
+    server.on(
+        "/items/kept/versions",
+        vec![scripted::certified(scripted::json(
+            200,
+            &json!({"data": [held], "next_cursor": null}).to_string(),
+        ))],
+    );
     let report = hydrate(&core).unwrap();
 
     assert!(report.in_place);
@@ -1644,7 +1659,7 @@ fn a_restore_found_in_a_copy_with_nothing_to_set_aside_still_puts_back_a_removal
     assert!(!report.in_place);
     assert_eq!(
         kept_blocked(&core),
-        [("DeleteItem".to_string(), "binned".to_string())],
+        [("TransitionItem".to_string(), "binned".to_string())],
         "a restore found with nothing set aside read no removal"
     );
 }
@@ -2349,5 +2364,133 @@ fn an_ordinary_catch_up_keeps_a_held_hidden_row_in_the_bin() {
     assert_eq!(
         binned_in(&core, "app-binned"),
         Some((1, "trashed".to_string()))
+    );
+}
+
+/// A write of this device to `changed` the stream showed, answered at version 1 with `print`.
+fn answered_seen(core: &Core, print: &str) {
+    core.conn()
+        .unwrap()
+        .execute(
+            "INSERT INTO answer_receipts
+               (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+                fingerprint, kind, base)
+             VALUES ('w-changed', 'item', 'changed', 1, '2026-01-01T00:00:00Z', 0, ?1, 1,
+                     ?2, 'update_item', 'unproven')",
+            rusqlite::params![store::now_millis(), print],
+        )
+        .unwrap();
+}
+
+fn held_print(core: &Core) -> String {
+    core.get("changed").unwrap().unwrap().fingerprint().unwrap()
+}
+
+/// Versions of `changed`, each with its title and the fingerprint the server answers.
+fn history_of_changed(versions: &[(i64, &str, &str)]) -> Answer {
+    let data: Vec<Value> = versions
+        .iter()
+        .map(|(version, title, print)| {
+            let mut snapshot = row("changed", *version, &[])["item"].clone();
+            snapshot["properties"]["title"] = (*title).into();
+            snapshot["fingerprint"] = (*print).into();
+            snapshot
+        })
+        .collect();
+    scripted::certified(scripted::json(
+        200,
+        &json!({ "data": data, "next_cursor": null }).to_string(),
+    ))
+}
+
+fn refill_after_aged_cursor(server: &Scripted, receipt: impl FnOnce(&Core, String)) -> Arc<Core> {
+    let core = aged_out_after(server, copy(server), |core| {
+        let mut mine = row("changed", 1, &[])["item"].clone();
+        mine["properties"]["title"] = "mine".into();
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        store::put_server_item(
+            &conn,
+            &serde_json::from_value(mine).unwrap(),
+            Some(&[]),
+            &catalog,
+        )
+        .unwrap();
+        drop(conn);
+        let print = held_print(core);
+        receipt(core, print);
+    });
+    server.on("/items", refill_pages());
+    server.on("/items/bulk-get", vec![pinned_row()]);
+    server.on("/events", vec![head("60"), replay(vec![], "60")]);
+    core
+}
+
+fn kept_for(core: &Core, id: &str) -> Vec<crate::QueuedWrite> {
+    core.queue()
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.item_id.as_deref() == Some(id))
+        .collect()
+}
+
+#[test]
+fn an_aged_cursor_keeps_a_confirmed_edit_the_restored_server_lost_and_thinned() {
+    let server = Scripted::start();
+    let core = refill_after_aged_cursor(&server, |core, print| answered_seen(core, &print));
+    server.on("/items/changed/versions", vec![history_of_changed(&[])]);
+
+    hydrate(&core).unwrap();
+
+    let kept = kept_for(&core, "changed");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].kind, crate::WriteKind::UpdateItem);
+    assert_eq!(
+        kept[0].blocked_reason(),
+        Some(crate::BlockedReason::ServerRestored)
+    );
+    assert_eq!(server.seen("/items/changed/versions").len(), 1);
+    assert_eq!(
+        core.get("changed").unwrap().unwrap().properties["title"],
+        "mine",
+        "the copy shows the person's edit"
+    );
+}
+
+#[test]
+fn an_aged_cursor_takes_an_item_whose_history_holds_this_device_s_last_write() {
+    let server = Scripted::start();
+    let mut print = String::new();
+    let core = refill_after_aged_cursor(&server, |core, held| {
+        answered_seen(core, &held);
+        print = held;
+    });
+    server.on(
+        "/items/changed/versions",
+        vec![history_of_changed(&[(1, "mine", &print)])],
+    );
+
+    hydrate(&core).unwrap();
+
+    assert!(kept_for(&core, "changed").is_empty());
+    assert_eq!(core.get("changed").unwrap().unwrap().version, 2);
+    assert_eq!(server.seen("/items/changed/versions").len(), 1);
+}
+
+#[test]
+fn an_aged_cursor_passes_over_an_item_whose_copy_holds_another_writer_s_version() {
+    let server = Scripted::start();
+    let core = refill_after_aged_cursor(&server, |core, _| {
+        answered_seen(core, "1:another-writer-made-what-the-copy-holds-since");
+    });
+    server.on("/items/changed/versions", vec![history_of_changed(&[])]);
+
+    hydrate(&core).unwrap();
+
+    assert!(kept_for(&core, "changed").is_empty());
+    assert_eq!(core.get("changed").unwrap().unwrap().version, 2);
+    assert!(
+        server.seen("/items/changed/versions").is_empty(),
+        "nothing of the person's is held, so no history is read"
     );
 }

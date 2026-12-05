@@ -1731,6 +1731,11 @@ fn shown(
     let mut withheld: Option<Vec<String>> = withheld
         .map(|withheld| serde_json::from_str(&withheld))
         .transpose()?;
+    let fingerprint = match (&values, &withheld) {
+        (_, Some(withheld)) if !withheld.is_empty() => Value::Null,
+        (Value::Object(whole), _) => Value::String(crate::fingerprints::of_row(whole)),
+        _ => Value::Null,
+    };
     if let Some(chosen) = chosen {
         if let Value::Object(values) = &mut values {
             values.retain(|column, _| chosen.contains(column));
@@ -1743,6 +1748,7 @@ fn shown(
     // A row the server has not made yet has no version to name.
     if let Some(version) = version {
         row["version"] = json!(version);
+        row["fingerprint"] = fingerprint;
     }
     if let Some(withheld) = withheld.filter(|withheld| !withheld.is_empty()) {
         row["withheld"] = json!(withheld);

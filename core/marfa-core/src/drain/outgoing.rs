@@ -68,11 +68,13 @@ impl Walk<'_> {
             self.answers.insert(row.id.clone(), Some(Verdict::Refused));
             return Ok(Err(Flow::Next));
         }
+        let named = super::address::Named::of(&*pass.core.conn()?, &row)?;
         Ok(Ok(Going {
             row,
             batched,
             payload,
             body,
+            named,
         }))
     }
 
@@ -82,6 +84,68 @@ impl Walk<'_> {
         row: &QueuedWrite,
         batched: &[QueuedWrite],
     ) -> Step<String> {
+        let prepared = crate::kept_rows::prepare(&*pass.core.conn()?, row)?;
+        match prepared {
+            Some(crate::kept_rows::Prepared::Send(body)) => return Ok(Ok(body)),
+            Some(crate::kept_rows::Prepared::Blocked) => {
+                let mut conn = pass.core.conn()?;
+                let tx = conn.transaction()?;
+                store::record_verdict(
+                    &tx,
+                    &row.id,
+                    &store::Answered {
+                        verdict: Verdict::Blocked,
+                        reason: Some(crate::recovery::BLOCKED.as_str()),
+                        answer: None,
+                        conflicted_copy_id: None,
+                    },
+                )?;
+                tx.commit()?;
+                self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
+                pass.report.held += 1;
+                return Ok(Err(Flow::Next));
+            }
+            None => {}
+        }
+        match crate::recovery::decide(pass.core, pass.http, pass.stop, row) {
+            Ok(Some(crate::recovery::Decided::Send(body))) => return Ok(Ok(body)),
+            Ok(Some(crate::recovery::Decided::Kept)) => {
+                let mut conn = pass.core.conn()?;
+                let tx = conn.transaction()?;
+                store::record_verdict(
+                    &tx,
+                    &row.id,
+                    &store::Answered {
+                        verdict: Verdict::Blocked,
+                        reason: Some(crate::recovery::BLOCKED.as_str()),
+                        answer: None,
+                        conflicted_copy_id: None,
+                    },
+                )?;
+                crate::recovery::blocked(&tx, row)?;
+                tx.commit()?;
+                self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
+                pass.report.held += 1;
+                return Ok(Err(Flow::Next));
+            }
+            Ok(Some(crate::recovery::Decided::Again)) => {
+                self.postpone(pass, &row.id);
+                return Ok(Err(Flow::Next));
+            }
+            Ok(Some(crate::recovery::Decided::Held)) => {
+                self.answers.insert(row.id.clone(), Some(Verdict::Accepted));
+                pass.report.answered += 1;
+                return Ok(Err(Flow::Next));
+            }
+            Ok(None) => {}
+            Err(error) if !matches!(error, CoreError::Unauthorized { .. }) => {
+                telemetry::degraded!(&error);
+                pass.report.unavailable_for(Unreadable::by(&error));
+                self.postpone(pass, &row.id);
+                return Ok(Err(Flow::Next));
+            }
+            Err(error) => return Err(error),
+        }
         let decided = payload_to_send(
             pass.core,
             pass.http,
@@ -92,7 +156,9 @@ impl Walk<'_> {
         )?;
         Ok(Ok(match decided {
             Ok(_) if row.kind == WriteKind::WriteRows => rows::body(row, batched),
-            Ok(_) if row.kind == WriteKind::TrashNamedItem => named_alone(row)?,
+            Ok(_) if row.kind == WriteKind::TrashNamedItem => {
+                named_alone(&*pass.core.conn()?, row)?
+            }
             Ok(payload) => payload,
             Err(CoreError::Unauthorized { server, .. }) => {
                 park_for_credential(pass.core, pass.report, server)?;
@@ -121,7 +187,7 @@ impl Walk<'_> {
         turn: &Turn,
     ) -> Step<Sendable<'w>> {
         let row = &going.row;
-        match address(row, &going.payload)? {
+        match address(row, &going.payload, &going.named)? {
             Door::Json(outgoing, shape) => Ok(Ok(Sendable::Json(outgoing, shape))),
             Door::Upload { hash, mime_type } => match pass.core.cache()?.open_held(hash) {
                 Ok(bytes) => Ok(Ok(Sendable::Upload { bytes, mime_type })),
@@ -502,14 +568,21 @@ fn unless_it_ends_the_pass(
 
 // Made from the row as it is sent, not as queued: the item can be renamed by
 // the answer to its create, and the version moved by an answer ahead.
-fn named_alone(row: &QueuedWrite) -> Result<String> {
+fn named_alone(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<String> {
     let (Some(id), Some(version)) = (&row.item_id, row.base_version) else {
         return Err(CoreError::Store(format!(
             "the queued {} {} names no item or no read version",
             row.kind, row.id
         )));
     };
-    Ok(serde_json::json!({ "items": [{ "id": id, "version": version }] }).to_string())
+    let mut entry = serde_json::json!({ "id": id, "version": version });
+    if let Some(fingerprint) = store::base_fingerprint(conn, &row.id)? {
+        entry["fingerprint"] = fingerprint.into();
+    }
+    if let Some(from) = row.body.get("from").filter(|from| from.is_string()) {
+        entry["from"] = from.clone();
+    }
+    Ok(serde_json::json!({ "items": [entry] }).to_string())
 }
 
 // Ahead of the classification, which would refuse the write for good, the copy is expired and built again from that instance, so the write is judged there afresh.

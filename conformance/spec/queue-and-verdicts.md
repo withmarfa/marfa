@@ -588,11 +588,11 @@ When a caller releases a write of a batch, a device MUST release every write of 
 
 ### `queue-and-verdicts/rows-release-key`
 
-When a caller releases a `write_rows` write that is not `blocked` `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, a device MUST keep the key its batch went under.
+When a caller releases a `write_rows` write that is not `blocked` `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, other than a write `device/restored-release-fresh-key` sends again after a refusal, a device MUST keep the key its batch went under.
 
-**Reason:** the device never read an answer that says whether the batch took effect, so the server may hold it under that key, and a fresh key would let the server write it twice.
+**Reason:** the device never read an answer that says whether the batch took effect, so the server may hold it under that key, and a fresh key would let the server write it twice. A kept row write whose last send was refused after a restore read that answer, and the server holds the refusal under the key, so it goes under a fresh one.
 
-**Tests:** `device/table-writes-live.test.ts › sets a batch whose answer was lost aside whole under its key, telling each write once, and sends it again as it went once a caller releases one of its writes`, `› releases every write of a dead batch when a caller releases one, and sends the batch again as it went under its key`.
+**Tests:** `device/table-writes-live.test.ts › sets a batch whose answer was lost aside whole under its key, telling each write once, and sends it again as it went once a caller releases one of its writes`, `› releases every write of a dead batch when a caller releases one, and sends the batch again as it went under its key`, `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
 
 ### `queue-and-verdicts/rows-release-key-spent`
 
@@ -662,13 +662,13 @@ When a caller queues a transition of an item the copy holds, a device MUST carry
 
 ### `queue-and-verdicts/transition-from-refused`
 
-When the server answers a transition `409 state_conflict`, a device MUST give the write the verdict `refused` with the reason `state_conflict`.
+When the server answers a transition `409 state_conflict`, other than a write `device/restored-lifecycle-changed` keeps blocked, a device MUST give the write the verdict `refused` with the reason `state_conflict`.
 
 **Tests:** `device/transition-from-live.test.ts › refuses a queued unarchive once another device has trashed the item, and leaves it and what its trash took in the bin`, `› refuses a queued undo to active once another device has restored and archived the item, which stays archived`.
 
 ### `queue-and-verdicts/transition-from-shows-server`
 
-When the server answers a transition `409 state_conflict` and a read-back of the item succeeds, a device MUST show the item in the state that read-back holds.
+When the server answers a transition `409 state_conflict`, other than a write `device/restored-lifecycle-changed` keeps blocked, and a read-back of the item succeeds, a device MUST show the item in the state that read-back holds.
 
 **Reason:** the copy showed the move while the write waited, and a copy that kept showing it would offer the person an item the server holds elsewhere, such as one in the bin. A refusal produces no event, so only a read-back tells the copy the server's state. Until one succeeds, the copy keeps the state it showed (`queue-and-verdicts/refused-read-fails`), and a later drain reads the item again.
 
@@ -846,11 +846,11 @@ When a drain sends an update that carries a null, a device MUST send the null as
 
 ### `queue-and-verdicts/update-asks-auto`
 
-When a drain sends an update of an item, a device MUST send it with `conflict=auto`.
+When a drain sends an update of an item, other than the edit `device/restored-release-merge` sends, a device MUST send it with `conflict=auto`.
 
 **Reason:** a device resolves nothing itself (`device/conflict-blocked`); the flag asks the server to resolve in the same write rather than refuse.
 
-**Tests:** `device/queue.test.ts › sends every update with the server asked to resolve`.
+**Tests:** `device/queue.test.ts › sends every update with the server asked to resolve`, `device/server-restored-live.test.ts › sends a merge of an edit the restored server lost without asking the server to resolve`.
 
 ### `queue-and-verdicts/clear-property-sent`
 
@@ -1212,7 +1212,7 @@ When the working copy holds a copy the server set aside, a device MUST hold its 
 
 ### `queue-and-verdicts/refused-contract`
 
-When the server answers a write with a `4xx` naming its contract, other than `408`, `425`, `429` and the answers `queue-and-verdicts/credential-blocks-queue`, `queue-and-verdicts/grant-blocks`, `queue-and-verdicts/unclaimed-source-blocks`, `queue-and-verdicts/key-spent-blocks`, `queue-and-verdicts/ancestor-blocks`, `queue-and-verdicts/conflict-blocks`, `queue-and-verdicts/in-flight-counted`, `queue-and-verdicts/not-retained-accepted`, `queue-and-verdicts/contract-changed-accepted`, `queue-and-verdicts/contract-changed-key-spent` and `queue-and-verdicts/upload-again-bytes-absent` name, a device MUST give it the verdict `refused` on the first such answer, with the server's code as its reason, or `unknown` where the answer names none.
+When the server answers a write with a `4xx` naming its contract, other than `408`, `425`, `429` and the answers `queue-and-verdicts/credential-blocks-queue`, `queue-and-verdicts/grant-blocks`, `queue-and-verdicts/unclaimed-source-blocks`, `queue-and-verdicts/key-spent-blocks`, `queue-and-verdicts/ancestor-blocks`, `queue-and-verdicts/conflict-blocks`, `queue-and-verdicts/in-flight-counted`, `queue-and-verdicts/not-retained-accepted`, `queue-and-verdicts/contract-changed-accepted`, `queue-and-verdicts/contract-changed-key-spent` and `queue-and-verdicts/upload-again-bytes-absent` name, and the answers `device/restored-lifecycle-changed`, `device/restored-edge-changed`, `device/restored-edge-gone`, `device/restored-edge-gone-occupied`, `device/restored-original-occupied`, `device/restored-release-collision`, `device/restored-release-refused`, `device/conflicted-copy-refused`, `device/restored-rows-patch-gone` and `device/restored-rows-changed` keep blocked or keep as a copy, a device MUST give it the verdict `refused` on the first such answer, with the server's code as its reason, or `unknown` where the answer names none.
 
 **Reason:** the same request sent again is the same request: a device that retried it would spend the ceiling on identical refusals.
 
@@ -1820,7 +1820,7 @@ When the server answers a write `422 idempotency_key_reused`, a device MUST bloc
 
 ### `queue-and-verdicts/ancestor-blocks`
 
-When the server answers a write `409 ancestor_unavailable`, a device MUST block it `ancestor_unavailable`, unless it is a create carrying a natural key whose answer names another item.
+When the server answers a write `409 ancestor_unavailable`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends, a device MUST block it `ancestor_unavailable`, unless it is a create carrying a natural key whose answer names another item.
 
 **Reason:** the server no longer holds the version the write names, so the same write is refused identically however often it is sent. A create carrying a natural key is `queue-and-verdicts/landed-refused`.
 
@@ -1828,7 +1828,7 @@ When the server answers a write `409 ancestor_unavailable`, a device MUST block 
 
 ### `queue-and-verdicts/conflict-blocks`
 
-When the server answers a write `409 version_conflict`, a device MUST block it `conflict_unresolved`, unless it is a create carrying a natural key whose answer names another item or an update queued exact (`queue-and-verdicts/exact-update-refused`).
+When the server answers a write `409 version_conflict`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends or a write `device/restored-edge-changed` or `device/restored-lifecycle-changed` keeps blocked, a device MUST block it `conflict_unresolved`, unless it is a create carrying a natural key whose answer names another item or an update queued exact (`queue-and-verdicts/exact-update-refused`).
 
 **Reason:** the server resolves a colliding update in the same write (`versions/auto-resolved`) but for one that also moves the type (`versions/auto-type-move`), and refuses a delete of an item that has moved; a device cannot resolve it itself and the same request is refused the same way. A delete blocked so keeps the newer item intact.
 
@@ -1930,11 +1930,11 @@ When a caller releases a write other than a `write_rows` or `undo_rows` write th
 
 ### `queue-and-verdicts/release-keeps-key`
 
-When a caller releases a write other than a `write_rows` or `undo_rows` write that is `dead`, or `blocked` for a reason other than `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, a device MUST keep the idempotency key it went under.
+When a caller releases a write other than a `write_rows` or `undo_rows` write that is `dead`, or `blocked` for a reason other than `key_spent`, `conflict_unresolved` or `ancestor_unavailable`, other than a write `device/restored-release-fresh-key` sends again after a refusal, a device MUST keep the idempotency key it went under.
 
-**Reason:** the device never read an answer that says whether the write took effect, so the server may hold it applied under that key. Under a fresh key the server would apply it a second time, and a tag or extension write, which checks what was read only when it names it, would undo a change made since. A row write keeps its batch's key (`queue-and-verdicts/rows-release-key`) and an undo its own (`queue-and-verdicts/undo-release-key`) on the same rule.
+**Reason:** the device never read an answer that says whether the write took effect, so the server may hold it applied under that key. Under a fresh key the server would apply it a second time, and a tag or extension write, which checks what was read only when it names it, would undo a change made since. A row write keeps its batch's key (`queue-and-verdicts/rows-release-key`) and an undo its own (`queue-and-verdicts/undo-release-key`) on the same rule. A write kept after a restore whose last send was refused read that answer, and the server holds the refusal under the key, so it goes under a fresh one.
 
-**Tests:** `device/release-key-live.test.ts › sends a set-aside write again under its key once a caller releases it, so the server answers it from its record and keeps the change made since`, `› sends a dead write again under its key once a caller releases it`, `device/classification.test.ts › releases by reason the writes blocked for it, and never a dead one`, `device/stuck-write.test.ts › sets aside a create the server answers with a 500 it names its contract for`, `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`.
+**Tests:** `device/release-key-live.test.ts › sends a set-aside write again under its key once a caller releases it, so the server answers it from its record and keeps the change made since`, `› sends a dead write again under its key once a caller releases it`, `device/classification.test.ts › releases by reason the writes blocked for it, and never a dead one`, `device/stuck-write.test.ts › sets aside a create the server answers with a 500 it names its contract for`, `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `device/server-restored-live.test.ts › keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release`.
 
 ### `queue-and-verdicts/release-resets-count`
 
@@ -2676,7 +2676,7 @@ When a caller queues an update exact, a device MUST carry `version_match: exact`
 
 ### `queue-and-verdicts/exact-update-refused`
 
-When the server answers an update queued exact `409 version_conflict`, a device MUST give the write the verdict `refused` with the reason `version_conflict`.
+When the server answers an update queued exact `409 version_conflict`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends, a device MUST give the write the verdict `refused` with the reason `version_conflict`.
 
 **Reason:** blocked, the update would stay laid over the copy, and released, it would meet the same refusal. The answer the write keeps carries the item as the server holds it (`versions/exact-envelope`).
 
@@ -2684,7 +2684,7 @@ When the server answers an update queued exact `409 version_conflict`, a device 
 
 ### `queue-and-verdicts/exact-update-shows-server`
 
-When the server answers an update queued exact `409 version_conflict` and a read-back of the item succeeds, a device MUST show the item as that read-back holds it.
+When the server answers an update queued exact `409 version_conflict`, other than the edit `device/restored-release-exact` or `device/restored-release-merge` sends, and a read-back of the item succeeds, a device MUST show the item as that read-back holds it.
 
 **Reason:** a refusal produces no event, so only a read-back tells the copy what the other writer made. Until one succeeds, the copy keeps what it showed (`queue-and-verdicts/refused-read-fails`), and a later drain reads the item again.
 

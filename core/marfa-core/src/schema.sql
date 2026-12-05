@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS read_backs (
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
+-- `fingerprint` is the answer's; `base` is what the write was made from: `absent`
+-- for a create, `proven` with `base_version` and `base_fingerprint`, or
+-- `unproven` where the copy held no fingerprint for the version it named.
 CREATE TABLE IF NOT EXISTS answer_receipts (
   write_id TEXT PRIMARY KEY,
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
@@ -106,11 +109,38 @@ CREATE TABLE IF NOT EXISTS answer_receipts (
   updated_at TEXT,
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
   answered_at INTEGER NOT NULL,
-  seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1))
+  seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+  fingerprint TEXT,
+  kind TEXT,
+  body TEXT,
+  base TEXT CHECK (base IN ('absent', 'proven', 'unproven')),
+  base_version INTEGER,
+  base_fingerprint TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, id);
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered_at);
+
+-- A write recovery queued, kept for its release: `copy` is the item as the
+-- copy held it, for a content write, `copy_id` the ID a conflicted copy takes,
+-- `found_id` the item a refused recreate named, `phase` what the release
+-- sends next, `rebased` where its base is another writer's change the
+-- person has not seen, and `next_base` the base an answer gave, taken when the
+-- write is blocked.
+CREATE TABLE IF NOT EXISTS recoveries (
+  write_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  copy TEXT,
+  copy_id TEXT NOT NULL,
+  found_id TEXT,
+  phase TEXT NOT NULL CHECK (
+    phase IN (
+      'kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied', 'unproven'
+    )
+  ),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  next_base TEXT
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS event_anchor (
   only INTEGER PRIMARY KEY CHECK (only = 1),
@@ -125,6 +155,22 @@ CREATE TABLE IF NOT EXISTS held_back (
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
+-- The state and time of every item the copy held when it was set aside, as the
+-- server last answered them, and what trashing one would reach: a `part` is
+-- taken only with every host.
+CREATE TABLE IF NOT EXISTS held_states (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS held_reaches (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  part INTEGER NOT NULL CHECK (part IN (0, 1)),
+  PRIMARY KEY (from_id, to_id, part)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS row_receipts (
   write_id TEXT NOT NULL,
   item_id TEXT NOT NULL,
@@ -135,6 +181,11 @@ CREATE TABLE IF NOT EXISTS row_receipts (
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
   answered_at INTEGER NOT NULL,
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+  fingerprint TEXT,
+  -- The columns a write that set some of the row's columns set, and the order
+  -- the server answered it in.
+  patch TEXT,
+  ord INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS row_receipts_batch ON row_receipts (batch);
@@ -150,6 +201,35 @@ CREATE TABLE IF NOT EXISTS held_rows (
   withheld TEXT,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+
+-- The final outcome of this device's writes to a row set aside: `patch` the
+-- columns a patch outcome sets, `fingerprint` and `at` what the last answer gave.
+CREATE TABLE IF NOT EXISTS held_outcomes (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('put', 'patch', 'delete')),
+  patch TEXT,
+  fingerprint TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+
+-- The row a kept row write is sent against: `version` 0 where the server held
+-- none, no `fingerprint` and `expect` the values the key may read where it
+-- withholds one, `whole` the row the copy held, `partial` where the copy lacks a
+-- value of it, and `rebased` where another writer's change is the base.
+CREATE TABLE IF NOT EXISTS row_bases (
+  write_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  fingerprint TEXT,
+  expect TEXT,
+  whole TEXT,
+  partial INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 
 -- The tables to compare once filled whole. `restored` where a restore was
@@ -427,7 +507,9 @@ CREATE TABLE IF NOT EXISTS queue (
   queued_seq INTEGER,
   answered_after_seq INTEGER,
   unanswered_sent_at INTEGER,
-  claim_anchor INTEGER
+  claim_anchor INTEGER,
+  -- The fingerprint of `base_version` the write names (`device/write-names-fingerprint`).
+  base_fingerprint TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS queue_queued_seq ON queue (queued_seq);
 CREATE TRIGGER IF NOT EXISTS queue_seq_given AFTER INSERT ON queue BEGIN
@@ -484,6 +566,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS queue_rows_gone AFTER DELETE ON queue
   WHEN OLD.kind = 'write_rows'
 BEGIN
+  DELETE FROM row_bases WHERE write_id = OLD.id;
   INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
     SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
   DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;

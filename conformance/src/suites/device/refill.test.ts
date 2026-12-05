@@ -467,6 +467,7 @@ describe("a copy whose cursor aged out", () => {
   async function refilledOverEarlier(
     label: string,
     read: WireItemOptions,
+    history: WireItemOptions[] = [],
   ): Promise<{ h: Harness; reads: number }> {
     const rows: Rows = {
       "core.note": [
@@ -478,6 +479,11 @@ describe("a copy whose cursor aged out", () => {
       { item: { id: "a", version: 2, properties: { title: "a at 2" } } },
     ];
     h.server.copyAnswer("GET", "/items/a", answers.updated(wireItem(read)));
+    h.server.copyAnswer("GET", "/items/a/versions", {
+      kind: "json",
+      status: 200,
+      body: { data: history.map(wireItem), next_cursor: null },
+    });
     const asked = h.server.requests.length;
     const refilled = await h.device.hydrate(["core.note"], "library");
     expect(refilled.ok, JSON.stringify(refilled)).toBe(true);
@@ -507,13 +513,17 @@ describe("a copy whose cursor aged out", () => {
   });
 
   it("takes the item a refill in place lists at an earlier version than the copy held where the server holds it later, keeping nothing", async () => {
-    // The listing page was read before a write moved `a` on, so a read by id finds it past the copy's version.
-    const { h, reads } = await refilledOverEarlier("refill-earlier-later", {
-      id: "a",
-      version: 6,
-      properties: { title: "a at 6" },
-      updated_at: "2026-09-19T00:00:00.000Z",
-    });
+    // The listing page was read before a write moved `a` on, so a read by id finds it past the copy's version, which its history holds.
+    const { h, reads } = await refilledOverEarlier(
+      "refill-earlier-later",
+      {
+        id: "a",
+        version: 6,
+        properties: { title: "a at 6" },
+        updated_at: "2026-09-19T00:00:00.000Z",
+      },
+      [{ id: "a", version: 5, properties: { title: "a at 5" } }],
+    );
     expect(
       reads,
       "the item the refill listed at an earlier version was not read",

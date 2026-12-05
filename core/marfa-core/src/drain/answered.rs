@@ -25,7 +25,41 @@ impl Walk<'_> {
         if let Ok(answer) = &sent.answer {
             pass.report.waited(answer.retry_after_seconds);
         }
-        let class = if sent.applied {
+        let kept = if sent.applied {
+            None
+        } else {
+            crate::kept_rows::answered(pass.core, row, &sent.answer)?
+        };
+        if let Some(kept) = kept {
+            let verdict = match kept {
+                crate::kept_rows::Answered::Done => Verdict::Accepted,
+                crate::kept_rows::Answered::Blocked => Verdict::Blocked,
+            };
+            self.answers.insert(row.id.clone(), Some(verdict));
+            pass.report.answered += 1;
+            return Ok(Err(Flow::Next));
+        }
+        let recovered = if sent.applied {
+            crate::recovery::Answered::Ordinary
+        } else {
+            crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)?
+        };
+        match recovered {
+            crate::recovery::Answered::Again => {
+                self.postpone(pass, &row.id);
+                return Ok(Err(Flow::Next));
+            }
+            crate::recovery::Answered::Copied => {
+                self.answers
+                    .insert(row.id.clone(), Some(Verdict::Conflicted));
+                pass.report.answered += 1;
+                return Ok(Err(Flow::Next));
+            }
+            crate::recovery::Answered::Ordinary | crate::recovery::Answered::Blocked => {}
+        }
+        let class = if matches!(recovered, crate::recovery::Answered::Blocked) {
+            Classified::Block(crate::recovery::BLOCKED)
+        } else if sent.applied {
             Classified::Success
         } else {
             let class = refine(

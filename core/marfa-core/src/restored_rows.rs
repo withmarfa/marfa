@@ -1,11 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::AtomicBool;
 
 use marfa_rules::number;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::http::Http;
+use crate::kept_rows;
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::row_writes::{self, Op};
 use crate::store::{self, Cached, restored::RECEIPTS_KEPT_MILLIS};
@@ -25,6 +26,89 @@ pub(crate) fn batch_seen(conn: &Connection, batch: &str) -> Result<bool> {
         .is_some())
 }
 
+/// What a write, or the writes of this device to a row in the order the server answered them, left of the row (`device/restored-rows-final`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Effect {
+    /// The whole row, as the copy holds it.
+    Put,
+    Patch(Map<String, Value>),
+    Delete,
+}
+
+impl Effect {
+    pub(crate) fn then(self, next: Effect) -> Effect {
+        match (self, next) {
+            (_, Effect::Delete) => Effect::Delete,
+            (_, Effect::Put) | (Effect::Put, Effect::Patch(_)) => Effect::Put,
+            (Effect::Patch(mut set), Effect::Patch(more)) => {
+                set.extend(more);
+                Effect::Patch(set)
+            }
+            (Effect::Delete, Effect::Patch(set)) => Effect::Patch(set),
+        }
+    }
+
+    fn of_op(op: &Op) -> Effect {
+        match op {
+            Op::Put { .. } => Effect::Put,
+            Op::Patch { values, .. } => Effect::Patch(values.clone()),
+            Op::Delete { .. } => Effect::Delete,
+        }
+    }
+
+    fn stored(&self) -> (&'static str, Option<String>) {
+        match self {
+            Effect::Put => ("put", None),
+            Effect::Patch(set) => ("patch", Some(number::object(set))),
+            Effect::Delete => ("delete", None),
+        }
+    }
+
+    fn read(op: &str, patch: Option<&str>) -> Result<Effect> {
+        Ok(match (op, patch) {
+            ("delete", _) => Effect::Delete,
+            ("patch", Some(set)) => match serde_json::from_str(set)? {
+                Value::Object(set) => Effect::Patch(set),
+                _ => return Err(CoreError::Store("a kept row patch is not an object".into())),
+            },
+            _ => Effect::Put,
+        })
+    }
+}
+
+/// Each row's effect, with the fingerprint the last result for it gave; a result that changed nothing leaves none.
+fn effects(write: &QueuedWrite, results: &[Value]) -> BTreeMap<String, (Effect, Option<String>)> {
+    // A patch whose operations cannot be read is kept as the whole row the copy holds.
+    let ops = match write.kind {
+        WriteKind::WriteRows => row_writes::queued_ops(&write.body).ok(),
+        _ => None,
+    };
+    let mut effects: BTreeMap<String, (Effect, Option<String>)> = BTreeMap::new();
+    for (at, result) in results.iter().enumerate() {
+        let Some(id) = result.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let op = ops.as_ref().and_then(|ops| ops.get(at));
+        let effect = match (result.get("outcome").and_then(Value::as_str), op) {
+            (Some("deleted"), _) => Effect::Delete,
+            (Some("patched"), Some(op)) => Effect::of_op(op),
+            (Some("created" | "replaced" | "patched"), _) => Effect::Put,
+            _ => continue,
+        };
+        let fingerprint = result
+            .get("fingerprint")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let entry = effects.remove(id);
+        let effect = match entry {
+            Some((before, _)) => before.then(effect),
+            None => effect,
+        };
+        effects.insert(id.to_string(), (effect, fingerprint));
+    }
+    effects
+}
+
 pub(crate) fn keep_receipts(
     conn: &Connection,
     write: &QueuedWrite,
@@ -39,33 +123,42 @@ pub(crate) fn keep_receipts(
     let now = store::now_millis();
     conn.prepare_cached("DELETE FROM row_receipts WHERE answered_at < ?1")?
         .execute([now.saturating_sub(RECEIPTS_KEPT_MILLIS)])?;
-    for result in results {
-        let Some(id) = result.get("id").and_then(Value::as_str) else {
-            continue;
-        };
-        let removal = match result.get("outcome").and_then(Value::as_str) {
-            Some("deleted") => true,
-            Some("created" | "replaced" | "patched") => false,
-            _ => continue,
-        };
+    let ord: i64 = conn.query_row_cached(
+        "SELECT COALESCE(MAX(ord), 0) + 1 FROM row_receipts",
+        [],
+        |row| row.get(0),
+    )?;
+    for (id, (effect, fingerprint)) in effects(write, results) {
+        let removal = effect == Effect::Delete;
         conn.prepare_cached(
             "DELETE FROM row_receipts
               WHERE item_id = ?1 AND name = ?2 AND id = ?3 AND removal = ?4 AND write_id <> ?5",
         )?
         .execute(params![item, table, id, !removal, write.id])?;
-        if seen && !removal {
-            continue;
-        }
+        let (_, patch) = effect.stored();
         conn.prepare_cached(
             "INSERT INTO row_receipts
-               (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+               (write_id, item_id, name, id, batch, at, removal, answered_at, seen, fingerprint,
+                patch, ord)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
              ON CONFLICT (write_id, id) DO UPDATE SET
                batch = excluded.batch, at = excluded.at, removal = excluded.removal,
-               answered_at = excluded.answered_at, seen = excluded.seen",
+               answered_at = excluded.answered_at, seen = excluded.seen,
+               fingerprint = excluded.fingerprint, patch = excluded.patch, ord = excluded.ord",
         )?
         .execute(params![
-            write.id, item, table, id, batch, at, removal, now, seen
+            write.id,
+            item,
+            table,
+            id,
+            batch,
+            at,
+            removal,
+            now,
+            seen,
+            fingerprint,
+            patch,
+            ord
         ])?;
     }
     conn.prepare_cached("UPDATE rows_laid SET at = ?2 WHERE batch = ?1")?
@@ -76,18 +169,147 @@ pub(crate) fn keep_receipts(
 /// An event naming no receipt may come before its answer, so it is kept as seen while a row write to the table awaits one.
 pub(crate) fn seen_by(conn: &Connection, event: &RowsEvent) -> Result<()> {
     let (item, table, batch) = (event.item.id.as_str(), event.table.as_str(), &event.batch);
-    let changes = conn
-        .prepare_cached("DELETE FROM row_receipts WHERE batch = ?1 AND removal = 0")?
+    let receipts = conn
+        .prepare_cached("UPDATE row_receipts SET seen = 1 WHERE batch = ?1")?
         .execute([batch])?;
-    let removals = conn
-        .prepare_cached("UPDATE row_receipts SET seen = 1 WHERE batch = ?1 AND removal = 1")?
-        .execute([batch])?;
-    if changes + removals == 0 {
+    if receipts == 0 {
         row_writes::seen_first(conn, item, table, batch)?;
     }
     for row in event.rows.iter().filter(|row| row.deleted) {
         conn.prepare_cached("DELETE FROM held_rows WHERE item_id = ?1 AND name = ?2 AND id = ?3")?
             .execute(params![item, table, row.id])?;
+    }
+    Ok(())
+}
+
+struct Outcome {
+    effect: Effect,
+    fingerprint: Option<String>,
+    at: String,
+}
+
+fn held_outcome(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<Outcome>> {
+    let stored: Option<(String, Option<String>, Option<String>, String)> = conn
+        .query_row_cached(
+            "SELECT op, patch, fingerprint, at FROM held_outcomes
+              WHERE item_id = ?1 AND name = ?2 AND id = ?3",
+            params![item, table, id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    stored
+        .map(|(op, patch, fingerprint, at)| {
+            Ok(Outcome {
+                effect: Effect::read(&op, patch.as_deref())?,
+                fingerprint,
+                at,
+            })
+        })
+        .transpose()
+}
+
+fn set_outcome(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+    outcome: &Outcome,
+) -> Result<()> {
+    let (op, patch) = outcome.effect.stored();
+    conn.prepare_cached(
+        "INSERT INTO held_outcomes (item_id, name, id, op, patch, fingerprint, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (item_id, name, id) DO UPDATE SET
+           op = excluded.op, patch = excluded.patch, fingerprint = excluded.fingerprint,
+           at = excluded.at",
+    )?
+    .execute(params![
+        item,
+        table,
+        id,
+        op,
+        patch,
+        outcome.fingerprint,
+        outcome.at
+    ])?;
+    Ok(())
+}
+
+fn compose(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+    effect: Effect,
+    fingerprint: Option<&str>,
+    at: &str,
+) -> Result<()> {
+    let effect = match held_outcome(conn, item, table, id)? {
+        Some(before) => before.effect.then(effect),
+        None => effect,
+    };
+    set_outcome(
+        conn,
+        item,
+        table,
+        id,
+        &Outcome {
+            effect,
+            fingerprint: fingerprint.map(str::to_string),
+            at: at.to_string(),
+        },
+    )
+}
+
+/// A receipt's row, removal, patch, fingerprint and time.
+type StoredReceipt = (String, bool, Option<String>, Option<String>, String);
+
+/// Sets aside the final outcome of the writes of this device in the last 30 days to each row named, or to every row of the table; one already set aside stays as it was (`device/restored-rows-final`).
+fn hold_outcomes(conn: &Connection, item: &str, table: &str, only: Option<&str>) -> Result<()> {
+    let receipts: Vec<StoredReceipt> = conn
+        .prepare_cached(
+            "SELECT id, removal, patch, fingerprint, at FROM row_receipts
+              WHERE item_id = ?1 AND name = ?2 AND answered_at >= ?3 AND (?4 IS NULL OR id = ?4)
+                AND NOT EXISTS (SELECT 1 FROM held_outcomes h
+                                 WHERE h.item_id = row_receipts.item_id
+                                   AND h.name = row_receipts.name AND h.id = row_receipts.id)
+              ORDER BY id, ord, answered_at",
+        )?
+        .query_map(params![item, table, floor(), only], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
+    for (id, removal, patch, fingerprint, at) in receipts {
+        let effect = if removal {
+            Effect::Delete
+        } else {
+            Effect::read(
+                if patch.is_some() { "patch" } else { "put" },
+                patch.as_deref(),
+            )?
+        };
+        let effect = match outcomes.remove(&id) {
+            Some(before) => before.effect.then(effect),
+            None => effect,
+        };
+        outcomes.insert(
+            id,
+            Outcome {
+                effect,
+                fingerprint,
+                at,
+            },
+        );
+    }
+    for (id, outcome) in outcomes {
+        set_outcome(conn, item, table, &id, &outcome)?;
     }
     Ok(())
 }
@@ -143,13 +365,30 @@ pub(crate) fn fold(
         };
         Ok(())
     };
+    if let Some(at) = at {
+        for (id, (effect, fingerprint)) in effects(write, results) {
+            compose(conn, item, table, &id, effect, fingerprint.as_deref(), at)?;
+        }
+    }
     if write.kind == WriteKind::UndoRows {
         for result in results {
-            let outcome = result.get("outcome").and_then(Value::as_str);
-            if let Some(id) = result.get("id").and_then(Value::as_str)
-                && outcome != Some("unchanged")
-            {
-                set(id, None)?;
+            let Some(id) = result.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            match (
+                result.get("outcome").and_then(Value::as_str),
+                result.get("values"),
+            ) {
+                (Some("created" | "replaced"), Some(Value::Object(values))) => set(
+                    id,
+                    Some((
+                        number::object(values),
+                        None,
+                        at.unwrap_or_default().to_string(),
+                    )),
+                )?,
+                (Some("unchanged"), _) => {}
+                _ => set(id, None)?,
             }
         }
         return Ok(());
@@ -249,6 +488,7 @@ struct Unseen {
     id: String,
     at: String,
     removal: bool,
+    fingerprint: Option<String>,
 }
 
 /// Whether `server` is a time before `at`. A time that does not read orders
@@ -270,9 +510,14 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
     {
         let conn = core.conn()?;
         let mut query = conn.prepare_cached(
-            "SELECT item_id, name, id, at, removal FROM row_receipts
-              WHERE seen = 0 AND answered_at >= ?1 AND answered_at < ?2
-              ORDER BY item_id, name",
+            // Only a row's last answer says what the server holds now.
+            "SELECT r.item_id, r.name, r.id, r.at, r.removal, r.fingerprint FROM row_receipts r
+              WHERE r.seen = 0 AND r.answered_at >= ?1 AND r.answered_at < ?2
+                AND NOT EXISTS (
+                  SELECT 1 FROM row_receipts l
+                   WHERE l.item_id = r.item_id AND l.name = r.name AND l.id = r.id
+                     AND (l.ord > r.ord OR (l.ord = r.ord AND l.answered_at > r.answered_at)))
+              ORDER BY r.item_id, r.name",
         )?;
         let rows = query.query_map(params![floor(), before], |row| {
             Ok((
@@ -282,6 +527,7 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
                     id: row.get(2)?,
                     at: row.get(3)?,
                     removal: row.get(4)?,
+                    fingerprint: row.get(5)?,
                 },
             ))
         })?;
@@ -293,7 +539,7 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
     for ((item, table), unseen) in tables {
         crate::catch_up::refuse_if_stopped(stop)?;
         let ids: Vec<String> = unseen.iter().map(|receipt| receipt.id.clone()).collect();
-        let mut held: HashMap<String, Option<String>> = HashMap::new();
+        let mut held: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
         let fetch =
             |params: &crate::tables::Params<'_>| http.table_rows(&item, &table, params, None);
         let read = crate::tables::read_named_or(
@@ -304,11 +550,8 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
             off_shape,
             &fetch,
             &mut |id, row| {
-                let at = row
-                    .get("updated_at")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                held.insert(id, at);
+                let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+                held.insert(id, (text("updated_at"), text("fingerprint")));
             },
         );
         let conn = core.conn()?;
@@ -322,24 +565,23 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         let gone = !read;
         for receipt in &unseen {
             let server = held.get(&receipt.id);
+            // `device/expire-rows-lost`; a receipt kept with no fingerprint is judged by time (`device/fingerprint-missing-compared`).
             let lost = match (receipt.removal, server) {
                 (false, None) => true,
-                (false, Some(at)) => at.as_deref().is_some_and(|at| earlier(at, &receipt.at)),
-                (true, Some(Some(at))) => !gone && earlier(at, &receipt.at),
-                (true, _) => false,
+                (false, Some((at, print))) => match &receipt.fingerprint {
+                    Some(own) => print.as_ref() != Some(own),
+                    None => at.as_deref().is_some_and(|at| earlier(at, &receipt.at)),
+                },
+                (true, Some(_)) => !gone,
+                (true, None) => false,
             };
             if lost {
                 return Ok(true);
             }
         }
         conn.prepare_cached(
-            "DELETE FROM row_receipts
-              WHERE item_id = ?1 AND name = ?2 AND removal = 0 AND seen = 0 AND answered_at < ?3",
-        )?
-        .execute(params![item, table, before])?;
-        conn.prepare_cached(
             "UPDATE row_receipts SET seen = 1
-              WHERE item_id = ?1 AND name = ?2 AND removal = 1 AND seen = 0 AND answered_at < ?3",
+              WHERE item_id = ?1 AND name = ?2 AND seen = 0 AND answered_at < ?3",
         )?
         .execute(params![item, table, before])?;
     }
@@ -347,7 +589,6 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
 }
 
 pub(crate) fn forget_changes(conn: &Connection) -> Result<()> {
-    conn.execute("DELETE FROM row_receipts WHERE removal = 0", [])?;
     conn.execute("UPDATE row_receipts SET seen = 1 WHERE seen = 0", [])?;
     Ok(())
 }
@@ -358,7 +599,9 @@ pub(crate) fn forget(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn release(conn: &Connection) -> Result<()> {
-    conn.execute_batch("DELETE FROM held_rows; DELETE FROM held_tables;")?;
+    conn.execute_batch(
+        "DELETE FROM held_rows; DELETE FROM held_outcomes; DELETE FROM held_tables;",
+    )?;
     Ok(())
 }
 
@@ -408,7 +651,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
              UNION
              SELECT r.item_id, r.name FROM row_receipts r
                JOIN item_tables t ON t.item_id = r.item_id AND t.name = r.name
-              WHERE r.removal = 1 AND r.answered_at >= ?1",
+              WHERE r.answered_at >= ?1",
         )?
         .query_map([floor()], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
@@ -417,6 +660,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
             continue;
         };
         mark(conn, &item, &table, true)?;
+        hold_outcomes(conn, &item, &table, None)?;
         if !rows {
             continue;
         }
@@ -455,6 +699,7 @@ pub(crate) fn hold_named(conn: &Connection, only: Option<(&str, &str)>) -> Resul
             continue;
         };
         mark(conn, &item, &table, false)?;
+        hold_outcomes(conn, &item, &table, Some(&id))?;
         if rows && !removal {
             hold_row(conn, &item, &table, &id)?;
         }
@@ -479,7 +724,7 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
-    for table in ["held_rows", "held_tables"] {
+    for table in ["held_rows", "held_outcomes", "held_tables"] {
         conn.execute(
             &format!(
                 "DELETE FROM {table} WHERE NOT EXISTS (
@@ -493,40 +738,130 @@ pub(crate) fn let_go_unheld(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// A row the server holds at a later time was moved on by another writer; one at the same time is the same row only with the same values, since a restored server may give a row a version the copy never read.
-fn behind(held: (&Value, &Value, &str), server: Option<(&Value, &Value, &str)>) -> bool {
-    let Some((values, withheld, at)) = server else {
-        return true;
-    };
-    let (held_values, held_withheld, held_at) = held;
-    if at == held_at {
-        return !number::same_value(values, held_values) || withheld != held_withheld;
+struct ServerRow {
+    values: Map<String, Value>,
+    withheld: bool,
+    updated_at: String,
+    version: Option<i64>,
+}
+
+fn server_row(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Option<ServerRow>> {
+    let stored: Option<(String, Option<String>, String, Option<i64>)> = conn
+        .query_row_cached(
+            "SELECT body, withheld, updated_at, version FROM table_rows
+              WHERE item_id = ?1 AND name = ?2 AND id = ?3",
+            params![item, table, id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    stored
+        .map(|(body, withheld, updated_at, version)| {
+            Ok(ServerRow {
+                values: object_of(&body)?,
+                withheld: withholds(withheld.as_deref())?,
+                updated_at,
+                version,
+            })
+        })
+        .transpose()
+}
+
+fn object_of(body: &str) -> Result<Map<String, Value>> {
+    match serde_json::from_str(body)? {
+        Value::Object(values) => Ok(values),
+        _ => Err(CoreError::Store("a held row is not an object".into())),
     }
-    !matches!(
-        (marfa_rules::time::read(at), marfa_rules::time::read(held_at)),
-        (Ok(server), Ok(held)) if server > held
-    )
 }
 
-fn parsed(text: Option<&str>) -> Value {
-    text.and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or(Value::Null)
+fn withholds(withheld: Option<&str>) -> Result<bool> {
+    Ok(withheld
+        .map(serde_json::from_str::<Vec<String>>)
+        .transpose()?
+        .is_some_and(|withheld| !withheld.is_empty()))
 }
 
-/// For a table just filled whole from the server's rows alone, before the writes waiting on it are laid over them (`device/restored-rows-kept`). Where a restore was found, a row a write sent with no answer yet names is judged with that write laid on, by its values alone: the server may hold the write already. Where only receipts were checked, each row is judged by its time alone, as `lost` judges it.
-pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()> {
-    let Some(restored) = marked(conn, item, table)? else {
-        return Ok(());
+/// Where the server's row holds what the final outcome leaves: no row for a delete, the row the copy held for a put, each column a patch sets at its value. The last answer's fingerprint proves only the row that answer left, never what earlier writes composed with it set. A withheld row shows none, and an answer kept with no fingerprint is judged by time (`device/fingerprint-missing-compared`).
+fn shows(
+    outcome: &Outcome,
+    held: Option<&row_writes::RowText>,
+    server: Option<&ServerRow>,
+) -> Result<bool> {
+    let row = match (&outcome.effect, server) {
+        (Effect::Delete, server) => return Ok(server.is_none()),
+        (_, None) => return Ok(false),
+        (_, Some(row)) if row.withheld => return Ok(false),
+        (_, Some(row)) => row,
     };
-    let mut ops = Vec::new();
-    let mut set_aside: HashSet<String> = HashSet::new();
+    if outcome.fingerprint.is_none() {
+        return Ok(!earlier(&row.updated_at, &outcome.at));
+    }
+    Ok(match &outcome.effect {
+        Effect::Patch(set) => set.iter().all(|(name, value)| match row.values.get(name) {
+            Some(held) => number::same_value(value, held),
+            None => value.is_null(),
+        }),
+        _ => match held {
+            Some((body, withheld, _)) if !withholds(withheld.as_deref())? => {
+                number::same_object(&object_of(body)?, &row.values)
+            }
+            _ => false,
+        },
+    })
+}
+
+/// The write kept for a row and the base it is sent against (`device/restored-rows-release`); `None` where the copy holds no row to put back.
+fn planned(
+    id: &str,
+    effect: Effect,
+    copy: Option<&row_writes::RowText>,
+    server: Option<&ServerRow>,
+) -> Result<Option<(Op, kept_rows::Base)>> {
+    let whole = copy.map(|(body, _, _)| object_of(body)).transpose()?;
+    let partial = copy
+        .map(|(_, withheld, _)| withholds(withheld.as_deref()))
+        .transpose()?
+        .unwrap_or(false);
+    let base = match server {
+        None => kept_rows::Base::default(),
+        Some(row) => kept_rows::Base {
+            version: row.version.unwrap_or(0),
+            fingerprint: (!row.withheld).then(|| crate::fingerprints::of_row(&row.values)),
+            expect: row.withheld.then(|| row.values.clone()),
+            ..kept_rows::Base::default()
+        },
+    };
+    let id = id.to_string();
+    let op = match effect {
+        Effect::Delete => Op::Delete { id, version: None },
+        Effect::Patch(values) if !base.absent() => Op::Patch { id, values },
+        Effect::Put | Effect::Patch(_) => match &whole {
+            Some(values) => Op::Put {
+                id,
+                values: values.clone(),
+            },
+            None => return Ok(None),
+        },
+    };
+    let base = kept_rows::Base {
+        whole,
+        partial,
+        ..base
+    };
+    Ok(Some((kept_rows::shaped(op, &base), base)))
+}
+
+/// For a table just filled whole from the server's rows alone, before the writes waiting on it are laid over them (`device/restored-rows-kept`). A row a write sent with no answer yet names is kept with that write laid on, so a put of it replaces nothing the write may have changed.
+pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()> {
+    if marked(conn, item, table)?.is_none() {
+        return Ok(());
+    }
+    let mut copy: BTreeMap<String, row_writes::RowText> = BTreeMap::new();
+    let mut answered: BTreeMap<String, row_writes::RowText> = BTreeMap::new();
+    let mut ids: BTreeSet<String> = BTreeSet::new();
     {
         let mut query = conn.prepare_cached(
-            "SELECT h.id, h.body, h.withheld, h.updated_at, r.body, r.withheld, r.updated_at
-               FROM held_rows h
-               LEFT JOIN table_rows r ON r.item_id = h.item_id AND r.name = h.name AND r.id = h.id
-              WHERE h.item_id = ?1 AND h.name = ?2
-              ORDER BY h.id",
+            "SELECT id, body, withheld, updated_at FROM held_rows
+              WHERE item_id = ?1 AND name = ?2",
         )?;
         let rows = query.query_map(params![item, table], |row| {
             Ok((
@@ -536,74 +871,72 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, String>(3)?,
                 ),
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
             ))
         })?;
         for row in rows {
-            let (id, held, server, server_withheld, server_at) = row?;
-            set_aside.insert(id.clone());
+            let (id, held) = row?;
+            ids.insert(id.clone());
             let unanswered = row_writes::unanswered_ops(conn, item, table, &id)?;
-            let in_flight = !unanswered.is_empty();
-            let held = if in_flight {
-                row_writes::laid_on(Some(held), &unanswered, &id, None)?
-            } else {
+            answered.insert(id.clone(), held.clone());
+            let held = if unanswered.is_empty() {
                 Some(held)
+            } else {
+                row_writes::laid_on(Some(held), &unanswered, &id, None)?
             };
-            let Some((body, withheld, at)) = held else {
-                continue;
-            };
-            let values = parsed(Some(&body));
-            let withheld = parsed(withheld.as_deref());
-            let server_values = parsed(server.as_deref());
-            let server_withheld = parsed(server_withheld.as_deref());
-            let server_at = server_at.as_deref().filter(|_| server.is_some());
-            let lost = match server_at {
-                _ if !restored => server_at.is_none_or(|server_at| earlier(server_at, &at)),
-                Some(_) if in_flight => {
-                    !number::same_value(&values, &server_values) || withheld != server_withheld
-                }
-                server_at => behind(
-                    (&values, &withheld, at.as_str()),
-                    server_at.map(|at| (&server_values, &server_withheld, at)),
-                ),
-            };
-            if lost {
-                let Value::Object(values) = values else {
-                    continue;
-                };
-                ops.push(Op::Put { id, values });
+            if let Some(held) = held {
+                copy.insert(id, held);
             }
         }
     }
+    let mut outcomes: BTreeMap<String, Outcome> = BTreeMap::new();
     {
-        let mut query = conn.prepare_cached(
-            "SELECT k.id, MAX(k.at), r.updated_at, r.version FROM row_receipts k
-               JOIN table_rows r ON r.item_id = k.item_id AND r.name = k.name AND r.id = k.id
-              WHERE k.item_id = ?1 AND k.name = ?2 AND k.removal = 1 AND k.answered_at >= ?3
-              GROUP BY k.id
-              ORDER BY k.id",
-        )?;
-        let rows = query.query_map(params![item, table, floor()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, removed_at, server_at, version) = row?;
-            if !set_aside.contains(&id) && earlier(&server_at, &removed_at) {
-                // Against the row as the restored server brought it back.
-                ops.push(Op::Delete { id, version });
+        let mut query =
+            conn.prepare_cached("SELECT id FROM held_outcomes WHERE item_id = ?1 AND name = ?2")?;
+        let named = query
+            .query_map(params![item, table], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in named {
+            if let Some(outcome) = held_outcome(conn, item, table, &id)? {
+                ids.insert(id.clone());
+                outcomes.insert(id, outcome);
             }
         }
     }
-    row_writes::keep(conn, item, table, &ops)?;
+    let mut plan: BTreeMap<String, (Op, kept_rows::Base)> = BTreeMap::new();
+    for id in ids {
+        let server = server_row(conn, item, table, &id)?;
+        let effect = match outcomes.remove(&id) {
+            Some(outcome) if shows(&outcome, answered.get(&id), server.as_ref())? => continue,
+            Some(outcome) => outcome.effect,
+            None if server.is_none() && copy.contains_key(&id) => Effect::Put,
+            None => continue,
+        };
+        if let Some(kept) = planned(&id, effect, copy.get(&id), server.as_ref())? {
+            plan.insert(id, kept);
+        }
+    }
+    // A put `device/restored-rows-absent-partial` keeps unsent goes alone, queued first so the
+    // later kept write goes ahead of it and no other row waits on it.
+    let (unsendable, sendable): (Vec<&(Op, kept_rows::Base)>, Vec<_>) = plan
+        .values()
+        .partition(|(_, base)| base.absent() && base.partial);
+    for group in [unsendable, sendable] {
+        let ops: Vec<Op> = group.iter().map(|(op, _)| op.clone()).collect();
+        for write in row_writes::keep(conn, item, table, &ops)? {
+            let named: Vec<String> = conn
+                .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
+                .query_map([&write], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for id in named {
+                if let Some((_, base)) = plan.get(&id) {
+                    kept_rows::record(conn, &write, &id, base, false)?;
+                }
+            }
+        }
+    }
     for statement in [
         "DELETE FROM held_rows WHERE item_id = ?1 AND name = ?2",
+        "DELETE FROM held_outcomes WHERE item_id = ?1 AND name = ?2",
         "DELETE FROM held_tables WHERE item_id = ?1 AND name = ?2",
     ] {
         conn.prepare_cached(statement)?
@@ -669,6 +1002,29 @@ mod tests {
             params![id, at, removal, store::now_millis(), seen],
         )
         .unwrap();
+    }
+
+    /// An answered put of `values`, with the fingerprint its answer gave.
+    fn answered_put(conn: &Connection, id: &str, values: Value) {
+        receipt(conn, id, TEN, false, true);
+        conn.execute(
+            "UPDATE row_receipts SET fingerprint = ?2 WHERE id = ?1",
+            params![id, crate::fingerprints::of_row(values.as_object().unwrap())],
+        )
+        .unwrap();
+    }
+
+    fn bases_of(conn: &Connection) -> Vec<(String, i64, Option<String>)> {
+        conn.prepare("SELECT id, version, fingerprint FROM row_bases ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn print(values: Value) -> Option<String> {
+        Some(crate::fingerprints::of_row(values.as_object().unwrap()))
     }
 
     fn waiting(conn: &Connection, id: &str, seq: i64, follows: Option<&str>, row: &str) {
@@ -794,22 +1150,30 @@ mod tests {
         row(&conn, R, 1, TEN);
         hold_copy(&conn).unwrap();
         let write = queued(&conn, "w", 1, patch_note(), true);
-        let results = [json!({ "id": R, "outcome": "patched" })];
+        let made = print(json!({ "count": 1, "note": "later" }));
+        let results = [json!({ "id": R, "outcome": "patched", "fingerprint": made })];
         keep_receipts(&conn, &write, "batch", LATER, &results, false).unwrap();
         fold(&conn, &write, Some(LATER), &results).unwrap();
         conn.execute_batch(
             "UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid WHERE write_id = 'w';",
         )
         .unwrap();
+        let held: String = conn
+            .query_row("SELECT body FROM held_rows", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&held).unwrap(),
+            noted(1)[0]["values"]
+        );
         hold_copy(&conn).unwrap();
 
         conn.execute("DELETE FROM table_rows", []).unwrap();
-        server_row(&conn, R, json!({ "count": 0, "note": "later" }), LATER);
+        server_row(&conn, R, json!({ "count": 0 }), LATER);
         keep_lost(&conn, "item", "steps").unwrap();
         assert_eq!(
             kept(&conn).first().map(|kept| kept.3.clone()),
-            Some(noted(1)),
-            "the values the restored server lost in the row's other columns were not kept"
+            Some(patch_note()),
+            "the patch the restored server lost was not kept"
         );
     }
 
@@ -825,6 +1189,7 @@ mod tests {
         ] {
             let conn = copy();
             row(&conn, R, 1, TEN);
+            answered_put(&conn, R, json!({ "count": 1 }));
             queued(&conn, "w", 1, patch_note(), true);
             hold_copy(&conn).unwrap();
             conn.execute("DELETE FROM table_rows", []).unwrap();
@@ -839,48 +1204,91 @@ mod tests {
     }
 
     #[test]
-    fn a_write_unanswered_over_a_number_the_server_holds_in_another_form_keeps_nothing() {
-        for (label, extra, server, expected) in [
-            ("1.0 over 1", json!(1.0), json!(1), 0),
-            ("1e0 over 1.0", json!(1e0), json!(1.0), 0),
-            ("another value", json!(2.0), json!(1), 1),
+    fn a_column_an_earlier_lost_write_set_is_kept_after_the_restored_server_answers_a_later_one() {
+        let score = || json!([{ "op": "patch", "id": R, "values": { "score": 1 } }]);
+        let note = || json!([{ "op": "patch", "id": R, "values": { "note": "x" } }]);
+        for (label, folded) in [
+            ("answered before the hold", false),
+            ("answered while held", true),
         ] {
             let conn = copy();
-            row(&conn, R, 1, TEN);
-            conn.execute(
-                "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
-                 VALUES (1, 'w', 'write_rows', 'item', 'steps', 'w', '{}', 1, 'at')",
-                [],
-            )
-            .unwrap();
-            let op = row_writes::Op::Patch {
-                id: R.into(),
-                values: json!({ "extra": extra }).as_object().cloned().unwrap(),
-            };
-            row_writes::record_laid(&conn, "w", 1, "item", "steps", &[op], "at").unwrap();
+            server_row(&conn, R, json!({ "name": "Ada", "score": 1 }), TEN);
+            let first = queued(&conn, "w1", 1, score(), true);
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "score": 1 })) })];
+            keep_receipts(&conn, &first, "b1", TEN, &results, true).unwrap();
+            conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
+                .unwrap();
+            let second = queued(&conn, "w2", 2, note(), true);
+            // The restored server took the second write onto the backup's row, which lacks `score`.
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "note": "x" })) })];
+            if folded {
+                hold_copy(&conn).unwrap();
+                keep_receipts(&conn, &second, "b2", LATER, &results, false).unwrap();
+                fold(&conn, &second, Some(LATER), &results).unwrap();
+            } else {
+                keep_receipts(&conn, &second, "b2", LATER, &results, true).unwrap();
+                row_writes::taken(
+                    &conn,
+                    "item",
+                    "steps",
+                    Some("b2"),
+                    &[row_writes::Taken {
+                        write: &second,
+                        results: &results,
+                    }],
+                )
+                .unwrap();
+                hold_copy(&conn).unwrap();
+            }
+            conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
+                .unwrap();
+            conn.execute("DELETE FROM table_rows", []).unwrap();
+            server_row(&conn, R, json!({ "name": "Ada", "note": "x" }), LATER);
+            keep_lost(&conn, "item", "steps").unwrap();
+            assert_eq!(
+                kept(&conn).first().map(|kept| kept.3.clone()),
+                Some(json!([{ "op": "patch", "id": R, "values": { "note": "x", "score": 1 } }])),
+                "{label}"
+            );
+
+            // The witness: a server row holding both columns shows the outcome.
+            let conn = copy();
+            server_row(&conn, R, json!({ "name": "Ada" }), TEN);
+            let first = queued(&conn, "w1", 1, score(), true);
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "score": 1 })) })];
+            keep_receipts(&conn, &first, "b1", TEN, &results, true).unwrap();
+            let second = queued(&conn, "w2", 2, note(), true);
+            let results = [json!({ "id": R, "outcome": "patched",
+                "fingerprint": print(json!({ "name": "Ada", "score": 1, "note": "x" })) })];
+            keep_receipts(&conn, &second, "b2", LATER, &results, true).unwrap();
+            conn.execute_batch("UPDATE queue SET verdict = 'accepted'; DELETE FROM rows_laid;")
+                .unwrap();
             hold_copy(&conn).unwrap();
             conn.execute("DELETE FROM table_rows", []).unwrap();
-            let held = json!({ "count": 1, "extra": server });
-            server_row(&conn, R, held, LATER);
+            server_row(
+                &conn,
+                R,
+                json!({ "name": "Ada", "score": 1.0, "note": "x" }),
+                LATER,
+            );
             keep_lost(&conn, "item", "steps").unwrap();
-            assert_eq!(kept(&conn).len(), expected, "{label}");
+            assert!(kept(&conn).is_empty(), "{label}");
         }
     }
 
     #[test]
-    fn a_copy_written_with_a_number_spelled_another_way_is_still_compared_by_value() {
+    fn a_row_is_compared_by_fingerprint_whatever_spelling_its_numbers_take() {
         for (label, server, expected) in [
             ("the same value", json!({ "count": 1, "extra": 1 }), 0),
             ("another value", json!({ "count": 1, "extra": 2 }), 1),
         ] {
             let conn = copy();
-            row(&conn, R, 1, TEN);
+            server_row(&conn, R, json!({ "count": 1.0, "extra": 1.0 }), TEN);
+            answered_put(&conn, R, json!({ "count": 1.0, "extra": 1.0 }));
             hold_copy(&conn).unwrap();
-            conn.execute(
-                "UPDATE held_rows SET body = '{\"count\":1.0,\"extra\":1.0}', updated_at = ?1",
-                [LATER],
-            )
-            .unwrap();
             conn.execute("DELETE FROM table_rows", []).unwrap();
             server_row(&conn, R, server, LATER);
             keep_lost(&conn, "item", "steps").unwrap();
@@ -904,36 +1312,29 @@ mod tests {
     }
 
     #[test]
-    fn a_row_set_aside_where_no_restore_was_found_is_judged_by_its_time_alone() {
+    fn an_answer_kept_with_no_fingerprint_is_judged_by_its_time_alone() {
         let mine = json!({ "count": 2, "note": "mine" });
         let theirs = json!({ "count": 2, "note": "theirs" });
-        for how in ["an expiry", "a check before a hydration"] {
-            let conn = copy();
-            server_row(&conn, "a", mine.clone(), LATER);
-            receipt(&conn, "a", LATER, false, false);
-            match how {
-                "an expiry" => crate::reach::expire(&conn).unwrap(),
-                _ => hold_unseen(&conn).unwrap(),
+        for how in ["an expiry", "a check before a hydration", "a found restore"] {
+            for (at, expected) in [(LATER, Vec::new()), (BEFORE, vec![mine.clone()])] {
+                let conn = copy();
+                server_row(&conn, "a", mine.clone(), LATER);
+                receipt(&conn, "a", LATER, false, false);
+                match how {
+                    "an expiry" => crate::reach::expire(&conn).unwrap(),
+                    "a check before a hydration" => hold_unseen(&conn).unwrap(),
+                    _ => hold_copy(&conn).unwrap(),
+                }
+                conn.execute("DELETE FROM table_rows", []).unwrap();
+                server_row(&conn, "a", theirs.clone(), at);
+                keep_lost(&conn, "item", "steps").unwrap();
+                let values: Vec<Value> = kept(&conn)
+                    .into_iter()
+                    .map(|kept| kept.3[0]["values"].clone())
+                    .collect();
+                assert_eq!(values, expected, "{how}, the server's row at {at}");
             }
-            conn.execute("DELETE FROM table_rows", []).unwrap();
-            server_row(&conn, "a", theirs.clone(), LATER);
-            keep_lost(&conn, "item", "steps").unwrap();
-            assert_eq!(kept(&conn), Vec::new(), "{how}");
         }
-
-        // The witness: rows a found restore set aside are judged by their values too, so the column the restored server lost is kept.
-        let conn = copy();
-        server_row(&conn, "a", mine.clone(), LATER);
-        receipt(&conn, "a", LATER, false, false);
-        hold_copy(&conn).unwrap();
-        crate::reach::expire(&conn).unwrap();
-        conn.execute("DELETE FROM table_rows", []).unwrap();
-        server_row(&conn, "a", theirs, LATER);
-        keep_lost(&conn, "item", "steps").unwrap();
-        assert_eq!(
-            kept(&conn).first().map(|kept| kept.3.clone()),
-            Some(json!([{ "op": "put", "id": "a", "values": mine }]))
-        );
     }
 
     #[test]
@@ -1002,10 +1403,14 @@ mod tests {
             let seen = batch_seen(&conn, "early").unwrap();
             let created = [json!({ "id": R, "outcome": "created" })];
             keep_receipts(&conn, &write, "early", LATER, &created, seen).unwrap();
-            let left: i64 = conn
-                .query_row("SELECT COUNT(*) FROM row_receipts", [], |row| row.get(0))
+            let left: Vec<bool> = conn
+                .prepare("SELECT seen FROM row_receipts")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
                 .unwrap();
-            assert_eq!(left, 0, "{state}");
+            assert_eq!(left, vec![true], "{state}");
         }
 
         // The witness: with no row write waiting on its answer, an event is another writer's, and nothing is taken as seen.
@@ -1015,6 +1420,135 @@ mod tests {
         let event = rows_event("theirs", json!([{ "id": "a", "values": { "count": 1 } }]));
         store::restored::receipts_seen(&conn, "rows.changed", &event).unwrap();
         assert!(!batch_seen(&conn, "theirs").unwrap());
+    }
+
+    fn undo(conn: &Connection, id: &str, seq: i64) -> QueuedWrite {
+        conn.execute(
+            "INSERT INTO queue (seq, id, kind, item_id, row_table, idempotency_key, payload, sent, queued_at)
+             VALUES (?1, ?2, 'undo_rows', 'item', 'steps', ?2, '{\"batch\":\"b\"}', 1, 'at')",
+            params![seq, id],
+        )
+        .unwrap();
+        store::queued_write(conn, id).unwrap().unwrap()
+    }
+
+    #[test]
+    fn the_final_outcome_of_a_rows_writes_is_kept_an_undo_counted() {
+        let (a, b, e, f) = (
+            "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f7a",
+            "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f7b",
+            "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f7e",
+            "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f7f",
+        );
+        for undone in [true, false] {
+            let conn = copy();
+            let mut seq = 0;
+            let answer = |conn: &Connection, write: QueuedWrite, results: Value| {
+                let results = results.as_array().unwrap().clone();
+                keep_receipts(conn, &write, &write.id, LATER, &results, true).unwrap();
+            };
+            let mut write = |conn: &Connection, ops: Value| {
+                seq += 1;
+                queued(conn, &format!("w{seq}"), seq, ops, true)
+            };
+            let w = write(
+                &conn,
+                json!([
+                    { "op": "patch", "id": a, "values": { "note": "one" } },
+                    { "op": "patch", "id": b, "values": { "note": "gone" } },
+                ]),
+            );
+            answer(
+                &conn,
+                w,
+                json!([
+                    { "id": a, "outcome": "patched", "fingerprint": print(json!({ "count": 1, "note": "one" })) },
+                    { "id": b, "outcome": "patched", "fingerprint": print(json!({ "count": 2, "note": "gone" })) },
+                ]),
+            );
+            let w = write(&conn, json!([put(a, 10)]));
+            answer(
+                &conn,
+                w,
+                json!([{ "id": a, "outcome": "replaced", "fingerprint": print(json!({ "count": 10 })) }]),
+            );
+            let w = write(
+                &conn,
+                json!([
+                    { "op": "patch", "id": a, "values": { "note": "two" } },
+                    { "op": "delete", "id": b },
+                ]),
+            );
+            answer(
+                &conn,
+                w,
+                json!([
+                    { "id": a, "outcome": "patched", "fingerprint": print(json!({ "count": 10, "note": "two" })) },
+                    { "id": b, "outcome": "deleted" },
+                ]),
+            );
+            let w = write(
+                &conn,
+                json!([{ "op": "patch", "id": e, "values": { "count": 30 } }]),
+            );
+            answer(
+                &conn,
+                w,
+                json!([{ "id": e, "outcome": "patched", "fingerprint": print(json!({ "count": 30 })) }]),
+            );
+            let w = write(&conn, json!([put(f, 6)]));
+            answer(
+                &conn,
+                w,
+                json!([{ "id": f, "outcome": "created", "fingerprint": print(json!({ "count": 6 })) }]),
+            );
+            if undone {
+                answer(
+                    &conn,
+                    undo(&conn, "u1", 90),
+                    json!([
+                        { "id": e, "outcome": "replaced", "version": 9, "fingerprint": print(json!({ "count": 3 })), "values": { "count": 3 } },
+                    ]),
+                );
+                answer(
+                    &conn,
+                    undo(&conn, "u2", 91),
+                    json!([
+                        { "id": f, "outcome": "deleted", "version": null, "fingerprint": null, "values": null },
+                    ]),
+                );
+            }
+            conn.execute("DELETE FROM rows_laid", []).unwrap();
+            filled(&conn, &[]);
+            server_row(&conn, a, json!({ "count": 10, "note": "two" }), LATER);
+            if undone {
+                server_row(&conn, e, json!({ "count": 3 }), LATER);
+            } else {
+                server_row(&conn, e, json!({ "count": 30 }), LATER);
+                server_row(&conn, f, json!({ "count": 6 }), LATER);
+            }
+            hold_copy(&conn).unwrap();
+
+            filled(&conn, &[]);
+            server_row(&conn, a, json!({ "count": 1 }), BEFORE);
+            server_row(&conn, b, json!({ "count": 2 }), BEFORE);
+            server_row(&conn, e, json!({ "count": 3 }), BEFORE);
+            keep_lost(&conn, "item", "steps").unwrap();
+            let mut expected = vec![
+                json!({ "op": "put", "id": a, "values": { "count": 10, "note": "two" } }),
+                json!({ "op": "delete", "id": b }),
+            ];
+            if !undone {
+                // The witness: the writes an undo reversed are kept where nothing counts it.
+                expected.push(json!({ "op": "patch", "id": e, "values": { "count": 30 } }));
+                expected.push(put(f, 6));
+            }
+            assert_eq!(
+                kept(&conn).first().map(|kept| kept.3.clone()),
+                Some(Value::Array(expected)),
+                "undone {undone}"
+            );
+        }
     }
 
     #[test]
@@ -1036,13 +1570,14 @@ mod tests {
     }
 
     #[test]
-    fn a_write_taken_while_its_table_fills_is_laid_on_the_rows_set_aside() {
+    fn a_write_taken_while_its_table_fills_is_kept_as_the_patch_it_made() {
         let conn = copy();
         conn.execute("UPDATE item_tables SET state = 'filling'", [])
             .unwrap();
         row(&conn, R, 1, TEN);
         let write = queued(&conn, "w", 1, patch_note(), true);
-        let results = [json!({ "id": R, "outcome": "patched" })];
+        let made = print(json!({ "count": 1, "note": "later" }));
+        let results = [json!({ "id": R, "outcome": "patched", "fingerprint": made })];
         row_writes::taken(
             &conn,
             "item",
@@ -1063,7 +1598,7 @@ mod tests {
         keep_lost(&conn, "item", "steps").unwrap();
         assert_eq!(
             kept(&conn).first().map(|kept| kept.3.clone()),
-            Some(noted(1))
+            Some(patch_note())
         );
     }
 
@@ -1174,22 +1709,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_is_behind_where_the_server_lacks_it_or_holds_it_earlier_or_otherwise_at_its_time() {
-        let one = json!({ "count": 1 });
-        let two = json!({ "count": 2 });
-        let none = Value::Null;
-        let held = (&one, &none, TEN);
-        assert!(!behind(held, Some((&one, &none, TEN))));
-        assert!(!behind(held, Some((&two, &none, LATER))));
-        assert!(behind(held, None));
-        assert!(behind(held, Some((&two, &none, BEFORE))));
-        assert!(behind(held, Some((&two, &none, TEN))));
-        assert!(behind(held, Some((&one, &json!(["ref"]), TEN))));
-        assert!(behind(held, Some((&one, &none, "not a time"))));
-    }
-
-    #[test]
-    fn a_receipt_is_kept_for_each_row_changed_or_removed_until_its_own_event_shows_it() {
+    fn a_receipt_is_kept_for_each_row_changed_or_removed_and_seen_once_its_own_event_shows_it() {
         let conn = copy();
         waiting(&conn, "write", 1, None, "a");
         let write = store::queued_write(&conn, "write").unwrap().unwrap();
@@ -1221,7 +1741,10 @@ mod tests {
         }))
         .unwrap();
         seen_by(&conn, &event).unwrap();
-        assert_eq!(receipts(&conn), vec![("b".into(), true, true)]);
+        assert_eq!(
+            receipts(&conn),
+            vec![("a".into(), false, true), ("b".into(), true, true)]
+        );
 
         keep_receipts(
             &conn,
@@ -1232,11 +1755,63 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(receipts(&conn), vec![("b".into(), false, false)]);
+        assert_eq!(
+            receipts(&conn),
+            vec![("a".into(), false, true), ("b".into(), false, false)]
+        );
 
         conn.execute("DELETE FROM row_receipts", []).unwrap();
         keep_receipts(&conn, &write, "late", LATER, &results, true).unwrap();
-        assert_eq!(receipts(&conn), vec![("b".into(), true, true)]);
+        assert_eq!(
+            receipts(&conn),
+            vec![("a".into(), false, true), ("b".into(), true, true)]
+        );
+    }
+
+    #[test]
+    fn a_row_this_device_wrote_twice_is_judged_lost_by_its_last_answer_alone() {
+        use crate::scripted::{Scripted, certified, json as answer};
+        let (first, last) = (json!({ "count": 1 }), json!({ "count": 2 }));
+        for (held, expected) in [(last.clone(), false), (first.clone(), true)] {
+            let server = Scripted::start();
+            let core = crate::stop_tests::copy(&server);
+            {
+                let conn = core.conn().unwrap();
+                store::upsert_item(
+                    &conn,
+                    &store::testing::note("item", "T", "", BEFORE),
+                    None,
+                    &marfa_rules::catalog::Indexing::default(),
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO item_tables (item_id, name, state) VALUES ('item', 'steps', 'whole')",
+                    [],
+                )
+                .unwrap();
+                for (seq, values) in [(1, &first), (2, &last)] {
+                    let write = queued(&conn, &format!("w{seq}"), seq, json!([put(R, seq)]), true);
+                    let results = [
+                        json!({ "id": R, "outcome": "replaced", "fingerprint": print(values.clone()) }),
+                    ];
+                    keep_receipts(&conn, &write, &format!("b{seq}"), TEN, &results, false).unwrap();
+                }
+            }
+            let page = json!({ "data": [{
+                "id": R, "values": held, "updated_at": LATER, "version": 7,
+                "fingerprint": print(held.clone()),
+            }] });
+            server.on(
+                "/items/item/tables/steps/rows",
+                vec![certified(answer(200, &page.to_string()))],
+            );
+            let stop = AtomicBool::new(false);
+            assert_eq!(
+                lost(&core, core.http().unwrap(), &stop, i64::MAX).unwrap(),
+                expected,
+                "the server holds {held}"
+            );
+        }
     }
 
     #[test]
@@ -1298,11 +1873,13 @@ mod tests {
     #[test]
     fn a_table_filled_again_keeps_each_row_the_server_lost_and_nothing_it_holds() {
         let conn = copy();
-        for (id, count) in [("same", 1), ("behind", 2), ("gone", 3), ("moved", 4)] {
+        for (id, count) in [("same", 1), ("behind", 2), ("gone", 3), ("theirs", 4)] {
             row(&conn, id, count, TEN);
         }
+        answered_put(&conn, "same", json!({ "count": 1 }));
+        answered_put(&conn, "behind", json!({ "count": 2 }));
         receipt(&conn, "removed", TEN, true, true);
-        receipt(&conn, "made-again", TEN, true, true);
+        receipt(&conn, "removed-too", TEN, true, true);
         hold_copy(&conn).unwrap();
 
         filled(
@@ -1310,9 +1887,8 @@ mod tests {
             &[
                 ("same", 1, TEN),
                 ("behind", 0, BEFORE),
-                ("moved", 5, LATER),
+                ("theirs", 5, LATER),
                 ("removed", 6, BEFORE),
-                ("made-again", 7, LATER),
             ],
         );
         keep_lost(&conn, "item", "steps").unwrap();
@@ -1325,13 +1901,22 @@ mod tests {
                 json!([
                     put("behind", 2),
                     put("gone", 3),
-                    { "op": "delete", "id": "removed", "version": 1 },
+                    { "op": "delete", "id": "removed" },
                 ])
             )]
         );
+        assert_eq!(
+            bases_of(&conn),
+            vec![
+                ("behind".into(), 1, print(json!({ "count": 0 }))),
+                ("gone".into(), 0, None),
+                ("removed".into(), 1, print(json!({ "count": 6 }))),
+            ]
+        );
         let left: i64 = conn
             .query_row(
-                "SELECT (SELECT COUNT(*) FROM held_rows) + (SELECT COUNT(*) FROM held_tables)",
+                "SELECT (SELECT COUNT(*) FROM held_rows) + (SELECT COUNT(*) FROM held_tables)
+                      + (SELECT COUNT(*) FROM held_outcomes)",
                 [],
                 |row| row.get(0),
             )
@@ -1344,6 +1929,7 @@ mod tests {
         let conn = copy();
         row(&conn, "a", 1, TEN);
         row(&conn, "b", 2, TEN);
+        answered_put(&conn, "a", json!({ "count": 1 }));
         hold_copy(&conn).unwrap();
         let held = |conn: &Connection| -> Vec<(String, String)> {
             conn.prepare("SELECT id, body FROM held_rows ORDER BY id")

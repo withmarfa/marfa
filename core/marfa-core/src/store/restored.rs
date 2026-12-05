@@ -11,6 +11,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) const RECEIPTS_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+/// What a write was made from (`device/receipt-keeps-base`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Base {
+    Absent,
+    Proven { version: i64, fingerprint: String },
+    Unproven,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Receipt {
     pub(crate) write_id: String,
@@ -21,6 +29,9 @@ pub(crate) struct Receipt {
     pub(crate) removal: bool,
     pub(crate) answered_at: i64,
     pub(crate) seen: bool,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) kind: Option<WriteKind>,
+    pub(crate) base: Base,
 }
 
 impl Receipt {
@@ -29,6 +40,27 @@ impl Receipt {
             version: self.version?,
             updated_at: self.updated_at.clone().unwrap_or_default(),
         })
+    }
+
+    /// A restore or a transition moves no version, so it keeps the state it set alone.
+    pub(crate) fn moves_state(&self) -> bool {
+        matches!(
+            self.kind,
+            Some(WriteKind::RestoreItem | WriteKind::TransitionItem)
+        )
+    }
+
+    /// The version and fingerprint the answer gave, where it gave both.
+    pub(crate) fn answered(&self) -> Option<(i64, &str)> {
+        Some((self.version?, self.fingerprint.as_deref()?))
+    }
+
+    /// `answered`, for a write that made the version rather than kept it.
+    pub(crate) fn content_answered(&self) -> Option<(i64, &str)> {
+        if self.moves_state() || self.removal {
+            return None;
+        }
+        self.answered()
     }
 }
 
@@ -61,39 +93,46 @@ pub(crate) fn keep_receipt(
     answer: Option<&str>,
 ) -> Result<(), CoreError> {
     let answered = answer.and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
-    let named = |key: &str| {
-        let row = answered.as_ref()?.get(key)?;
-        Some((
-            row.get("id")?.as_str()?.to_string(),
-            row.get("version")?.as_i64()?,
-            row.get("updated_at")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-        ))
-    };
+    let named = |key: &str| answered_row(answered.as_ref()?.get(key)?, key);
     let binned = moved_to(row) == Some(ItemState::Trashed.as_str());
-    let (subject, id, version, updated_at, removal) = match row.kind {
+    let (subject, id, version, updated_at, removal, fingerprint) = match row.kind {
         WriteKind::CreateItem
         | WriteKind::UpdateItem
         | WriteKind::RestoreItem
         | WriteKind::TransitionItem => match named("item") {
-            Some((id, version, at)) => (Subject::Item, id, Some(version), at, binned),
+            Some((id, version, at, print)) => (Subject::Item, id, Some(version), at, binned, print),
             None => return Ok(()),
         },
         WriteKind::CreateEdge | WriteKind::UpdateEdge => match named("edge") {
-            Some((id, version, at)) => (Subject::Edge, id, Some(version), at, false),
+            Some((id, version, at, print)) => (Subject::Edge, id, Some(version), at, false, print),
             None => return Ok(()),
         },
         WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
         {
-            (Some(id), Some(version)) => (Subject::Item, id.clone(), Some(version), None, true),
+            (Some(id), Some(version)) => {
+                (Subject::Item, id.clone(), Some(version), None, true, None)
+            }
             _ => return Ok(()),
         },
         WriteKind::DeleteEdge => match &row.edge_id {
-            Some(id) => (Subject::Edge, id.clone(), None, None, true),
+            Some(id) => (Subject::Edge, id.clone(), None, None, true, None),
             None => return Ok(()),
         },
         _ => return Ok(()),
+    };
+    let base = if matches!(row.kind, WriteKind::CreateItem | WriteKind::CreateEdge) {
+        Base::Absent
+    } else {
+        match (
+            row.base_version,
+            super::queue::base_fingerprint(conn, &row.id)?,
+        ) {
+            (Some(version), Some(fingerprint)) => Base::Proven {
+                version,
+                fingerprint,
+            },
+            _ => Base::Unproven,
+        }
     };
     let now = now_millis();
     let_go_of_old(conn, now)?;
@@ -105,45 +144,136 @@ pub(crate) fn keep_receipt(
     }
     keep(
         conn,
-        &row.id,
-        subject,
-        &id,
-        version,
-        updated_at.as_deref(),
-        removal,
+        &Kept {
+            write_id: &row.id,
+            subject,
+            id: &id,
+            version,
+            updated_at: updated_at.as_deref(),
+            removal,
+            fingerprint: fingerprint.as_deref(),
+            kind: Some(row.kind),
+            body: Some(&row.body.to_string()),
+            base: &base,
+        },
         now,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn keep(
-    conn: &Connection,
-    write_id: &str,
+/// The id, version, time and fingerprint an answer gives a row. The fingerprint is
+/// computed from the content where the answer carries it whole, as the copy's is.
+fn answered_row(
+    row: &serde_json::Value,
+    key: &str,
+) -> Option<(String, i64, Option<String>, Option<String>)> {
+    let computed = match key {
+        "item" => serde_json::from_value::<crate::wire::WireItem>(row.clone())
+            .ok()
+            .and_then(|item| item.fingerprint()),
+        _ => serde_json::from_value::<crate::wire::WireEdge>(row.clone())
+            .ok()
+            .map(|edge| edge.fingerprint()),
+    };
+    Some((
+        row.get("id")?.as_str()?.to_string(),
+        row.get("version")?.as_i64()?,
+        row.get("updated_at")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        computed.or_else(|| {
+            row.get("fingerprint")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        }),
+    ))
+}
+
+struct Kept<'a> {
+    write_id: &'a str,
     subject: Subject,
-    id: &str,
+    id: &'a str,
     version: Option<i64>,
-    updated_at: Option<&str>,
+    updated_at: Option<&'a str>,
     removal: bool,
-    now: i64,
-) -> Result<(), CoreError> {
+    fingerprint: Option<&'a str>,
+    kind: Option<WriteKind>,
+    body: Option<&'a str>,
+    base: &'a Base,
+}
+
+fn keep(conn: &Connection, kept: &Kept<'_>, now: i64) -> Result<(), CoreError> {
+    let (base, base_version, base_fingerprint) = match kept.base {
+        Base::Absent => ("absent", None, None),
+        Base::Proven {
+            version,
+            fingerprint,
+        } => ("proven", Some(*version), Some(fingerprint.as_str())),
+        Base::Unproven => ("unproven", None, None),
+    };
     conn.prepare_cached(
-        "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal, answered_at, seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+        "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+                                      fingerprint, kind, body, base, base_version, base_fingerprint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (write_id) DO UPDATE SET
            subject = excluded.subject, id = excluded.id, version = excluded.version,
            updated_at = excluded.updated_at, removal = excluded.removal,
-           answered_at = excluded.answered_at, seen = 0",
+           answered_at = excluded.answered_at, seen = 0, fingerprint = excluded.fingerprint,
+           kind = excluded.kind, body = excluded.body, base = excluded.base,
+           base_version = excluded.base_version, base_fingerprint = excluded.base_fingerprint",
     )?
     .execute(params![
-        write_id,
-        subject_name(subject),
-        id,
-        version,
-        updated_at,
-        removal,
-        now
+        kept.write_id,
+        subject_name(kept.subject),
+        kept.id,
+        kept.version,
+        kept.updated_at,
+        kept.removal,
+        now,
+        kept.fingerprint,
+        kept.kind.map(WriteKind::as_str),
+        kept.body,
+        base,
+        base_version,
+        base_fingerprint,
     ])?;
     Ok(())
+}
+
+/// The fingerprint of `version` of a row as the copy holds it, or as the server answered this device's own write at it.
+pub(crate) fn fingerprint_at(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
+    let held = match subject {
+        Subject::Item => match beneath_item(conn, id)? {
+            Some(item) => Some(item),
+            None => super::reads::items_by_ids(conn, std::slice::from_ref(&id.to_string()))?.pop(),
+        }
+        .filter(|item| item.version == version)
+        .and_then(|item| item.fingerprint()),
+        Subject::Edge => match beneath_edge(conn, id)? {
+            Some(edge) => Some(edge),
+            None => super::reads::edge_by_id(conn, id)?,
+        }
+        .filter(|edge| edge.version == version)
+        .map(|edge| edge.fingerprint()),
+    };
+    if held.is_some() {
+        return Ok(held);
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT fingerprint FROM answer_receipts
+              WHERE subject = ?1 AND id = ?2 AND version = ?3 AND removal = 0
+                AND fingerprint IS NOT NULL
+              ORDER BY answered_at DESC LIMIT 1",
+        )?
+        .query_row(params![subject_name(subject), id, version], |row| {
+            row.get(0)
+        })
+        .optional()?)
 }
 
 fn let_go_of_old(conn: &Connection, now: i64) -> Result<(), CoreError> {
@@ -163,7 +293,22 @@ pub(crate) fn keep_missing(
     let now = now_millis();
     let_go_of_old(conn, now)?;
     let write_id = format!("missing {} {id}", subject_name(subject));
-    keep(conn, &write_id, subject, id, None, None, false, now)?;
+    keep(
+        conn,
+        &Kept {
+            write_id: &write_id,
+            subject,
+            id,
+            version: None,
+            updated_at: None,
+            removal: false,
+            fingerprint: None,
+            kind: None,
+            body: None,
+            base: &Base::Unproven,
+        },
+        now,
+    )?;
     Ok(true)
 }
 
@@ -248,14 +393,16 @@ pub(crate) fn receipts_seen(
     if let Some(rows) = &payload.rows {
         return crate::restored_rows::seen_by(conn, rows);
     }
-    let (subject, carried) = match (&payload.item, &payload.edge) {
+    let (subject, carried, fingerprint) = match (&payload.item, &payload.edge) {
         (Some(item), _) => (
             Subject::Item,
             (item.id.as_str(), item.version, item.updated_at.as_str()),
+            item.fingerprint(),
         ),
         (None, Some(edge)) => (
             Subject::Edge,
             (edge.id.as_str(), edge.version, edge.updated_at.as_str()),
+            Some(edge.fingerprint()),
         ),
         (None, None) => return Ok(()),
     };
@@ -268,7 +415,7 @@ pub(crate) fn receipts_seen(
     let removed = gone || kind == "item.trashed";
     for receipt in receipts_where(
         conn,
-        "WHERE subject = ?1 AND id = ?2",
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
         params![subject_name(subject), id],
     )? {
         if receipt.removal {
@@ -286,16 +433,57 @@ pub(crate) fn receipts_seen(
                 )?
                 .execute(params![receipt.write_id, updated_at])?;
             }
-        } else if gone
-            || receipt
-                .stamp()
-                .is_none_or(|taken| !taken.later_than(&event))
-        {
-            conn.prepare_cached("DELETE FROM answer_receipts WHERE write_id = ?1")?
-                .execute([&receipt.write_id])?;
+            continue;
+        }
+        // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
+        let at_or_after = receipt
+            .stamp()
+            .is_none_or(|taken| !taken.later_than(&event));
+        let shown = gone
+            || match receipt.answered() {
+                Some((at, print)) if !receipt.moves_state() => {
+                    at == version && fingerprint.as_deref() == Some(print)
+                }
+                Some((at, print)) => {
+                    at == version && fingerprint.as_deref() == Some(print) && at_or_after
+                }
+                None => at_or_after,
+            };
+        if shown {
+            mark_seen(conn, &receipt.write_id)?;
         }
     }
     Ok(())
+}
+
+fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE answer_receipts SET seen = 1 WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
+}
+
+/// An edge write a later write of this device to the same edge followed is held where that one is, so only the latest is read (`device/lost-edge-write`).
+pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Result<bool, CoreError> {
+    if receipt.subject != Subject::Edge {
+        return Ok(false);
+    }
+    let followed = conn
+        .prepare_cached(
+            "SELECT 1 FROM answer_receipts
+              WHERE subject = 'edge' AND id = ?1 AND write_id <> ?2
+                AND (answered_at > ?3 OR (answered_at = ?3 AND write_id > ?2))
+              LIMIT 1",
+        )?
+        .query_row(
+            params![receipt.id, receipt.write_id, receipt.answered_at],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if followed {
+        mark_seen(conn, &receipt.write_id)?;
+    }
+    Ok(followed)
 }
 
 pub(crate) fn removal_read(
@@ -321,26 +509,39 @@ fn receipts_where(
     bound: impl rusqlite::Params,
 ) -> Result<Vec<Receipt>, CoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT write_id, subject, id, version, updated_at, removal, answered_at, seen
+        "SELECT write_id, subject, id, version, updated_at, removal, answered_at, seen,
+                fingerprint, kind, base, base_version, base_fingerprint
            FROM answer_receipts {clause}"
     ))?;
     let rows = statement
         .query_map(bound, |row| {
             Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, bool>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, bool>(7)?,
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, bool>(7)?,
+                ),
+                (
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<i64>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                ),
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     rows.into_iter()
         .map(
-            |(write_id, subject, id, version, updated_at, removal, answered_at, seen)| {
+            |(
+                (write_id, subject, id, version, updated_at, removal, answered_at, seen),
+                (fingerprint, kind, base, base_version, base_fingerprint),
+            )| {
                 Ok(Receipt {
                     write_id,
                     subject: subject_named(&subject)?,
@@ -350,10 +551,41 @@ fn receipts_where(
                     removal,
                     answered_at,
                     seen,
+                    fingerprint,
+                    kind: kind.and_then(|kind| kind.parse().ok()),
+                    base: match (base.as_deref(), base_version, base_fingerprint) {
+                        (Some("absent"), _, _) => Base::Absent,
+                        (Some("proven"), Some(version), Some(fingerprint)) => Base::Proven {
+                            version,
+                            fingerprint,
+                        },
+                        _ => Base::Unproven,
+                    },
                 })
             },
         )
         .collect()
+}
+
+/// This device's answered writes to an item in the last 30 days, earliest first, shown by an event or not.
+pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>, CoreError> {
+    receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 0 AND answered_at >= ?2
+          ORDER BY answered_at, write_id",
+        params![id, now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)],
+    )
+}
+
+/// The edge receipts of this device's creates and updates in the last 30 days, the latest first.
+pub(crate) fn edge_answer(conn: &Connection, id: &str) -> Result<Option<Receipt>, CoreError> {
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = 'edge' AND id = ?1 AND removal = 0 AND answered_at >= ?2
+          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        params![id, now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)],
+    )?
+    .pop())
 }
 
 pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Receipt>, CoreError> {
@@ -384,12 +616,64 @@ pub(crate) fn set_aside(conn: &Connection, subject: Subject, id: &str) -> Result
 }
 
 pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
-    if receipt.removal {
-        conn.prepare_cached("UPDATE answer_receipts SET seen = 1 WHERE write_id = ?1")?
-            .execute([&receipt.write_id])?;
-    } else {
-        conn.prepare_cached("DELETE FROM answer_receipts WHERE write_id = ?1")?
-            .execute([&receipt.write_id])?;
+    mark_seen(conn, &receipt.write_id)?;
+    conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
+        .execute(params![subject_name(receipt.subject), receipt.id])?;
+    Ok(())
+}
+
+/// Sets aside the row an event is about to replace where the copy holds what the server answered this device's unconfirmed write with and the event does not, so the check at the stream's head compares the person's write, not the event's.
+pub(crate) fn hold_before_taking(
+    conn: &Connection,
+    payload: &EventPayload,
+) -> Result<(), CoreError> {
+    let (subject, id, version, print) = match (&payload.item, &payload.edge) {
+        (Some(item), _) => (Subject::Item, &item.id, item.version, item.fingerprint()),
+        (None, Some(edge)) => (
+            Subject::Edge,
+            &edge.id,
+            edge.version,
+            Some(edge.fingerprint()),
+        ),
+        (None, None) => return Ok(()),
+    };
+    let unconfirmed = receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0 AND removal = 0",
+        params![subject_name(subject), id],
+    )?;
+    if unconfirmed.is_empty() {
+        return Ok(());
+    }
+    // A row whose stored properties do not read holds nothing a fingerprint proves.
+    let held = match subject {
+        Subject::Item => match beneath_item(conn, id)? {
+            Some(item) => Some(item),
+            None => super::reads::items_by_ids_with(
+                conn,
+                std::slice::from_ref(id),
+                &mut super::reads::Unreadable::Keep(Default::default()),
+            )?
+            .pop(),
+        }
+        .and_then(|item| Some((item.version, item.fingerprint()?))),
+        Subject::Edge => match beneath_edge(conn, id)? {
+            Some(edge) => Some(edge),
+            None => super::reads::edge_by_id(conn, id)?,
+        }
+        .map(|edge| (edge.version, edge.fingerprint())),
+    };
+    let Some(held) = held else {
+        return Ok(());
+    };
+    if held.0 == version && Some(&held.1) == print.as_ref() {
+        return Ok(());
+    }
+    if unconfirmed
+        .iter()
+        .any(|receipt| receipt.answered() == Some((held.0, held.1.as_str())))
+    {
+        hold_named(conn, &[(subject, id.clone())])?;
     }
     Ok(())
 }
@@ -400,7 +684,6 @@ pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
 }
 
 pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError> {
-    conn.execute("DELETE FROM answer_receipts WHERE removal = 0", [])?;
     conn.execute("UPDATE answer_receipts SET seen = 1 WHERE seen = 0", [])?;
     crate::restored_rows::forget_changes(conn)
 }
@@ -412,13 +695,31 @@ pub(crate) fn event_print(kind: &str, payload: &EventPayload) -> String {
             rows.item.id, rows.table, rows.batch, rows.last_activity_at
         );
     }
+    let print = |id: &str, version: i64, at: &str, fingerprint: Option<String>| match fingerprint {
+        Some(fingerprint) => format!("{kind} {id} {version} {at} {fingerprint}"),
+        None => format!("{kind} {id} {version} {at}"),
+    };
     if let Some(item) = &payload.item {
-        return format!("{kind} {} {} {}", item.id, item.version, item.updated_at);
+        return print(&item.id, item.version, &item.updated_at, item.fingerprint());
     }
     match &payload.edge {
-        Some(edge) => format!("{kind} {} {} {}", edge.id, edge.version, edge.updated_at),
+        Some(edge) => print(
+            &edge.id,
+            edge.version,
+            &edge.updated_at,
+            Some(edge.fingerprint()),
+        ),
         None => kind.to_string(),
     }
+}
+
+/// Whether the print of the last event the copy took names the event printed now; a print kept with no fingerprint is compared without one (`device/fingerprint-missing-compared`).
+pub(crate) fn same_print(kept: &str, now: &str) -> bool {
+    kept == now
+        || now
+            .strip_prefix(kept)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .is_some_and(|print| print.starts_with("1:") && !print.contains(' '))
 }
 
 pub(crate) fn set_anchor(conn: &Connection, id: &str, print: &str) -> Result<(), CoreError> {
@@ -451,8 +752,218 @@ const META_CHECKING: &str = "restore_check";
 
 const META_RESTORE_FOUND: &str = "restore_found";
 
+const META_HELD_AT: &str = "held_states_at";
+
+// `device/restored-held-states`. The first set-aside wins: a later one may hold what a fill brought.
+fn hold_states(conn: &Connection) -> Result<(), CoreError> {
+    if super::meta_get(conn, META_HELD_AT)?.is_some() {
+        return Ok(());
+    }
+    super::meta_set(conn, META_HELD_AT, &now_millis().to_string())?;
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let trashed = conn
+        .prepare_cached(
+            "SELECT 1 FROM answer_receipts
+              WHERE subject = 'item' AND removal = 1 AND answered_at >= ?1 LIMIT 1",
+        )?
+        .query_row([floor], |_| Ok(()))
+        .optional()?;
+    if trashed.is_none() {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO held_states (id, state, updated_at)
+           SELECT items.id,
+                  coalesce(json_extract(beneath.row, '$.state'), items.state),
+                  coalesce(json_extract(beneath.row, '$.updated_at'), items.updated_at)
+             FROM items
+             LEFT JOIN beneath ON beneath.subject = 'item' AND beneath.id = items.id",
+        [],
+    )?;
+    conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO held_reaches (from_id, to_id, part)
+               SELECT edges.from_id, edges.to_id, 0 FROM edges {CASCADES}
+               UNION ALL
+               SELECT edges.to_id, edges.from_id, 1 FROM edges {PARTS}"
+        ),
+        [],
+    )?;
+    Ok(())
+}
+
+const CASCADES: &str = "JOIN edge_types ON edge_types.id = edges.edge_type
+  WHERE CASE WHEN json_valid(edge_types.json)
+        THEN json_extract(edge_types.json, '$.cascade_on_delete') END = 'cascade'";
+
+const PARTS: &str = "JOIN edge_types ON edge_types.id = edges.edge_type
+  WHERE CASE WHEN json_valid(edge_types.json)
+        THEN json_extract(edge_types.json, '$.cascade_on_delete') END = 'with-hosts'";
+
+pub(crate) fn release_held_states(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("DELETE FROM held_states; DELETE FROM held_reaches;")?;
+    super::meta_delete(conn, META_HELD_AT)
+}
+
+/// How this device's own trash of an item that a restored server lost goes back.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TrashBack {
+    /// `device/restored-trash-kept-out`.
+    Nothing,
+    /// `device/restored-trash-named` and `device/restored-trash-retrashed`.
+    Alone,
+    /// `device/restored-trash-reaches-kept`: a trash naming the item and each of these.
+    Named(Vec<String>),
+    /// `device/restored-delete-transition`.
+    Whole,
+}
+
+pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreError> {
+    let alone = super::trashed_alone(conn, id)?;
+    // A comparison that set nothing aside judges by the copy as it stands.
+    hold_states(conn)?;
+    let taken_at = super::meta_get(conn, META_HELD_AT)?
+        .and_then(|at| at.parse::<i64>().ok())
+        .unwrap_or(i64::MAX);
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let receipt = receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND answered_at >= ?2
+          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        params![id, floor],
+    )?
+    .pop();
+    let whole = if alone {
+        TrashBack::Alone
+    } else {
+        TrashBack::Whole
+    };
+    let Some(receipt) = receipt.filter(|receipt| receipt.answered_at <= taken_at) else {
+        return Ok(whole);
+    };
+    // No time means no event showed the trash, so by event order the copy saw nothing after it.
+    let trashed_at = receipt
+        .updated_at
+        .as_deref()
+        .and_then(|at| marfa_rules::time::read(at).ok());
+    let held = |id: &str| -> Result<Option<(bool, bool)>, CoreError> {
+        let row: Option<(String, String)> = conn
+            .prepare_cached("SELECT state, updated_at FROM held_states WHERE id = ?1")?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        Ok(row.map(|(state, at)| {
+            let later = trashed_at.is_some_and(|trashed_at| {
+                marfa_rules::time::read(&at).is_ok_and(|changed| changed > trashed_at)
+            });
+            (state == ItemState::Trashed.as_str(), later)
+        }))
+    };
+    match held(id)? {
+        Some((false, _)) => return Ok(TrashBack::Nothing),
+        Some((true, true)) => return Ok(TrashBack::Alone),
+        _ if alone => return Ok(TrashBack::Alone),
+        _ => {}
+    }
+    let mut children = conn.prepare(&format!(
+        "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 0
+         UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1"
+    ))?;
+    let mut parts = conn.prepare(&format!(
+        "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 1
+         UNION SELECT edges.from_id FROM edges {PARTS} AND edges.to_id = ?1"
+    ))?;
+    let mut hosts = conn.prepare(&format!(
+        "SELECT from_id FROM held_reaches WHERE to_id = ?1 AND part = 1
+         UNION SELECT edges.to_id FROM edges {PARTS} AND edges.from_id = ?1"
+    ))?;
+    let ids =
+        |statement: &mut rusqlite::Statement<'_>, id: &str| -> Result<Vec<String>, CoreError> {
+            Ok(statement
+                .query_map([id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?)
+        };
+    let mut judged: HashSet<String> = HashSet::from([id.to_string()]);
+    let mut going: HashSet<String> = HashSet::from([id.to_string()]);
+    let mut taken = Vec::new();
+    let mut waiting: Vec<String> = Vec::new();
+    let mut next = vec![id.to_string()];
+    let mut kept = false;
+    loop {
+        while let Some(at) = next.pop() {
+            for child in ids(&mut children, &at)? {
+                waiting.retain(|part| *part != child);
+                if !judged.insert(child.clone()) {
+                    continue;
+                }
+                if matches!(held(&child)?, Some((false, true))) || leaving_bin(conn, &child)? {
+                    kept = true;
+                    continue;
+                }
+                going.insert(child.clone());
+                taken.push(child.clone());
+                next.push(child);
+            }
+            for part in ids(&mut parts, &at)? {
+                if !judged.contains(&part) && !waiting.contains(&part) {
+                    waiting.push(part);
+                }
+            }
+        }
+        // A part goes only with every host (`edges/parts-trash`).
+        let mut ready = Vec::new();
+        for part in &waiting {
+            let mut all = true;
+            for host in ids(&mut hosts, part)? {
+                if !going.contains(&host) && !binned_there(conn, &host)? {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                ready.push(part.clone());
+            }
+        }
+        if ready.is_empty() {
+            break;
+        }
+        waiting.retain(|part| !ready.contains(part));
+        for part in ready {
+            judged.insert(part.clone());
+            if matches!(held(&part)?, Some((false, true))) || leaving_bin(conn, &part)? {
+                kept = true;
+                continue;
+            }
+            going.insert(part.clone());
+            taken.push(part.clone());
+            next.push(part);
+        }
+    }
+    Ok(if kept { TrashBack::Named(taken) } else { whole })
+}
+
+fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    let state: Option<String> = conn
+        .prepare_cached("SELECT state FROM items WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    Ok(state.as_deref() == Some(ItemState::Trashed.as_str()))
+}
+
+fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(super::queue::waiting_writes_for_item(conn, id)?
+        .iter()
+        .rev()
+        .find_map(|row| match row.kind {
+            WriteKind::RestoreItem => Some(true),
+            WriteKind::DeleteItem | WriteKind::TrashNamedItem => Some(false),
+            _ => moved_to(row).map(|state| state != ItemState::Trashed.as_str()),
+        })
+        .unwrap_or(false))
+}
+
 /// Sets aside what the copy holds as the server last answered it, before the copy is cleared.
 pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
+    hold_states(conn)?;
     let ids: Vec<String> = conn
         .prepare("SELECT id FROM items WHERE read_only = 0 AND type NOT LIKE 'system.%'")?
         .query_map([], |row| row.get(0))?
@@ -470,6 +981,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.
 pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
+    hold_states(conn)?;
     if restore_held(conn)? {
         return Ok(());
     }
@@ -480,6 +992,35 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
     hold_named(conn, &named)?;
     crate::restored_rows::hold_unseen(conn)?;
     super::meta_set(conn, META_CHECKING, "true")
+}
+
+/// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last write to it in the last 30 days, before a fill in place replaces it.
+pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
+    hold_states(conn)?;
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let last: Vec<(String, i64, String)> = conn
+        .prepare_cached(
+            "SELECT id, version, fingerprint FROM (
+               SELECT id, version, fingerprint,
+                      row_number() OVER (PARTITION BY id ORDER BY answered_at DESC, write_id DESC) AS n
+                 FROM answer_receipts
+                WHERE subject = 'item' AND removal = 0 AND answered_at >= ?1
+                  AND version IS NOT NULL AND fingerprint IS NOT NULL)
+              WHERE n = 1",
+        )?
+        .query_map([floor], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut ids = Vec::new();
+    for (id, version, print) in last {
+        let Some(item) = super::reads::items_by_ids(conn, std::slice::from_ref(&id))?.pop() else {
+            continue;
+        };
+        let held = beneath_item(conn, &id)?.unwrap_or(item);
+        if held.version == version && held.fingerprint().as_deref() == Some(print.as_str()) {
+            ids.push((Subject::Item, id));
+        }
+    }
+    hold_named(conn, &ids)
 }
 
 pub(crate) fn restore_held(conn: &Connection) -> Result<bool, CoreError> {
@@ -627,6 +1168,7 @@ pub(crate) fn follow_nothing(conn: &Connection, id: &str) -> Result<(), CoreErro
 
 pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
+    release_held_states(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }
@@ -1044,4 +1586,261 @@ mod tests {
         forget_anchor(&conn).unwrap();
         assert_eq!(anchor(&conn).unwrap(), None);
     }
+}
+
+/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it.
+pub(crate) fn own_state_change(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<(ItemState, String)>, CoreError> {
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let found: Option<(String, Option<String>, Option<String>)> = conn
+        .prepare_cached(
+            "SELECT kind, body, updated_at FROM answer_receipts
+              WHERE subject = 'item' AND id = ?1 AND removal = 0 AND answered_at >= ?2
+                AND kind IN ('restore_item', 'transition_item')
+              ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        )?
+        .query_row(params![id, floor], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    let Some((kind, body, Some(at))) = found else {
+        return Ok(None);
+    };
+    let state = if kind == "restore_item" {
+        ItemState::Active
+    } else {
+        let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("{}"))?;
+        match body.get("state").and_then(serde_json::Value::as_str) {
+            Some(state) => state.parse()?,
+            None => return Ok(None),
+        }
+    };
+    Ok(Some((state, at)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Kept,
+    Exact,
+    Merge,
+    Copy,
+    Create,
+    Refused,
+    Gone,
+    Occupied,
+    /// Released with a base the server has not proven: decided from a fresh read.
+    Unproven,
+}
+
+impl Phase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Phase::Kept => "kept",
+            Phase::Exact => "exact",
+            Phase::Merge => "merge",
+            Phase::Copy => "copy",
+            Phase::Create => "create",
+            Phase::Refused => "refused",
+            Phase::Gone => "gone",
+            Phase::Occupied => "occupied",
+            Phase::Unproven => "unproven",
+        }
+    }
+
+    fn named(name: &str) -> Result<Phase, CoreError> {
+        Ok(match name {
+            "kept" => Phase::Kept,
+            "exact" => Phase::Exact,
+            "merge" => Phase::Merge,
+            "copy" => Phase::Copy,
+            "create" => Phase::Create,
+            "refused" => Phase::Refused,
+            "gone" => Phase::Gone,
+            "occupied" => Phase::Occupied,
+            "unproven" => Phase::Unproven,
+            other => {
+                return Err(CoreError::Store(format!(
+                    "a recovery names {other:?}, which is no phase"
+                )));
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Recovery {
+    pub(crate) copy: Option<Item>,
+    pub(crate) copy_id: String,
+    /// `device/restored-original-found`: the item `details.existing_id` named.
+    pub(crate) found_id: Option<String>,
+    pub(crate) phase: Phase,
+}
+
+/// Records a write recovery queued, with the item as the copy held it for a content write.
+pub(crate) fn keep_recovery(
+    conn: &Connection,
+    write_id: &str,
+    item_id: &str,
+    held: Option<&Item>,
+) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase)
+         VALUES (?1, ?2, ?3, ?4, 'kept')
+         ON CONFLICT (write_id) DO UPDATE
+           SET copy = excluded.copy, found_id = NULL, phase = 'kept', rebased = 0",
+    )?
+    .execute(params![
+        write_id,
+        item_id,
+        held.map(serde_json::to_string).transpose()?,
+        uuid::Uuid::now_v7().to_string()
+    ])?;
+    Ok(())
+}
+
+/// An update that named a fingerprint and was refused its base as unproven is decided from a fresh read once released (`device/unproven-edit-released`).
+pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        return Ok(());
+    }
+    let Some(row) = super::queue::queued_write(conn, write_id)? else {
+        return Ok(());
+    };
+    if row.body.get("fingerprint").is_none() {
+        return Ok(());
+    }
+    keep_unproven(conn, &row)?;
+    // The edit goes under the fresh key the release gives, as a copy with a body of its own or as queued.
+    super::verdicts::mark_unsent(conn, write_id)
+}
+
+/// Keeps `row` for a release decided from a fresh read of what it names: an update with the item as the copy holds it with the edit laid on, so a copy keeps the edit whole.
+pub(crate) fn keep_unproven(conn: &Connection, row: &QueuedWrite) -> Result<(), CoreError> {
+    let Some(subject) = row.subject_id() else {
+        return Ok(());
+    };
+    let held = match (row.kind, row.item_id.as_deref()) {
+        (WriteKind::UpdateItem, Some(item_id)) => {
+            match super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() {
+                Some(mut held) => {
+                    // A later edit the server took may cover what the copy shows of it.
+                    let read: Option<serde_json::Value> = super::verdicts::read_of(conn, &row.id)?
+                        .map(|read| serde_json::from_str(&read))
+                        .transpose()?;
+                    let mut tags = held.tags.clone();
+                    super::laying::lay_write(conn, &mut held, &mut tags, row, read.as_ref())?;
+                    Some(held)
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    keep_recovery(conn, &row.id, subject, held.as_ref())?;
+    set_phase(conn, &row.id, Phase::Unproven)
+}
+
+pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
+    let found: Option<(Option<String>, String, Option<String>, String)> = conn
+        .prepare_cached(
+            "SELECT copy, copy_id, found_id, phase FROM recoveries WHERE write_id = ?1",
+        )?
+        .query_row([write_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .optional()?;
+    found
+        .map(|(copy, copy_id, found_id, phase)| {
+            Ok(Recovery {
+                copy: copy.as_deref().map(serde_json::from_str).transpose()?,
+                copy_id,
+                found_id,
+                phase: Phase::named(&phase)?,
+            })
+        })
+        .transpose()
+}
+
+pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, phase.as_str()])?;
+    Ok(())
+}
+
+/// `device/restored-original-occupied`: kept blocked, with the item the refusal named, if any.
+pub(crate) fn set_occupied(
+    conn: &Connection,
+    write_id: &str,
+    found_id: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "UPDATE recoveries SET phase = 'occupied', found_id = ?2 WHERE write_id = ?1",
+    )?
+    .execute(params![write_id, found_id])?;
+    Ok(())
+}
+
+/// `device/conflicted-copy-id-reused`: a fresh ID, recorded before the copy is asked for again.
+pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String, CoreError> {
+    let id = uuid::Uuid::now_v7().to_string();
+    conn.prepare_cached("UPDATE recoveries SET copy_id = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, id])?;
+    Ok(id)
+}
+
+/// A recovery write in a folder's store is left to the folder's own rules wherever it would become a conflicted copy, which no file is bound to.
+pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
+}
+
+/// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it.
+pub(crate) fn set_next_base(
+    conn: &Connection,
+    write_id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+    body: &serde_json::Value,
+) -> Result<(), CoreError> {
+    let next = serde_json::json!({ "version": version, "fingerprint": fingerprint, "body": body });
+    conn.prepare_cached("UPDATE recoveries SET next_base = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, next.to_string()])?;
+    Ok(())
+}
+
+/// `device/restored-lifecycle-changed-base` and `device/restored-edge-changed-base`.
+pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    let next: Option<Option<String>> = conn
+        .prepare_cached("SELECT next_base FROM recoveries WHERE write_id = ?1")?
+        .query_row([write_id], |row| row.get(0))
+        .optional()?;
+    let Some(Some(next)) = next else {
+        return Ok(());
+    };
+    let next: serde_json::Value = serde_json::from_str(&next)?;
+    let version = next["version"]
+        .as_i64()
+        .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
+    super::queue::set_base(conn, write_id, version, next["fingerprint"].as_str())?;
+    super::queue::set_payload(conn, write_id, &next["body"].to_string())?;
+    conn.prepare_cached("UPDATE recoveries SET rebased = 1, next_base = NULL WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
+}
+
+/// `device/restored-rebased-release-one`.
+pub(crate) fn rebased(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND rebased = 1")?
+        .query_row([write_id], |_| Ok(()))
+        .optional()?
+        .is_some()
+        || crate::kept_rows::rebased(conn, write_id)?)
+}
+
+pub(crate) fn forget_recovery(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
 }

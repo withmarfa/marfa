@@ -166,7 +166,7 @@ async function serverRows(): Promise<Row[]> {
     `/items/${item}/tables/table/rows?limit=1000`,
   );
   expect(answer.status, JSON.stringify(answer.error)).toBe(200);
-  return answer.data.data.map(({ fingerprint: _kept, ...row }) => row);
+  return answer.data.data;
 }
 
 async function copyRows(device: CliDevice): Promise<Row[]> {

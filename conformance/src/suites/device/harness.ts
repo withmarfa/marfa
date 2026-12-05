@@ -50,10 +50,51 @@ export const KEY = "device-fixture-key";
 
 /** Leaves a store as schema 17 held it, before its items held `restored_at`. */
 export function asStoreBeforeRestoredAt(store: string): void {
+  asStoreBeforeFingerprints(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(
-      "ALTER TABLE items DROP COLUMN restored_at; PRAGMA user_version = 17",
+      [
+        "ALTER TABLE items DROP COLUMN restored_at",
+        "PRAGMA user_version = 17",
+      ].join("; "),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** A store as a build before devices kept fingerprints left it, at schema 18. */
+export function asStoreBeforeFingerprints(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      [
+        "DROP TRIGGER queue_rows_gone",
+        `CREATE TRIGGER queue_rows_gone AFTER DELETE ON queue
+           WHEN OLD.kind = 'write_rows'
+         BEGIN
+           INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
+             SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+           DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+         END`,
+        "DROP TABLE held_outcomes",
+        "DROP TABLE row_bases",
+        "DROP TABLE held_states",
+        "DROP TABLE held_reaches",
+        "ALTER TABLE row_receipts DROP COLUMN patch",
+        "ALTER TABLE row_receipts DROP COLUMN ord",
+        "ALTER TABLE answer_receipts DROP COLUMN fingerprint",
+        "ALTER TABLE answer_receipts DROP COLUMN kind",
+        "ALTER TABLE answer_receipts DROP COLUMN body",
+        "ALTER TABLE answer_receipts DROP COLUMN base",
+        "ALTER TABLE answer_receipts DROP COLUMN base_version",
+        "ALTER TABLE answer_receipts DROP COLUMN base_fingerprint",
+        "ALTER TABLE queue DROP COLUMN base_fingerprint",
+        "ALTER TABLE row_receipts DROP COLUMN fingerprint",
+        "DROP TABLE recoveries",
+        "PRAGMA user_version = 18",
+      ].join("; "),
     );
   } finally {
     db.close();
@@ -740,6 +781,8 @@ export interface ScriptedWrites {
   lookup?: Responder[];
   update?: Responder[];
   read?: Responder[];
+  /** `GET /items/{id}/versions`, which a device reads with no reach proof. */
+  history?: Responder[];
   tags?: Responder[];
   extensions?: Responder[];
   edges?: Responder[];
@@ -762,6 +805,8 @@ export function scriptWrites(
   // A receipt cannot establish present read access (`device/read-back-keeps-verdict`), so reconciliation after an accepted or refused write needs a certified read.
   if (options.read !== undefined)
     server.copyAnswer("GET", /^\/items\/[^/]+$/, ...options.read);
+  if (options.history !== undefined)
+    server.answer("GET", /^\/items\/[^/]+\/versions$/, ...options.history);
   if (options.tags !== undefined) {
     server.answer("POST", /^\/items\/[^/]+\/tags$/, ...options.tags);
     server.answer("DELETE", /^\/items\/[^/]+\/tags\/[^/]+$/, ...options.tags);

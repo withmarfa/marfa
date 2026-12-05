@@ -2332,17 +2332,149 @@ describe("a blocked write a later accepted edit covers", () => {
         relaid.ok && relaid.value.properties,
         "the release did not lay the write's whole edit over the copy again",
       ).toMatchObject({ title: "older", body: "older body" });
+      const patches = () =>
+        server.requests.filter((request) => request.method === "PATCH");
+      const patchedBefore = patches().length;
+      if (reason === "ancestor_unavailable") {
+        scriptWrites(server, {
+          create: [
+            (request) =>
+              answers.created(
+                wireItem({
+                  ...(JSON.parse(request.body) as {
+                    id: string;
+                    properties: Record<string, unknown>;
+                  }),
+                  version: 1,
+                }),
+              ),
+          ],
+          read: [() => current],
+          history: [
+            {
+              kind: "json",
+              status: 200,
+              body: {
+                data: [
+                  wireItem({
+                    id: HELD.id,
+                    version: HELD.version,
+                    properties: { title: "restored", body: "restored" },
+                  }),
+                ],
+                next_cursor: null,
+              },
+            },
+          ],
+        });
+      }
       expect((await device.drain()).ok).toBe(true);
-      const sent = server.requests
-        .filter((request) => request.method === "PATCH")
-        .at(-1);
-      expect(
-        (JSON.parse(sent?.body ?? "{}") as { properties?: unknown }).properties,
-        "the release did not send the write's whole body",
-      ).toEqual({ title: "older", body: "older body" });
+      if (reason === "ancestor_unavailable") {
+        // `device/unproven-edit-released`: the server's history holds other text at the base the update named.
+        expect(
+          patches().length,
+          "the update the server refused its base for was sent again",
+        ).toBe(patchedBefore);
+        const copy = server.requests
+          .filter(
+            (request) =>
+              request.method === "POST" && request.pathname === "/items",
+          )
+          .at(-1);
+        const asked = JSON.parse(copy?.body ?? "{}") as {
+          conflicted_copy_of?: string;
+          properties?: unknown;
+        };
+        expect(
+          asked.conflicted_copy_of,
+          "the release kept no conflicted copy of the item",
+        ).toBe(HELD.id);
+        expect(
+          asked.properties,
+          "the copy did not carry the write's whole edit",
+        ).toMatchObject({ title: "older", body: "older body" });
+      } else {
+        const sent = patches().at(-1);
+        expect(
+          (JSON.parse(sent?.body ?? "{}") as { properties?: unknown })
+            .properties,
+          "the release did not send the write's whole body",
+        ).toEqual({ title: "older", body: "older body" });
+      }
       expect(server.unmatchedRequests).toEqual([]);
     },
   );
+});
+
+describe("an update blocked ancestor_unavailable, released", () => {
+  it("sends an update blocked ancestor_unavailable again on release where a read shows the server holds its base with the fingerprint it named", async () => {
+    harness = await hydratedHarness("class-unproven-proved", {
+      items: held(),
+    });
+    const { device, server } = harness;
+    const edit = await device.update(HELD.id, {
+      properties: { title: "mine" },
+      version: HELD.version,
+    });
+    expect(edit.ok, JSON.stringify(edit)).toBe(true);
+    if (!edit.ok) return;
+    let current = answers.updated(
+      wireItem({
+        id: HELD.id,
+        version: HELD.version,
+        properties: { title: "held", body: "held" },
+      }),
+    );
+    scriptWrites(server, {
+      update: [
+        refusal(409, "ancestor_unavailable", "not filled yet"),
+        () =>
+          (current = answers.updated(
+            wireItem({
+              id: HELD.id,
+              version: HELD.version + 1,
+              properties: { title: "mine", body: "held" },
+            }),
+          )),
+      ],
+      read: [() => current],
+    });
+    expect((await device.drain()).ok).toBe(true);
+    const [blocked] = await queueOf(harness);
+    expect([blocked?.verdict, blocked?.reason]).toEqual([
+      "blocked",
+      "ancestor_unavailable",
+    ]);
+
+    const released = await device.release({ id: edit.value.id });
+    expect(released.ok && released.value, JSON.stringify(released)).toBe(1);
+    expect((await device.drain()).ok).toBe(true);
+    const patches = server.requests.filter(
+      (request) => request.method === "PATCH",
+    );
+    expect(patches).toHaveLength(2);
+    const [first, again] = patches.map(
+      (request) =>
+        JSON.parse(request.body) as { version?: number; fingerprint?: string },
+    );
+    expect(first?.fingerprint, "the update named no fingerprint").toBeTypeOf(
+      "string",
+    );
+    expect(again).toMatchObject({
+      version: HELD.version,
+      fingerprint: first?.fingerprint,
+    });
+    expect(
+      server.requests.filter(
+        (request) => request.method === "POST" && request.pathname === "/items",
+      ),
+      "a copy was asked for an update whose base the server holds",
+    ).toEqual([]);
+    expect(
+      (await queueOf(harness)).find((row) => row.id === edit.value.id)?.verdict,
+    ).toBe("accepted");
+    expect(server.unmatchedRequests).toEqual([]);
+  });
 });
 
 describe("withdrawing a write that can never be sent", () => {

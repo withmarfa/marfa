@@ -101,6 +101,25 @@ pub struct WirePage<T> {
     pub next_cursor: Option<String>,
 }
 
+/// One snapshot of `GET /items/{id}/versions`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WireSnapshot {
+    #[serde(deserialize_with = "lenient_i64")]
+    pub version: i64,
+    #[serde(default)]
+    pub fingerprint: Option<String>,
+    pub r#type: String,
+    #[serde(default)]
+    pub tier: Option<String>,
+    pub occurred_at: String,
+    #[serde(default)]
+    pub source_id: Option<String>,
+    #[serde(default)]
+    pub properties: Map<String, Value>,
+}
+
+pub type WireVersionPage = WirePage<WireSnapshot>;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct WireErrorBody {
     pub code: String,
