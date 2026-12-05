@@ -592,7 +592,7 @@ When a caller releases a `write_rows` write that is not `blocked` `key_spent`, `
 
 **Reason:** the device never read an answer that says whether the batch took effect, so the server may hold it under that key, and a fresh key would let the server write it twice. A kept row write whose last send was refused after a restore read that answer, and the server holds the refusal under the key, so it goes under a fresh one.
 
-**Tests:** `device/table-writes-live.test.ts › sets a batch whose answer was lost aside whole under its key, telling each write once, and sends it again as it went once a caller releases one of its writes`, `› releases every write of a dead batch when a caller releases one, and sends the batch again as it went under its key`.
+**Tests:** `device/table-writes-live.test.ts › sets a batch whose answer was lost aside whole under its key, telling each write once, and sends it again as it went once a caller releases one of its writes`, `› releases every write of a dead batch when a caller releases one, and sends the batch again as it went under its key`, `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
 
 ### `queue-and-verdicts/rows-release-key-spent`
 

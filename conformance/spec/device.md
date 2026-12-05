@@ -1740,7 +1740,7 @@ When a device fills whole again a table of a copy it hydrated under `device/rest
 
 **Reason:** the server's row shows a final put or patch where it holds the row with the fingerprint the last of those answers gave, and a final delete where it holds no row. Any other row may be the server's state from before the writes or another writer's since, and a row has no history to merge against or conflicted copy to keep beside it, so the outcome is kept blocked and sent only against the row the person inspected (`device/restored-rows-release`), which overwrites nothing changed since. The device compares the final outcome, not each write, so an earlier write a later one of its own replaced is never put back over the later one: a device that put `{x: A}` and then `{x: B}`, on a server that holds B, keeps nothing. The device compares fingerprints, never versions or times, since a restored server gives a row a version and a time again. A copy checked under `device/restored-checked-before-clear` compares only the tables and rows that writes no event showed name. The device sets aside the rows before anything clears the table or fills it again, compares a table once a fill has made it whole from the server's rows alone, and lays on the rows set aside what the server answered of a row write sent before the comparison (`device/restored-rows-held`). A row with a value withheld from the key has no fingerprint to compare (`tables/row-fingerprint-withheld`), so its outcome is kept, and released as `device/restored-rows-release-withheld` and `device/restored-rows-delete-withheld` give. An undo is a write of this device: its answer gives the version, the fingerprint and the values it left (`tables/undo-answer-rows`, `tables/undo-answer-removed`).
 
-**Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› keeps the rows this device wrote since the backup where the restored server has written past the copy's cursor, and nothing of a table it holds as the copy did`.
+**Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› keeps the rows this device wrote since the backup where the restored server has written past the copy's cursor, and nothing of a table it holds as the copy did`, `› releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`, `› puts back a sent row edit the backup lacks before the unsent one queued after it, naming a base only for the first`.
 
 ### `device/restored-rows-final`
 
@@ -1748,7 +1748,7 @@ When a device derives a row's final outcome under `device/restored-rows-kept` fr
 
 **Reason:** the outcome is what the person's writes left together, so a later write wins over an earlier one of the same column, and a patch of another column before it is kept. An undo that answered `created` or `replaced` brought back the whole row and counts as a put, and one that answered `deleted` counts as a removal. The final outcome's base is the row as the server held it at the comparison (`device/restored-rows-release`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`.
 
 ### `device/restored-rows-first`
 
@@ -2130,7 +2130,7 @@ When a person releases a row write queued under `device/restored-rows-kept`, a d
 
 **Reason:** the row has no history to merge against, so the write lands only on the row the person inspected (`tables/rows-write-version`, `tables/rows-delete-fingerprint`), and a row another writer changed since is refused rather than replaced. A `patch` of a row the server does not hold goes as `device/restored-rows-release-absent` gives.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`, `› keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
 
 ### `device/restored-rows-release-absent`
 
@@ -2138,7 +2138,7 @@ When a person releases a `patch` queued under `device/restored-rows-kept` of a r
 
 **Reason:** the server refuses a `patch` of a row it does not hold whatever it names, and takes `version: 0` only in a `put` (`tables/rows-write-version-zero`), so a patch sent as it was would be refused and the person's row lost. The put brings the row back as the copy holds it, and is refused if another writer put the row since.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent`.
 
 ### `device/restored-rows-absent-partial`
 
@@ -2146,7 +2146,7 @@ If a device would send a `put` under `device/restored-rows-release-absent` of a 
 
 **Reason:** a row with a value withheld from the key is held without it (`tables/rows-event-withheld`), and a put of what the copy holds would bring the row back without the value the person never saw. The person decides, and nothing of the row is dropped.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › puts back a patch and a delete of rows holding a value withheld from the device's key, naming their version and the values it may read, and keeps blocked a row it cannot put back whole`.
 
 ### `device/restored-rows-patch-gone`
 
@@ -2154,7 +2154,7 @@ If the server answers `404 row_not_found` to a `patch` released under `device/re
 
 **Reason:** the row went after the comparison and before the send, and a patch of a row the server does not hold is refused whatever it names. The next release sends it as a `put` naming `version: 0` (`device/restored-rows-release-absent`), so the person's row comes back only where no writer put it again.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent`.
 
 ### `device/restored-rows-release-withheld`
 
@@ -2162,7 +2162,7 @@ When a person releases a `put` or a `patch` queued under `device/restored-rows-k
 
 **Reason:** the key is answered no fingerprint for such a row and may name none (`tables/rows-fingerprint-withheld`), so the device keeps the person's visible change and names the precondition it can establish. A `put` would carry the withheld value the key never saw. A delete stays a delete (`device/restored-rows-delete-withheld`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › puts back a patch and a delete of rows holding a value withheld from the device's key, naming their version and the values it may read, and keeps blocked a row it cannot put back whole`.
 
 ### `device/restored-rows-delete-withheld`
 
@@ -2170,7 +2170,7 @@ When a person releases a `delete` queued under `device/restored-rows-kept` of a 
 
 **Reason:** the person removed the row, and a patch of what the key can read would leave it there. The key may delete such a row (`tables/rows-withheld-delete`) and name in `expect` only the columns it may read (`tables/rows-withheld-write`), so the delete lands only on the row the person inspected.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › puts back a patch and a delete of rows holding a value withheld from the device's key, naming their version and the values it may read, and keeps blocked a row it cannot put back whole`.
 
 ### `device/restored-rows-changed`
 
@@ -2178,7 +2178,7 @@ If the server answers a row write released under `device/restored-rows-release`,
 
 **Reason:** a row changed after the person inspected it, and the batch landed none of its writes (`tables/rows-all-or-none`), so the person decides again on what the server now holds.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
 
 ### `device/restored-rows-changed-base`
 
@@ -2186,7 +2186,7 @@ When the server answers a row write released under `device/restored-rows-release
 
 **Reason:** a release that named the old base again would be refused the same way on every release, as would the second of two kept writes to one row released in separate batches. The recorded base is the row the person is shown and decides on, so a release of it lands only on that row.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
 
 ### `device/restored-rebased-release-one`
 
@@ -2194,7 +2194,7 @@ When a person releases every blocked write at once, a device MUST NOT send an ed
 
 **Reason:** that base is another writer's change, which the person has not yet inspected, so only a release of that edge, row or item by the person sends a write over it. Releasing every blocked write at once is a choice to send the person's work, not to replace what another writer changed independently.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
 
 ### `device/restored-release-fresh-key`
 
@@ -2218,7 +2218,7 @@ When a person releases every blocked write at once, a device MUST NOT send a row
 
 **Reason:** releasing all blocked writes is a choice to send the person's work, not to replace a row another writer changed independently.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`, `› releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`.
 
 ### `device/refill-own-write-proven`
 

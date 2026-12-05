@@ -62,6 +62,12 @@ interface World {
   socket(): string;
   upstream(): string;
   sent: string[];
+  /** Each row write sent, as `POST <path>`, its body and its key. */
+  rowWrites: { line: string; body: unknown; key: string | undefined }[];
+  /** A device of its own on this world's proxy, under `key`. */
+  deviceWith(key: string, label: string): CliDevice;
+  /** A key that may only `write` each type named. */
+  keyFor(types: Record<string, string>): Promise<string>;
   restore(image: string): Promise<void>;
   answerInstead(answer: Instead): void;
   loseAnswers(lose: (method: string, path: string) => boolean): void;
@@ -85,6 +91,7 @@ async function world(
   let lose = (_method: string, _path: string) => false;
   let contract: string | null = null;
   const sent: string[] = [];
+  const rowWrites: World["rowWrites"] = [];
   const listener = createServer((request, response) => {
     void (async () => {
       const method = request.method ?? "";
@@ -93,6 +100,12 @@ async function world(
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks);
+      if (method === "POST" && path.endsWith("/rows"))
+        rowWrites.push({
+          line: `${method} ${path}`,
+          body: JSON.parse(body.toString("utf8")) as unknown,
+          key: request.headers["idempotency-key"] as string | undefined,
+        });
       const given = instead(method, path);
       if (given !== undefined) {
         response.writeHead(given.status, {
@@ -156,10 +169,11 @@ async function world(
   );
   proxies.push(listener);
   const { port } = listener.address() as AddressInfo;
+  const url = `http://127.0.0.1:${String(port)}`;
   const device = new CliDevice({
     binary: requireBinary(),
     store: newStore(label),
-    url: `http://127.0.0.1:${String(port)}`,
+    url,
     key: original.workingKey,
   });
   value(await device.hydrate(types, "library"));
@@ -167,6 +181,26 @@ async function world(
     original,
     device,
     sent,
+    rowWrites,
+    deviceWith: (key, named) =>
+      new CliDevice({
+        binary: requireBinary(),
+        store: newStore(named),
+        url,
+        key,
+      }),
+    async keyFor(typePermissions) {
+      const minted = await new MarfaClient({
+        baseUrl: upstream,
+        controlSocket: original.controlSocket,
+      }).createKey({
+        label: `${label} narrow`,
+        source: `${label}-narrow-${randomUUID()}`,
+        type_permissions: typePermissions,
+      });
+      expect(minted.status, JSON.stringify(minted.error)).toBe(201);
+      return minted.data.key;
+    },
     client: () =>
       new MarfaClient({ baseUrl: upstream, apiKey: original.workingKey }),
     operator: () =>
@@ -1257,6 +1291,7 @@ async function steps(
   client: MarfaClient,
   label: string,
   items: Operation[][],
+  more: Record<string, { type: string }> = {},
 ): Promise<{ type: string; items: string[] }> {
   const type = `user.${label}`;
   const registered = await client.registerType({
@@ -1264,7 +1299,11 @@ async function steps(
     fields: { title: { type: "string" } },
     tables: {
       steps: {
-        columns: { count: { type: "integer" }, note: { type: "string" } },
+        columns: {
+          count: { type: "integer" },
+          note: { type: "string" },
+          ...more,
+        },
       },
     },
   } as never);
@@ -1314,6 +1353,56 @@ async function copySteps(
 
 function put(id: string, count: number): Operation {
   return { op: "put", id, values: { count } };
+}
+
+interface ServerRow {
+  values: Record<string, unknown>;
+  version: number;
+  fingerprint: string | null;
+}
+
+async function serverRows(
+  client: MarfaClient,
+  item: string,
+): Promise<Record<string, ServerRow>> {
+  const read = await client.rawRequest<{
+    data: ({ id: string } & ServerRow)[];
+  }>(`/items/${item}/tables/steps/rows?limit=1000`);
+  expect(read.status, JSON.stringify(read.error)).toBe(200);
+  return Object.fromEntries(
+    read.data.data.map(({ id, values, version, fingerprint }) => [
+      id,
+      { values, version, fingerprint },
+    ]),
+  );
+}
+
+/** The operations of each row write to `item` sent from `from` on, in order. */
+function rowWritesTo(w: World, item: string, from = 0): Operation[][] {
+  return w.rowWrites
+    .slice(from)
+    .filter(({ line }) => line === `POST /items/${item}/tables/steps/rows`)
+    .map(({ body }) => (body as { operations: Operation[] }).operations);
+}
+
+function byId(operations: Operation[]): Operation[] {
+  return [...operations].sort((left, right) =>
+    String(left.id).localeCompare(String(right.id)),
+  );
+}
+
+/** The base a released kept operation names, from the row the restored server held. */
+function named(row: ServerRow | undefined): Operation {
+  return row === undefined
+    ? { version: 0 }
+    : { version: row.version, fingerprint: row.fingerprint };
+}
+
+async function batchOf(device: CliDevice, id: string): Promise<string> {
+  const write = (await queue(device)).find((one) => one.id === id);
+  const answer = JSON.parse(write?.answer ?? "{}") as { batch?: string };
+  expect(answer.batch, `${id} was answered with no batch`).toBeDefined();
+  return answer.batch ?? "";
 }
 
 /** The earlier rows-only event forces this drain to re-read the rows. */
@@ -1423,6 +1512,8 @@ describe("table rows a server restored behind lost", () => {
         "a blocked row write was sent",
       ).toEqual([]);
 
+      const held = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
       expect(value(await w.device.release({ reason: "server_restored" }))).toBe(
         1,
       );
@@ -1431,6 +1522,16 @@ describe("table rows a server restored behind lost", () => {
       expect(
         (await queue(w.device)).filter((write) => write.verdict === "blocked"),
       ).toEqual([]);
+      expect(
+        byId(rowWritesTo(w, item, from).flat()),
+        "a kept row write did not name the row the restored server held",
+      ).toEqual(
+        byId([
+          { ...put(changed, 20), ...named(held[changed]) },
+          { ...put(added, 4), ...named(held[added]) },
+          { op: "delete", id: removed, ...named(held[removed]) },
+        ]),
+      );
     },
     TIMEOUT,
   );
@@ -1467,9 +1568,14 @@ describe("table rows a server restored behind lost", () => {
       expect(await copySteps(w.device, written)).toEqual({ [lost]: 10 });
       expect(await copySteps(w.device, whole)).toEqual({ [untouched]: 1 });
 
+      const held = await serverRows(w.client(), written);
+      const from = w.rowWrites.length;
       value(await w.device.release({ reason: "server_restored" }));
       value(await w.device.drain());
       expect(await serverSteps(w.client(), written)).toEqual({ [lost]: 10 });
+      expect(rowWritesTo(w, written, from)).toEqual([
+        [{ ...put(lost, 10), ...named(held[lost]) }],
+      ]);
     },
     TIMEOUT,
   );
@@ -1585,6 +1691,8 @@ describe("table rows a server restored behind lost", () => {
         "the later write went ahead of the kept one",
       ).toEqual([]);
 
+      const restored = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
       expect(value(await w.device.release({ reason: "server_restored" }))).toBe(
         1,
       );
@@ -1596,6 +1704,13 @@ describe("table rows a server restored behind lost", () => {
         count: 2,
         note: "later",
       });
+      expect(
+        rowWritesTo(w, item, from),
+        "the kept write did not name the row inspected, or the later one named a base",
+      ).toEqual([
+        [{ ...put(row, 2), ...named(restored[row]) }],
+        [{ op: "patch", id: row, values: { note: "later" } }],
+      ]);
       expect(
         (await queue(w.device)).find((write) => write.id === later.id),
       ).toMatchObject({ verdict: "accepted" });
@@ -1760,6 +1875,377 @@ describe("table rows a server restored behind lost", () => {
       expect(reads(), "the device read again rows it had set aside").toBe(
         checked,
       );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds",
+    async () => {
+      const w = await world("restored-rows-final");
+      const [a, b, e, f, g] = [
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+        uuidv7(),
+      ];
+      const { type, items } = await steps(w.client(), "restored-rows-final", [
+        [put(a, 1), put(b, 2), put(e, 3), put(g, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      // Drained one by one, so each undo names a batch of its own write alone.
+      const wrote = async (operations: Operation[]): Promise<string> => {
+        const queued = value(
+          await w.device.writeRows(item, "steps", operations),
+        );
+        expect(value(await w.device.drain()).answered).toBe(1);
+        return queued.id;
+      };
+      const backedUp = await wrote([
+        { op: "patch", id: g, values: { count: 70 } },
+      ]);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.undoRows(
+          item,
+          "steps",
+          await batchOf(w.device, backedUp),
+        ),
+      );
+      expect(value(await w.device.drain()).answered).toBe(1);
+      await wrote([
+        { op: "patch", id: a, values: { note: "one" } },
+        { op: "patch", id: b, values: { note: "gone" } },
+      ]);
+      await wrote([put(a, 10)]);
+      await wrote([
+        { op: "patch", id: a, values: { note: "two" } },
+        { op: "delete", id: b },
+      ]);
+      const patched = await wrote([
+        { op: "patch", id: e, values: { count: 30 } },
+      ]);
+      value(
+        await w.device.undoRows(
+          item,
+          "steps",
+          await batchOf(w.device, patched),
+        ),
+      );
+      expect(value(await w.device.drain()).answered).toBe(1);
+      const made = await wrote([put(f, 6)]);
+      value(
+        await w.device.undoRows(item, "steps", await batchOf(w.device, made)),
+      );
+      expect(value(await w.device.drain()).answered).toBe(1);
+      value(await w.device.forget());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      expect(await copySteps(w.device, item)).toEqual({
+        [a]: 10,
+        [e]: 3,
+        [g]: 1,
+      });
+      const held = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
+      expect(value(await w.device.release({ reason: "server_restored" }))).toBe(
+        1,
+      );
+      value(await w.device.drain());
+      // The rows the undos put back as the backup held them keep nothing; the same comparison keeps a, b and the undo the backup lacks.
+      expect(rowWritesTo(w, item, from)).toEqual([
+        byId([
+          {
+            op: "put",
+            id: a,
+            values: { count: 10, note: "two" },
+            ...named(held[a]),
+          },
+          { op: "delete", id: b, ...named(held[b]) },
+          { op: "put", id: g, values: { count: 1 }, ...named(held[g]) },
+        ]),
+      ]);
+      const now = await serverRows(w.client(), item);
+      expect(
+        Object.fromEntries(
+          Object.entries(now).map(([id, row]) => [id, row.values]),
+        ),
+      ).toEqual({
+        [a]: { count: 10, note: "two" },
+        [e]: { count: 3 },
+        [g]: { count: 1 },
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps a released patch blocked where another writer deleted the row since, then puts the whole row back naming it absent",
+    async () => {
+      const w = await world("restored-rows-gone");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "restored-rows-gone", [
+        [put(row, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.writeRows(item, "steps", [
+          { op: "patch", id: row, values: { note: "mine" } },
+        ]),
+      );
+      await sent(w.device);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+      const held = await serverRows(w.client(), item);
+      const removed = await w.client().writeRows(item, "steps", {
+        operations: [{ op: "delete", id: row }],
+      });
+      expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+
+      const from = w.rowWrites.length;
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(rowWritesTo(w, item, from)).toEqual([
+        [
+          {
+            op: "patch",
+            id: row,
+            values: { note: "mine" },
+            ...named(held[row]),
+          },
+        ],
+      ]);
+      expect(
+        await keptBlocked(w.device),
+        "a patch of a row gone since was not kept for the person",
+      ).toEqual([["write_rows", item]]);
+
+      const again = w.rowWrites.length;
+      expect(
+        value(await w.device.release({ reason: "server_restored" })),
+        "a row recorded absent was taken as another writer's change",
+      ).toBe(1);
+      value(await w.device.drain());
+      expect(rowWritesTo(w, item, again)).toEqual([
+        [
+          {
+            op: "put",
+            id: row,
+            values: { count: 1, note: "mine" },
+            version: 0,
+          },
+        ],
+      ]);
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        count: 1,
+        note: "mine",
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone",
+    async () => {
+      const w = await world("restored-rows-changed");
+      const row = uuidv7();
+      const { type, items } = await steps(w.client(), "restored-rows-changed", [
+        [put(row, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.writeRows(item, "steps", [put(row, 2)]));
+      await sent(w.device);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      const [kept] = (await queue(w.device)).filter(
+        (write) => write.reason === "server_restored",
+      );
+      expect(kept, "no row write was kept").toBeDefined();
+      const restored = await serverRows(w.client(), item);
+      const theirs = await w.client().writeRows(item, "steps", {
+        operations: [{ op: "patch", id: row, values: { count: 5 } }],
+      });
+      expect(theirs.status, JSON.stringify(theirs.error)).toBe(200);
+      const changed = await serverRows(w.client(), item);
+
+      const from = w.rowWrites.length;
+      expect(value(await w.device.release({ reason: "server_restored" }))).toBe(
+        1,
+      );
+      value(await w.device.drain());
+      expect(rowWritesTo(w, item, from)).toEqual([
+        [{ ...put(row, 2), ...named(restored[row]) }],
+      ]);
+      expect(await keptBlocked(w.device)).toEqual([["write_rows", item]]);
+
+      const between = w.rowWrites.length;
+      expect(
+        value(await w.device.release({ reason: "server_restored" })),
+        "a release of every blocked write took a write over another writer's change",
+      ).toBe(0);
+      value(await w.device.drain());
+      expect(rowWritesTo(w, item, between)).toEqual([]);
+
+      expect(value(await w.device.release({ id: kept?.id ?? "" }))).toBe(1);
+      value(await w.device.drain());
+      const sends = w.rowWrites.slice(from);
+      expect(rowWritesTo(w, item, between)).toEqual([
+        [{ ...put(row, 2), ...named(changed[row]) }],
+      ]);
+      expect(
+        sends[1]?.key,
+        "a write the server refused under its key went again under it",
+      ).not.toBe(sends[0]?.key);
+      expect((await serverRows(w.client(), item))[row]?.values).toEqual({
+        count: 2,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back a sent row edit the backup lacks before the unsent one queued after it, naming a base only for the first",
+    async () => {
+      const w = await world("restored-rows-unsent");
+      const [row, added] = [uuidv7(), uuidv7()];
+      const { type, items } = await steps(w.client(), "restored-rows-unsent", [
+        [put(row, 1)],
+      ]);
+      const item = items[0] ?? "";
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.holdTable(type, "steps"));
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.writeRows(item, "steps", [put(row, 2)]));
+      await sent(w.device);
+      value(await w.device.writeRows(item, "steps", [put(added, 7)]));
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate([type], "library"));
+      value(await w.device.fillTables());
+      const restored = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(rowWritesTo(w, item, from)).toEqual([
+        [{ ...put(row, 2), ...named(restored[row]) }],
+        [put(added, 7)],
+      ]);
+      expect(await serverSteps(w.client(), item)).toEqual({
+        [row]: 2,
+        [added]: 7,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back a patch and a delete of rows holding a value withheld from the device's key, naming their version and the values it may read, and keeps blocked a row it cannot put back whole",
+    async () => {
+      const w = await world("restored-rows-withheld");
+      const [patched, removed, partial] = [uuidv7(), uuidv7(), uuidv7()];
+      const linked = await note(w.client(), "Named");
+      const { type, items } = await steps(
+        w.client(),
+        "restored-rows-withheld",
+        [
+          [
+            { op: "put", id: patched, values: { count: 1, ref: linked.id } },
+            { op: "put", id: removed, values: { count: 2, ref: linked.id } },
+          ],
+        ],
+        { ref: { type: "item" } },
+      );
+      const item = items[0] ?? "";
+      const narrow = w.deviceWith(
+        await w.keyFor({ [type]: "write" }),
+        "restored-rows-withheld-narrow",
+      );
+      value(await narrow.hydrate([type], "library"));
+      value(await narrow.holdTable(type, "steps"));
+      value(await narrow.catchUp());
+      const image = await w.original.image();
+      const later = await w.client().writeRows(item, "steps", {
+        operations: [
+          { op: "put", id: partial, values: { count: 3, ref: linked.id } },
+        ],
+      });
+      expect(later.status, JSON.stringify(later.error)).toBe(200);
+      value(await narrow.catchUp());
+      value(
+        await narrow.writeRows(item, "steps", [
+          { op: "patch", id: patched, values: { count: 10 } },
+          { op: "delete", id: removed },
+          { op: "patch", id: partial, values: { count: 30 } },
+        ]),
+      );
+      value(await narrow.drain());
+      value(await narrow.forget());
+
+      await w.restore(image);
+      expect(expired(await narrow.catchUp())).toBe("copy_expired");
+      value(await narrow.hydrate([type], "library"));
+      value(await narrow.fillTables());
+      expect(await keptBlocked(narrow)).toEqual([
+        ["write_rows", item],
+        ["write_rows", item],
+      ]);
+      const held = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
+      value(await narrow.release({ reason: "server_restored" }));
+      value(await narrow.drain());
+      expect(rowWritesTo(w, item, from)).toEqual([
+        byId([
+          {
+            op: "patch",
+            id: patched,
+            values: { count: 10 },
+            version: held[patched]?.version,
+            expect: { count: 1 },
+          },
+          {
+            op: "delete",
+            id: removed,
+            version: held[removed]?.version,
+            expect: { count: 2 },
+          },
+        ]),
+      ]);
+      const now = await serverRows(w.client(), item);
+      expect(Object.keys(now)).toEqual([patched]);
+      expect(now[patched]?.values).toEqual({ count: 10, ref: linked.id });
+      // The row the restored server lacks holds a value the key never read, so it is kept, unsent.
+      value(await narrow.forget());
+      expect(await keptBlocked(narrow)).toEqual([["write_rows", item]]);
+      expect(await copySteps(narrow, item)).toEqual({
+        [patched]: 10,
+        [partial]: 30,
+      });
     },
     TIMEOUT,
   );

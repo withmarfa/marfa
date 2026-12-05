@@ -54,6 +54,18 @@ export function asStoreBeforeRestoredAt(store: string): void {
   try {
     db.exec(
       [
+        "DROP TRIGGER queue_rows_gone",
+        `CREATE TRIGGER queue_rows_gone AFTER DELETE ON queue
+           WHEN OLD.kind = 'write_rows'
+         BEGIN
+           INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
+             SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+           DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+         END`,
+        "DROP TABLE held_outcomes",
+        "DROP TABLE row_bases",
+        "ALTER TABLE row_receipts DROP COLUMN patch",
+        "ALTER TABLE row_receipts DROP COLUMN ord",
         "ALTER TABLE answer_receipts DROP COLUMN fingerprint",
         "ALTER TABLE answer_receipts DROP COLUMN kind",
         "ALTER TABLE answer_receipts DROP COLUMN body",
