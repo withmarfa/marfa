@@ -525,6 +525,117 @@ describe("a conflicted copy a client asks for", () => {
     expect(another.status, JSON.stringify(another.body)).toBe(201);
   });
 
+  it("answers a malformed body 400 before it asks for the original, whether that is missing or not", async () => {
+    const readable = await made({ title: "Readable" });
+    for (const original of [uuidv7(), readable.id]) {
+      for (const body of [
+        { type: "core.note", id: uuidv7(), properties: "x" },
+        { id: uuidv7(), properties: { title: "Copy" } },
+        { type: "core.note", id: "bad id!", properties: { title: "Copy" } },
+      ]) {
+        const asked = await send({ ...body, conflicted_copy_of: original });
+        expect(asked.status, JSON.stringify(body)).toBe(400);
+        expect(code(asked)).not.toBe("item_not_found");
+      }
+    }
+    // The witness: a well-formed body for the missing original is answered 404.
+    const missing = await send({
+      type: "core.note",
+      id: uuidv7(),
+      conflicted_copy_of: uuidv7(),
+      properties: { title: "Copy" },
+    });
+    expect(missing.status).toBe(404);
+  });
+
+  it("refuses a request for a copy that names no id 400 missing_required_field naming id, and writes nothing", async () => {
+    const original = await made({ title: "Original" });
+    const asked = await send({
+      type: "core.note",
+      conflicted_copy_of: original.id,
+      properties: { title: "Copy" },
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(400);
+    expect(code(asked)).toBe("missing_required_field");
+    expect(asked.body.error.details.field).toBe("id");
+    expect(await copiesOf(original.id)).toEqual([]);
+    // The witness: the same request naming an id writes the copy.
+    const named = await send({
+      type: "core.note",
+      id: uuidv7(),
+      conflicted_copy_of: original.id,
+      properties: { title: "Copy" },
+    });
+    expect(named.status, JSON.stringify(named.body)).toBe(201);
+  });
+
+  it("copies an original that holds 100 tags, and refuses only a request that adds a tag past the limit", async () => {
+    const tags = Array.from({ length: 100 }, (_, index) => `held-${index}`);
+    const original = await made({ title: "Full" }, { tags });
+    const copied = await send({
+      type: "core.note",
+      id: uuidv7(),
+      conflicted_copy_of: original.id,
+      properties: { title: "Copy" },
+    });
+    expect(copied.status, JSON.stringify(copied.body)).toBe(201);
+    expect(copied.body.metadata.tags).toEqual([...tags, "conflicted-copy"]);
+    // A tag the copy already holds adds nothing.
+    const held = await send({
+      type: "core.note",
+      id: uuidv7(),
+      conflicted_copy_of: original.id,
+      tags: ["held-3", "conflicted-copy"],
+      properties: { title: "Copy" },
+    });
+    expect(held.status, JSON.stringify(held.body)).toBe(201);
+    const id = uuidv7();
+    const past = await send({
+      type: "core.note",
+      id,
+      conflicted_copy_of: original.id,
+      tags: ["one-more"],
+      properties: { title: "Copy" },
+    });
+    expect(past.status, JSON.stringify(past.body)).toBe(400);
+    expect(code(past)).toBe("validation_error");
+    expect(await read(id)).toBeUndefined();
+  });
+
+  it("refuses a repeat from a key that has lost the right to write the type, as the first request would be", async () => {
+    const original = await made({ title: "Original" });
+    const keyed = await client.createKey({
+      label: "repeat-lost",
+      source: `${ctx.source}-repeat-lost`,
+      type_permissions: { "core.note": "write" },
+    });
+    expect(keyed.status, JSON.stringify(keyed.error)).toBe(201);
+    trackKey(ctx, keyed.data.id);
+    const writer = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: keyed.data.key!,
+    });
+    const body = {
+      type: "core.note",
+      id: uuidv7(),
+      conflicted_copy_of: original.id,
+      properties: { title: "Copy" },
+    };
+    const first = await send(body, writer);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    // The witness: while the key may write the type, the repeat is answered.
+    const again = await send(body, writer);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    const lowered = await client.updateKey(keyed.data.id, {
+      type_permissions: { "core.note": "read" },
+    });
+    expect(lowered.status, JSON.stringify(lowered.error)).toBe(200);
+    const refused = await send(body, writer);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(403);
+    expect(code(refused)).toBe("type_not_permitted");
+    expect(refused.body.item).toBeUndefined();
+  });
+
   it("replays a copy request under its Idempotency-Key with the answer it first gave", async () => {
     const original = await make();
     const key = `copy-${randomUUID()}`;

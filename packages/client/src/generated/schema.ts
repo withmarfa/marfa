@@ -19,7 +19,7 @@ export interface paths {
         put?: never;
         /**
          * Create an item
-         * @description Creates an item. If `source_id` matches an existing item under the same source, updates that item instead. A repeated `id`, or an update that leaves the item as it is, returns the stored item with `acknowledged: true` and writes nothing. Name `conflicted_copy_of` to keep content beside an item as a conflicted copy instead: Marfa writes it under the original's source, tagged `conflicted-copy` beside the original's tags, with the original's edges and a `derived-from` edge to it, in one write. A repeat at the copy's `id` returns the copy as it stands with `acknowledged: true`.
+         * @description Creates an item. If `source_id` matches an item under the same source, updates it instead. A repeated `id`, or an update that changes nothing, returns the stored item with `acknowledged: true`. `conflicted_copy_of` writes a conflicted copy.
          */
         post: operations["createItem"];
         delete?: never;
@@ -11805,7 +11805,7 @@ export interface operations {
                         [key: string]: components["schemas"]["ReadEdge"][];
                     };
                     /**
-                     * @description The ID of an item you can read, in the bin or out of it, to keep this content beside as a conflicted copy. You need the right to write `type` under that item's source. Name an `id` of your own so a retry finds the same copy. Can't be sent with `source`, `source_id`, `version`, `mode`, `state` or `edges`. A link value the original holds is left off the copy.
+                     * @description The ID of an item you can read, in the bin or out of it, to keep this content beside as a conflicted copy. Marfa writes the copy under that item's source, tagged `conflicted-copy` beside its tags, with its edges and a `derived-from` edge to it, in one write. You need the right to write `type` under that source. Name an `id` of your own, which a conflicted copy requires: a repeat returns the copy as it stands with `acknowledged: true`, and an `id` that names another item is `id_reused`. Can't be sent with `source`, `source_id`, `version`, `mode`, `state` or `edges`. A link value the original holds is left off the copy.
                      * @example 019537a0-7b80-7000-8000-000000000001
                      */
                     conflicted_copy_of?: string;
@@ -11913,10 +11913,10 @@ export interface operations {
             };
             /**
              * @description - `validation_error`: a field is invalid or undeclared.
-             *     - `missing_required_field`: `type` is missing.
+             *     - `missing_required_field`: `type`, or `id` with `conflicted_copy_of`, is missing.
              *     - `unknown_type`: `type` isn't registered.
              *     - `invalid_id`: `id` or an ID an edge points to isn't valid.
-             *     - `invalid_properties`: the properties don't fit the type, or an inline edge lacks a property its type requires.
+             *     - `invalid_properties`: the properties, or an inline edge's, don't fit.
              *     - `edge_constraint_violation`, `edge_cycle`: an edge breaks its type's rules.
              */
             400: {
@@ -11990,7 +11990,7 @@ export interface operations {
             };
             /**
              * @description - `item_exists`: `create_only` found an item holding the `source_id` or `id`.
-             *     - `id_reused`: `id` names an item of another type, or one you can't read, or, with `conflicted_copy_of`, an item that isn't a copy you asked for of that item.
+             *     - `id_reused`: `id` names an item of another type, or one you can't read.
              *     - `link_taken`: another item holds this link (`details.existing_id`).
              *     - `type_mismatch`: `source_id` matches an item of another type.
              *     - `version_conflict`, `ancestor_unavailable`: a stale `version`, `fingerprint` or `read_edges`.
@@ -19382,7 +19382,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`. Marfa wrote nothing. `details.operation` names it. `details.rows` gives each refused row's `version` and `fingerprint` before the batch, `null` where the row was absent and `fingerprint` `null` where the row holds a value withheld from you. For `expect`, `details.row` also gives the row's `values` now.
+             * @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`; nothing was written. `details.operation` names the first, and `details.rows` each refused row's `version` and `fingerprint` before the batch. If it failed its `expect`, `details.row` gives the row's `values`.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
              */
             409: {

@@ -674,11 +674,11 @@ When a `patch` or a `delete` names `expect`, an object that maps column names to
 
 ### `tables/rows-expect-changed`
 
-If a `patch` or a `delete` names in `expect` a column whose value in the row differs from the value `expect` names, then the server MUST answer `409 row_changed` with `details.operation` naming the operation and `details.row` holding the row's `id` and, in `values`, its value now of each column `expect` names, `null` where it holds none.
+If a `patch` or a `delete` names in `expect` a column whose value in the row differs from the value `expect` names, then the server MUST answer `409 row_changed` naming the operation in `details.rows` as `tables/rows-changed-rows` gives, with `details.operation` naming the first operation it refuses and, where that is this operation, `details.row` holding the row's `id` and, in `values`, its value now of each column `expect` names, `null` where it holds none.
 
-**Reason:** the server compares a number by the value it reads as, so `1` in `expect` holds for a stored `1.0`, and refuses the batch whole (`tables/rows-all-or-none`). The answer holds only columns the writer named and may read (`tables/rows-withheld-write`), so the writer can show what changed and read the row again.
+**Reason:** the server compares a number by the value it reads as, so `1` in `expect` holds for a stored `1.0`, and refuses the batch whole (`tables/rows-all-or-none`). The answer holds only columns the writer named and may read (`tables/rows-withheld-write`), so the writer can show what changed and read the row again. Where an operation before this one is refused, `details.operation` names that operation, and a row beside it would describe an operation the answer does not name, so `details.row` is left out.
 
-**Tests:** `compliance/table-rows-expect.test.ts › refuses a patch whose expect names a value the row no longer holds, answering row_changed with the row's values now`, `› refuses a delete whose expect no longer holds, and keeps the row`, `› refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `› takes an expect of 1 as holding for a stored 1.0`.
+**Tests:** `compliance/table-rows-expect.test.ts › refuses a patch whose expect names a value the row no longer holds, answering row_changed with the row's values now`, `› refuses a delete whose expect no longer holds, and keeps the row`, `› refuses a whole batch for one operation whose expect no longer holds, and writes none of it`, `› takes an expect of 1 as holding for a stored 1.0`, `compliance/table-rows-write-version.test.ts › carries details.row only when the first operation the server refuses is the one whose expect failed`.
 
 ### `tables/rows-expect-unnamed`
 
@@ -1135,6 +1135,22 @@ When `details.rows` names a row that held, before the batch, a value the server 
 **Reason:** a fingerprint discloses every value it is a digest of (`versions/fingerprint-disclosure`), and a writer that names only a version, or only `expect`, may read no more of the row than one that names a fingerprint. It sends again with the `version` alone.
 
 **Tests:** `compliance/table-rows-write-version.test.ts › answers a null fingerprint in details.rows for a row holding a value the key may not read, whether the operation named a fingerprint, a version alone or an expect, and replays the refusal as first answered`.
+
+### `tables/rows-changed-first`
+
+If a batch holds an operation refused as `row_changed` and, after it, an operation the server refuses for another reason, then the server MUST answer `409 row_changed`, naming in `details.rows` each operation refused as `row_changed` before the other refusal.
+
+**Reason:** the server judges the operations in order and the first refusal decides the answer, so a writer reads the rows again before it hears of an operation after them. The server names each stale operation before the first refusal of another kind, since a refused operation leaves its row as the batch found it and the operations after it can still be judged. An operation refused for another reason before any stale one decides the answer, as a refusal of that kind does for a batch with no stale operation.
+
+**Tests:** `compliance/table-rows-write-version.test.ts › answers the first refusal in order: a stale delete before an invalid operation is row_changed naming the stale delete, and an invalid operation before it is its own validation_error`.
+
+### `tables/rows-expect-replay`
+
+When the server replays under the same `Idempotency-Key` a `409 row_changed` that carries `details.row`, to a credential that may no longer read an item a column `expect` named holds, the server MUST answer `details.row.values` as `null`.
+
+**Reason:** the values answered are those of the columns `expect` named, which the key could read when the answer was made (`tables/rows-withheld-write`), and a replay is authorized afresh (`items/replay-reauthorized`) as the values of an undo are (`tables/undo-answer-rows`).
+
+**Tests:** `compliance/table-rows-expect.test.ts › replays a refused expect with null values for a key that may no longer read an item a column it named holds`.
 
 ### `tables/rows-delete-version-refused`
 

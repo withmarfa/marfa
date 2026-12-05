@@ -493,6 +493,64 @@ describe("the rows a row_changed names", () => {
     expect(rowsOf(after)).toEqual([{ operation: 1, ...rowB }]);
   });
 
+  it("carries details.row only when the first operation the server refuses is the one whose expect failed", async () => {
+    const { item } = await ledger();
+    const { id, was } = await seeded(item, { amount: 1, memo: "a" });
+    const stale = {
+      op: "put",
+      id,
+      values: { amount: 2 },
+      version: was.version + 1,
+    };
+    const failed = {
+      op: "patch",
+      id,
+      values: { amount: 3 },
+      expect: { memo: "b" },
+    };
+    // The witness: an expect that fails first carries the row beside its operation.
+    const alone = await send(item, [failed]);
+    refused(alone, 0);
+    expect(alone.error?.error.details?.row).toEqual({
+      id,
+      values: { memo: "a" },
+    });
+    for (const operations of [
+      [stale, failed],
+      [failed, stale],
+    ] as Op[][]) {
+      const answered = await send(item, operations);
+      refused(answered, 0);
+      expect(rowsOf(answered)).toHaveLength(2);
+      if (operations[0] === stale) {
+        expect(answered.error?.error.details?.row).toBeUndefined();
+      } else {
+        expect(answered.error?.error.details?.row).toEqual({
+          id,
+          values: { memo: "a" },
+        });
+      }
+    }
+    expect(await values(item, id)).toEqual({ amount: 1, memo: "a" });
+  });
+
+  it("answers the first refusal in order: a stale delete before an invalid operation is row_changed naming the stale delete, and an invalid operation before it is its own validation_error", async () => {
+    const { item } = await ledger();
+    const { id, was } = await seeded(item, { amount: 1 });
+    const staleDelete = { op: "delete", id, version: was.version + 1 };
+    const invalid = { op: "put", id: uuidv7(), values: { amount: "many" } };
+    const before = await send(item, [staleDelete, invalid] as Op[]);
+    refused(before, 0);
+    expect(rowsOf(before)).toEqual([
+      { operation: 0, id, version: was.version, fingerprint: was.fingerprint },
+    ]);
+    const after = await send(item, [invalid, staleDelete] as Op[]);
+    expect(after.status, JSON.stringify(after.error)).toBe(400);
+    expect(after.error?.error.code).toBe("validation_error");
+    expect(after.error?.error.details?.operation).toBe(0);
+    expect(await values(item, id)).toEqual({ amount: 1 });
+  });
+
   it("answers a null fingerprint in details.rows for a row holding a value the key may not read, whether the operation named a fingerprint, a version alone or an expect, and replays the refusal as first answered", async () => {
     const { type, item } = await ledger();
     const hidden = await client.createItem({

@@ -146,6 +146,7 @@ pub enum Change {
     Put(Box<Put>),
     Copy {
         original: String,
+        id: String,
         put: Box<Put>,
     },
     Update(Box<Update>),
@@ -1009,7 +1010,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             Change::View(change) => self.view(change),
             Change::Folder(change) => self.folder(change),
             Change::Put(put) => self.put(*put),
-            Change::Copy { original, put } => self.asked_copy(&original, *put),
+            Change::Copy { original, id, put } => self.asked_copy(&original, id, *put),
             Change::Update(update) => self.update(*update),
             Change::SetTags {
                 id,
@@ -1545,7 +1546,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     // Judged as giving the original the copy's type under its source: no `row_gate`, no bin check.
-    fn asked_copy(&self, original_id: &str, put: Put) -> Result<Done> {
+    fn asked_copy(&self, original_id: &str, id: String, put: Put) -> Result<Done> {
         let tx = self.unit.tx();
         let original = self.gate().readable_row(original_id)?;
         self.gate().note(Need::Item {
@@ -1560,7 +1561,6 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if caller.is_plugin_connector() && original.source != caller.own_source() {
             caller.require_type(&put.type_id, Level::Write)?;
         }
-        let id = put.id.clone().unwrap_or_else(|| Uuid::now_v7().to_string());
         if let Some(held) = rows::by_id(tx, &id)? {
             if !caller.may_read_item(&held.type_id, &held.source) {
                 return Err(Refusal::new(
@@ -1578,11 +1578,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             )
             .with_detail("existing_id", id));
         }
-        let mut tags = rows::tags(tx, original.seq)?;
+        let held = rows::tags(tx, original.seq)?;
+        let mut tags = held.clone();
         tags.extend(put.tags.iter().flatten().cloned());
         tags.push(COPY_TAG.to_string());
         let tags = distinct(&tags);
-        validation::tag_count(0, tags.len()).map_err(ruled)?;
+        let mut inherited = held;
+        inherited.push(COPY_TAG.to_string());
+        validation::tag_count(distinct(&inherited).len(), tags.len()).map_err(ruled)?;
         let copy = self.copy_created(&original, put, &id)?;
         rows::record_asked_copy(tx, &copy, &original.id)?;
         rows::set_tags(tx, copy.seq, &tags)?;

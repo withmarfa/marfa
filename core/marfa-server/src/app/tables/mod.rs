@@ -383,11 +383,12 @@ fn refused_before<'o>(op: &'o Op, found: &HashMap<String, Found>) -> Option<Opti
     refused.then_some(Some(id))
 }
 
-// For a failed `expect`, `expected` holds the row's values as the operations before it left them.
+// For a failed `expect`, `expected` holds the row's values as the operations before it left them,
+// with the need a replay holds them to.
 struct Refused {
     index: usize,
     id: Option<String>,
-    expected: Option<Value>,
+    expected: Option<(Value, Need)>,
 }
 
 fn row_changed(
@@ -417,7 +418,10 @@ fn row_changed(
         "A row is not in the state an operation names as read, so nothing of the batch was written. Read the row again.",
     )
     .with_detail("operation", first.index);
-    if let Some(row) = refused.iter().find_map(|op| op.expected.clone()) {
+    if let Some((row, need)) = first.expected.clone() {
+        if let Some(claim) = claim {
+            claim.note(need);
+        }
         refusal = refusal.with_detail("row", row);
     }
     Err(refusal.with_detail("rows", rows))
@@ -502,7 +506,7 @@ enum Landing {
     Refused(Refused),
 }
 
-fn changed(index: usize, id: String, expected: Option<Value>) -> Landing {
+fn changed(index: usize, id: String, expected: Option<(Value, Need)>) -> Landing {
     Landing::Refused(Refused {
         index,
         id: Some(id),
@@ -799,6 +803,27 @@ impl Batch<'_, '_> {
         }
     }
 
+    // The answer holds only the columns `expect` names, so a replay holds the key to those.
+    fn expect_changed(
+        &self,
+        index: usize,
+        id: String,
+        row: Value,
+        held: &Held,
+        expect: &Map<String, Value>,
+    ) -> Landing {
+        let named = |map: &Map<String, Value>| -> Map<String, Value> {
+            map.iter()
+                .filter(|(column, _)| expect.contains_key(column.as_str()))
+                .map(|(column, value)| (column.clone(), value.clone()))
+                .collect()
+        };
+        let need = self
+            .disclosing(held.version, None, &named(&held.values), &named(&held.refs))
+            .values_disclosure("/error/details/row/values".to_string());
+        changed(index, id, Some((row, need)))
+    }
+
     fn shown(&mut self, values: &Map<String, Value>, refs: &Map<String, Value>) -> Result<bool> {
         let withheld = self.sight.withheld(
             self.unit.tx(),
@@ -966,7 +991,7 @@ impl Batch<'_, '_> {
                 if let Some(expect) = &expect {
                     self.refuse_withheld(index, &held, expect)?;
                     if let Some(row) = expect_failed(&id, &held, expect) {
-                        return Ok(changed(index, id, Some(row)));
+                        return Ok(self.expect_changed(index, id, row, &held, expect));
                     }
                 }
                 self.refuse_references(index, &values, Some(&held.refs))?;
@@ -1012,7 +1037,7 @@ impl Batch<'_, '_> {
                     if let Some(held) = store::row(tx, self.table_seq, &id)? {
                         self.refuse_withheld(index, &held, expect)?;
                         if let Some(row) = expect_failed(&id, &held, expect) {
-                            return Ok(changed(index, id, Some(row)));
+                            return Ok(self.expect_changed(index, id, row, &held, expect));
                         }
                     }
                 }

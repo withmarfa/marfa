@@ -550,7 +550,10 @@ pub async fn create(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> 
             body.refuse_inexact_numbers(Bag::Properties)
         })?);
         let change = match original {
-            Some(original) => Change::Copy { original, put },
+            Some(original) => {
+                let id = put.id.clone().ok_or_else(|| missing_field("id"))?;
+                Change::Copy { original, id, put }
+            }
             None => Change::Put(put),
         };
         write::run(&door, &who, claim, change).await

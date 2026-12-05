@@ -73,7 +73,7 @@ pub enum Need {
         id: String,
         type_id: String,
     },
-    // A replay answers the fingerprint at `pointer` as null unless the key may still read it all.
+    // A replay answers what is at `pointer`, a fingerprint or values, as null unless the key may still read it all.
     Discloses {
         pointer: String,
         items: Vec<String>,

@@ -1530,11 +1530,11 @@ When `POST /items` names `conflicted_copy_of` with the `id` of an item in the bi
 
 ### `versions/copy-asked-order`
 
-When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, the server MUST answer `404 item_not_found` as `versions/copy-asked-missing` gives, before it judges the request's `type`, the credential's right to write it, the `id` asked for the copy or the request's properties.
+When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, and the body is well formed, the server MUST answer `404 item_not_found` as `versions/copy-asked-missing` gives, before it judges whether the credential may write the request's `type`, whether the type is known, whether an item holds the `id` asked for the copy, or whether the request's properties meet the type.
 
-**Reason:** any other answer would turn on the original, and so tell the credential that an item it may not read exists under that `id`.
+**Reason:** any other answer would turn on the original, and so tell the credential that an item it may not read exists under that `id`. A body that is malformed (`properties` that is not an object, no `type`, an `id` that is not a well-formed id, or a field `versions/copy-asked-fields` refuses) is answered `400` first, since that answer turns on the request alone and tells the credential nothing of any item.
 
-**Tests:** `compliance/conflicted-copy-asked.test.ts › answers item_not_found for an original that is missing or the key may not read, before it judges the type, the right to write it, the id or the properties`.
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers item_not_found for an original that is missing or the key may not read, before it judges the type, the right to write it, the id or the properties`, `› answers a malformed body 400 before it asks for the original, whether that is missing or not`.
 
 ### `versions/copy-asked-edges-type`
 
@@ -1552,6 +1552,14 @@ If `POST /items` names `conflicted_copy_of` beside `source`, `source_id`, `versi
 
 **Tests:** `compliance/conflicted-copy-asked.test.ts › refuses a request naming what a copy takes from its original with 400 validation_error naming the first, and writes nothing`.
 
+### `versions/copy-asked-id`
+
+If `POST /items` names `conflicted_copy_of` and no `id`, then the server MUST answer `400 missing_required_field` naming `id`, and write nothing.
+
+**Reason:** the copy's `id` is what lets a retry after a lost answer find the copy (`versions/copy-asked-repeat`), so a server that chose it would give a client that lost the answer no way to find the copy it made, and a second copy on every retry.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › refuses a request for a copy that names no id 400 missing_required_field naming id, and writes nothing`.
+
 ### `versions/copy-asked-tags`
 
 When `POST /items` names `conflicted_copy_of` and `tags`, the server MUST give the copy the tags it names beside those `versions/copy-tags` gives it.
@@ -1559,6 +1567,22 @@ When `POST /items` names `conflicted_copy_of` and `tags`, the server MUST give t
 **Reason:** the device's own tag writes to the content it keeps belong to the copy, while the original keeps the tags it holds.
 
 **Tests:** `compliance/conflicted-copy-asked.test.ts › gives the copy the tags it names beside the original's and conflicted-copy`.
+
+### `versions/copy-asked-tags-held`
+
+When `POST /items` names `conflicted_copy_of` for an original that holds 100 tags, and names no tag beyond those `versions/copy-tags` gives the copy, the server MUST answer `201` with the copy holding those tags.
+
+**Reason:** the copy holds the tags of its original and `conflicted-copy`, so it holds one more than an original at the limit. A copy refused for that would leave the content the person wrote with nowhere to go.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › copies an original that holds 100 tags, and refuses only a request that adds a tag past the limit`.
+
+### `versions/copy-asked-tags-limit`
+
+If `POST /items` names `conflicted_copy_of` and `tags` that leave the copy more than 100 tags and more than `versions/copy-tags` gives it, then the server MUST answer `400 validation_error` naming `tags`, and write nothing.
+
+**Reason:** a tag the request adds is judged as a plain tag add is (`items/tags-count`), on top of the tags the copy takes from its original.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › copies an original that holds 100 tags, and refuses only a request that adds a tag past the limit`.
 
 ### `versions/copy-asked-missing`
 
@@ -1618,11 +1642,11 @@ If any part of a write for `POST /items` naming `conflicted_copy_of` fails, then
 
 ### `versions/copy-asked-repeat`
 
-When `POST /items` names `conflicted_copy_of` and an `id` that a copy `versions/copy-asked-recorded` records as asked for of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original.
+When `POST /items` names `conflicted_copy_of` and an `id` that a copy `versions/copy-asked-recorded` records as asked for of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original, once `versions/copy-asked-authorized` lets the credential write the request's `type`.
 
-**Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made without overwriting an edit made to it since, even once the copy holds the link the request names. `items/create-repeat` covers a create that names no `conflicted_copy_of`.
+**Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made without overwriting an edit made to it since, even once the copy holds the link the request names. `items/create-repeat` covers a create that names no `conflicted_copy_of`. A repeat is answered only to a credential that could make the copy now, so one that has lost the right to write the type is refused as `versions/copy-asked-authorized` gives, and is not handed the copy.
 
-**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat at the copy's id with the copy as it stands and acknowledged, whatever it names, after the copy was edited and lost its tag and link, and writes no second link`, `› answers a repeat whose link the copy took with the copy, asking the id before the link`.
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat at the copy's id with the copy as it stands and acknowledged, whatever it names, after the copy was edited and lost its tag and link, and writes no second link`, `› answers a repeat whose link the copy took with the copy, asking the id before the link`, `› refuses a repeat from a key that has lost the right to write the type, as the first request would be`.
 
 ### `versions/copy-asked-recorded`
 
