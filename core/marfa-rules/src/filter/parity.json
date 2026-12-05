@@ -31,7 +31,9 @@
     { "id": "d1", "from": "t1", "to": "t2", "type": "parent-of" },
     { "id": "d2", "from": "t2", "to": "t3", "type": "parent-of" },
     { "id": "d3", "from": "t3", "to": "t1", "type": "parent-of" },
-    { "id": "d4", "from": "t2", "to": "t4", "type": "references" }
+    { "id": "d4", "from": "t2", "to": "t4", "type": "references" },
+    { "id": "d5", "from": "t6", "to": "t1", "type": "comments-on" },
+    { "id": "d6", "from": "t2", "to": "t5", "type": "comments-on" }
   ],
   "whole": ["parent-of", "references"],
   "filters": [
@@ -116,8 +118,15 @@
     { "filter": "occurred_at in [\"2026-01-01\", \"2026-02-01\"]", "ids": [] },
     { "filter": "version in [1, 2]", "ids": ["t1", "t2", "t3", "t4", "t5", "t6"] },
     { "filter": "version in [2, 3]", "ids": [] },
-    { "filter": "part in [false]", "ids": ["t1", "t2", "t3", "t4", "t5", "t6"] },
-    { "filter": "part in [true]", "ids": [] },
+    { "filter": "part in [false]", "ids": ["t1", "t2", "t3", "t4", "t5"] },
+    { "filter": "part in [true]", "ids": ["t6"] },
+    { "filter": "part in [true, false]", "ids": ["t1", "t2", "t3", "t4", "t5", "t6"] },
+    { "filter": "part in [true] AND properties.note not_exists", "ids": ["t6"] },
+    { "filter": "(part in [true] OR status_group in [\"in_progress\"]) AND state eq \"active\"", "ids": ["t2", "t3", "t6"] },
+    { "filter": "(part in [false] AND status_group in [\"completed\", \"not_started\"]) OR part in [true]", "ids": ["t1", "t6"] },
+    { "filter": "(status_group in [\"in_progress\"] AND state eq \"active\") OR (status_group in [\"not_started\"] AND tags in [\"x\"])", "ids": ["t1", "t2", "t3"] },
+    { "filter": "(properties.emails.value in [\"b@x.test\"] OR properties.ranks.value in [5]) AND state neq \"trashed\"", "ids": ["t4"] },
+    { "filter": "properties.emails.label in [\"work\"] OR (properties.ranks.value in [5, \"zzz\"] AND part in [false])", "ids": ["t4", "t5"] },
     { "filter": "edge[parent-of] exists", "ids": ["t1", "t2", "t3"] },
     { "filter": "edge[parent-of] in [\"t2\", \"t3\"]", "ids": ["t1", "t2"] },
     { "filter": "edge[parent-of] in [\"t9\"]", "ids": [] },

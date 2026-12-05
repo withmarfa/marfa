@@ -519,7 +519,7 @@ mod tests {
         let conn = conn();
         let catalog = marfa_rules::wire::WireCatalog {
             types: serde_json::from_value(corpus["types"].clone()).unwrap(),
-            edge_types: Vec::new(),
+            edge_types: marfa_rules::builtin::catalog().unwrap().edge_types,
         };
         store::replace_catalog(&conn, &catalog).unwrap();
         for item in corpus["items"].as_array().unwrap() {

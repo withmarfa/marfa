@@ -21,7 +21,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Find items",
-        description: "Use to find notes, tasks, records, files and other items: search by words, or list by type, tags, source or dates. Returns short entries (id, type, title, snippet, and the table row a search matched); read the full items with marfa_get and a row with marfa_read_rows. Give the person an entry's web_url when you point at that item.",
+        description: "Use to find notes, tasks, records, files and other items: search by words, or list by type, tags, source, dates or a `filter` expression, as `GET /items` takes it. Returns short entries (id, type, title, snippet, and the table row a search matched); read the full items with marfa_get and a row with marfa_read_rows. Give the person an entry's web_url when you point at that item.",
         input: json!({
             "type": "object",
             "properties": {

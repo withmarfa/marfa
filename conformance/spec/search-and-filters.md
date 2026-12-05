@@ -684,9 +684,9 @@ When a `filter` applies `not_exists` to `tags`, the server MUST select the items
 
 ### `search-and-filters/filter-tags-refused`
 
-If a `filter` applies to `tags` an operator other than `contains`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
+If a `filter` applies to `tags` an operator other than `contains`, `in`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
+**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`, `› selects the items an OR of eq selects, for a property, a system field and a tag`.
 
 ### `search-and-filters/filter-edge-neq`
 
@@ -740,9 +740,9 @@ When a `filter` applies `not_exists` to `backref[<edge type>]`, the server MUST 
 
 ### `search-and-filters/filter-edge-refused`
 
-If a `filter` applies to `edge[<edge type>]` or `backref[<edge type>]` an operator other than `eq`, `neq`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
+If a `filter` applies to `edge[<edge type>]` or `backref[<edge type>]` an operator other than `eq`, `neq`, `in`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
+**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`, `› selects by edge in and backref in the items an OR of eq selects, alone and inside a group`.
 
 ### `search-and-filters/filter-state-default`
 
@@ -1010,11 +1010,11 @@ When a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated
 
 ### `search-and-filters/filter-entry-member`
 
-When a `filter` on `GET /items` or `GET /search` compares `properties.<field>.<member>` with a value using `eq`, the server MUST select the items whose `<field>` is a list holding at least one object whose `<member>` equals the value, compared as `properties.<field>` is.
+When a `filter` on `GET /items` or `GET /search` compares `properties.<field>.<member>` with a value using `eq`, or with a list using `in`, the server MUST select the items whose `<field>` is a list holding at least one object whose `<member>` equals the value, compared as `properties.<field>` is.
 
 **Reason:** a person is found by any one of their email addresses, phone numbers or addresses, not only the first. A saved view's `filter` takes the same term (`views/filter-terms`).
 
-**Tests:** `compliance/contact-lists.test.ts › finds a person by their second email, on the listing, the search and a view`.
+**Tests:** `compliance/contact-lists.test.ts › finds a person by their second email, on the listing, the search and a view`, `› takes in on a member as eq does, alone and inside a group`.
 
 ### `search-and-filters/filter-entry-member-none`
 
@@ -1026,9 +1026,9 @@ When a `filter` compares `properties.<field>.<member>` and an item's `<field>` i
 
 ### `search-and-filters/filter-entry-member-refused`
 
-If a `filter` compares `properties.<field>.<member>` with an operator other than `eq`, or names a property path of more than two names, then the server MUST answer `400 validation_error`.
+If a `filter` compares `properties.<field>.<member>` with an operator other than `eq` and `in`, or names a property path of more than two names, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/contact-lists.test.ts › refuses %s with validation_error`.
+**Tests:** `compliance/contact-lists.test.ts › refuses %s with validation_error`, `› takes in on a member as eq does, alone and inside a group`.
 
 ## The status group term
 
@@ -1064,11 +1064,11 @@ When a `filter` holds `status_group exists`, the server MUST select the items wh
 
 ### `search-and-filters/status-group-refused`
 
-If a `filter` compares `status_group` with a value other than `"not_started"`, `"in_progress"`, `"completed"` or `"canceled"`, or with an operator other than `eq`, `neq`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
+If a `filter` compares `status_group` with a value other than `"not_started"`, `"in_progress"`, `"completed"` or `"canceled"`, or with an operator other than `eq`, `neq`, `in`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
 
 **Reason:** a word is a type's own, so a filter that names one is refused rather than silently selecting nothing; a word is matched with `properties.<field> eq`.
 
-**Tests:** `compliance/status-groups.test.ts › refuses %s with validation_error`.
+**Tests:** `compliance/status-groups.test.ts › refuses %s with validation_error`, `› %s`.
 
 ## The part term
 
@@ -1096,9 +1096,9 @@ When a `filter` holds a `part` term, the server MUST judge it over every host of
 
 ### `search-and-filters/part-refused`
 
-If a `filter` compares `part` with an operator other than `eq` and `neq`, or with a value other than `true` and `false`, then the server MUST answer `400 validation_error`.
+If a `filter` compares `part` with an operator other than `eq`, `neq` and `in`, or with a value other than `true` and `false`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › refuses any other operator or value with a validation error`.
+**Tests:** `correctness/edges/edges-parts.test.ts › refuses any other operator or value with a validation error`, `› takes in with true or false as eq does, alone and inside a group`.
 
 ## The order of the bin
 

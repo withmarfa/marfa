@@ -1350,6 +1350,31 @@ describe("an edge term and a backref term", () => {
     );
   });
 
+  it("selects by edge in and backref in the items an OR of eq selects, alone and inside a group", async () => {
+    const edgeIn = `edge[about] in ["${anchor}", "${otherAnchor}"]`;
+    expect(await among(edgeIn, group)).toEqual(sorted(toAnchor, toOther));
+    expect(await among(edgeIn, group)).toEqual(
+      await among(
+        `edge[about] eq "${anchor}" OR edge[about] eq "${otherAnchor}"`,
+        group,
+      ),
+    );
+    expect(await among(`edge[about] in ["${otherAnchor}"]`, group)).toEqual([
+      toOther,
+    ]);
+    const backrefIn = `backref[about] in ["${toAnchor}", "${toOther}"]`;
+    expect(await among(backrefIn, group)).toEqual(sorted(anchor, otherAnchor));
+    expect(await among(`backref[about] in ["${toOther}"]`, group)).toEqual([
+      otherAnchor,
+    ]);
+    expect(
+      await among(
+        `(edge[about] in ["${anchor}"] OR backref[about] in ["${toOther}"]) AND type eq "core.note"`,
+        group,
+      ),
+    ).toEqual(sorted(toAnchor, otherAnchor));
+  });
+
   it("selects by edge exists the items with an outbound edge of the type, and by not_exists the items with none", async () => {
     expect(await among("edge[about] exists", group)).toEqual(
       sorted(toAnchor, toOther),

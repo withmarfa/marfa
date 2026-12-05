@@ -2400,9 +2400,9 @@ When a `part` term meets an edge of a `with-hosts` type whose to item the copy d
 
 ### `device/filter-part-refused`
 
-If a local list, a local search, a folder or a view compares `part` with an operator other than `eq` and `neq`, or with a value other than `true` and `false`, then a device MUST refuse it with the message the server gives, as `search-and-filters/part-refused` says.
+If a local list, a local search, a folder or a view compares `part` with an operator other than `eq`, `neq` and `in`, or with a value other than `true` and `false`, then a device MUST refuse it with the message the server gives, as `search-and-filters/part-refused` says.
 
-**Tests:** `device/parts.test.ts › takes only eq and neq with true or false, as the server does`.
+**Tests:** `device/parts.test.ts › takes only eq, neq and in with true or false, as the server does`.
 
 ### `device/filter-property-kind`
 

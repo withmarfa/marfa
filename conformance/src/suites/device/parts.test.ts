@@ -220,7 +220,7 @@ describe("a working copy answers the part term from what it holds", () => {
     );
   });
 
-  it("takes only eq and neq with true or false, as the server does", async () => {
+  it("takes only eq, neq and in with true or false, as the server does", async () => {
     const started = await hydrated("parts-refused");
     const refused = async (filter: string) => {
       const answer = await offline(started, () =>
@@ -247,6 +247,12 @@ describe("a working copy answers the part term from what it holds", () => {
     expect(await refused("parts eq true")).toContain(
       '"part" for the parts of other items',
     );
+    expect(
+      await offline(started, () => ids(started.device, "part in [true]")),
+    ).toEqual(PARTS);
+    expect(
+      await offline(started, () => ids(started.device, "part in [false]")),
+    ).toEqual(OTHERS);
   });
 
   it("lists and counts a saved view of parts offline", async () => {

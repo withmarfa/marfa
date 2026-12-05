@@ -802,6 +802,16 @@ describe("filtering by status_group", () => {
     ],
     ["status_group exists", ["blocked", "doing", "done", "dropped", "todo"]],
     ["status_group not_exists", ["plain", "unset", "waiting"]],
+    ['status_group in ["not_started", "completed"]', ["done", "todo"]],
+    [
+      'status_group in ["in_progress", "canceled"]',
+      ["blocked", "doing", "dropped"],
+    ],
+    ['status_group in ["canceled"]', ["dropped"]],
+    [
+      'status_group in ["completed"] OR status_group in ["canceled"]',
+      ["done", "dropped"],
+    ],
   ])("%s", async (filter, expected) => {
     expect(await matching(filter)).toEqual(expected);
   });
@@ -811,6 +821,8 @@ describe("filtering by status_group", () => {
     'status_group eq "done"',
     'status_group contains "completed"',
     "status_group eq null",
+    'status_group in ["pending"]',
+    'status_group in ["completed", "done"]',
   ])("refuses %s with validation_error", async (filter) => {
     const refused = await client.listItems({ tags: [tag], filter });
     expect(refused.status).toBe(400);

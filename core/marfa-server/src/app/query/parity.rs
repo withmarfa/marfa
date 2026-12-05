@@ -58,7 +58,7 @@ fn held(items: &Value, edges: &Value) -> Connection {
 
 fn catalog_of(corpus: &Value) -> Catalog {
     let types: Vec<WireType> = serde_json::from_value(corpus["types"].clone()).unwrap();
-    let mut catalog = Catalog::empty();
+    let mut catalog = Catalog::shipped();
     catalog.rules = Rules::from_wire(&types, None);
     catalog
 }
