@@ -141,7 +141,15 @@ interface AttachedImage {
 }
 
 function attachedImages(): AttachedImage[] {
-  const listed = spawnSync("hdiutil", ["info"], { encoding: "utf8" });
+  const listed = spawnSync("hdiutil", ["info"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (listed.error !== undefined || listed.status !== 0) {
+    throw new Error(
+      `could not list the attached disk images: ${listed.error ?? String(listed.stderr)}`,
+    );
+  }
   const images: AttachedImage[] = [];
   for (const block of listed.stdout.split(/^=+$/m)) {
     const path = /^image-path\s*:\s*(.+)$/m.exec(block)?.[1];
@@ -157,7 +165,7 @@ function attachedImages(): AttachedImage[] {
   return images;
 }
 
-// A detach that unmounts the volume but leaves the image attached removes the mount point from `hdiutil info` and not the image, so what is checked is the image.
+// Unmounting a volume leaves its image attached, so this checks the image, not the mount point.
 function detachImageFile(path: string): void {
   const pause = new Int32Array(new SharedArrayBuffer(4));
   const end = Date.now() + 15_000;
@@ -182,7 +190,7 @@ export function detachImage(mount: string): void {
   if (image !== undefined) detachImageFile(image.path);
 }
 
-// Call it straight after the attach: the image is found by its mount point now, and detached by its path later, whatever has become of the mount point.
+// Call it straight after the attach, while the mount point still names the image.
 export function detachImageAtCleanup(mount: string): void {
   if (process.platform !== "darwin") return;
   const image = attachedImages().find((one) => one.mounts.includes(mount));
