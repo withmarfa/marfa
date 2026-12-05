@@ -1598,7 +1598,7 @@ While its cursor is `0`, a device MUST resume a catch-up from it and apply the f
 
 ## A server restored to an earlier point
 
-A server put back to an earlier copy of its database no longer holds what it took after that point, and its log gives the ids it gave after that point to other events.
+A server put back to an earlier copy of its database no longer holds what it took after that point, and its log gives the ids it gave after that point to other events. It can give a version it gave after that point to other content, so a device judges what the server holds by fingerprint (`versions/fingerprint-item`, `edges/fingerprint`, `tables/row-fingerprint`), never by a version or a time alone. A write's base is the version and fingerprint the copy held of what it changes when the write was queued, or the outcome the server answered for the write before it (`device/receipt-dependent-base`); the base is proven where the server holds that version with that fingerprint, now or in its history, and unproven otherwise. What a device keeps of a write it can put back after a restore is the write as sent, its base and its outcome (`device/receipt-keeps-base`). A copy taken before devices kept fingerprints holds none, and is compared by number and time as before (`device/fingerprint-missing-compared`). Two servers on copies of the same data can each take an exact write at the base they share, and neither can refuse it; what this section promises is that a device keeps what it wrote, and puts it back beside the other's content when it meets the other server.
 
 ### `device/stream-asks-before-last`
 
@@ -1618,9 +1618,9 @@ When a stream carries an event at or before the device's cursor, a device MUST N
 
 ### `device/expire-last-event-other`
 
-If the event a stream carries at the id of the last event the copy took names another event type, item, edge, version or time than the one the copy took there, then a device MUST end the catch-up or the held stream `copy_expired`.
+If the event a stream carries at the id of the last event the copy took names another event type, item, edge, version, fingerprint or time than the one the copy took there, then a device MUST end the catch-up or the held stream `copy_expired`.
 
-**Reason:** a restored server that has taken new writes since holds a log level with or past the copy's cursor (`device/expire-log-behind` does not hold), but the events after the point it was restored to are not the ones the copy took. The event compared is the last one the stream sent the copy. Where the server withheld the events after it from the copy's key, the copy's cursor is past it, and a server restored to a point between the two that then writes past the cursor is not found by its log. Nor does the copy take the events that server writes at or before its cursor (`device/stream-again-not-applied`).
+**Reason:** a restored server that has taken new writes since holds a log level with or past the copy's cursor (`device/expire-log-behind` does not hold), but the events after the point it was restored to are not the ones the copy took. The event compared is the last one the stream sent the copy. Where the server withheld the events after it from the copy's key, the copy's cursor is past it, and a server restored to a point between the two that then writes past the cursor is not found by its log. Nor does the copy take the events that server writes at or before its cursor (`device/stream-again-not-applied`). A restored server can give the same event type, item, version and time again to other content, so the fingerprint is compared too; a kept event carries the fingerprint it was first sent with (`versions/fingerprint-event-kept`).
 
 **Tests:** `device/server-restored.test.ts › ends the catch-up where the log holds another event at the last one it took`, `device/server-restored-live.test.ts › keeps an item made since the backup where the restored server has written past the copy's cursor`.
 
@@ -1628,15 +1628,15 @@ If the event a stream carries at the id of the last event the copy took names an
 
 If a catch-up or a held stream reaches the head, and in the last 30 days the server answered a write from this device that it no longer shows, and no event the device took since showed that write, then a device MUST end the catch-up or the held stream `copy_expired`.
 
-**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. The device reads the item or edge of each such write once for each stream, after the replay. A create, edit, restore, transition or edge write is lost where the server lacks the item or edge, or holds it at an earlier version, or at the same version with an earlier time. An item delete is lost where the server holds the item out of the bin at a version and time no later than the delete's, and an edge delete where the server holds the edge. A transition into the bin counts as an item delete, and a later move out of the bin by this device ends what the device keeps of the delete before it. An event shows a create or an edit at its version and time or later, and a delete only by its own `item.trashed`, `item.purged` or `edge.deleted`, since a trash and a restore keep the version. An `item.trashed` shows an item delete only at or after the time of the item the read after the delete found in the bin, so another client's trash at the same version before it does not. A read under `device/read-back-missing-kept` counts as a write the server answered. A tag write alone keeps no record to read, so a restore that lost only tags is found only by the log. A server that withholds a purge's event from the key reads as one that lost the item.
+**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. The device reads the item or edge of each such write once for each stream, after the replay. A create or an edit is lost where the server lacks the item, or neither the item nor its history holds the version with the fingerprint the answer gave. An edge write is lost as `device/lost-edge-write` and `device/lost-edge-delete` give. A restore or a transition keeps the version, so it is lost where the server holds the item at the same version with an earlier time. An item delete is lost where the server holds the item out of the bin at a version and time no later than the delete's. A transition into the bin counts as an item delete, and a later move out of the bin by this device ends what the device keeps of the delete before it. An event shows a create or an edit only where it names the version and fingerprint the answer gave, since a restored server gives a later version and time to content that never held the write, and a delete only by its own `item.trashed`, `item.purged` or `edge.deleted`, since a trash and a restore keep the version. An `item.trashed` shows an item delete only at or after the time of the item the read after the delete found in the bin, so another client's trash at the same version before it does not. A read under `device/read-back-missing-kept` counts as a write the server answered. A tag write alone keeps no record to read, so a restore that lost only tags is found only by the log. The content a write left in the copy stays until an event or a read shows the write (`device/unretired-write-kept`), so a version thinned from the server's history before the read shows the write as lost, and the person decides. A server that withholds a purge's event from the key reads as one that lost the item.
 
 **Tests:** `device/server-restored.test.ts › ends the catch-up where the server no longer holds an item it accepted from this device`, `device/server-restored-live.test.ts › keeps an item made since the backup, blocked until released, where the copy had not caught up past it`, `› puts back an edit the restored server lost to an item it still holds`, `› removes again an edge the restored server holds after this device deleted it`, `› puts back in the bin an item the restored server holds out of it after this device trashed it`, `› keeps an item made since the backup, with an edit the restored server refused before the copy expired waiting on its create`, `› reads no item again after this device trashed it and another client took it out of the bin`, `device/contract.test.ts › keeps an item a 404 naming no contract says is gone, since a proxy's says nothing of the server's items`.
 
 ### `device/expire-rows-lost`
 
-If a catch-up or a held stream reaches the head, and in the last 30 days the server answered a row write from this device whose batch no `rows.changed` event the device took since has carried, and the server now lacks a row that write changed or holds it at an earlier `updated_at` than the answer's `last_activity_at`, or holds a row that write deleted at an earlier `updated_at` than the delete's answer, then a device MUST end the catch-up or the held stream `copy_expired`.
+If a catch-up or a held stream reaches the head, and in the last 30 days the server answered a row write from this device whose batch no `rows.changed` event the device took since has carried, and the server now lacks a row that write put or patched, or holds it, at any version, with a fingerprint other than the answer gave, or holds a row that write deleted, then a device MUST end the catch-up or the held stream `copy_expired`.
 
-**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. The time the answer gives the item's rows is the mark of the write that holds for a removed row too, which answers no version. An undo of a batch counts as a row write. The device reads the rows of each such write by id once for each stream, after the replay. A row at the same `updated_at` or later counts as held. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
+**Reason:** a server restored to the point the copy's cursor holds gives a log level with the cursor, so the stream itself shows nothing the server lost. A restored server gives a row a version again from its clock (`tables/row-version-time`), so a lost row comes back at a later version than the answer gave, and the fingerprint, not the version, says whether the server holds the values this device wrote. On a server that kept the write, the `rows.changed` event of its batch comes before the event of any later write to the row, so a row another writer changed or put again since is shown by an event before any read; the read happens only for a batch no event showed, and there a difference or a row present is the restore. A delete of a row only a waiting write made names no version or fingerprint (`device/table-write-delete-version-none`), so a deleted row is judged by its presence alone. An undo of a batch counts as a row write. The device reads the rows of each such write by id once for each stream, after the replay. A row write whose answer the device does not hold leaves nothing to read, so a restore that lost only that write is found only by the log.
 
 **Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› sends a row write queued before the restore once the kept rows are withdrawn, refusing none of it`.
 
@@ -1658,19 +1658,11 @@ When the read after an answer or a refusal finds no item or edge, the server's b
 
 ### `device/restored-kept`
 
-When a device hydrates a copy it expired under `device/expire-log-behind`, `device/expire-last-event-other`, `device/expire-write-lost` or `device/expire-rows-lost`, or that a refill clears under `device/refill-restart-clears`, `device/refill-restored-clears` or `device/schema-upgrade-refill-compares`, a device MUST queue a write for each item, item's tags, edge and removal the copy held that the server now lacks or holds at an earlier point, and an upload for each file such a write names whose bytes the cache holds.
+When a device hydrates a copy it expired under `device/expire-log-behind`, `device/expire-last-event-other`, `device/expire-write-lost` or `device/expire-rows-lost`, or that a refill clears under `device/refill-restart-clears`, `device/refill-restored-clears` or `device/schema-upgrade-refill-compares`, a device MUST queue a write for each item and edge the copy held that the server does not hold as `device/restored-same-content`, `device/restored-edge-held` and `device/restored-edge-observed` take it held, for each item's tags and removal the copy held that the server lacks or holds at an earlier time, as `device/restored-tags-add-only`, `device/restored-state-kept` and `device/restored-own-metadata` allow, and an upload for each file such a write names whose bytes the cache holds.
 
-**Reason:** the work a person did after the point the server was restored to is in the copy and nowhere else. The device keeps only what it held: an item the copy held in the bin or revoked is not created again, a purge is not put back, a removal is put back only where this device made it, and a copy built again from another instance keeps nothing. An item or edge the server holds at a later time than the copy did, at a later version, or at the same version with the same fields, was moved on by another writer, and nothing of it is kept. A kept create names the source the copy held the item under, so the item keeps its natural key, and a create under a source the key does not claim is blocked as any other is (`queue-and-verdicts/unclaimed-source-blocks`).
+**Reason:** the work a person did after the point the server was restored to is in the copy and nowhere else. The device keeps only what it held: an item the copy held in the bin or revoked is not created again, a purge is not put back, a removal is put back only where this device made it, and a copy built again from another instance keeps nothing. An item whose version and fingerprint the server holds, now or in its history, holds what the copy held, and what it holds since was written by another writer, so nothing of it is kept; a version or a time alone proves nothing, since a restored server gives both again to other content. Tags, the state and extensions keep no fingerprint, so whether the server lost one is judged by time; tags are only added back, and a state is put back only from the person's own kept write. A kept create names the source the copy held the item under, so the item keeps its natural key, and a create under a source the key does not claim is blocked as any other is (`queue-and-verdicts/unclaimed-source-blocks`).
 
 **Tests:** `device/server-restored-live.test.ts › keeps an item made since the backup, blocked until released, where the copy had not caught up past it`, `› keeps an item made since the backup where the server's log ends behind the copy's cursor`, `› keeps an item made since the backup where the restored server has written past the copy's cursor`, `› keeps an item made since the backup where the restored server has written past the cursor of a copy an upgrade keeps to refill`, `› puts back an edit the restored server lost to an item it still holds`, `› removes again an edge the restored server holds after this device deleted it`, `› puts back the tags the restored server lost from an item it still holds`, `› puts back in the bin an item the restored server holds out of it after this device trashed it`, `› keeps a file attached since the backup, with an upload of the bytes the restored server lacks`, `› keeps nothing of a change another client made at the version the copy held`, `› keeps an item made since the backup under a source its key claims, under that source`, `› keeps an item made since the backup under a source the restored key does not claim, blocked until it does`, `device/refill.test.ts › clears rather than fill again where the log ends before the head its refill started from`, `› clears rather than fill again where the server was restored before its refill began`.
-
-### `device/restored-kept-tags-read`
-
-When a device queues a tag replace under `device/restored-kept`, a device MUST name as `read_tags` the tags the server held when the copy was compared with it, and for an item it queues the create of, none.
-
-**Reason:** the replace is judged against the tags the server holds (`items/tags-replace-read-stale`). The tags the server held at the comparison are the ones the person's work was judged against, so another writer's change to them since makes the replace a conflict the person sees, and the copy keeps the person's tags. A create the device queues carries no tags, so the row it makes holds none until the replace lands.
-
-**Tests:** `device/server-restored-live.test.ts › puts back the tags the restored server lost from an item it still holds`, `› puts back the tags of an item made since the backup, named as the tags the item it makes holds`, `› puts back an edit and a tag change together on the tags the restored server holds, and blocks the tags where another writer changed them since`.
 
 ### `device/restored-checked-before-clear`
 
@@ -1682,11 +1674,19 @@ When a device hydrates a copy of the same instance and reach that it clears or f
 
 ### `device/restored-refused-older`
 
-When a hydration brings an item or edge at an earlier version or time than the copy holds it, a device MUST queue under `device/restored-kept` a write for that item or edge where the server lacks it or holds it at an earlier point than the copy.
+When a hydration brings an item or edge at an earlier version or time than the copy holds it, or at the copy's version with another fingerprint, a device MUST queue under `device/restored-kept` a write for that item or edge where the server does not hold it as `device/restored-same-content`, `device/restored-edge-held` and `device/restored-edge-observed` take it held.
 
 **Reason:** a fill keeps the copy's later row over an earlier one the server gives, so without a check the copy keeps work the server lost with nothing queued, and the next write to it replaces that work on the server. A copy whose stream already showed this device's write sets nothing aside for it (`device/restored-checked-before-clear`), and a restore whose new writes age the log past the copy's cursor and its last event reads as a cursor aged out (`device/expire-aged-cursor`), which fills the copy in place. So the earlier row counts as a sign the server went back, whether or not the stream found a restore. The device reads the server once for each such row. A write answered while the fill read past its row brings an earlier row too; where the server holds the row as the copy does or later, the copy takes the server's row and nothing is kept. A read that says nothing of the row is set aside (`device/expire-write-unreadable`). The hydration reports nothing more: what is kept shows only in the queue.
 
 **Tests:** `device/server-restored-live.test.ts › puts back an edit the stream showed where the restored server's log has aged past the copy's cursor`, `device/refill.test.ts › puts back the item a refill in place lists at an earlier version than the copy held where the server holds it there`, `› takes the item a refill in place lists at an earlier version than the copy held where the server holds it later, keeping nothing`.
+
+### `device/restored-aged-cursor-checked`
+
+When a device fills a copy in place because its cursor aged out (`device/expire-aged-cursor`), a device MUST queue under `device/restored-kept`, before the fill replaces it, a write for each item the copy holds at the version and fingerprint the server answered for the last write from this device to that item in the last 30 days, where neither the item the fill brings nor that item's history holds that version and fingerprint.
+
+**Reason:** a write the stream showed retires its answer, so what is left of it is the version and fingerprint of the device's last write to each item, which the device keeps for the fixed 30 days of `device/receipt-keeps-base`. A write this device made more than 30 days before is not checked. A server restored to before that write, on which another writer then reached a later version, gives the fill a later version and time with no sign of the write, and a fill that took it would drop the person's work with nothing queued (`device/restored-refused-older` sees only an earlier row). An item whose copy holds another writer's version holds nothing of the person's, so the check passes over it, and a version thinned from the server's history keeps nothing blocked that the person did not write. An item another writer moved on from the copy's version holds that version in its history, so it is taken and nothing is kept; one whose history was thinned past it is kept as `device/restored-same-content` keeps it, and the person decides. The device reads the history only of such an item that the fill brings at another version or fingerprint than the copy holds.
+
+**Tests:** waiting on #3833.
 
 ### `device/restored-kept-refused`
 
@@ -1736,11 +1736,19 @@ While a write queued under `device/restored-kept` creates an item, a device MUST
 
 ### `device/restored-rows-kept`
 
-When a device fills whole again a table of a copy it hydrated under `device/restored-kept` or `device/restored-checked-before-clear`, a device MUST queue under `device/restored-kept` row writes to that table that put each row the copy held that the server now lacks or holds at an earlier `updated_at`, and delete each row this device deleted that the server holds at an earlier `updated_at` than the delete.
+When a device fills whole again a table of a copy it hydrated under `device/restored-kept` or `device/restored-checked-before-clear`, a device MUST queue under `device/restored-kept`, for each row of that table that a write of this device the server answered changed, the row's final outcome as `device/restored-rows-final` gives it where the server's row does not show that outcome, and a put of each other row the copy held that the server now lacks.
 
-**Reason:** a row the server holds at a later `updated_at` was moved on by another writer. The comparison reads times and values rather than versions, since a restored server gives a row it writes again a version the copy never read. A copy the log, `device/expire-write-lost` or `device/expire-rows-lost` shows went back compares every row it held, and there one at the same `updated_at` is the row the copy held only with the same values and the same withheld columns; any other row, or one whose time does not read, counts as lost. A copy checked under `device/restored-checked-before-clear` compares only the tables that writes no event showed name, and in them the rows those writes changed and the rows this device deleted. There no restore was found, and a row set aside is the copy's own, which may lack another writer's change that the server holds at the same `updated_at`, so a row counts as lost only where the server lacks it or holds it at an earlier `updated_at`, as under `device/expire-rows-lost`. The device sets aside the rows those writes name before anything clears the table or fills it again, whatever the reason. The device compares a table once a fill has made it whole from the server's rows alone, however many fills that takes, and keeps the rows it set aside first through a second restore found before then. Only a table the copy held whole or was filling, of an item no create waits for that is neither read-only nor of a `system.` type, is compared; a table the copy holds past its cap or no longer holds keeps nothing. What the server answered of a row write this device sent before the comparison is laid on the rows set aside, at the answer's `last_activity_at` where it changed the row, so the comparison judges each row as the server last answered it (`device/restored-rows-held`). A row a write that has no answer yet changes is compared with that write laid on it, by its values alone where a restore was found. A row another writer removes while the rows are set aside is let go. A put keeps the columns withheld from the key as the server holds them (`tables/rows-withheld-put-kept`), so a row the server lacks is put back without them. An undo's answer gives no values, so a row an undo changed is let go, not compared. An undo carries no operations, so one sent before the rows were set aside and unanswered at the comparison is not laid on them, and a row it deleted can come back as a blocked put. A row another writer deleted, whose event aged out before the fill, counts as lost, as an item another device purged does under `device/restored-checked-before-clear`. Where a restore was found, a row another writer changed at the same `updated_at` as the copy's, with other values, counts as lost, so the copy's row is kept as a blocked write the person can withdraw. A restore of an archive that brings back a row this device deleted, at that row's own earlier `updated_at`, also counts as lost, so the delete is queued again, blocked, naming the version the restore brought the row back with. A row patch the restored server took before the device found the restore is applied to the row the server went back to, at a later `updated_at`, so the columns it did not name read as moved on and are not kept.
+**Reason:** the server's row shows a final put or patch where it holds the row with the fingerprint the last of those answers gave, and a final delete where it holds no row. Any other row may be the server's state from before the writes or another writer's since, and a row has no history to merge against or conflicted copy to keep beside it, so the outcome is kept blocked and sent only against the row the person inspected (`device/restored-rows-release`), which overwrites nothing changed since. The device compares the final outcome, not each write, so an earlier write a later one of its own replaced is never put back over the later one: a device that put `{x: A}` and then `{x: B}`, on a server that holds B, keeps nothing. The device compares fingerprints, never versions or times, since a restored server gives a row a version and a time again. A copy checked under `device/restored-checked-before-clear` compares only the tables and rows that writes no event showed name. The device sets aside the rows before anything clears the table or fills it again, compares a table once a fill has made it whole from the server's rows alone, and lays on the rows set aside what the server answered of a row write sent before the comparison (`device/restored-rows-held`). A row with a value withheld from the key has no fingerprint to compare (`tables/row-fingerprint-withheld`), so its outcome is kept, and released as `device/restored-rows-release-withheld` and `device/restored-rows-delete-withheld` give. An undo is a write of this device: its answer gives the version, the fingerprint and the values it left (`tables/undo-answer-rows`, `tables/undo-answer-removed`).
 
 **Tests:** `device/server-restored-live.test.ts › keeps the rows this device wrote and removed since the backup, blocked until released, where the copy had not caught up past them`, `› keeps the rows this device wrote since the backup where the restored server has written past the copy's cursor, and nothing of a table it holds as the copy did`.
+
+### `device/restored-rows-final`
+
+When a device derives a row's final outcome under `device/restored-rows-kept` from the writes of this device to the row that the server answered, taken in the order the server answered them, a device MUST take a delete where the last of them removed the row, a put of the row the copy holds where one of them after the last removal put or brought back the whole row, and otherwise a patch of each column those writes after the last removal set, holding the value the last of them set.
+
+**Reason:** the outcome is what the person's writes left together, so a later write wins over an earlier one of the same column, and a patch of another column before it is kept. An undo that answered `created` or `replaced` brought back the whole row and counts as a put, and one that answered `deleted` counts as a removal. The final outcome's base is the row as the server held it at the comparison (`device/restored-rows-release`).
+
+**Tests:** waiting on #3833.
 
 ### `device/restored-rows-first`
 
@@ -1754,7 +1762,7 @@ While a row write queued under `device/restored-rows-kept` waits, a device MUST 
 
 While the rows a copy held of a table are set aside under `device/restored-rows-kept` and not yet compared, a device MUST NOT send a row write to that table.
 
-**Reason:** the server would take the write at a later `updated_at`, and the comparison would read the row as moved on by another writer and keep nothing of the columns the write did not name, which the restored server lost. A drain between the hydration and the fill that compares the table therefore leaves its row writes unsent, and they go after the rows kept (`device/restored-rows-first`). The device checks this again as it sends a row write, since a catch-up during the drain, its own or one on another thread, can set the rows aside after the drain judged the write ready.
+**Reason:** the server would take the write onto the row the restore left, so the comparison would read, and a release would name as its base (`device/restored-rows-release`), a row that holds the new write, and the kept write released on it would replace the columns the new write changed, or keep nothing of the columns the new write did not name, which the restored server lost. A drain between the hydration and the fill that compares the table therefore leaves its row writes unsent, and they go after the rows kept (`device/restored-rows-first`). The device checks this again as it sends a row write, since a catch-up during the drain, its own or one on another thread, can set the rows aside after the drain judged the write ready.
 
 **Tests:** `device/server-restored-live.test.ts › holds a row write queued before the restore until the rows set aside are compared, so the values the restored server lost in the row's other columns are kept`, `› sends no row write a drain judged ready before its own catch-up set the table's rows aside`.
 
@@ -1768,9 +1776,457 @@ If a hydration that would queue writes under `device/restored-kept` ends before 
 
 ### `device/restored-nothing-lost`
 
-When a device hydrates a copy under `device/restored-kept` that held nothing the server lacks or holds at an earlier point, a device MUST queue no write.
+When a device hydrates a copy under `device/restored-kept` that held nothing `device/restored-kept` and `device/restored-rows-kept` keep, a device MUST queue no write.
 
 **Tests:** `device/server-restored-live.test.ts › clears and fills as before where the copy holds nothing the restored server lacks`.
+
+### `device/write-names-fingerprint`
+
+When a device sends a write that names the version of an item, an edge or a row as its base, a device MUST name beside it the fingerprint the copy holds, or the server answered, for that version, where it holds one.
+
+**Reason:** the server then refuses a write whose base holds other content after a restore, instead of merging it or laying it on content the person never saw (`versions/base-fingerprint-unproven`, `edges/update-fingerprint`, `tables/rows-write-version-changed`). A write moved onto the answer to an earlier write (`queue-and-verdicts/as-read-held-ordinary`), or based on it (`device/receipt-dependent-base`), names the version that answer gave, which the copy may not have held when the write was queued, so it names the fingerprint the answer gave with it. A version the copy never held and no answer gave, such as one a caller says it read (`queue-and-verdicts/as-read-sent-on-read`), has no fingerprint to name, and the write is judged on its version alone.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-keeps-base`
+
+When the server answers a write from a device that changes an item, an edge or a row, a device MUST keep, for as long as it keeps the answer under `device/expire-write-lost` or `device/expire-rows-lost`, the write as it sent it, the base it was made from and the version and fingerprint the answer gave.
+
+**Reason:** after a restore the device decides how to put back a lost write by the base it was made from and the chain of answers after it (`device/restored-release-exact`, `device/restored-release-merge`, `device/receipt-chain-broken`), and the copy holds only the latest state. A kept answer is evidence of a write this device made, read under the access the device had then, and grants no access: what the device sends again is judged under the access its key holds now.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-dependent-base`
+
+When a device sends a write to an item, an edge or a row behind an earlier write of its own to it, a device MUST keep as the later write's base the version and fingerprint the server answered for the earlier write.
+
+**Reason:** the later write was made on the state the earlier one left, so the chain of a write's base and the outcome before it says what each write was made from, back to the first.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-base-unproven`
+
+When a device sends a write whose base is a version the copy did not hold with a fingerprint, a device MUST keep the write's base as unproven.
+
+**Reason:** a caller that says it read version 2 of an item the copy held at version 1 and then 3 gives a number the device has no content for, so nothing shows what the write was made from.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-no-fingerprint`
+
+When a kept answer names a version with no fingerprint, a device MUST keep the base of each write made from that answer as unproven.
+
+**Reason:** an answer the server kept from before it kept fingerprints is replayed without one (`versions/fingerprint-replay`), and a number alone proves nothing after a restore.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-create-absent`
+
+When a device keeps the base of a write that creates an item, an edge or a row, a device MUST keep its base as absent.
+
+**Reason:** a create is made from no item, so a server that holds none under the ID holds its base.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-delete-absent`
+
+When a device keeps the answer to a delete of an item, an edge or a row, a device MUST keep its outcome as absent.
+
+**Reason:** a write the device sent after the delete was made from no item, edge or row.
+
+**Tests:** waiting on #3833.
+
+### `device/receipt-chain-broken`
+
+If the kept writes to an item the server holds, that `device/restored-release-same` does not withdraw, do not each have as their base the outcome of the write before them, back to the earliest, whose base is proven, then a device MUST release them under `device/restored-release-copy`.
+
+**Reason:** a write with an unproven base, or one whose answer the device no longer keeps, breaks the chain, and a replay or a merge from the earliest base would lay the later writes on content they were not made from. The person's work is kept beside the server's instead. An exact edit and a merge each need an unbroken chain (`device/restored-release-exact`, `device/restored-release-merge`), so a broken one takes this path even where the earliest base matches the server's item, and only content the server already holds is withdrawn before it.
+
+**Tests:** waiting on #3833.
+
+### `device/fingerprint-missing-compared`
+
+Where the copy holds no fingerprint for a version of an item, an edge or a row, or for the last event it took, other than a row `tables/row-fingerprint-withheld` answers with none, a device MUST make each comparison of it that this section makes by its number and time alone.
+
+**Reason:** a copy taken before devices kept fingerprints, or a version the server answered before an upgrade filled it (`versions/fingerprint-unfilled-null`), holds none, and a missing fingerprint is no difference: counted as one, it would expire every such copy (`device/expire-last-event-other`) and keep every item it holds as lost (`device/restored-same-content`). Such a version is judged as it was before fingerprints, with what that misses after a restore. A row whose values are withheld from the key is kept instead (`device/restored-rows-kept`).
+
+**Tests:** waiting on #3833.
+
+### `device/unretired-write-kept`
+
+While no event the device took and no read under `device/expire-write-lost` or `device/expire-rows-lost` has shown a write from this device to an item, an edge or a row that the server answered, a device MUST NOT let an event or a fill replace the content that write left in the copy, unless the event holds, or the server's item, its history, its edge or its row holds, the version and fingerprint the server answered for that write.
+
+**Reason:** after a restore the stream can carry another writer's later version of the item before any event of this device's write, and a copy that took it would hold nothing of the write when the device compares it with the server (`device/restored-kept`), so the write would be lost without a word. On a server that kept the write, the write's own event comes before any later one, so the content is held only until that event arrives.
+
+**Tests:** waiting on #3833.
+
+### `device/lost-edge-write`
+
+When a device reads under `device/expire-write-lost` the edge of a create or an update of this device that no event the device took since has shown, a device MUST take the write as lost where the server lacks the edge, or holds it, at any version, with a fingerprint other than the one the answer gave.
+
+**Reason:** the server keeps no history of an edge, and a restored server gives a later version to content that never held the write: an edge the device wrote at version 4 with content A, which the restored server holds at version 3 with B and another writer then moves to version 4 with C, is not at an earlier version. On a server that kept the write, the write's own event comes before any later change, so an edge another writer changed since is shown by an event before any read.
+
+**Tests:** waiting on #3833.
+
+### `device/lost-edge-delete`
+
+When a device reads under `device/expire-write-lost` the edge of a delete of this device that no `edge.deleted` event the device took since has shown, a device MUST take the delete as lost where the server holds the edge.
+
+**Reason:** an edge's ID is not given again, so an edge the server holds after this device's delete, with no event of the delete, is one the server lost the delete of, whatever its version or content.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-same-content`
+
+When a device compares an item the copy held with the server's under `device/restored-kept`, a device MUST take it as held where the server's item or its history holds the copy's version with the copy's fingerprint, and as lost otherwise, whatever the versions and times.
+
+**Reason:** a version thinned from the server's history proves nothing, so an item the copy held from another writer at a version since thinned is taken as lost and kept blocked, and the person decides; the device never takes it as work this device made only because its snapshot is gone.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-held`
+
+When a device compares with the server's an edge that a kept answer to a create or update of this device names, a device MUST take it as held only where the server holds the edge with the fingerprint that answer gave.
+
+**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content may be the server's state from before the write, and the write stays blocked for the person to release.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-observed`
+
+When a device compares with the server's an edge the copy held that no kept answer to a create or update of this device names, a device MUST take it as held where the server holds the edge with the copy's fingerprint or at a later version.
+
+**Reason:** the copy only took the edge from the server, so an edge at a later version was moved on by another writer and the copy holds no work of the person's in it.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-release`
+
+When a person releases a write queued under `device/restored-kept` for an edge the server holds, a device MUST send it naming as its base the version and fingerprint of the edge the server held when the copy was compared, or the base `device/restored-edge-changed-base` recorded for it since.
+
+**Reason:** the person releases the write against the edge the device showed them, so a change to the edge since is refused (`edges/update-fingerprint`, `edges/delete-fingerprint`) rather than overwritten.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-changed`
+
+If the server answers a write released under `device/restored-edge-release` `409 version_conflict`, then a device MUST keep the write blocked with the reason `server_restored`.
+
+**Reason:** the edge changed after the person inspected it, and an edge has no history to merge against, so the person decides again.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-changed-base`
+
+When the server answers a write released under `device/restored-edge-release` `409 version_conflict`, a device MUST record as the write's base the version and fingerprint of the edge the answer carries as `current`.
+
+**Reason:** a release that named the old base again would be refused the same way on every release. The recorded base is the edge the person is shown and decides on, so a release of it lands only on that edge.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-gone`
+
+If the server answers `404 edge_not_found` to an update released under `device/restored-edge-release`, then a device MUST keep the write blocked with the reason `server_restored`, and send it on its next release as the create `device/restored-kept` queues for an edge the copy held that the server lacks.
+
+**Reason:** another writer removed the edge after the person inspected it, and an update of an edge the server does not hold is refused whatever it names, so the person's edge would be lost. The next release puts it back as a new edge, which the person can withdraw. A released delete answered `404` has done what the person asked.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-edge-gone-occupied`
+
+If the server answers `409 id_reused` or `400 edge_constraint_violation` to a create sent under `device/restored-edge-gone`, then a device MUST keep the write blocked with the reason `server_restored`.
+
+**Reason:** an edge the key may not read holds the ID, or another writer's edge now holds the triple or the place the edge would take, and the device has not compared the person's work with it, so it neither drops the work nor lays it on that edge. The writes stay blocked until the person withdraws them, as a recreated item does (`device/restored-original-occupied`).
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-same`
+
+When a person releases the writes queued under `device/restored-kept` for an item, and the server's item holds, at any version, the fingerprint the copy holds for the item, a device MUST withdraw those of them that change the item's `type`, `tier`, `occurred_at`, `source_id` or `properties`, send none of them, and take the server's values of those fields.
+
+**Reason:** the server already holds what the person's content writes made, under whatever version. The fingerprint counts no tag and no state (`versions/fingerprint-fields`), so a tag the server lacks and a kept removal go on as `device/restored-tags-add-only` and `device/restored-own-metadata` give.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-exact`
+
+When a person releases the writes queued under `device/restored-kept` for an item the server holds, the server's current version and fingerprint are the base of the earliest of them, and they form a chain `device/receipt-chain-broken` does not find broken, a device MUST send one edit setting the item's fields to the copy's, with `properties_mode: replace` and `version_match: exact`, naming the server's current version and fingerprint.
+
+**Reason:** the server holds exactly what the person's first lost write was made against, and the copy holds what the person's writes left together with every change the copy took from the server after them, so one edit of the copy's content puts all of it back. Writes replayed as they were made would drop a change the copy took between them: a device that wrote version 2 with A, then took another writer's version 3 with W, holds W, which a replay of A alone loses. The exact precondition refuses the edit if the item changes before it lands (`versions/exact-fingerprint`), and the device then keeps a copy (`device/restored-release-collision`). A lost create, whose base is absent, is made again under `device/restored-original-absent`.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-merge`
+
+When a person releases the writes queued under `device/restored-kept` for an item, the server's current version or fingerprint is not the base of the earliest of them but the server's history holds that base, and they form a chain `device/receipt-chain-broken` does not find broken, a device MUST send one edit of the copy's fields, naming that base, with `properties_mode: replace`, no `version_match: exact` and no `conflict`.
+
+**Reason:** the server merges the edit against the base it holds (`versions/base-fingerprint-match`), so a field only one side changed takes that side's value. The edit carries the change of every kept write, so it names the base of the earliest, not the outcome an earlier write answered that each later write names when it is sent in turn (`device/receipt-dependent-base`). A field both sides changed is refused with `409 version_conflict` (`versions/stale-collision`) whatever its type's `merge_policy`, so that neither side's value is lost to a `last_writer_wins` resolution. This is the one update a drain sends without `conflict=auto` (`queue-and-verdicts/update-asks-auto`).
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-collision`
+
+If the server answers the edit `device/restored-release-exact` or `device/restored-release-merge` sends `409 version_conflict` or `409 ancestor_unavailable`, then a device MUST keep the copy's item under `device/restored-release-copy`, and send nothing more for those writes.
+
+**Reason:** a collision, or an item changed since the device compared it, keeps both sides: the server's item as it holds it, and the person's work in a conflicted copy. The copy ends the release, so a release never loops and an edit is never tried twice.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-copy`
+
+When a person releases the writes queued under `device/restored-kept` for an item the server holds, and neither the server's item nor its history holds the base of the earliest of them, a device MUST keep the copy's item as a conflicted copy (`device/conflicted-copy-door`) in place of sending them, and take the server's item as the server holds it.
+
+**Reason:** the base is unproven, so no merge can be proved and an edit would overwrite content the person never saw. The person's work is kept beside the server's, to be compared by a person. An item lost with no answer kept for it has no base, so it takes this path too.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-refused`
+
+If the server refuses the edit `device/restored-release-exact` or `device/restored-release-merge` sends for a reason a later send cannot clear, other than those `device/restored-release-collision` names, then a device MUST keep the writes blocked with the reason `server_restored`.
+
+**Reason:** a `400 invalid_properties` for the merged result, a move of the item to another type, or a `404` for an item purged since the comparison is about what the server now holds, not the person's work, so the work is kept for the person and never refused and dropped.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-refused-next`
+
+When a person releases again writes kept blocked under `device/restored-release-refused`, a device MUST keep the copy's item under `device/restored-release-copy`, or, where the refusal was `404`, read the item with the bin included and release the writes under `device/restored-original-found` where it finds the item, or under `device/restored-original-absent` where it finds none.
+
+**Reason:** the edit was refused once for what the server holds, and the same edit would be refused again, so the person's work goes beside the server's item, or in its place where there is none. A `404` to an edit does not prove the item gone: an item in the bin gives it too.
+
+**Tests:** waiting on #3833.
+
+### `device/unproven-edit-released`
+
+When a caller releases an update of an item that named a fingerprint and is blocked `ancestor_unavailable`, a device MUST keep the copy's item as a conflicted copy (`device/conflicted-copy-door`) in place of sending the update again.
+
+**Reason:** the server refused the base as unproven, after a restore, a thinning or on a second server, and refuses it the same way on every send, so a release that sent it again would leave a withdraw, which loses the work, as the only way out. The copy keeps the work beside the item.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-original-absent`
+
+When a person releases the writes queued under `device/restored-kept` for an item the server holds neither out of the bin nor in it, a device MUST create the item again under its own ID, as `device/restored-kept` queues a create, naming `mode: create_only`, and not ask for a conflicted copy.
+
+**Reason:** there is no original to keep the person's work beside, and a create under the ID the copy held is the item itself, so it needs no link. Another writer can put an item at the ID or the natural key between the read and the create, and a create without the mode would be acknowledged with that item and write none of the person's content (`items/create-repeat`). Under `create_only` the server refuses it instead (`items/create-only-id`, `items/create-only-source`).
+
+**Tests:** waiting on #3833.
+
+### `device/restored-original-occupied`
+
+If the server answers a create `device/restored-original-absent` sends `409 item_exists`, `409 id_reused` or `403 type_not_permitted`, then a device MUST keep the writes blocked with the reason `server_restored`.
+
+**Reason:** an item now holds the ID or the natural key, and the device has not compared the person's work with it, so it neither withdraws the work nor lays it on that item.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-original-found`
+
+When a person releases again writes kept blocked under `device/restored-original-occupied`, or under `device/restored-release-refused` for a `404`, and a read with the bin included finds the item `details.existing_id` named or the item at the ID, a device MUST release the writes under `device/restored-release-same` where that item holds the copy's fingerprint, under `device/restored-release-copy` where it is in the bin, and otherwise as `device/restored-release-exact`, `device/restored-release-merge`, `device/receipt-chain-broken` and `device/restored-release-copy` give.
+
+**Reason:** the item there is compared as any original is, so content it already holds is withdrawn and other content is kept beside it. An item in the bin takes no edit, so the work goes beside it as a copy (`versions/copy-asked-in-bin`). A read that finds no item sends the release down `device/restored-original-absent` again; where an item the key may not read holds the ID, that create is refused `409 id_reused` again and the writes stay blocked until the person withdraws them, because no copy can be asked for beside an original the key cannot read (`versions/copy-asked-missing`).
+
+**Tests:** waiting on #3833.
+
+### `device/conflicted-copy-door`
+
+When a device keeps content as a conflicted copy, a device MUST ask the server for it with `POST /items` naming `conflicted_copy_of` with the original's ID, an ID the device made and recorded before it sent the request, the content it keeps, and the tags of what it keeps.
+
+**Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the right to write the copy's type under the original's source (`versions/copy-asked-authorized`), so a key that may write the type the device held under that source may ask for the copy, even where the original is in the bin or has moved to another type (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it.
+
+**Tests:** waiting on #3833.
+
+### `device/conflicted-copy-refused`
+
+If the server refuses a request `device/conflicted-copy-door` sends, other than for a reason a later send can clear, then a device MUST keep the content it would have copied as a blocked write.
+
+**Reason:** the content is the person's, and a copy the server refused is no reason to lose it. The person can release or withdraw it.
+
+**Tests:** waiting on #3833.
+
+### `device/conflicted-copy-released`
+
+When a person releases content kept under `device/conflicted-copy-refused`, a device MUST ask for the copy again under the ID it recorded for it under `device/conflicted-copy-door` or, since, under `device/conflicted-copy-id-reused`, and under the fresh idempotency key `device/restored-release-fresh-key` gives.
+
+**Reason:** a folder keeps the file bound to that ID, and a refusal does not prove the copy was not written, so a request under another ID could make a second copy. The server kept the refusal under the old key, which would answer the same refusal again, and a copy already written at the ID is acknowledged as it stands (`versions/copy-asked-repeat`).
+
+**Tests:** waiting on #3833.
+
+### `device/conflicted-copy-id-reused`
+
+If the server refuses a request `device/conflicted-copy-door` sends `409 id_reused`, then a device MUST record a fresh ID for the copy in place of the one it sent, wherever that ID is recorded or bound, before it asks for the copy again.
+
+**Reason:** another item holds the ID (`versions/copy-asked-id-taken`), so the server refuses the same ID on every release and the content could never be copied. The refusal is definitive, so no copy was written under the old ID, and the folder binds its file to the new one before the request.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-tags-add-only`
+
+When a device puts back under `device/restored-kept` the tags of an item, a device MUST queue an `add_tag` for each tag the copy held that the server's item lacked when the copy was compared, and no tag replace or tag removal.
+
+**Reason:** a tag the server holds that the copy lacks may be another writer's work the person never saw, and a device keeps no record of its own tag writes to tell a tag the person removed from one the server gained since, so recovery never removes a tag. A tag removal the restore lost stays lost: the tag comes back, and the person can remove it again. Each `add_tag` adds its own tag and nothing else, on its first release and on every release after a refusal, so no release of it removes a tag another writer added since; a replace would, once released without the tags it read (`queue-and-verdicts/replace-tags-released-unconditional`). An item the device queues the create of gets its tags from the `add_tag` writes that wait on the create.
+
+**Tests:** `device/server-restored-live.test.ts › puts back the tags the restored server lost from an item it still holds`, `› puts back each tag of an item made since the backup as an add of that tag, waiting on the create`, `› puts back an edit and the tags this device held, and removes no tag the restored server holds or another writer adds since`.
+
+### `device/restored-state-kept`
+
+When a device puts back under `device/restored-kept` an item without a kept delete, restore, trash or change of state of this device to it, a device MUST NOT queue a delete, a restore, a trash or a change of state of the item.
+
+**Reason:** a state the server holds may be another writer's choice the person never saw, and a content write says nothing of the state, so recovery keeps the server's state.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-own-metadata`
+
+When a device puts back under `device/restored-kept` a change of state of this device that it keeps, a device MUST send it as `POST /items/{id}/transition` naming as `from` the state the server's item was in when the copy was compared, and that item's version and fingerprint then, or the state, version and fingerprint `device/restored-lifecycle-changed-base` recorded since.
+
+**Reason:** a change of state is sent only from the person's own kept write, and only against the state and content the person's release was judged on, so another writer's change since is refused (`items/transition-from`, `versions/lifecycle-fingerprint`) rather than undone. A change of state moves no version (`versions/state-keeps-version`), so the version alone would not show that another writer archived an item the person saw active. A state or extension write alone keeps no fingerprint, so whether the server lost one is still judged by time (`device/restored-kept`).
+
+**Tests:** waiting on #3833.
+
+### `device/restored-delete-transition`
+
+When a device puts back under `device/restored-kept` a delete of an item of this device that it keeps, other than one `device/restored-trash-named` queues, a device MUST send it as a transition to `trashed`, as `device/restored-own-metadata` sends a change of state.
+
+**Reason:** `DELETE /items/{id}` takes no `from`, and a transition into the bin takes what a delete takes (`items/trash-cascade`), so the transition is the delete with the state the person saw checked in the same write.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-restore-guarded`
+
+When a device puts back under `device/restored-kept` a restore of an item of this device that it keeps, a device MUST send it naming the version and fingerprint of the server's item when the copy was compared, or those `device/restored-lifecycle-changed-base` recorded since.
+
+**Reason:** a restore acts only on an item in the bin (`items/restore`), so the state is checked by the operation itself, and the version and fingerprint check the content (`versions/lifecycle-fingerprint`).
+
+**Tests:** waiting on #3833.
+
+### `device/restored-state-guarded`
+
+When a device puts back under `device/restored-trash-named` a trash of an item, a device MUST name in its entry, as `from`, the state the server's item was in when the copy was compared, and that item's version and fingerprint then, or the state, version and fingerprint `device/restored-lifecycle-changed-base` recorded since.
+
+**Reason:** a named trash takes only the items it names (`items/trash-named`), which an ordinary transition into the bin would not keep, and its entry checks the state in the write that moves the items (`items/trash-named-from`, `items/trash-named-from-same-write`), so another writer's archive since is refused rather than undone.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-lifecycle-changed`
+
+If the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, or `400 invalid_transition` to a write sent under `device/restored-restore-guarded`, then a device MUST keep the write blocked with the reason `server_restored`.
+
+**Reason:** another writer changed the item's content or state after the person inspected it, so the person decides again on what the server now holds, and a removal or a move the person made is never refused and dropped.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-lifecycle-changed-base`
+
+When the server answers `409 version_conflict` or `409 state_conflict` to a write sent under `device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded` or `device/restored-state-guarded`, or `400 invalid_transition` to a write sent under `device/restored-restore-guarded`, a device MUST record as the write's base the state, version and fingerprint of the server's item, as the answer's `current` gives them or, where the answer carries no `current` (as with a `state_conflict` or an `invalid_transition`), as a read of the item after the answer gives them.
+
+**Reason:** a release that named the old state, version and fingerprint again would be refused the same way on every release. The recorded base is the item the person is shown and decides on, so a release of it lands only on that item. A `state_conflict` carries no item (`items/transition-from-details`, `items/trash-named-from`), so the device reads it. A restore of an item that another writer already brought back out of the bin is refused as a restore of a live item (`items/restore-live`), and the person decides on the item as it now stands.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-release`
+
+When a person releases a row write queued under `device/restored-rows-kept`, a device MUST send it naming the version and fingerprint of the row the server held when the copy was compared, or the base `device/restored-rows-changed-base` recorded for it since, or, for a `put`, `version: 0` where the server held no row.
+
+**Reason:** the row has no history to merge against, so the write lands only on the row the person inspected (`tables/rows-write-version`, `tables/rows-delete-fingerprint`), and a row another writer changed since is refused rather than replaced. A `patch` of a row the server does not hold goes as `device/restored-rows-release-absent` gives.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-release-absent`
+
+When a person releases a `patch` queued under `device/restored-rows-kept` of a row the device recorded as absent, because the server held no row under that ID when the copy was compared or because `device/restored-rows-changed-base` or `device/restored-rows-patch-gone` recorded it so since, a device MUST send it as a `put` of the whole row the copy holds, naming `version: 0`.
+
+**Reason:** the server refuses a `patch` of a row it does not hold whatever it names, and takes `version: 0` only in a `put` (`tables/rows-write-version-zero`), so a patch sent as it was would be refused and the person's row lost. The put brings the row back as the copy holds it, and is refused if another writer put the row since.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-absent-partial`
+
+If a device would send a `put` under `device/restored-rows-release-absent` of a row the copy does not hold every value of, then a device MUST keep the write blocked with the reason `server_restored`, and keep the row the copy holds.
+
+**Reason:** a row with a value withheld from the key is held without it (`tables/rows-event-withheld`), and a put of what the copy holds would bring the row back without the value the person never saw. The person decides, and nothing of the row is dropped.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-patch-gone`
+
+If the server answers `404 row_not_found` to a `patch` released under `device/restored-rows-release` or `device/restored-rows-release-withheld`, then a device MUST keep the write blocked with the reason `server_restored` and record the row as absent as its base.
+
+**Reason:** the row went after the comparison and before the send, and a patch of a row the server does not hold is refused whatever it names. The next release sends it as a `put` naming `version: 0` (`device/restored-rows-release-absent`), so the person's row comes back only where no writer put it again.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-release-withheld`
+
+When a person releases a `put` or a `patch` queued under `device/restored-rows-kept` to a row holding a value withheld from the device's key, a device MUST send it as a `patch` of the columns the key may read, naming the row's version and, as `expect`, the values of those columns the server held when the copy was compared, or those `device/restored-rows-changed-base` recorded since.
+
+**Reason:** the key is answered no fingerprint for such a row and may name none (`tables/rows-fingerprint-withheld`), so the device keeps the person's visible change and names the precondition it can establish. A `put` would carry the withheld value the key never saw. A delete stays a delete (`device/restored-rows-delete-withheld`).
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-delete-withheld`
+
+When a person releases a `delete` queued under `device/restored-rows-kept` of a row holding a value withheld from the device's key, a device MUST send it as a `delete` naming the row's version and, as `expect`, the values of the columns the key may read that the server held when the copy was compared, or those `device/restored-rows-changed-base` recorded since.
+
+**Reason:** the person removed the row, and a patch of what the key can read would leave it there. The key may delete such a row (`tables/rows-withheld-delete`) and name in `expect` only the columns it may read (`tables/rows-withheld-write`), so the delete lands only on the row the person inspected.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-changed`
+
+If the server answers a row write released under `device/restored-rows-release`, `device/restored-rows-release-withheld` or `device/restored-rows-delete-withheld` `409 row_changed`, then a device MUST keep each row write of that batch blocked with the reason `server_restored`.
+
+**Reason:** a row changed after the person inspected it, and the batch landed none of its writes (`tables/rows-all-or-none`), so the person decides again on what the server now holds.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-changed-base`
+
+When the server answers a row write released under `device/restored-rows-release`, `device/restored-rows-release-absent`, `device/restored-rows-release-withheld` or `device/restored-rows-delete-withheld` `409 row_changed`, a device MUST record as the base of each row write of that batch whose row the answer names the row's `version` and `fingerprint` that `details.rows` gives, as absent where it gives `null` as the version, and, for a `patch` or a `delete` refused under `tables/rows-expect-changed`, the values `details.row` gives.
+
+**Reason:** a release that named the old base again would be refused the same way on every release, as would the second of two kept writes to one row released in separate batches. The recorded base is the row the person is shown and decides on, so a release of it lands only on that row.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rebased-release-one`
+
+When a person releases every blocked write at once, a device MUST NOT send an edge, row or lifecycle write whose base `device/restored-edge-changed-base`, `device/restored-rows-changed-base` or `device/restored-lifecycle-changed-base` recorded.
+
+**Reason:** that base is another writer's change, which the person has not yet inspected, so only a release of that edge, row or item by the person sends a write over it. Releasing every blocked write at once is a choice to send the person's work, not to replace what another writer changed independently.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-fresh-key`
+
+When a device sends again a write kept under this section, a request `device/conflicted-copy-door` sends included, whose last send the server answered with a refusal it keeps under the key (`items/idempotency-not-kept`), other than `409 idempotency_key_in_flight`, a device MUST send it under a fresh idempotency key.
+
+**Reason:** the server keeps every refusal other than a `401`, a `403` or a `5xx` under its key (`items/idempotency-not-kept`), so the same request sent again under that key is answered from the record with the refusal it already had (`items/idempotency-replay`), and a changed one, such as an edge or row write rebased on what the server now holds (`device/restored-edge-changed-base`, `device/restored-rows-changed-base`), a patch sent as a put (`device/restored-rows-release-absent`) or a copy asked under a fresh ID (`device/conflicted-copy-id-reused`), is refused `422 idempotency_key_reused` (`items/idempotency-reused`), on every release. The refusal applied nothing, so a fresh key writes nothing twice, and a copy asked again under the ID the device recorded is found by that ID if it exists (`versions/copy-asked-repeat`). A send with no answer keeps its key (`device/restored-release-uncertain`), and so does one answered `409 idempotency_key_in_flight`, which says nothing of whether the first send commits.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-release-uncertain`
+
+While a device holds no answer that says whether the server took the last send of a write kept under this section, a device MUST send it again with that send's body, idempotency key and IDs.
+
+**Reason:** the server may hold the write under that key, and only the same request is answered from its record; a changed request, a fresh key or a fresh ID could apply the write twice or make a second copy.
+
+**Tests:** waiting on #3833.
+
+### `device/restored-rows-bulk-release`
+
+When a person releases every blocked write at once, a device MUST NOT send a row write queued under `device/restored-rows-kept` without the precondition `device/restored-rows-release`, `device/restored-rows-release-withheld` or `device/restored-rows-delete-withheld` gives it.
+
+**Reason:** releasing all blocked writes is a choice to send the person's work, not to replace a row another writer changed independently.
+
+**Tests:** waiting on #3833.
+
+### `device/refill-own-write-proven`
+
+When a hydration brings an item, an edge or a row that a kept answer to a write of this device names, at that answer's version or a later one and at its time or later, a device MUST NOT take the write as held unless the item, its history, the edge, the row or an event the device took holds the answered version with the answered fingerprint.
+
+**Reason:** a restored server gives a number and a time again to other content, so an equal or later number or time on a refill proves nothing of the write. Two servers on copies of the same data can each take an exact write at the base they share; a device that wrote to one keeps its work, and puts it back beside the other's content when it meets the other server.
+
+**Tests:** waiting on #3833.
 
 ### `device/restore-archive-not-expired`
 
@@ -3850,15 +4306,15 @@ If a drain meets a refusal that names no contract, then a device MUST end the pa
 
 ## The oldest server a device works with
 
-A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.125, the first that serves `POST /items/trash-named` (`items/trash-named`) and gives each table row a version (`tables/row-version`); a server older than that cannot take a delete a device queues for one item alone (`queue-and-verdicts/trash-named-sent`), answers rows with no version, and refuses a row delete that names one (`device/table-write-delete-version`). The release a server runs is the `version` its root answers (`instance/root-version`).
+A device works with servers from one release on. The oldest is a constant in the core, and a change that makes the core depend on a server change raises it. The oldest is release 0.0.130, the first that ships version fingerprints (`versions/fingerprint-item`), the conflicted copy a client asks for (`versions/copy-asked`) and row writes by version (`tables/rows-write-version`); a server older than that answers no fingerprint for a device to name or compare, refuses `conflicted_copy_of`, and refuses a `version` on a row `put` or `patch`, so a device could neither put back nor keep beside the server's what a restore lost. The release a server runs is the `version` its root answers (`instance/root-version`).
 
 ### `device/server-too-old`
 
-If the root of a server names a release older than the oldest a device works with, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
+If the root of a server names a release older than the oldest a device works with, 0.0.130, the first that serves version fingerprints, then a device MUST refuse a hydration, a catch-up or a drain of that server `server_too_old`.
 
 **Reason:** a server that old answers the copy's requests in shapes the device does not read, so a copy would fail partway with an error that names nothing the owner can fix.
 
-**Tests:** `device/oldest-server.test.ts › refuses a hydration at the root, holding nothing and sending nothing else`, `› refuses a catch-up at the root, leaving the cursor where it was`, `› refuses a drain at the root, leaving the write queued and unsent`.
+**Tests:** `device/oldest-server.test.ts › refuses a hydration at the root, holding nothing and sending nothing else`, `› refuses a catch-up at the root, leaving the cursor where it was`, `› refuses a drain at the root, leaving the write queued and unsent`, `device/oldest-server.test.ts › names in the contract the oldest release the core holds`.
 
 ### `device/server-too-old-sends-nothing`
 

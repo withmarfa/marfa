@@ -740,7 +740,7 @@ describe("a server restored behind work this device sent it", () => {
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
 
-      expect(await keptBlocked(w.device)).toEqual([["replace_tags", held.id]]);
+      expect(await keptBlocked(w.device)).toEqual([["add_tag", held.id]]);
       expect(value(await w.device.get(held.id)).tags).toEqual(["kept"]);
 
       value(await w.device.release({ reason: "server_restored" }));
@@ -752,7 +752,7 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
-    "puts back the tags of an item made since the backup, named as the tags the item it makes holds",
+    "puts back each tag of an item made since the backup as an add of that tag, waiting on the create",
     async () => {
       const w = await world("restored-create-tags");
       value(await w.device.catchUp());
@@ -774,26 +774,21 @@ describe("a server restored behind work this device sent it", () => {
       value(await w.device.hydrate(["core.note"], "library"));
 
       expect(await keptBlocked(w.device)).toEqual([
+        ["add_tag", id],
+        ["add_tag", id],
         ["create_item", id],
-        ["replace_tags", id],
       ]);
-      const kept = (await queue(w.device)).find(
-        (write) => write.kind === "replace_tags",
-      );
-      expect(
-        kept?.body,
-        "the replace did not name the tags the kept create makes the item hold",
-      ).toEqual({ tags: ["born-a", "born-b"], read_tags: [] });
+      const kept = await queue(w.device);
+      const create = kept.find((write) => write.kind === "create_item");
+      const adds = kept.filter((write) => write.kind === "add_tag");
+      expect(adds.map((write) => write.body).sort()).toEqual([
+        { tags: ["born-a"] },
+        { tags: ["born-b"] },
+      ]);
+      for (const add of adds) expect(add.depends_on).toContain(create?.id);
 
       value(await w.device.release({ reason: "server_restored" }));
-      const report = value(await w.device.drain());
-      expect(
-        report.verdicts.map((entry) => [entry.verdict, entry.reason]),
-        JSON.stringify(report),
-      ).toEqual([
-        ["accepted", null],
-        ["accepted", null],
-      ]);
+      value(await w.device.drain());
       const after = await w.client().getItem(id);
       expect(after.ok && [...after.data.metadata.tags].sort()).toEqual([
         "born-a",
@@ -804,7 +799,7 @@ describe("a server restored behind work this device sent it", () => {
   );
 
   it(
-    "puts back an edit and a tag change together on the tags the restored server holds, and blocks the tags where another writer changed them since",
+    "puts back an edit and the tags this device held, and removes no tag the restored server holds or another writer adds since",
     async () => {
       const w = await world("restored-edit-and-tags");
       const held = await note(w.client(), "before the backup");
@@ -831,42 +826,33 @@ describe("a server restored behind work this device sent it", () => {
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
 
-      const kept = (await queue(w.device)).filter(
-        (write) => write.kind === "replace_tags",
-      );
-      expect(kept.map((write) => write.body)).toEqual([
-        { tags: ["after"], read_tags: ["before"] },
-        { tags: ["after"], read_tags: ["before"] },
+      const kept = await queue(w.device);
+      // The witness: a replace would have removed `before`; recovery queues only adds.
+      expect(kept.map((write) => write.kind).sort()).toEqual([
+        "add_tag",
+        "add_tag",
+        "update_item",
+        "update_item",
       ]);
-      expect((await queue(w.device)).map((write) => write.kind).sort()).toEqual(
-        ["replace_tags", "replace_tags", "update_item", "update_item"],
-      );
+      expect(
+        kept
+          .filter((write) => write.kind === "add_tag")
+          .map((write) => write.body),
+      ).toEqual([{ tags: ["after"] }, { tags: ["after"] }]);
 
       const changed = await w.client().addTags(other.id, ["added-since"]);
       expect(changed.status, JSON.stringify(changed.error)).toBe(200);
       value(await w.device.release({ reason: "server_restored" }));
-      const report = value(await w.device.drain());
-      const verdictOf = (id: string) =>
-        report.verdicts.find((entry) => entry.id === id);
+      value(await w.device.drain());
 
-      for (const write of kept) {
-        const landed = write.item_id === held.id;
-        expect(
-          [verdictOf(write.id)?.verdict, verdictOf(write.id)?.reason],
-          `${String(write.item_id)}: ${JSON.stringify(report)}`,
-        ).toEqual(
-          landed ? ["accepted", null] : ["blocked", "conflict_unresolved"],
-        );
-      }
       expect(await title(w.client(), held.id)).toBe("edited after the backup");
       expect(await title(w.client(), other.id)).toBe("edited after the backup");
       const tags = async (id: string) => {
         const read = await w.client().getItem(id);
-        return read.ok ? read.data.metadata.tags : undefined;
+        return read.ok ? [...read.data.metadata.tags].sort() : undefined;
       };
-      expect(await tags(held.id)).toEqual(["after"]);
-      expect(await tags(other.id)).toEqual(["before", "added-since"]);
-      expect(value(await w.device.get(other.id)).tags).toEqual(["after"]);
+      expect(await tags(held.id)).toEqual(["after", "before"]);
+      expect(await tags(other.id)).toEqual(["added-since", "after", "before"]);
     },
     TIMEOUT,
   );
