@@ -705,12 +705,35 @@ describe("the part filter term", () => {
     expect((bulk.data as BulkActionResponse).ids).toEqual([part]);
   });
 
+  it("takes in with true or false as eq does, alone and inside a group", async () => {
+    const tag = `parts-in-${ctx.runId}`;
+    const host = await note(tag);
+    const part = await note(tag);
+    await edge(part, host, "attached-to");
+
+    const ids = async (filter: string) => {
+      const r = await client.listItems({ tags: [tag], filter, limit: 100 });
+      expect(r.status, `${filter}: ${JSON.stringify(r.error)}`).toBe(200);
+      return r.data.data.map((item) => item.id).sort();
+    };
+    expect(await ids("part in [true]")).toEqual([part]);
+    expect(await ids("part in [false]")).toEqual([host]);
+    expect(await ids("part in [true, false]")).toEqual([host, part].sort());
+    expect(
+      await ids(
+        `(part in [true] OR tags in ["nobody"]) AND tags contains "${tag}"`,
+      ),
+    ).toEqual([part]);
+  });
+
   it("refuses any other operator or value with a validation error", async () => {
     for (const filter of [
       "part gt true",
       'part eq "yes"',
       "part eq null",
       "part contains true",
+      'part in ["yes"]',
+      "part in [true, null]",
     ]) {
       const r = await client.listItems({ filter });
       expect(r.status, filter).toBe(400);

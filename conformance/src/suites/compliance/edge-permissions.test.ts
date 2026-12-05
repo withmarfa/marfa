@@ -986,6 +986,23 @@ describe("the doors under an item answer only what the credential may read", () 
     ).toBe(403);
     expect(refusedFullForm.error?.error.code).toBe("edge_type_not_permitted");
 
+    // A term inside a group is judged as one outside it.
+    const grouped = await narrowClient.listItems({
+      filter: `(edge[${unseen}] eq "${target}" OR tags in ["none"]) AND type eq "core.note"`,
+      limit: 100,
+    });
+    expect(
+      grouped.status,
+      `a group holding an unreadable edge type was answered: ${JSON.stringify(grouped.data)}`,
+    ).toBe(403);
+    expect(grouped.error?.error.code).toBe("edge_type_not_permitted");
+    const groupedSeen = await narrowClient.listItems({
+      filter: `(edge[${seen}] eq "${target}" OR tags in ["none"]) AND type eq "core.note"`,
+      limit: 100,
+    });
+    expect(groupedSeen.ok, JSON.stringify(groupedSeen.error)).toBe(true);
+    expect(groupedSeen.data.data.map((i) => i.id)).toContain(source);
+
     const hiddenAnchor = await narrowClient.listItems({
       backref: { [seen]: hiddenSource },
       limit: 100,

@@ -3,7 +3,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use marfa_rules::filter::{
-    FilterCondition, FilterExpression, FilterField, FilterJoin, FilterOperator, FilterValue,
+    FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode, FilterOperator,
+    FilterValue,
 };
 use marfa_rules::number;
 use serde_json::Value;
@@ -170,13 +171,13 @@ pub(crate) fn filter_of(field: &str, values: &[&Value]) -> Option<String> {
     let conditions = values
         .iter()
         .map(|value| {
-            Some(FilterCondition {
+            Some(FilterNode::Condition(FilterCondition {
                 field: FilterField::Property {
                     name: field.to_string(),
                 },
                 operator: FilterOperator::Eq,
                 value: Some(literal(value)?),
-            })
+            }))
         })
         .collect::<Option<Vec<_>>>()?;
     FilterExpression {

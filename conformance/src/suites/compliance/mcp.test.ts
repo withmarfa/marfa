@@ -559,6 +559,83 @@ describe("marfa_find when more items match than it returns", () => {
   });
 });
 
+describe("marfa_find with a filter", () => {
+  it("selects the items that GET /items selects by the same filter, with a query or none", async () => {
+    const tag = `mcp-filter-${ctx.runId}`;
+    const word = `mcpfilter${ctx.runId.replace(/[^a-z0-9]/gi, "")}`;
+    const made = async (properties: Record<string, unknown>) => {
+      const r = await client.createItem({
+        type: "core.note",
+        properties: { body: word, ...properties },
+        tags: [tag],
+      });
+      expect(r.status, JSON.stringify(r.error)).toBe(201);
+      trackItem(ctx, r.data.item.id);
+      return r.data.item.id;
+    };
+    const red = await made({ colour: "red", size: 1 });
+    const green = await made({ colour: "green", size: 2 });
+    const blue = await made({ colour: "blue", size: 2 });
+    const idsOf = (answer: Record<string, unknown>): string[] =>
+      (answer.items as { id?: string; item?: { id: string } }[])
+        .map((entry) => entry.id ?? entry.item?.id ?? "")
+        .sort();
+    const found = async (filter: string, query?: string) =>
+      idsOf(
+        toolResult(
+          await callTool(mcp, "marfa_find", {
+            tags: [tag],
+            filter,
+            ...(query === undefined ? {} : { query }),
+          }),
+        ),
+      );
+    const listed = async (filter: string) => {
+      const r = await client.listItems({ tags: [tag], filter, limit: 100 });
+      expect(r.ok, JSON.stringify(r.error)).toBe(true);
+      return r.data.data.map((item) => item.id).sort();
+    };
+
+    const grouped =
+      '(properties.colour eq "red" OR properties.colour eq "blue") AND properties.size gte 1';
+    const listedIn = 'properties.colour in ["green", "blue"]';
+    expect(await found(grouped)).toEqual([blue, red].sort());
+    expect(await found(grouped)).toEqual(await listed(grouped));
+    expect(await found(listedIn)).toEqual([blue, green].sort());
+    expect(await found(listedIn)).toEqual(await listed(listedIn));
+    expect(await found(listedIn, word)).toEqual([blue, green].sort());
+    expect(await found(grouped, word)).toEqual([blue, red].sort());
+    expect(await found('properties.colour eq "red"', word)).toEqual([red]);
+  });
+
+  it("refuses a filter that GET /items refuses, with validation_error", async () => {
+    for (const filter of [
+      'properties.a eq "x" AND properties.b eq "y" OR properties.c eq "z"',
+      '(properties.a eq "x" OR (properties.b eq "y" AND properties.c eq "z"))',
+      '(properties.a eq "x"',
+      "properties.a in []",
+      'properties.a in ["a", null]',
+      "properties.a like 1",
+    ]) {
+      const listed = await client.rawRequest(
+        `/items?filter=${encodeURIComponent(filter)}`,
+      );
+      expect(listed.status, filter).toBe(400);
+      for (const query of [undefined, "word"]) {
+        const error = toolError(
+          await callTool(mcp, "marfa_find", {
+            filter,
+            ...(query === undefined ? {} : { query }),
+          }),
+        );
+        expect(error.code, `${filter} ${String(query)}`).toBe(
+          "validation_error",
+        );
+      }
+    }
+  });
+});
+
 describe("marfa_get", () => {
   const ANSWER_BUDGET = 40_000;
 

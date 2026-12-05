@@ -488,7 +488,7 @@ When `GET /items` names a `type` that is a hidden type written exactly, not as a
 
 ## Filter grammar
 
-`GET /items`, `GET /items/stats` and `GET /search` take a `filter` expression, `POST /items/bulk-actions` takes one inside its filter, and a view and a folder take one as `query.filter`. An expression is one or more conditions, `<field> <operator> <value>`, with no value after `exists` and `not_exists` (`search-and-filters/filter-malformed`). Numbers on properties are `search-and-filters/filter-numeric`, times on properties are `search-and-filters/filter-property-instant`, times are `search-and-filters/filter-time-instant`, and the escapes in a string are `search-and-filters/filter-string-escapes`. An edge term is also `edges.md`'s (`edges/filter-edge-full`, `edges/filter-term-hidden`).
+`GET /items`, `GET /items/stats` and `GET /search` take a `filter` expression, `POST /items/bulk-actions` takes one inside its filter, and a view and a folder take one as `query.filter`. An expression is one or more conditions, `<field> <operator> <value>`, with no value after `exists` and `not_exists` (`search-and-filters/filter-malformed`) and a list after `in` (`search-and-filters/filter-in`), joined by `AND` or `OR`, with conditions grouped in parentheses one level deep (`search-and-filters/filter-group`). Numbers on properties are `search-and-filters/filter-numeric`, times on properties are `search-and-filters/filter-property-instant`, times are `search-and-filters/filter-time-instant`, and the escapes in a string are `search-and-filters/filter-string-escapes`. An edge term is also `edges.md`'s (`edges/filter-edge-full`, `edges/filter-term-hidden`).
 
 ### `search-and-filters/filter-one-grammar`
 
@@ -506,13 +506,13 @@ If a `filter` names a field the server does not define, such as `author` where `
 
 ### `search-and-filters/filter-unknown-operator`
 
-If a `filter` names an operator other than `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts_with`, `exists` and `not_exists`, each in lower case, then the server MUST answer `400 validation_error`.
+If a `filter` names an operator other than `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `contains`, `starts_with`, `in`, `exists` and `not_exists`, each in lower case, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
 
 ### `search-and-filters/filter-malformed`
 
-If a `filter` holds a field with no operator, an operator that takes a value with none, a value after `exists` or `not_exists`, a value in a form `search-and-filters/filter-value-forms` does not name, a string with no closing quote, two conditions with no join, a join other than upper-case `AND` or `OR`, a join with no condition after it, a parenthesis outside a string, or a line break outside a string, then the server MUST answer `400 validation_error`.
+If a `filter` holds a field with no operator, an operator that takes a value with none, a value after `exists` or `not_exists`, a value in a form `search-and-filters/filter-value-forms` does not name, a string with no closing quote, two conditions with no join, a join other than upper-case `AND` or `OR`, a join with no condition after it, a parenthesis that opens no group or closes none, a group with no condition in it, or a line break outside a string, then the server MUST answer `400 validation_error`.
 
 **Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
 
@@ -684,9 +684,9 @@ When a `filter` applies `not_exists` to `tags`, the server MUST select the items
 
 ### `search-and-filters/filter-tags-refused`
 
-If a `filter` applies to `tags` an operator other than `contains`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
+If a `filter` applies to `tags` an operator other than `contains`, `in`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
+**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`, `› selects the items an OR of eq selects, for a property, a system field and a tag`.
 
 ### `search-and-filters/filter-edge-neq`
 
@@ -740,9 +740,9 @@ When a `filter` applies `not_exists` to `backref[<edge type>]`, the server MUST 
 
 ### `search-and-filters/filter-edge-refused`
 
-If a `filter` applies to `edge[<edge type>]` or `backref[<edge type>]` an operator other than `eq`, `neq`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
+If a `filter` applies to `edge[<edge type>]` or `backref[<edge type>]` an operator other than `eq`, `neq`, `in`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
+**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`, `› selects by edge in and backref in the items an OR of eq selects, alone and inside a group`.
 
 ### `search-and-filters/filter-state-default`
 
@@ -792,15 +792,17 @@ If a `filter` on `GET /items`, `GET /items/stats` or `GET /search`, inside the f
 
 ### `search-and-filters/filter-max-conditions`
 
-The server MUST take a `filter` of 10 conditions joined by `AND`, or joined by `OR`, on `GET /items`, `GET /items/stats` and `GET /search`, inside the filter of `POST /items/bulk-actions`, and as a view's or a folder's `query.filter`.
+The server MUST take a `filter` of 10 conditions, joined by `AND`, by `OR` or in groups, on `GET /items`, `GET /items/stats` and `GET /search`, inside the filter of `POST /items/bulk-actions`, and as a view's or a folder's `query.filter`.
 
-**Tests:** `compliance/validation.test.ts › takes a filter of 10 conditions and refuses one of 11, on the listing and the search`, `compliance/filter-grammar.test.ts › takes 10 conditions and refuses 11, at each door`.
+**Tests:** `compliance/validation.test.ts › takes a filter of 10 conditions and refuses one of 11, on the listing and the search`, `compliance/filter-grammar.test.ts › takes 10 conditions and refuses 11, at each door`, `› counts conditions and not groups, so a group adds none and an in list counts once`.
 
 ### `search-and-filters/filter-over-conditions`
 
 If a `filter` on `GET /items`, `GET /items/stats` or `GET /search`, inside the filter of `POST /items/bulk-actions`, or as a view's or a folder's `query.filter` holds more than 10 conditions, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/validation.test.ts › takes a filter of 10 conditions and refuses one of 11, on the listing and the search`, `compliance/filter-grammar.test.ts › takes 10 conditions and refuses 11, at each door`.
+**Reason:** a condition is a field, an operator and its value, so a group adds none to the count and an `in` condition counts once, whatever the number of values in its list.
+
+**Tests:** `compliance/validation.test.ts › takes a filter of 10 conditions and refuses one of 11, on the listing and the search`, `compliance/filter-grammar.test.ts › takes 10 conditions and refuses 11, at each door`, `› counts conditions and not groups, so a group adds none and an in list counts once`.
 
 ### `search-and-filters/filter-shorthand-conditions`
 
@@ -816,19 +818,69 @@ When `GET /items` or `GET /items/stats` carries a `filter` and an `edge[<edge ty
 
 ### `search-and-filters/filter-mixed-logic`
 
-If a `filter` at a door that takes one joins conditions with both `AND` and `OR`, then the server MUST answer `400 validation_error`.
+If a `filter` at a door that takes one joins conditions with both `AND` and `OR` at one level, whether the expression or one group, then the server MUST answer `400 validation_error` with a message that says to group conditions with parentheses.
 
-**Reason:** the grammar has no parenthesis, so a mixed expression has no single meaning, at any of the doors `search-and-filters/filter-one-grammar` names.
+**Reason:** a mix at one level has no single meaning without parentheses, at any of the doors `search-and-filters/filter-one-grammar` names.
 
-**Tests:** `compliance/validation.test.ts › refuses a filter that mixes AND with OR, on the listing and the search`, `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`.
+**Tests:** `compliance/validation.test.ts › refuses a filter that mixes AND with OR at one level, on the listing and the search`, `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`, `› refuses a group in a group naming the position, and a mix of joins with the way to group them`.
+
+### `search-and-filters/filter-group`
+
+When a `filter` wraps conditions joined by `AND` or by `OR` in parentheses, the server MUST select the items by that group as one condition of the expression around it, at every door `search-and-filters/filter-one-grammar` names.
+
+**Reason:** a group lets one expression hold both joins, as in `(a OR b) AND c`, which selects the items `c` selects among those `a` or `b` selects.
+
+**Tests:** `compliance/filter-grammar.test.ts › selects what a group of OR conditions and a condition beside it both select, at each door`, `› selects what a group of AND conditions or a condition beside it selects, with OR outside`, `› takes the grouped form of a refused mix at each door`.
+
+### `search-and-filters/filter-group-single`
+
+When a `filter` wraps one condition in parentheses, the server MUST select the items that condition selects.
+
+**Tests:** `compliance/filter-grammar.test.ts › takes a group of one condition as that condition, and a whole filter in parentheses`.
+
+### `search-and-filters/filter-group-depth`
+
+If a `filter` holds a group inside a group, then the server MUST answer `400 validation_error` with a message that names the position of the inner parenthesis.
+
+**Reason:** a filter has two levels, the expression and the groups in it, so every client and every door reads the same shallow tree.
+
+**Tests:** `compliance/filter-grammar.test.ts › refuses %s at each door with validation_error`, `› refuses a group in a group naming the position, and a mix of joins with the way to group them`.
+
+### `search-and-filters/filter-group-string`
+
+When a quoted string in a `filter` holds a parenthesis, the server MUST take the parenthesis as text of the string and not as the start or end of a group.
+
+**Tests:** `compliance/filter-grammar.test.ts › keeps a parenthesis inside a quoted string as text`.
+
+### `search-and-filters/filter-in`
+
+When a `filter` holds `<field> in [<value>, ...]`, the server MUST select the items that `<field> eq <value>` selects for any one value of the list, at every door `search-and-filters/filter-one-grammar` names.
+
+**Reason:** `in` is the same as an `OR` of `eq` conditions, so a field takes `in` wherever it takes `eq`, with the same comparison of each value, and `tags` takes it as `contains`.
+
+**Tests:** `compliance/filter-grammar.test.ts › selects the items an OR of eq selects, for a property, a system field and a tag`, `› selects a number or a boolean as eq does, and a single value as eq does`, `› selects an item whose list holds any listed member, and none whose property is absent or null`, `› selects a time field's items as eq does`, `› takes the same untidy spacing as the other conditions, and a list inside a group`.
+
+### `search-and-filters/filter-in-values`
+
+The server MUST take the list of an `in` condition in a `filter` that holds 1 to 50 values.
+
+**Tests:** `compliance/filter-grammar.test.ts › takes 1 to 50 values and refuses none, 51 and a null`.
+
+### `search-and-filters/filter-in-refused`
+
+If the list of an `in` condition in a `filter` holds no value, more than 50 values or a null, then the server MUST answer `400 validation_error`.
+
+**Reason:** a list of none has no value to equal, a list past the bound would grow one condition without limit, and a `null` is refused as `search-and-filters/filter-null-refused` says.
+
+**Tests:** `compliance/filter-grammar.test.ts › takes 1 to 50 values and refuses none, 51 and a null`, `› refuses %s at each door with validation_error`.
 
 ### `search-and-filters/filter-or-shorthand`
 
-If `GET /items` or `GET /items/stats` carries an `edge[<edge type>]` or `backref[<edge type>]` key and a `filter` that uses `OR`, then the server MUST answer `400 validation_error`.
+If `GET /items` or `GET /items/stats` carries an `edge[<edge type>]` or `backref[<edge type>]` key and a `filter` that joins its top-level conditions with `OR`, then the server MUST answer `400 validation_error`.
 
-**Reason:** the shorthand is joined to the `filter` with `AND`, so the two cannot form one expression.
+**Reason:** the shorthand is joined to the `filter` with `AND`, so the two cannot form one expression unless the `OR` conditions are grouped in parentheses.
 
-**Tests:** `compliance/validation.test.ts › refuses a filter that uses OR beside an edge shorthand, which joins it with AND`, `compliance/filter-grammar.test.ts › refuses OR beside an edge key and a backref key, and takes them beside AND`.
+**Tests:** `compliance/validation.test.ts › refuses a filter that uses OR beside an edge shorthand, which joins it with AND`, `compliance/filter-grammar.test.ts › refuses OR beside an edge key and a backref key, and takes them beside AND`, `› takes a group of OR conditions beside an edge key, and counts the key as one condition`.
 
 ### `search-and-filters/shorthand-backslash`
 
@@ -958,11 +1010,11 @@ When a `filter` on `GET /items` or `GET /search` compares `created_at`, `updated
 
 ### `search-and-filters/filter-entry-member`
 
-When a `filter` on `GET /items` or `GET /search` compares `properties.<field>.<member>` with a value using `eq`, the server MUST select the items whose `<field>` is a list holding at least one object whose `<member>` equals the value, compared as `properties.<field>` is.
+When a `filter` on `GET /items` or `GET /search` compares `properties.<field>.<member>` with a value using `eq`, or with a list using `in`, the server MUST select the items whose `<field>` is a list holding at least one object whose `<member>` equals the value, compared as `properties.<field>` is.
 
 **Reason:** a person is found by any one of their email addresses, phone numbers or addresses, not only the first. A saved view's `filter` takes the same term (`views/filter-terms`).
 
-**Tests:** `compliance/contact-lists.test.ts › finds a person by their second email, on the listing, the search and a view`.
+**Tests:** `compliance/contact-lists.test.ts › finds a person by their second email, on the listing, the search and a view`, `› takes in on a member as eq does, alone and inside a group`.
 
 ### `search-and-filters/filter-entry-member-none`
 
@@ -974,9 +1026,9 @@ When a `filter` compares `properties.<field>.<member>` and an item's `<field>` i
 
 ### `search-and-filters/filter-entry-member-refused`
 
-If a `filter` compares `properties.<field>.<member>` with an operator other than `eq`, or names a property path of more than two names, then the server MUST answer `400 validation_error`.
+If a `filter` compares `properties.<field>.<member>` with an operator other than `eq` and `in`, or names a property path of more than two names, then the server MUST answer `400 validation_error`.
 
-**Tests:** `compliance/contact-lists.test.ts › refuses %s with validation_error`.
+**Tests:** `compliance/contact-lists.test.ts › refuses %s with validation_error`, `› takes in on a member as eq does, alone and inside a group`.
 
 ## The status group term
 
@@ -1012,11 +1064,11 @@ When a `filter` holds `status_group exists`, the server MUST select the items wh
 
 ### `search-and-filters/status-group-refused`
 
-If a `filter` compares `status_group` with a value other than `"not_started"`, `"in_progress"`, `"completed"` or `"canceled"`, or with an operator other than `eq`, `neq`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
+If a `filter` compares `status_group` with a value other than `"not_started"`, `"in_progress"`, `"completed"` or `"canceled"`, or with an operator other than `eq`, `neq`, `in`, `exists` and `not_exists`, then the server MUST answer `400 validation_error`.
 
 **Reason:** a word is a type's own, so a filter that names one is refused rather than silently selecting nothing; a word is matched with `properties.<field> eq`.
 
-**Tests:** `compliance/status-groups.test.ts › refuses %s with validation_error`.
+**Tests:** `compliance/status-groups.test.ts › refuses %s with validation_error`, `› %s`.
 
 ## The part term
 
@@ -1044,9 +1096,9 @@ When a `filter` holds a `part` term, the server MUST judge it over every host of
 
 ### `search-and-filters/part-refused`
 
-If a `filter` compares `part` with an operator other than `eq` and `neq`, or with a value other than `true` and `false`, then the server MUST answer `400 validation_error`.
+If a `filter` compares `part` with an operator other than `eq`, `neq` and `in`, or with a value other than `true` and `false`, then the server MUST answer `400 validation_error`.
 
-**Tests:** `correctness/edges/edges-parts.test.ts › refuses any other operator or value with a validation error`.
+**Tests:** `correctness/edges/edges-parts.test.ts › refuses any other operator or value with a validation error`, `› takes in with true or false as eq does, alone and inside a group`.
 
 ## The order of the bin
 

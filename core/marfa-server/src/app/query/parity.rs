@@ -11,7 +11,7 @@ use crate::app::catalog::Catalog;
 
 const CORPUS: &str = include_str!("../../../../marfa-rules/src/filter/parity.json");
 
-fn held(items: &Value) -> Connection {
+fn held(items: &Value, edges: &Value) -> Connection {
     let db = Connection::open_in_memory().unwrap();
     crate::db::migrate::make_all(&db).unwrap();
     for (seq, item) in items.as_array().unwrap().iter().enumerate() {
@@ -40,12 +40,25 @@ fn held(items: &Value) -> Connection {
             .unwrap();
         }
     }
+    for edge in edges.as_array().into_iter().flatten() {
+        db.execute(
+            "INSERT INTO edges (id, from_id, to_id, edge_type, properties, version, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, jsonb('{}'), 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            params![
+                edge["id"].as_str().unwrap(),
+                edge["from"].as_str().unwrap(),
+                edge["to"].as_str().unwrap(),
+                edge["type"].as_str().unwrap(),
+            ],
+        )
+        .unwrap();
+    }
     db
 }
 
 fn catalog_of(corpus: &Value) -> Catalog {
     let types: Vec<WireType> = serde_json::from_value(corpus["types"].clone()).unwrap();
-    let mut catalog = Catalog::empty();
+    let mut catalog = Catalog::shipped();
     catalog.rules = Rules::from_wire(&types, None);
     catalog
 }
@@ -87,7 +100,7 @@ fn selected_ids(db: &Connection, catalog: &Catalog, text: &str) -> Vec<String> {
 fn the_filters_both_sides_share_select_the_ids_the_working_copy_selects() {
     let corpus: Value = serde_json::from_str(CORPUS).unwrap();
     let catalog = catalog_of(&corpus);
-    let db = held(&corpus["items"]);
+    let db = held(&corpus["items"], &corpus["edges"]);
     for case in corpus["filters"].as_array().unwrap() {
         let text = case["filter"].as_str().unwrap();
         assert_eq!(
@@ -103,7 +116,7 @@ fn the_ordered_items_are_filtered_and_sorted_as_the_working_copy_does() {
     let corpus: Value = serde_json::from_str(CORPUS).unwrap();
     let catalog = catalog_of(&corpus);
     let ordered = &corpus["ordered"];
-    let db = held(&ordered["items"]);
+    let db = held(&ordered["items"], &Value::Null);
     for case in ordered["filters"].as_array().unwrap() {
         let text = case["filter"].as_str().unwrap();
         assert_eq!(

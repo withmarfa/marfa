@@ -2,7 +2,9 @@
 
 use serde_json::{Map, Value};
 
-use super::{Compare, Condition, Expression, Literal, Op, Term, parse_rows, system_literal};
+use super::{
+    Compare, Condition, Expression, Literal, Membership, Node, Op, Term, parse_rows, system_literal,
+};
 use crate::catalog::{Catalog, StatusField, api_name};
 use crate::error::{Result, RuleError};
 use crate::query::escape_like;
@@ -367,9 +369,8 @@ pub fn item_filter<S: Sink>(
     } else {
         Vec::new()
     };
-    join(out, expression, |out, condition| {
-        let value = &condition.value;
-        match &condition.term {
+    join(out, expression, &mut |out, term, value| {
+        match term {
             Term::System { column, compare } => {
                 let literal = system_literal(column, *compare, value)?;
                 let held = format!("{}.{column}", items.alias);
@@ -405,18 +406,32 @@ pub fn item_filter<S: Sink>(
     })
 }
 
+/// A group is parenthesized. A membership is each of its values compared as `eq` is, joined by `OR`, so it selects what that `OR` selects on every term.
 fn join<S: Sink>(
     out: &mut S,
     expression: &Expression,
-    mut each: impl FnMut(&mut S, &Condition) -> Result<()>,
+    each: &mut impl FnMut(&mut S, &Term, &Literal) -> Result<()>,
 ) -> Result<()> {
     let joiner = if expression.any { " OR " } else { " AND " };
     out.push("(");
-    for (at, condition) in expression.conditions.iter().enumerate() {
+    for (at, node) in expression.nodes.iter().enumerate() {
         if at > 0 {
             out.push(joiner);
         }
-        each(out, condition)?;
+        match node {
+            Node::Condition(Condition { term, value }) => each(out, term, value)?,
+            Node::Membership(Membership { term, values }) => {
+                out.push("(");
+                for (at, value) in values.iter().enumerate() {
+                    if at > 0 {
+                        out.push(" OR ");
+                    }
+                    each(out, term, value)?;
+                }
+                out.push(")");
+            }
+            Node::Group(group) => join(out, group, each)?,
+        }
     }
     out.push(")");
     Ok(())
@@ -429,19 +444,19 @@ pub fn row_filter<S: Sink>(
     held: impl Fn(&mut S, &str),
     kind: impl Fn(&mut S, &str),
 ) -> Result<()> {
-    join(out, expression, |out, condition| {
+    join(out, expression, &mut |out, term, value| {
         out.push("(");
-        match &condition.term {
+        match term {
             Term::Property { name, op } => held_property(
                 out,
                 |out| held(out, name),
                 |out| kind(out, name),
                 *op,
-                &condition.value,
+                value,
                 Texts::Bytes,
             ),
             Term::System { column, compare } => {
-                let literal = system_literal(column, *compare, &condition.value)?;
+                let literal = system_literal(column, *compare, value)?;
                 let held = format!("r.{column}");
                 compared(out, |out| out.push(&held), *compare, &literal);
             }
@@ -458,8 +473,8 @@ pub fn row_filter<S: Sink>(
 
 pub fn table_filter(filter: &str, has_column: impl Fn(&str) -> bool) -> Result<Expression> {
     let expression = parse_rows(filter)?;
-    for condition in &expression.conditions {
-        if let Term::Property { name, .. } = &condition.term
+    for term in expression.terms() {
+        if let Term::Property { name, .. } = term
             && !has_column(name)
         {
             return Err(RuleError::validation(format!(

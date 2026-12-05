@@ -91,11 +91,9 @@ fn assert_reached(sql: &Sql, ask: &Ask) {
         + ask.filter.as_ref().map_or(0, |filter| {
             filter
                 .expression
-                .conditions
-                .iter()
-                .filter(|condition| {
-                    matches!(condition.term, filter::Term::Edge { backref: true, .. })
-                })
+                .terms()
+                .into_iter()
+                .filter(|term| matches!(term, filter::Term::Edge { backref: true, .. }))
                 .count()
         });
     assert!(holds(sql, SOURCE, 1 + walks), "{context}");

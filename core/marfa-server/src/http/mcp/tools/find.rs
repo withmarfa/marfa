@@ -21,7 +21,7 @@ pub fn definition() -> Definition {
     Definition {
         name: NAME,
         title: "Find items",
-        description: "Use to find notes, tasks, records, files and other items: search by words, or list by type, tags, source or dates. Returns short entries (id, type, title, snippet, and the table row a search matched); read the full items with marfa_get and a row with marfa_read_rows. Give the person an entry's web_url when you point at that item.",
+        description: "Use to find notes, tasks, records, files and other items: search by words, or list by type, tags, source, dates or a `filter` expression, as `GET /items` takes it. Returns short entries (id, type, title, snippet, and the table row a search matched); read the full items with marfa_get and a row with marfa_read_rows. Give the person an entry's web_url when you point at that item.",
         input: json!({
             "type": "object",
             "properties": {
@@ -33,6 +33,8 @@ pub fn definition() -> Definition {
                     "description": format!("Only items that carry all of these tags, at most {} distinct tags of {} characters each.", search::MAX_FILTER_TAGS, MAX_TAG_LENGTH) },
                 "source": { "type": "string", "minLength": 1,
                     "description": "Only items saved by this source." },
+                "filter": { "type": "string", "minLength": 1,
+                    "description": "Only items that match this expression, in the grammar of `GET /items`: conditions such as `properties.status eq \"open\"`, `tags contains \"x\"` or `type in [\"core.note\", \"core.task\"]`, joined by `AND` or by `OR`. Wrap conditions in parentheses to mix the two, as in `(a OR b) AND c`; a group holds no group. At most 10 conditions." },
                 "state": { "type": "string", "enum": ["active", "archived", "trashed", "any"],
                     "description": "Which items by state; `active` when left out. A search never finds trashed items." },
                 "tier": { "type": "string", "enum": ["library", "feed", "all"],
@@ -227,6 +229,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
     add("tags", (!tags.is_empty()).then(|| tags.join(",")));
     for name in [
         "source",
+        "filter",
         "tier",
         "updated_after",
         "updated_before",

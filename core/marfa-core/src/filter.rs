@@ -8,8 +8,8 @@ use crate::error::CoreError;
 
 pub(crate) use marfa_rules::filter::reads;
 pub use marfa_rules::filter::{
-    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterOperator,
-    FilterValue, SystemField,
+    EdgeDirection, FilterCondition, FilterExpression, FilterField, FilterJoin, FilterNode,
+    FilterOperator, FilterValue, SystemField,
 };
 
 /// The edge type `beneath` walks: an edge's from item is the parent and its
@@ -519,7 +519,7 @@ mod tests {
         let conn = conn();
         let catalog = marfa_rules::wire::WireCatalog {
             types: serde_json::from_value(corpus["types"].clone()).unwrap(),
-            edge_types: Vec::new(),
+            edge_types: marfa_rules::builtin::catalog().unwrap().edge_types,
         };
         store::replace_catalog(&conn, &catalog).unwrap();
         for item in corpus["items"].as_array().unwrap() {
@@ -538,10 +538,25 @@ mod tests {
                 .collect();
             store::upsert_item(&conn, &wire, Some(&tags), &Indexing::default()).unwrap();
         }
+        for edge in corpus["edges"].as_array().unwrap() {
+            let wire = wire_edge(
+                edge["id"].as_str().unwrap(),
+                edge["from"].as_str().unwrap(),
+                edge["to"].as_str().unwrap(),
+                edge["type"].as_str().unwrap(),
+            );
+            store::upsert_edge(&conn, &wire).unwrap();
+        }
+        let whole: Vec<&str> = corpus["whole"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|held| held.as_str().unwrap())
+            .collect();
         for case in corpus["filters"].as_array().unwrap() {
             let filter = case["filter"].as_str().unwrap();
             assert_eq!(
-                json!(ids(&conn, Some(filter), None)),
+                json!(ids_whole(&conn, Some(filter), None, &whole)),
                 case["ids"],
                 "{filter}"
             );

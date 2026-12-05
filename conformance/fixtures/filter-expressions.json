@@ -7,6 +7,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "state"
@@ -24,6 +25,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "author"
@@ -41,6 +43,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "title"
@@ -58,6 +61,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "path"
@@ -75,6 +79,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "path"
@@ -92,6 +97,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "path"
@@ -109,6 +115,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "note"
@@ -126,6 +133,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "note"
@@ -143,6 +151,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "note"
@@ -160,6 +169,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "note"
@@ -177,6 +187,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "note"
@@ -194,6 +205,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "rank"
@@ -211,6 +223,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "rank"
@@ -228,6 +241,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "rank"
@@ -245,6 +259,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "rank"
@@ -262,6 +277,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "done"
@@ -279,6 +295,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "due"
@@ -295,6 +312,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "due"
@@ -311,6 +329,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "anything_at_all"
@@ -328,6 +347,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "member",
               "field": "emails",
@@ -346,6 +366,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "tags"
             },
@@ -362,6 +383,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "tags"
             },
@@ -377,6 +399,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "status_group"
             },
@@ -384,6 +407,7 @@
             "value": "completed"
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "status_group"
             },
@@ -400,6 +424,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "part"
             },
@@ -416,6 +441,7 @@
         "join": "any",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "part"
             },
@@ -423,6 +449,7 @@
             "value": false
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "tags"
             },
@@ -438,6 +465,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "status_group"
             },
@@ -453,6 +481,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "edge",
               "edge_type": "in-folder",
@@ -471,6 +500,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "edge",
               "edge_type": "example.list-member",
@@ -488,6 +518,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "edge",
               "edge_type": "private.hidden",
@@ -506,6 +537,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "edge",
               "edge_type": "about",
@@ -524,6 +556,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "created_at"
@@ -541,6 +574,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "updated_at"
@@ -558,6 +592,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "source_id"
@@ -575,6 +610,7 @@
         "join": "any",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "type"
@@ -583,6 +619,7 @@
             "value": "core.note"
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "type"
@@ -591,6 +628,7 @@
             "value": "core.task"
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "system",
               "name": "tier"
@@ -608,6 +646,7 @@
         "join": "all",
         "conditions": [
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p0"
@@ -616,6 +655,7 @@
             "value": 0
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p1"
@@ -624,6 +664,7 @@
             "value": 1
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p2"
@@ -632,6 +673,7 @@
             "value": 2
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p3"
@@ -640,6 +682,7 @@
             "value": 3
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p4"
@@ -648,6 +691,7 @@
             "value": 4
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p5"
@@ -656,6 +700,7 @@
             "value": 5
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p6"
@@ -664,6 +709,7 @@
             "value": 6
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p7"
@@ -672,6 +718,7 @@
             "value": 7
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p8"
@@ -680,12 +727,375 @@
             "value": 8
           },
           {
+            "kind": "condition",
             "field": {
               "kind": "property",
               "name": "p9"
             },
             "operator": "eq",
             "value": 9
+          }
+        ]
+      }
+    },
+    {
+      "description": "an AND of two OR groups",
+      "text": "(state eq \"a\" OR state eq \"b\") AND (properties.rank gt 1 OR properties.rank lt -1)",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "group",
+            "join": "any",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "system",
+                  "name": "state"
+                },
+                "operator": "eq",
+                "value": "a"
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "system",
+                  "name": "state"
+                },
+                "operator": "eq",
+                "value": "b"
+              }
+            ]
+          },
+          {
+            "kind": "group",
+            "join": "any",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "rank"
+                },
+                "operator": "gt",
+                "value": 1
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "rank"
+                },
+                "operator": "lt",
+                "value": -1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "description": "an OR of two AND groups",
+      "text": "(state eq \"a\" AND type eq \"note\") OR (state eq \"b\" AND tags contains \"x\")",
+      "expression": {
+        "join": "any",
+        "conditions": [
+          {
+            "kind": "group",
+            "join": "all",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "system",
+                  "name": "state"
+                },
+                "operator": "eq",
+                "value": "a"
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "system",
+                  "name": "type"
+                },
+                "operator": "eq",
+                "value": "note"
+              }
+            ]
+          },
+          {
+            "kind": "group",
+            "join": "all",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "system",
+                  "name": "state"
+                },
+                "operator": "eq",
+                "value": "b"
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "tags"
+                },
+                "operator": "contains",
+                "value": "x"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "description": "a group beside a condition",
+      "text": "state eq \"a\" AND (properties.p exists OR properties.q not_exists)",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "state"
+            },
+            "operator": "eq",
+            "value": "a"
+          },
+          {
+            "kind": "group",
+            "join": "any",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "p"
+                },
+                "operator": "exists"
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "q"
+                },
+                "operator": "not_exists"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "description": "a group of one condition",
+      "text": "(state eq \"a\") OR type eq \"b\"",
+      "expression": {
+        "join": "any",
+        "conditions": [
+          {
+            "kind": "group",
+            "join": "all",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "system",
+                  "name": "state"
+                },
+                "operator": "eq",
+                "value": "a"
+              }
+            ]
+          },
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "type"
+            },
+            "operator": "eq",
+            "value": "b"
+          }
+        ]
+      }
+    },
+    {
+      "description": "a parenthesis and a bracket inside a quoted value are text",
+      "text": "properties.note eq \"a (b) in [c, d]\"",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "note"
+            },
+            "operator": "eq",
+            "value": "a (b) in [c, d]"
+          }
+        ]
+      }
+    },
+    {
+      "description": "in with text values",
+      "text": "state in [\"active\", \"archived\"]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "state"
+            },
+            "operator": "in",
+            "value": ["active", "archived"]
+          }
+        ]
+      }
+    },
+    {
+      "description": "in with one value",
+      "text": "properties.n in [\"a\"]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "n"
+            },
+            "operator": "in",
+            "value": ["a"]
+          }
+        ]
+      }
+    },
+    {
+      "description": "in with numbers and booleans",
+      "text": "properties.n in [1, 2.5, -3, true]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "n"
+            },
+            "operator": "in",
+            "value": [1, 2.5, -3, true]
+          }
+        ]
+      }
+    },
+    {
+      "description": "in with values that need escaping",
+      "text": "properties.n in [\"a, b\", \"say \\\"hi\\\"\", \"]\"]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "property",
+              "name": "n"
+            },
+            "operator": "in",
+            "value": ["a, b", "say \"hi\"", "]"]
+          }
+        ]
+      }
+    },
+    {
+      "description": "in on tags, a status group, an edge and a time",
+      "text": "tags in [\"a\", \"b\"] AND status_group in [\"completed\"] AND edge[parent-of] in [\"x\"] AND created_at in [\"2026-01-01\", \"2026-02-01T00:00:00Z\"]",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "tags"
+            },
+            "operator": "in",
+            "value": ["a", "b"]
+          },
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "status_group"
+            },
+            "operator": "in",
+            "value": ["completed"]
+          },
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "edge",
+              "edge_type": "parent-of",
+              "direction": "outbound"
+            },
+            "operator": "in",
+            "value": ["x"]
+          },
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "created_at"
+            },
+            "operator": "in",
+            "value": ["2026-01-01", "2026-02-01T00:00:00Z"]
+          }
+        ]
+      }
+    },
+    {
+      "description": "in inside a group",
+      "text": "(properties.p in [\"a\", \"b\"] OR properties.q eq 1) AND state eq \"x\"",
+      "expression": {
+        "join": "all",
+        "conditions": [
+          {
+            "kind": "group",
+            "join": "any",
+            "conditions": [
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "p"
+                },
+                "operator": "in",
+                "value": ["a", "b"]
+              },
+              {
+                "kind": "condition",
+                "field": {
+                  "kind": "property",
+                  "name": "q"
+                },
+                "operator": "eq",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "kind": "condition",
+            "field": {
+              "kind": "system",
+              "name": "state"
+            },
+            "operator": "eq",
+            "value": "x"
           }
         ]
       }
@@ -736,6 +1146,21 @@
       "description": "digits past a double's precision",
       "text": "properties.rank eq 0.30000000000000004441",
       "canonical": "properties.rank eq 0.30000000000000004"
+    },
+    {
+      "description": "spaces around parentheses and commas",
+      "text": "  (  state eq \"a\"   OR type eq \"b\" )   AND   id in [ \"x\" ,\"y\"  ,  \"z\" ]",
+      "canonical": "(state eq \"a\" OR type eq \"b\") AND id in [\"x\", \"y\", \"z\"]"
+    },
+    {
+      "description": "no space around parentheses",
+      "text": "(state eq \"a\")AND(type eq \"b\")",
+      "canonical": "(state eq \"a\") AND (type eq \"b\")"
+    },
+    {
+      "description": "no space inside a list",
+      "text": "id in[\"x\",\"y\"]",
+      "canonical": "id in [\"x\", \"y\"]"
     }
   ],
   "refused": [
@@ -772,7 +1197,7 @@
     {
       "description": "a part term with an operator other than eq and neq",
       "text": "part exists",
-      "message": "Operator \"exists\" is not valid for \"part\". Use: eq, neq, with true or false",
+      "message": "Operator \"exists\" is not valid for \"part\". Use: eq, neq, in, with true or false",
       "code": "validation_error"
     },
     {
@@ -802,25 +1227,25 @@
     {
       "description": "a member compared with an operator other than eq",
       "text": "properties.emails.address contains \"x\"",
-      "message": "Operator \"contains\" is not valid for a member of a list's entries. Use: eq",
+      "message": "Operator \"contains\" is not valid for a member of a list's entries. Use: eq, in",
       "code": "validation_error"
     },
     {
       "description": "a member tested for presence",
       "text": "properties.emails.address exists",
-      "message": "Operator \"exists\" is not valid for a member of a list's entries. Use: eq",
+      "message": "Operator \"exists\" is not valid for a member of a list's entries. Use: eq, in",
       "code": "validation_error"
     },
     {
       "description": "tags compared with eq",
       "text": "tags eq \"x\"",
-      "message": "Operator \"eq\" is not valid for \"tags\". Use: contains, exists, not_exists",
+      "message": "Operator \"eq\" is not valid for \"tags\". Use: contains, in, exists, not_exists",
       "code": "validation_error"
     },
     {
       "description": "an edge compared with gt",
       "text": "edge[about] gt \"x\"",
-      "message": "Operator \"gt\" is not valid for edge references. Use: eq, neq, exists, not_exists",
+      "message": "Operator \"gt\" is not valid for edge references. Use: eq, neq, in, exists, not_exists",
       "code": "validation_error"
     },
     {
@@ -842,9 +1267,9 @@
       "code": "validation_error"
     },
     {
-      "description": "AND and OR in one expression",
+      "description": "AND and OR at one level without parentheses",
       "text": "state eq \"a\" AND type eq \"b\" OR id eq \"c\"",
-      "message": "Cannot mix AND and OR in a single filter expression. Found \"OR\" at position 29 after \"AND\" used earlier. Use only AND or only OR.",
+      "message": "Cannot mix AND and OR at one level of a filter expression. Found \"OR\" at position 29 after \"AND\" used earlier. Group conditions with parentheses, as in (a AND b) OR c.",
       "code": "validation_error"
     },
     {
@@ -862,7 +1287,7 @@
     {
       "description": "a status group compared with contains",
       "text": "status_group contains \"completed\"",
-      "message": "Operator \"contains\" is not valid for \"status_group\". Use: eq, neq, exists, not_exists",
+      "message": "Operator \"contains\" is not valid for \"status_group\". Use: eq, neq, in, exists, not_exists",
       "code": "validation_error"
     },
     {
@@ -931,6 +1356,152 @@
       "text": "occurred_at lt \"yesterday\"",
       "at": "listing",
       "message": "Invalid occurred_at: expected an RFC 3339 timestamp",
+      "code": "validation_error"
+    },
+    {
+      "description": "AND and OR at one level inside a group",
+      "text": "(state eq \"a\" AND type eq \"b\" OR id eq \"c\") AND id eq \"d\"",
+      "message": "Cannot mix AND and OR at one level of a filter expression. Found \"OR\" at position 30 after \"AND\" used earlier. Group conditions with parentheses, as in (a AND b) OR c.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a group inside a group",
+      "text": "((state eq \"a\" OR type eq \"b\") AND id eq \"c\") OR id eq \"d\"",
+      "message": "A group cannot hold another group: found \"(\" at position 1. A filter has two levels, the expression and the groups of conditions in it.",
+      "code": "validation_error"
+    },
+    {
+      "description": "a group three deep",
+      "text": "(state eq \"a\" OR (type eq \"b\" AND (id eq \"c\")))",
+      "message": "A group cannot hold another group: found \"(\" at position 17. A filter has two levels, the expression and the groups of conditions in it.",
+      "code": "validation_error"
+    },
+    {
+      "description": "empty parentheses",
+      "text": "()",
+      "message": "Empty parentheses at position 0: a group holds at least one condition",
+      "code": "validation_error"
+    },
+    {
+      "description": "empty parentheses beside a condition",
+      "text": "state eq \"a\" AND ()",
+      "message": "Empty parentheses at position 17: a group holds at least one condition",
+      "code": "validation_error"
+    },
+    {
+      "description": "an unclosed group",
+      "text": "(state eq \"a\" OR type eq \"b\"",
+      "message": "Missing \")\" for the \"(\" at position 0",
+      "code": "validation_error"
+    },
+    {
+      "description": "a closing parenthesis with no group",
+      "text": "state eq \"a\")",
+      "message": "Unexpected \")\" at position 12: no group is open",
+      "code": "validation_error"
+    },
+    {
+      "description": "a group joined to nothing",
+      "text": "(state eq \"a\") AND",
+      "message": "Unexpected end of expression after \"AND\": expected another condition",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with no list",
+      "text": "state in \"a\"",
+      "message": "Expected \"[\" after \"in\" at position 9, got \"\"a\"\"",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with a list that never closes",
+      "text": "state in [\"a\", \"b\"",
+      "message": "Unexpected end of expression after \"\"b\"\": expected \",\" or \"]\"",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with an empty list",
+      "text": "state in []",
+      "message": "A list after \"in\" needs at least one value, at position 10",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with a trailing comma",
+      "text": "state in [\"a\",]",
+      "message": "A list cannot end with a comma, at position 14",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with a leading comma",
+      "text": "state in [,\"a\"]",
+      "message": "Expected a value at position 10, got \",\"",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with a null value",
+      "text": "state in [\"a\", null]",
+      "message": "A list after \"in\" holds text, numbers and booleans, never null, at position 15",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with values not separated by a comma",
+      "text": "state in [\"a\" \"b\"]",
+      "message": "Expected \",\" or \"]\" at position 14, got \"\"b\"\"",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with a list of lists",
+      "text": "state in [[\"a\"]]",
+      "message": "Unexpected character '[' at position 10",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with fifty-one values",
+      "text": "properties.n in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]",
+      "message": "Too many values in a list (51). Maximum is 50",
+      "code": "validation_error"
+    },
+    {
+      "description": "a list after eq",
+      "text": "state eq [\"a\"]",
+      "message": "Unexpected character '[' at position 9",
+      "code": "validation_error"
+    },
+    {
+      "description": "in after an operator that takes no value",
+      "text": "tags exists in [\"a\"]",
+      "message": "Expected AND or OR at position 12, got \"in\"",
+      "code": "validation_error"
+    },
+    {
+      "description": "in with a line break inside the list",
+      "text": "state in [\"a\",\n\"b\"]",
+      "message": "Unexpected character '\n' at position 14",
+      "code": "validation_error"
+    },
+    {
+      "description": "in on a time field with a word that is not a timestamp",
+      "text": "created_at in [\"2026-01-01\", \"yesterday\"]",
+      "message": "Invalid created_at: expected an RFC 3339 timestamp",
+      "code": "validation_error",
+      "at": "listing"
+    },
+    {
+      "description": "in on a time field with a number",
+      "text": "created_at in [5]",
+      "message": "Invalid created_at: expected a timestamp",
+      "code": "validation_error",
+      "at": "listing"
+    },
+    {
+      "description": "in on a status group no type has",
+      "text": "status_group in [\"completed\", \"done\"]",
+      "message": "Unknown status group \"done\" at position 30. Status groups: not_started, in_progress, completed, canceled",
+      "code": "validation_error"
+    },
+    {
+      "description": "eleven conditions across groups",
+      "text": "(properties.p0 eq 0 AND properties.p1 eq 1 AND properties.p2 eq 2 AND properties.p3 eq 3 AND properties.p4 eq 4 AND properties.p5 eq 5) OR (properties.p6 eq 6 AND properties.p7 eq 7 AND properties.p8 eq 8 AND properties.p9 eq 9 AND properties.p10 eq 10)",
+      "message": "Too many conditions (11). Maximum is 10",
       "code": "validation_error"
     }
   ]

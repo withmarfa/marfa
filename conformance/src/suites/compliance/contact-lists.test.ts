@@ -207,6 +207,34 @@ describe("a filter on a member of a list's entries", () => {
     expect(ids(listed.data.data)).toEqual([made[odd.length]]);
   });
 
+  it("takes in on a member as eq does, alone and inside a group", async () => {
+    const second = `second-${ctx.runId}@example.com`;
+    const third = `other-${ctx.runId}@example.com`;
+    const only = async (filter: string) => {
+      const listed = await client.listItems({ filter: scoped(filter) });
+      expect(listed.ok, `${filter}: ${JSON.stringify(listed.error)}`).toBe(
+        true,
+      );
+      return ids(listed.data.data);
+    };
+    expect(
+      await only(
+        `properties.emails.value in ["nobody@example.com", "${second}"]`,
+      ),
+    ).toEqual([person]);
+    expect(
+      await only(`properties.emails.value in ["${second}", "${third}"]`),
+    ).toEqual([other, person].sort());
+    expect(
+      await only('properties.emails.value in ["nobody@example.com"]'),
+    ).toEqual([]);
+    expect(
+      await only(
+        `(properties.emails.value in ["${third}"] OR properties.emails.value in ["nobody@example.com"]) AND properties.emails exists`,
+      ),
+    ).toEqual([other]);
+  });
+
   it.each([
     ["neq on a member", 'properties.emails.value neq "a@example.com"'],
     ["contains on a member", 'properties.emails.value contains "a"'],
