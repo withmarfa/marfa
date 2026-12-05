@@ -1501,3 +1501,146 @@ describe("a restore keeps what the person did, whatever the copy last read of it
     TIMEOUT,
   );
 });
+
+describe("what a restored server lost is put back by content, through repeats, other devices and restores", () => {
+  it(
+    "makes no conflict and no copy where the lost writes took the content back to what the restored server holds",
+    async () => {
+      const lost = await lostEdit("fp-a-b-a", [
+        { title: "after the backup" },
+        { title: "before the backup" },
+      ]);
+      const { w, id } = lost;
+      expect(value(await w.device.get(id)).version).toBe(lost.held.version + 2);
+      await restored(lost);
+      w.writes.splice(0);
+      await released(w);
+      await released(w);
+
+      expect(writesTo(w, `PATCH /items/${id}`)).toEqual([]);
+      expect(writesTo(w, "POST /items")).toEqual([]);
+      expect(await blocked(w)).toEqual([]);
+      const read = await w.client().getItem(id);
+      expect(read.ok && read.data.item.version).toBe(lost.held.version);
+      expect(await itemOn(w, id)).toMatchObject({ title: "before the backup" });
+      expect(value(await w.device.get(id)).properties.title).toBe(
+        "before the backup",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["the device that wrote first releases first", false],
+    ["the device that wrote second releases first", true],
+  ] as const)(
+    "puts back two devices' lost versions of one item without overwriting either, where %s",
+    async (_name, secondFirst) => {
+      const w = await world(`fp-two-devices-${String(secondFirst)}`);
+      const held = await note(w.client(), "before the backup");
+      const other = w.deviceWith(
+        await w.keyFor({ "core.note": "write" }),
+        `fp-two-devices-other-${String(secondFirst)}`,
+      );
+      value(await other.hydrate(["core.note"], "library"));
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "first device" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await other.catchUp());
+      value(
+        await other.update(held.id, {
+          properties: { title: "second device" },
+          version: held.version + 1,
+        }),
+      );
+      expect((await sent(other)).answered).toBe(1);
+
+      await w.restore(image);
+      for (const device of [w.device, other]) {
+        expect(expired(await device.catchUp())).toBe("copy_expired");
+        value(await device.hydrate(["core.note"], "library"));
+        expect(await keptBlocked(device)).toEqual([["update_item", held.id]]);
+      }
+      const order = secondFirst ? [other, w.device] : [w.device, other];
+      w.writes.splice(0);
+      for (const device of order) {
+        value(await device.release({ reason: "server_restored" }));
+        value(await device.drain());
+        value(await device.drain());
+      }
+
+      const copies = writesTo(w, "POST /items").map((write) => write.body);
+      if (secondFirst) {
+        // The second device's base is a version the restored server never had, so its text goes beside the item.
+        expect(copies).toEqual([
+          expect.objectContaining({
+            conflicted_copy_of: held.id,
+            properties: expect.objectContaining({ title: "second device" }),
+          }),
+        ]);
+        expect(await itemOn(w, held.id)).toMatchObject({
+          title: "first device",
+        });
+      } else {
+        // The second device's base is the version the first device's release put back.
+        expect(copies).toEqual([]);
+        expect(await itemOn(w, held.id)).toMatchObject({
+          title: "second device",
+        });
+      }
+      expect(await blocked(w)).toEqual([]);
+      for (const device of [w.device, other])
+        expect(
+          (await queue(device)).filter((write) => write.verdict === "blocked"),
+        ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back the same edit again where the server is restored a second time to before it",
+    async () => {
+      const w = await world("fp-restored-twice");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const base = await printOf(w, held.id);
+      const first = await w.original.image();
+      // The same backup, put back a second time once the first restore took the edit again.
+      const second = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "after the backup" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      const lost: Lost = { w, id: held.id, held, base, image: first };
+      const { id } = lost;
+      await restored(lost);
+      await released(w);
+      expect(await itemOn(w, id)).toMatchObject({ title: "after the backup" });
+      value(await w.device.forget());
+
+      await restored({ ...lost, image: second });
+      expect(await keptBlocked(w.device)).toEqual([["update_item", id]]);
+      w.writes.splice(0);
+      await released(w);
+      const [edit] = writesTo(w, `PATCH /items/${id}`);
+      expect(edit?.body).toMatchObject({
+        version_match: "exact",
+        version: lost.held.version,
+        fingerprint: lost.base,
+      });
+      expect(writesTo(w, "POST /items")).toEqual([]);
+      expect(await itemOn(w, id)).toMatchObject({ title: "after the backup" });
+      expect(await blocked(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});

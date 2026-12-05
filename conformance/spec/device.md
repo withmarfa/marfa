@@ -1918,11 +1918,11 @@ When a device keeps the answer to a delete of an item, an edge or a row, a devic
 
 ### `device/receipt-chain-broken`
 
-If the kept writes to an item the server holds, that `device/restored-release-same` does not withdraw, do not each have as their base the outcome of the write before them, back to the earliest, whose base is proven, then a device MUST release them under `device/restored-release-copy`.
+If the kept writes to an item the server holds, that `device/restored-release-same` does not withdraw, reach no proven base that is the server's current version or a version its history holds when followed back from the latest of them, each write's base to the kept write whose outcome that base is, then a device MUST release them under `device/restored-release-copy`.
 
-**Reason:** a write with an unproven base, or one whose answer the device no longer keeps, breaks the chain, and a replay or a merge from the earliest base would lay the later writes on content they were not made from. The person's work is kept beside the server's instead. An exact edit and a merge each need an unbroken chain (`device/restored-release-exact`, `device/restored-release-merge`), so a broken one takes this path even where the earliest base matches the server's item, and only content the server already holds is withdrawn before it.
+**Reason:** a write with an unproven base, or one whose base is an outcome the device no longer keeps, breaks the chain, and a replay or a merge from the earliest base would lay the later writes on content they were not made from. The person's work is kept beside the server's instead. The earliest write of the chain is the one whose base the device reaches. A write the device put back after an earlier restore was made on the version that restore held, not on the outcome of the write before it, and it carries that write's content, so the chain is followed back from the latest write and passes over writes it does not reach. An exact edit and a merge each need an unbroken chain (`device/restored-release-exact`, `device/restored-release-merge`), so a broken one takes this path even where the earliest base matches the server's item, and only content the server already holds is withdrawn before it.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy where the writes do not each follow the one before, though the earliest was made from the server's version`, `› keeps the copy's content as a conflicted copy where nothing the server holds is the version the earliest lost write was made from`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy where the writes do not each follow the one before, though the earliest was made from the server's version`, `› keeps the copy's content as a conflicted copy where nothing the server holds is the version the earliest lost write was made from`, `› puts back the same edit again where the server is restored a second time to before it`.
 
 ### `device/fingerprint-missing-compared`
 
@@ -2026,7 +2026,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the server already holds what the person's content writes made, under whatever version. The fingerprint counts no tag and no state (`versions/fingerprint-fields`), so a tag the server lacks and a kept removal go on as `device/restored-tags-add-only` and `device/restored-own-metadata` give.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › withdraws the writes and sends nothing where the server's item holds the copy's content at another version`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › withdraws the writes and sends nothing where the server's item holds the copy's content at another version`, `device/server-restored-fingerprints-live.test.ts › makes no conflict and no copy where the lost writes took the content back to what the restored server holds`.
 
 ### `device/restored-release-exact`
 
@@ -2034,7 +2034,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the server holds exactly what the person's first lost write was made against, and the copy holds what the person's writes left together with every change the copy took from the server after them, so one edit of the copy's content puts all of it back. Writes replayed as they were made would drop a change the copy took between them: a device that wrote version 2 with A, then took another writer's version 3 with W, holds W, which a replay of A alone loses. The exact precondition refuses the edit if the item changes before it lands (`versions/exact-fingerprint`), and the device then keeps a copy (`device/restored-release-collision`). A lost create, whose base is absent, is made again under `device/restored-original-absent`.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › sends one exact edit of the copy's content naming the server's current version and fingerprint, for writes that follow one another`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › sends one exact edit of the copy's content naming the server's current version and fingerprint, for writes that follow one another`, `device/server-restored-fingerprints-live.test.ts › puts back two devices' lost versions of one item without overwriting either, where %s`.
 
 ### `device/restored-release-merge`
 
@@ -2058,7 +2058,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the base is unproven, so no merge can be proved and an edit would overwrite content the person never saw. The person's work is kept beside the server's, to be compared by a person. An item lost with no answer kept for it has no base, so it takes this path too.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy where nothing the server holds is the version the earliest lost write was made from`, `› keeps the copy's content as a conflicted copy where the writes do not each follow the one before, though the earliest was made from the server's version`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy where nothing the server holds is the version the earliest lost write was made from`, `› keeps the copy's content as a conflicted copy where the writes do not each follow the one before, though the earliest was made from the server's version`, `device/server-restored-fingerprints-live.test.ts › puts back two devices' lost versions of one item without overwriting either, where %s`.
 
 ### `device/restored-release-refused`
 
