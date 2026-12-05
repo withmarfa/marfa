@@ -115,11 +115,28 @@ interface Page {
     values: Record<string, unknown>;
     updated_at: string;
     withheld?: string[];
+    fingerprint?: string;
   }[];
   next_cursor: string | null;
 }
 
+/** The server's answer as a device's copy holds a row: the device core does not keep a version's fingerprint yet. */
+function withoutFingerprint<T extends object>(row: T): Omit<T, "fingerprint"> {
+  const { fingerprint: _kept, ...rest } = row as T & { fingerprint?: unknown };
+  return rest;
+}
+
 async function serverPage(
+  item: string,
+  query: Record<string, string> = {},
+  client = working,
+): Promise<Page> {
+  const page = await passedThroughPage(item, query, client);
+  return { ...page, data: page.data.map(withoutFingerprint) };
+}
+
+/** A page exactly as the server answers it, which is what the command line prints when the copy does not hold the table. */
+async function passedThroughPage(
   item: string,
   query: Record<string, string> = {},
   client = working,
@@ -419,7 +436,7 @@ describe("how a device fills a table", () => {
       await device.tableRead<Page>(["list", item, "steps"]),
     );
     expect(meanwhile.held).toBe(false);
-    expect(meanwhile.data).toEqual((await serverPage(item)).data);
+    expect(meanwhile.data).toEqual((await passedThroughPage(item)).data);
 
     const rest = value(await device.fillTables());
     expect(rest).toEqual({
@@ -1564,7 +1581,10 @@ describe("choosing the columns of a read on a device", () => {
         );
         const remote = await reader.getRow(item, "steps", row, columns);
         expect(remote.status, JSON.stringify(remote.error)).toBe(200);
-        expect(local, columns).toEqual({ ...remote.data, held: true });
+        expect(local, columns).toEqual({
+          ...withoutFingerprint(remote.data),
+          held: true,
+        });
       }
     }
   });
@@ -1650,7 +1670,10 @@ describe("choosing the columns of a read on a device", () => {
       ]),
     );
     expect(page.held).toBe(false);
-    const expected = await serverPage(item, { columns: "ref", limit: "7" });
+    const expected = await passedThroughPage(item, {
+      columns: "ref",
+      limit: "7",
+    });
     expect(page.data).toEqual(expected.data);
     for (const row of page.data)
       expect(Object.keys(row.values)).toEqual(["ref"]);

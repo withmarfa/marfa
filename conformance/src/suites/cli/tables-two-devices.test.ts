@@ -33,6 +33,7 @@ interface Row {
   id: string;
   values: Record<string, unknown>;
   updated_at: string;
+  fingerprint?: string;
 }
 
 interface Page {
@@ -165,7 +166,7 @@ async function serverRows(): Promise<Row[]> {
     `/items/${item}/tables/table/rows?limit=1000`,
   );
   expect(answer.status, JSON.stringify(answer.error)).toBe(200);
-  return answer.data.data;
+  return answer.data.data.map(({ fingerprint: _kept, ...row }) => row);
 }
 
 async function copyRows(device: CliDevice): Promise<Row[]> {
