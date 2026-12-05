@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { v7 as uuidv7 } from "uuid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
 import type {
@@ -660,6 +661,49 @@ describe("the fingerprint of a row", () => {
         },
       },
     });
+  });
+
+  it("replays a refused row batch as the kept refusal after the key loses the read a landed operation disclosed", async () => {
+    const hidden = await hiddenItem();
+    const hiddenType = (await client.getItem(hidden)).data!.item.type;
+    const { type, item } = await ledger();
+    const writer = await keyWith({ [type]: "write", [hiddenType]: "read" });
+    const pointing = await client.writeRows(item, "lines", {
+      operations: [{ op: "put", values: { name: "pointing", about: hidden } }],
+    });
+    expect(pointing.status, JSON.stringify(pointing.error)).toBe(200);
+    const row = pointing.data.results[0]!.id;
+
+    const headers = {
+      "Idempotency-Key": `fingerprint-refused-${randomUUID()}`,
+    };
+    const absent = uuidv7();
+    const send = () =>
+      writer.client.rawRequest<unknown>(`/items/${item}/tables/lines/rows`, {
+        method: "POST",
+        headers,
+        body: {
+          operations: [
+            { op: "patch", id: row, values: { name: "changed" } },
+            { op: "patch", id: absent, values: { name: "absent" } },
+          ],
+        },
+      });
+    const first = await send();
+    expect(first.status, JSON.stringify(first.error)).toBe(404);
+    expect(first.error?.error.code).toBe("row_not_found");
+    // The witness: while the key reads what the row names, the refusal replays as first answered.
+    const replayed = await send();
+    expect(replayed.status, JSON.stringify(replayed.error)).toBe(404);
+    expect(replayed.error).toEqual(first.error);
+
+    const narrowed = await client.updateKey(writer.id, {
+      type_permissions: { [type]: "write" },
+    });
+    expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+    const kept = await send();
+    expect(kept.status, JSON.stringify(kept.error)).toBe(404);
+    expect(kept.error).toEqual(first.error);
   });
 });
 

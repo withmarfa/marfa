@@ -289,14 +289,12 @@ impl Stamped {
         result[fingerprint] = json!(answered_digest(self.fingerprint.as_ref()));
     }
 
-    fn keep(&self, claim: &Claim, pointer: String) {
-        if self.fingerprint.is_some() {
-            claim.note(Need::Discloses {
-                pointer,
-                items: self.covers.clone(),
-                every: self.unrecorded,
-            });
-        }
+    fn disclosure(&self, pointer: String) -> Option<Need> {
+        self.fingerprint.as_ref().map(|_| Need::Discloses {
+            pointer,
+            items: self.covers.clone(),
+            every: self.unrecorded,
+        })
     }
 }
 
@@ -342,7 +340,9 @@ fn refuse_stale(
     };
     if let Some(claim) = claim {
         for (at, (.., held)) in stale.iter().enumerate() {
-            held.keep(claim, format!("/error/details/rows/{at}/fingerprint"));
+            if let Some(need) = held.disclosure(format!("/error/details/rows/{at}/fingerprint")) {
+                claim.note(need);
+            }
         }
     }
     let rows: Vec<Value> = stale
@@ -1004,6 +1004,8 @@ pub async fn write(
         let before = batch.stamps_held(&ops)?;
         refuse_stale(&ops, &before, claim.as_ref())?;
         let mut results = Vec::with_capacity(ops.len());
+        // Noted only once every operation has landed: a refused batch keeps no `/results` answer to withhold from.
+        let mut disclosed = Vec::new();
         for (index, op) in ops.into_iter().enumerate() {
             let landed = batch.land(index, op)?;
             let mut result = json!({ "id": landed.id, "outcome": landed.outcome.word() });
@@ -1013,11 +1015,11 @@ pub async fn write(
                 if let Some(previous) = previous {
                     previous.answer(&mut result, "previous_version", "previous_fingerprint");
                 }
-                if let Some(claim) = &claim {
-                    stamped.keep(claim, format!("/results/{index}/fingerprint"));
-                    if let Some(previous) = previous {
-                        previous.keep(claim, format!("/results/{index}/previous_fingerprint"));
-                    }
+                disclosed.extend(stamped.disclosure(format!("/results/{index}/fingerprint")));
+                if let Some(previous) = previous {
+                    disclosed.extend(
+                        previous.disclosure(format!("/results/{index}/previous_fingerprint")),
+                    );
                 }
             }
             results.push(result);
@@ -1031,6 +1033,11 @@ pub async fn write(
                 "results": results,
             }),
         };
+        if let Some(claim) = &claim {
+            for need in disclosed {
+                claim.note(need);
+            }
+        }
         completed(unit, claim.as_ref(), answer.to_string())
     })
     .await

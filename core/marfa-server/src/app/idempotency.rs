@@ -353,10 +353,10 @@ fn withheld(
     let mut answer: Value = serde_json::from_slice(&body)
         .map_err(|_| Refusal::internal("a kept answer does not read"))?;
     for pointer in gone {
-        let held = answer
-            .pointer_mut(pointer)
-            .ok_or_else(|| Refusal::internal("a kept answer lacks a fingerprint it disclosed"))?;
-        *held = Value::Null;
+        match answer.pointer_mut(pointer) {
+            Some(held) => *held = Value::Null,
+            None => tracing::warn!(pointer, "a kept answer lacks a fingerprint it disclosed"),
+        }
     }
     marfa_rules::number::to_vec(&answer)
         .map_err(|_| Refusal::internal("a kept answer did not print"))
