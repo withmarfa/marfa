@@ -409,8 +409,10 @@ fn row_changed(refused: &[Refused<'_>], claim: Option<&Claim>) -> Result<()> {
     };
     if let Some(claim) = claim {
         for (at, (.., held)) in refused.iter().enumerate() {
-            if let Some(held) = held {
-                held.keep(claim, format!("/error/details/rows/{at}/fingerprint"));
+            if let Some(need) = held
+                .and_then(|held| held.disclosure(format!("/error/details/rows/{at}/fingerprint")))
+            {
+                claim.note(need);
             }
         }
     }
