@@ -1310,7 +1310,7 @@ When two stale `PATCH /items/{id}?conflict=auto` writes that name one version, m
 
 ## A conflicted copy
 
-A rule in this section and the next holds for every conflicted copy the server writes, which only a resolution under `conflict=auto` does, where a `keep_both_copies` property collides.
+A rule in this section and the next holds for every conflicted copy the server writes: under a resolution with `conflict=auto`, where a `keep_both_copies` property collides, and for a `POST /items` that names `conflicted_copy_of` (`versions/copy-asked`).
 
 ### `versions/copy-written`
 
@@ -1333,6 +1333,14 @@ If a stale `PATCH /items/{id}?conflict=auto` would write a conflicted copy holdi
 **Reason:** a value the type refuses on a create is refused in the copy as much, and the stale write's other changes do not land without the value the person meant to keep.
 
 **Tests:** `compliance/field-rules.test.ts › refuses a copy holding a value of the wrong kind, writing neither the copy nor the change`.
+
+### `versions/copy-no-key`
+
+When the server writes a conflicted copy, the server MUST write it with no `source_id`.
+
+**Reason:** a `source_id` is the original's natural key under the original's `source`, which the copy takes (`versions/copy-source`), so a copy that kept it would take the original's place for a connector that writes by it. A request for a copy names no `source_id` (`versions/copy-asked-fields`), so nothing the person wrote is lost with it. A copy a resolution writes holds no link either (`items/link-keep-both`); a copy a client asks for keeps the link it names where no other item holds it (`versions/copy-asked-link-kept`).
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › writes a copy under the id asked, of the type and with the tier, occurred_at and properties named, under the original's source, at version 1, with no natural key, tagged and linked to its original`.
 
 ### `versions/copy-version`
 
@@ -1483,6 +1491,146 @@ When the original of a conflicted copy is purged, the server MUST leave the copy
 **Reason:** the copy holds the text the person lost, which a purge of the original does not decide about. The link goes with the original under `items/purge-edges`, and `derived-from` orphans the other end of a deleted item (`edges/orphan-shipped`).
 
 **Tests:** `sync/conflict.test.ts › keeps the link while the original is in the bin, and a purge of the original takes the link and leaves the copy`, `› leaves the conflicted copy as it was when its original is purged, and when it is restored beside it`.
+
+## A conflicted copy a client asks for
+
+A client that holds content it cannot prove was based on the server's version keeps it beside the original by asking the server for a conflicted copy: `POST /items` naming `conflicted_copy_of` with the original's `id`, and an `id` of its own for the copy, so that a retry after a lost answer finds the same copy (`versions/copy-asked-repeat`). The server writes the copy, its tags, its edges and its link to the original in one step, which a client could not do with its own writes: `POST /edges` refuses an edge to an item in the bin (`edges/create-end-in-bin`), and the writer may hold no grant on `derived-from`.
+
+### `versions/copy-asked`
+
+When `POST /items` names `conflicted_copy_of` with the `id` of an item that the credential may read, a `type` that `versions/copy-asked-authorized` lets it write, and an `id` no item holds, the server MUST answer `201` with a conflicted copy of that item under that `id`, of the request's `type` and holding the request's `tier`, `occurred_at` and `properties`.
+
+**Reason:** the copy is written under the original's source (`versions/copy-source`), so the credential needs read on the original and the right to write the request's type under that source (`versions/copy-asked-authorized`), and nothing more. The server judges the properties as it judges a create of that type (`versions/copy-judged`), and the copy meets its type's link and edge rules. The type may differ from the original's, because a device keeps content of the type it held, and the original may have moved to another type since; a copy refused for that alone would be refused on every release.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › writes a copy under the id asked, of the type and with the tier, occurred_at and properties named, under the original's source, at version 1, with no natural key, tagged and linked to its original`, `› writes a copy of another type than the original's, leaving off an edge whose type does not take the copy's type at its end`, `› replays a copy request under its Idempotency-Key with the answer it first gave`.
+
+### `versions/copy-asked-authorized`
+
+When `POST /items` names `conflicted_copy_of` with the `id` of an item the credential may read, the server MUST judge the credential's right to write the copy as `PATCH /items/{id}` judges the right to give an item under the original's `source` the request's `type`, the type's source allow-list under that source (`items/source-allow-list-patch`) included, whatever the original's own type and state, and answer a refusal as that write answers it.
+
+**Reason:** the copy goes under the original's source (`versions/copy-source`), and a credential that may write the type under that source already writes under it, so the copy grants nothing the credential did not hold. A device that may edit an item another key wrote can then keep its unproven content beside that item, where judging the copy as a create naming the original's source would refuse it for a source the key does not hold and leave only a withdraw. The original's own type is not judged, because the copy leaves the original as it is. The server answers `404` for an original that is missing or that the credential may not read before it judges this (`versions/copy-asked-order`).
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › judges the right to write the copy as giving the original the copy's type under its source: written by a key that may write the type under another source of its own, refused as that update is by a key that may not`, `compliance/conflicted-copy-asked-reach.test.ts › refuses a connector key a copy under the owner's source of a type its type map does not grant write on, whatever the mapping opens, and writes one where its type map grants it`, `› refuses a copy of a type whose source allow-list does not name the original's source 403 forbidden, as an update of the original into that type is`.
+
+### `versions/copy-asked-connector`
+
+If `POST /items` names `conflicted_copy_of`, the credential is a plugin's connector key, the original's `source` is not the key's own, and the key's type map does not grant write on the request's `type`, then the server MUST answer `403 type_not_permitted` as `plugins/reach-create-own-source` answers.
+
+**Reason:** the copy goes under the original's source (`versions/copy-source`), and a connector key creates under a source other than its own only with a write its type map grants. A mapping that opens the owner's items of a type to the key for editing (`plugins/reach-owner-write`) does not let it make an item of that type under the owner's source, whatever type the original is.
+
+**Tests:** `compliance/conflicted-copy-asked-reach.test.ts › refuses a connector key a copy under the owner's source of a type its type map does not grant write on, whatever the mapping opens, and writes one where its type map grants it`.
+
+### `versions/copy-asked-in-bin`
+
+When `POST /items` names `conflicted_copy_of` with the `id` of an item in the bin, the server MUST write the copy and its link to the original as it does for an item that is not in the bin.
+
+**Reason:** the copy holds content the person would otherwise lose, and the link lets a restore of the original bring it back beside its copy (`versions/copy-link-trash`). The copy is given no other edge to an item in the bin (`versions/copy-edges-bin`).
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › writes a copy of an original in the bin, linked to it`.
+
+### `versions/copy-asked-order`
+
+When `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, the server MUST answer `404 item_not_found` as `versions/copy-asked-missing` gives, before it judges the request's `type`, the credential's right to write it, the `id` asked for the copy or the request's properties.
+
+**Reason:** any other answer would turn on the original, and so tell the credential that an item it may not read exists under that `id`.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers item_not_found for an original that is missing or the key may not read, before it judges the type, the right to write it, the id or the properties`.
+
+### `versions/copy-asked-edges-type`
+
+When the server writes a conflicted copy that `POST /items` asks for of a type other than the original's, the server MUST NOT give it an edge whose type does not take the copy's type at the copy's end.
+
+**Reason:** the copy takes the original's edges where it may hold them (`versions/copy-edges-own`), as it takes none that cardinality withholds (`versions/copy-edges-cardinality`). Leaving an edge off keeps the content the person wrote, where refusing the copy for it would leave that content blocked.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › writes a copy of another type than the original's, leaving off an edge whose type does not take the copy's type at its end`.
+
+### `versions/copy-asked-fields`
+
+If `POST /items` names `conflicted_copy_of` beside `source`, `source_id`, `version`, `mode`, `state` or `edges`, then the server MUST answer `400 validation_error` naming the first of them, and write nothing.
+
+**Reason:** a conflicted copy takes the original's source (`versions/copy-source`), no natural key (`versions/copy-no-key`), version 1 (`versions/copy-version`), the state `active` and its edges from the original (`versions/copy-edges-own`), so a request that named any of them would ask for what it does not get.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › refuses a request naming what a copy takes from its original with 400 validation_error naming the first, and writes nothing`.
+
+### `versions/copy-asked-tags`
+
+When `POST /items` names `conflicted_copy_of` and `tags`, the server MUST give the copy the tags it names beside those `versions/copy-tags` gives it.
+
+**Reason:** the device's own tag writes to the content it keeps belong to the copy, while the original keeps the tags it holds.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › gives the copy the tags it names beside the original's and conflicted-copy`.
+
+### `versions/copy-asked-missing`
+
+If `POST /items` names `conflicted_copy_of` with an `id` that no item holds, or that names an item the credential may not read, then the server MUST answer `404 item_not_found` and write nothing.
+
+**Reason:** an answer that told the two apart would tell the credential that an item it may not read exists.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers item_not_found for an original that is missing or the key may not read, before it judges the type, the right to write it, the id or the properties`, `compliance/conflicted-copy-asked-reach.test.ts › refuses a connector key a copy under the owner's source of a type its type map does not grant write on, whatever the mapping opens, and writes one where its type map grants it`.
+
+### `versions/copy-asked-id-taken`
+
+If `POST /items` names `conflicted_copy_of` and an `id` that an item holds other than a copy `versions/copy-asked-recorded` records as asked for of that original that the credential may read, then the server MUST answer `409 id_reused` and write nothing.
+
+**Reason:** a caller may name any `id`, so an item another writer placed at the `id`, or an item of the same type the caller made, would otherwise pass for the copy, and the content the device keeps would be taken as copied when it is not. A tag, a link or a `derived-from` edge does not make an item such a copy, since a writer can give one to any item. A copy the server makes under `conflict=auto` takes an `id` derived from the instance's secret for the same reason. An item of a type the credential may not read is answered as `items/create-id-unreadable` answers it, so the refusal names nothing of it.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers id_reused for an id another item holds, one tagged conflicted-copy with a derived-from edge to the original and a copy asked for of another original included, and names nothing of an item the key may not read`.
+
+### `versions/copy-asked-id-first`
+
+When `POST /items` names `conflicted_copy_of` with an original the credential may read and an `id` that an item holds, the server MUST answer as `versions/copy-asked-repeat` or `versions/copy-asked-id-taken` gives, before it asks whether the link the request names is free.
+
+**Reason:** a copy that took a free link holds it afterward, so a repeat that asked the link first would find it taken by the copy itself and refuse the request that made it. Only a new copy is asked whether its link is free (`versions/copy-asked-link-kept`, `versions/copy-asked-link-taken`).
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat whose link the copy took with the copy, asking the id before the link`.
+
+### `versions/copy-asked-link-kept`
+
+When `POST /items` names `conflicted_copy_of`, an `id` no item holds, and a non-empty value in the field its type names as `link_field` that no item of the type holds, the server MUST write the copy holding that value as its link.
+
+**Reason:** the value is part of what the person wrote, and a copy that dropped it would lose a change the person made to the link without a word. No other item holds it, so the copy takes no item's place (`items/link-taken`).
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › keeps a link no item holds, leaves off the link the original holds, and refuses one another item holds link_taken, writing nothing`.
+
+### `versions/copy-asked-link-original`
+
+When `POST /items` names `conflicted_copy_of`, an `id` no item holds, and, in the field its type names as `link_field`, the value the original holds as its link, the server MUST write the copy with no value in that field.
+
+**Reason:** the original holds the value, so the content the copy keeps did not change it and nothing of the person's is lost by leaving it off; a copy that held it would take the original's place for a writer that finds items by link.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › keeps a link no item holds, leaves off the link the original holds, and refuses one another item holds link_taken, writing nothing`.
+
+### `versions/copy-asked-link-taken`
+
+If `POST /items` names `conflicted_copy_of`, an `id` no item holds, and, in the field its type names as `link_field`, a non-empty value that an item of the type other than the original holds, in any state, then the server MUST answer `409 link_taken` as `items/link-taken` gives, and write nothing.
+
+**Reason:** the content changed the link to a value another item holds, so neither dropping the value nor taking it from that item keeps what the person wrote. The writer keeps the content and the person decides.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › keeps a link no item holds, leaves off the link the original holds, and refuses one another item holds link_taken, writing nothing`.
+
+### `versions/copy-asked-atomic`
+
+If any part of a write for `POST /items` naming `conflicted_copy_of` fails, then the server MUST write none of the copy, its tags, its edges and its link.
+
+**Reason:** a copy without its link is a copy nobody finds beside its original, and a link without its copy names nothing.
+
+**Tests:** `compliance/conflicted-copy-asked-reach.test.ts › writes none of the copy, its tags, its edges or its link when the write fails, and all of them when the same request does not`.
+
+### `versions/copy-asked-repeat`
+
+When `POST /items` names `conflicted_copy_of` and an `id` that a copy `versions/copy-asked-recorded` records as asked for of that original holds, and the credential may read that copy, the server MUST answer `200` with the copy as it stands and `acknowledged: true`, whatever link and properties the request names, and write no second link to the original.
+
+**Reason:** a device that lost the answer sends the same request again under the `id` it kept, and must find the copy it made without overwriting an edit made to it since, even once the copy holds the link the request names. `items/create-repeat` covers a create that names no `conflicted_copy_of`.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat at the copy's id with the copy as it stands and acknowledged, whatever it names, after the copy was edited and lost its tag and link, and writes no second link`, `› answers a repeat whose link the copy took with the copy, asking the id before the link`.
+
+### `versions/copy-asked-recorded`
+
+When the server writes a conflicted copy that `POST /items` asks for, the server MUST record with the copy the `id` of the original that `conflicted_copy_of` named, apart from the copy's tags, edges and properties, and keep that record whatever is later written to the copy.
+
+**Reason:** `versions/copy-asked-repeat` and `versions/copy-asked-id-taken` judge an item at the asked `id` by this record, so a writer that tags an item `conflicted-copy`, gives it a link or an edge to the original, or removes the copy's tag or edge, neither makes an item pass for the copy nor makes the copy fail as one.
+
+**Tests:** `compliance/conflicted-copy-asked.test.ts › answers a repeat at the copy's id with the copy as it stands and acknowledged, whatever it names, after the copy was edited and lost its tag and link, and writes no second link`, `› answers id_reused for an id another item holds, one tagged conflicted-copy with a derived-from edge to the original and a copy asked for of another original included, and names nothing of an item the key may not read`.
 
 ## A change of state
 
