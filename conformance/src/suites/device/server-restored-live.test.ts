@@ -21,6 +21,7 @@ import {
   type FreshServer,
 } from "../../utils/fresh-server.js";
 import { parseEnvFile } from "../../utils/target.js";
+import { connectorOn } from "../../utils/registered-connector.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import {
   advanceClock,
@@ -325,6 +326,31 @@ async function title(client: MarfaClient, id: string): Promise<unknown> {
   const read = await client.getItem(id);
   expect(read.ok, `${id}: ${JSON.stringify(read.error)}`).toBe(true);
   return read.data.item.properties.title;
+}
+
+/** A client whose items every key reads as read only: a connector holding `core.note` so. */
+async function readOnlyWriter(w: World): Promise<MarfaClient> {
+  const connector = await connectorOn(w.original, "read only notes", {
+    keyChanges: { type_permissions: { "core.note": "write" } },
+    register: { read_only_types: ["core.note"] },
+  });
+  // Installing the connector's plugin changes the catalog, so the copy is built again.
+  value(await w.device.hydrate(["core.note"], "library"));
+  return connector.client;
+}
+
+async function readOnlyNote(
+  writer: MarfaClient,
+  title: string,
+): Promise<string> {
+  const made = await writer.createItem({
+    type: "core.note",
+    tier: "library",
+    properties: { title },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  expect(made.data.item.read_only).toBe(true);
+  return made.data.item.id;
 }
 
 describe("a server restored behind work this device sent it", () => {
@@ -962,6 +988,194 @@ describe("a server restored behind work this device sent it", () => {
       expect(w.sent).not.toContain(`DELETE /items/${held.id}`);
       expect((await w.client().getItem(held.id)).status).toBe(404);
       expect(await title(w.client(), child.id)).toBe("kept child");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back no trash another client made of an item alone, and leaves the children and parts it left in place",
+    async () => {
+      const w = await world("restored-their-named");
+      const theirs = await note(w.client(), "trashed alone elsewhere");
+      const child = await note(w.client(), "a child their trash left");
+      await parentOf(w.client(), theirs.id, child.id);
+      const part = await w.client().createItem({
+        type: "core.task",
+        tier: "library",
+        properties: { title: "a part outside the slice" },
+      });
+      expect(part.ok, JSON.stringify(part.error)).toBe(true);
+      const commented = await w.client().createEdge({
+        from_id: part.data.item.id,
+        to_id: theirs.id,
+        edge_type: "comments-on",
+      });
+      expect(commented.ok, JSON.stringify(commented.error)).toBe(true);
+      const mine = await note(w.client(), "trashed by this device");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const named = await w.client().trashNamedItems([{ id: theirs.id }]);
+      expect(named.ok, JSON.stringify(named.error)).toBe(true);
+      value(await w.device.deleteItem(mine.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+      expect(
+        value(await w.device.list({ state: "trashed" }))
+          .map((item) => item.id)
+          .sort(),
+      ).toEqual([theirs.id, mine.id].sort());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      // The witness: the comparison ran and put back this device's own trash.
+      expect(await keptBlocked(w.device)).toEqual([
+        ["transition_item", mine.id],
+      ]);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect((await w.client().getItem(mine.id)).status).toBe(404);
+      expect(
+        w.writes.filter((write) => write.line.includes(theirs.id)),
+        "the device sent a trash another client made",
+      ).toEqual([]);
+      expect(await title(w.client(), theirs.id)).toBe(
+        "trashed alone elsewhere",
+      );
+      expect(await title(w.client(), child.id)).toBe(
+        "a child their trash left",
+      );
+      expect(await title(w.client(), part.data.item.id)).toBe(
+        "a part outside the slice",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back this device's delete as a trash of what it took that nobody took out of the bin since",
+    async () => {
+      const w = await world("restored-own-delete-kept-child");
+      const connector = await readOnlyWriter(w);
+      const parent = await note(w.client(), "deleted here");
+      const kept = await note(w.client(), "restored elsewhere");
+      const held = await readOnlyNote(
+        connector,
+        "read only, restored elsewhere",
+      );
+      const taken = await note(w.client(), "taken by the delete");
+      for (const id of [kept.id, held, taken.id])
+        await parentOf(w.client(), parent.id, id);
+      value(await w.device.catchUp());
+      expect(value(await w.device.get(held)).read_only).toBe(true);
+      const image = await w.original.image();
+      value(await w.device.deleteItem(parent.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      for (const id of [kept.id, held]) {
+        const restored = await w.client().restoreItem(id);
+        expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+      }
+      value(await w.device.catchUp());
+      expect(
+        value(await w.device.list({ state: "trashed" }))
+          .map((item) => item.id)
+          .sort(),
+      ).toEqual([parent.id, taken.id].sort());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual(
+        [
+          ["trash_named_item", parent.id],
+          ["trash_named_item", taken.id],
+        ].sort((left, right) => left.join(" ").localeCompare(right.join(" "))),
+      );
+
+      const before = w.sent.length;
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(w.sent.slice(before)).not.toContain(`DELETE /items/${parent.id}`);
+      for (const id of [parent.id, taken.id])
+        expect((await w.client().getItem(id)).status, id).toBe(404);
+      expect(await title(w.client(), kept.id)).toBe("restored elsewhere");
+      expect(await title(w.client(), held)).toBe(
+        "read only, restored elsewhere",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back this device's delete of a read-only item another client restored and trashed alone since as a trash of it alone",
+    async () => {
+      const w = await world("restored-own-delete-retrashed");
+      const connector = await readOnlyWriter(w);
+      const root = await readOnlyNote(connector, "read only root");
+      const child = await note(w.client(), "brought back with the root");
+      await parentOf(w.client(), root, child.id);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.deleteItem(root));
+      expect((await sent(w.device)).answered).toBe(1);
+      const restored = await w.client().restoreItem(root);
+      expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+      const named = await w.client().trashNamedItems([{ id: root }]);
+      expect(named.ok, JSON.stringify(named.error)).toBe(true);
+      value(await w.device.catchUp());
+      expect(
+        value(await w.device.list({ state: "trashed" })).map((item) => item.id),
+      ).toEqual([root]);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["trash_named_item", root]]);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect((await w.client().getItem(root)).status).toBe(404);
+      expect(await title(w.client(), child.id)).toBe(
+        "brought back with the root",
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back nothing of this device's delete of an item another client restored since",
+    async () => {
+      const w = await world("restored-own-delete-undone");
+      const root = await note(w.client(), "restored elsewhere");
+      const child = await note(w.client(), "brought back with it");
+      await parentOf(w.client(), root.id, child.id);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.deleteItem(root.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      const restored = await w.client().restoreItem(root.id);
+      expect(restored.ok, JSON.stringify(restored.error)).toBe(true);
+      // The witness: an edit since the backup is put back, so the comparison ran.
+      const edited = value(
+        await w.device.update(child.id, {
+          properties: { title: "edited here" },
+          version: value(await w.device.get(child.id)).version,
+        }),
+      );
+      expect(edited.kind).toBe("update_item");
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["update_item", child.id]]);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(await title(w.client(), root.id)).toBe("restored elsewhere");
+      expect(await title(w.client(), child.id)).toBe("edited here");
     },
     TIMEOUT,
   );
