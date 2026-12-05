@@ -794,11 +794,31 @@ fn left_state(matched: &str, now: &str) -> Refusal {
 }
 
 fn no_ancestor(row: &Item, named: i64) -> Result<Refusal> {
+    ancestor_refusal(
+        row,
+        named,
+        format!(
+            "No snapshot of version {named} is available to this write, so it cannot be merged."
+        ),
+    )
+}
+
+fn other_fingerprint(row: &Item) -> Result<Refusal> {
+    ancestor_refusal(
+        row,
+        row.version,
+        format!(
+            "The fingerprint this write names is not the one version {} holds, so it cannot be merged.",
+            row.version
+        ),
+    )
+}
+
+fn ancestor_refusal(row: &Item, named: i64, reason: String) -> Result<Refusal> {
     Ok(Refusal::new(
         Code::AncestorUnavailable,
         format!(
-            "No snapshot of version {named} is available to this write, so it cannot be merged. \
-             Re-read the item at version {} and re-apply the change.",
+            "{reason} Re-read the item at version {} and re-apply the change.",
             row.version
         ),
     )
@@ -1817,7 +1837,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             .map(|sent| rules.projected_properties(resulting, sent, writing.replace));
         if conflict::precondition(row.version, writing.version, false) == Precondition::Current {
             if !base::proves(writing.fingerprint.as_ref(), row.fingerprint.as_ref()) {
-                return Err(no_ancestor(row, row.version)?);
+                return Err(other_fingerprint(row)?);
             }
             let mut result = match &sent {
                 Some(sent) => conflict::laid_over(&current, sent, writing.replace),
