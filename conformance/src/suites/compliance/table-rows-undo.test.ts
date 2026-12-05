@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { v7 as uuidv7 } from "uuid";
 import { MarfaClient } from "../../client/api.js";
@@ -90,6 +91,30 @@ async function undo(
   return res.data;
 }
 
+async function answered(
+  item: string,
+  outcomes: [string, string][],
+): Promise<Record<string, unknown>[]> {
+  return Promise.all(
+    outcomes.map(async ([id, outcome]) => {
+      if (outcome === "unchanged") return { id, outcome };
+      if (outcome === "deleted") {
+        return { id, outcome, version: null, fingerprint: null, values: null };
+      }
+      const row = await client.getRow(item, "lines", id);
+      expect(row.status, JSON.stringify(row.error)).toBe(200);
+      expect(row.data.fingerprint).toMatch(/^1:[0-9a-f]{64}$/);
+      return {
+        id,
+        outcome,
+        version: row.data.version,
+        fingerprint: row.data.fingerprint,
+        values: row.data.values,
+      };
+    }),
+  );
+}
+
 async function rows(
   item: string,
   table = "lines",
@@ -155,12 +180,14 @@ describe("undoing a batch", () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
     );
     expect(answer.batch).not.toBe(batch);
-    expect(answer.results).toEqual([
-      { id: r1, outcome: "replaced" },
-      { id: r2, outcome: "replaced" },
-      { id: r3, outcome: "created" },
-      { id: r4, outcome: "deleted" },
-    ]);
+    expect(answer.results).toEqual(
+      await answered(item, [
+        [r1, "replaced"],
+        [r2, "replaced"],
+        [r3, "created"],
+        [r4, "deleted"],
+      ]),
+    );
     const restored = (await client.getRow(item, "lines", r1)).data;
     expect(answer.last_activity_at, "not the undo's own time").toBe(
       restored.updated_at,
@@ -170,6 +197,35 @@ describe("undoing a batch", () => {
     expect(after.last_activity_at! > read.last_activity_at!).toBe(true);
     expect(after.updated_at).toBe(read.updated_at);
     expect(after.version).toBe(read.version);
+  });
+
+  it("answers the version, fingerprint and values each row it puts back holds after it, null for each of a row it removes, and replays them as first answered", async () => {
+    const item = await itemOf(await ledgerType());
+    const { r1, r2, r3, r4, batch, before } = await mixedBatch(item);
+    const key = `undo-${randomUUID()}`;
+    const sent = () =>
+      client.rawRequest<RowUndoAnswer>(
+        `/items/${item}/tables/lines/batches/${batch}/undo`,
+        { method: "POST", headers: { "Idempotency-Key": key } },
+      );
+    const first = await sent();
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    const results = first.data.results as Record<string, unknown>[];
+    expect(results).toEqual(
+      await answered(item, [
+        [r1, "replaced"],
+        [r2, "replaced"],
+        [r3, "created"],
+        [r4, "deleted"],
+      ]),
+    );
+    for (const result of results.slice(0, 3)) {
+      expect(result.values).toEqual(before[result.id as string]);
+    }
+    await write(item, [{ op: "patch", id: r1, values: { amount: 99 } }]);
+    const again = await sent();
+    expect(again.status).toBe(200);
+    expect(again.data).toEqual(first.data);
   });
 
   it("redoes a batch by undoing its undo, and undoes it again", async () => {
@@ -185,10 +241,12 @@ describe("undoing a batch", () => {
 
     const redone = await undo(item, undone.batch!);
     expect(redone.undoes).toBe(undone.batch);
-    expect(redone.results).toEqual([
-      { id: r1, outcome: "replaced" },
-      { id: r2, outcome: "created" },
-    ]);
+    expect(redone.results).toEqual(
+      await answered(item, [
+        [r1, "replaced"],
+        [r2, "created"],
+      ]),
+    );
     expect(await rows(item)).toEqual({
       [r1]: { amount: 2 },
       [r2]: { amount: 5 },
@@ -252,10 +310,12 @@ describe("undoing a batch", () => {
     ]);
     await write(item, [{ op: "patch", id: r1, values: { amount: 1 } }]);
     const answer = await undo(item, batch);
-    expect(answer.results).toEqual([
-      { id: r1, outcome: "unchanged" },
-      { id: r2, outcome: "deleted" },
-    ]);
+    expect(answer.results).toEqual(
+      await answered(item, [
+        [r1, "unchanged"],
+        [r2, "deleted"],
+      ]),
+    );
     expect(await rows(item)).toEqual({ [r1]: { amount: 1 } });
   });
 
@@ -311,10 +371,12 @@ describe("undoing a batch", () => {
     expect(nothing.batch).toBeNull();
     expect(nothing.results).toEqual([{ id: r1, outcome: "unchanged" }]);
     const answer = await undo(item, earlier);
-    expect(answer.results).toEqual([
-      { id: r1, outcome: "deleted" },
-      { id: r2, outcome: "deleted" },
-    ]);
+    expect(answer.results).toEqual(
+      await answered(item, [
+        [r1, "deleted"],
+        [r2, "deleted"],
+      ]),
+    );
     expect(await rows(item)).toEqual({});
   });
 
@@ -516,7 +578,7 @@ describe("an undo it cannot make", () => {
 
     await write(item, [{ op: "delete", id: r1 }]);
     const answer = await undo(item, batch);
-    expect(answer.results).toEqual([{ id: r1, outcome: "created" }]);
+    expect(answer.results).toEqual(await answered(item, [[r1, "created"]]));
     expect(await rows(item)).toEqual({ [r1]: { amount: 1 } });
   });
 
@@ -659,7 +721,7 @@ describe("an undo it cannot make", () => {
       { op: "patch", id: r4, values: { amount: 6 } },
     ]);
     const undone = await undo(item, plain, "lines", narrow);
-    expect(undone.results).toEqual([{ id: r4, outcome: "replaced" }]);
+    expect(undone.results).toEqual(await answered(item, [[r4, "replaced"]]));
     expect((await client.getRow(item, "lines", r4)).data.values).toEqual({
       amount: 4,
       about: shown,
@@ -669,7 +731,7 @@ describe("an undo it cannot make", () => {
       { op: "put", id: r3, values: { amount: 3, about: hidden } },
     ]);
     const removed = await undo(item, created, "lines", narrow);
-    expect(removed.results).toEqual([{ id: r3, outcome: "deleted" }]);
+    expect(removed.results).toEqual(await answered(item, [[r3, "deleted"]]));
     expect((await client.getRow(item, "lines", r3)).status).toBe(404);
   });
   it("refuses an undo to a key that may not read a value a row held before or after the batch, whatever the row holds now", async () => {

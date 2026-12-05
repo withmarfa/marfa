@@ -732,11 +732,11 @@ describe("rows in an archive", () => {
     const undo = await ok(
       restoredInto.undoBatch(made.busy, "lines", written.batch!),
     );
-    expect(undo.results).toEqual(
+    expect(undo.results).toMatchObject(
       [
-        { id: patched.id, outcome: "replaced" },
-        { id: deleted.id, outcome: "created" },
-        { id: createdId, outcome: "deleted" },
+        { id: patched.id, outcome: "replaced", values: patched.values },
+        { id: deleted.id, outcome: "created", values: deleted.values },
+        { id: createdId, outcome: "deleted", version: null, values: null },
       ].sort((a, b) => (a.id < b.id ? -1 : 1)),
     );
     for (const row of before) {

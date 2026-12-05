@@ -681,4 +681,25 @@ describe("a write that names a fingerprint", () => {
     expect(again.body.item.version).toBe(2);
     expect(again.body.item.fingerprint).toBe(first.body.item.fingerprint);
   });
+  it("answers a restore naming a version the item no longer holds version_conflict with the item under current, before it asks whether the item is in the bin", async () => {
+    const { now } = await twice();
+    const active = await send("POST", `/items/${now.id}/restore${q(1)}`);
+    expect(active.status, JSON.stringify(active.body)).toBe(409);
+    expect(code(active)).toBe("version_conflict");
+    expect(active.body.current.id).toBe(now.id);
+    expect(active.body.current.version).toBe(2);
+    // The witness: the version the item holds is asked whether it is in the bin.
+    const held = await send("POST", `/items/${now.id}/restore${q(2)}`);
+    expect(held.status).toBe(400);
+    expect(code(held)).toBe("invalid_transition");
+
+    const binned = await send("DELETE", `/items/${now.id}`);
+    expect(binned.status, JSON.stringify(binned.body)).toBe(200);
+    const stale = await send("POST", `/items/${now.id}/restore${q(1)}`);
+    expect(stale.status).toBe(409);
+    expect(code(stale)).toBe("version_conflict");
+    expect(stale.body.current.id).toBe(now.id);
+    const restored = await send("POST", `/items/${now.id}/restore${q(2)}`);
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+  });
 });
