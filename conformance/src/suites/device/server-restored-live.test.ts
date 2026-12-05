@@ -2790,7 +2790,9 @@ describe("table rows a server restored behind lost", () => {
       ]);
       const held = await serverRows(w.client(), item);
       const from = w.rowWrites.length;
-      expect(value(await narrow.release({ reason: "server_restored" }))).toBe(2);
+      expect(value(await narrow.release({ reason: "server_restored" }))).toBe(
+        2,
+      );
       value(await narrow.drain());
       expect(rowWritesTo(w, item, from)).toEqual([
         [

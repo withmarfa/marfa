@@ -2471,8 +2471,7 @@ describe("an update blocked ancestor_unavailable, released", () => {
       "a copy was asked for an update whose base the server holds",
     ).toEqual([]);
     expect(
-      (await queueOf(harness)).find((row) => row.id === edit.value.id)
-        ?.verdict,
+      (await queueOf(harness)).find((row) => row.id === edit.value.id)?.verdict,
     ).toBe("accepted");
     expect(server.unmatchedRequests).toEqual([]);
   });
