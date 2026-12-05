@@ -90,6 +90,7 @@ fn a_moved_item_refuses_an_exact_tier_change_once_and_the_copy_shows_the_server(
     let server = Scripted::start();
     let dir = tempfile::tempdir().unwrap();
     let core = copy(&server, dir.path());
+    let base = core.get(ITEM).unwrap().unwrap().fingerprint().unwrap();
     let queued = core.update_item(ITEM, &to_feed(true)).unwrap();
     assert_eq!(
         core.get(ITEM).unwrap().unwrap().tier,
@@ -109,7 +110,7 @@ fn a_moved_item_refuses_an_exact_tier_change_once_and_the_copy_shows_the_server(
     assert_eq!(sent[0].0, "conflict=auto");
     assert_eq!(
         sent[0].1,
-        json!({ "properties": {}, "version": 1, "tier": "feed", "version_match": "exact" })
+        json!({ "properties": {}, "version": 1, "fingerprint": base, "tier": "feed", "version_match": "exact" })
     );
     let shown = core.get(ITEM).unwrap().unwrap();
     assert_eq!(shown.tier, Some(Tier::Library));

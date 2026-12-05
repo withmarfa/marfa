@@ -85,45 +85,18 @@ pub(crate) fn keep_receipt(
     answer: Option<&str>,
 ) -> Result<(), CoreError> {
     let answered = answer.and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
-    let item = || {
-        serde_json::from_value::<crate::wire::WireItem>(answered.as_ref()?.get("item")?.clone())
-            .ok()
-    };
-    let edge = || {
-        serde_json::from_value::<crate::wire::WireEdge>(answered.as_ref()?.get("edge")?.clone())
-            .ok()
-    };
+    let named = |key: &str| answered_row(answered.as_ref()?.get(key)?, key);
     let binned = moved_to(row) == Some(ItemState::Trashed.as_str());
     let (subject, id, version, updated_at, removal, fingerprint) = match row.kind {
         WriteKind::CreateItem
         | WriteKind::UpdateItem
         | WriteKind::RestoreItem
-        | WriteKind::TransitionItem => match item() {
-            Some(item) => {
-                let fingerprint = item.fingerprint();
-                (
-                    Subject::Item,
-                    item.id,
-                    Some(item.version),
-                    Some(item.updated_at),
-                    binned,
-                    fingerprint,
-                )
-            }
+        | WriteKind::TransitionItem => match named("item") {
+            Some((id, version, at, print)) => (Subject::Item, id, Some(version), at, binned, print),
             None => return Ok(()),
         },
-        WriteKind::CreateEdge | WriteKind::UpdateEdge => match edge() {
-            Some(edge) => {
-                let fingerprint = Some(edge.fingerprint());
-                (
-                    Subject::Edge,
-                    edge.id,
-                    Some(edge.version),
-                    Some(edge.updated_at),
-                    false,
-                    fingerprint,
-                )
-            }
+        WriteKind::CreateEdge | WriteKind::UpdateEdge => match named("edge") {
+            Some((id, version, at, print)) => (Subject::Edge, id, Some(version), at, false, print),
             None => return Ok(()),
         },
         WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
@@ -175,6 +148,34 @@ pub(crate) fn keep_receipt(
         },
         now,
     )
+}
+
+/// The id, version, time and fingerprint an answer gives a row. The fingerprint is
+/// computed from the content where the answer carries it whole, as the copy's is.
+fn answered_row(
+    row: &serde_json::Value,
+    key: &str,
+) -> Option<(String, i64, Option<String>, Option<String>)> {
+    let computed = match key {
+        "item" => serde_json::from_value::<crate::wire::WireItem>(row.clone())
+            .ok()
+            .and_then(|item| item.fingerprint()),
+        _ => serde_json::from_value::<crate::wire::WireEdge>(row.clone())
+            .ok()
+            .map(|edge| edge.fingerprint()),
+    };
+    Some((
+        row.get("id")?.as_str()?.to_string(),
+        row.get("version")?.as_i64()?,
+        row.get("updated_at")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string),
+        computed.or_else(|| {
+            row.get("fingerprint")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        }),
+    ))
 }
 
 struct Kept<'a> {
@@ -422,15 +423,20 @@ pub(crate) fn receipts_seen(
             }
             continue;
         }
+        // `device/fingerprint-missing-compared`: a receipt kept with no fingerprint is shown by number and time.
+        let at_or_after = receipt
+            .stamp()
+            .is_none_or(|taken| !taken.later_than(&event));
         let shown = gone
-            || receipt.answered().is_some_and(|(at, print)| {
-                at == version
-                    && fingerprint.as_deref() == Some(print)
-                    && (!receipt.moves_state()
-                        || receipt
-                            .stamp()
-                            .is_none_or(|taken| !taken.later_than(&event)))
-            });
+            || match receipt.answered() {
+                Some((at, print)) if !receipt.moves_state() => {
+                    at == version && fingerprint.as_deref() == Some(print)
+                }
+                Some((at, print)) => {
+                    at == version && fingerprint.as_deref() == Some(print) && at_or_after
+                }
+                None => at_or_after,
+            };
         if shown {
             mark_seen(conn, &receipt.write_id)?;
         }

@@ -1241,10 +1241,10 @@ fn receipt_of(core: &Core, subject: &str, id: &str, version: i64, removal: bool,
         .unwrap();
 }
 
-fn receipts(core: &Core) -> i64 {
+fn unseen_receipts(core: &Core) -> i64 {
     core.conn()
         .unwrap()
-        .query_row("SELECT count(*) FROM answer_receipts", [], |row| row.get(0))
+        .query_row("SELECT count(*) FROM answer_receipts WHERE seen = 0", [], |row| row.get(0))
         .unwrap()
 }
 
@@ -1279,7 +1279,7 @@ fn a_restore_comparison_sets_aside_a_removal_whose_read_says_nothing() {
     );
     assert_eq!(kept_blocked(&core), held_lost());
     assert_eq!(
-        receipts(&core),
+        unseen_receipts(&core),
         0,
         "the unreadable removal stayed to be read"
     );
@@ -1307,7 +1307,7 @@ fn a_refill_of_the_same_instance_reads_no_row_it_brought_back_as_the_server_answ
         "a row the refill brought at the stamp its receipt names was read again"
     );
     assert!(core.queue().unwrap().is_empty());
-    assert_eq!(receipts(&core), 0);
+    assert_eq!(unseen_receipts(&core), 0);
 }
 
 #[test]
