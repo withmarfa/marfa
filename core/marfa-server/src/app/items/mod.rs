@@ -325,6 +325,13 @@ impl Item {
         }
     }
 
+    pub(crate) fn known_fingerprint(&self) -> Result<Digest> {
+        match self.fingerprint {
+            Some(digest) => Ok(digest),
+            None => self.content_digest(),
+        }
+    }
+
     fn content_digest(&self) -> Result<Digest> {
         rows::content_digest(
             &self.type_id,

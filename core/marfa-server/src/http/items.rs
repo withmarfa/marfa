@@ -7,6 +7,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::Response;
 use marfa_rules::error::{RuleError, field_code};
+use marfa_rules::fingerprint::{self, Digest};
 use marfa_rules::{names, time, validation};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -17,8 +18,9 @@ use super::listing::{Params, states_of};
 use super::query;
 use crate::app::App;
 use crate::app::access::Caller;
+use crate::app::base::Base;
 use crate::app::blobs::Hash;
-use crate::app::edges::write::{Inline, ReadEdges};
+use crate::app::edges::write::{Inline, ReadEdge, ReadEdges};
 use crate::app::idempotency::{self, Claim, Entry, Kept, MAX_KEY_CHARACTERS};
 use crate::app::items::write::{self, Change, Done, Put, Settle, Update, ruled};
 use crate::app::items::{self, Detail, Door, Many};
@@ -27,7 +29,7 @@ use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::types::{check_id, missing_field};
 use crate::app::whole::{whole_of, whole_range};
 
-const CREATE_FIELDS: [&str; 15] = [
+const CREATE_FIELDS: [&str; 16] = [
     "type",
     "properties",
     "id",
@@ -37,6 +39,7 @@ const CREATE_FIELDS: [&str; 15] = [
     "source_id",
     "mode",
     "version",
+    "fingerprint",
     "tier",
     "capture_latitude",
     "capture_longitude",
@@ -44,13 +47,14 @@ const CREATE_FIELDS: [&str; 15] = [
     "edges",
     "read_edges",
 ];
-const UPDATE_FIELDS: [&str; 12] = [
+const UPDATE_FIELDS: [&str; 13] = [
     "properties",
     "clear_properties",
     "type",
     "properties_mode",
     "retype",
     "version",
+    "fingerprint",
     "version_match",
     "tier",
     "occurred_at",
@@ -276,6 +280,62 @@ pub(super) fn version_of(body: &Map<String, Value>) -> Result<Option<i64>> {
     }
 }
 
+const FINGERPRINT_FORM: &str =
+    "is the scheme number 1, a colon and 64 lowercase hexadecimal digits.";
+
+fn fingerprint_text(text: Option<&str>, field: &str) -> Result<Digest> {
+    text.and_then(fingerprint::parse)
+        .ok_or_else(|| invalid_field(field, format!("{field} {FINGERPRINT_FORM}")))
+}
+
+fn needs_version(field: &str, beside: &str) -> Refusal {
+    invalid_field(
+        field,
+        format!("{field} names the content of the {beside} beside it, so it needs a {beside}."),
+    )
+}
+
+pub(super) fn fingerprint_of(
+    body: &Map<String, Value>,
+    field: &str,
+    beside: &str,
+) -> Result<Option<Digest>> {
+    let Some(sent) = body.get(field) else {
+        return Ok(None);
+    };
+    let digest = fingerprint_text(sent.as_str(), field)?;
+    match body.get(beside) {
+        None => Err(needs_version(field, beside)),
+        Some(version) if version.as_i64() == Some(0) => Err(invalid_field(
+            field,
+            format!(
+                "{field} names the content of a {beside} that exists, so it cannot sit beside {beside} 0."
+            ),
+        )),
+        Some(_) => Ok(Some(digest)),
+    }
+}
+
+pub(super) fn base_in(
+    pairs: &[(String, String)],
+    version: Option<i64>,
+    field: &str,
+    beside: &str,
+) -> Result<Option<Base>> {
+    let sent = pairs.iter().find(|(name, _)| name == field);
+    let fingerprint = sent
+        .map(|(_, text)| fingerprint_text(Some(text), field))
+        .transpose()?;
+    match (version, fingerprint) {
+        (None, Some(_)) => Err(needs_version(field, beside)),
+        (None, None) => Ok(None),
+        (Some(version), fingerprint) => Ok(Some(Base {
+            version,
+            fingerprint,
+        })),
+    }
+}
+
 pub(super) fn time_of(body: &Map<String, Value>) -> Result<Option<String>> {
     let Some(text) = text_of(body, "occurred_at")? else {
         return Ok(None);
@@ -328,13 +388,18 @@ fn read_edges_of(
             invalid_field(
                 &field,
                 format!(
-                    "{field} must be a list of edges, each only an id and a version of at least 1."
+                    "{field} must be a list of edges, each only an id, a version of at least 1 \
+                     and an optional fingerprint."
                 ),
             )
         };
         let mut held = ReadEdges::new();
         for entry in entries.as_array().ok_or_else(refused)? {
-            let Some(entry) = entry.as_object().filter(|entry| entry.len() == 2) else {
+            let Some(entry) = entry.as_object().filter(|entry| {
+                entry
+                    .keys()
+                    .all(|key| ["id", "version", "fingerprint"].contains(&key.as_str()))
+            }) else {
                 return Err(refused());
             };
             let id = entry
@@ -346,7 +411,21 @@ fn read_edges_of(
                 .and_then(whole_of)
                 .filter(|version| *version >= 1)
                 .ok_or_else(refused)?;
-            held.insert((id.to_string(), version));
+            let fingerprint = match entry.get("fingerprint") {
+                None => None,
+                Some(sent) => Some(
+                    sent.as_str()
+                        .and_then(fingerprint::parse)
+                        .ok_or_else(refused)?,
+                ),
+            };
+            held.push(ReadEdge {
+                id: id.to_string(),
+                base: Base {
+                    version,
+                    fingerprint,
+                },
+            });
         }
         let replaced =
             edges.is_some_and(|edges| edges.listed.iter().any(|(listed, _)| listed == edge_type));
@@ -432,6 +511,7 @@ pub(super) fn put_from(
         source_id: text_of(&sent, "source_id")?,
         create_only,
         version: version_of(&sent)?,
+        fingerprint: fingerprint_of(&sent, "fingerprint", "version")?,
         tier: text_of(&sent, "tier")?,
         capture_latitude: number_of(&sent, "capture_latitude")?,
         capture_longitude: number_of(&sent, "capture_longitude")?,
@@ -495,6 +575,7 @@ pub(super) fn update_from(
         return Err(missing_field("version"));
     }
     let version = version_of(&sent)?.unwrap_or_default();
+    let fingerprint = fingerprint_of(&sent, "fingerprint", "version")?;
     let mut sent = only_declared(sent, &UPDATE_FIELDS)?;
     check_item_id(&id)?;
     exact()?;
@@ -566,6 +647,7 @@ pub(super) fn update_from(
         type_id,
         retype,
         version,
+        fingerprint,
         exact,
         tier,
         occurred_at,
@@ -908,9 +990,11 @@ pub async fn set_tags(
 
 pub(super) fn named_version(uri: &Uri) -> Result<Option<i64>> {
     query::only(uri, &["version"])?;
-    let named = query::pairs(uri)?
-        .into_iter()
-        .find(|(name, _)| name == "version");
+    version_in(&query::pairs(uri)?)
+}
+
+fn version_in(pairs: &[(String, String)]) -> Result<Option<i64>> {
+    let named = pairs.iter().find(|(name, _)| name == "version");
     let Some((_, version)) = named else {
         return Ok(None);
     };
@@ -920,6 +1004,12 @@ pub(super) fn named_version(uri: &Uri) -> Result<Option<i64>> {
         .filter(|version| *version >= 1)
         .map(Some)
         .ok_or_else(|| invalid_field("version", "version is a whole number of 1 or more."))
+}
+
+pub(super) fn named_base(uri: &Uri) -> Result<Option<Base>> {
+    query::only(uri, &["version", "fingerprint"])?;
+    let pairs = query::pairs(uri)?;
+    base_in(&pairs, version_in(&pairs)?, "fingerprint", "version")
 }
 
 fn named_read_revision(uri: &Uri) -> Result<Option<String>> {
@@ -947,7 +1037,7 @@ pub async fn add_tags(
 ) -> Answer {
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, body| async move {
-        let version = named_version(&uri)?;
+        let base = named_base(&uri)?;
         let sent = only_declared(body.object(Bag::Properties)?, &TAG_FIELDS)?;
         check_item_id(&id)?;
         let Some(tags) = sent.get("tags") else {
@@ -960,7 +1050,7 @@ pub async fn add_tags(
                 "tags must be a non-empty array of strings",
             ));
         }
-        write::run(&door, &who, claim, Change::AddTags { id, tags, version }).await
+        write::run(&door, &who, claim, Change::AddTags { id, tags, base }).await
     })
     .await
 }
@@ -973,9 +1063,9 @@ pub async fn remove_tag(
 ) -> Answer {
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, _| async move {
-        let version = named_version(&uri)?;
+        let base = named_base(&uri)?;
         check_item_id(&id)?;
-        write::run(&door, &who, claim, Change::RemoveTag { id, tag, version }).await
+        write::run(&door, &who, claim, Change::RemoveTag { id, tag, base }).await
     })
     .await
 }

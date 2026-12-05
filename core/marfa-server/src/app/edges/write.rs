@@ -14,6 +14,7 @@ use super::rows::{self, Landed, NewEdge, Store};
 use super::{Edge, not_found};
 use crate::app::App;
 use crate::app::access::{Caller, Level};
+use crate::app::base::Base;
 use crate::app::blobs::references::{self, Naming, Row as Referencing};
 use crate::app::catalog::{self, Catalog, Snapshot as Reading};
 use crate::app::events::Event;
@@ -52,12 +53,12 @@ pub struct Create {
     pub to_id: String,
     pub edge_type: String,
     pub properties: Map<String, Value>,
-    pub from_version: Option<i64>,
+    pub from_version: Option<Base>,
 }
 
 pub struct Update {
     pub id: String,
-    pub version: i64,
+    pub version: Base,
     pub from_id: Option<String>,
     pub to_id: Option<String>,
     pub properties: Option<Map<String, Value>>,
@@ -65,8 +66,8 @@ pub struct Update {
 
 pub struct Delete {
     pub id: String,
-    pub version: Option<i64>,
-    pub from_version: Option<i64>,
+    pub version: Option<Base>,
+    pub from_version: Option<Base>,
 }
 
 pub struct Named {
@@ -269,7 +270,7 @@ impl<'c> Writing<'_, '_, 'c> {
             .readable_item(&named.item_id)?
             .filter(|row| row.state != "trashed")
             .ok_or_else(|| missing(&named.item_id))?;
-        items::require_version(&item, Some(named.version))
+        items::require_version(&item, Some(Base::at(named.version)))
     }
 
     fn link(&self, named: Named, by: By) -> Result<Wrote> {
@@ -282,7 +283,7 @@ impl<'c> Writing<'_, '_, 'c> {
                 named.item_id,
                 named.other_id,
                 named.name,
-                Some(named.version),
+                Some(Base::at(named.version)),
             ),
         };
         self.create(
@@ -804,7 +805,10 @@ impl<'c> Writing<'_, '_, 'c> {
         let (edge, from) = self.readable(&update.id)?;
         self.require_row_write(&from)?;
         self.require_edge_write(&edge.edge_type)?;
-        if update.version != edge.version {
+        if !update
+            .version
+            .holds(edge.version, edge.fingerprint.as_ref())
+        {
             return Err(stale(&edge, update.version)?);
         }
         let new_from = update.from_id.filter(|id| *id != edge.from_id);
@@ -915,8 +919,11 @@ impl<'c> Writing<'_, '_, 'c> {
         let (edge, from) = self.readable(&delete.id)?;
         self.require_row_write(&from)?;
         self.require_edge_write(&edge.edge_type)?;
-        if let Some(version) = delete.version.filter(|version| *version != edge.version) {
-            return Err(stale(&edge, version)?);
+        if let Some(named) = delete
+            .version
+            .filter(|named| !named.holds(edge.version, edge.fingerprint.as_ref()))
+        {
+            return Err(stale(&edge, named)?);
         }
         items::require_version(&from, delete.from_version)?;
         rows::delete(self.tx(), &edge)?;
@@ -954,16 +961,21 @@ fn duplicate(edge_type: &str, from_id: &str, to_id: &str) -> Refusal {
     .with_detail("constraint", "duplicate")
 }
 
-fn stale(edge: &Edge, named: i64) -> Result<Refusal> {
-    Ok(Refusal::new(
-        Code::VersionConflict,
+fn stale(edge: &Edge, named: Base) -> Result<Refusal> {
+    let message = if named.version == edge.version {
         format!(
-            "Version {named} is stale; the edge is now at version {}. Re-apply the change over \
-             the edge returned here and send again.",
+            "The edge holds other content at version {} than the fingerprint names. Re-apply the \
+             change over the edge returned here and send again.",
             edge.version
-        ),
-    )
-    .with_member("current", edge.value()?))
+        )
+    } else {
+        format!(
+            "Version {} is stale; the edge is now at version {}. Re-apply the change over the \
+             edge returned here and send again.",
+            named.version, edge.version
+        )
+    };
+    Ok(Refusal::new(Code::VersionConflict, message).with_member("current", edge.value()?))
 }
 
 pub(super) fn repeat(held: &Edge, from: &str, to: &str, edge_type: &str) -> Result<()> {
@@ -1134,7 +1146,13 @@ pub(crate) fn touching(tx: &rusqlite::Transaction<'_>, id: &str) -> Result<Vec<E
     rows::touching(tx, id)
 }
 
-pub type ReadEdges = BTreeSet<(String, i64)>;
+#[derive(Debug)]
+pub struct ReadEdge {
+    pub id: String,
+    pub base: Base,
+}
+
+pub type ReadEdges = Vec<ReadEdge>;
 
 #[derive(Debug, Default)]
 pub struct Inline {
@@ -1276,11 +1294,23 @@ pub(crate) fn read_stale(
     inline: &Inline,
 ) -> Result<bool> {
     for (edge_type, read) in &inline.read {
-        let held: ReadEdges = rows::leaving(writing.tx(), item_id, edge_type)?
-            .into_iter()
-            .map(|edge| (edge.id, edge.version))
+        let held = rows::leaving(writing.tx(), item_id, edge_type)?;
+        let named: BTreeSet<(&str, i64)> = read
+            .iter()
+            .map(|edge| (edge.id.as_str(), edge.base.version))
             .collect();
-        if held != *read {
+        let stands: BTreeSet<(&str, i64)> = held
+            .iter()
+            .map(|edge| (edge.id.as_str(), edge.version))
+            .collect();
+        if named != stands {
+            return Ok(true);
+        }
+        let proved = read.iter().all(|named| {
+            held.iter()
+                .any(|edge| edge.id == named.id && named.base.proves(edge.fingerprint.as_ref()))
+        });
+        if !proved {
             return Ok(true);
         }
     }

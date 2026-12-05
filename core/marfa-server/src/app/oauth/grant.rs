@@ -277,10 +277,10 @@ pub(super) fn forget(
             cache,
             Change::Delete {
                 id: id.clone(),
-                version: None,
+                base: None,
             },
         )?;
-        applied(unit, cache, Change::Purge { id, version: None })?;
+        applied(unit, cache, Change::Purge { id, base: None })?;
     }
     store::remove_consent(tx, client_id, owner_id)
 }

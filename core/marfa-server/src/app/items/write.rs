@@ -8,6 +8,7 @@ use marfa_rules::conflict::{
     self, Detection, ItemFields, MergePolicy, Precondition, Stale, Strategy,
 };
 use marfa_rules::error::RuleError;
+use marfa_rules::fingerprint::Digest;
 use marfa_rules::schema::{OWN_ORDER, keeps_own_table};
 use marfa_rules::{number, validation};
 use rusqlite::Transaction;
@@ -29,6 +30,7 @@ use super::{
 };
 use crate::app::App;
 use crate::app::access::{Caller, Level, Permission};
+use crate::app::base::{self, Base};
 use crate::app::blobs::Hash;
 use crate::app::blobs::references::{self, Decided, Naming, Row as Referencing};
 use crate::app::catalog::{self, Catalog, Snapshot as Reading};
@@ -60,6 +62,7 @@ pub struct Put {
     pub source_id: Option<String>,
     pub create_only: bool,
     pub version: Option<i64>,
+    pub fingerprint: Option<Digest>,
     pub tier: Option<String>,
     pub capture_latitude: Option<f64>,
     pub capture_longitude: Option<f64>,
@@ -92,6 +95,7 @@ pub struct Update {
     pub type_id: Option<String>,
     pub retype: bool,
     pub version: i64,
+    pub fingerprint: Option<Digest>,
     pub exact: bool,
     pub tier: Option<String>,
     pub occurred_at: Option<String>,
@@ -110,6 +114,7 @@ pub enum ViewChange {
         settings: Map<String, Value>,
         clear: Vec<String>,
         version: i64,
+        fingerprint: Option<Digest>,
     },
     Delete {
         id: String,
@@ -127,6 +132,7 @@ pub enum FolderChange {
         settings: Map<String, Value>,
         patterns: folders::Patterns,
         version: i64,
+        fingerprint: Option<Digest>,
     },
     Revoke {
         id: String,
@@ -147,12 +153,12 @@ pub enum Change {
     AddTags {
         id: String,
         tags: Vec<String>,
-        version: Option<i64>,
+        base: Option<Base>,
     },
     RemoveTag {
         id: String,
         tag: String,
-        version: Option<i64>,
+        base: Option<Base>,
     },
     SetExtension {
         id: String,
@@ -169,26 +175,26 @@ pub enum Change {
         id: String,
         state: String,
         from: Option<String>,
-        version: Option<i64>,
+        base: Option<Base>,
     },
     Delete {
         id: String,
-        version: Option<i64>,
+        base: Option<Base>,
     },
     Trash {
         ids: Vec<String>,
         digest: Option<String>,
     },
     TrashNamed {
-        named: Vec<(String, Option<i64>)>,
+        named: Vec<(String, Option<Base>)>,
     },
     Restore {
         id: String,
-        version: Option<i64>,
+        base: Option<Base>,
     },
     Purge {
         id: String,
-        version: Option<i64>,
+        base: Option<Base>,
     },
     Owner {
         act: OwnerAct,
@@ -667,6 +673,21 @@ pub(super) fn stale_bare(row: &Item, named: i64) -> Result<Refusal> {
     .with_member("current", row.state_named()?))
 }
 
+pub(super) fn stale_base(row: &Item, named: Base) -> Result<Refusal> {
+    if named.version != row.version {
+        return stale_bare(row, named.version);
+    }
+    Ok(Refusal::new(
+        Code::VersionConflict,
+        format!(
+            "The item holds other content at version {} than the fingerprint names. Re-read the \
+             item and send again.",
+            row.version
+        ),
+    )
+    .with_member("current", row.state_named()?))
+}
+
 fn refuse_version_missing(put: &Put) -> Result<()> {
     if put.version.is_some_and(|version| version != 0) {
         return Err(Refusal::new(
@@ -773,11 +794,31 @@ fn left_state(matched: &str, now: &str) -> Refusal {
 }
 
 fn no_ancestor(row: &Item, named: i64) -> Result<Refusal> {
+    ancestor_refusal(
+        row,
+        named,
+        format!(
+            "No snapshot of version {named} is available to this write, so it cannot be merged."
+        ),
+    )
+}
+
+fn other_fingerprint(row: &Item) -> Result<Refusal> {
+    ancestor_refusal(
+        row,
+        row.version,
+        format!(
+            "The fingerprint this write names is not the one version {} holds, so it cannot be merged.",
+            row.version
+        ),
+    )
+}
+
+fn ancestor_refusal(row: &Item, named: i64, reason: String) -> Result<Refusal> {
     Ok(Refusal::new(
         Code::AncestorUnavailable,
         format!(
-            "No snapshot of version {named} is available to this write, so it cannot be merged. \
-             Re-read the item at version {} and re-apply the change.",
+            "{reason} Re-read the item at version {} and re-apply the change.",
             row.version
         ),
     )
@@ -817,6 +858,7 @@ struct Writing {
     replace: bool,
     destination: Option<String>,
     version: Option<i64>,
+    fingerprint: Option<Digest>,
     exact: bool,
     tier: Option<String>,
     occurred_at: Option<String>,
@@ -828,6 +870,13 @@ struct Writing {
 }
 
 impl Writing {
+    fn base(&self) -> Option<Base> {
+        self.version.map(|version| Base {
+            version,
+            fingerprint: self.fingerprint,
+        })
+    }
+
     fn writes_row(&self) -> bool {
         self.upsert
             || self.properties.is_some()
@@ -955,8 +1004,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 tags,
                 read_tags,
             } => self.set_tags(&id, tags, read_tags),
-            Change::AddTags { id, tags, version } => self.add_tags(&id, tags, version),
-            Change::RemoveTag { id, tag, version } => self.remove_tag(&id, &tag, version),
+            Change::AddTags { id, tags, base } => self.add_tags(&id, tags, base),
+            Change::RemoveTag { id, tag, base } => self.remove_tag(&id, &tag, base),
             Change::SetExtension {
                 id,
                 namespace,
@@ -972,13 +1021,13 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 id,
                 state,
                 from,
-                version,
-            } => self.transition(&id, &state, from.as_deref(), version),
-            Change::Delete { id, version } => self.delete(id, version),
+                base,
+            } => self.transition(&id, &state, from.as_deref(), base),
+            Change::Delete { id, base } => self.delete(id, base),
             Change::Trash { ids, digest } => self.trash(ids, digest.as_deref()),
             Change::TrashNamed { named } => self.trash_named(named),
-            Change::Restore { id, version } => self.restore(&id, version),
-            Change::Purge { id, version } => self.purge(id, version),
+            Change::Restore { id, base } => self.restore(&id, base),
+            Change::Purge { id, base } => self.purge(id, base),
             Change::Owner { act, id, version } => {
                 self.owner(act, id, version).map(|(done, _)| done)
             }
@@ -1170,6 +1219,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 settings,
                 clear,
                 version,
+                fingerprint,
             } => {
                 let row = self.view_row(&id)?;
                 views::check(&settings, &self.catalog)?;
@@ -1185,6 +1235,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                         properties: Some(settings),
                         clear,
                         version: Some(version),
+                        fingerprint,
                         ..Writing::default()
                     },
                 )?;
@@ -1234,6 +1285,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 settings,
                 patterns,
                 version,
+                fingerprint,
             } => {
                 let row = self.folder_row(&id)?;
                 folders::check(&settings, &self.catalog, &patterns)?;
@@ -1243,6 +1295,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                     &Writing {
                         properties: Some(settings),
                         version: Some(version),
+                        fingerprint,
                         ..Writing::default()
                     },
                 )?;
@@ -1388,6 +1441,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             Writing {
                 properties: put.properties,
                 version: put.version,
+                fingerprint: put.fingerprint,
                 tier: put.tier,
                 occurred_at: put.occurred_at,
                 source_id: put.source_id,
@@ -1497,6 +1551,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
                 replace: update.replace,
                 destination: update.type_id.filter(|_| moving),
                 version: Some(update.version),
+                fingerprint: update.fingerprint,
                 exact: update.exact,
                 tier: update.tier,
                 occurred_at: update.occurred_at,
@@ -1538,10 +1593,10 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     fn landing(&self, row: &Item, writing: &Writing) -> Result<Landing> {
         self.judge_change(row, writing)?;
         if !writing.writes_row() {
-            if let Some(named) = writing.version
-                && named != row.version
+            if let Some(named) = writing.base()
+                && !named.holds(row.version, row.fingerprint.as_ref())
             {
-                return Err(stale_bare(row, named)?);
+                return Err(stale_base(row, named)?);
             }
             return self.edges_landing(row, writing, None);
         }
@@ -1638,10 +1693,15 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         if !edges_first {
             self.judge_edges(row, writing)?;
         }
-        if writing.exact
-            && conflict::precondition(row.version, writing.version, true) == Precondition::Refused
-        {
-            return Err(stale_bare(row, writing.version.unwrap_or(0))?);
+        if writing.exact {
+            if conflict::precondition(row.version, writing.version, true) == Precondition::Refused {
+                return Err(stale_bare(row, writing.version.unwrap_or(0))?);
+            }
+            if let Some(named) = writing.base()
+                && !named.proves(row.fingerprint.as_ref())
+            {
+                return Err(stale_base(row, named)?);
+            }
         }
         if let Some(inline) = &writing.edges
             && edges::read_stale(&self.edge_writing(), &row.id, inline)?
@@ -1776,6 +1836,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             .as_ref()
             .map(|sent| rules.projected_properties(resulting, sent, writing.replace));
         if conflict::precondition(row.version, writing.version, false) == Precondition::Current {
+            if !base::proves(writing.fingerprint.as_ref(), row.fingerprint.as_ref()) {
+                return Err(other_fingerprint(row)?);
+            }
             let mut result = match &sent {
                 Some(sent) => conflict::laid_over(&current, sent, writing.replace),
                 None => current.clone(),
@@ -1794,7 +1857,10 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         }
         let named = writing.version.unwrap_or(0);
         let ancestor = rows::snapshot_at(self.unit.tx(), row.seq, named)?
-            .filter(|snapshot| self.caller().may_read_item(&snapshot.type_id, &row.source));
+            .filter(|snapshot| self.caller().may_read_item(&snapshot.type_id, &row.source))
+            .filter(|snapshot| {
+                base::proves(writing.fingerprint.as_ref(), snapshot.fingerprint.as_ref())
+            });
         let Some(ancestor) = ancestor else {
             return Err(no_ancestor(row, named)?);
         };
@@ -2138,13 +2204,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         )
     }
 
-    fn tag_row(&self, id: &str, version: Option<i64>) -> Result<Item> {
+    fn tag_row(&self, id: &str, base: Option<Base>) -> Result<Item> {
         let row = self.gate().writable_row(id)?;
-        if let Some(named) = version
-            && named != row.version
-        {
-            return Err(stale_bare(&row, named)?);
-        }
+        require_version(&row, base)?;
         Ok(row)
     }
 
@@ -2185,9 +2247,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.tags_landed(&row, json!({ "tags": tags }))
     }
 
-    fn add_tags(&self, id: &str, tags: Vec<String>, version: Option<i64>) -> Result<Done> {
+    fn add_tags(&self, id: &str, tags: Vec<String>, base: Option<Base>) -> Result<Done> {
         let tx = self.unit.tx();
-        let row = self.tag_row(id, version)?;
+        let row = self.tag_row(id, base)?;
         let tags = distinct(&tags);
         let held = rows::tags(tx, row.seq)?;
         let after = held.len() + tags.iter().filter(|tag| !held.contains(tag)).count();
@@ -2196,8 +2258,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.tags_landed(&row, json!({ "tags": tags }))
     }
 
-    fn remove_tag(&self, id: &str, tag: &str, version: Option<i64>) -> Result<Done> {
-        let row = self.tag_row(id, version)?;
+    fn remove_tag(&self, id: &str, tag: &str, base: Option<Base>) -> Result<Done> {
+        let row = self.tag_row(id, base)?;
         rows::remove_tag(self.unit.tx(), row.seq, tag)?;
         self.tags_landed(&row, json!({ "tag": tag }))
     }
@@ -2474,6 +2536,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             replace,
             destination: moving.then_some(put.type_id),
             version: put.version,
+            fingerprint: put.fingerprint,
             tier: put.tier,
             occurred_at: put.occurred_at,
             source_id: put.source_id,
@@ -2528,11 +2591,11 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(carried)
     }
 
-    fn lifecycle_row(&self, id: &str, version: Option<i64>) -> Result<Item> {
+    fn lifecycle_row(&self, id: &str, base: Option<Base>) -> Result<Item> {
         let gate = self.gate();
         let row = gate.readable_row(id)?;
         gate.row_gate(&row)?;
-        require_version(&row, version)?;
+        require_version(&row, base)?;
         Ok(row)
     }
 
@@ -2541,15 +2604,15 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         id: &str,
         state: &str,
         from: Option<&str>,
-        version: Option<i64>,
+        base: Option<Base>,
     ) -> Result<Done> {
         if let Some(from) = from {
-            let row = self.lifecycle_row(id, version)?;
+            let row = self.lifecycle_row(id, base)?;
             if row.state != from {
                 return Err(state_moved(from, &row.state));
             }
         }
-        let (item, _) = self.transitioned(id, state, version)?;
+        let (item, _) = self.transitioned(id, state, base)?;
         self.answer(200, &item, "")
     }
 
@@ -2557,9 +2620,9 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         &self,
         id: &str,
         state: &str,
-        version: Option<i64>,
+        base: Option<Base>,
     ) -> Result<(Item, Vec<String>)> {
-        let row = self.lifecycle_row(id, version)?;
+        let row = self.lifecycle_row(id, base)?;
         let to_bin = state == "trashed";
         let from_bin = row.state == "trashed";
         if !matches!(
@@ -2573,7 +2636,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         let mut taken = if to_bin {
             let asked = [Asked {
                 id: row.id.clone(),
-                version,
+                base,
             }];
             let plan = plan::plan(&self.gate(), Act::Bin, &asked)?;
             self.moved_to_bin(&plan.moving)?
@@ -2604,8 +2667,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok((item, carried))
     }
 
-    fn delete(&self, id: String, version: Option<i64>) -> Result<Done> {
-        let plan = plan::plan(&self.gate(), Act::Bin, &[Asked { id, version }])?;
+    fn delete(&self, id: String, base: Option<Base>) -> Result<Done> {
+        let plan = plan::plan(&self.gate(), Act::Bin, &[Asked { id, base }])?;
         for item in self.moved_to_bin(&plan.moving)? {
             self.unit.audit("item", &item.id, None)?;
             self.announce("item.trashed", &item)?;
@@ -2618,7 +2681,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             .iter()
             .map(|id| Asked {
                 id: id.clone(),
-                version: None,
+                base: None,
             })
             .collect();
         let plan = plan::plan(&self.gate(), Act::Bin, &asked)?;
@@ -2640,10 +2703,10 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done_ok())
     }
 
-    fn trash_named(&self, named: Vec<(String, Option<i64>)>) -> Result<Done> {
+    fn trash_named(&self, named: Vec<(String, Option<Base>)>) -> Result<Done> {
         let asked: Vec<Asked> = named
             .into_iter()
-            .map(|(id, version)| Asked { id, version })
+            .map(|(id, base)| Asked { id, base })
             .collect();
         let plan = plan::plan(&self.gate(), Act::BinAlone, &asked)?;
         let moved = self.moved_to_bin(&plan.moving)?;
@@ -2658,8 +2721,8 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done_ok())
     }
 
-    fn restore(&self, id: &str, version: Option<i64>) -> Result<Done> {
-        let row = self.lifecycle_row(id, version)?;
+    fn restore(&self, id: &str, base: Option<Base>) -> Result<Done> {
+        let row = self.lifecycle_row(id, base)?;
         if row.state != "trashed" {
             return Err(invalid_transition(&row.state, "active"));
         }
@@ -2670,18 +2733,18 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         self.answer(200, &item, "")
     }
 
-    fn purge(&self, id: String, version: Option<i64>) -> Result<Done> {
-        self.purged(id, version)?;
+    fn purge(&self, id: String, base: Option<Base>) -> Result<Done> {
+        self.purged(id, base)?;
         Ok(done_ok())
     }
 
-    fn purged(&self, id: String, version: Option<i64>) -> Result<RowDone> {
+    fn purged(&self, id: String, base: Option<Base>) -> Result<RowDone> {
         let plan = plan::plan(
             &self.gate(),
             Act::Purge,
             &[Asked {
                 id: id.clone(),
-                version,
+                base,
             }],
         )?;
         let mut done = self.purged_walk(&plan.purging)?;
@@ -2758,7 +2821,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     /// A job writes each item only as it stood when the job was queued, so it never undoes a
     /// later edit: a changed item meets the conflict rules of a write naming that version.
     fn row_act(&self, selected: &Selected, act: &RowAct) -> Result<RowDone> {
-        let (id, version) = (selected.id.as_str(), Some(selected.version));
+        let (id, version) = (selected.id.as_str(), Some(Base::at(selected.version)));
         match act {
             RowAct::Transition(state) => {
                 let row = self.lifecycle_row(id, version)?;

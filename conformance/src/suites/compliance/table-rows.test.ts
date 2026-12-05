@@ -457,14 +457,14 @@ describe("writing rows", () => {
     const stray = await client.writeRows(item, "lines", {
       operations: [
         { op: "put", id, values: { amount: 1 } },
-        { op: "put", values: { amount: 2 }, version: 3 },
+        { op: "put", values: { amount: 2 }, revision: 3 },
       ],
     } as never);
     expect(stray.status).toBe(400);
     expect(refusedAt(stray)).toMatchObject({
       code: "validation_error",
       operation: 1,
-      paths: ["operations.1.version"],
+      paths: ["operations.1.revision"],
     });
     const deleteValues = await client.writeRows(item, "lines", {
       operations: [

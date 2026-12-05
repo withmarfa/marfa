@@ -140,7 +140,7 @@ fn purge_batch(unit: &Unit<'_, '_>, app: &App, after: &Position) -> Result<Batch
             }
             let asked = Asked {
                 id: id.clone(),
-                version: None,
+                base: None,
             };
             let purging = plan(&gate, Act::Purge, &[asked])?.purging;
             for row in &purging {

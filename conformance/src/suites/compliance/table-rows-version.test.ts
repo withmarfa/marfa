@@ -314,11 +314,20 @@ describe("a delete that names the row's version", () => {
     const item = await ledger();
     const row = uuidv7();
     await put(item, row, { amount: 1 });
-    for (const version of [0, -1, 1.5, "3", null, 2 ** 53]) {
+    for (const operation of [
+      ...[0, -1, 1.5, "3", null, 2 ** 53].map((version) => ({
+        op: "delete",
+        id: row,
+        version,
+      })),
+      { op: "patch", id: row, values: { amount: 2 }, version: 0 },
+      { op: "put", id: row, values: { amount: 2 }, version: -1 },
+      { op: "put", id: row, values: { amount: 2 }, version: 1.5 },
+    ]) {
       const refused = await client.writeRows(item, "lines", {
-        operations: [{ op: "delete", id: row, version }],
+        operations: [operation],
       } as never);
-      expect(refusal(refused), String(version)).toMatchObject({
+      expect(refusal(refused), JSON.stringify(operation)).toMatchObject({
         status: 400,
         code: "validation_error",
         details: { operation: 0, errors: [{ path: "operations.0.version" }] },

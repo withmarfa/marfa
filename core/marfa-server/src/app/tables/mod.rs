@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use super::App;
 use super::access::Caller;
+use super::base;
 use super::catalog::{self, Catalog, Snapshot};
 use super::idempotency::{self, Claim, Need};
 use super::items::write::Done;
@@ -45,7 +46,7 @@ pub(crate) use read::row_counts;
 pub use read::{Page, batches, get, list, page, totals};
 pub use undo::undo;
 
-pub use marfa_rules::rows::{MAX_OPERATIONS, MAX_ROW_BYTES, Op};
+pub use marfa_rules::rows::{MAX_OPERATIONS, MAX_ROW_BYTES, Op, Read};
 
 pub(crate) use store::Hosted;
 
@@ -326,7 +327,7 @@ fn refuse_stale(
         .filter_map(|(index, op)| match op {
             Op::Delete {
                 id,
-                version: Some(named),
+                read: Some(Read { version: named, .. }),
                 ..
             } => before
                 .get(id)
@@ -362,6 +363,112 @@ fn refuse_stale(
     )
     .with_detail("operation", first)
     .with_detail("rows", rows))
+}
+
+struct Found {
+    version: i64,
+    fingerprint: Option<Digest>,
+    shown: bool,
+}
+
+impl Found {
+    fn proves(&self, read: &Read) -> bool {
+        read.version == self.version
+            && base::proves(read.fingerprint.as_ref(), self.fingerprint.as_ref())
+    }
+
+    fn withholds(&self, read: &Read) -> bool {
+        read.fingerprint.is_some() && !self.shown
+    }
+}
+
+fn read_of(op: &Op) -> Option<(&str, &Read)> {
+    match op {
+        Op::Put { id, read, .. } => id.as_deref().zip(read.as_ref()),
+        Op::Patch { id, read, .. } | Op::Delete { id, read, .. } => {
+            read.as_ref().map(|read| (id.as_str(), read))
+        }
+    }
+}
+
+fn unproven(read: Option<&Read>, found: Option<&Found>) -> bool {
+    match (read, found) {
+        (None, _) => false,
+        (Some(read), found) if read.version == 0 => found.is_some(),
+        (Some(read), Some(found)) => !found.proves(read),
+        (Some(_), None) => true,
+    }
+}
+
+// Each refused operation's index, the row it names and that row as the batch found it.
+type Refused<'a> = (usize, Option<&'a str>, Option<&'a Stamped>);
+
+fn row_changed(refused: &[Refused<'_>], claim: Option<&Claim>) -> Result<()> {
+    let Some(&(first, ..)) = refused.first() else {
+        return Ok(());
+    };
+    if let Some(claim) = claim {
+        for (at, (.., held)) in refused.iter().enumerate() {
+            if let Some(need) = held
+                .and_then(|held| held.disclosure(format!("/error/details/rows/{at}/fingerprint")))
+            {
+                claim.note(need);
+            }
+        }
+    }
+    let rows: Vec<Value> = refused
+        .iter()
+        .map(|(index, id, held)| {
+            json!({
+                "operation": index,
+                "id": id,
+                "version": held.map(|held| held.version),
+                "fingerprint": answered_digest(held.and_then(|held| held.fingerprint.as_ref())),
+            })
+        })
+        .collect();
+    Err(Refusal::new(
+        Code::RowChanged,
+        "A row is not in the state an operation names as read, so nothing of the batch was written. Read the row again.",
+    )
+    .with_detail("operation", first)
+    .with_detail("rows", rows))
+}
+
+// What no later operation can make right: a delete of another state, a fingerprint named for a
+// row the key may not read whole, and a put of a row read as held that the table did not hold.
+fn refuse_unproven(
+    ops: &[Op],
+    found: &HashMap<String, Found>,
+    before: &HashMap<String, Stamped>,
+    claim: Option<&Claim>,
+) -> Result<()> {
+    let mut unproven = Vec::new();
+    for (index, op) in ops.iter().enumerate() {
+        if let Op::Put {
+            id: None,
+            read: Some(read),
+            ..
+        } = op
+            && read.version != 0
+        {
+            unproven.push((index, None, None));
+            continue;
+        }
+        let Some((id, read)) = read_of(op) else {
+            continue;
+        };
+        let refused = match (op, found.get(id)) {
+            (_, Some(found)) if found.withholds(read) => true,
+            (Op::Delete { .. }, Some(found)) => !found.proves(read),
+            (Op::Put { .. }, None) => read.version != 0,
+            _ => false,
+        };
+        if refused {
+            unproven.push((index, Some(id), before.get(id)));
+        }
+    }
+    row_changed(&unproven, claim)
 }
 
 pub(crate) struct Sight {
@@ -426,6 +533,21 @@ pub(super) fn unrecorded<'a>(
 
 pub(crate) fn refs_text(refs: &Map<String, Value>) -> Option<String> {
     (!refs.is_empty()).then(|| Value::Object(refs.clone()).to_string())
+}
+
+struct Judged<'a> {
+    found: &'a HashMap<String, Found>,
+    before: &'a HashMap<String, Stamped>,
+    claim: Option<&'a Claim>,
+}
+
+impl Judged<'_> {
+    fn refuse(&self, index: usize, id: &str, read: Option<&Read>) -> Result<()> {
+        if !unproven(read, self.found.get(id)) {
+            return Ok(());
+        }
+        row_changed(&[(index, Some(id), self.before.get(id))], self.claim)
+    }
 }
 
 struct Batch<'a, 'c> {
@@ -666,6 +788,27 @@ impl Batch<'_, '_> {
         Ok(stamps)
     }
 
+    fn found(&mut self, ops: &[Op]) -> Result<HashMap<String, Found>> {
+        let mut found = HashMap::new();
+        for (id, _) in ops.iter().filter_map(read_of) {
+            if found.contains_key(id) {
+                continue;
+            }
+            if let Some(held) = store::row(self.unit.tx(), self.table_seq, id)? {
+                let shown = self.shown(&held.values, &held.refs)?;
+                found.insert(
+                    id.to_string(),
+                    Found {
+                        version: held.version,
+                        fingerprint: held.fingerprint,
+                        shown,
+                    },
+                );
+            }
+        }
+        Ok(found)
+    }
+
     fn stamped(&mut self, held: &Held) -> Result<Stamped> {
         let shown = self.shown(&held.values, &held.refs)?;
         Ok(self.disclosing(
@@ -783,10 +926,14 @@ impl Batch<'_, '_> {
         Ok(true)
     }
 
-    fn land(&mut self, index: usize, op: Op) -> Result<Landed> {
+    fn land(&mut self, index: usize, op: Op, read: &Judged<'_>) -> Result<Landed> {
         let tx = self.unit.tx();
         match op {
-            Op::Put { id, values: sent } => {
+            Op::Put {
+                id,
+                values: sent,
+                read: named,
+            } => {
                 let id = id.unwrap_or_else(|| Uuid::now_v7().to_string());
                 let held = store::row(tx, self.table_seq, &id)?;
                 let kept = match &held {
@@ -810,10 +957,13 @@ impl Batch<'_, '_> {
                     }
                 }
                 refuse_wide(index, &values)?;
-                if let Some(held) = held
+                let same = held
                     .as_ref()
-                    .filter(|held| number::same_object(&held.values, &values))
-                {
+                    .filter(|held| number::same_object(&held.values, &values));
+                if same.is_none() {
+                    read.refuse(index, &id, named.as_ref())?;
+                }
+                if let Some(held) = same {
                     let fingerprint = held.fingerprint.filter(|_| kept.is_empty());
                     return Ok(Landed {
                         id,
@@ -838,7 +988,12 @@ impl Batch<'_, '_> {
                     stamped: Some(stamped),
                 })
             }
-            Op::Patch { id, values, expect } => {
+            Op::Patch {
+                id,
+                values,
+                expect,
+                read: named,
+            } => {
                 if let Some(expect) = &expect {
                     self.refuse_undeclared_expected(index, expect)?;
                 }
@@ -864,7 +1019,11 @@ impl Batch<'_, '_> {
                         next.insert(column, value);
                     }
                 }
-                if number::same_object(&next, &held.values) {
+                let same = number::same_object(&next, &held.values);
+                if !same {
+                    read.refuse(index, &id, named.as_ref())?;
+                }
+                if same {
                     let fingerprint = held.fingerprint.filter(|_| withheld.is_empty());
                     return Ok(Landed {
                         id,
@@ -1003,11 +1162,18 @@ pub async fn write(
         let mut batch = Batch::new(unit, &catalog, &host, &table, None)?;
         let before = batch.stamps_held(&ops)?;
         refuse_stale(&ops, &before, claim.as_ref())?;
+        let found = batch.found(&ops)?;
+        refuse_unproven(&ops, &found, &before, claim.as_ref())?;
+        let judged = Judged {
+            found: &found,
+            before: &before,
+            claim: claim.as_ref(),
+        };
         let mut results = Vec::with_capacity(ops.len());
         // Noted only once every operation has landed: a refused batch keeps no `/results` answer to withhold from.
         let mut disclosed = Vec::new();
         for (index, op) in ops.into_iter().enumerate() {
-            let landed = batch.land(index, op)?;
+            let landed = batch.land(index, op, &judged)?;
             let mut result = json!({ "id": landed.id, "outcome": landed.outcome.word() });
             if let Some(stamped) = landed.stamped {
                 stamped.answer(&mut result, "version", "fingerprint");

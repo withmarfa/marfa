@@ -7,6 +7,7 @@ use super::rows;
 use super::write::{self as edges, By, Create, Op, Update, Writing};
 use crate::app::App;
 use crate::app::access::{Caller, Level};
+use crate::app::base::Base;
 use crate::app::catalog::{self, Snapshot as Reading};
 use crate::app::faults::{Faults, HOLD_BULK_PAGE};
 use crate::app::idempotency::Need;
@@ -24,7 +25,7 @@ pub struct Entry {
     pub to_id: String,
     pub edge_type: String,
     pub properties: Option<Map<String, Value>>,
-    pub version: Option<i64>,
+    pub version: Option<Base>,
 }
 
 #[derive(Debug)]
@@ -105,7 +106,7 @@ impl Writing<'_, '_, '_> {
             self,
             Op::Update(Update {
                 id,
-                version: entry.version.unwrap_or(matched.version),
+                version: entry.version.unwrap_or(Base::at(matched.version)),
                 from_id: None,
                 to_id: None,
                 properties: Some(entry.properties.unwrap_or_default()),

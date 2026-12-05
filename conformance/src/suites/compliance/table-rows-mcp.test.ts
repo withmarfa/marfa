@@ -628,7 +628,7 @@ describe("marfa_write_rows", () => {
     const fresh = uuidv7();
     const bad: [string, RowOperation | Record<string, unknown>][] = [
       ["an unknown op", { op: "upsert", id: fresh, values: {} }],
-      ["a member it does not take", { op: "put", version: 1, values: {} }],
+      ["a member it does not take", { op: "put", revision: 1, values: {} }],
       ["a delete that sends values", { op: "delete", id: fresh, values: {} }],
       ["an id that is not a UUID", { op: "put", id: "nope", values: {} }],
       ["no values", { op: "put", id: fresh }],

@@ -710,16 +710,13 @@ pub async fn trash_preview(app: &App, caller: &Caller, ids: Vec<String>) -> Resu
             claim: None,
             server_own: false,
         };
-        let asked: Vec<Asked> = ids
-            .into_iter()
-            .map(|id| Asked { id, version: None })
-            .collect();
+        let asked: Vec<Asked> = ids.into_iter().map(|id| Asked { id, base: None }).collect();
         let plan = plan::plan(&gate, Act::Bin, &asked)?;
         let shown: HashMap<&str, &Item> = plan
             .moving
             .iter()
             .map(|moving| &moving.item)
-            .filter(|item| read.caller.may_read_type(&item.type_id))
+            .filter(|item| read.caller.may_read_item(&item.type_id, &item.source))
             .map(|item| (item.id.as_str(), item))
             .collect();
         let fingerprint = |item: &Item| {
