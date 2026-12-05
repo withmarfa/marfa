@@ -287,7 +287,8 @@ async fn answered(
 
 pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>) -> Outcome {
     let asked = Asked::of(&arguments);
-    let started_at = app.clock.stamp();
+    let opened = app.clock.instant();
+    let started_at = opened.text();
     if let Err(refused) = caller.require_step_up(Permission::BackupsManage, &started_at) {
         return Err(step_up::refused(app, caller, refused).await);
     }
@@ -313,7 +314,7 @@ pub async fn run(app: &Arc<App>, caller: &Caller, arguments: Map<String, Value>)
         return answered(app, caller, &asked, &key, watching, false).await;
     }
     let expires_at_ms = bound.expires_at_ms;
-    let guard = Guard::new(NAME, app.mcp.signer.clone(), caller, target, bound);
+    let guard = Guard::new(NAME, app.mcp.signer.clone(), caller, target, bound).opened_at(opened);
     let (peeked, now) = (guard.clone(), app.clock.instant());
     if let Some(halt) = app.db.read(move |tx| peeked.peek(tx, now)).await? {
         return halted(app, caller, &asked, halt).await;

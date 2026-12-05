@@ -23,6 +23,7 @@ pub struct Guard {
     credential: String,
     target: String,
     bound: Bound,
+    opened_at: Option<Stamp>,
 }
 
 pub fn subject(target: &str, digest: &str) -> String {
@@ -60,7 +61,20 @@ impl Guard {
             credential: caller.credential_handle(),
             target,
             bound,
+            opened_at: None,
         }
+    }
+
+    /// Judges the token's expiry at `at`, the instant of the call that sent it.
+    pub fn opened_at(self, at: Stamp) -> Guard {
+        Guard {
+            opened_at: Some(at),
+            ..self
+        }
+    }
+
+    fn judged_at(&self, now: Stamp) -> Stamp {
+        self.opened_at.unwrap_or(now)
     }
 
     fn judged(&self, opening: Opening, digest: Option<&str>) -> Result<Option<Halt>> {
@@ -89,7 +103,7 @@ impl Guard {
             &self.credential,
             &self.target,
             &self.bound,
-            now,
+            self.judged_at(now),
         )?;
         match opening {
             Opening::Open => Ok(None),
@@ -109,7 +123,7 @@ impl Guard {
             &self.credential,
             &self.target,
             &self.bound,
-            now,
+            self.judged_at(now),
         )?;
         self.judged(opening, digest)
     }
@@ -122,7 +136,7 @@ impl Guard {
             &self.credential,
             &self.target,
             &self.bound,
-            unit.instant,
+            self.judged_at(unit.instant),
         )?;
         self.judged(opening, digest)
     }
