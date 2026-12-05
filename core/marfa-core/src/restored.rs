@@ -704,10 +704,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Edge, &held.id)?;
             continue;
         };
-        match (
-            edge_against(&*core.conn()?, &held, server.as_ref())?,
-            server,
-        ) {
+        let against = edge_against(&*core.conn()?, &held, server.as_ref())?;
+        match (against, server) {
             (Against::Later, Some(server))
                 if store::refused_older(&*core.conn()?, Subject::Edge, &held.id)? =>
             {
@@ -762,10 +760,8 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     unheard(Subject::Edge, &id)?;
                     continue;
                 };
-                match (
-                    edge_against(&*core.conn()?, &held, server.as_ref())?,
-                    server,
-                ) {
+                let against = edge_against(&*core.conn()?, &held, server.as_ref())?;
+                match (against, server) {
                     (Against::Same | Against::Later, Some(server)) => {
                         lost.taken_edges.push(server);
                     }
