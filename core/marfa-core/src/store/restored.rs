@@ -11,6 +11,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 pub(crate) const RECEIPTS_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+/// What a write was made from (`device/receipt-keeps-base`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Base {
+    Absent,
+    Proven { version: i64, fingerprint: String },
+    Unproven,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Receipt {
     pub(crate) write_id: String,
@@ -21,6 +29,9 @@ pub(crate) struct Receipt {
     pub(crate) removal: bool,
     pub(crate) answered_at: i64,
     pub(crate) seen: bool,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) kind: Option<WriteKind>,
+    pub(crate) base: Base,
 }
 
 impl Receipt {
@@ -29,6 +40,19 @@ impl Receipt {
             version: self.version?,
             updated_at: self.updated_at.clone().unwrap_or_default(),
         })
+    }
+
+    /// A restore or a transition moves no version, so it keeps the state it set alone.
+    pub(crate) fn moves_state(&self) -> bool {
+        matches!(
+            self.kind,
+            Some(WriteKind::RestoreItem | WriteKind::TransitionItem)
+        )
+    }
+
+    /// The version and fingerprint the answer gave, where it gave both.
+    pub(crate) fn answered(&self) -> Option<(i64, &str)> {
+        Some((self.version?, self.fingerprint.as_deref()?))
     }
 }
 
@@ -61,39 +85,71 @@ pub(crate) fn keep_receipt(
     answer: Option<&str>,
 ) -> Result<(), CoreError> {
     let answered = answer.and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
-    let named = |key: &str| {
-        let row = answered.as_ref()?.get(key)?;
-        Some((
-            row.get("id")?.as_str()?.to_string(),
-            row.get("version")?.as_i64()?,
-            row.get("updated_at")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string),
-        ))
+    let item = || {
+        serde_json::from_value::<crate::wire::WireItem>(answered.as_ref()?.get("item")?.clone())
+            .ok()
+    };
+    let edge = || {
+        serde_json::from_value::<crate::wire::WireEdge>(answered.as_ref()?.get("edge")?.clone())
+            .ok()
     };
     let binned = moved_to(row) == Some(ItemState::Trashed.as_str());
-    let (subject, id, version, updated_at, removal) = match row.kind {
+    let (subject, id, version, updated_at, removal, fingerprint) = match row.kind {
         WriteKind::CreateItem
         | WriteKind::UpdateItem
         | WriteKind::RestoreItem
-        | WriteKind::TransitionItem => match named("item") {
-            Some((id, version, at)) => (Subject::Item, id, Some(version), at, binned),
+        | WriteKind::TransitionItem => match item() {
+            Some(item) => {
+                let fingerprint = item.fingerprint();
+                (
+                    Subject::Item,
+                    item.id,
+                    Some(item.version),
+                    Some(item.updated_at),
+                    binned,
+                    fingerprint,
+                )
+            }
             None => return Ok(()),
         },
-        WriteKind::CreateEdge | WriteKind::UpdateEdge => match named("edge") {
-            Some((id, version, at)) => (Subject::Edge, id, Some(version), at, false),
+        WriteKind::CreateEdge | WriteKind::UpdateEdge => match edge() {
+            Some(edge) => {
+                let fingerprint = Some(edge.fingerprint());
+                (
+                    Subject::Edge,
+                    edge.id,
+                    Some(edge.version),
+                    Some(edge.updated_at),
+                    false,
+                    fingerprint,
+                )
+            }
             None => return Ok(()),
         },
         WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
         {
-            (Some(id), Some(version)) => (Subject::Item, id.clone(), Some(version), None, true),
+            (Some(id), Some(version)) => (Subject::Item, id.clone(), Some(version), None, true, None),
             _ => return Ok(()),
         },
         WriteKind::DeleteEdge => match &row.edge_id {
-            Some(id) => (Subject::Edge, id.clone(), None, None, true),
+            Some(id) => (Subject::Edge, id.clone(), None, None, true, None),
             None => return Ok(()),
         },
         _ => return Ok(()),
+    };
+    let base = if matches!(row.kind, WriteKind::CreateItem | WriteKind::CreateEdge) {
+        Base::Absent
+    } else {
+        match (
+            row.base_version,
+            super::queue::base_fingerprint(conn, &row.id)?,
+        ) {
+            (Some(version), Some(fingerprint)) => Base::Proven {
+                version,
+                fingerprint,
+            },
+            _ => Base::Unproven,
+        }
     };
     let now = now_millis();
     let_go_of_old(conn, now)?;
@@ -105,45 +161,106 @@ pub(crate) fn keep_receipt(
     }
     keep(
         conn,
-        &row.id,
-        subject,
-        &id,
-        version,
-        updated_at.as_deref(),
-        removal,
+        &Kept {
+            write_id: &row.id,
+            subject,
+            id: &id,
+            version,
+            updated_at: updated_at.as_deref(),
+            removal,
+            fingerprint: fingerprint.as_deref(),
+            kind: Some(row.kind),
+            body: Some(&row.body.to_string()),
+            base: &base,
+        },
         now,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn keep(
-    conn: &Connection,
-    write_id: &str,
+struct Kept<'a> {
+    write_id: &'a str,
     subject: Subject,
-    id: &str,
+    id: &'a str,
     version: Option<i64>,
-    updated_at: Option<&str>,
+    updated_at: Option<&'a str>,
     removal: bool,
-    now: i64,
-) -> Result<(), CoreError> {
+    fingerprint: Option<&'a str>,
+    kind: Option<WriteKind>,
+    body: Option<&'a str>,
+    base: &'a Base,
+}
+
+fn keep(conn: &Connection, kept: &Kept<'_>, now: i64) -> Result<(), CoreError> {
+    let (base, base_version, base_fingerprint) = match kept.base {
+        Base::Absent => ("absent", None, None),
+        Base::Proven {
+            version,
+            fingerprint,
+        } => ("proven", Some(*version), Some(fingerprint.as_str())),
+        Base::Unproven => ("unproven", None, None),
+    };
     conn.prepare_cached(
-        "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal, answered_at, seen)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+        "INSERT INTO answer_receipts (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+                                      fingerprint, kind, body, base, base_version, base_fingerprint)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT (write_id) DO UPDATE SET
            subject = excluded.subject, id = excluded.id, version = excluded.version,
            updated_at = excluded.updated_at, removal = excluded.removal,
-           answered_at = excluded.answered_at, seen = 0",
+           answered_at = excluded.answered_at, seen = 0, fingerprint = excluded.fingerprint,
+           kind = excluded.kind, body = excluded.body, base = excluded.base,
+           base_version = excluded.base_version, base_fingerprint = excluded.base_fingerprint",
     )?
     .execute(params![
-        write_id,
-        subject_name(subject),
-        id,
-        version,
-        updated_at,
-        removal,
-        now
+        kept.write_id,
+        subject_name(kept.subject),
+        kept.id,
+        kept.version,
+        kept.updated_at,
+        kept.removal,
+        now,
+        kept.fingerprint,
+        kept.kind.map(WriteKind::as_str),
+        kept.body,
+        base,
+        base_version,
+        base_fingerprint,
     ])?;
     Ok(())
+}
+
+/// The fingerprint of `version` of a row as the copy holds it, or as the server answered this device's own write at it.
+pub(crate) fn fingerprint_at(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
+    let held = match subject {
+        Subject::Item => match beneath_item(conn, id)? {
+            Some(item) => Some(item),
+            None => super::reads::items_by_ids(conn, std::slice::from_ref(&id.to_string()))?.pop(),
+        }
+        .filter(|item| item.version == version)
+        .and_then(|item| item.fingerprint()),
+        Subject::Edge => match beneath_edge(conn, id)? {
+            Some(edge) => Some(edge),
+            None => super::reads::edge_by_id(conn, id)?,
+        }
+        .filter(|edge| edge.version == version)
+        .map(|edge| edge.fingerprint()),
+    };
+    if held.is_some() {
+        return Ok(held);
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT fingerprint FROM answer_receipts
+              WHERE subject = ?1 AND id = ?2 AND version = ?3 AND removal = 0
+                AND fingerprint IS NOT NULL
+              ORDER BY answered_at DESC LIMIT 1",
+        )?
+        .query_row(params![subject_name(subject), id, version], |row| row.get(0))
+        .optional()?)
 }
 
 fn let_go_of_old(conn: &Connection, now: i64) -> Result<(), CoreError> {
@@ -163,7 +280,22 @@ pub(crate) fn keep_missing(
     let now = now_millis();
     let_go_of_old(conn, now)?;
     let write_id = format!("missing {} {id}", subject_name(subject));
-    keep(conn, &write_id, subject, id, None, None, false, now)?;
+    keep(
+        conn,
+        &Kept {
+            write_id: &write_id,
+            subject,
+            id,
+            version: None,
+            updated_at: None,
+            removal: false,
+            fingerprint: None,
+            kind: None,
+            body: None,
+            base: &Base::Unproven,
+        },
+        now,
+    )?;
     Ok(true)
 }
 
@@ -248,14 +380,16 @@ pub(crate) fn receipts_seen(
     if let Some(rows) = &payload.rows {
         return crate::restored_rows::seen_by(conn, rows);
     }
-    let (subject, carried) = match (&payload.item, &payload.edge) {
+    let (subject, carried, fingerprint) = match (&payload.item, &payload.edge) {
         (Some(item), _) => (
             Subject::Item,
             (item.id.as_str(), item.version, item.updated_at.as_str()),
+            item.fingerprint(),
         ),
         (None, Some(edge)) => (
             Subject::Edge,
             (edge.id.as_str(), edge.version, edge.updated_at.as_str()),
+            Some(edge.fingerprint()),
         ),
         (None, None) => return Ok(()),
     };
@@ -268,7 +402,7 @@ pub(crate) fn receipts_seen(
     let removed = gone || kind == "item.trashed";
     for receipt in receipts_where(
         conn,
-        "WHERE subject = ?1 AND id = ?2",
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0",
         params![subject_name(subject), id],
     )? {
         if receipt.removal {
@@ -286,15 +420,27 @@ pub(crate) fn receipts_seen(
                 )?
                 .execute(params![receipt.write_id, updated_at])?;
             }
-        } else if gone
-            || receipt
-                .stamp()
-                .is_none_or(|taken| !taken.later_than(&event))
-        {
-            conn.prepare_cached("DELETE FROM answer_receipts WHERE write_id = ?1")?
-                .execute([&receipt.write_id])?;
+            continue;
+        }
+        let shown = gone
+            || receipt.answered().is_some_and(|(at, print)| {
+                at == version
+                    && fingerprint.as_deref() == Some(print)
+                    && (!receipt.moves_state()
+                        || receipt
+                            .stamp()
+                            .is_none_or(|taken| !taken.later_than(&event)))
+            });
+        if shown {
+            mark_seen(conn, &receipt.write_id)?;
         }
     }
+    Ok(())
+}
+
+fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE answer_receipts SET seen = 1 WHERE write_id = ?1")?
+        .execute([write_id])?;
     Ok(())
 }
 
@@ -321,26 +467,39 @@ fn receipts_where(
     bound: impl rusqlite::Params,
 ) -> Result<Vec<Receipt>, CoreError> {
     let mut statement = conn.prepare_cached(&format!(
-        "SELECT write_id, subject, id, version, updated_at, removal, answered_at, seen
+        "SELECT write_id, subject, id, version, updated_at, removal, answered_at, seen,
+                fingerprint, kind, base, base_version, base_fingerprint
            FROM answer_receipts {clause}"
     ))?;
     let rows = statement
         .query_map(bound, |row| {
             Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, bool>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, bool>(7)?,
+                (
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, bool>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, bool>(7)?,
+                ),
+                (
+                    row.get::<_, Option<String>>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<i64>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                ),
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     rows.into_iter()
         .map(
-            |(write_id, subject, id, version, updated_at, removal, answered_at, seen)| {
+            |(
+                (write_id, subject, id, version, updated_at, removal, answered_at, seen),
+                (fingerprint, kind, base, base_version, base_fingerprint),
+            )| {
                 Ok(Receipt {
                     write_id,
                     subject: subject_named(&subject)?,
@@ -350,10 +509,41 @@ fn receipts_where(
                     removal,
                     answered_at,
                     seen,
+                    fingerprint,
+                    kind: kind.and_then(|kind| kind.parse().ok()),
+                    base: match (base.as_deref(), base_version, base_fingerprint) {
+                        (Some("absent"), _, _) => Base::Absent,
+                        (Some("proven"), Some(version), Some(fingerprint)) => Base::Proven {
+                            version,
+                            fingerprint,
+                        },
+                        _ => Base::Unproven,
+                    },
                 })
             },
         )
         .collect()
+}
+
+/// This device's answered writes to an item in the last 30 days, earliest first, shown by an event or not.
+pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>, CoreError> {
+    receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 0 AND answered_at >= ?2
+          ORDER BY answered_at, write_id",
+        params![id, now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)],
+    )
+}
+
+/// The edge receipts of this device's creates and updates in the last 30 days, the latest first.
+pub(crate) fn edge_answer(conn: &Connection, id: &str) -> Result<Option<Receipt>, CoreError> {
+    Ok(receipts_where(
+        conn,
+        "WHERE subject = 'edge' AND id = ?1 AND removal = 0 AND answered_at >= ?2
+          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        params![id, now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)],
+    )?
+    .pop())
 }
 
 pub(crate) fn unseen_receipts(conn: &Connection, before: i64) -> Result<Vec<Receipt>, CoreError> {
@@ -384,14 +574,7 @@ pub(crate) fn set_aside(conn: &Connection, subject: Subject, id: &str) -> Result
 }
 
 pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
-    if receipt.removal {
-        conn.prepare_cached("UPDATE answer_receipts SET seen = 1 WHERE write_id = ?1")?
-            .execute([&receipt.write_id])?;
-    } else {
-        conn.prepare_cached("DELETE FROM answer_receipts WHERE write_id = ?1")?
-            .execute([&receipt.write_id])?;
-    }
-    Ok(())
+    mark_seen(conn, &receipt.write_id)
 }
 
 pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
@@ -400,7 +583,6 @@ pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
 }
 
 pub(crate) fn forget_change_receipts(conn: &Connection) -> Result<(), CoreError> {
-    conn.execute("DELETE FROM answer_receipts WHERE removal = 0", [])?;
     conn.execute("UPDATE answer_receipts SET seen = 1 WHERE seen = 0", [])?;
     crate::restored_rows::forget_changes(conn)
 }
@@ -413,10 +595,22 @@ pub(crate) fn event_print(kind: &str, payload: &EventPayload) -> String {
         );
     }
     if let Some(item) = &payload.item {
-        return format!("{kind} {} {} {}", item.id, item.version, item.updated_at);
+        return format!(
+            "{kind} {} {} {} {}",
+            item.id,
+            item.version,
+            item.updated_at,
+            item.fingerprint().unwrap_or_default()
+        );
     }
     match &payload.edge {
-        Some(edge) => format!("{kind} {} {} {}", edge.id, edge.version, edge.updated_at),
+        Some(edge) => format!(
+            "{kind} {} {} {} {}",
+            edge.id,
+            edge.version,
+            edge.updated_at,
+            edge.fingerprint()
+        ),
         None => kind.to_string(),
     }
 }

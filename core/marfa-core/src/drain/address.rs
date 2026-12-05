@@ -149,7 +149,38 @@ pub(super) fn readiness(
     Readiness::Ready
 }
 
-pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door<'a>> {
+/// What a send names beside the queued row: the base's fingerprint (`device/write-names-fingerprint`) and whether it is a recovery edit the server merges unresolved (`device/restored-release-merge`).
+#[derive(Debug, Default)]
+pub(super) struct Named {
+    pub(super) fingerprint: Option<String>,
+    pub(super) merge: bool,
+}
+
+impl Named {
+    pub(super) fn of(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<Named> {
+        Ok(Named {
+            fingerprint: store::base_fingerprint(conn, &row.id)?,
+            merge: crate::recovery::merges(conn, &row.id)?,
+        })
+    }
+
+    fn guard(&self, row: &QueuedWrite) -> Vec<(String, String)> {
+        let Some(version) = row.base_version else {
+            return Vec::new();
+        };
+        let mut params = vec![("version".to_string(), version.to_string())];
+        if let Some(fingerprint) = &self.fingerprint {
+            params.push(("fingerprint".into(), fingerprint.clone()));
+        }
+        params
+    }
+}
+
+pub(super) fn address<'a>(
+    row: &'a QueuedWrite,
+    payload: &'a str,
+    named: &Named,
+) -> Result<Door<'a>> {
     let item_id = || -> Result<&str> {
         row.item_id.as_deref().ok_or_else(|| {
             CoreError::Store(format!(
@@ -210,7 +241,11 @@ pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door
                 segments: vec!["items".into(), item_id()?.into()],
                 // The device resolves nothing itself: the server resolves inside
                 // its own transaction rather than leaving two writes.
-                params: vec![("conflict".into(), "auto".into())],
+                params: if named.merge {
+                    Vec::new()
+                } else {
+                    vec![("conflict".into(), "auto".into())]
+                },
                 body: payload,
                 idempotency_key: &row.idempotency_key,
             },
@@ -220,14 +255,12 @@ pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door
             Outgoing {
                 method: Method::Delete,
                 segments: vec!["items".into(), item_id()?.into()],
-                params: vec![(
-                    "version".into(),
-                    row.base_version
-                        .ok_or_else(|| {
-                            CoreError::Invalid("a delete carries no read version".into())
-                        })?
-                        .to_string(),
-                )],
+                params: {
+                    if row.base_version.is_none() {
+                        return Err(CoreError::Invalid("a delete carries no read version".into()));
+                    }
+                    named.guard(row)
+                },
                 body: "{}",
                 idempotency_key: &row.idempotency_key,
             },
@@ -238,27 +271,42 @@ pub(super) fn address<'a>(row: &'a QueuedWrite, payload: &'a str) -> Result<Door
             vec!["items".into(), "trash-named".into()],
             Shape::Plain,
         ),
-        WriteKind::RestoreItem => to(
-            Method::Post,
-            vec!["items".into(), item_id()?.into(), "restore".into()],
+        WriteKind::RestoreItem => Ok(Door::Json(
+            Outgoing {
+                method: Method::Post,
+                segments: vec!["items".into(), item_id()?.into(), "restore".into()],
+                params: named.guard(row),
+                body: payload,
+                idempotency_key: &row.idempotency_key,
+            },
             Shape::Item,
-        ),
-        WriteKind::TransitionItem => to(
-            Method::Post,
-            vec!["items".into(), item_id()?.into(), "transition".into()],
+        )),
+        WriteKind::TransitionItem => Ok(Door::Json(
+            Outgoing {
+                method: Method::Post,
+                segments: vec!["items".into(), item_id()?.into(), "transition".into()],
+                params: named.guard(row),
+                body: payload,
+                idempotency_key: &row.idempotency_key,
+            },
             Shape::Item,
-        ),
+        )),
         WriteKind::CreateEdge => to(Method::Post, vec!["edges".into()], Shape::Edge),
         WriteKind::UpdateEdge => to(
             Method::Patch,
             vec!["edges".into(), edge_id()?.into()],
             Shape::Edge,
         ),
-        WriteKind::DeleteEdge => to(
-            Method::Delete,
-            vec!["edges".into(), edge_id()?.into()],
+        WriteKind::DeleteEdge => Ok(Door::Json(
+            Outgoing {
+                method: Method::Delete,
+                segments: vec!["edges".into(), edge_id()?.into()],
+                params: named.guard(row),
+                body: payload,
+                idempotency_key: &row.idempotency_key,
+            },
             Shape::Plain,
-        ),
+        )),
         WriteKind::ReplaceTags => to(
             Method::Put,
             vec!["items".into(), item_id()?.into(), "tags".into()],

@@ -1,8 +1,8 @@
 //! The server releases a device core works with.
 
 /// The oldest server release this core works with, as the root's `version` writes it.
-/// 0.0.125 is the first release with table row versions and `POST /items/trash-named`, which a device needs.
-pub const OLDEST_SERVER: &str = "0.0.125";
+/// 0.0.130 is the first release that serves version fingerprints, which a device compares after a restore.
+pub const OLDEST_SERVER: &str = "0.0.130";
 
 /// Whether the release a server names is older than [`OLDEST_SERVER`]. A name
 /// that is not three whole numbers, and `0.0.0`, which an unstamped build

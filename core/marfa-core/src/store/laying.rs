@@ -71,9 +71,14 @@ pub fn readdress_edge_writes(
             body["version"] = Value::from(1);
             payload = body.to_string();
         }
+        let fingerprint = match base {
+            Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
+            None => None,
+        };
         conn.execute_cached(
-            "UPDATE queue SET edge_id = ?2, base_version = ?3, payload = ?4 WHERE id = ?1",
-            params![row.id, to, base, payload],
+            "UPDATE queue SET edge_id = ?2, base_version = ?3, payload = ?4, base_fingerprint = ?5
+              WHERE id = ?1",
+            params![row.id, to, base, payload, fingerprint],
         )?;
     }
     Ok(!waiting.is_empty())
@@ -551,11 +556,33 @@ pub fn rebase(conn: &Connection, id: &str, version: i64) -> Result<(), CoreError
     if let Some(body) = payload.as_object_mut() {
         body.insert("version".into(), Value::from(version));
     }
+    let fingerprint = match queued_write(conn, id)? {
+        Some(row) => base_fingerprint_of(conn, &row, version)?,
+        None => None,
+    };
     conn.execute_cached(
-        "UPDATE queue SET payload = ?2, base_version = ?3 WHERE id = ?1",
-        params![id, payload.to_string(), version],
+        "UPDATE queue SET payload = ?2, base_version = ?3, base_fingerprint = ?4 WHERE id = ?1",
+        params![id, payload.to_string(), version, fingerprint],
     )?;
     Ok(())
+}
+
+fn base_fingerprint_of(
+    conn: &Connection,
+    row: &QueuedWrite,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
+    match row.kind.subject() {
+        Some(Subject::Item) => match row.item_id.as_deref() {
+            Some(item) => super::restored::fingerprint_at(conn, Subject::Item, item, version),
+            None => Ok(None),
+        },
+        Some(Subject::Edge) => match row.edge_id.as_deref() {
+            Some(edge) => super::restored::fingerprint_at(conn, Subject::Edge, edge, version),
+            None => Ok(None),
+        },
+        None => Ok(None),
+    }
 }
 
 pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), CoreError> {

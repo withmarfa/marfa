@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS read_backs (
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
+-- `fingerprint` is the answer's; `base` is what the write was made from: `absent`
+-- for a create, `proven` with `base_version` and `base_fingerprint`, or
+-- `unproven` where the copy held no fingerprint for the version it named.
 CREATE TABLE IF NOT EXISTS answer_receipts (
   write_id TEXT PRIMARY KEY,
   subject TEXT NOT NULL CHECK (subject IN ('item', 'edge')),
@@ -106,11 +109,32 @@ CREATE TABLE IF NOT EXISTS answer_receipts (
   updated_at TEXT,
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
   answered_at INTEGER NOT NULL,
-  seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1))
+  seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+  fingerprint TEXT,
+  kind TEXT,
+  body TEXT,
+  base TEXT CHECK (base IN ('absent', 'proven', 'unproven')),
+  base_version INTEGER,
+  base_fingerprint TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, id);
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered_at);
+
+-- An item a restore lost content of, kept for the person to release. `copy`
+-- is the item as the copy held it; `phase` says what its write is now.
+CREATE TABLE IF NOT EXISTS recoveries (
+  write_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  copy TEXT NOT NULL,
+  base_version INTEGER,
+  base_fingerprint TEXT,
+  broken INTEGER NOT NULL CHECK (broken IN (0, 1)),
+  copy_id TEXT NOT NULL,
+  phase TEXT NOT NULL CHECK (
+    phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'collided')
+  )
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS event_anchor (
   only INTEGER PRIMARY KEY CHECK (only = 1),
@@ -367,6 +391,10 @@ CREATE TABLE IF NOT EXISTS queue (
   row_table TEXT,
   batched_with TEXT,
   base_version INTEGER,
+  -- The fingerprint the copy held for `base_version` when the write was
+  -- queued or moved onto an answer, so a restore cannot pass other content off
+  -- as the version the write was made from.
+  base_fingerprint TEXT,
   -- `UNIQUE` because the server answers a reused key from the first write's
   -- record: a duplicate would be silently discarded and reported as accepted.
   idempotency_key TEXT NOT NULL UNIQUE,

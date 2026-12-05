@@ -36,6 +36,7 @@ pub mod fault;
 mod file_cache;
 mod files;
 mod filter;
+mod fingerprints;
 pub mod folder;
 mod folder_settings;
 #[cfg(test)]

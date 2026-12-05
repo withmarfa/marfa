@@ -1,4 +1,5 @@
 import type { Answer, RecordedRequest, SseFrame } from "./scripted-server.js";
+import { edgeFingerprint, itemFingerprint } from "../utils/fingerprint.js";
 
 export interface WireItemOptions {
   id: string;
@@ -27,16 +28,27 @@ export const SERVED_SOURCE = "device-fixtures";
 
 export function wireItem(options: WireItemOptions): Record<string, unknown> {
   const at = options.occurred_at ?? EPOCH;
+  const type = options.type ?? "core.note";
+  const properties = options.properties ?? {
+    title: options.id,
+    body: `body of ${options.id}`,
+  };
+  const tier = options.tier ?? "library";
+  const sourceId = options.source_id ?? null;
   return {
     id: options.id,
-    type: options.type ?? "core.note",
-    properties: options.properties ?? {
-      title: options.id,
-      body: `body of ${options.id}`,
-    },
+    type,
+    properties,
     state: options.state ?? "active",
-    tier: options.tier ?? "library",
+    tier,
     version: options.version ?? 1,
+    fingerprint: itemFingerprint({
+      type,
+      tier,
+      occurred_at: at,
+      source_id: sourceId,
+      properties,
+    }),
     schema_version: 1,
     source: options.source ?? SERVED_SOURCE,
     ...(options.source_id === undefined || options.source_id === null
@@ -69,15 +81,23 @@ export interface WireEdgeOptions {
 }
 
 export function wireEdge(options: WireEdgeOptions): Record<string, unknown> {
+  const edgeType = options.edge_type ?? "references";
+  const properties = options.properties ?? {};
   return {
     id: options.id,
     from_id: options.from_id,
     to_id: options.to_id,
-    edge_type: options.edge_type ?? "references",
-    properties: options.properties ?? {},
+    edge_type: edgeType,
+    properties,
     created_at: options.created_at ?? EPOCH,
     updated_at: options.updated_at ?? options.created_at ?? EPOCH,
     version: options.version ?? 1,
+    fingerprint: edgeFingerprint({
+      edge_type: edgeType,
+      from_id: options.from_id,
+      to_id: options.to_id,
+      properties,
+    }),
   };
 }
 
