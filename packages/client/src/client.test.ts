@@ -758,4 +758,25 @@ describe("the types it gives", () => {
       expect(schema.properties[member]).not.toHaveProperty("default");
     }
   });
+
+  it("types a plugin's run interval as optional, since a plugin that declares none answers none", async () => {
+    const runs: components["schemas"]["PluginConnectorRuns"] = { on: "host" };
+    expect(runs).not.toHaveProperty("every_minutes");
+    const document = JSON.parse(
+      await readFile(new URL("../../../openapi.json", import.meta.url), "utf8"),
+    ) as {
+      components: {
+        schemas: Record<
+          string,
+          {
+            required?: string[];
+            properties: Record<string, { default?: unknown }>;
+          }
+        >;
+      };
+    };
+    const schema = document.components.schemas.PluginConnectorRuns!;
+    expect(schema.required ?? []).not.toContain("every_minutes");
+    expect(schema.properties.every_minutes).not.toHaveProperty("default");
+  });
 });

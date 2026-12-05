@@ -10256,11 +10256,8 @@ export interface components {
              * @enum {string}
              */
             on: "host";
-            /**
-             * @description How many minutes the connector's host waits between runs. The owner may choose another interval.
-             * @default 15
-             */
-            every_minutes: number;
+            /** @description How many minutes the connector's host waits between runs, 15 when the plugin declares none. The owner may choose another interval. */
+            every_minutes?: number;
         };
         /** @description Where a connector's code is: the address of its code file, the file's SHA-256 and its size. */
         PluginConnectorCode: {
