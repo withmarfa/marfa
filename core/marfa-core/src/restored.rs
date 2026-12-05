@@ -560,7 +560,9 @@ fn copy_item(conn: &Connection, id: &str) -> Result<Option<Item>> {
     let Some(held) = store::items_by_ids(conn, std::slice::from_ref(&id.to_string()))?.pop() else {
         return Ok(None);
     };
-    if held.r#type.starts_with("system.") {
+    if held.r#type.starts_with("system.")
+        || (held.read_only && !store::restored::written_here(conn, id)?)
+    {
         return Ok(None);
     }
     Ok(Some(store::beneath_item(conn, id)?.unwrap_or(held)))

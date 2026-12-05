@@ -1217,6 +1217,40 @@ fn a_server_restored_before_any_refill_clears_rather_than_fill_over_later_versio
     assert_eq!(kept_blocked(&core), held_lost());
 }
 
+#[test]
+fn a_restore_keeps_a_read_only_item_only_where_this_device_wrote_to_it() {
+    for written in [false, true] {
+        let server = Scripted::start();
+        let core = aged_out_after(&server, copy(&server), |core| {
+            core.conn()
+                .unwrap()
+                .execute("UPDATE items SET read_only = 1 WHERE id = 'gone'", [])
+                .unwrap();
+            if written {
+                receipt(core, "gone", 1, false, true);
+            }
+        });
+        server.on(
+            "/items",
+            vec![page(
+                vec![row("kept", 2, &[]), row("changed", 1, &[])],
+                None,
+            )],
+        );
+        server.on("/items/bulk-get", vec![pinned_row()]);
+        lost_on(&server);
+        server.on("/events", vec![head("2"), replay(vec![], "2")]);
+        hydrate(&core).unwrap();
+
+        let gone = ("CreateItem".to_string(), "gone".to_string());
+        assert_eq!(
+            kept_blocked(&core).contains(&gone),
+            written,
+            "written here: {written}"
+        );
+    }
+}
+
 fn receipt(core: &Core, id: &str, version: i64, removal: bool, seen: bool) {
     receipt_of(core, "item", id, version, removal, seen);
 }

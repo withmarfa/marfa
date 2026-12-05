@@ -632,8 +632,15 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
             "SELECT t.state IN ('filling', 'whole') OR t.rows > 0
                FROM item_tables t JOIN items i ON i.id = t.item_id
               WHERE t.item_id = ?1 AND t.name = ?2 AND t.state <> 'online'
-                AND i.type NOT LIKE 'system.%'",
-            params![item, table],
+                AND i.type NOT LIKE 'system.%'
+                AND (i.read_only = 0
+                     OR EXISTS (SELECT 1 FROM row_receipts r
+                                 WHERE r.item_id = ?1 AND r.name = ?2 AND r.answered_at >= ?3)
+                     OR EXISTS (SELECT 1 FROM queue q
+                                 WHERE q.item_id = ?1 AND q.row_table = ?2
+                                   AND q.kind IN ('write_rows', 'undo_rows')
+                                   AND (q.verdict IS NULL OR q.verdict IN ('blocked', 'dead'))))",
+            params![item, table, floor()],
             |row| row.get(0),
         )
         .optional()?;
@@ -674,9 +681,13 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<()> {
                 AND NOT EXISTS (SELECT 1 FROM rows_laid l
                                  WHERE l.item_id = r.item_id AND l.name = r.name AND l.id = r.id)
                 AND NOT EXISTS (SELECT 1 FROM rows_beneath b
-                                 WHERE b.item_id = r.item_id AND b.name = r.name AND b.id = r.id)",
+                                 WHERE b.item_id = r.item_id AND b.name = r.name AND b.id = r.id)
+                AND (NOT EXISTS (SELECT 1 FROM items i WHERE i.id = r.item_id AND i.read_only = 1)
+                     OR EXISTS (SELECT 1 FROM row_receipts c
+                                 WHERE c.item_id = r.item_id AND c.name = r.name AND c.id = r.id
+                                   AND c.answered_at >= ?3))",
         )?
-        .execute(params![item, table])?;
+        .execute(params![item, table, floor()])?;
     }
     Ok(())
 }
@@ -1922,6 +1933,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_row_of_a_read_only_item_this_device_never_wrote_is_not_kept() {
+        let conn = copy();
+        conn.execute("UPDATE items SET read_only = 1", []).unwrap();
+        row(&conn, "theirs", 3, TEN);
+        row(&conn, "gone", 3, TEN);
+        answered_put(&conn, "gone", json!({ "count": 3 }));
+        hold_copy(&conn).unwrap();
+        filled(&conn, &[]);
+        keep_lost(&conn, "item", "steps").unwrap();
+        assert_eq!(kept(&conn)[0].3, json!([put("gone", 3)]));
+
+        let conn = copy();
+        conn.execute("UPDATE items SET read_only = 1", []).unwrap();
+        row(&conn, "theirs", 3, TEN);
+        hold_copy(&conn).unwrap();
+        filled(&conn, &[]);
+        keep_lost(&conn, "item", "steps").unwrap();
+        assert!(kept(&conn).is_empty());
     }
 
     #[test]

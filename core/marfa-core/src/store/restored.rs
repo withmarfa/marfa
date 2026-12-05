@@ -962,10 +962,18 @@ fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
 /// Sets aside what the copy holds as the server last answered it, before the copy is cleared.
 pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
-    let ids: Vec<String> = conn
-        .prepare("SELECT id FROM items WHERE type NOT LIKE 'system.%'")?
-        .query_map([], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+    let mut ids = Vec::new();
+    for row in conn
+        .prepare("SELECT id, read_only FROM items WHERE type NOT LIKE 'system.%'")?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })?
+    {
+        let (id, read_only) = row?;
+        if !read_only || written_here(conn, &id)? {
+            ids.push(id);
+        }
+    }
     hold_items(conn, &ids)?;
     let edges: Vec<(String, String, String)> = conn
         .prepare("SELECT id, from_id, to_id FROM edges")?
@@ -975,6 +983,23 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     crate::restored_rows::hold_copy(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
     super::meta_set(conn, META_RESTORE_FOUND, "true")
+}
+
+/// Whether this device answered or waits on a write to the item's content, tags, state or extensions: of a read-only item, only these are kept (`device/restored-kept`).
+pub(crate) fn written_here(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM answer_receipts
+                             WHERE subject = 'item' AND id = ?1 AND answered_at >= ?2)
+                 OR EXISTS (SELECT 1 FROM queue
+                             WHERE item_id = ?1 AND (verdict IS NULL OR verdict IN ('blocked', 'dead'))
+                               AND kind NOT IN ('create_edge', 'update_edge', 'delete_edge',
+                                                'write_rows', 'undo_rows'))",
+        )?
+        .query_row(
+            params![id, now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS)],
+            |row| row.get(0),
+        )?)
 }
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.

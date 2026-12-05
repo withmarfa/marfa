@@ -1450,6 +1450,34 @@ describe("a restore keeps what the person did, whatever the copy last read of it
   );
 
   it(
+    "keeps nothing of a read-only item made since the backup that this device never wrote",
+    async () => {
+      const w = await world("fp-read-only-theirs");
+      const connector = await readOnlyWriter(w);
+      const mine = await readOnlyNote(connector, "mine");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const theirs = await readOnlyNote(connector, "theirs");
+      value(
+        await w.device.update(mine, {
+          properties: { title: "edited here" },
+          version: value(await w.device.get(mine)).version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+      expect(value(await w.device.get(theirs)).read_only).toBe(true);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      // The edit is the witness: the same restore keeps what this device wrote.
+      expect(await keptBlocked(w.device)).toEqual([["update_item", mine]]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "makes an item again from the edit it holds where an edit released from ancestor_unavailable finds the item gone",
     async () => {
       const w = await world("fp-unproven-gone");
