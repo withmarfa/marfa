@@ -1564,6 +1564,8 @@ When a call to `marfa_adopt_backup_folder` carries a `confirm` token that an ear
 
 `marfa_restore_backup` restores one backup by its `instance_id` and `name`, as `POST /backups/{instance_id}/{name}/restore` does, in two calls: a preview with a `confirm` token, and a call that sends that token with the same arguments.
 
+The server holds in memory the outcome of each restore the tool started that restored, from the restore's end until five minutes after it or until its token expires, whichever is later. This section calls that time the restore's outcome window. A restart of the server ends every outcome window.
+
 ### `mcp/restore-preview`
 
 When `marfa_restore_backup` is called without `confirm`, the server MUST NOT restore anything.
@@ -1582,9 +1584,9 @@ When `marfa_restore_backup` previews, the server MUST answer the backup's `insta
 
 While the instance's backups go to a backup folder, when `marfa_restore_backup` previews, the server MUST answer in `missing_files` each file the backup needs that neither the instance nor the folder holds whole, as many as fit, with `missing_files_left_out` counting the rest when any are left out.
 
-**Reason:** a restore of such a backup is refused with `backup_files_missing` unless `allow_missing_files` is `true` (`instance/backup-folder-restore-lacking`), so the person decides before the confirmation whether to put the files back or restore without them.
+**Reason:** a restore of such a backup is refused with `backup_files_missing` unless `allow_missing_files` is `true` (`instance/backup-folder-restore-lacking`), so the person decides before the confirmation whether to put the files back or restore without them. With `allow_missing_files` `true`, the confirmation holds only while the files the folder lacks are those listed (`mcp/restore-missing-changed`).
 
-**Tests:** `compliance/mcp-restore.test.ts › lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`.
+**Tests:** `compliance/mcp-restore.test.ts › lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`.
 
 ### `mcp/restore-preview-previous`
 
@@ -1634,15 +1636,25 @@ If an API key calls `marfa_restore_backup`, then the server MUST answer the tool
 
 ### `mcp/restore-confirmed`
 
-When `marfa_restore_backup` is called with the `confirm` token its preview gave, by the same credential, within five minutes, with the same `allow_missing_files`, while the backup's manifest stands as the preview read it, the server MUST restore the backup as the restore door does and answer `status` `restored`, `restored` `true` and the counts the door answers.
+When `marfa_restore_backup` is called with the `confirm` token its preview gave, by the same credential, within five minutes of the preview, with the same `allow_missing_files`, while the backup's manifest stands as the preview read it and, where `allow_missing_files` is `true` and backups go to a backup folder, while the files the backup needs that neither the instance nor the folder holds whole are those the preview listed in `missing_files`, the server MUST restore the backup as the restore door does and answer `status` `restored`, `restored` `true` and the counts the door answers.
 
-**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› previews a backup another instance took with where that instance keeps its backups, and restores it`.
+**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› previews a backup another instance took with where that instance keeps its backups, and restores it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`.
+
+### `mcp/restore-outlasts-token`
+
+When a restore that `marfa_restore_backup` started on a `confirm` token sent within five minutes of its preview still runs when those five minutes end, the server MUST commit it as `mcp/restore-confirmed` says.
+
+**Reason:** the five minutes are judged when the call is made, since reading a large backup and placing its files can take longer than that.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
 
 ### `mcp/restore-repeated`
 
-When a call to `marfa_restore_backup` carries a `confirm` token that an earlier restore by the same credential spent, within five minutes of the preview, the server MUST answer `restored` and `already_done` as `true` and restore nothing more.
+When a call to `marfa_restore_backup` carries a `confirm` token that an earlier restore by the same credential spent, within five minutes of the preview or within that restore's outcome window, the server MUST answer `restored` and `already_done` as `true` and restore nothing more.
 
-**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› answers already done to a spent confirmation after the server restarts`.
+**Reason:** the server records a spent token in its database until the token expires, and holds the outcome window only in memory, so after a restart a call within five minutes of the preview answers `already_done` without the counts.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› answers already done to a spent confirmation after the server restarts`, `› restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
 
 ### `mcp/restore-changed`
 
@@ -1651,6 +1663,14 @@ If a call to `marfa_restore_backup` carries a `confirm` token that holds, and th
 **Reason:** a backup can be replaced under the same name, as when a folder is copied back from elsewhere, and the person agreed to the one the preview showed.
 
 **Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when the backup was replaced under the same name`.
+
+### `mcp/restore-missing-changed`
+
+If a call to `marfa_restore_backup` carries a `confirm` token whose preview was asked with `allow_missing_files` `true` while backups go to a backup folder, and the files the backup needs that neither the instance nor the folder holds whole are not those the preview listed in `missing_files`, then the server MUST answer the tool error code `confirmation_stale` with a new preview and restore nothing.
+
+**Reason:** the person agreed to leave out the files the preview listed, and no others.
+
+**Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`.
 
 ### `mcp/restore-flag-changed`
 
@@ -1668,9 +1688,9 @@ If a call to `marfa_restore_backup` carries a `confirm` token that a preview of 
 
 ### `mcp/restore-expired`
 
-If a call to `marfa_restore_backup` carries a `confirm` token from a preview more than five minutes earlier, and no restore this server is running started on it, then the server MUST answer the tool error code `confirmation_stale` without a new preview and restore nothing.
+If a call to `marfa_restore_backup` carries a `confirm` token from a preview more than five minutes earlier, and no restore this server started on it is running or within its outcome window, then the server MUST answer the tool error code `confirmation_stale` without a new preview and restore nothing.
 
-**Tests:** `compliance/mcp-restore.test.ts › refuses as stale, without a preview, a confirmation of another backup, another credential or one past five minutes`.
+**Tests:** `compliance/mcp-restore.test.ts › refuses as stale, without a preview, a confirmation of another backup, another credential or one past five minutes`, `› restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
 
 ### `mcp/restore-spent-on-commit`
 
@@ -1698,11 +1718,11 @@ When a call to `marfa_restore_backup` that started a restore answers `running`, 
 
 ### `mcp/restore-outcome-repeat`
 
-When a call to `marfa_restore_backup` carries the `confirm` token of a restore this server started and has not restarted since, the server MUST answer `status` `running` while that restore runs, and once it has ended, its counts as `mcp/restore-confirmed` answers them, with `already_done` `true`, where it restored, or its refusal where it did not.
+When a call to `marfa_restore_backup` carries the `confirm` token of a restore this server started and has not restarted since, the server MUST answer `status` `running` while that restore runs, its counts as `mcp/restore-confirmed` answers them with `already_done` `true` within the outcome window of a restore that restored, and its refusal to a call made while a restore that was refused ran.
 
-**Reason:** the call that started the restore may have answered `running`, so a later call with the same token is how the agent learns the outcome. A refused restore spent nothing, so a call after its refusal is answered may start it again.
+**Reason:** the call that started the restore may have answered `running`, so a later call with the same token is how the agent learns the outcome. A refused restore spent nothing and keeps no outcome, so a call after its refusal is answered may start it again (`mcp/restore-spent-on-commit`).
 
-**Tests:** `compliance/mcp-restore.test.ts › answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends`.
+**Tests:** `compliance/mcp-restore.test.ts › answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends`, `› restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale`.
 
 ### `mcp/restore-once`
 

@@ -47,6 +47,7 @@ const MINUTE = 60 * 1000;
 const RECENT_SIGN_IN_MS = 900 * 1000;
 const CONFIRMATION_LIFE_MS = 5 * MINUTE;
 const HOLD = "hold:restore:before-commit";
+const SETTINGS_HOLD = "hold:restore:settings";
 const WAIT_LIMIT = "limit:mcp-restore-wait=300";
 
 const folder = tempFolder("marfa-mcp-restore-");
@@ -570,6 +571,51 @@ describe("marfa_restore_backup restores a backup by name", () => {
     FRESH_SERVER_TIMEOUT_MS * 2,
   );
 
+  it(
+    "answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files",
+    async () => {
+      // A server of its own, since one that restored the backup holds the file whole.
+      const moved = await bootFreshServer("mcp-restore-moved", FOLDER_ONLY);
+      const copy = copyOf(made.hash);
+      const kept = readFileSync(copy);
+      try {
+        const { connection } = await appAdmin(moved);
+        const shown = await previewed(
+          connection,
+          backup(first, { allow_missing_files: true }),
+        );
+        expect(shown.missing_files).toEqual([]);
+        rmSync(copy);
+        const stale = await refusedAs(
+          connection,
+          backup(first, { allow_missing_files: true, confirm: shown.confirm }),
+          "confirmation_stale",
+        );
+        expect(stale.missing_files).toEqual([made.hash]);
+        expect(stale.confirm).toEqual(expect.any(String));
+        expect(await noteStatus(moved)).toBe(404);
+        // The witness: the confirmation of the preview that lists the file restores without it.
+        const restored = toolResult(
+          await callTool(
+            connection,
+            RESTORE,
+            backup(first, {
+              allow_missing_files: true,
+              confirm: stale.confirm,
+            }),
+          ),
+        );
+        expect(restored.status).toBe("restored");
+        expect(restored.blobs_missing).toEqual([made.hash]);
+        expect(await noteStatus(moved)).toBe(200);
+      } finally {
+        writeFileSync(copy, kept);
+        await moved.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS * 2,
+  );
+
   it("answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends", async ({
     signal,
   }) => {
@@ -604,6 +650,64 @@ describe("marfa_restore_backup restores a backup by name", () => {
       );
       expect(outcome).toMatchObject({ restored: true, already_done: true });
       expect(outcome.imported).toEqual(expect.any(Number));
+    } finally {
+      await target.clearFault();
+    }
+  });
+
+  it("restores on a confirmation whose five minutes end while the restore runs, keeps its outcome five minutes after it ends, and then answers stale", async ({
+    signal,
+  }) => {
+    const { connection } = await appAdmin(target);
+    const shown = await previewed(connection, backup(first));
+    const confirmed = backup(first, { confirm: shown.confirm });
+    const expiresAt = Date.parse(String(shown.expires_at));
+    // The confirmation is sent seconds before its token expires.
+    await target.advanceClock(CONFIRMATION_LIFE_MS - 2500);
+    await target.setFault(WAIT_LIMIT);
+    await target.setFault(SETTINGS_HOLD);
+    try {
+      const running = toolResult(
+        await callTool(connection, RESTORE, confirmed),
+      );
+      expect(running.status).toBe("running");
+      await target.waitForHold(SETTINGS_HOLD, signal);
+      // A clock move writes, which the running restore refuses, so time passes on its own here.
+      await pollUntil(
+        "the server's clock to pass the token's expiry",
+        () =>
+          Date.now() + target.clockOffsetMs > expiresAt + 200
+            ? true
+            : undefined,
+        signal,
+      );
+      await target.clearFault(SETTINGS_HOLD);
+      const outcome = await pollUntil(
+        "the restore's outcome",
+        async () => {
+          const answer = toolResult(
+            await callTool(connection, RESTORE, confirmed),
+          );
+          return answer.status === "restored" ? answer : undefined;
+        },
+        signal,
+      );
+      expect(outcome).toMatchObject({ restored: true, already_done: true });
+      expect(outcome.imported).toEqual(expect.any(Number));
+
+      // Four minutes past the token's expiry, and within five minutes of the restore's end.
+      await target.advanceClock(4 * MINUTE);
+      const kept = toolResult(await callTool(connection, RESTORE, confirmed));
+      expect(kept).toMatchObject({ restored: true, already_done: true });
+      expect(kept.imported).toEqual(outcome.imported);
+
+      await target.advanceClock(2 * MINUTE);
+      const stale = await refusedAs(
+        connection,
+        confirmed,
+        "confirmation_stale",
+      );
+      expect(stale.confirm).toBeUndefined();
     } finally {
       await target.clearFault();
     }
