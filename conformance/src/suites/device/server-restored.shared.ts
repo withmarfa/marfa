@@ -70,7 +70,15 @@ export interface World {
   restore(image: string): Promise<void>;
   answerInstead(answer: Instead): void;
   loseAnswers(lose: (method: string, path: string) => boolean): void;
+  /** Changes the JSON body of an answer the server gave, keeping its status; `undefined` leaves it as it was. */
+  rewriteAnswers(rewrite: Rewrite): void;
 }
+
+export type Rewrite = (
+  method: string,
+  path: string,
+  body: unknown,
+) => unknown;
 
 export type Instead = (
   method: string,
@@ -96,6 +104,7 @@ export async function world(
   let state = original.stateDir;
   let instead: Instead = () => undefined;
   let lose = (_method: string, _path: string) => false;
+  let rewrite: Rewrite = () => undefined;
   let contract: string | null = null;
   const sent: string[] = [];
   const rowWrites: World["rowWrites"] = [];
@@ -168,6 +177,13 @@ export async function world(
         )
           returned[name] = kept;
       });
+      if ((answer.headers.get("content-type") ?? "").includes("json")) {
+        const text = await answer.text();
+        const changed = rewrite(method, path, JSON.parse(text) as unknown);
+        response.writeHead(answer.status, returned);
+        response.end(changed === undefined ? text : JSON.stringify(changed));
+        return;
+      }
       response.writeHead(answer.status, returned);
       if (answer.body === null) {
         response.end();
@@ -238,6 +254,9 @@ export async function world(
     },
     answerInstead(answer) {
       instead = answer;
+    },
+    rewriteAnswers(changing) {
+      rewrite = changing;
     },
     loseAnswers(losing) {
       lose = losing;
