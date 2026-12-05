@@ -1756,7 +1756,7 @@ When the server computes the `digest` of `POST /items/trash-preview`, the server
 
 **Reason:** a server restored between the preview and the trash can hold an item at the version the preview read with other content, and the person agreed to trash what the preview showed. `count` counts only items the key may read, so the digest discloses nothing the key may not read (`versions/fingerprint-disclosure`).
 
-**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a trash naming a preview's digest once an item it counts holds other content at the version the preview read, and takes one whose item holds what the preview read`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a trash naming a preview's digest once an item it counts holds other content at the version the preview read, and takes one whose item holds what the preview read`, `compliance/fingerprint-confirmations.test.ts › refuses a trash naming a preview's digest once such an item holds other content at the version the preview read, and counts it`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
 
 ### `items/trash-several`
 

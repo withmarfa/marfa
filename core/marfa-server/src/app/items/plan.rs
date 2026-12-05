@@ -483,7 +483,7 @@ fn binned(gate: &Gate<'_, '_>, asked: &[Asked]) -> Result<Plan> {
     let digest = digest_of(
         moved
             .iter()
-            .filter(|row| gate.caller.may_read_type(&row.type_id)),
+            .filter(|row| gate.caller.may_read_item(&row.type_id, &row.source)),
     )?;
     let moving = moved
         .into_iter()

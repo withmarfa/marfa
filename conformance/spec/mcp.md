@@ -878,7 +878,7 @@ If an item the key can read that a `marfa_delete` call would trash holds the ver
 
 **Reason:** a server restored between the preview and the call can hold other content under the version the person saw. The server compares the fingerprints itself, and the agent sends none.
 
-**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a marfa_delete confirmation once an item it would trash holds other content at the version the preview read`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
+**Tests:** `compliance/fingerprint-confirmations.test.ts › refuses a marfa_delete confirmation once an item it would trash holds other content at the version the preview read`, `compliance/fingerprint-confirmations.test.ts › refuses a marfa_delete confirmation once such an item holds other content at the version the preview read`, `compliance/fingerprint-unfilled.test.ts › judges a write naming a fingerprint for a version not yet filled as one naming another, binds a preview's digest and each confirmation to the fingerprint its content gives, and judges the same write as one naming that version once filled`.
 
 ### `mcp/delete-plan-changed-after-check`
 

@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import {
+  connectorKey,
+  installed,
+  mint,
+  onTickets,
+  type ConnectorPlugin,
+  type MintedKey,
+} from "../../utils/connector-plugin.js";
 import type { MarfaItem } from "../../client/types.js";
 import { itemsArchive, type ArchiveItem } from "../../utils/archive.js";
 import {
@@ -48,10 +56,10 @@ function owner(): MarfaClient {
   });
 }
 
-async function read(id: string): Promise<MarfaItem> {
-  let found = await key().rawRequest<{ item: MarfaItem }>(`/items/${id}`);
+async function read(id: string, by = key()): Promise<MarfaItem> {
+  let found = await by.rawRequest<{ item: MarfaItem }>(`/items/${id}`);
   if (found.status === 404) {
-    found = await key().rawRequest<{ item: MarfaItem }>(
+    found = await by.rawRequest<{ item: MarfaItem }>(
       `/items/${id}?state=trashed`,
     );
   }
@@ -74,22 +82,28 @@ async function edited(body: string): Promise<MarfaItem> {
   return changed.data.item;
 }
 
-async function trash(id: string): Promise<void> {
-  const done = await key().deleteItem(id);
+async function trash(id: string, by = key()): Promise<void> {
+  const done = await by.deleteItem(id);
   expect(done.status, JSON.stringify(done.error)).toBe(200);
 }
 
 // Purges the item and restores it under its id and version, in the state it was in, holding `body`.
-async function swapped(item: MarfaItem, body: string): Promise<MarfaItem> {
-  const state = (await read(item.id)).state;
-  if (state !== "trashed") await trash(item.id);
-  const purged = await key().purgeItem(item.id);
+async function swapped(
+  item: MarfaItem,
+  body: string,
+  by = key(),
+  field = "body",
+): Promise<MarfaItem> {
+  const state = (await read(item.id, by)).state;
+  if (state !== "trashed") await trash(item.id, by);
+  const purged = await by.purgeItem(item.id);
   expect(purged.status, JSON.stringify(purged.error)).toBe(200);
   const line = {
     id: item.id,
     type: item.type,
     source: item.source,
-    properties: { ...item.properties, body },
+    source_id: item.source_id ?? undefined,
+    properties: { ...item.properties, [field]: body },
     version: item.version,
     state,
     occurred_at: item.occurred_at,
@@ -97,13 +111,13 @@ async function swapped(item: MarfaItem, body: string): Promise<MarfaItem> {
   } as ArchiveItem;
   const restored = await owner().restoreArchive(itemsArchive([line]));
   expect(restored.status, JSON.stringify(restored.error)).toBe(200);
-  const back = await read(item.id);
+  const back = await read(item.id, by);
   expect(back.version).toBe(item.version);
   return back;
 }
 
-async function preview(id: string): Promise<string> {
-  const shown = await key().rawRequest<{ digest: string }>(
+async function preview(id: string, by = key()): Promise<string> {
+  const shown = await by.rawRequest<{ digest: string }>(
     "/items/trash-preview",
     { method: "POST", body: { ids: [id] } },
   );
@@ -201,5 +215,106 @@ describe("a confirmation binds the content of each version it counts", () => {
     );
     expect(stale.code).toBe("confirmation_stale");
     expect((await read(changed.id)).state).toBe("trashed");
+  });
+});
+
+describe("a confirmation binds an item a key reaches only through its source map", () => {
+  let plugin: ConnectorPlugin;
+  let reach: MintedKey;
+
+  beforeAll(async () => {
+    const admin = await mint(
+      server,
+      `fingerprint-owner-${randomUUID()}`,
+      ["schema.write", "connectors.manage", "items.purge", "keys.manage"],
+      { "*": "write" },
+    );
+    plugin = await installed(admin.client);
+    reach = await connectorKey(server, plugin);
+    const saved = await admin.client.saveConnectorMapping(
+      plugin.name,
+      onTickets(plugin, 0),
+    );
+    expect(saved.status, JSON.stringify(saved.error)).toBe(200);
+  }, FRESH_SERVER_TIMEOUT_MS);
+
+  // A ticket at version 2 under the connector's source, which its key reads and writes by the mapping alone.
+  async function ticket(body: string): Promise<MarfaItem> {
+    const made = await reach.client.createItem({
+      type: plugin.ticket,
+      source_id: `t-${randomUUID()}`,
+      properties: { title: body, reporter: "someone" },
+    });
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const changed = await reach.client.updateItem(made.data.item.id, {
+      version: 1,
+      properties: { title: `${body}, edited` },
+    });
+    expect(changed.status, JSON.stringify(changed.error)).toBe(200);
+    return changed.data.item;
+  }
+
+  it("refuses a trash naming a preview's digest once such an item holds other content at the version the preview read, and counts it", async () => {
+    const changed = await ticket(`changed ${randomUUID()}`);
+    const kept = await ticket(`kept ${randomUUID()}`);
+    // The witness: the key's type map does not read the type, and the preview counts the item.
+    const unread = await reach.client.rawRequest<{ count: number }>(
+      "/items/trash-preview",
+      { method: "POST", body: { ids: [kept.id] } },
+    );
+    expect(unread.status, JSON.stringify(unread.error)).toBe(200);
+    expect(unread.data.count).toBe(1);
+    const changedDigest = await preview(changed.id, reach.client);
+    const keptDigest = await preview(kept.id, reach.client);
+
+    const other = await swapped(changed, "other", reach.client, "title");
+    expect(other.fingerprint).not.toBe(changed.fingerprint);
+    await swapped(kept, String(kept.properties.title), reach.client, "title");
+    const taken = await reach.client.rawRequest("/items/trash", {
+      method: "POST",
+      body: { ids: [kept.id], digest: keptDigest },
+    });
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+
+    const refused = await reach.client.rawRequest<unknown>("/items/trash", {
+      method: "POST",
+      body: { ids: [changed.id], digest: changedDigest },
+    });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.error)).toContain("trash_plan_changed");
+    expect((await read(changed.id, reach.client)).state).toBe("active");
+  });
+
+  it("refuses a marfa_delete confirmation once such an item holds other content at the version the preview read", async () => {
+    const mcp = await connectMcp(server.apiUrl, reach.key);
+    try {
+      const changed = await ticket(`changed ${randomUUID()}`);
+      const kept = await ticket(`kept ${randomUUID()}`);
+      const changedPreview = toolResult(
+        await callTool(mcp, "marfa_delete", { ids: [changed.id] }),
+      );
+      const keptPreview = toolResult(
+        await callTool(mcp, "marfa_delete", { ids: [kept.id] }),
+      );
+      await swapped(changed, "other", reach.client, "title");
+      await swapped(kept, String(kept.properties.title), reach.client, "title");
+      const done = toolResult(
+        await callTool(mcp, "marfa_delete", {
+          ids: [kept.id],
+          confirm: keptPreview.confirm,
+        }),
+      );
+      expect(done.total).toBe(1);
+      const stale = toolError(
+        await callTool(mcp, "marfa_delete", {
+          ids: [changed.id],
+          confirm: changedPreview.confirm,
+        }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect((await read(changed.id, reach.client)).state).toBe("active");
+    } finally {
+      await mcp.close();
+    }
   });
 });
