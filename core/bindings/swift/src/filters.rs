@@ -51,7 +51,7 @@ pub enum FilterField {
     },
     Tags,
     StatusGroup,
-    /// Whether the item is a part of another, compared with `eq` or `neq` and a boolean.
+    /// Whether the item is a part of another, compared with `eq`, `neq` or `in` and booleans.
     Part,
     Edge {
         edge_type: String,
