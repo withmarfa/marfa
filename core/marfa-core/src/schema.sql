@@ -156,7 +156,8 @@ CREATE TABLE IF NOT EXISTS held_back (
 ) WITHOUT ROWID;
 
 -- The state and time of every item the copy held when it was set aside, as the
--- server last answered them, and what trashing one would reach.
+-- server last answered them, and what trashing one would reach: a `part` is
+-- taken only with every host.
 CREATE TABLE IF NOT EXISTS held_states (
   id TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -166,7 +167,8 @@ CREATE TABLE IF NOT EXISTS held_states (
 CREATE TABLE IF NOT EXISTS held_reaches (
   from_id TEXT NOT NULL,
   to_id TEXT NOT NULL,
-  PRIMARY KEY (from_id, to_id)
+  part INTEGER NOT NULL CHECK (part IN (0, 1)),
+  PRIMARY KEY (from_id, to_id, part)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS row_receipts (

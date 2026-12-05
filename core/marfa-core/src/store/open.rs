@@ -219,7 +219,8 @@ CREATE TABLE held_states (
 CREATE TABLE held_reaches (
   from_id TEXT NOT NULL,
   to_id TEXT NOT NULL,
-  PRIMARY KEY (from_id, to_id)
+  part INTEGER NOT NULL CHECK (part IN (0, 1)),
+  PRIMARY KEY (from_id, to_id, part)
 ) WITHOUT ROWID;
 CREATE TABLE row_bases (
   write_id TEXT NOT NULL,

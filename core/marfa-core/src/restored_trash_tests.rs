@@ -398,3 +398,32 @@ fn a_trash_answered_after_the_copy_was_set_aside_is_judged_whole() {
     filled(&conn, &["p", "c"], &[("p", "c", "parent-of")], true);
     assert_eq!(put_back(&conn, "p"), kinds(&[("transition_item", "p")]));
 }
+
+#[test]
+fn a_part_with_a_host_left_out_of_the_bin_is_not_named_beside_a_kept_child() {
+    let edges = &[
+        ("p", "c", "parent-of"),
+        ("shared", "p", "comments-on"),
+        ("shared", "h", "comments-on"),
+        ("own", "p", "comments-on"),
+    ];
+    let conn = copy();
+    put(
+        &conn,
+        &[
+            row("p", "trashed", DELETED),
+            row("c", "active", RESTORED),
+            row("h", "active", BACKUP),
+            row("shared", "active", BACKUP),
+            row("own", "trashed", DELETED),
+        ],
+    );
+    link(&conn, edges);
+    deleted(&conn, "p", Some(DELETED));
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p", "c", "h", "shared", "own"], edges, true);
+    assert_eq!(
+        put_back(&conn, "p"),
+        kinds(&[("trash_named_item", "own"), ("trash_named_item", "p")])
+    );
+}

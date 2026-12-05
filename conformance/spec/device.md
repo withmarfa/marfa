@@ -1764,7 +1764,7 @@ When a device puts back under `device/restored-kept` an ordinary removal of an i
 
 When a device queues a removal under `device/restored-trash-reaches-kept`, a device MUST also queue a `trash_named_item` for each other item a trash of the removed item reaches, other than through an item `device/restored-trash-reaches-kept` names, that the restored server holds out of the bin and that the record of `device/restored-held-states` does not hold out of the bin with an `updated_at` later than the time the server gave the removal.
 
-**Reason:** the person's removal took these and nobody took them out of the bin since, so they go back where the person last saw them, each judged against its own state, version and fingerprint (`device/restored-state-guarded`). What lies beneath an item another writer took out of the bin came back with it (`items/restore-child`).
+**Reason:** the person's removal took these and nobody took them out of the bin since, so they go back where the person last saw them, each judged against its own state, version and fingerprint (`device/restored-state-guarded`). What lies beneath an item another writer took out of the bin came back with it (`items/restore-child`). A part is reached only where each of its hosts is the removed item, one of these, or in the bin on the restored server (`edges/parts-trash`).
 
 **Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`.
 

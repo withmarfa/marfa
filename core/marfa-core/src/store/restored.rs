@@ -782,10 +782,10 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
     )?;
     conn.execute(
         &format!(
-            "INSERT OR IGNORE INTO held_reaches (from_id, to_id)
-               SELECT edges.from_id, edges.to_id FROM edges {CASCADES}
+            "INSERT OR IGNORE INTO held_reaches (from_id, to_id, part)
+               SELECT edges.from_id, edges.to_id, 0 FROM edges {CASCADES}
                UNION ALL
-               SELECT edges.to_id, edges.from_id FROM edges {PARTS}"
+               SELECT edges.to_id, edges.from_id, 1 FROM edges {PARTS}"
         ),
         [],
     )?;
@@ -864,33 +864,89 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
         _ if alone => return Ok(TrashBack::Alone),
         _ => {}
     }
-    let mut reaches = conn.prepare(&format!(
-        "SELECT to_id FROM held_reaches WHERE from_id = ?1
-         UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1
+    let mut children = conn.prepare(&format!(
+        "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 0
+         UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1"
+    ))?;
+    let mut parts = conn.prepare(&format!(
+        "SELECT to_id FROM held_reaches WHERE from_id = ?1 AND part = 1
          UNION SELECT edges.from_id FROM edges {PARTS} AND edges.to_id = ?1"
     ))?;
-    let mut seen: HashSet<String> = HashSet::from([id.to_string()]);
-    let mut next = vec![id.to_string()];
+    let mut hosts = conn.prepare(&format!(
+        "SELECT from_id FROM held_reaches WHERE to_id = ?1 AND part = 1
+         UNION SELECT edges.to_id FROM edges {PARTS} AND edges.from_id = ?1"
+    ))?;
+    let ids =
+        |statement: &mut rusqlite::Statement<'_>, id: &str| -> Result<Vec<String>, CoreError> {
+            Ok(statement
+                .query_map([id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?)
+        };
+    let mut judged: HashSet<String> = HashSet::from([id.to_string()]);
+    let mut going: HashSet<String> = HashSet::from([id.to_string()]);
     let mut taken = Vec::new();
+    let mut waiting: Vec<String> = Vec::new();
+    let mut next = vec![id.to_string()];
     let mut kept = false;
-    while let Some(at) = next.pop() {
-        let reached: Vec<String> = reaches
-            .query_map([&at], |row| row.get(0))?
-            .collect::<Result<_, _>>()?;
-        for reached in reached {
-            if !seen.insert(reached.clone()) {
-                continue;
+    loop {
+        while let Some(at) = next.pop() {
+            for child in ids(&mut children, &at)? {
+                waiting.retain(|part| *part != child);
+                if !judged.insert(child.clone()) {
+                    continue;
+                }
+                if matches!(held(&child)?, Some((false, true))) || leaving_bin(conn, &child)? {
+                    kept = true;
+                    continue;
+                }
+                going.insert(child.clone());
+                taken.push(child.clone());
+                next.push(child);
             }
-            let out_since = matches!(held(&reached)?, Some((false, true)));
-            if out_since || leaving_bin(conn, &reached)? {
+            for part in ids(&mut parts, &at)? {
+                if !judged.contains(&part) && !waiting.contains(&part) {
+                    waiting.push(part);
+                }
+            }
+        }
+        // A part goes only with every host (`edges/parts-trash`).
+        let mut ready = Vec::new();
+        for part in &waiting {
+            let mut all = true;
+            for host in ids(&mut hosts, part)? {
+                if !going.contains(&host) && !binned_there(conn, &host)? {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                ready.push(part.clone());
+            }
+        }
+        if ready.is_empty() {
+            break;
+        }
+        waiting.retain(|part| !ready.contains(part));
+        for part in ready {
+            judged.insert(part.clone());
+            if matches!(held(&part)?, Some((false, true))) || leaving_bin(conn, &part)? {
                 kept = true;
                 continue;
             }
-            taken.push(reached.clone());
-            next.push(reached);
+            going.insert(part.clone());
+            taken.push(part.clone());
+            next.push(part);
         }
     }
     Ok(if kept { TrashBack::Named(taken) } else { whole })
+}
+
+fn binned_there(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    let state: Option<String> = conn
+        .prepare_cached("SELECT state FROM items WHERE id = ?1")?
+        .query_row([id], |row| row.get(0))
+        .optional()?;
+    Ok(state.as_deref() == Some(ItemState::Trashed.as_str()))
 }
 
 fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
