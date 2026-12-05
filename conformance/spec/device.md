@@ -1834,7 +1834,7 @@ When a device sends a write that names the version of an item, an edge or a row 
 
 **Reason:** the server then refuses a write whose base holds other content after a restore, instead of merging it or laying it on content the person never saw (`versions/base-fingerprint-unproven`, `edges/update-fingerprint`, `tables/rows-write-version-changed`). A write moved onto the answer to an earlier write (`queue-and-verdicts/as-read-held-ordinary`), or based on it (`device/receipt-dependent-base`), names the version that answer gave, which the copy may not have held when the write was queued, so it names the fingerprint the answer gave with it. A version the copy never held and no answer gave, such as one a caller says it read (`queue-and-verdicts/as-read-sent-on-read`), has no fingerprint to name, and the write is judged on its version alone.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › names the fingerprint of the version the copy holds beside the base of an item edit and an edge update`, `› names no fingerprint beside a version the caller says it read and the copy skipped`, `device/server-restored-live.test.ts › releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`.
 
 ### `device/write-unproven-blocked`
 
@@ -1858,7 +1858,7 @@ When a device opens a store that kept no row bases, a device MUST record, as the
 
 **Reason:** a kept write is sent only against the row the person inspected (`device/restored-rows-release`), and a write kept before the device recorded bases names none, so the server would take it over whatever the row holds now. The row beneath the copy's writes is the row the comparison found or a later event brought.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › records the row the copy holds beneath the writes as the base of each kept operation when the store is upgraded`.
 
 ### `device/receipt-keeps-base`
 
@@ -1866,7 +1866,7 @@ When the server answers a write from a device that changes an item, an edge or a
 
 **Reason:** after a restore the device decides how to put back a lost write by the base it was made from and the chain of answers after it (`device/restored-release-exact`, `device/restored-release-merge`, `device/receipt-chain-broken`), and the copy holds only the latest state. A kept answer is evidence of a write this device made, read under the access the device had then, and grants no access: what the device sends again is judged under the access its key holds now.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the write, its base and the version and fingerprint its answer gave, for an item edit, an edge update and a row write`.
 
 ### `device/receipt-dependent-base`
 
@@ -1874,7 +1874,7 @@ When a device sends a write to an item, an edge or a row behind an earlier write
 
 **Reason:** the later write was made on the state the earlier one left, so the chain of a write's base and the outcome before it says what each write was made from, back to the first.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps as the base of a write behind an earlier write of its own the version and fingerprint the answer to the earlier one gave`.
 
 ### `device/receipt-base-unproven`
 
@@ -1882,7 +1882,7 @@ When a device sends a write whose base is a version the copy did not hold with a
 
 **Reason:** a caller that says it read version 2 of an item the copy held at version 1 and then 3 gives a number the device has no content for, so nothing shows what the write was made from.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › names no fingerprint beside a version the caller says it read and the copy skipped`.
 
 ### `device/receipt-no-fingerprint`
 
@@ -1890,7 +1890,7 @@ When a kept answer names a version with no fingerprint, a device MUST keep the b
 
 **Reason:** an answer the server kept from before it kept fingerprints is replayed without one (`versions/fingerprint-replay`), and a number alone proves nothing after a restore.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps as unproven the base of a write behind a write whose answer gave no fingerprint`.
 
 ### `device/receipt-create-absent`
 
@@ -1898,7 +1898,7 @@ When a device keeps the base of a write that creates an item, an edge or a row, 
 
 **Reason:** a create is made from no item, so a server that holds none under the ID holds its base.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the base of a write that creates an item or an edge as absent`.
 
 ### `device/receipt-delete-absent`
 
@@ -1906,7 +1906,7 @@ When a device keeps the answer to a delete of an item, an edge or a row, a devic
 
 **Reason:** a write the device sent after the delete was made from no item, edge or row.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the outcome of a delete of an item or an edge as absent`.
 
 ### `device/receipt-chain-broken`
 
@@ -1914,7 +1914,7 @@ If the kept writes to an item the server holds, that `device/restored-release-sa
 
 **Reason:** a write with an unproven base, or one whose answer the device no longer keeps, breaks the chain, and a replay or a merge from the earliest base would lay the later writes on content they were not made from. The person's work is kept beside the server's instead. An exact edit and a merge each need an unbroken chain (`device/restored-release-exact`, `device/restored-release-merge`), so a broken one takes this path even where the earliest base matches the server's item, and only content the server already holds is withdrawn before it.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy where the writes do not each follow the one before, though the earliest was made from the server's version`, `› keeps the copy's content as a conflicted copy where nothing the server holds is the version the earliest lost write was made from`.
 
 ### `device/fingerprint-missing-compared`
 
@@ -1922,7 +1922,7 @@ Where the copy holds no fingerprint for a version of an item, an edge or a row, 
 
 **Reason:** a copy taken before devices kept fingerprints, or a version the server answered before an upgrade filled it (`versions/fingerprint-unfilled-null`), holds none, and a missing fingerprint is no difference: counted as one, it would expire every such copy (`device/expire-last-event-other`) and keep every item it holds as lost (`device/restored-same-content`). Such a version is judged as it was before fingerprints, with what that misses after a restore. A row whose values are withheld from the key is kept instead (`device/restored-rows-kept`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › expires a copy whose last event, kept without a fingerprint, the restored server numbers as an event written at another time`, `› does not count a missing fingerprint of the last event it took as a difference`.
 
 ### `device/unretired-write-kept`
 
@@ -1930,7 +1930,7 @@ While no event the device took and no read under `device/expire-write-lost` or `
 
 **Reason:** after a restore the stream can carry another writer's later version of the item before any event of this device's write, and a copy that took it would hold nothing of the write when the device compares it with the server (`device/restored-kept`), so the write would be lost without a word. On a server that kept the write, the write's own event comes before any later one, so the content is held only until that event arrives.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the content of an answered edit through the fill where the server holds another writer's text at the version it made`.
 
 ### `device/lost-edge-write`
 
@@ -1938,7 +1938,7 @@ When a device reads under `device/expire-write-lost` the edge of the latest crea
 
 **Reason:** the server keeps no history of an edge, and a restored server gives a later version to content that never held the write: an edge the device wrote at version 4 with content A, which the restored server holds at version 3 with B and another writer then moves to version 4 with C, is not at an earlier version. On a server that kept the write, the write's own event comes before any later change, so an edge another writer changed since is shown by an event before any read. An earlier write of this device to the edge is held where the later one is, which was made on it, so it is not read: compared with the later content, it would read as lost.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes the latest edge update as lost where the server holds the edge with other content`, `› takes the latest edge update as held where the server holds the edge with the fingerprint its answer gave`.
 
 ### `device/lost-edge-delete`
 
@@ -1946,7 +1946,7 @@ When a device reads under `device/expire-write-lost` the edge of a delete of thi
 
 **Reason:** an edge's ID is not given again, so an edge the server holds after this device's delete, with no event of the delete, is one the server lost the delete of, whatever its version or content.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes a delete of an edge as lost where the server holds the edge`.
 
 ### `device/restored-same-content`
 
@@ -1954,7 +1954,7 @@ When a device compares an item the copy held with the server's under `device/res
 
 **Reason:** a version thinned from the server's history proves nothing, so an item the copy held from another writer at a version since thinned is taken as lost and kept blocked, and the person decides; the device never takes it as work this device made only because its snapshot is gone.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes the copy's edit as lost where another writer has written the item %s since the backup and the server holds other content`, `› takes the copy's edit as held where %s holds its version with its fingerprint`.
 
 ### `device/restored-edge-held`
 
@@ -1962,7 +1962,7 @@ When a device compares with the server's an edge that a kept answer to a create 
 
 **Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content may be the server's state from before the write, and the write stays blocked for the person to release.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`.
 
 ### `device/restored-edge-observed`
 
@@ -1970,7 +1970,7 @@ When a device compares with the server's an edge the copy held that no kept answ
 
 **Reason:** the copy only took the edge from the server, so an edge at a later version was moved on by another writer and the copy holds no work of the person's in it.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes the edge as held where the restored server holds the edge with the copy's fingerprint`, `› takes the edge as held where the restored server holds the edge at a later version`, `› takes the edge as lost where the restored server holds the edge %s`.
 
 ### `device/restored-edge-release`
 
@@ -2018,7 +2018,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the server already holds what the person's content writes made, under whatever version. The fingerprint counts no tag and no state (`versions/fingerprint-fields`), so a tag the server lacks and a kept removal go on as `device/restored-tags-add-only` and `device/restored-own-metadata` give.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › withdraws the writes and sends nothing where the server's item holds the copy's content at another version`.
 
 ### `device/restored-release-exact`
 
@@ -2026,7 +2026,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the server holds exactly what the person's first lost write was made against, and the copy holds what the person's writes left together with every change the copy took from the server after them, so one edit of the copy's content puts all of it back. Writes replayed as they were made would drop a change the copy took between them: a device that wrote version 2 with A, then took another writer's version 3 with W, holds W, which a replay of A alone loses. The exact precondition refuses the edit if the item changes before it lands (`versions/exact-fingerprint`), and the device then keeps a copy (`device/restored-release-collision`). A lost create, whose base is absent, is made again under `device/restored-original-absent`.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › sends one exact edit of the copy's content naming the server's current version and fingerprint, for writes that follow one another`.
 
 ### `device/restored-release-merge`
 
@@ -2042,7 +2042,7 @@ If the server answers the edit `device/restored-release-exact` or `device/restor
 
 **Reason:** a collision, or an item changed since the device compared it, keeps both sides: the server's item as it holds it, and the person's work in a conflicted copy. The copy ends the release, so a release never loops and an edit is never tried twice.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy, sending nothing more for the writes, where the server answers the exact edit %s`.
 
 ### `device/restored-release-copy`
 
@@ -2050,7 +2050,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the base is unproven, so no merge can be proved and an edit would overwrite content the person never saw. The person's work is kept beside the server's, to be compared by a person. An item lost with no answer kept for it has no base, so it takes this path too.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the copy's content as a conflicted copy where nothing the server holds is the version the earliest lost write was made from`, `› keeps the copy's content as a conflicted copy where the writes do not each follow the one before, though the earliest was made from the server's version`.
 
 ### `device/restored-release-refused`
 
@@ -2058,7 +2058,7 @@ If the server refuses the edit `device/restored-release-exact` or `device/restor
 
 **Reason:** a `400 invalid_properties` for the merged result, a move of the item to another type, or a `404` for an item purged since the comparison is about what the server now holds, not the person's work, so the work is kept for the person and never refused and dropped.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the writes blocked where the server refuses the exact edit for a reason a later send cannot clear`.
 
 ### `device/restored-release-refused-next`
 
@@ -2066,7 +2066,7 @@ When a person releases again writes kept blocked under `device/restored-release-
 
 **Reason:** the edit was refused once for what the server holds, and the same edit would be refused again, so the person's work goes beside the server's item, or in its place where there is none. A `404` to an edit does not prove the item gone: an item in the bin gives it too.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the writes blocked where the server refuses the exact edit for a reason a later send cannot clear`, `› reads the item with the bin included on the next release, and releases the writes under the item it finds`.
 
 ### `device/unproven-edit-released`
 
@@ -2114,7 +2114,7 @@ If the server refuses a request `device/conflicted-copy-door` sends, other than 
 
 **Reason:** the content is the person's, and a copy the server refused is no reason to lose it. The person can release or withdraw it.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the content of a conflicted copy the server refused as a blocked write`.
 
 ### `device/conflicted-copy-released`
 
@@ -2122,7 +2122,7 @@ When a person releases content kept under `device/conflicted-copy-refused`, a de
 
 **Reason:** a folder keeps the file bound to that ID, and a refusal does not prove the copy was not written, so a request under another ID could make a second copy. The server kept the refusal under the old key, which would answer the same refusal again, and a copy already written at the ID is acknowledged as it stands (`versions/copy-asked-repeat`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › asks again for the copy a release brings back under the ID it recorded and a fresh key`.
 
 ### `device/conflicted-copy-id-reused`
 
@@ -2130,7 +2130,7 @@ If the server refuses a request `device/conflicted-copy-door` sends `409 id_reus
 
 **Reason:** another item holds the ID (`versions/copy-asked-id-taken`), so the server refuses the same ID on every release and the content could never be copied. The refusal is definitive, so no copy was written under the old ID, and the folder binds its file to the new one before the request.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › records a fresh ID for a copy the server refuses 409 id_reused before it asks again`.
 
 ### `device/restored-tags-add-only`
 
@@ -2154,7 +2154,7 @@ When a device puts back under `device/restored-kept` a change of state of this d
 
 **Reason:** a change of state is sent only from the person's own kept write, and only against the state and content the person's release was judged on, so another writer's change since is refused (`items/transition-from`, `versions/lifecycle-fingerprint`) rather than undone. A change of state moves no version (`versions/state-keeps-version`), so the version alone would not show that another writer archived an item the person saw active. A state or extension write alone keeps no fingerprint, so whether the server lost one is still judged by time (`device/restored-kept`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back an archive as a transition from the state the server's item was in, naming its version and fingerprint`.
 
 ### `device/restored-delete-transition`
 
@@ -2170,7 +2170,7 @@ When a device puts back under `device/restored-kept` a restore of an item of thi
 
 **Reason:** a restore acts only on an item in the bin (`items/restore`), so the state is checked by the operation itself, and the version and fingerprint check the content (`versions/lifecycle-fingerprint`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back a restore from the bin naming the version and fingerprint of the server's item`.
 
 ### `device/restored-state-guarded`
 
@@ -2178,7 +2178,7 @@ When a device puts back under `device/restored-trash-named` a trash of an item, 
 
 **Reason:** a named trash takes only the items it names (`items/trash-named`), which an ordinary transition into the bin would not keep, and its entry checks the state in the write that moves the items (`items/trash-named-from`, `items/trash-named-from-same-write`), so another writer's archive since is refused rather than undone.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › puts back a trash that named an item alone naming the state, version and fingerprint of the server's item`.
 
 ### `device/restored-lifecycle-changed`
 
@@ -2282,7 +2282,7 @@ While a device holds no answer that says whether the server took the last send o
 
 **Reason:** the server may hold the write under that key, and only the same request is answered from its record; a changed request, a fresh key or a fresh ID could apply the write twice or make a second copy.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › sends a release again with its body, key and IDs where no answer says whether the server took it`.
 
 ### `device/restored-rows-bulk-release`
 
@@ -2298,7 +2298,7 @@ When a hydration brings an item, an edge or a row that a kept answer to a write 
 
 **Reason:** a restored server gives a number and a time again to other content, so an equal or later number or time on a refill proves nothing of the write. Two servers on copies of the same data can each take an exact write at the base they share; a device that wrote to one keeps its work, and puts it back beside the other's content when it meets the other server.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › takes the copy's edit as lost where another writer has written the item %s since the backup and the server holds other content`, `› takes this device's edge update as %s where the restored server %s`.
 
 ### `device/restore-archive-not-expired`
 
