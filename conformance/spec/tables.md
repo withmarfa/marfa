@@ -1098,7 +1098,7 @@ The server MUST compare the `version` a `delete` names in the write that applies
 
 ### `tables/rows-delete-fingerprint`
 
-If a `delete` names the `version` and a `fingerprint` other than the one its row had before the batch, then the server MUST answer `409 row_changed`, as `tables/rows-delete-version-changed` answers another version.
+If a `delete` names the `version` and a `fingerprint` other than the one its row had before the batch, then the server MUST answer `409 row_changed`.
 
 **Reason:** after a restore the row can hold other values under the version the writer read, and the delete would remove what it never saw.
 
