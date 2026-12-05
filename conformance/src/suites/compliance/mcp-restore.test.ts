@@ -616,6 +616,45 @@ describe("marfa_restore_backup restores a backup by name", () => {
     FRESH_SERVER_TIMEOUT_MS * 2,
   );
 
+  it(
+    "restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files",
+    async () => {
+      // A server of its own, since one that restored the backup holds the file whole.
+      const damaged = await bootFreshServer("mcp-restore-damaged", FOLDER_ONLY);
+      const copy = copyOf(made.hash);
+      const kept = readFileSync(copy);
+      const flipped = Buffer.from(kept);
+      flipped[0] = flipped[0]! ^ 0xff;
+      writeFileSync(copy, flipped);
+      try {
+        const { connection } = await appAdmin(damaged);
+        // The preview judges a copy by its size, so it does not list the damaged one.
+        const shown = await previewed(
+          connection,
+          backup(first, { allow_missing_files: true }),
+        );
+        expect(shown.missing_files).toEqual([]);
+        const restored = toolResult(
+          await callTool(
+            connection,
+            RESTORE,
+            backup(first, {
+              allow_missing_files: true,
+              confirm: shown.confirm,
+            }),
+          ),
+        );
+        expect(restored.status, JSON.stringify(restored)).toBe("restored");
+        expect(restored.blobs_missing).toEqual([made.hash]);
+        expect(await noteStatus(damaged)).toBe(200);
+      } finally {
+        writeFileSync(copy, kept);
+        await damaged.stop();
+      }
+    },
+    FRESH_SERVER_TIMEOUT_MS * 2,
+  );
+
   it("answers running while the restore outlasts the wait, again while it runs, and its outcome once it ends", async ({
     signal,
   }) => {

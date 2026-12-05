@@ -316,11 +316,11 @@ stays because that thing is what it checks.
   changes it between two calls. "refuses a preview of a files folder that
   takes no locks" removes the marker there and writes an adopt's claim.
 - `compliance/mcp-restore.test.ts` writes another backup's manifest over one
-  in the backup folder, moves a backup part away and back, and removes a file's
-  copy from the folder and puts it back, between a preview and its
-  confirmation. A backup replaced under its name, a part gone and a file the
-  folder lacks are the subject, and no door or fault changes the folder between
-  two calls.
+  in the backup folder, moves a backup part away and back, removes a file's
+  copy from the folder and puts it back, and flips a byte of a file's copy.
+  A backup replaced under its name, a part gone, a file the folder lacks and a
+  damaged copy of the right size are the subject, and no door or fault changes
+  the folder.
 - `compliance/blob-store-rebuild.test.ts` moves the disk store's folder away
   before a restart. No door or fault removes a store's folder.
 - `compliance/one-server.test.ts` makes a second hard link to the database and

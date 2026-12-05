@@ -1582,11 +1582,11 @@ When `marfa_restore_backup` previews, the server MUST answer the backup's `insta
 
 ### `mcp/restore-preview-missing-files`
 
-While the instance's backups go to a backup folder, when `marfa_restore_backup` previews, the server MUST answer in `missing_files` each file the backup needs that neither the instance nor the folder holds whole, as many as fit, with `missing_files_left_out` counting the rest when any are left out.
+While the instance's backups go to a backup folder, when `marfa_restore_backup` previews, the server MUST answer in `missing_files` each file the backup needs that the instance does not hold whole and the folder holds no copy of at the size the backup recorded, as many as fit, with `missing_files_left_out` counting the rest when any are left out.
 
-**Reason:** a restore of such a backup is refused with `backup_files_missing` unless `allow_missing_files` is `true` (`instance/backup-folder-restore-lacking`), so the person decides before the confirmation whether to put the files back or restore without them. With `allow_missing_files` `true`, the confirmation holds only while the files the folder lacks are those listed (`mcp/restore-missing-changed`).
+**Reason:** a restore of such a backup is refused with `backup_files_missing` unless `allow_missing_files` is `true` (`instance/backup-folder-restore-lacking`), so the person decides before the confirmation whether to put the files back or restore without them. The preview reads no file whole, so it judges the folder's copies by presence and size. With `allow_missing_files` `true`, the confirmation binds the files the preview found the folder lacking (`mcp/restore-missing-changed`), and a copy found damaged on reading, or a file lost while the restore runs, is also left out and named in `blobs_missing` (`instance/backup-restore-allow-missing`): the flag consents to restoring without files the folder cannot supply, and `blobs_missing` reports every one.
 
-**Tests:** `compliance/mcp-restore.test.ts › lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`.
+**Tests:** `compliance/mcp-restore.test.ts › lists in the preview the files the backup folder lacks, refuses the confirmation without allow_missing_files and restores with it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
 
 ### `mcp/restore-preview-previous`
 
@@ -1636,9 +1636,11 @@ If an API key calls `marfa_restore_backup`, then the server MUST answer the tool
 
 ### `mcp/restore-confirmed`
 
-When `marfa_restore_backup` is called with the `confirm` token its preview gave, by the same credential, within five minutes of the preview, with the same `allow_missing_files`, while the backup's manifest stands as the preview read it and, where `allow_missing_files` is `true` and backups go to a backup folder, while the files the backup needs that neither the instance nor the folder holds whole are those the preview listed in `missing_files`, the server MUST restore the backup as the restore door does and answer `status` `restored`, `restored` `true` and the counts the door answers.
+When `marfa_restore_backup` is called with the `confirm` token its preview gave, by the same credential, within five minutes of the preview, with the same `allow_missing_files`, while the backup's manifest stands as the preview read it and, where `allow_missing_files` is `true` and backups go to a backup folder, while the files the preview found the folder lacking, judged by presence and size as `mcp/restore-preview-missing-files` judges them, are still those it listed in `missing_files`, the server MUST restore the backup as the restore door does and answer `status` `restored`, `restored` `true` and the counts the door answers.
 
-**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› previews a backup another instance took with where that instance keeps its backups, and restores it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`.
+**Reason:** the confirmation binds the files the preview found the folder lacking, by presence and size. With `allow_missing_files` `true`, a copy found damaged on reading, or a file lost while the restore runs, is also left out and named in `blobs_missing`, as the door does (`instance/backup-restore-allow-missing`): the flag consents to restoring without files the folder cannot supply, and `blobs_missing` reports every one.
+
+**Tests:** `compliance/mcp-restore.test.ts › restores the backup with the confirmation the preview gave and answers the counts the restore door answers`, `› previews a backup another instance took with where that instance keeps its backups, and restores it`, `› answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
 
 ### `mcp/restore-outlasts-token`
 
@@ -1666,11 +1668,11 @@ If a call to `marfa_restore_backup` carries a `confirm` token that holds, and th
 
 ### `mcp/restore-missing-changed`
 
-If a call to `marfa_restore_backup` carries a `confirm` token whose preview was asked with `allow_missing_files` `true` while backups go to a backup folder, and the files the backup needs that neither the instance nor the folder holds whole are not those the preview listed in `missing_files`, then the server MUST answer the tool error code `confirmation_stale` with a new preview and restore nothing.
+If a call to `marfa_restore_backup` carries a `confirm` token whose preview was asked with `allow_missing_files` `true` while backups go to a backup folder, and the files the folder lacks, judged by presence and size as `mcp/restore-preview-missing-files` judges them before any file is read, are not those the preview listed in `missing_files`, then the server MUST answer the tool error code `confirmation_stale` with a new preview and restore nothing.
 
-**Reason:** the person agreed to leave out the files the preview listed, and no others.
+**Reason:** the confirmation binds the files the preview found the folder lacking, by presence and size. A copy found damaged on reading, or a file lost while the restore runs, does not make the confirmation stale: it is also left out and named in `blobs_missing` (`mcp/restore-confirmed`), since the flag consents to restoring without files the folder cannot supply, and `blobs_missing` reports every one.
 
-**Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`.
+**Tests:** `compliance/mcp-restore.test.ts › answers a stale confirmation with a new preview when the files the backup folder lacks differ from the preview's, with allow_missing_files`, `› restores without a file whose copy in the backup folder is damaged at the right size, and names it in blobs_missing, with allow_missing_files`.
 
 ### `mcp/restore-flag-changed`
 
