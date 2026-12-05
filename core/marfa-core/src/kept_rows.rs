@@ -276,7 +276,11 @@ pub(crate) fn rebuild(conn: &Connection, write: &QueuedWrite) -> Result<()> {
     for op in row_writes::queued_ops(&write.body)? {
         let id = op.id().to_string();
         let base = match row_writes::server_held(conn, item, table, &id)? {
-            Some(Some((values, withheld, Some(version)))) => Base {
+            Some(Some(row_writes::ServerRow {
+                values,
+                withheld,
+                version: Some(version),
+            })) => Base {
                 version,
                 fingerprint: (!withheld).then(|| crate::fingerprints::of_row(&values)),
                 expect: withheld.then_some(values),

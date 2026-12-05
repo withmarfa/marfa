@@ -185,7 +185,8 @@ fn rebased_on_read(
             .map(|item| (item.version, item.fingerprint(), Some(item.state.clone()))),
         (Some(crate::model::Subject::Edge), Some(id)) => {
             let id = id.to_string();
-            ask_unless_stopped(stop, http, move |http| http.edge(&id))?.map(|edge| (edge.version, Some(edge.fingerprint()), None))
+            ask_unless_stopped(stop, http, move |http| http.edge(&id))?
+                .map(|edge| (edge.version, Some(edge.fingerprint()), None))
         }
         _ => None,
     };

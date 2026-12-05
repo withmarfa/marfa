@@ -389,12 +389,17 @@ fn a_partly_readable_row_a_404_records_absent_goes_in_a_kept_write_of_its_own_an
         core.release_reason(BlockedReason::ServerRestored).unwrap(),
         2
     );
-    server.on(PATH, vec![taken(json!([{ "id": B, "outcome": "patched" }]))]);
+    server.on(
+        PATH,
+        vec![taken(json!([{ "id": B, "outcome": "patched" }]))],
+    );
     core.drain().unwrap();
     let sends = sent(&server);
     assert_eq!(
         sends.get(1).map(|send| send.0.clone()),
-        Some(json!([{ "op": "patch", "id": B, "values": { "count": 20 }, "version": 5, "fingerprint": print(json!({ "count": 2 })) }])),
+        Some(
+            json!([{ "op": "patch", "id": B, "values": { "count": 20 }, "version": 5, "fingerprint": print(json!({ "count": 2 })) }])
+        ),
         "the row the copy holds whole waited on the one it holds partly"
     );
     assert_eq!(sends.len(), 2, "device/restored-rows-absent-partial");
@@ -411,7 +416,10 @@ fn a_partly_readable_row_a_404_records_absent_goes_in_a_kept_write_of_its_own_an
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap();
-    assert_eq!(left, vec![("blocked server_restored".into(), R.to_string())]);
+    assert_eq!(
+        left,
+        vec![("blocked server_restored".into(), R.to_string())]
+    );
 }
 
 #[test]

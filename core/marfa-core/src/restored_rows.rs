@@ -1207,7 +1207,10 @@ mod tests {
     fn a_column_an_earlier_lost_write_set_is_kept_after_the_restored_server_answers_a_later_one() {
         let score = || json!([{ "op": "patch", "id": R, "values": { "score": 1 } }]);
         let note = || json!([{ "op": "patch", "id": R, "values": { "note": "x" } }]);
-        for (label, folded) in [("answered before the hold", false), ("answered while held", true)] {
+        for (label, folded) in [
+            ("answered before the hold", false),
+            ("answered while held", true),
+        ] {
             let conn = copy();
             server_row(&conn, R, json!({ "name": "Ada", "score": 1 }), TEN);
             let first = queued(&conn, "w1", 1, score(), true);
@@ -1231,7 +1234,10 @@ mod tests {
                     "item",
                     "steps",
                     Some("b2"),
-                    &[row_writes::Taken { write: &second, results: &results }],
+                    &[row_writes::Taken {
+                        write: &second,
+                        results: &results,
+                    }],
                 )
                 .unwrap();
                 hold_copy(&conn).unwrap();
@@ -1262,7 +1268,12 @@ mod tests {
                 .unwrap();
             hold_copy(&conn).unwrap();
             conn.execute("DELETE FROM table_rows", []).unwrap();
-            server_row(&conn, R, json!({ "name": "Ada", "score": 1.0, "note": "x" }), LATER);
+            server_row(
+                &conn,
+                R,
+                json!({ "name": "Ada", "score": 1.0, "note": "x" }),
+                LATER,
+            );
             keep_lost(&conn, "item", "steps").unwrap();
             assert!(kept(&conn).is_empty(), "{label}");
         }

@@ -151,7 +151,10 @@ fn an_edit_released_from_ancestor_unavailable_goes_as_queued_once_a_read_proves_
         answers.extend([written(at, "mine"), read(at, "mine")]);
         server.on(&door(), answers);
         if label.contains("history") {
-            server.on(&format!("{}/versions", door()), vec![history(&[(1, "base")])]);
+            server.on(
+                &format!("{}/versions", door()),
+                vec![history(&[(1, "base")])],
+            );
         }
         core.drain().unwrap();
 
@@ -163,7 +166,11 @@ fn an_edit_released_from_ancestor_unavailable_goes_as_queued_once_a_read_proves_
             sent(&server, "POST", "/items").is_empty(),
             "{label}: a copy was asked for an edit whose base the server proves"
         );
-        assert_eq!(verdict(&core, &queued).0, Some(Verdict::Accepted), "{label}");
+        assert_eq!(
+            verdict(&core, &queued).0,
+            Some(Verdict::Accepted),
+            "{label}"
+        );
     }
 }
 
@@ -250,7 +257,10 @@ fn a_write_queued_before_the_upgrade_whose_base_the_copy_lacks_waits_blocked_and
         blocked(BlockedReason::ServerRestored),
         "an edit whose base the copy no longer holds was left to go with no fingerprint"
     );
-    assert_eq!(verdict(&core, &removal), blocked(BlockedReason::ServerRestored));
+    assert_eq!(
+        verdict(&core, &removal),
+        blocked(BlockedReason::ServerRestored)
+    );
     core.drain().unwrap();
     assert!(sent(&server, "PATCH", &door()).is_empty());
     assert!(sent(&server, "DELETE", &door()).is_empty());
@@ -264,7 +274,12 @@ fn a_write_queued_before_the_upgrade_whose_base_the_copy_lacks_waits_blocked_and
     server.on(&door(), vec![read(2, "theirs"), read(2, "theirs")]);
     server.on("/items", vec![copy_written(&copy_id)]);
     core.drain().unwrap();
-    assert_eq!(sent(&server, "POST", "/items").len(), 1, "{:?}", server.paths());
+    assert_eq!(
+        sent(&server, "POST", "/items").len(),
+        1,
+        "{:?}",
+        server.paths()
+    );
     assert_eq!(verdict(&core, &update).0, Some(Verdict::Conflicted));
 
     // The removal names what a read of the server's item gives.
@@ -287,7 +302,10 @@ fn a_write_queued_before_the_upgrade_whose_base_the_copy_lacks_waits_blocked_and
     assert_eq!(deletes.len(), 1, "{:?}", server.paths());
     assert!(deletes[0].0.contains("version=2"), "{}", deletes[0].0);
     assert!(
-        deletes[0].0.contains(&format!("fingerprint={}", print("theirs").replace(':', "%3A"))),
+        deletes[0].0.contains(&format!(
+            "fingerprint={}",
+            print("theirs").replace(':', "%3A")
+        )),
         "{}",
         deletes[0].0
     );
