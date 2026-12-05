@@ -160,6 +160,10 @@ CREATE TABLE IF NOT EXISTS row_receipts (
   answered_at INTEGER NOT NULL,
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
   fingerprint TEXT,
+  -- The columns a write that set some of the row's columns set, and the order
+  -- the server answered it in.
+  patch TEXT,
+  ord INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS row_receipts_batch ON row_receipts (batch);
@@ -175,6 +179,35 @@ CREATE TABLE IF NOT EXISTS held_rows (
   withheld TEXT,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+
+-- The final outcome of this device's writes to a row set aside: `patch` the
+-- columns a patch outcome sets, `fingerprint` and `at` what the last answer gave.
+CREATE TABLE IF NOT EXISTS held_outcomes (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('put', 'patch', 'delete')),
+  patch TEXT,
+  fingerprint TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+
+-- The row a kept row write is sent against: `version` 0 where the server held
+-- none, no `fingerprint` and `expect` the values the key may read where it
+-- withholds one, `whole` the row the copy held, `partial` where the copy lacks a
+-- value of it, and `rebased` where another writer's change is the base.
+CREATE TABLE IF NOT EXISTS row_bases (
+  write_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  fingerprint TEXT,
+  expect TEXT,
+  whole TEXT,
+  partial INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 
 -- The tables to compare once filled whole. `restored` where a restore was
@@ -511,6 +544,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS queue_rows_gone AFTER DELETE ON queue
   WHEN OLD.kind = 'write_rows'
 BEGIN
+  DELETE FROM row_bases WHERE write_id = OLD.id;
   INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
     SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
   DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;

@@ -51,6 +51,9 @@ mod hydrate_refill_tests;
 mod hydrate_resume_tests;
 mod instance;
 mod item_reads;
+mod kept_rows;
+#[cfg(test)]
+mod kept_rows_tests;
 mod lock;
 mod model;
 #[cfg(test)]

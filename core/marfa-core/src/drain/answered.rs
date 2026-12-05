@@ -25,6 +25,20 @@ impl Walk<'_> {
         if let Ok(answer) = &sent.answer {
             pass.report.waited(answer.retry_after_seconds);
         }
+        let kept = if sent.applied {
+            None
+        } else {
+            crate::kept_rows::answered(pass.core, row, &sent.answer)?
+        };
+        if let Some(kept) = kept {
+            let verdict = match kept {
+                crate::kept_rows::Answered::Done => Verdict::Accepted,
+                crate::kept_rows::Answered::Blocked => Verdict::Blocked,
+            };
+            self.answers.insert(row.id.clone(), Some(verdict));
+            pass.report.answered += 1;
+            return Ok(Err(Flow::Next));
+        }
         let recovered = if sent.applied {
             crate::recovery::Answered::Ordinary
         } else {

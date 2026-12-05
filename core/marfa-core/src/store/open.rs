@@ -176,6 +176,8 @@ CREATE TABLE row_receipts (
   answered_at INTEGER NOT NULL,
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
   fingerprint TEXT,
+  patch TEXT,
+  ord INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
@@ -195,6 +197,36 @@ CREATE TABLE recoveries (
   ),
   rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1))
 ) WITHOUT ROWID;
+CREATE TABLE held_outcomes (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('put', 'patch', 'delete')),
+  patch TEXT,
+  fingerprint TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+CREATE TABLE row_bases (
+  write_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  fingerprint TEXT,
+  expect TEXT,
+  whole TEXT,
+  partial INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  PRIMARY KEY (write_id, id)
+) WITHOUT ROWID;
+DROP TRIGGER queue_rows_gone;
+CREATE TRIGGER queue_rows_gone AFTER DELETE ON queue
+  WHEN OLD.kind = 'write_rows'
+BEGIN
+  DELETE FROM row_bases WHERE write_id = OLD.id;
+  INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
+    SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+  DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+END;
 ";
 
 // A column added to `items` is empty on every row held until the row is read again.

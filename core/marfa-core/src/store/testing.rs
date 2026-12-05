@@ -47,6 +47,16 @@ pub fn as_schema_18(path: &std::path::Path) {
              ALTER TABLE answer_receipts DROP COLUMN base_fingerprint;
              ALTER TABLE queue DROP COLUMN base_fingerprint;
              DROP TABLE recoveries;
+             DROP TABLE held_outcomes;
+             DROP TABLE row_bases;
+             DROP TRIGGER queue_rows_gone;
+             CREATE TRIGGER queue_rows_gone AFTER DELETE ON queue
+               WHEN OLD.kind = 'write_rows'
+             BEGIN
+               INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
+                 SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+               DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+             END;
              ALTER TABLE row_receipts RENAME TO row_receipts_after;
              CREATE TABLE row_receipts (
                write_id TEXT NOT NULL,

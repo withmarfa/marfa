@@ -1431,7 +1431,8 @@ pub(crate) fn rebased(conn: &Connection, write_id: &str) -> Result<bool, CoreErr
         .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND rebased = 1")?
         .query_row([write_id], |_| Ok(()))
         .optional()?
-        .is_some())
+        .is_some()
+        || crate::kept_rows::rebased(conn, write_id)?)
 }
 
 pub(crate) fn forget_recovery(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
