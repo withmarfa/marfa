@@ -1478,6 +1478,58 @@ describe("a restore keeps what the person did, whatever the copy last read of it
   );
 
   it(
+    "sends again under a fresh key an edit refused where the server has not filled the fingerprint of the version it names",
+    async () => {
+      const w = await world("fp-unfilled");
+      const held = await note(w.client(), "before");
+      value(await w.device.catchUp());
+      const read = await w.client().getItem(held.id);
+      expect(read.ok, JSON.stringify(read.error)).toBe(true);
+      // The refusal a server still filling fingerprints gives (`versions/fingerprint-unfilled-null`).
+      w.answerInstead((method, path) =>
+        method === "PATCH" && path === `/items/${held.id}`
+          ? {
+              status: 409,
+              body: {
+                error: {
+                  code: "ancestor_unavailable",
+                  message: "the base is not proven",
+                },
+                current: { ...read.data.item, fingerprint: null },
+                requested_version: held.version,
+              },
+            }
+          : undefined,
+      );
+      w.writes.splice(0);
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "mine" },
+          version: held.version,
+        }),
+      );
+      value(await w.device.drain());
+      expect(writesTo(w, `PATCH /items/${held.id}`)).toHaveLength(1);
+      expect(await blocked(w)).toEqual([]);
+
+      w.answerInstead(() => undefined);
+      value(await w.device.drain());
+
+      expect(await title(w.client(), held.id)).toBe("mine");
+      const edits = writesTo(w, `PATCH /items/${held.id}`);
+      expect(edits).toHaveLength(2);
+      for (const edit of edits)
+        expect(edit.body).toMatchObject({
+          version: held.version,
+          fingerprint: read.data.item.fingerprint,
+        });
+      expect(edits[0]?.key).not.toBe(edits[1]?.key);
+      expect(await blocked(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "makes an item again from the edit it holds where an edit released from ancestor_unavailable finds the item gone",
     async () => {
       const w = await world("fp-unproven-gone");

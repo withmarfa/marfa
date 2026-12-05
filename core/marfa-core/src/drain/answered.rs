@@ -1,5 +1,6 @@
 use super::classify::{
-    Classified, classify, not_the_writes, put_verdict, refine, refused_when_moved, tell,
+    Classified, classify, failure_of, not_the_writes, print_unfilled, put_verdict, refine,
+    refused_when_moved, tell,
 };
 use super::ends::ends_taking_an_answer;
 use super::outgoing::Sent;
@@ -37,6 +38,18 @@ impl Walk<'_> {
             };
             self.answers.insert(row.id.clone(), Some(verdict));
             pass.report.answered += 1;
+            return Ok(Err(Flow::Next));
+        }
+        if !sent.applied && print_unfilled(&*pass.core.conn()?, row, &sent.answer)? {
+            let mut conn = pass.core.conn()?;
+            let tx = conn.transaction()?;
+            // The server keeps the refusal under the key it was sent with.
+            crate::row_writes::spend_key(&tx, &row.id)?;
+            store::mark_unsent(&tx, &row.id)?;
+            store::note_last_failure(&tx, &row.id, &failure_of(&sent.answer))?;
+            tx.commit()?;
+            drop(conn);
+            self.postpone(pass, &row.id);
             return Ok(Err(Flow::Next));
         }
         let recovered = if sent.applied {

@@ -133,6 +133,60 @@ fn refused_unproven(core: &Core, server: &Scripted) -> String {
     queued
 }
 
+fn unfilled(version: i64) -> Answer {
+    let mut current = wire(version, "base", "active");
+    current["fingerprint"] = Value::Null;
+    certified(scripted::json(
+        409,
+        &json!({
+            "error": { "code": "ancestor_unavailable", "message": "scripted" },
+            "current": current,
+            "requested_version": version,
+        })
+        .to_string(),
+    ))
+}
+
+#[test]
+fn an_edit_refused_where_the_server_has_not_filled_its_base_s_fingerprint_goes_again_under_a_fresh_key()
+ {
+    let server = Scripted::start();
+    let core = copy(&server);
+    holding_a_catalog(&core);
+    take(&core, 1, "base");
+    let queued = edit(&core, 1);
+    server.on(
+        &door(),
+        vec![unfilled(1), written(2, "mine"), read(2, "mine")],
+    );
+
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &queued),
+        (None, None),
+        "the edit was blocked"
+    );
+    core.drain().unwrap();
+
+    assert_eq!(verdict(&core, &queued).0, Some(Verdict::Accepted));
+    let sent = sent(&server, "PATCH", &door());
+    assert_eq!(sent.len(), 2);
+    for (_, body) in &sent {
+        assert_eq!(
+            (&body["version"], &body["fingerprint"]),
+            (&json!(1), &json!(print("base")))
+        );
+    }
+    let keys: Vec<String> = server
+        .seen(&door())
+        .into_iter()
+        .filter(|seen| seen.method == "PATCH")
+        .filter_map(|seen| seen.idempotency_key)
+        .collect();
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1], "the retry met the kept refusal");
+}
+
 #[test]
 fn an_edit_released_from_ancestor_unavailable_goes_as_queued_once_a_read_proves_its_base() {
     for (label, answers, at) in [

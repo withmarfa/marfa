@@ -1836,6 +1836,14 @@ When a device sends a write that names the version of an item, an edge or a row 
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › names the fingerprint of the version the copy holds beside the base of an item edit and an edge update`, `› names no fingerprint beside a version the caller says it read and the copy skipped`, `device/server-restored-live.test.ts › releases the final outcome of each row this device wrote since the backup, an undo among its writes, on the row the restored server holds`.
 
+### `device/write-unfilled-sent-again`
+
+If the server refuses `409 ancestor_unavailable` or `409 version_conflict` a write from a device that names a fingerprint, with a `current` at the version the write names and a `null` fingerprint, then a device MUST keep the write unsent and send it again at a later drain under a fresh `Idempotency-Key`, naming the same version and fingerprint.
+
+**Reason:** the server answers `null` for a version whose fingerprint it has not filled yet (`versions/fingerprint-unfilled-null`), and refuses a fingerprint named over it, so the refusal says nothing of the content and the same write lands once the fill reaches the version. Blocked, it would wait on the person through the whole fill; sent without its fingerprint, it could land on other content at that number. The server keeps the refusal under the key it was sent with.
+
+**Tests:** `device/server-restored-fingerprints-live.test.ts › sends again under a fresh key an edit refused where the server has not filled the fingerprint of the version it names`.
+
 ### `device/write-unproven-blocked`
 
 When a device opens a store that kept no fingerprints, a device MUST keep blocked with the reason `server_restored` each unsent write that names a version of an item or an edge the copy holds no fingerprint for.
