@@ -773,11 +773,7 @@ fn hold_states(conn: &Connection) -> Result<(), CoreError> {
     }
     conn.execute(
         "INSERT OR IGNORE INTO held_states (id, state, updated_at)
-           SELECT items.id,
-                  coalesce(json_extract(beneath.row, '$.state'), items.state),
-                  coalesce(json_extract(beneath.row, '$.updated_at'), items.updated_at)
-             FROM items
-             LEFT JOIN beneath ON beneath.subject = 'item' AND beneath.id = items.id",
+           SELECT id, state, updated_at FROM items",
         [],
     )?;
     conn.execute(
@@ -858,8 +854,10 @@ pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreE
             (state == ItemState::Trashed.as_str(), later)
         }))
     };
+    if matches!(held(id)?, Some((false, true))) || leaving_bin(conn, id)? {
+        return Ok(TrashBack::Nothing);
+    }
     match held(id)? {
-        Some((false, _)) => return Ok(TrashBack::Nothing),
         Some((true, true)) => return Ok(TrashBack::Alone),
         _ if alone => return Ok(TrashBack::Alone),
         _ => {}

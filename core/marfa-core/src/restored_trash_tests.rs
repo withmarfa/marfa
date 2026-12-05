@@ -427,3 +427,95 @@ fn a_part_with_a_host_left_out_of_the_bin_is_not_named_beside_a_kept_child() {
         kinds(&[("trash_named_item", "own"), ("trash_named_item", "p")])
     );
 }
+
+#[test]
+fn a_delete_the_copy_still_holds_its_row_from_before_is_put_back_whole_with_its_reach() {
+    // The row from before the delete stays beneath the trashed one, as after an answered delete whose read-back a restored server refused, or a stop after the verdict.
+    for read_only in [false, true] {
+        let conn = copy();
+        put(
+            &conn,
+            &[
+                Row {
+                    read_only,
+                    ..row("p", "active", BACKUP)
+                },
+                row("c", "active", BACKUP),
+            ],
+        );
+        link(&conn, &[("p", "c", "parent-of")]);
+        store::hold_beneath_item(&conn, "p").unwrap();
+        put(
+            &conn,
+            &[
+                Row {
+                    read_only,
+                    ..row("p", "trashed", DELETED)
+                },
+                row("c", "trashed", DELETED),
+            ],
+        );
+        assert_eq!(
+            store::beneath_item(&conn, "p").unwrap().map(|item| item.state),
+            Some(crate::model::ItemState::Active),
+            "read only: {read_only}"
+        );
+        deleted(&conn, "p", None);
+        store::restored::hold_copy(&conn).unwrap();
+        filled(&conn, &["p", "c"], &[("p", "c", "parent-of")], true);
+        assert_eq!(
+            put_back(&conn, "p"),
+            kinds(&[("transition_item", "p")]),
+            "read only: {read_only}"
+        );
+    }
+}
+
+#[test]
+fn an_item_held_out_of_the_bin_from_no_later_than_this_device_s_delete_is_binned_again() {
+    let conn = copy();
+    put(
+        &conn,
+        &[row("p", "active", BACKUP), row("c", "active", BACKUP)],
+    );
+    link(&conn, &[("p", "c", "parent-of")]);
+    deleted(&conn, "p", Some(DELETED));
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p", "c"], &[("p", "c", "parent-of")], true);
+    assert_eq!(put_back(&conn, "p"), kinds(&[("transition_item", "p")]));
+    // Witness: the same item taken out of the bin after the delete stays out.
+    let witness = copy();
+    put(
+        &witness,
+        &[row("p", "active", RESTORED), row("c", "active", RESTORED)],
+    );
+    link(&witness, &[("p", "c", "parent-of")]);
+    deleted(&witness, "p", Some(DELETED));
+    store::restored::hold_copy(&witness).unwrap();
+    filled(&witness, &["p", "c"], &[("p", "c", "parent-of")], true);
+    assert_eq!(put_back(&witness, "p"), kinds(&[]));
+}
+
+#[test]
+fn an_item_a_waiting_restore_takes_out_of_the_bin_is_not_binned_again() {
+    let conn = copy();
+    put(
+        &conn,
+        &[row("p", "active", BACKUP), row("c", "active", BACKUP)],
+    );
+    link(&conn, &[("p", "c", "parent-of")]);
+    deleted(&conn, "p", None);
+    conn.execute(
+        "INSERT INTO queue (id, kind, item_id, idempotency_key, payload, queued_at, base_version)
+         VALUES ('restore p', 'restore_item', 'p', 'k', '{}', ?1, 1)",
+        [BACKUP],
+    )
+    .unwrap();
+    store::restored::hold_copy(&conn).unwrap();
+    filled(&conn, &["p", "c"], &[("p", "c", "parent-of")], true);
+    let queued = put_back(&conn, "p");
+    assert!(
+        !queued.iter().any(|(kind, _)| kind != "restore_item"),
+        "{queued:?}"
+    );
+}

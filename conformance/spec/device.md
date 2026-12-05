@@ -1722,7 +1722,7 @@ When a device queues under `device/restored-kept` the trash of an item whose las
 
 ### `device/restored-held-states`
 
-When a device first sets aside what its copy holds for a comparison under `device/restored-kept`, and it holds a removal of an item of its own from the last 30 days, a device MUST record the state and `updated_at` of every item the copy holds, as the server last answered them, read-only and `system.` items included.
+When a device first sets aside what its copy holds for a comparison under `device/restored-kept`, and it holds a removal of an item of its own from the last 30 days, a device MUST record the state and `updated_at` of every item the copy holds, as the person has them with this device's own writes, read-only and `system.` items included.
 
 **Reason:** the rows set aside leave out read-only and `system.` items, and before a fill in place every row no unseen write names, so only this record tells an item the copy did not hold from one it did not set aside (`device/restored-trash-kept-out`, `device/restored-trash-reaches-kept`). A read-only item is locked only in a client's view (`items/read-only-true`): any client can still trash and restore it. A later set-aside before the same comparison may hold what a fill brought, so the first is kept. A comparison that set nothing aside takes the record from the copy as it stands when it judges a removal.
 
@@ -1738,9 +1738,9 @@ When a device records the items its copy holds under `device/restored-held-state
 
 ### `device/restored-trash-kept-out`
 
-If the record of `device/restored-held-states` holds an item out of the bin, then a device MUST NOT queue under `device/restored-kept` a removal of the item that this device made before the record was taken.
+If the record of `device/restored-held-states` holds an item out of the bin with an `updated_at` later than the time the server gave a removal of it that this device made before the record was taken, or a waiting write takes the item out of the bin, then a device MUST NOT queue that removal under `device/restored-kept`.
 
-**Reason:** the copy saw another writer take the item out of the bin after the person's removal, and the restore lost that too, so putting the removal back would bin what that writer kept. The state the person last saw is the item out of the bin.
+**Reason:** the copy saw another writer take the item out of the bin after the person's removal, or the person did, and the restore lost that too, so putting the removal back would bin what was kept. The state the person last saw is the item out of the bin. An item held out of the bin from no later than the removal is a row from before it, such as one a fill brought back, and says nothing about what anyone kept. The time of a removal is as `device/restored-trash-retrashed` gives it.
 
 **Tests:** `device/server-restored-live.test.ts › puts back nothing of this device's delete of an item another client restored since`.
 
