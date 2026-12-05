@@ -456,7 +456,9 @@ fn a_delete_the_copy_still_holds_its_row_from_before_is_put_back_whole_with_its_
             ],
         );
         assert_eq!(
-            store::beneath_item(&conn, "p").unwrap().map(|item| item.state),
+            store::beneath_item(&conn, "p")
+                .unwrap()
+                .map(|item| item.state),
             Some(crate::model::ItemState::Active),
             "read only: {read_only}"
         );

@@ -372,7 +372,10 @@ fn an_unproven_edit_released_where_the_server_lacks_the_item_makes_it_again_and_
         assert_eq!(posts[0].1["properties"]["title"], "mine");
         let recovery = store::restored::recovery(&core.conn().unwrap(), &queued).unwrap();
         if refused {
-            assert_eq!(verdict(&core, &queued), blocked(BlockedReason::ServerRestored));
+            assert_eq!(
+                verdict(&core, &queued),
+                blocked(BlockedReason::ServerRestored)
+            );
             assert!(recovery.is_some(), "the copy of the edit was let go");
         } else {
             assert_eq!(verdict(&core, &queued).0, Some(Verdict::Accepted));
@@ -403,10 +406,18 @@ fn an_unproven_edge_edit_released_where_the_server_lacks_the_edge_makes_it_again
         let catalog = crate::catalog::load(&conn).unwrap();
         let mut to = wire(1, "to", "active");
         to["id"] = OTHER.into();
-        store::put_server_item(&conn, &serde_json::from_value(to).unwrap(), Some(&[]), &catalog)
-            .unwrap();
-        store::put_server_edge(&conn, &serde_json::from_value(edge_wire(2, "base")).unwrap())
-            .unwrap();
+        store::put_server_item(
+            &conn,
+            &serde_json::from_value(to).unwrap(),
+            Some(&[]),
+            &catalog,
+        )
+        .unwrap();
+        store::put_server_edge(
+            &conn,
+            &serde_json::from_value(edge_wire(2, "base")).unwrap(),
+        )
+        .unwrap();
         drop(conn);
         queued = core
             .update_edge(
@@ -426,10 +437,16 @@ fn an_unproven_edge_edit_released_where_the_server_lacks_the_edge_makes_it_again
             .execute("UPDATE queue SET base_version = 1 WHERE id = ?1", [&queued])
             .unwrap();
     });
-    assert_eq!(verdict(&core, &queued), blocked(BlockedReason::ServerRestored));
+    assert_eq!(
+        verdict(&core, &queued),
+        blocked(BlockedReason::ServerRestored)
+    );
     core.release(&queued).unwrap();
     let door = format!("/edges/{EDGE}");
-    server.on(&door, vec![certified(scripted::refusal(404, "edge_not_found"))]);
+    server.on(
+        &door,
+        vec![certified(scripted::refusal(404, "edge_not_found"))],
+    );
     server.on(
         "/edges",
         vec![certified(scripted::json(
@@ -466,12 +483,18 @@ fn an_unproven_change_of_state_released_where_the_server_lacks_the_item_stays_bl
             .execute("UPDATE queue SET base_version = 1 WHERE id = ?1", [&queued])
             .unwrap();
     });
-    assert_eq!(verdict(&core, &queued), blocked(BlockedReason::ServerRestored));
+    assert_eq!(
+        verdict(&core, &queued),
+        blocked(BlockedReason::ServerRestored)
+    );
     core.release(&queued).unwrap();
     server.on(&door(), vec![gone(), gone()]);
     core.drain().unwrap();
 
-    assert_eq!(verdict(&core, &queued), blocked(BlockedReason::ServerRestored));
+    assert_eq!(
+        verdict(&core, &queued),
+        blocked(BlockedReason::ServerRestored)
+    );
     assert!(
         store::restored::recovery(&core.conn().unwrap(), &queued)
             .unwrap()

@@ -190,7 +190,8 @@ fn a_release_puts_the_copy_back_with_one_exact_edit_where_the_server_holds_the_e
 }
 
 #[test]
-fn a_release_after_a_second_restore_sends_one_exact_edit_on_the_base_the_first_release_was_made_on() {
+fn a_release_after_a_second_restore_sends_one_exact_edit_on_the_base_the_first_release_was_made_on()
+{
     let server = Scripted::start();
     let (core, write) = kept(&server, item(3, "mine, later"), item(1, "base"));
     answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
