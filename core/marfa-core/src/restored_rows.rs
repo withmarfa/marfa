@@ -510,9 +510,14 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
     {
         let conn = core.conn()?;
         let mut query = conn.prepare_cached(
-            "SELECT item_id, name, id, at, removal, fingerprint FROM row_receipts
-              WHERE seen = 0 AND answered_at >= ?1 AND answered_at < ?2
-              ORDER BY item_id, name",
+            // Only a row's last answer says what the server holds now.
+            "SELECT r.item_id, r.name, r.id, r.at, r.removal, r.fingerprint FROM row_receipts r
+              WHERE r.seen = 0 AND r.answered_at >= ?1 AND r.answered_at < ?2
+                AND NOT EXISTS (
+                  SELECT 1 FROM row_receipts l
+                   WHERE l.item_id = r.item_id AND l.name = r.name AND l.id = r.id
+                     AND (l.ord > r.ord OR (l.ord = r.ord AND l.answered_at > r.answered_at)))
+              ORDER BY r.item_id, r.name",
         )?;
         let rows = query.query_map(params![floor(), before], |row| {
             Ok((
@@ -892,15 +897,22 @@ pub(crate) fn keep_lost(conn: &Connection, item: &str, table: &str) -> Result<()
             plan.insert(id, kept);
         }
     }
-    let ops: Vec<Op> = plan.values().map(|(op, _)| op.clone()).collect();
-    for write in row_writes::keep(conn, item, table, &ops)? {
-        let named: Vec<String> = conn
-            .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
-            .query_map([&write], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for id in named {
-            if let Some((_, base)) = plan.get(&id) {
-                kept_rows::record(conn, &write, &id, base, false)?;
+    // A put `device/restored-rows-absent-partial` keeps unsent goes alone, queued first so the
+    // later kept write goes ahead of it and no other row waits on it.
+    let (unsendable, sendable): (Vec<&(Op, kept_rows::Base)>, Vec<_>) = plan
+        .values()
+        .partition(|(_, base)| base.absent() && base.partial);
+    for group in [unsendable, sendable] {
+        let ops: Vec<Op> = group.iter().map(|(op, _)| op.clone()).collect();
+        for write in row_writes::keep(conn, item, table, &ops)? {
+            let named: Vec<String> = conn
+                .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
+                .query_map([&write], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for id in named {
+                if let Some((_, base)) = plan.get(&id) {
+                    kept_rows::record(conn, &write, &id, base, false)?;
+                }
             }
         }
     }
@@ -1660,6 +1672,52 @@ mod tests {
             receipts(&conn),
             vec![("a".into(), false, true), ("b".into(), true, true)]
         );
+    }
+
+    #[test]
+    fn a_row_this_device_wrote_twice_is_judged_lost_by_its_last_answer_alone() {
+        use crate::scripted::{Scripted, certified, json as answer};
+        let (first, last) = (json!({ "count": 1 }), json!({ "count": 2 }));
+        for (held, expected) in [(last.clone(), false), (first.clone(), true)] {
+            let server = Scripted::start();
+            let core = crate::stop_tests::copy(&server);
+            {
+                let conn = core.conn().unwrap();
+                store::upsert_item(
+                    &conn,
+                    &store::testing::note("item", "T", "", BEFORE),
+                    None,
+                    &marfa_rules::catalog::Indexing::default(),
+                )
+                .unwrap();
+                conn.execute(
+                    "INSERT INTO item_tables (item_id, name, state) VALUES ('item', 'steps', 'whole')",
+                    [],
+                )
+                .unwrap();
+                for (seq, values) in [(1, &first), (2, &last)] {
+                    let write = queued(&conn, &format!("w{seq}"), seq, json!([put(R, seq)]), true);
+                    let results = [
+                        json!({ "id": R, "outcome": "replaced", "fingerprint": print(values.clone()) }),
+                    ];
+                    keep_receipts(&conn, &write, &format!("b{seq}"), TEN, &results, false).unwrap();
+                }
+            }
+            let page = json!({ "data": [{
+                "id": R, "values": held, "updated_at": LATER, "version": 7,
+                "fingerprint": print(held.clone()),
+            }] });
+            server.on(
+                "/items/item/tables/steps/rows",
+                vec![certified(answer(200, &page.to_string()))],
+            );
+            let stop = AtomicBool::new(false);
+            assert_eq!(
+                lost(&core, core.http().unwrap(), &stop, i64::MAX).unwrap(),
+                expected,
+                "the server holds {held}"
+            );
+        }
     }
 
     #[test]
