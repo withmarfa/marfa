@@ -151,6 +151,49 @@ describe("removing what a run made", () => {
       detachImage(mount);
     },
   );
+
+  it(
+    "detaches a disk image whose volume is no longer mounted",
+    ON_MACOS,
+    () => {
+      const root = tempFolder("marfa-temp-folder-unmounted-");
+      const mount = join(root, "volume");
+      mkdirSync(mount);
+      const image = join(root, "case.sparseimage");
+      execFileSync("hdiutil", [
+        "create",
+        "-size",
+        "16m",
+        "-type",
+        "SPARSE",
+        "-fs",
+        "APFS",
+        "-volname",
+        "conformance",
+        image,
+      ]);
+      execFileSync("hdiutil", [
+        "attach",
+        image,
+        "-mountpoint",
+        mount,
+        "-nobrowse",
+        "-noautoopen",
+      ]);
+      detachImageAtCleanup(mount);
+      const attached = () =>
+        spawnSync("hdiutil", ["info"], { encoding: "utf8" }).stdout.includes(
+          image,
+        );
+      execFileSync("diskutil", ["unmount", mount]);
+      expect(
+        attached(),
+        "the witness: an unmounted volume leaves its image attached",
+      ).toBe(true);
+      removeTempFolders();
+      expect(attached()).toBe(false);
+    },
+  );
 });
 
 function run(body: string, signal?: NodeJS.Signals): Promise<string> {
