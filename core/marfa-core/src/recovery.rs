@@ -312,7 +312,7 @@ fn held(
     Ok(())
 }
 
-/// The base of the earliest write the server lost, where the writes after the last one it holds form an unbroken chain from a proven base (`device/receipt-chain-broken`).
+/// The base the server holds that the latest kept write descends from, each write's base the outcome of an earlier kept write (`device/receipt-chain-broken`).
 fn chain_base(
     receipts: &[Receipt],
     current: Option<&(i64, String)>,
@@ -327,32 +327,34 @@ fn chain_base(
             )
         })
         .collect();
-    let held = |receipt: &&Receipt| {
-        receipt.content_answered().is_some_and(|(version, print)| {
-            let answered = (version, print.to_string());
-            current == Some(&answered) || history.contains(&answered)
-        })
+    let held = |version: i64, print: &str| {
+        let at = (version, print.to_string());
+        current == Some(&at) || history.contains(&at)
     };
-    let lost_from = content.iter().rposition(held).map_or(0, |last| last + 1);
-    let lost = &content[lost_from..];
-    let first = lost.first()?;
-    for pair in lost.windows(2) {
-        let made_on = pair[0].content_answered()?;
-        match &pair[1].base {
-            Base::Proven {
-                version,
-                fingerprint,
-            } if (*version, fingerprint.as_str()) == made_on => {}
-            _ => return None,
-        }
+    let mut at = *content.last()?;
+    if at
+        .content_answered()
+        .is_some_and(|(version, print)| held(version, print))
+    {
+        return None;
     }
-    match &first.base {
-        Base::Proven {
+    for _ in 0..content.len() {
+        let Base::Proven {
             version,
             fingerprint,
-        } => Some((*version, fingerprint.clone())),
-        Base::Absent | Base::Unproven => None,
+        } = &at.base
+        else {
+            return None;
+        };
+        if held(*version, fingerprint) {
+            return Some((*version, fingerprint.clone()));
+        }
+        at = content
+            .iter()
+            .rev()
+            .find(|receipt| receipt.content_answered() == Some((*version, fingerprint.as_str())))?;
     }
+    None
 }
 
 fn edit_body(copy: &Item, server: &WireItem, base: (i64, String), exact: bool) -> Result<String> {

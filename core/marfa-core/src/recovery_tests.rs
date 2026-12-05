@@ -190,6 +190,35 @@ fn a_release_puts_the_copy_back_with_one_exact_edit_where_the_server_holds_the_e
 }
 
 #[test]
+fn a_release_after_a_second_restore_sends_one_exact_edit_on_the_base_the_first_release_was_made_on() {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(3, "mine, later"), item(1, "base"));
+    answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
+    // The first release, made again on the version the first restore held.
+    answered_edit(&core, "w2", 2, "mine", proven(1, "base"));
+    answered_edit(&core, "w3", 3, "mine, later", proven(2, "mine"));
+    server.on(
+        &door(),
+        vec![
+            read(1, "base", "active"),
+            written(2, "mine, later"),
+            read(2, "mine, later", "active"),
+        ],
+    );
+    server.on(&format!("{}/versions", door()), vec![history(&[])]);
+
+    assert!(core.release(&write).unwrap());
+    core.drain().unwrap();
+
+    let patches = sent(&server, "PATCH", &door());
+    assert_eq!(patches.len(), 1, "{:?}", server.paths());
+    assert_eq!(patches[0].1["version"], 1);
+    assert_eq!(patches[0].1["fingerprint"], print("base"));
+    assert_eq!(patches[0].1["version_match"], "exact");
+    assert!(sent(&server, "POST", "/items").is_empty());
+}
+
+#[test]
 fn a_release_asks_the_server_to_merge_where_its_history_holds_the_base_another_writer_moved_on_from()
  {
     let server = Scripted::start();
