@@ -41,9 +41,9 @@ mod tests {
         assert!(is_too_old("0.0.74"));
         assert!(is_too_old("0.0.70"));
         assert!(!is_too_old(OLDEST_SERVER));
-        assert!(is_too_old("0.0.124"));
+        assert!(is_too_old("0.0.129"));
         assert!(is_too_old("0.0.91"));
-        assert!(!is_too_old("0.0.126"));
+        assert!(!is_too_old("0.0.131"));
         assert!(!is_too_old("0.1.0"));
         assert!(!is_too_old("1.0.0"));
     }
