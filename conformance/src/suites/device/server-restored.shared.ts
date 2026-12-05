@@ -20,7 +20,13 @@ import {
 } from "../../utils/fresh-server.js";
 import { parseEnvFile } from "../../utils/target.js";
 import { connectorOn } from "../../utils/registered-connector.js";
-import { bootServer, stopServer } from "../../../scripts/marfa-server.js";
+import {
+  advanceClock,
+  bootServer,
+  stopServer,
+} from "../../../scripts/marfa-server.js";
+import { DAY_MS } from "../../utils/moved-clock.js";
+import { collectUntil, withStream } from "../../utils/stream.js";
 import { requireBinary } from "./harness.js";
 
 export const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
@@ -74,11 +80,7 @@ export interface World {
   rewriteAnswers(rewrite: Rewrite): void;
 }
 
-export type Rewrite = (
-  method: string,
-  path: string,
-  body: unknown,
-) => unknown;
+export type Rewrite = (method: string, path: string, body: unknown) => unknown;
 
 export type Instead = (
   method: string,
@@ -523,3 +525,96 @@ export async function batchOf(device: CliDevice, id: string): Promise<string> {
 }
 
 /** The earlier rows-only event forces this drain to re-read the rows. */
+
+/** Moves the server's clock and sweeps its log until a replay from `cursor` says it aged out. */
+export async function ageLogPast(
+  w: World,
+  state: string,
+  cursor: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const config = (await w.operator().getConfig()).data as Record<
+    string,
+    unknown
+  >;
+  const set = await w.operator().updateConfig({
+    ...config,
+    event_log_retention_days: 1,
+  });
+  expect(set.status, JSON.stringify(set.error)).toBe(200);
+  for (const n of [1, 2, 3]) {
+    await note(w.client(), `written before the log ages ${String(n)}`);
+  }
+  await advanceClock(state, 2 * DAY_MS);
+  await note(w.client(), "written a day past the retention");
+  await note(w.client(), "and again");
+  // Until the sweep retires the events after the copy's cursor, and with
+  // them the event the copy took last.
+  for (;;) {
+    const run = await w.operator().runHousekeeping("event-log-cleanup");
+    expect(
+      [200, 409],
+      `event-log-cleanup: ${JSON.stringify(run.error)}`,
+    ).toContain(run.status);
+    const ending = await withStream(
+      w.upstream(),
+      w.original.workingKey,
+      { lastEventId: cursor },
+      async (stream) => {
+        const { events } = await collectUntil(
+          stream,
+          (seen) =>
+            seen.some((e) =>
+              ["catchup_too_old", "stream_live", "cursor_ahead"].includes(
+                e.event,
+              ),
+            ),
+          `the end of a replay from ${cursor}`,
+          signal,
+        );
+        return events.find((e) => e.event !== "stream_cursor")?.event;
+      },
+    );
+    expect(ending, "the log ends behind the copy's cursor").not.toBe(
+      "cursor_ahead",
+    );
+    if (ending === "catchup_too_old") break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+export async function edgeKeptAfterRestore(label: string): Promise<{
+  w: World;
+  from: { id: string; version: number };
+  to: { id: string; version: number };
+  edgeId: string;
+}> {
+  const w = await world(label);
+  const from = await note(w.client(), "from");
+  const to = await note(w.client(), "to");
+  const made = await w.client().createEdge({
+    from_id: from.id,
+    to_id: to.id,
+    edge_type: "references",
+    properties: { weight: 1 },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const edgeId = made.data.edge.id;
+  value(await w.device.catchUp());
+  const image = await w.original.image();
+  value(
+    await w.device.updateEdge(edgeId, {
+      properties: { weight: 2 },
+      version: made.data.edge.version,
+    }),
+  );
+  expect((await sent(w.device)).answered).toBe(1);
+
+  await w.restore(image);
+  expect(expired(await w.device.catchUp())).toBe("copy_expired");
+  value(await w.device.hydrate(["core.note"], "library"));
+  expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+  // Only what the release sends counts below, not the update the backup lacks.
+  w.writes.splice(0);
+  return { w, from, to, edgeId };
+}
