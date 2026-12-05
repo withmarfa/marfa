@@ -1852,6 +1852,14 @@ When a caller releases a write `device/write-unproven-blocked` kept, a device MU
 
 **Tests:** `device/server-restored-live.test.ts › sends a write queued before the upgrade naming the fingerprint the copy holds, and keeps blocked one whose base the copy has moved past until a release decides it from a read`.
 
+### `device/unproven-released-absent`
+
+If the read a device makes under `device/unproven-edit-released` or `device/write-unproven-released` finds that the server holds neither out of the bin nor in it the item or the edge the write names, then a device MUST send an update of an item as the create of `device/restored-original-absent`, send an update of an edge as the create of `device/restored-edge-gone`, and keep any other write but a removal blocked with the reason `server_restored`.
+
+**Reason:** an update of what the server lacks is refused whatever it names, and a refused write leaves the copy at the next fill, so sending the update as queued would lose the person's work. The device keeps what it holds of the write until the server answers the create. A removal of what the server lacks has done what the person asked.
+
+**Tests:** `device/server-restored-fingerprints-live.test.ts › makes an item again from the edit it holds where an edit released from ancestor_unavailable finds the item gone`.
+
 ### `device/restored-rows-kept-unbased`
 
 When a device opens a store that kept no row bases, a device MUST record, as the base of each operation of a write kept under `device/restored-rows-kept`, the row the copy holds beneath this device's writes, and keep in a kept write of its own, unsent, each operation whose row the copy knows nothing of.

@@ -21,7 +21,7 @@ pub(crate) enum Decided {
     Send(String),
     /// `device/restored-release-same`: the server holds the content, so nothing is sent.
     Held,
-    /// Kept blocked `server_restored`: a folder's store makes no copy that no file is bound to.
+    /// Kept blocked `server_restored`: a folder's store makes no copy that no file is bound to, and a write to what the server lacks has nothing to go to.
     Kept,
     /// Rebased on a fresh read, and sent on a later pass from the row as it now stands.
     Again,
@@ -144,8 +144,7 @@ fn unproven(
             .map(str::to_string)
     });
     let Some((server, read)) = read_whole(http, stop, &copy.id)? else {
-        store::restored::forget_recovery(&*core.conn()?, &row.id)?;
-        return Ok(None);
+        return send(core, row, Phase::Create, create_body(&copy)?);
     };
     if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
         held(core, row, &server, &read, None)?;
@@ -162,7 +161,6 @@ fn unproven(
         _ => false,
     };
     if proves {
-        store::restored::forget_recovery(&*core.conn()?, &row.id)?;
         return Ok(None);
     }
     send(
@@ -190,15 +188,33 @@ fn rebased_on_read(
         }
         _ => None,
     };
+    let Some((version, print, state)) = read else {
+        return absent(core, row);
+    };
     let conn = core.conn()?;
     store::restored::forget_recovery(&conn, &row.id)?;
-    let Some((version, print, state)) = read else {
-        return Ok(None);
-    };
     let body = rebased_body(row, version, state.as_deref()).to_string();
     store::set_base(&conn, &row.id, version, print.as_deref())?;
     store::set_unsent_payload(&conn, &row.id, &body)?;
     Ok(Some(Decided::Again))
+}
+
+// `device/restored-original-absent`: a removal of what the server lacks goes as it is; an edge edit makes the edge again; anything else stays blocked.
+fn absent(core: &Core, row: &QueuedWrite) -> Result<Option<Decided>> {
+    match row.kind {
+        WriteKind::DeleteItem | WriteKind::DeleteEdge => {
+            store::restored::forget_recovery(&*core.conn()?, &row.id)?;
+            Ok(None)
+        }
+        WriteKind::UpdateEdge => {
+            store::restored::set_phase(&*core.conn()?, &row.id, Phase::Gone)?;
+            match edge_again(core, row)? {
+                Some(decided) => Ok(Some(decided)),
+                None => Ok(Some(Decided::Kept)),
+            }
+        }
+        _ => Ok(Some(Decided::Kept)),
+    }
 }
 
 // `device/restored-edge-gone`: the edge as the copy holds it, made again under its own ID.
@@ -522,6 +538,12 @@ pub(crate) fn answered(
     }
     let set = |phase| store::restored::set_phase(&conn, &row.id, phase);
     match (recovery.phase, answer.is_success(), answer.status, code) {
+        (Phase::Unproven, false, 404, _) => Ok(Answered::Blocked),
+        (Phase::Unproven, _, _, "idempotency_key_in_flight") => Ok(Answered::Ordinary),
+        (Phase::Unproven, ..) => {
+            store::restored::forget_recovery(&conn, &row.id)?;
+            Ok(Answered::Ordinary)
+        }
         (Phase::Exact | Phase::Merge | Phase::Create, true, ..) => {
             store::restored::forget_recovery(&conn, &row.id)?;
             Ok(Answered::Ordinary)
