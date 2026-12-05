@@ -1345,6 +1345,8 @@ impl Phase {
 pub(crate) struct Recovery {
     pub(crate) copy: Option<Item>,
     pub(crate) copy_id: String,
+    /// `device/restored-original-found`: the item `details.existing_id` named.
+    pub(crate) found_id: Option<String>,
     pub(crate) phase: Phase,
 }
 
@@ -1358,7 +1360,8 @@ pub(crate) fn keep_recovery(
     conn.prepare_cached(
         "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase)
          VALUES (?1, ?2, ?3, ?4, 'kept')
-         ON CONFLICT (write_id) DO UPDATE SET copy = excluded.copy, phase = 'kept', rebased = 0",
+         ON CONFLICT (write_id) DO UPDATE
+           SET copy = excluded.copy, found_id = NULL, phase = 'kept', rebased = 0",
     )?
     .execute(params![
         write_id,
@@ -1388,17 +1391,20 @@ pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<()
 }
 
 pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
-    let found: Option<(Option<String>, String, String)> = conn
-        .prepare_cached("SELECT copy, copy_id, phase FROM recoveries WHERE write_id = ?1")?
+    let found: Option<(Option<String>, String, Option<String>, String)> = conn
+        .prepare_cached(
+            "SELECT copy, copy_id, found_id, phase FROM recoveries WHERE write_id = ?1",
+        )?
         .query_row([write_id], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })
         .optional()?;
     found
-        .map(|(copy, copy_id, phase)| {
+        .map(|(copy, copy_id, found_id, phase)| {
             Ok(Recovery {
                 copy: copy.as_deref().map(serde_json::from_str).transpose()?,
                 copy_id,
+                found_id,
                 phase: Phase::named(&phase)?,
             })
         })
@@ -1408,6 +1414,19 @@ pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recov
 pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
     conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
         .execute(params![write_id, phase.as_str()])?;
+    Ok(())
+}
+
+/// `device/restored-original-occupied`: kept blocked, with the item the refusal named, if any.
+pub(crate) fn set_occupied(
+    conn: &Connection,
+    write_id: &str,
+    found_id: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "UPDATE recoveries SET phase = 'occupied', found_id = ?2 WHERE write_id = ?1",
+    )?
+    .execute(params![write_id, found_id])?;
     Ok(())
 }
 

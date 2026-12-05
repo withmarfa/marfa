@@ -8,7 +8,9 @@ use rusqlite::Connection;
 use crate::catch_up::ask_unless_stopped;
 use crate::error::CoreError;
 use crate::http::{Answer, Http};
-use crate::model::{BlockedReason, Draft, Edit, Item, ItemState, QueuedWrite, WriteKind};
+use crate::model::{
+    BlockedReason, Draft, EdgeDraft, Edit, Item, ItemState, QueuedWrite, WriteKind,
+};
 use crate::store::restored::{Base, Phase, Receipt, Recovery};
 use crate::store::{self};
 use crate::wire::{WireItem, WireItemWithMetadata};
@@ -23,12 +25,14 @@ pub(crate) enum Decided {
 
 /// The door a recovery edit goes through once decided.
 pub(crate) fn phase(conn: &Connection, row: &QueuedWrite) -> Result<Option<Phase>> {
-    if row.kind != WriteKind::UpdateItem {
+    let Some(recovery) = store::restored::recovery(conn, &row.id)? else {
         return Ok(None);
-    }
-    Ok(store::restored::recovery(conn, &row.id)?
-        .filter(|recovery| recovery.copy.is_some())
-        .map(|recovery| recovery.phase))
+    };
+    Ok(match row.kind {
+        WriteKind::UpdateItem if recovery.copy.is_some() => Some(recovery.phase),
+        WriteKind::UpdateEdge if recovery.phase == Phase::Gone => Some(Phase::Gone),
+        _ => None,
+    })
 }
 
 /// Decides a released recovery edit that has not been sent since it was decided; a send whose answer is unknown goes again as it was (`device/restored-release-uncertain`).
@@ -41,24 +45,40 @@ pub(crate) fn decide(
     let Some(recovery) = store::restored::recovery(&*core.conn()?, &row.id)? else {
         return Ok(None);
     };
+    if row.kind == WriteKind::UpdateEdge && recovery.phase == Phase::Gone {
+        return edge_again(core, row);
+    }
     let Some(copy) = recovery.copy.clone() else {
         return Ok(None);
     };
     if row.kind != WriteKind::UpdateItem || !store::unsent(&*core.conn()?, &row.id)? {
         return Ok(None);
     }
+    let original = recovery.found_id.as_deref().unwrap_or(&copy.id);
     if recovery.phase == Phase::Copy {
-        return Ok(Some(Decided::Send(copy_body(&copy, &recovery.copy_id)?)));
+        return Ok(Some(Decided::Send(copy_body(
+            &copy,
+            original,
+            &recovery.copy_id,
+        )?)));
+    }
+    if original != copy.id {
+        return decide_found(core, http, stop, row, &copy, &recovery, original);
     }
     let Some((server, read)) = read_whole(http, stop, &copy.id)? else {
         return send(core, row, Phase::Create, create_body(&copy)?);
     };
     if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
-        held(core, row, &server, &read)?;
+        held(core, row, &server, &read, None)?;
         return Ok(Some(Decided::Held));
     }
     if recovery.phase == Phase::Refused || server.state == ItemState::Trashed.as_str() {
-        return send(core, row, Phase::Copy, copy_body(&copy, &recovery.copy_id)?);
+        return send(
+            core,
+            row,
+            Phase::Copy,
+            copy_body(&copy, &copy.id, &recovery.copy_id)?,
+        );
     }
     let receipts = store::restored::item_receipts(&*core.conn()?, &copy.id)?;
     let history = history(http, stop, &copy.id, server.version)?;
@@ -76,8 +96,66 @@ pub(crate) fn decide(
             Phase::Merge,
             edit_body(&copy, &server, base, false)?,
         ),
-        _ => send(core, row, Phase::Copy, copy_body(&copy, &recovery.copy_id)?),
+        _ => send(
+            core,
+            row,
+            Phase::Copy,
+            copy_body(&copy, &copy.id, &recovery.copy_id)?,
+        ),
     }
+}
+
+// `device/restored-edge-gone`: the edge as the copy holds it, made again under its own ID.
+fn edge_again(core: &Core, row: &QueuedWrite) -> Result<Option<Decided>> {
+    let conn = core.conn()?;
+    if !store::unsent(&conn, &row.id)? {
+        return Ok(None);
+    }
+    let Some(edge) = row
+        .edge_id
+        .as_deref()
+        .map(|id| store::edge_by_id(&conn, id))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let body = EdgeDraft {
+        from_id: edge.from_id,
+        to_id: edge.to_id,
+        edge_type: edge.edge_type,
+        properties: edge.properties,
+        id: Some(edge.id.clone()),
+    }
+    .payload(&edge.id)?;
+    store::set_unsent_payload(&conn, &row.id, &body)?;
+    Ok(Some(Decided::Send(body)))
+}
+
+// `device/restored-original-found` for an item under another ID: the kept answers are about the copy's own ID, so they prove no base on it.
+fn decide_found(
+    core: &Core,
+    http: &Http,
+    stop: &AtomicBool,
+    row: &QueuedWrite,
+    copy: &Item,
+    recovery: &Recovery,
+    found: &str,
+) -> Result<Option<Decided>> {
+    let Some((server, read)) = read_whole(http, stop, found)? else {
+        store::restored::set_occupied(&*core.conn()?, &row.id, None)?;
+        return send(core, row, Phase::Create, create_body(copy)?);
+    };
+    if server.fingerprint().is_some() && server.fingerprint() == copy.fingerprint() {
+        held(core, row, &server, &read, Some(&copy.id))?;
+        return Ok(Some(Decided::Held));
+    }
+    send(
+        core,
+        row,
+        Phase::Copy,
+        copy_body(copy, found, &recovery.copy_id)?,
+    )
 }
 
 fn send(core: &Core, row: &QueuedWrite, phase: Phase, body: String) -> Result<Option<Decided>> {
@@ -88,7 +166,13 @@ fn send(core: &Core, row: &QueuedWrite, phase: Phase, body: String) -> Result<Op
 }
 
 // Taken as an answer the server gave, so the copy shows the server's item and the write is done.
-fn held(core: &Core, row: &QueuedWrite, server: &WireItem, read: &serde_json::Value) -> Result<()> {
+fn held(
+    core: &Core,
+    row: &QueuedWrite,
+    server: &WireItem,
+    read: &serde_json::Value,
+    let_go: Option<&str>,
+) -> Result<()> {
     let mut conn = core.conn()?;
     let catalog = crate::catalog::load(&conn)?;
     let tx = conn.transaction()?;
@@ -104,6 +188,9 @@ fn held(core: &Core, row: &QueuedWrite, server: &WireItem, read: &serde_json::Va
         },
     )?;
     store::take_server_item(&tx, server, None, &catalog)?;
+    if let Some(id) = let_go {
+        store::forget_item(&tx, id)?;
+    }
     store::restored::forget_recovery(&tx, &row.id)?;
     tx.commit()?;
     Ok(())
@@ -178,9 +265,9 @@ fn edit_body(copy: &Item, server: &WireItem, base: (i64, String), exact: bool) -
 }
 
 // `device/conflicted-copy-door`.
-fn copy_body(copy: &Item, copy_id: &str) -> Result<String> {
+fn copy_body(copy: &Item, original: &str, copy_id: &str) -> Result<String> {
     let mut body = serde_json::json!({
-        "conflicted_copy_of": copy.id,
+        "conflicted_copy_of": original,
         "id": copy_id,
         "type": copy.r#type,
         "properties": copy.properties,
@@ -282,6 +369,8 @@ pub(crate) enum Answered {
     Again,
     /// The copy the server wrote, settled here.
     Copied,
+    /// Kept blocked `server_restored` on the base the answer gave, settled here.
+    Rebased,
 }
 
 pub(crate) fn answered(
@@ -301,6 +390,21 @@ pub(crate) fn answered(
         return Ok(Answered::Ordinary);
     }
     let code = answer.code.as_str();
+    if row.kind == WriteKind::UpdateEdge {
+        let conn = core.conn()?;
+        match (recovery.phase, answer.status, code) {
+            // `device/restored-edge-gone`.
+            (Phase::Kept, 404, "edge_not_found") => {
+                store::restored::set_phase(&conn, &row.id, Phase::Gone)?;
+                return Ok(Answered::Blocked);
+            }
+            // `device/restored-edge-gone-occupied`.
+            (Phase::Gone, 409, "id_reused") | (Phase::Gone, 400, "edge_constraint_violation") => {
+                return Ok(Answered::Blocked);
+            }
+            _ => {}
+        }
+    }
     if recovery.copy.is_none() {
         return lifecycle_or_edge(core, http, stop, row, answer, code);
     }
@@ -327,7 +431,10 @@ pub(crate) fn answered(
         }
         (Phase::Create, false, 409, "item_exists" | "id_reused")
         | (Phase::Create, false, 403, "type_not_permitted") => {
-            set(Phase::Occupied)?;
+            let found = (code == "item_exists")
+                .then(|| existing_id(&answer.body))
+                .flatten();
+            store::restored::set_occupied(&conn, &row.id, found.as_deref())?;
             Ok(Answered::Blocked)
         }
         (Phase::Copy, false, 409, "id_reused") => {
@@ -347,6 +454,16 @@ pub(crate) fn answered(
     }
 }
 
+fn existing_id(body: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .get("error")?
+        .get("details")?
+        .get("existing_id")?
+        .as_str()
+        .map(str::to_string)
+}
+
 fn again(conn: &Connection, row: &QueuedWrite) -> Result<Answered> {
     store::restored::send_afresh(conn, &row.id)?;
     Ok(Answered::Again)
@@ -361,12 +478,15 @@ fn copied(
     recovery: &Recovery,
     answer: &Answer,
 ) -> Result<()> {
-    let original = recovery
-        .copy
-        .as_ref()
-        .map(|copy| read_item(http, stop, &copy.id))
-        .transpose()?
-        .flatten();
+    let elsewhere = recovery
+        .found_id
+        .as_deref()
+        .filter(|found| recovery.copy.as_ref().is_some_and(|copy| copy.id != *found));
+    let original = match (elsewhere, &recovery.copy) {
+        (Some(found), _) => read_item(http, stop, found)?,
+        (None, Some(copy)) => read_item(http, stop, &copy.id)?,
+        (None, None) => None,
+    };
     let written: Option<WireItem> = serde_json::from_str::<serde_json::Value>(&answer.body)
         .ok()
         .and_then(|body| serde_json::from_value(body.get("item")?.clone()).ok());
@@ -402,6 +522,9 @@ fn copied(
     }
     if let Some(original) = &original {
         store::take_server_item(&tx, original, None, &catalog)?;
+    }
+    if let (Some(_), Some(copy)) = (elsewhere, &recovery.copy) {
+        store::forget_item(&tx, &copy.id)?;
     }
     store::restored::forget_recovery(&tx, &row.id)?;
     tx.commit()?;
@@ -442,41 +565,78 @@ fn lifecycle_or_edge(
     }
     let current = serde_json::from_str::<serde_json::Value>(&answer.body)
         .ok()
-        .and_then(|body| body.get("details")?.get("current").cloned());
-    let conn = core.conn()?;
+        .and_then(|body| body.get("current").cloned());
     if lifecycle {
         let item =
             match current.and_then(|current| serde_json::from_value::<WireItem>(current).ok()) {
                 Some(item) => Some(item),
                 None => match row.item_id.as_deref() {
-                    Some(id) => {
-                        drop(conn);
-                        let read = read_item(http, stop, id)?;
-                        return rebase_lifecycle(core, row, read.as_ref());
-                    }
+                    Some(id) => read_item(http, stop, id)?,
                     None => None,
                 },
             };
-        drop(conn);
-        return rebase_lifecycle(core, row, item.as_ref());
+        return rebase_lifecycle(core, row, answer, item.as_ref());
     }
-    if let Some(edge) =
+    let Some(edge) =
         current.and_then(|current| serde_json::from_value::<crate::wire::WireEdge>(current).ok())
-    {
-        store::set_base(&conn, &row.id, edge.version, Some(&edge.fingerprint()))?;
-        store::restored::set_rebased(&conn, &row.id)?;
-    }
-    Ok(Answered::Blocked)
+    else {
+        return Ok(Answered::Blocked);
+    };
+    rebased(core, row, answer, |tx| {
+        store::set_base(tx, &row.id, edge.version, Some(&edge.fingerprint()))?;
+        let mut body = row.body.clone();
+        if let Some(object) = body.as_object_mut() {
+            object.remove("fingerprint");
+            if object.contains_key("version") {
+                object.insert("version".into(), edge.version.into());
+            }
+        }
+        store::set_payload(tx, &row.id, &body.to_string())
+    })
 }
 
-fn rebase_lifecycle(core: &Core, row: &QueuedWrite, item: Option<&WireItem>) -> Result<Answered> {
+// The new base and the blocked verdict are one step, so the drain never settles a write it no longer holds as sent.
+fn rebased(
+    core: &Core,
+    row: &QueuedWrite,
+    answer: &Answer,
+    rebase: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<Answered> {
+    let mut conn = core.conn()?;
+    let tx = conn.transaction()?;
+    rebase(&tx)?;
+    store::restored::set_rebased(&tx, &row.id)?;
+    store::record_verdict(
+        &tx,
+        &row.id,
+        &store::Answered {
+            verdict: crate::model::Verdict::Blocked,
+            reason: Some(BLOCKED.as_str()),
+            answer: Some(&answer.body),
+            conflicted_copy_id: None,
+        },
+    )?;
+    tx.commit()?;
+    Ok(Answered::Rebased)
+}
+
+fn rebase_lifecycle(
+    core: &Core,
+    row: &QueuedWrite,
+    answer: &Answer,
+    item: Option<&WireItem>,
+) -> Result<Answered> {
     let Some(item) = item else {
         return Ok(Answered::Blocked);
     };
-    let conn = core.conn()?;
-    store::set_base(&conn, &row.id, item.version, item.fingerprint().as_deref())?;
+    rebased(core, row, answer, |tx| rebase_lifecycle_in(tx, row, item))
+}
+
+fn rebase_lifecycle_in(conn: &Connection, row: &QueuedWrite, item: &WireItem) -> Result<()> {
+    store::set_base(conn, &row.id, item.version, item.fingerprint().as_deref())?;
     let mut body = row.body.clone();
     if let Some(object) = body.as_object_mut() {
+        object.remove("fingerprint");
         if object.contains_key("from") {
             object.insert("from".into(), item.state.clone().into());
         }
@@ -484,9 +644,7 @@ fn rebase_lifecycle(core: &Core, row: &QueuedWrite, item: Option<&WireItem>) -> 
             object.insert("version".into(), item.version.into());
         }
     }
-    store::set_payload(&conn, &row.id, &body.to_string())?;
-    store::restored::set_rebased(&conn, &row.id)?;
-    Ok(Answered::Blocked)
+    store::set_payload(conn, &row.id, &body.to_string())
 }
 
 /// The reason a blocked recovery write carries.

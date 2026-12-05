@@ -300,6 +300,10 @@ pub(super) fn address<'a>(
             Shape::Item,
         )),
         WriteKind::CreateEdge => to(Method::Post, vec!["edges".into()], Shape::Edge),
+        // `device/restored-edge-gone`.
+        WriteKind::UpdateEdge if named.recovery == Some(Phase::Gone) => {
+            to(Method::Post, vec!["edges".into()], Shape::Edge)
+        }
         WriteKind::UpdateEdge => to(
             Method::Patch,
             vec!["edges".into(), edge_id()?.into()],

@@ -555,6 +555,7 @@ pub fn rebase(conn: &Connection, id: &str, version: i64) -> Result<(), CoreError
     let mut payload: Value = serde_json::from_str(&payload_of(conn, id)?)?;
     if let Some(body) = payload.as_object_mut() {
         body.insert("version".into(), Value::from(version));
+        body.remove("fingerprint");
     }
     let fingerprint = match super::queue::queued_write(conn, id)? {
         Some(row) => base_fingerprint_of(conn, &row, version)?,

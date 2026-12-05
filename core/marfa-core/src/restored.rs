@@ -460,6 +460,23 @@ impl Lost {
         }
     }
 
+    pub(crate) fn removing(server: Item) -> Self {
+        Self {
+            items: vec![LostItem::Remove(server)],
+            ..Self::creating(Vec::new())
+        }
+    }
+
+    pub(crate) fn updating_edge(held: Edge, server: Edge) -> Self {
+        Self {
+            edges: vec![LostEdge::Update {
+                held,
+                server: Box::new(server),
+            }],
+            ..Self::creating(Vec::new())
+        }
+    }
+
     pub(crate) fn creating(items: Vec<Item>) -> Self {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),

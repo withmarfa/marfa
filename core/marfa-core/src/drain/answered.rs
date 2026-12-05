@@ -55,6 +55,11 @@ impl Walk<'_> {
                 pass.report.answered += 1;
                 return Ok(Err(Flow::Next));
             }
+            crate::recovery::Answered::Rebased => {
+                self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
+                pass.report.answered += 1;
+                return Ok(Err(Flow::Next));
+            }
             crate::recovery::Answered::Ordinary | crate::recovery::Answered::Blocked => {}
         }
         let class = if matches!(recovered, crate::recovery::Answered::Blocked) {

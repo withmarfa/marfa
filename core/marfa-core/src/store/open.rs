@@ -192,6 +192,7 @@ CREATE TABLE recoveries (
   item_id TEXT NOT NULL,
   copy TEXT,
   copy_id TEXT NOT NULL,
+  found_id TEXT,
   phase TEXT NOT NULL CHECK (
     phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
   ),

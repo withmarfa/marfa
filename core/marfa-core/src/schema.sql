@@ -123,13 +123,15 @@ CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered
 
 -- A write recovery queued, kept for its release: `copy` is the item as the
 -- copy held it, for a content write, `copy_id` the ID a conflicted copy takes,
--- `phase` what the release sends next, and `rebased` where its base is another
--- writer's change the person has not seen.
+-- `found_id` the item a refused recreate named, `phase` what the release
+-- sends next, and `rebased` where its base is another writer's change the
+-- person has not seen.
 CREATE TABLE IF NOT EXISTS recoveries (
   write_id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,
   copy TEXT,
   copy_id TEXT NOT NULL,
+  found_id TEXT,
   phase TEXT NOT NULL CHECK (
     phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
   ),

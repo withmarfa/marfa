@@ -424,3 +424,399 @@ fn an_edit_refused_for_what_the_server_holds_stays_blocked_and_goes_as_a_copy_un
     assert_eq!(posts.len(), 1, "{:?}", server.paths());
     assert_ne!(posts[0].2, patches[0].2);
 }
+
+const OTHER: &str = "01a1f3ff-ea0f-7520-83bc-0e845f473eee";
+const EDGE: &str = "01a1f3ff-ea0f-7520-83bc-0e845f473eef";
+
+fn edge_door() -> String {
+    format!("/edges/{EDGE}")
+}
+
+fn edge_wire(version: i64, note: &str) -> Value {
+    json!({
+        "id": EDGE, "from_id": ITEM, "to_id": OTHER, "edge_type": "references",
+        "properties": { "note": note }, "version": version,
+        "created_at": AT, "updated_at": AT,
+    })
+}
+
+fn edge(version: i64, note: &str) -> crate::model::Edge {
+    let wire: crate::wire::WireEdge = serde_json::from_value(edge_wire(version, note)).unwrap();
+    crate::model::Edge {
+        id: wire.id,
+        from_id: wire.from_id,
+        to_id: wire.to_id,
+        edge_type: wire.edge_type,
+        properties: wire.properties,
+        version: wire.version,
+        created_at: wire.created_at,
+        updated_at: wire.updated_at,
+    }
+}
+
+fn edge_print(version: i64, note: &str) -> String {
+    edge(version, note).fingerprint()
+}
+
+/// A copy that held the edge with `held` where the server, when compared, held it with `at_compare`: one recovery edit, blocked `server_restored`.
+fn kept_edge(server: &Scripted, held: &str, at_compare: &str) -> (Arc<Core>, String) {
+    let core = copy(server);
+    holding_a_catalog(&core);
+    {
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        for (id, title) in [(ITEM, "from"), (OTHER, "to")] {
+            let mut ends = wire(1, title, "active");
+            ends["id"] = id.into();
+            store::put_server_item(
+                &conn,
+                &serde_json::from_value(ends).unwrap(),
+                Some(&[]),
+                &catalog,
+            )
+            .unwrap();
+        }
+        store::put_server_edge(&conn, &edge(2, held).as_wire()).unwrap();
+        crate::restored::keep(
+            &conn,
+            &catalog,
+            Some(crate::restored::Lost::updating_edge(
+                edge(2, held),
+                edge(1, at_compare),
+            )),
+        )
+        .unwrap();
+    }
+    let queue = core.queue().unwrap();
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert_eq!(queue[0].kind, WriteKind::UpdateEdge);
+    assert_eq!(
+        queue[0].blocked_reason(),
+        Some(BlockedReason::ServerRestored)
+    );
+    let id = queue[0].id.clone();
+    (core, id)
+}
+
+fn edge_written(status: u16, version: i64, note: &str) -> Answer {
+    certified(scripted::json(
+        status,
+        &json!({ "edge": edge_wire(version, note) }).to_string(),
+    ))
+}
+
+#[test]
+fn an_edge_update_answered_gone_stays_blocked_and_goes_as_a_create_of_the_edge_on_release() {
+    let server = Scripted::start();
+    let (core, write) = kept_edge(&server, "mine", "base");
+    server.on(
+        &edge_door(),
+        vec![
+            certified(scripted::refusal(404, "edge_not_found")),
+            edge_written(200, 1, "mine"),
+        ],
+    );
+    server.on("/edges", vec![edge_written(201, 1, "mine")]);
+
+    assert!(core.release(&write).unwrap());
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into())),
+        "the person's edge is kept, not dropped"
+    );
+    assert!(sent(&server, "POST", "/edges").is_empty());
+    assert!(core.release(&write).unwrap());
+    core.drain().unwrap();
+
+    let patches = sent(&server, "PATCH", &edge_door());
+    assert_eq!(patches.len(), 1, "{:?}", server.paths());
+    assert_eq!(patches[0].1["fingerprint"], edge_print(1, "base"));
+    let posts = sent(&server, "POST", "/edges");
+    assert_eq!(posts.len(), 1, "{:?}", server.paths());
+    let (_, body, key) = &posts[0];
+    assert_eq!(body["id"], EDGE);
+    assert_eq!(body["from_id"], ITEM);
+    assert_eq!(body["to_id"], OTHER);
+    assert_eq!(body["edge_type"], "references");
+    assert_eq!(body["properties"]["note"], "mine");
+    assert_ne!(key, &patches[0].2, "the create goes under a fresh key");
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Accepted));
+}
+
+#[test]
+fn an_edge_made_again_where_another_edge_holds_its_place_or_id_stays_blocked() {
+    for (status, code) in [(409, "id_reused"), (400, "edge_constraint_violation")] {
+        let server = Scripted::start();
+        let (core, write) = kept_edge(&server, "mine", "base");
+        server.on(
+            &edge_door(),
+            vec![certified(scripted::refusal(404, "edge_not_found"))],
+        );
+        server.on("/edges", vec![certified(scripted::refusal(status, code))]);
+
+        core.release(&write).unwrap();
+        core.drain().unwrap();
+        core.release(&write).unwrap();
+        core.drain().unwrap();
+
+        assert_eq!(sent(&server, "POST", "/edges").len(), 1, "{code}");
+        assert_eq!(
+            verdict(&core, &write),
+            (Some(Verdict::Blocked), Some("server_restored".into())),
+            "{code}"
+        );
+        assert_eq!(
+            core.get_edge(EDGE).unwrap().unwrap().properties["note"],
+            "mine",
+            "{code}: the person's edge stays in the copy"
+        );
+    }
+}
+
+#[test]
+fn an_edge_another_writer_changed_records_its_base_and_is_left_out_of_a_release_of_every_write() {
+    let server = Scripted::start();
+    let (core, write) = kept_edge(&server, "mine", "base");
+    let conflict = certified(scripted::json(
+        409,
+        &json!({ "error": { "code": "version_conflict", "message": "scripted" },
+                 "current": edge_wire(3, "theirs") })
+        .to_string(),
+    ));
+    server.on(&edge_door(), vec![conflict, edge_written(200, 4, "mine")]);
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into()))
+    );
+    assert_eq!(
+        core.release_reason(BlockedReason::ServerRestored).unwrap(),
+        0,
+        "a release of every blocked write sends nothing over another writer's change"
+    );
+    core.drain().unwrap();
+    assert_eq!(sent(&server, "PATCH", &edge_door()).len(), 1);
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    let patches = sent(&server, "PATCH", &edge_door());
+    assert_eq!(patches.len(), 2, "{:?}", server.paths());
+    assert_eq!(patches[1].1["version"], 3);
+    assert_eq!(patches[1].1["fingerprint"], edge_print(3, "theirs"));
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Accepted));
+}
+
+#[test]
+fn a_removal_another_writer_changed_the_item_under_is_left_out_of_a_release_of_every_write() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    holding_a_catalog(&core);
+    {
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        store::put_server_item(&conn, &item(1, "base").as_wire(), Some(&[]), &catalog).unwrap();
+        crate::restored::keep(
+            &conn,
+            &catalog,
+            Some(crate::restored::Lost::removing(item(1, "base"))),
+        )
+        .unwrap();
+    }
+    let queue = core.queue().unwrap();
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    let write = queue[0].id.clone();
+    let door = match queue[0].kind {
+        WriteKind::TrashNamedItem => "/items/trash-named".to_string(),
+        WriteKind::TransitionItem => format!("{}/transition", door()),
+        other => panic!("a removal is kept as {other:?}"),
+    };
+    let conflict = certified(scripted::json(
+        409,
+        &json!({ "error": { "code": "version_conflict", "message": "scripted" },
+                 "current": wire(3, "theirs", "active") })
+        .to_string(),
+    ));
+    server.on(&door, vec![conflict, read(4, "theirs", "trashed")]);
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into()))
+    );
+    assert_eq!(
+        core.release_reason(BlockedReason::ServerRestored).unwrap(),
+        0,
+        "a release of every blocked write sends nothing over another writer's change"
+    );
+    core.drain().unwrap();
+    assert_eq!(sent(&server, "POST", &door).len(), 1);
+
+    core.release(&write).unwrap();
+    let _ = core.drain();
+    let posts = sent(&server, "POST", &door);
+    assert_eq!(posts.len(), 2, "{:?}", server.paths());
+    let (query, body, key) = &posts[1];
+    let named = format!("{} {body}", query.replace("%3A", ":"));
+    assert!(
+        named.contains(&print("theirs")),
+        "the release names the base the answer gave: {named}"
+    );
+    assert!(
+        !named.contains(&print("base")),
+        "and not the old one: {named}"
+    );
+    assert_ne!(key, &posts[0].2);
+}
+
+const FOUND: &str = "01a1f3ff-ea0f-7520-83bc-0e845f473ef0";
+
+fn exists(id: &str) -> Answer {
+    certified(scripted::json(
+        409,
+        &json!({ "error": { "code": "item_exists", "message": "scripted",
+                            "details": { "existing_id": id, "matched_by": "source_id" } } })
+        .to_string(),
+    ))
+}
+
+fn read_found(version: i64, title: &str, state: &str) -> Answer {
+    let mut found = wire(version, title, state);
+    found["id"] = FOUND.into();
+    certified(scripted::json(
+        200,
+        &json!({ "item": found, "metadata": { "tags": [] }, "listed": true }).to_string(),
+    ))
+}
+
+#[test]
+fn a_recreate_refused_for_an_item_that_holds_its_id_or_key_stays_blocked() {
+    for (refusal, code) in [
+        (exists(FOUND), "item_exists"),
+        (certified(scripted::refusal(409, "id_reused")), "id_reused"),
+        (
+            certified(scripted::refusal(403, "type_not_permitted")),
+            "type_not_permitted",
+        ),
+    ] {
+        let server = Scripted::start();
+        let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+        server.on(
+            &door(),
+            vec![certified(scripted::refusal(404, "item_not_found"))],
+        );
+        server.on("/items", vec![refusal]);
+
+        core.release(&write).unwrap();
+        core.drain().unwrap();
+
+        let posts = sent(&server, "POST", "/items");
+        assert_eq!(posts.len(), 1, "{code}: {:?}", server.paths());
+        assert_eq!(posts[0].1["mode"], "create_only", "{code}");
+        assert_eq!(
+            verdict(&core, &write),
+            (Some(Verdict::Blocked), Some("server_restored".into())),
+            "{code}: the person's work is neither dropped nor laid on that item"
+        );
+        assert_eq!(
+            core.get(ITEM).unwrap().unwrap().properties["title"],
+            "mine",
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_recreate_refused_id_reused_is_tried_again_and_stays_blocked_while_no_item_can_be_read() {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+    server.on(
+        &door(),
+        vec![certified(scripted::refusal(404, "item_not_found"))],
+    );
+    server.on(
+        "/items",
+        vec![certified(scripted::refusal(409, "id_reused"))],
+    );
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+
+    let posts = sent(&server, "POST", "/items");
+    assert_eq!(posts.len(), 2, "{:?}", server.paths());
+    assert!(posts.iter().all(|post| post.1["id"] == ITEM
+        && post.1["mode"] == "create_only"
+        && post.1.get("conflicted_copy_of").is_none()));
+    assert_ne!(posts[0].2, posts[1].2, "the second goes under a fresh key");
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into()))
+    );
+}
+
+#[test]
+fn a_release_after_item_exists_compares_the_item_it_named_and_keeps_a_copy_beside_it() {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+    server.on(
+        &door(),
+        vec![certified(scripted::refusal(404, "item_not_found"))],
+    );
+    server.on(
+        &format!("/items/{FOUND}"),
+        vec![read_found(5, "theirs", "active")],
+    );
+    let copy = copy_id(&core, &write);
+    server.on("/items", vec![exists(FOUND), copy_written(&copy)]);
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+
+    let posts = sent(&server, "POST", "/items");
+    assert_eq!(posts.len(), 2, "{:?}", server.paths());
+    assert_eq!(posts[1].1["conflicted_copy_of"], FOUND);
+    assert_eq!(posts[1].1["id"], copy);
+    assert_eq!(posts[1].1["properties"]["title"], "mine");
+    assert!(sent(&server, "PATCH", &format!("/items/{FOUND}")).is_empty());
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Conflicted));
+    assert_eq!(
+        core.get(FOUND).unwrap().unwrap().properties["title"],
+        "theirs"
+    );
+    assert!(
+        core.get(ITEM).unwrap().is_none(),
+        "the restored server holds nothing at the copy's own ID"
+    );
+}
+
+#[test]
+fn a_release_after_item_exists_withdraws_the_work_where_the_item_named_holds_its_content() {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+    server.on(
+        &door(),
+        vec![certified(scripted::refusal(404, "item_not_found"))],
+    );
+    server.on(
+        &format!("/items/{FOUND}"),
+        vec![read_found(5, "mine", "active")],
+    );
+    server.on("/items", vec![exists(FOUND)]);
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+
+    assert_eq!(sent(&server, "POST", "/items").len(), 1);
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Accepted));
+    assert_eq!(core.get(FOUND).unwrap().unwrap().version, 5);
+    assert!(core.get(ITEM).unwrap().is_none());
+}
