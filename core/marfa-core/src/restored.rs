@@ -890,11 +890,13 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             .collect()
     };
     let mut created: HashMap<String, String> = HashMap::new();
+    let mut made_print: HashMap<String, Option<String>> = HashMap::new();
     for item in &lost.items {
         match item {
             LostItem::Create(held) => {
                 let create = keep_create(tx, catalog, held, &bytes_of(held), &mut kept)?;
                 created.insert(held.id.clone(), create);
+                made_print.insert(held.id.clone(), held.fingerprint());
             }
             LostItem::Update {
                 held,
@@ -923,6 +925,7 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             LostEdge::Create(held) => {
                 let create = keep_edge_create(tx, held)?;
                 edge_created.insert(held.id.clone(), create.clone());
+                made_print.insert(held.id.clone(), Some(held.fingerprint()));
                 kept.push(create);
             }
             LostEdge::Update { held, server } => {
@@ -992,7 +995,13 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             _ => false,
         };
         if over_create && row.base_version.is_some() {
-            store::rebase(tx, &row.id, 1)?;
+            let print = row
+                .edge_id
+                .as_ref()
+                .filter(|_| row.kind == WriteKind::UpdateEdge)
+                .or(row.item_id.as_ref())
+                .and_then(|made| made_print.get(made).cloned().flatten());
+            store::rebase(tx, &row.id, 1, print.as_deref())?;
         }
         if refused_missing {
             kept.push(row.id);

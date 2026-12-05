@@ -282,7 +282,7 @@ impl Core {
         // With its base gone, nothing tells a property it left out from one
         // added since, so it goes as a merge and clears only what it names.
         store::merge_properties(&tx, id)?;
-        store::move_edit(&tx, id, held.version, None)?;
+        store::move_edit_printed(&tx, id, held.version, None, held.fingerprint().as_deref())?;
         store::release(&tx, id)?;
         hydrate::lay_queue_over(
             &tx,

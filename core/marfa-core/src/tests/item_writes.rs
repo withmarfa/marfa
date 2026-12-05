@@ -457,3 +457,53 @@ fn the_note_of_a_trash_that_named_an_item_alone_ends_with_the_next_trash_or_rest
         "the note stayed on the id the item left behind"
     );
 }
+
+#[test]
+fn a_folder_s_edit_moved_onto_a_version_of_unknown_fingerprint_keeps_the_base_it_recorded() {
+    let core = clearing_copy();
+    store::meta_set(
+        &core.conn().unwrap(),
+        crate::folder::settings_file::META_FOLDER,
+        "folder",
+    )
+    .unwrap();
+    let queued = core.update_item("row", &clear(3, &["notes"])).unwrap();
+    let conn = core.conn().unwrap();
+    let recorded = store::base_fingerprint(&conn, &queued.id).unwrap();
+    assert!(
+        recorded.is_some(),
+        "the edit recorded no fingerprint to keep"
+    );
+
+    store::move_edit(&conn, &queued.id, 5, None).unwrap();
+
+    let row = store::queued_write(&conn, &queued.id).unwrap().unwrap();
+    assert_eq!(
+        (
+            row.base_version,
+            store::base_fingerprint(&conn, &queued.id).unwrap()
+        ),
+        (Some(3), recorded),
+        "the edit went on a version it cannot prove, with no fingerprint"
+    );
+    let body: Value = serde_json::from_str(&store::payload_of(&conn, &queued.id).unwrap()).unwrap();
+    assert_eq!(body["version"], 3);
+}
+
+#[test]
+fn an_edit_moved_onto_the_version_an_answer_gave_names_that_answer_s_fingerprint() {
+    let core = clearing_copy();
+    let queued = core.update_item("row", &clear(3, &["notes"])).unwrap();
+    let conn = core.conn().unwrap();
+
+    store::move_edit_printed(&conn, &queued.id, 5, None, Some("1:the-answer-at-5")).unwrap();
+
+    let row = store::queued_write(&conn, &queued.id).unwrap().unwrap();
+    assert_eq!(row.base_version, Some(5));
+    assert_eq!(
+        store::base_fingerprint(&conn, &queued.id)
+            .unwrap()
+            .as_deref(),
+        Some("1:the-answer-at-5")
+    );
+}

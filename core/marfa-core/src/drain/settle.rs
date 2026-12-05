@@ -24,6 +24,8 @@ pub(super) struct AnsweredAt<'a> {
     pub(super) version: i64,
     pub(super) item: Option<&'a WireItem>,
     pub(super) made: Option<i64>,
+    /// The fingerprint of `version`, as the answer gave it.
+    pub(super) print: Option<String>,
 }
 
 /// Behind a create, only edits based on 0 move: the placeholder an unanswered create holds, which the server never mints. A create acknowledged as a repeat answers the row as it stands now, so the edits behind it go on 1.
@@ -101,7 +103,8 @@ pub(super) fn move_edits_behind(
             _ => return Ok(()),
         };
         let onto = at.item.filter(|_| to == version);
-        store::move_edit(conn, &id, to, onto.map(|item| &item.properties))?;
+        let print = at.print.as_deref().filter(|_| to == version);
+        store::move_edit_printed(conn, &id, to, onto.map(|item| &item.properties), print)?;
     }
     Ok(())
 }
@@ -259,7 +262,12 @@ fn move_deletes_behind(
             false
         };
         if own_create || unchanged {
-            store::rebase(conn, &id, answered.version)?;
+            store::rebase(
+                conn,
+                &id,
+                answered.version,
+                answered.fingerprint().as_deref(),
+            )?;
         }
     }
     Ok(())
@@ -294,9 +302,10 @@ pub(super) fn move_edits_back(conn: &rusqlite::Connection, row: &QueuedWrite) ->
     let Some(subject) = row.subject_id() else {
         return Ok(());
     };
+    let print = store::base_fingerprint(conn, &row.id)?;
     for (id, base) in store::edits_behind(conn, row, subject)? {
         if let Some(back) = back_to(conn, row, &id, base)? {
-            store::move_edit(conn, &id, back, None)?;
+            store::move_edit_printed(conn, &id, back, None, print.as_deref())?;
         }
     }
     Ok(())
@@ -699,6 +708,7 @@ pub(super) fn settle_success(
                             version: parsed.edge.version,
                             item: None,
                             made,
+                            print: Some(parsed.edge.fingerprint()),
                         },
                     )?;
                 }
@@ -780,6 +790,7 @@ pub(super) fn land_item_answer(
             version: parsed.item.version,
             item: Some(&parsed.item),
             made,
+            print: parsed.item.fingerprint(),
         },
     )?;
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
