@@ -1686,7 +1686,7 @@ When a device fills a copy in place because its cursor aged out (`device/expire-
 
 **Reason:** a write the stream showed retires its answer, so what is left of it is the version and fingerprint of the device's last write to each item, which the device keeps for the fixed 30 days of `device/receipt-keeps-base`. A write this device made more than 30 days before is not checked. A server restored to before that write, on which another writer then reached a later version, gives the fill a later version and time with no sign of the write, and a fill that took it would drop the person's work with nothing queued (`device/restored-refused-older` sees only an earlier row). An item whose copy holds another writer's version holds nothing of the person's, so the check passes over it, and a version thinned from the server's history keeps nothing blocked that the person did not write. An item another writer moved on from the copy's version holds that version in its history, so it is taken and nothing is kept; one whose history was thinned past it is kept as `device/restored-same-content` keeps it, and the person decides. The device reads the history only of such an item that the fill brings at another version or fingerprint than the copy holds.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › puts back an edit the stream showed where another writer moved the item on after the restore and the log aged past the copy's cursor`, `› takes an item whose history holds this device's edit when the log aged past the copy's cursor, and keeps nothing`.
 
 ### `device/restored-kept-refused`
 
@@ -1906,7 +1906,7 @@ When a person releases a write queued under `device/restored-kept` for an edge t
 
 **Reason:** the person releases the write against the edge the device showed them, so a change to the edge since is refused (`edges/update-fingerprint`, `edges/delete-fingerprint`) rather than overwritten.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps an edge update blocked on the edge another writer changed since, leaves it out of a release of every blocked write, and sends it on that edge when released alone`, `› keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release`.
 
 ### `device/restored-edge-changed`
 
@@ -1914,7 +1914,7 @@ If the server answers a write released under `device/restored-edge-release` `409
 
 **Reason:** the edge changed after the person inspected it, and an edge has no history to merge against, so the person decides again.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps an edge update blocked on the edge another writer changed since, leaves it out of a release of every blocked write, and sends it on that edge when released alone`.
 
 ### `device/restored-edge-changed-base`
 
@@ -1922,7 +1922,7 @@ When the server answers a write released under `device/restored-edge-release` `4
 
 **Reason:** a release that named the old base again would be refused the same way on every release. The recorded base is the edge the person is shown and decides on, so a release of it lands only on that edge.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps an edge update blocked on the edge another writer changed since, leaves it out of a release of every blocked write, and sends it on that edge when released alone`.
 
 ### `device/restored-edge-gone`
 
@@ -1930,7 +1930,7 @@ If the server answers `404 edge_not_found` to an update released under `device/r
 
 **Reason:** another writer removed the edge after the person inspected it, and an update of an edge the server does not hold is refused whatever it names, so the person's edge would be lost. The next release puts it back as a new edge, which the person can withdraw. A released delete answered `404` has done what the person asked.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release`.
 
 ### `device/restored-edge-gone-occupied`
 
@@ -1938,7 +1938,7 @@ If the server answers `409 id_reused` or `400 edge_constraint_violation` to a cr
 
 **Reason:** an edge the key may not read holds the ID, or another writer's edge now holds the triple or the place the edge would take, and the device has not compared the person's work with it, so it neither drops the work nor lays it on that edge. The writes stay blocked until the person withdraws them, as a recreated item does (`device/restored-original-occupied`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps an edge made again blocked where another writer's edge now joins the same items`.
 
 ### `device/restored-release-same`
 
@@ -1962,7 +1962,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** the server merges the edit against the base it holds (`versions/base-fingerprint-match`), so a field only one side changed takes that side's value. The edit carries the change of every kept write, so it names the base of the earliest, not the outcome an earlier write answered that each later write names when it is sent in turn (`device/receipt-dependent-base`). A field both sides changed is refused with `409 version_conflict` (`versions/stale-collision`) whatever its type's `merge_policy`, so that neither side's value is lost to a `last_writer_wins` resolution. This is the one update a drain sends without `conflict=auto` (`queue-and-verdicts/update-asks-auto`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › sends a merge of an edit the restored server lost without asking the server to resolve`.
 
 ### `device/restored-release-collision`
 
@@ -2010,7 +2010,7 @@ When a person releases the writes queued under `device/restored-kept` for an ite
 
 **Reason:** there is no original to keep the person's work beside, and a create under the ID the copy held is the item itself, so it needs no link. Another writer can put an item at the ID or the natural key between the read and the create, and a create without the mode would be acknowledged with that item and write none of the person's content (`items/create-repeat`). Under `create_only` the server refuses it instead (`items/create-only-id`, `items/create-only-source`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`.
 
 ### `device/restored-original-occupied`
 
@@ -2018,7 +2018,7 @@ If the server answers a create `device/restored-original-absent` sends `409 item
 
 **Reason:** an item now holds the ID or the natural key, and the device has not compared the person's work with it, so it neither withdraws the work nor lays it on that item.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`.
 
 ### `device/restored-original-found`
 
@@ -2026,7 +2026,7 @@ When a person releases again writes kept blocked under `device/restored-original
 
 **Reason:** the item there is compared as any original is, so content it already holds is withdrawn and other content is kept beside it. An item in the bin takes no edit, so the work goes beside it as a copy (`versions/copy-asked-in-bin`). A read that finds no item sends the release down `device/restored-original-absent` again; where an item the key may not read holds the ID, that create is refused `409 id_reused` again and the writes stay blocked until the person withdraws them, because no copy can be asked for beside an original the key cannot read (`versions/copy-asked-missing`).
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`.
 
 ### `device/conflicted-copy-door`
 
@@ -2114,7 +2114,7 @@ If the server answers `409 version_conflict` or `409 state_conflict` to a write 
 
 **Reason:** another writer changed the item's content or state after the person inspected it, so the person decides again on what the server now holds, and a removal or a move the person made is never refused and dropped.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a removal blocked on the item another writer changed since, leaves it out of a release of every blocked write, and sends it on that item when released alone`.
 
 ### `device/restored-lifecycle-changed-base`
 
@@ -2122,7 +2122,7 @@ When the server answers `409 version_conflict` or `409 state_conflict` to a writ
 
 **Reason:** a release that named the old state, version and fingerprint again would be refused the same way on every release. The recorded base is the item the person is shown and decides on, so a release of it lands only on that item. A `state_conflict` carries no item (`items/transition-from-details`, `items/trash-named-from`), so the device reads it. A restore of an item that another writer already brought back out of the bin is refused as a restore of a live item (`items/restore-live`), and the person decides on the item as it now stands.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › keeps a removal blocked on the item another writer changed since, leaves it out of a release of every blocked write, and sends it on that item when released alone`.
 
 ### `device/restored-rows-release`
 
@@ -2194,7 +2194,7 @@ When a person releases every blocked write at once, a device MUST NOT send an ed
 
 **Reason:** that base is another writer's change, which the person has not yet inspected, so only a release of that edge, row or item by the person sends a write over it. Releasing every blocked write at once is a choice to send the person's work, not to replace what another writer changed independently.
 
-**Tests:** `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`.
+**Tests:** `device/server-restored-live.test.ts › keeps a released row write blocked on the row another writer changed since, and sends it again on that row only when released alone`, `device/server-restored-live.test.ts › keeps an edge update blocked on the edge another writer changed since, leaves it out of a release of every blocked write, and sends it on that edge when released alone`, `› keeps a removal blocked on the item another writer changed since, leaves it out of a release of every blocked write, and sends it on that item when released alone`.
 
 ### `device/restored-release-fresh-key`
 

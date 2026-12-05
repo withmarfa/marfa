@@ -2341,7 +2341,10 @@ describe("a blocked write a later accepted edit covers", () => {
             (request) =>
               answers.created(
                 wireItem({
-                  ...(JSON.parse(request.body) as Record<string, never>),
+                  ...(JSON.parse(request.body) as {
+                    id: string;
+                    properties: Record<string, unknown>;
+                  }),
                   version: 1,
                 }),
               ),

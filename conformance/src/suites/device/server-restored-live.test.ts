@@ -64,6 +64,13 @@ interface World {
   sent: string[];
   /** Each row write sent, as `POST <path>`, its body and its key. */
   rowWrites: { line: string; body: unknown; key: string | undefined }[];
+  /** Each request other than a read, as `<method> <path>`, with its query, body and key. */
+  writes: {
+    line: string;
+    query: URLSearchParams;
+    body: Record<string, unknown>;
+    key: string | undefined;
+  }[];
   /** A device of its own on this world's proxy, under `key`. */
   deviceWith(key: string, label: string): CliDevice;
   /** A key that may only `write` each type named. */
@@ -77,6 +84,14 @@ type Instead = (
   method: string,
   path: string,
 ) => { status: number; body: unknown } | undefined;
+
+function asJson(body: Buffer): Record<string, unknown> {
+  try {
+    return JSON.parse(body.toString("utf8")) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
 
 async function world(
   label: string,
@@ -92,6 +107,7 @@ async function world(
   let contract: string | null = null;
   const sent: string[] = [];
   const rowWrites: World["rowWrites"] = [];
+  const writes: World["writes"] = [];
   const listener = createServer((request, response) => {
     void (async () => {
       const method = request.method ?? "";
@@ -100,6 +116,13 @@ async function world(
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks);
+      if (method !== "GET")
+        writes.push({
+          line: `${method} ${path}`,
+          query: new URLSearchParams((request.url ?? "").split("?")[1] ?? ""),
+          body: asJson(body),
+          key: request.headers["idempotency-key"] as string | undefined,
+        });
       if (method === "POST" && path.endsWith("/rows"))
         rowWrites.push({
           line: `${method} ${path}`,
@@ -182,6 +205,7 @@ async function world(
     device,
     sent,
     rowWrites,
+    writes,
     deviceWith: (key, named) =>
       new CliDevice({
         binary: requireBinary(),
@@ -505,55 +529,7 @@ describe("a server restored behind work this device sent it", () => {
 
       await w.restore(image);
       expect(await title(w.client(), held.id)).toBe("before the backup");
-      const config = (await w.operator().getConfig()).data as Record<
-        string,
-        unknown
-      >;
-      const set = await w.operator().updateConfig({
-        ...config,
-        event_log_retention_days: 1,
-      });
-      expect(set.status, JSON.stringify(set.error)).toBe(200);
-      for (const n of [1, 2, 3]) {
-        await note(w.client(), `written after the restore ${String(n)}`);
-      }
-      await advanceClock(image, 2 * DAY_MS);
-      await note(w.client(), "written a day past the retention");
-      await note(w.client(), "and again");
-      // Until the sweep retires the events after the copy's cursor, and with
-      // them the event the copy took last.
-      for (;;) {
-        const run = await w.operator().runHousekeeping("event-log-cleanup");
-        expect(
-          [200, 409],
-          `event-log-cleanup: ${JSON.stringify(run.error)}`,
-        ).toContain(run.status);
-        const ending = await withStream(
-          w.upstream(),
-          w.original.workingKey,
-          { lastEventId: cursor },
-          async (stream) => {
-            const { events } = await collectUntil(
-              stream,
-              (seen) =>
-                seen.some((e) =>
-                  ["catchup_too_old", "stream_live", "cursor_ahead"].includes(
-                    e.event,
-                  ),
-                ),
-              `the end of a replay from ${cursor}`,
-              signal,
-            );
-            return events.find((e) => e.event !== "stream_cursor")?.event;
-          },
-        );
-        expect(
-          ending,
-          "the restored log ends behind the copy's cursor",
-        ).not.toBe("cursor_ahead");
-        if (ending === "catchup_too_old") break;
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      await ageLogPast(w, image, cursor, signal);
 
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       const filled = value(await w.device.hydrate(["core.note"], "library"));
@@ -1240,6 +1216,452 @@ describe("a server restored behind work this device sent it", () => {
       expect(value(await other.get(id)).properties).toMatchObject({
         title: "edited elsewhere",
         body: "edited on the device",
+      });
+    },
+    TIMEOUT,
+  );
+});
+
+/** Moves the server's clock and sweeps its log until a replay from `cursor` says it aged out. */
+async function ageLogPast(
+  w: World,
+  state: string,
+  cursor: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const config = (await w.operator().getConfig()).data as Record<
+    string,
+    unknown
+  >;
+  const set = await w.operator().updateConfig({
+    ...config,
+    event_log_retention_days: 1,
+  });
+  expect(set.status, JSON.stringify(set.error)).toBe(200);
+  for (const n of [1, 2, 3]) {
+    await note(w.client(), `written before the log ages ${String(n)}`);
+  }
+  await advanceClock(state, 2 * DAY_MS);
+  await note(w.client(), "written a day past the retention");
+  await note(w.client(), "and again");
+  // Until the sweep retires the events after the copy's cursor, and with
+  // them the event the copy took last.
+  for (;;) {
+    const run = await w.operator().runHousekeeping("event-log-cleanup");
+    expect(
+      [200, 409],
+      `event-log-cleanup: ${JSON.stringify(run.error)}`,
+    ).toContain(run.status);
+    const ending = await withStream(
+      w.upstream(),
+      w.original.workingKey,
+      { lastEventId: cursor },
+      async (stream) => {
+        const { events } = await collectUntil(
+          stream,
+          (seen) =>
+            seen.some((e) =>
+              ["catchup_too_old", "stream_live", "cursor_ahead"].includes(
+                e.event,
+              ),
+            ),
+          `the end of a replay from ${cursor}`,
+          signal,
+        );
+        return events.find((e) => e.event !== "stream_cursor")?.event;
+      },
+    );
+    expect(ending, "the log ends behind the copy's cursor").not.toBe(
+      "cursor_ahead",
+    );
+    if (ending === "catchup_too_old") break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+async function edgeKeptAfterRestore(label: string): Promise<{
+  w: World;
+  from: { id: string; version: number };
+  to: { id: string; version: number };
+  edgeId: string;
+}> {
+  const w = await world(label);
+  const from = await note(w.client(), "from");
+  const to = await note(w.client(), "to");
+  const made = await w.client().createEdge({
+    from_id: from.id,
+    to_id: to.id,
+    edge_type: "references",
+    properties: { weight: 1 },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const edgeId = made.data.edge.id;
+  value(await w.device.catchUp());
+  const image = await w.original.image();
+  value(
+    await w.device.updateEdge(edgeId, {
+      properties: { weight: 2 },
+      version: made.data.edge.version,
+    }),
+  );
+  expect((await sent(w.device)).answered).toBe(1);
+
+  await w.restore(image);
+  expect(expired(await w.device.catchUp())).toBe("copy_expired");
+  value(await w.device.hydrate(["core.note"], "library"));
+  expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+  // Only what the release sends counts below, not the update the backup lacks.
+  w.writes.splice(0);
+  return { w, from, to, edgeId };
+}
+
+function writesTo(w: World, line: string): World["writes"] {
+  return w.writes.filter((write) => write.line === line);
+}
+
+describe("a write a restored server lost, released after another writer changed what it names", () => {
+  it(
+    "keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release",
+    async () => {
+      const { w, edgeId } = await edgeKeptAfterRestore("restored-edge-gone");
+      const removed = await w.client().deleteEdge(edgeId);
+      expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(
+        writesTo(w, `PATCH /edges/${edgeId}`),
+        "the kept update was never sent, so nothing below is about its answer",
+      ).toHaveLength(1);
+      expect(
+        await keptBlocked(w.device),
+        "the update the server answered 404 was dropped with the person's edge",
+      ).toEqual([["update_edge", edgeId]]);
+      expect((await w.client().getEdge(edgeId)).status).toBe(404);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const created = writesTo(w, "POST /edges");
+      expect(created).toHaveLength(1);
+      expect(created[0]?.body).toMatchObject({
+        id: edgeId,
+        edge_type: "references",
+        properties: { weight: 2 },
+      });
+      expect(
+        created[0]?.key,
+        "the create went under the key the server keeps its refusal under",
+      ).not.toBe(writesTo(w, `PATCH /edges/${edgeId}`)[0]?.key);
+      const back = await w.client().getEdge(edgeId);
+      expect(back.ok, JSON.stringify(back.error)).toBe(true);
+      expect(back.data.edge.properties).toMatchObject({ weight: 2 });
+      expect(await queue(w.device)).toEqual(
+        expect.not.arrayContaining([
+          expect.objectContaining({ verdict: "blocked" }),
+        ]),
+      );
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edge made again blocked where another writer's edge now joins the same items",
+    async () => {
+      const { w, from, to, edgeId } = await edgeKeptAfterRestore(
+        "restored-edge-gone-occupied",
+      );
+      const removed = await w.client().deleteEdge(edgeId);
+      expect(removed.ok, JSON.stringify(removed.error)).toBe(true);
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const theirs = await w.client().createEdge({
+        from_id: from.id,
+        to_id: to.id,
+        edge_type: "references",
+        properties: { weight: 7 },
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(
+        writesTo(w, "POST /edges"),
+        "the edge was not sent again, so nothing below is about its answer",
+      ).toHaveLength(1);
+      expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+      const held = await w.client().getEdge(theirs.data.edge.id);
+      expect(held.ok && held.data.edge.properties).toMatchObject({
+        weight: 7,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps an edge update blocked on the edge another writer changed since, leaves it out of a release of every blocked write, and sends it on that edge when released alone",
+    async () => {
+      const { w, edgeId } = await edgeKeptAfterRestore("restored-edge-changed");
+      const read = await w.client().getEdge(edgeId);
+      expect(read.ok, JSON.stringify(read.error)).toBe(true);
+      const changed = await w.client().updateEdge(edgeId, {
+        properties: { weight: 5 },
+        version: read.data.edge.version,
+      });
+      expect(changed.ok, JSON.stringify(changed.error)).toBe(true);
+      const theirs = changed.data.edge;
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      expect(writesTo(w, `PATCH /edges/${edgeId}`)).toHaveLength(1);
+      expect(await keptBlocked(w.device)).toEqual([["update_edge", edgeId]]);
+
+      expect(
+        value(await w.device.release({ reason: "server_restored" })),
+        "a release of every blocked write sent the person's edge over another writer's change",
+      ).toBe(0);
+      value(await w.device.drain());
+      expect(writesTo(w, `PATCH /edges/${edgeId}`)).toHaveLength(1);
+
+      const [kept] = await queue(w.device);
+      value(await w.device.release({ id: kept?.id ?? "" }));
+      value(await w.device.drain());
+      const sentAgain = writesTo(w, `PATCH /edges/${edgeId}`);
+      expect(sentAgain).toHaveLength(2);
+      expect(sentAgain[1]?.body).toMatchObject({
+        version: theirs.version,
+        fingerprint: theirs.fingerprint,
+      });
+      const after = await w.client().getEdge(edgeId);
+      expect(after.ok && after.data.edge.properties).toMatchObject({
+        weight: 2,
+      });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps a removal blocked on the item another writer changed since, leaves it out of a release of every blocked write, and sends it on that item when released alone",
+    async () => {
+      const w = await world("restored-lifecycle-changed");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(await w.device.deleteItem(held.id));
+      expect((await sent(w.device)).answered).toBe(1);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      const [removal] = await queue(w.device);
+      expect(
+        [removal?.verdict, removal?.reason],
+        "the removal the restored server lost was not kept",
+      ).toEqual(["blocked", "server_restored"]);
+      const edited = await w.client().updateItem(held.id, {
+        properties: { title: "edited since" },
+        version: held.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      const theirs = edited.data.item;
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const tried = w.writes.length;
+      expect((await queue(w.device))[0]?.verdict).toBe("blocked");
+      expect(await title(w.client(), held.id)).toBe("edited since");
+
+      expect(
+        value(await w.device.release({ reason: "server_restored" })),
+        "a release of every blocked write binned an item another writer changed since",
+      ).toBe(0);
+      value(await w.device.drain());
+      expect(w.writes.length).toBe(tried);
+
+      value(await w.device.release({ id: removal?.id ?? "" }));
+      value(await w.device.drain());
+      const last = w.writes.at(-1);
+      expect(
+        [last?.query.get("version"), last?.query.get("fingerprint")],
+        `the release named a base the person was never shown: ${JSON.stringify(last)}`,
+      ).toEqual([String(theirs.version), theirs.fingerprint]);
+      const binned = await w.client().getItem(held.id, "any");
+      expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
+      expect(binned.data.item.state).toBe("trashed");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again",
+    async () => {
+      const w = await world("restored-original-occupied");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      const id = await made(w.device, "made since the backup");
+      await sent(w.device);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["create_item", id]]);
+      const theirs = await w.client().createItem({
+        id,
+        type: "core.note",
+        tier: "library",
+        properties: { title: "made elsewhere at that id" },
+      });
+      expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const creates = writesTo(w, "POST /items");
+      expect(creates.at(-1)?.body).toMatchObject({ id, mode: "create_only" });
+      expect(
+        await keptBlocked(w.device),
+        "the create was taken as the item another writer made",
+      ).toEqual([["create_item", id]]);
+      expect(await title(w.client(), id)).toBe("made elsewhere at that id");
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const copy = writesTo(w, "POST /items").at(-1);
+      expect(copy?.body).toMatchObject({
+        conflicted_copy_of: id,
+        properties: { title: "made since the backup" },
+      });
+      const copyId = String(copy?.body.id);
+      expect(await title(w.client(), copyId)).toBe("made since the backup");
+      expect(await title(w.client(), id)).toBe("made elsewhere at that id");
+    },
+    TIMEOUT,
+  );
+
+  // The server's clock moves on and its log loses events, which a second
+  // run against the same image could not undo.
+  it(
+    "puts back an edit the stream showed where another writer moved the item on after the restore and the log aged past the copy's cursor",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("restored-aged-moved-on");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "after the backup" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      const cursor = value(await w.device.catchUp()).cursor;
+
+      await w.restore(image);
+      let version = held.version;
+      for (const title of ["theirs once", "theirs twice"]) {
+        const edited = await w.client().updateItem(held.id, {
+          properties: { title },
+          version,
+        });
+        expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+        version = edited.data.item.version;
+      }
+      await ageLogPast(w, image, cursor, signal);
+
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.in_place).toBe(true);
+      expect(
+        await keptBlocked(w.device),
+        "the fill took the later version over the person's edit and kept nothing",
+      ).toEqual([["update_item", held.id]]);
+      expect(value(await w.device.get(held.id)).properties.title).toBe(
+        "after the backup",
+      );
+    },
+  );
+
+  // The server's clock moves on and its log loses events, which a second
+  // run against the same server could not undo.
+  it(
+    "takes an item whose history holds this device's edit when the log aged past the copy's cursor, and keeps nothing",
+    { retry: 0, timeout: TIMEOUT },
+    async ({ signal }) => {
+      const w = await world("aged-history-holds");
+      const held = await note(w.client(), "before");
+      value(await w.device.catchUp());
+      const mine = value(
+        await w.device.update(held.id, {
+          properties: { title: "this device's edit" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      const cursor = value(await w.device.catchUp()).cursor;
+      const read = await w.client().getItem(held.id);
+      expect(read.ok && read.data.item.version).toBeGreaterThan(held.version);
+      const edited = await w.client().updateItem(held.id, {
+        properties: { title: "another writer's since" },
+        version: read.data.item.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      await ageLogPast(w, w.original.stateDir, cursor, signal);
+
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      const asked = w.sent.length;
+      const filled = value(await w.device.hydrate(["core.note"], "library"));
+      expect(filled.in_place).toBe(true);
+      expect(
+        w.sent.slice(asked),
+        "the fill took the item without checking its history for the person's edit",
+      ).toContain(`GET /items/${held.id}/versions`);
+      expect(
+        (await queue(w.device)).filter((write) => write.id !== mine.id),
+      ).toEqual([]);
+      expect(value(await w.device.get(held.id)).properties.title).toBe(
+        "another writer's since",
+      );
+    },
+  );
+
+  it(
+    "sends a merge of an edit the restored server lost without asking the server to resolve",
+    async () => {
+      const w = await world("restored-merge");
+      const held = await note(w.client(), "before the backup");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held.id, {
+          properties: { body: "mine after the backup" },
+          version: held.version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+
+      await w.restore(image);
+      const edited = await w.client().updateItem(held.id, {
+        properties: { title: "theirs after the restore" },
+        version: held.version,
+      });
+      expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["update_item", held.id]]);
+      w.writes.splice(0);
+
+      value(await w.device.release({ reason: "server_restored" }));
+      value(await w.device.drain());
+      const [merge] = writesTo(w, `PATCH /items/${held.id}`);
+      expect(
+        merge?.query.get("conflict"),
+        "the merge asked the server to resolve a field both sides changed",
+      ).toBeNull();
+      expect(merge?.body).toMatchObject({ version: held.version });
+      expect(merge?.body.version_match).toBeUndefined();
+      const read = await w.client().getItem(held.id);
+      expect(read.ok && read.data.item.properties).toMatchObject({
+        title: "theirs after the restore",
+        body: "mine after the backup",
       });
     },
     TIMEOUT,

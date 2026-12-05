@@ -850,7 +850,7 @@ When a drain sends an update of an item, other than the edit `device/restored-re
 
 **Reason:** a device resolves nothing itself (`device/conflict-blocked`); the flag asks the server to resolve in the same write rather than refuse.
 
-**Tests:** `device/queue.test.ts › sends every update with the server asked to resolve`.
+**Tests:** `device/queue.test.ts › sends every update with the server asked to resolve`, `device/server-restored-live.test.ts › sends a merge of an edit the restored server lost without asking the server to resolve`.
 
 ### `queue-and-verdicts/clear-property-sent`
 
@@ -1934,7 +1934,7 @@ When a caller releases a write other than a `write_rows` or `undo_rows` write th
 
 **Reason:** the device never read an answer that says whether the write took effect, so the server may hold it applied under that key. Under a fresh key the server would apply it a second time, and a tag or extension write, which checks what was read only when it names it, would undo a change made since. A row write keeps its batch's key (`queue-and-verdicts/rows-release-key`) and an undo its own (`queue-and-verdicts/undo-release-key`) on the same rule. A write kept after a restore whose last send was refused read that answer, and the server holds the refusal under the key, so it goes under a fresh one.
 
-**Tests:** `device/release-key-live.test.ts › sends a set-aside write again under its key once a caller releases it, so the server answers it from its record and keeps the change made since`, `› sends a dead write again under its key once a caller releases it`, `device/classification.test.ts › releases by reason the writes blocked for it, and never a dead one`, `device/stuck-write.test.ts › sets aside a create the server answers with a 500 it names its contract for`, `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`.
+**Tests:** `device/release-key-live.test.ts › sends a set-aside write again under its key once a caller releases it, so the server answers it from its record and keeps the change made since`, `› sends a dead write again under its key once a caller releases it`, `device/classification.test.ts › releases by reason the writes blocked for it, and never a dead one`, `device/stuck-write.test.ts › sets aside a create the server answers with a 500 it names its contract for`, `device/folder-health.test.ts › keeps dead file effects current until an accepted replacement, survives clear and restart, and restores them on release`, `device/server-restored-live.test.ts › keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release`.
 
 ### `queue-and-verdicts/release-resets-count`
 
