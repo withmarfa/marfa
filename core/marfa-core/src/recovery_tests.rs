@@ -1067,3 +1067,39 @@ fn a_kept_create_names_create_only_and_keeps_a_copy_beside_an_item_another_write
     assert_eq!(posts[1].1["properties"]["title"], "mine");
     assert_eq!(verdict(&core, &write).0, Some(Verdict::Conflicted));
 }
+
+#[test]
+fn an_event_at_this_device_s_unconfirmed_version_with_other_text_takes_the_row_only_once_it_is_set_aside()
+ {
+    for seen in [false, true] {
+        let server = Scripted::start();
+        let core = copy(&server);
+        holding_a_catalog(&core);
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        store::put_server_item(&conn, &item(2, "mine").as_wire(), Some(&[]), &catalog).unwrap();
+        drop(conn);
+        answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
+        let conn = core.conn().unwrap();
+        conn.execute("UPDATE answer_receipts SET seen = ?1", [seen])
+            .unwrap();
+        let event: crate::wire::EventPayload = serde_json::from_value(json!({
+            "event_type": "item.updated",
+            "item": wire(2, "theirs", "active"),
+        }))
+        .unwrap();
+
+        store::restored::hold_before_taking(&conn, &event).unwrap();
+
+        let (items, _) = store::restored::held_back(&conn).unwrap();
+        let held: Vec<_> = items
+            .iter()
+            .map(|item| item.properties["title"].clone())
+            .collect();
+        if seen {
+            assert!(held.is_empty(), "a confirmed write was set aside: {held:?}");
+        } else {
+            assert_eq!(held, ["mine"], "the person's text was not set aside");
+        }
+    }
+}

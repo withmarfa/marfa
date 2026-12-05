@@ -592,7 +592,57 @@ pub(crate) fn set_aside(conn: &Connection, subject: Subject, id: &str) -> Result
 }
 
 pub(crate) fn receipt_confirmed(conn: &Connection, receipt: &Receipt) -> Result<(), CoreError> {
-    mark_seen(conn, &receipt.write_id)
+    mark_seen(conn, &receipt.write_id)?;
+    conn.prepare_cached("DELETE FROM held_back WHERE subject = ?1 AND id = ?2")?
+        .execute(params![subject_name(receipt.subject), receipt.id])?;
+    Ok(())
+}
+
+/// Sets aside the row an event is about to replace where the copy holds what the server answered this device's unconfirmed write with and the event does not, so the check at the stream's head compares the person's write, not the event's.
+pub(crate) fn hold_before_taking(
+    conn: &Connection,
+    payload: &EventPayload,
+) -> Result<(), CoreError> {
+    let (subject, id, version, print) = match (&payload.item, &payload.edge) {
+        (Some(item), _) => (Subject::Item, &item.id, item.version, item.fingerprint()),
+        (None, Some(edge)) => (
+            Subject::Edge,
+            &edge.id,
+            edge.version,
+            Some(edge.fingerprint()),
+        ),
+        (None, None) => return Ok(()),
+    };
+    let held = match subject {
+        Subject::Item => match beneath_item(conn, id)? {
+            Some(item) => Some(item),
+            None => super::reads::items_by_ids(conn, std::slice::from_ref(id))?.pop(),
+        }
+        .and_then(|item| Some((item.version, item.fingerprint()?))),
+        Subject::Edge => match beneath_edge(conn, id)? {
+            Some(edge) => Some(edge),
+            None => super::reads::edge_by_id(conn, id)?,
+        }
+        .map(|edge| (edge.version, edge.fingerprint())),
+    };
+    let Some(held) = held else {
+        return Ok(());
+    };
+    if Some(&held.1) == print.as_ref() && held.0 == version {
+        return Ok(());
+    }
+    let unconfirmed = receipts_where(
+        conn,
+        "WHERE subject = ?1 AND id = ?2 AND seen = 0 AND removal = 0",
+        params![subject_name(subject), id],
+    )?;
+    if unconfirmed
+        .iter()
+        .any(|receipt| receipt.answered() == Some((held.0, held.1.as_str())))
+    {
+        hold_named(conn, &[(subject, id.clone())])?;
+    }
+    Ok(())
 }
 
 pub(crate) fn forget_receipts(conn: &Connection) -> Result<(), CoreError> {
