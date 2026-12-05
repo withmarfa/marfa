@@ -22,7 +22,7 @@ use crate::app::blobs::folder::{Area, Folder};
 use crate::app::blobs::restore::{Named, Readable};
 use crate::app::faults::HOLD_RESTORE_REFUSED;
 use crate::app::mcp::confirm;
-use crate::app::mcp::guard::{Guard, Halt};
+use crate::app::mcp::guard::Guard;
 use crate::app::refusal::{Code, Refusal, Result};
 
 /// What a restore of one backup would read, as a preview shows it before anything is read whole.
@@ -124,7 +124,7 @@ impl App {
         drop(restoring);
         drop(reading);
         if let Destination::Folder(folder) = &destination {
-            let (reading, lacking) = self
+            let reading = self
                 .files_to_read(folder, instance, &received, whole)
                 .await?;
             let needed = received.manifest.held_files();
@@ -148,14 +148,6 @@ impl App {
                     Vec::new(),
                     Some(&Kept::Folder(folder.clone())),
                 ));
-            }
-            if let Some(confirmed) = &left_out {
-                let mut found: Vec<String> = lacking.into_iter().chain(unread).collect();
-                found.sort();
-                found.dedup();
-                if &found != confirmed {
-                    return Ok(Restoring::Halted(Halt::Changed));
-                }
             }
             received.carried.extend(copies);
         }
@@ -365,7 +357,7 @@ impl App {
         instance: &str,
         received: &archive::restore::intake::Received,
         whole: bool,
-    ) -> Result<(Vec<Named>, Vec<String>)> {
+    ) -> Result<Vec<Named>> {
         let needed = received.manifest.held_files();
         let (reading, lacking) = self
             .folder_lacks(folder, instance, received.absent(), &needed)
@@ -377,7 +369,7 @@ impl App {
                 Some(&Kept::Folder(folder.clone())),
             ));
         }
-        Ok((reading, lacking))
+        Ok(reading)
     }
 
     /// The files of `manifest`'s files part a whole restore needs and the folder cannot give.
