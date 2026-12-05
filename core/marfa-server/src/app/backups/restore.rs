@@ -22,7 +22,7 @@ use crate::app::blobs::folder::{Area, Folder};
 use crate::app::blobs::restore::{Named, Readable};
 use crate::app::faults::HOLD_RESTORE_REFUSED;
 use crate::app::mcp::confirm;
-use crate::app::mcp::guard::Guard;
+use crate::app::mcp::guard::{Guard, Halt};
 use crate::app::refusal::{Code, Refusal, Result};
 
 /// What a restore of one backup would read, as a preview shows it before anything is read whole.
@@ -39,7 +39,12 @@ pub struct BackupPreview {
 
 impl BackupPreview {
     pub fn digest(&self, whole: bool) -> String {
-        restore_digest(&self.manifest_digest, whole)
+        let left_out = if whole {
+            None
+        } else {
+            self.missing_files.as_deref()
+        };
+        restore_digest(&self.manifest_digest, whole, left_out)
     }
 }
 
@@ -52,10 +57,13 @@ fn manifest_digest(manifest: &Manifest) -> Result<String> {
     Ok(hex::encode(Sha256::digest(manifest.to_bytes()?)))
 }
 
-fn restore_digest(manifest_digest: &str, whole: bool) -> String {
-    hex::encode(Sha256::digest(
-        format!("{manifest_digest}\nwhole={whole}").as_bytes(),
-    ))
+fn restore_digest(manifest_digest: &str, whole: bool, left_out: Option<&[String]>) -> String {
+    let mut bound = format!("{manifest_digest}\nwhole={whole}");
+    if let Some(left_out) = left_out {
+        bound.push_str("\nleft_out=");
+        bound.push_str(&left_out.join(","));
+    }
+    hex::encode(Sha256::digest(bound.as_bytes()))
 }
 
 impl App {
@@ -87,10 +95,18 @@ impl App {
         let (_, manifest) = self
             .read_backup_manifest(&destination, instance, name)
             .await?;
+        let left_out = match (&guard, &destination) {
+            (Some(_), Destination::Folder(folder)) if !whole => Some(
+                self.lacking_in_folder(folder, &destination, instance, name, &manifest)
+                    .await?,
+            ),
+            _ => None,
+        };
         let confirmed = match guard {
             None => None,
             Some(guard) => {
-                let digest = restore_digest(&manifest_digest(&manifest)?, whole);
+                let digest =
+                    restore_digest(&manifest_digest(&manifest)?, whole, left_out.as_deref());
                 let (peeked, looked, now) = (guard.clone(), digest.clone(), self.clock.instant());
                 let halt = self
                     .db
@@ -108,7 +124,7 @@ impl App {
         drop(restoring);
         drop(reading);
         if let Destination::Folder(folder) = &destination {
-            let reading = self
+            let (reading, lacking) = self
                 .files_to_read(folder, instance, &received, whole)
                 .await?;
             let needed = received.manifest.held_files();
@@ -132,6 +148,14 @@ impl App {
                     Vec::new(),
                     Some(&Kept::Folder(folder.clone())),
                 ));
+            }
+            if let Some(confirmed) = &left_out {
+                let mut found: Vec<String> = lacking.into_iter().chain(unread).collect();
+                found.sort();
+                found.dedup();
+                if &found != confirmed {
+                    return Ok(Restoring::Halted(Halt::Changed));
+                }
             }
             received.carried.extend(copies);
         }
@@ -341,7 +365,7 @@ impl App {
         instance: &str,
         received: &archive::restore::intake::Received,
         whole: bool,
-    ) -> Result<Vec<Named>> {
+    ) -> Result<(Vec<Named>, Vec<String>)> {
         let needed = received.manifest.held_files();
         let (reading, lacking) = self
             .folder_lacks(folder, instance, received.absent(), &needed)
@@ -353,7 +377,7 @@ impl App {
                 Some(&Kept::Folder(folder.clone())),
             ));
         }
-        Ok(reading)
+        Ok((reading, lacking))
     }
 
     /// The files of `manifest`'s files part a whole restore needs and the folder cannot give.
