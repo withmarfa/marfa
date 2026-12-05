@@ -1886,11 +1886,11 @@ When a device sends a write whose base is a version the copy did not hold with a
 
 ### `device/receipt-no-fingerprint`
 
-When a kept answer names a version with no fingerprint, a device MUST keep the base of each write made from that answer as unproven.
+When the server answers an item or edge write from a device with a version and no fingerprint, a device MUST keep as the fingerprint of that version the one it computes from the content the answer gives, with the encoder the server uses.
 
-**Reason:** an answer the server kept from before it kept fingerprints is replayed without one (`versions/fingerprint-replay`), and a number alone proves nothing after a restore.
+**Reason:** an answer the server kept from before it kept fingerprints is replayed without one (`versions/fingerprint-replay`), and the content it gives is that version's content, from which any copy of the data computes the same fingerprint. A computed value that differs from the server's can only make an exact write refused and a conflicted copy (`device/restored-release-exact`), never an overwrite.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps as unproven the base of a write behind a write whose answer gave no fingerprint`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the fingerprint of the content an answer with no fingerprint gives as the base of the write behind it`.
 
 ### `device/receipt-create-absent`
 

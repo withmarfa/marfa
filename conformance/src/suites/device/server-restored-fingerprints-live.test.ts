@@ -295,19 +295,19 @@ describe("a write names and keeps the fingerprint of the version it was made fro
     TIMEOUT,
   );
 
-  // The device computes the fingerprint of an answered version from the content it holds, so an answer
-  // without one still gives its dependent write a proven base: `device/receipt-no-fingerprint` as written fails.
-  it.fails(
-    "keeps as unproven the base of a write behind a write whose answer gave no fingerprint",
+  it(
+    "keeps the fingerprint of the content an answer with no fingerprint gives as the base of the write behind it",
     async () => {
       const w = await world("fp-no-print");
       const a = await note(w.client(), "first");
       value(await w.device.catchUp());
       // An answer the server kept from before it kept fingerprints is replayed without one.
+      let stripped = 0;
       w.rewriteAnswers((method, path, body) => {
         if (method !== "PATCH" || path !== `/items/${a.id}`) return undefined;
         const answer = body as { item: Record<string, unknown> };
         const { fingerprint: _removed, ...item } = answer.item;
+        stripped += 1;
         return { ...answer, item };
       });
       for (const [field, text] of [
@@ -321,13 +321,23 @@ describe("a write names and keeps the fingerprint of the version it was made fro
           }),
         );
       value(await w.device.drain());
+      expect(stripped).toBe(2);
 
+      const history = await w.client().getVersions(a.id, { limit: 100 });
+      expect(history.ok, JSON.stringify(history.error)).toBe(true);
+      const printAt = (version: number | null | undefined) =>
+        history.ok
+          ? history.data.data.find((entry) => entry.version === version)
+              ?.fingerprint
+          : undefined;
       const [first, second] = receipts(w.device);
-      expect(first).toMatchObject({ base: "proven", fingerprint: null });
+      expect(first?.version).toBe(a.version + 1);
+      expect(printAt(first?.version)).toMatch(/^1:/);
+      expect(first?.fingerprint).toBe(printAt(first?.version));
       expect(second).toMatchObject({
-        base: "unproven",
-        base_version: null,
-        base_fingerprint: null,
+        base: "proven",
+        base_version: first?.version,
+        base_fingerprint: printAt(first?.version),
       });
     },
     TIMEOUT,
@@ -1037,9 +1047,7 @@ describe("an edge the copy only took is compared with the restored server's by c
     TIMEOUT,
   );
 
-  // Comparing an edge at a later version locks the copy's connection twice, so the hydration never ends
-  // (`restored.rs`, the `refused_older` guard inside the match over `edge_against`).
-  it.skip(
+  it(
     "takes the edge as held where the restored server holds the edge at a later version",
     async () => {
       const { w } = await observedEdge("fp-observed-later", [3, 4]);
