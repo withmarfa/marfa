@@ -950,6 +950,13 @@ export interface ConflictSnapshotBody {
   type: string;
 }
 
+/** A snapshot as a `409` answers it, with the fingerprint of its content. */
+function fingerprinted(
+  snapshot: ConflictSnapshotBody,
+): ConflictSnapshotBody & { fingerprint: string } {
+  return { ...snapshot, fingerprint: itemFingerprint(snapshot) };
+}
+
 export const answers = {
   root: (
     contract: unknown,
@@ -1034,8 +1041,8 @@ export const answers = {
         code: "version_conflict",
         message: "The item has been modified since the version you read",
       },
-      current,
-      ancestor,
+      current: fingerprinted(current),
+      ancestor: fingerprinted(ancestor),
       conflicting_fields: conflictingFields,
       merge_policy: mergePolicy,
     },
@@ -1053,7 +1060,7 @@ export const answers = {
           `Version ${String(requestedVersion)} is stale; current version is ` +
           `${String(current.version)}. Re-read the item and send again at version ${String(current.version)}.`,
       },
-      current,
+      current: fingerprinted(current),
     },
   }),
   edgeDuplicate: (edge: {
@@ -1149,7 +1156,7 @@ export const answers = {
         code: "ancestor_unavailable",
         message: "No snapshot is retained for the version named",
       },
-      current,
+      current: fingerprinted(current),
       requested_version: requestedVersion,
     },
   }),

@@ -53,7 +53,19 @@ export function asStoreBeforeRestoredAt(store: string): void {
   const db = new DatabaseSync(store);
   try {
     db.exec(
-      "ALTER TABLE items DROP COLUMN restored_at; PRAGMA user_version = 17",
+      [
+        "ALTER TABLE answer_receipts DROP COLUMN fingerprint",
+        "ALTER TABLE answer_receipts DROP COLUMN kind",
+        "ALTER TABLE answer_receipts DROP COLUMN body",
+        "ALTER TABLE answer_receipts DROP COLUMN base",
+        "ALTER TABLE answer_receipts DROP COLUMN base_version",
+        "ALTER TABLE answer_receipts DROP COLUMN base_fingerprint",
+        "ALTER TABLE queue DROP COLUMN base_fingerprint",
+        "ALTER TABLE row_receipts DROP COLUMN fingerprint",
+        "DROP TABLE recoveries",
+        "ALTER TABLE items DROP COLUMN restored_at",
+        "PRAGMA user_version = 17",
+      ].join("; "),
     );
   } finally {
     db.close();

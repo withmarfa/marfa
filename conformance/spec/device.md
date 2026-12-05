@@ -2090,7 +2090,7 @@ When a device puts back under `device/restored-kept` a delete of an item of this
 
 **Reason:** `DELETE /items/{id}` takes no `from`, and a transition into the bin takes what a delete takes (`items/trash-cascade`), so the transition is the delete with the state the person saw checked in the same write.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › puts back in the bin an item the restored server holds out of it after this device trashed it`.
 
 ### `device/restored-restore-guarded`
 

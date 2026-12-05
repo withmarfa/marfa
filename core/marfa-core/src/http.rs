@@ -2027,6 +2027,27 @@ impl Http {
         Ok(Replacement::Refused { code, message })
     }
 
+    /// A page of an item's history, oldest first, asked of no reach: the answer carries no reach proof. `None` where the server holds no item under `id`.
+    pub(crate) fn version_page(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+    ) -> Result<Option<crate::wire::WireVersionPage>, CoreError> {
+        let plain = Self {
+            reach: None,
+            ..self.clone()
+        };
+        let mut params = vec![("limit", "100")];
+        if let Some(cursor) = cursor {
+            params.push(("cursor", cursor));
+        }
+        match plain.read_json(&["items", id, "versions"], &params, None) {
+            Ok(page) => Ok(Some(page)),
+            Err(CoreError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The `revision` the type reads with, asked of no reach.
     pub fn type_revision(&self, id: &str) -> Result<Option<String>, CoreError> {
         let plain = Self {

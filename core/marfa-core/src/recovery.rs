@@ -251,18 +251,12 @@ fn history(
     loop {
         let (id, after) = (id.to_string(), cursor.clone());
         let page = ask_unless_stopped(stop, http, move |http| {
-            let mut params = vec![("limit", "100".to_string())];
-            if let Some(after) = after {
-                params.push(("cursor", after));
-            }
-            let params: Vec<(&str, &str)> = params
-                .iter()
-                .map(|(key, value)| (*key, value.as_str()))
-                .collect();
-            http.read_whole_with(&["items", &id, "versions"], &params)
+            http.version_page(&id, after.as_deref())
         })?;
-        let Some(page) = page else { return Ok(held) };
-        let page: crate::wire::WireVersionPage = serde_json::from_value(page)?;
+        let Some(page) = page else {
+            return Ok(held);
+        };
+
         for snapshot in &page.data {
             if snapshot.version >= before {
                 return Ok(held);

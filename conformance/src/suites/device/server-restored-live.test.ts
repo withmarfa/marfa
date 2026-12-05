@@ -872,7 +872,9 @@ describe("a server restored behind work this device sent it", () => {
       expect(expired(await w.device.catchUp())).toBe("copy_expired");
       value(await w.device.hydrate(["core.note"], "library"));
 
-      expect(await keptBlocked(w.device)).toEqual([["delete_item", held.id]]);
+      expect(await keptBlocked(w.device)).toEqual([
+        ["transition_item", held.id],
+      ]);
 
       value(await w.device.release({ reason: "server_restored" }));
       value(await w.device.drain());
