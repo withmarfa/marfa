@@ -138,10 +138,7 @@ fn purge_batch(unit: &Unit<'_, '_>, app: &App, after: &Position) -> Result<Batch
             if rows::by_id(tx, id)?.is_none() {
                 return Ok(());
             }
-            let asked = Asked {
-                id: id.clone(),
-                base: None,
-            };
+            let asked = Asked::of(id.clone(), None);
             let purging = plan(&gate, Act::Purge, &[asked])?.purging;
             for row in &purging {
                 for (edge, source) in &row.edges {

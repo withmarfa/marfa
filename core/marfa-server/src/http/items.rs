@@ -475,10 +475,28 @@ pub(super) fn declared_type(body: &Map<String, Value>) -> Result<Option<String>>
     Ok(declared)
 }
 
-fn put_of(body: &ReadBody) -> Result<Put> {
-    put_from(body.object(Bag::Properties)?, || {
-        body.refuse_inexact_numbers(Bag::Properties)
-    })
+const COPY_TAKEN: [&str; 6] = ["source", "source_id", "version", "mode", "state", "edges"];
+
+fn copy_of(object: &mut Map<String, Value>) -> Result<Option<String>> {
+    let Some(named) = object.shift_remove("conflicted_copy_of") else {
+        return Ok(None);
+    };
+    let Some(original) = named.as_str() else {
+        return Err(invalid_field(
+            "conflicted_copy_of",
+            "conflicted_copy_of is the id of the item to keep the copy beside.",
+        ));
+    };
+    validation::id("conflicted_copy_of", original).map_err(ruled)?;
+    if let Some(field) = COPY_TAKEN.iter().find(|field| object.contains_key(**field)) {
+        return Err(invalid_field(
+            field,
+            format!(
+                "A conflicted copy takes its {field} from the original, so a request for one names none."
+            ),
+        ));
+    }
+    Ok(Some(original.to_string()))
 }
 
 /// `exact` checks the original number spelling before parsing loses it.
@@ -526,8 +544,16 @@ pub async fn create(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> 
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, body| async move {
         query::only(&uri, &[])?;
-        let put = put_of(&body)?;
-        write::run(&door, &who, claim, Change::Put(Box::new(put))).await
+        let mut object = body.object(Bag::Properties)?;
+        let original = copy_of(&mut object)?;
+        let put = Box::new(put_from(object, || {
+            body.refuse_inexact_numbers(Bag::Properties)
+        })?);
+        let change = match original {
+            Some(original) => Change::Copy { original, put },
+            None => Change::Put(put),
+        };
+        write::run(&door, &who, claim, change).await
     })
     .await
 }

@@ -114,10 +114,7 @@ fn move_one(
     gate: &Gate<'_, '_>,
     id: &str,
 ) -> Result<Option<Vec<String>>> {
-    let asked = Asked {
-        id: id.to_string(),
-        base: None,
-    };
+    let asked = Asked::of(id.to_string(), None);
     let moving = plan(gate, Act::Bin, &[asked])?.moving;
     for row in &moving {
         if !is_expired(app, gate.tx, gate.catalog, &row.item)? {

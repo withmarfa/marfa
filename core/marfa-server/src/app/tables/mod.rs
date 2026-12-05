@@ -95,25 +95,20 @@ pub(crate) fn not_found_table(table: &str) -> Refusal {
     .with_detail("table", table)
 }
 
-/// A column the row holds no value for compares as `null`, as `expect` names it.
-fn refuse_changed(index: usize, id: &str, held: &Held, expect: &Map<String, Value>) -> Result<()> {
+// A column the row holds no value for compares as `null`, as `expect` names it.
+fn expect_failed(id: &str, held: &Held, expect: &Map<String, Value>) -> Option<Value> {
     let now = |column: &str| held.values.get(column).cloned().unwrap_or(Value::Null);
     if expect
         .iter()
         .all(|(column, value)| number::same_value(&now(column), value))
     {
-        return Ok(());
+        return None;
     }
     let values: Map<String, Value> = expect
         .keys()
         .map(|column| (column.clone(), now(column)))
         .collect();
-    Err(Refusal::new(
-        Code::RowChanged,
-        "The row no longer holds the values expect names, so nothing of the batch was written. Read the row again.",
-    )
-    .with_detail("operation", index)
-    .with_detail("row", json!({ "id": id, "values": values })))
+    Some(json!({ "id": id, "values": values }))
 }
 
 pub(crate) fn not_found_row() -> Refusal {
@@ -291,11 +286,17 @@ impl Stamped {
     }
 
     fn disclosure(&self, pointer: String) -> Option<Need> {
-        self.fingerprint.as_ref().map(|_| Need::Discloses {
+        self.fingerprint
+            .as_ref()
+            .map(|_| self.values_disclosure(pointer))
+    }
+
+    fn values_disclosure(&self, pointer: String) -> Need {
+        Need::Discloses {
             pointer,
             items: self.covers.clone(),
             every: self.unrecorded,
-        })
+        }
     }
 }
 
@@ -313,56 +314,6 @@ impl Landed {
             stamped: None,
         }
     }
-}
-
-// Judged against the rows as the batch found them: a version names a state its writer read, never one this batch made.
-fn refuse_stale(
-    ops: &[Op],
-    before: &HashMap<String, Stamped>,
-    claim: Option<&Claim>,
-) -> Result<()> {
-    let stale: Vec<(usize, &String, &Stamped)> = ops
-        .iter()
-        .enumerate()
-        .filter_map(|(index, op)| match op {
-            Op::Delete {
-                id,
-                read: Some(Read { version: named, .. }),
-                ..
-            } => before
-                .get(id)
-                .filter(|held| held.version != *named)
-                .map(|held| (index, id, held)),
-            _ => None,
-        })
-        .collect();
-    let Some(&(first, ..)) = stale.first() else {
-        return Ok(());
-    };
-    if let Some(claim) = claim {
-        for (at, (.., held)) in stale.iter().enumerate() {
-            if let Some(need) = held.disclosure(format!("/error/details/rows/{at}/fingerprint")) {
-                claim.note(need);
-            }
-        }
-    }
-    let rows: Vec<Value> = stale
-        .iter()
-        .map(|(index, id, held)| {
-            json!({
-                "operation": index,
-                "id": id,
-                "version": held.version,
-                "fingerprint": answered_digest(held.fingerprint.as_ref()),
-            })
-        })
-        .collect();
-    Err(Refusal::new(
-        Code::RowChanged,
-        "A row has changed since the version a delete names, so nothing of the batch was written. Read the row again.",
-    )
-    .with_detail("operation", first)
-    .with_detail("rows", rows))
 }
 
 struct Found {
@@ -400,16 +351,57 @@ fn unproven(read: Option<&Read>, found: Option<&Found>) -> bool {
     }
 }
 
-// Each refused operation's index, the row it names and that row as the batch found it.
-type Refused<'a> = (usize, Option<&'a str>, Option<&'a Stamped>);
+fn changed_row(index: usize, id: Option<&str>, held: Option<&Stamped>) -> Value {
+    json!({
+        "operation": index,
+        "id": id,
+        "version": held.map(|held| held.version),
+        "fingerprint": answered_digest(held.and_then(|held| held.fingerprint.as_ref())),
+    })
+}
 
-fn row_changed(refused: &[Refused<'_>], claim: Option<&Claim>) -> Result<()> {
-    let Some(&(first, ..)) = refused.first() else {
+// What no later operation can make right, judged against the rows as the batch found them: a
+// delete of another state, a fingerprint named for a row the key may not read whole, and a put
+// naming a version of a row the table did not hold. `Some` holds the id the operation names.
+fn refused_before<'o>(op: &'o Op, found: &HashMap<String, Found>) -> Option<Option<&'o str>> {
+    if let Op::Put {
+        id: None,
+        read: Some(read),
+        ..
+    } = op
+        && read.version != 0
+    {
+        return Some(None);
+    }
+    let (id, read) = read_of(op)?;
+    let refused = match (op, found.get(id)) {
+        (_, Some(found)) if found.withholds(read) => true,
+        (Op::Delete { .. }, Some(found)) => !found.proves(read),
+        (Op::Put { .. }, None) => read.version != 0,
+        _ => false,
+    };
+    refused.then_some(Some(id))
+}
+
+// For a failed `expect`, `expected` holds the row's values as the operations before it left them.
+struct Refused {
+    index: usize,
+    id: Option<String>,
+    expected: Option<Value>,
+}
+
+fn row_changed(
+    refused: &[Refused],
+    before: &HashMap<String, Stamped>,
+    claim: Option<&Claim>,
+) -> Result<()> {
+    let Some(first) = refused.first() else {
         return Ok(());
     };
+    let held = |op: &Refused| op.id.as_deref().and_then(|id| before.get(id));
     if let Some(claim) = claim {
-        for (at, (.., held)) in refused.iter().enumerate() {
-            if let Some(need) = held
+        for (at, op) in refused.iter().enumerate() {
+            if let Some(need) = held(op)
                 .and_then(|held| held.disclosure(format!("/error/details/rows/{at}/fingerprint")))
             {
                 claim.note(need);
@@ -418,57 +410,17 @@ fn row_changed(refused: &[Refused<'_>], claim: Option<&Claim>) -> Result<()> {
     }
     let rows: Vec<Value> = refused
         .iter()
-        .map(|(index, id, held)| {
-            json!({
-                "operation": index,
-                "id": id,
-                "version": held.map(|held| held.version),
-                "fingerprint": answered_digest(held.and_then(|held| held.fingerprint.as_ref())),
-            })
-        })
+        .map(|op| changed_row(op.index, op.id.as_deref(), held(op)))
         .collect();
-    Err(Refusal::new(
+    let mut refusal = Refusal::new(
         Code::RowChanged,
         "A row is not in the state an operation names as read, so nothing of the batch was written. Read the row again.",
     )
-    .with_detail("operation", first)
-    .with_detail("rows", rows))
-}
-
-// What no later operation can make right: a delete of another state, a fingerprint named for a
-// row the key may not read whole, and a put of a row read as held that the table did not hold.
-fn refuse_unproven(
-    ops: &[Op],
-    found: &HashMap<String, Found>,
-    before: &HashMap<String, Stamped>,
-    claim: Option<&Claim>,
-) -> Result<()> {
-    let mut unproven = Vec::new();
-    for (index, op) in ops.iter().enumerate() {
-        if let Op::Put {
-            id: None,
-            read: Some(read),
-            ..
-        } = op
-            && read.version != 0
-        {
-            unproven.push((index, None, None));
-            continue;
-        }
-        let Some((id, read)) = read_of(op) else {
-            continue;
-        };
-        let refused = match (op, found.get(id)) {
-            (_, Some(found)) if found.withholds(read) => true,
-            (Op::Delete { .. }, Some(found)) => !found.proves(read),
-            (Op::Put { .. }, None) => read.version != 0,
-            _ => false,
-        };
-        if refused {
-            unproven.push((index, Some(id), before.get(id)));
-        }
+    .with_detail("operation", first.index);
+    if let Some(row) = refused.iter().find_map(|op| op.expected.clone()) {
+        refusal = refusal.with_detail("row", row);
     }
-    row_changed(&unproven, claim)
+    Err(refusal.with_detail("rows", rows))
 }
 
 pub(crate) struct Sight {
@@ -537,17 +489,25 @@ pub(crate) fn refs_text(refs: &Map<String, Value>) -> Option<String> {
 
 struct Judged<'a> {
     found: &'a HashMap<String, Found>,
-    before: &'a HashMap<String, Stamped>,
-    claim: Option<&'a Claim>,
 }
 
 impl Judged<'_> {
-    fn refuse(&self, index: usize, id: &str, read: Option<&Read>) -> Result<()> {
-        if !unproven(read, self.found.get(id)) {
-            return Ok(());
-        }
-        row_changed(&[(index, Some(id), self.before.get(id))], self.claim)
+    fn proven(&self, id: &str, read: Option<&Read>) -> bool {
+        !unproven(read, self.found.get(id))
     }
+}
+
+enum Landing {
+    Landed(Landed),
+    Refused(Refused),
+}
+
+fn changed(index: usize, id: String, expected: Option<Value>) -> Landing {
+    Landing::Refused(Refused {
+        index,
+        id: Some(id),
+        expected,
+    })
 }
 
 struct Batch<'a, 'c> {
@@ -926,7 +886,7 @@ impl Batch<'_, '_> {
         Ok(true)
     }
 
-    fn land(&mut self, index: usize, op: Op, read: &Judged<'_>) -> Result<Landed> {
+    fn land(&mut self, index: usize, op: Op, read: &Judged<'_>) -> Result<Landing> {
         let tx = self.unit.tx();
         match op {
             Op::Put {
@@ -960,12 +920,12 @@ impl Batch<'_, '_> {
                 let same = held
                     .as_ref()
                     .filter(|held| number::same_object(&held.values, &values));
-                if same.is_none() {
-                    read.refuse(index, &id, named.as_ref())?;
+                if same.is_none() && !read.proven(&id, named.as_ref()) {
+                    return Ok(changed(index, id, None));
                 }
                 if let Some(held) = same {
                     let fingerprint = held.fingerprint.filter(|_| kept.is_empty());
-                    return Ok(Landed {
+                    return Ok(Landing::Landed(Landed {
                         id,
                         outcome: Outcome::Unchanged,
                         stamped: Some(self.disclosing(
@@ -974,7 +934,7 @@ impl Batch<'_, '_> {
                             &held.values,
                             &held.refs,
                         )),
-                    });
+                    }));
                 }
                 let held = held.map(|held| held.bytes);
                 let stamped = self.store_row(&id, held, values, refs, None)?;
@@ -982,11 +942,11 @@ impl Batch<'_, '_> {
                     Some(_) => Outcome::Replaced,
                     None => Outcome::Created,
                 };
-                Ok(Landed {
+                Ok(Landing::Landed(Landed {
                     id,
                     outcome,
                     stamped: Some(stamped),
-                })
+                }))
             }
             Op::Patch {
                 id,
@@ -1005,7 +965,9 @@ impl Batch<'_, '_> {
                 let withheld = self.refuse_withheld(index, &held, &values)?;
                 if let Some(expect) = &expect {
                     self.refuse_withheld(index, &held, expect)?;
-                    refuse_changed(index, &id, &held, expect)?;
+                    if let Some(row) = expect_failed(&id, &held, expect) {
+                        return Ok(changed(index, id, Some(row)));
+                    }
                 }
                 self.refuse_references(index, &values, Some(&held.refs))?;
                 self.refuse_values(index, &values, false, &[])?;
@@ -1020,12 +982,12 @@ impl Batch<'_, '_> {
                     }
                 }
                 let same = number::same_object(&next, &held.values);
-                if !same {
-                    read.refuse(index, &id, named.as_ref())?;
+                if !same && !read.proven(&id, named.as_ref()) {
+                    return Ok(changed(index, id, None));
                 }
                 if same {
                     let fingerprint = held.fingerprint.filter(|_| withheld.is_empty());
-                    return Ok(Landed {
+                    return Ok(Landing::Landed(Landed {
                         id,
                         outcome: Outcome::Unchanged,
                         stamped: Some(self.disclosing(
@@ -1034,29 +996,31 @@ impl Batch<'_, '_> {
                             &held.values,
                             &held.refs,
                         )),
-                    });
+                    }));
                 }
                 refuse_wide(index, &next)?;
                 let stamped = self.store_row(&id, Some(held.bytes), next, refs, None)?;
-                Ok(Landed {
+                Ok(Landing::Landed(Landed {
                     id,
                     outcome: Outcome::Patched,
                     stamped: Some(stamped),
-                })
+                }))
             }
             Op::Delete { id, expect, .. } => {
                 if let Some(expect) = &expect {
                     self.refuse_undeclared_expected(index, expect)?;
                     if let Some(held) = store::row(tx, self.table_seq, &id)? {
                         self.refuse_withheld(index, &held, expect)?;
-                        refuse_changed(index, &id, &held, expect)?;
+                        if let Some(row) = expect_failed(&id, &held, expect) {
+                            return Ok(changed(index, id, Some(row)));
+                        }
                     }
                 }
                 let outcome = match self.remove_row(&id)? {
                     true => Outcome::Deleted,
                     false => Outcome::Absent,
                 };
-                Ok(Landed::gone(id, outcome))
+                Ok(Landing::Landed(Landed::gone(id, outcome)))
             }
         }
     }
@@ -1161,19 +1125,34 @@ pub async fn write(
         let table = table_of(&catalog, &host, &table)?;
         let mut batch = Batch::new(unit, &catalog, &host, &table, None)?;
         let before = batch.stamps_held(&ops)?;
-        refuse_stale(&ops, &before, claim.as_ref())?;
         let found = batch.found(&ops)?;
-        refuse_unproven(&ops, &found, &before, claim.as_ref())?;
-        let judged = Judged {
-            found: &found,
-            before: &before,
-            claim: claim.as_ref(),
-        };
+        let judged = Judged { found: &found };
+        let mut refusals: Vec<Refused> = Vec::new();
         let mut results = Vec::with_capacity(ops.len());
         // Noted only once every operation has landed: a refused batch keeps no `/results` answer to withhold from.
         let mut disclosed = Vec::new();
+        // One pass in order, so every refused precondition is named; a refused operation leaves
+        // the rows as the operations before it left them.
         for (index, op) in ops.into_iter().enumerate() {
-            let landed = batch.land(index, op, &judged)?;
+            if let Some(id) = refused_before(&op, &found) {
+                refusals.push(Refused {
+                    index,
+                    id: id.map(str::to_string),
+                    expected: None,
+                });
+                continue;
+            }
+            let landed = match batch.land(index, op, &judged) {
+                Ok(Landing::Landed(landed)) => landed,
+                Ok(Landing::Refused(refused)) => {
+                    refusals.push(refused);
+                    continue;
+                }
+                Err(refusal) if refusals.is_empty() || refusal.code.status() >= 500 => {
+                    return Err(refusal);
+                }
+                Err(_) => break,
+            };
             let mut result = json!({ "id": landed.id, "outcome": landed.outcome.word() });
             if let Some(stamped) = landed.stamped {
                 stamped.answer(&mut result, "version", "fingerprint");
@@ -1190,6 +1169,7 @@ pub async fn write(
             }
             results.push(result);
         }
+        row_changed(&refusals, &before, claim.as_ref())?;
         let batch_id = batch.batch_id.clone();
         let answer = match batch.settle(&host)? {
             Some(at) => json!({ "batch": batch_id, "last_activity_at": at, "results": results }),

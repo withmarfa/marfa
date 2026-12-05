@@ -164,17 +164,24 @@ pub async fn undo(
             .with_detail("rows", later));
         }
         let mut results = Vec::with_capacity(steps.len());
-        for (id, held, step) in steps {
-            let outcome = match step {
+        let mut stamps = Vec::new();
+        for (index, (id, held, step)) in steps.into_iter().enumerate() {
+            let result = match step {
                 Step::Unchanged(restore) => {
                     if let Some(mark) = restore {
                         store::set_marker(unit.tx(), seq, &id, mark)?;
                     }
-                    "unchanged"
+                    json!({ "id": id, "outcome": "unchanged" })
                 }
                 Step::Remove => {
                     undoing.remove_row(&id)?;
-                    "deleted"
+                    json!({
+                        "id": id,
+                        "outcome": "deleted",
+                        "version": null,
+                        "fingerprint": null,
+                        "values": null,
+                    })
                 }
                 Step::PutBack(before) => {
                     let outcome = if held.is_some() {
@@ -189,11 +196,25 @@ pub async fn undo(
                         refs,
                     } = before;
                     let refs = undoing.record_named(&values, refs)?;
-                    undoing.store_row(&id, held, values, refs, Some(batch))?;
-                    outcome
+                    let shown = Value::Object(values.clone());
+                    let stamped = undoing.store_row(&id, held, values, refs, Some(batch))?;
+                    let mut result = json!({ "id": id, "outcome": outcome });
+                    stamped.answer(&mut result, "version", "fingerprint");
+                    result["values"] = shown;
+                    stamps.push((index, stamped));
+                    result
                 }
             };
-            results.push(json!({ "id": id, "outcome": outcome }));
+            results.push(result);
+        }
+        // Noted once every row has landed, so a refusal keeps no need for an answer it never gave.
+        if let Some(claim) = &claim {
+            for (index, stamped) in &stamps {
+                if let Some(need) = stamped.disclosure(format!("/results/{index}/fingerprint")) {
+                    claim.note(need);
+                }
+                claim.note(stamped.values_disclosure(format!("/results/{index}/values")));
+            }
         }
         let undo_id = undoing.batch_id.clone();
         let answer = match undoing.settle(&host)? {
