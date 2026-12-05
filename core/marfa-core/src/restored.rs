@@ -131,7 +131,9 @@ pub(crate) fn went_back(
     let receipts = store::restored::unseen_receipts(&*core.conn()?, opening.opened)?;
     let mut set_aside: HashSet<(Subject, String)> = HashSet::new();
     for receipt in receipts {
-        if set_aside.contains(&(receipt.subject, receipt.id.clone())) {
+        if set_aside.contains(&(receipt.subject, receipt.id.clone()))
+            || store::restored::edge_write_followed(&*core.conn()?, &receipt)?
+        {
             continue;
         }
         match judged(http, stop, &receipt)? {

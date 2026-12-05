@@ -462,6 +462,30 @@ fn mark_seen(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// An edge write a later write of this device to the same edge followed is held where that one is, so only the latest is read (`device/lost-edge-write`).
+pub(crate) fn edge_write_followed(conn: &Connection, receipt: &Receipt) -> Result<bool, CoreError> {
+    if receipt.subject != Subject::Edge {
+        return Ok(false);
+    }
+    let followed = conn
+        .prepare_cached(
+            "SELECT 1 FROM answer_receipts
+              WHERE subject = 'edge' AND id = ?1 AND write_id <> ?2
+                AND (answered_at > ?3 OR (answered_at = ?3 AND write_id > ?2))
+              LIMIT 1",
+        )?
+        .query_row(
+            params![receipt.id, receipt.write_id, receipt.answered_at],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if followed {
+        mark_seen(conn, &receipt.write_id)?;
+    }
+    Ok(followed)
+}
+
 pub(crate) fn removal_read(
     conn: &Connection,
     row: &QueuedWrite,

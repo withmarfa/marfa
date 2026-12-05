@@ -1886,9 +1886,9 @@ While no event the device took and no read under `device/expire-write-lost` or `
 
 ### `device/lost-edge-write`
 
-When a device reads under `device/expire-write-lost` the edge of a create or an update of this device that no event the device took since has shown, a device MUST take the write as lost where the server lacks the edge, or holds it, at any version, with a fingerprint other than the one the answer gave.
+When a device reads under `device/expire-write-lost` the edge of the latest create or update of this device to that edge, where no event the device took since has shown it, a device MUST take the write as lost where the server lacks the edge, or holds it, at any version, with a fingerprint other than the one the answer gave.
 
-**Reason:** the server keeps no history of an edge, and a restored server gives a later version to content that never held the write: an edge the device wrote at version 4 with content A, which the restored server holds at version 3 with B and another writer then moves to version 4 with C, is not at an earlier version. On a server that kept the write, the write's own event comes before any later change, so an edge another writer changed since is shown by an event before any read.
+**Reason:** the server keeps no history of an edge, and a restored server gives a later version to content that never held the write: an edge the device wrote at version 4 with content A, which the restored server holds at version 3 with B and another writer then moves to version 4 with C, is not at an earlier version. On a server that kept the write, the write's own event comes before any later change, so an edge another writer changed since is shown by an event before any read. An earlier write of this device to the edge is held where the later one is, which was made on it, so it is not read: compared with the later content, it would read as lost.
 
 **Tests:** waiting on #3833.
 

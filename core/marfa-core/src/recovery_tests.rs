@@ -1104,3 +1104,62 @@ fn an_event_at_this_device_s_unconfirmed_version_with_other_text_takes_the_row_o
         }
     }
 }
+
+#[test]
+fn an_edge_this_device_made_and_then_changed_is_judged_held_by_its_later_answer_alone() {
+    for later in [true, false] {
+        let server = Scripted::start();
+        let core = copy(&server);
+        let receipt = |write: &str, version: i64, note: &str, kind: &str| {
+            core.conn()
+                .unwrap()
+                .execute(
+                    "INSERT INTO answer_receipts
+                       (write_id, subject, id, version, updated_at, removal, answered_at, seen,
+                        fingerprint, kind, base)
+                     VALUES (?1, 'edge', ?2, ?3, ?4, 0, ?5, 0, ?6, ?7, 'absent')",
+                    rusqlite::params![
+                        write,
+                        EDGE,
+                        version,
+                        AT,
+                        store::now_millis() + version,
+                        edge_print(version, note),
+                        kind
+                    ],
+                )
+                .unwrap();
+        };
+        receipt("made", 1, "made", "create_edge");
+        if later {
+            receipt("changed", 2, "changed", "update_edge");
+        }
+        server.on(
+            &edge_door(),
+            vec![certified(scripted::json(
+                200,
+                &json!({ "edge": edge_wire(2, "changed") }).to_string(),
+            ))],
+        );
+        server.on(
+            "/events",
+            vec![scripted::stream(
+                vec![
+                    scripted::copy_marker("stream_cursor", "10"),
+                    scripted::copy_marker("stream_live", "10"),
+                ],
+                scripted::Then::End,
+            )],
+        );
+        let caught = core.catch_up();
+        if later {
+            assert!(caught.is_ok(), "{caught:?} {:?}", server.paths());
+        } else {
+            // The witness: the same read, with no later answer of this device, takes the create as lost.
+            assert!(
+                matches!(caught, Err(crate::CoreError::CopyExpired { .. })),
+                "{caught:?}"
+            );
+        }
+    }
+}
