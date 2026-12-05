@@ -19,7 +19,7 @@ export interface paths {
         put?: never;
         /**
          * Create an item
-         * @description Creates an item. If `source_id` matches an existing item under the same source, updates that item instead. A repeated `id`, or an update that leaves the item as it is, returns the stored item with `acknowledged: true` and writes nothing.
+         * @description Creates an item. If `source_id` matches an item under the same source, updates it instead. A repeated `id`, or an update that changes nothing, returns the stored item with `acknowledged: true`. `conflicted_copy_of` writes a conflicted copy.
          */
         post: operations["createItem"];
         delete?: never;
@@ -9383,6 +9383,20 @@ export interface components {
                  * @enum {string}
                  */
                 outcome: "created" | "replaced" | "deleted" | "unchanged";
+                /**
+                 * @description The row's version after the undo, for `created` and `replaced`. `null` for `deleted`. Left out for `unchanged`.
+                 * @example 1791019860000
+                 */
+                version?: number | null;
+                /**
+                 * @description The digest of every value the row holds after the undo, for `created` and `replaced`. `null` for `deleted`, or where Marfa hasn't computed it. Left out for `unchanged`.
+                 * @example 1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42
+                 */
+                fingerprint?: string | null;
+                /** @description The row's values after the undo, keyed by column, for `created` and `replaced`. `null` for `deleted`. Left out for `unchanged`. */
+                values?: {
+                    [key: string]: unknown;
+                } | null;
             }[];
         };
         /** @description One kind of thing the archive doesn't hold, with what to do about it. */
@@ -11787,6 +11801,11 @@ export interface operations {
                     read_edges?: {
                         [key: string]: components["schemas"]["ReadEdge"][];
                     };
+                    /**
+                     * @description The ID of an item you can read, in the bin or out of it, to keep this content beside as a conflicted copy. Marfa writes the copy under that item's source, tagged `conflicted-copy` beside its tags, with its edges and a `derived-from` edge to it, in one write. You need the right to write `type` under that source. Name an `id` of your own, which a conflicted copy requires: a repeat returns the copy as it stands with `acknowledged: true`, and an `id` that names another item is `id_reused`. Can't be sent with `source`, `source_id`, `version`, `mode`, `state` or `edges`. A link value the original holds is left off the copy.
+                     * @example 019537a0-7b80-7000-8000-000000000001
+                     */
+                    conflicted_copy_of?: string;
                 };
             };
         };
@@ -11891,10 +11910,10 @@ export interface operations {
             };
             /**
              * @description - `validation_error`: a field is invalid or undeclared.
-             *     - `missing_required_field`: `type` is missing.
+             *     - `missing_required_field`: `type`, or `id` with `conflicted_copy_of`, is missing.
              *     - `unknown_type`: `type` isn't registered.
              *     - `invalid_id`: `id` or an ID an edge points to isn't valid.
-             *     - `invalid_properties`: the properties don't fit the type, or an inline edge lacks a property its type requires.
+             *     - `invalid_properties`: the properties, or an inline edge's, don't fit.
              *     - `edge_constraint_violation`, `edge_cycle`: an edge breaks its type's rules.
              */
             400: {
@@ -11939,7 +11958,7 @@ export interface operations {
             };
             /**
              * @description - `edge_type_not_found`: an edge names an edge type that doesn't exist.
-             *     - `item_not_found`: an item an edge points to doesn't exist, or its type is one you can't read, or `version` is not `0` and no item matches `source_id` or `id`.
+             *     - `item_not_found`: an item an edge points to doesn't exist, or its type is one you can't read, or `version` is not `0` and no item matches `source_id` or `id`, or `conflicted_copy_of` names an item you can't read.
              *     - `blob_not_found`: `blob_ref` names bytes you didn't upload and can't read.
              */
             404: {
@@ -13266,7 +13285,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The items to trash, at most 20. Naming one item twice with the same `version` and `fingerprint` counts it once. */
+                    /** @description The items to trash, at most 20. Naming one item twice with the same `version`, `fingerprint` and `from` counts it once. */
                     items: {
                         /**
                          * @description The ID of the item to trash.
@@ -13283,6 +13302,12 @@ export interface operations {
                          * @example 1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124
                          */
                         fingerprint?: string;
+                        /**
+                         * @description The state you read the item in. If the item is in another state now, nothing is trashed and Marfa returns `409 state_conflict`. Leave it out to trash the item from whichever state it is in.
+                         * @example active
+                         * @enum {string}
+                         */
+                        from?: "active" | "archived";
                     }[];
                 };
             };
@@ -13374,6 +13399,7 @@ export interface operations {
             };
             /**
              * @description - `version_conflict`: a `version` or `fingerprint` is stale. `current` is that item now, and nothing is trashed.
+             *     - `state_conflict`: an item is no longer in the state `from` names. `details.id` names it, `details.actual` is its state now, and nothing is trashed.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still running, and this one wrote nothing. Retry.
              */
             409: {
@@ -13385,7 +13411,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemStaleVersion"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
+                    "application/json": components["schemas"]["ItemStaleVersion"] | components["schemas"]["StateConflictRefusal"] | components["schemas"]["InstanceChangedRefusal"] | components["schemas"]["IdempotencyKeyInFlightRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -19353,7 +19379,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`. Marfa wrote nothing. `details.operation` names it. For `expect`, `details.row` gives the row's `values` now. For `version` or `fingerprint`, `details.rows` gives each row's `version` and `fingerprint`.
+             * @description - `row_changed`: a row doesn't match an operation's `expect`, `version` or `fingerprint`; nothing was written. `details.operation` names the first, and `details.rows` each refused row's `version` and `fingerprint` before the batch. If it failed its `expect`, `details.row` gives the row's `values`.
              *     - `idempotency_key_in_flight`: a request with this `Idempotency-Key` is still being processed. Retry.
              */
             409: {
@@ -20456,11 +20482,20 @@ export interface operations {
                      *       "results": [
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f70",
-                     *           "outcome": "replaced"
+                     *           "outcome": "replaced",
+                     *           "version": 1791019860000,
+                     *           "fingerprint": "1:576129bc5d8db19c1c3ab8a712e5588b056930f485324f05ca1093aabff9ed42",
+                     *           "values": {
+                     *             "amount": 12.5,
+                     *             "memo": "Lunch"
+                     *           }
                      *         },
                      *         {
                      *           "id": "019a5b1e-7c41-7d2e-9f3a-5b8c2d4e6f72",
-                     *           "outcome": "deleted"
+                     *           "outcome": "deleted",
+                     *           "version": null,
+                     *           "fingerprint": null,
+                     *           "values": null
                      *         }
                      *       ]
                      *     }

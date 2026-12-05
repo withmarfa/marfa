@@ -710,7 +710,7 @@ pub async fn trash_preview(app: &App, caller: &Caller, ids: Vec<String>) -> Resu
             claim: None,
             server_own: false,
         };
-        let asked: Vec<Asked> = ids.into_iter().map(|id| Asked { id, base: None }).collect();
+        let asked: Vec<Asked> = ids.into_iter().map(|id| Asked::of(id, None)).collect();
         let plan = plan::plan(&gate, Act::Bin, &asked)?;
         let shown: HashMap<&str, &Item> = plan
             .moving

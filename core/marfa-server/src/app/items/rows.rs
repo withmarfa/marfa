@@ -331,6 +331,22 @@ pub(super) fn link_holder(
         .optional()?)
 }
 
+pub(super) fn record_asked_copy(tx: &Transaction<'_>, copy: &Item, original: &str) -> Result<()> {
+    tx.execute(
+        "INSERT INTO asked_copies (item_seq, original_id) VALUES (?1, ?2)",
+        params![copy.seq, original],
+    )?;
+    Ok(())
+}
+
+pub(super) fn asked_copy_of(tx: &Transaction<'_>, item: &Item) -> Result<Option<String>> {
+    let mut statement =
+        tx.prepare_cached("SELECT original_id FROM asked_copies WHERE item_seq = ?1")?;
+    Ok(statement
+        .query_row([item.seq], |row| row.get(0))
+        .optional()?)
+}
+
 pub(super) struct NewRow<'a> {
     pub id: &'a str,
     pub type_id: &'a str,

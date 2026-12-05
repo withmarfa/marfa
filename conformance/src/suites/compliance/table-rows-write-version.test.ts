@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { v7 as uuidv7 } from "uuid";
 import { MarfaClient } from "../../client/api.js";
@@ -387,5 +388,223 @@ describe("a row written by the version its writer read", () => {
     expect(await values(item, id)).toEqual({ amount: 1 });
     const done = await write(item, [{ op: "delete", id, ...was }]);
     expect(done.results[0]!.outcome).toBe("deleted");
+  });
+});
+
+describe("the rows a row_changed names", () => {
+  function rowsOf(answered: ApiResponse<unknown>): Record<string, unknown>[] {
+    return answered.error?.error.details?.rows as Record<string, unknown>[];
+  }
+
+  it("names each refused operation in details.rows with its index, its row's id, and the version and fingerprint the row held before the batch, null for a row the table did not hold, an expect refusal included", async () => {
+    const { item } = await ledger();
+    const { id, was } = await seeded(item, { amount: 1, memo: "a" });
+    const held = { id, version: was.version, fingerprint: was.fingerprint };
+    const absent = uuidv7();
+    const cases: [Op[], number, Record<string, unknown>][] = [
+      [
+        [{ op: "patch", id, values: { amount: 2 }, version: was.version + 1 }],
+        0,
+        held,
+      ],
+      [[{ op: "put", id, values: { amount: 2 }, version: 0 }], 0, held],
+      [
+        [{ op: "delete", id, version: was.version, fingerprint: BOGUS }],
+        0,
+        held,
+      ],
+      [
+        [{ op: "put", id: absent, values: { amount: 2 }, version: 1 }],
+        0,
+        { id: absent, version: null, fingerprint: null },
+      ],
+      [
+        [
+          { op: "patch", id, values: { memo: "b" } },
+          { op: "patch", id, values: { amount: 3 }, expect: { memo: "a" } },
+        ],
+        1,
+        held,
+      ],
+    ];
+    for (const [operations, operation, row] of cases) {
+      const answered = await send(item, operations);
+      refused(answered, operation);
+      expect(rowsOf(answered), JSON.stringify(operations)).toEqual([
+        { operation, ...row },
+      ]);
+    }
+    const expected = await send(item, [
+      { op: "patch", id, values: { memo: "b" } },
+      { op: "patch", id, values: { amount: 3 }, expect: { memo: "a" } },
+    ]);
+    expect(expected.error?.error.details?.row).toEqual({
+      id,
+      values: { memo: "b" },
+    });
+    expect(await values(item, id)).toEqual({ amount: 1, memo: "a" });
+  });
+
+  it("names every refused operation in one pass and in order, the first in details.operation: a delete naming its row's version with another fingerprint and a stale delete, a stale patch and a stale delete, and two stale patches", async () => {
+    const { item } = await ledger();
+    const a = await seeded(item, { amount: 1 });
+    const b = await seeded(item, { amount: 2 });
+    const rowA = {
+      id: a.id,
+      version: a.was.version,
+      fingerprint: a.was.fingerprint,
+    };
+    const rowB = {
+      id: b.id,
+      version: b.was.version,
+      fingerprint: b.was.fingerprint,
+    };
+    const staleA = { version: a.was.version + 1 };
+    const staleB = { version: b.was.version + 1 };
+    for (const operations of [
+      [
+        { op: "delete", id: a.id, version: a.was.version, fingerprint: BOGUS },
+        { op: "delete", id: b.id, ...staleB },
+      ],
+      [
+        { op: "patch", id: a.id, values: { amount: 5 }, ...staleA },
+        { op: "delete", id: b.id, ...staleB },
+      ],
+      [
+        { op: "patch", id: a.id, values: { amount: 5 }, ...staleA },
+        { op: "patch", id: b.id, values: { amount: 6 }, ...staleB },
+      ],
+    ] as Op[][]) {
+      const answered = await send(item, operations);
+      refused(answered, 0);
+      expect(rowsOf(answered), JSON.stringify(operations)).toEqual([
+        { operation: 0, ...rowA },
+        { operation: 1, ...rowB },
+      ]);
+    }
+    expect(await values(item, a.id)).toEqual({ amount: 1 });
+    expect(await values(item, b.id)).toEqual({ amount: 2 });
+    // The witness: an operation before them that names no version does not hide them.
+    const after = await send(item, [
+      { op: "patch", id: a.id, values: { amount: 7 } },
+      { op: "patch", id: b.id, values: { amount: 6 }, ...staleB },
+    ]);
+    refused(after, 1);
+    expect(rowsOf(after)).toEqual([{ operation: 1, ...rowB }]);
+  });
+
+  it("carries details.row only when the first operation the server refuses is the one whose expect failed", async () => {
+    const { item } = await ledger();
+    const { id, was } = await seeded(item, { amount: 1, memo: "a" });
+    const stale = {
+      op: "put",
+      id,
+      values: { amount: 2 },
+      version: was.version + 1,
+    };
+    const failed = {
+      op: "patch",
+      id,
+      values: { amount: 3 },
+      expect: { memo: "b" },
+    };
+    // The witness: an expect that fails first carries the row beside its operation.
+    const alone = await send(item, [failed]);
+    refused(alone, 0);
+    expect(alone.error?.error.details?.row).toEqual({
+      id,
+      values: { memo: "a" },
+    });
+    for (const operations of [
+      [stale, failed],
+      [failed, stale],
+    ] as Op[][]) {
+      const answered = await send(item, operations);
+      refused(answered, 0);
+      expect(rowsOf(answered)).toHaveLength(2);
+      if (operations[0] === stale) {
+        expect(answered.error?.error.details?.row).toBeUndefined();
+      } else {
+        expect(answered.error?.error.details?.row).toEqual({
+          id,
+          values: { memo: "a" },
+        });
+      }
+    }
+    expect(await values(item, id)).toEqual({ amount: 1, memo: "a" });
+  });
+
+  it("answers the first refusal in order: a stale delete before an invalid operation is row_changed naming the stale delete, and an invalid operation before it is its own validation_error", async () => {
+    const { item } = await ledger();
+    const { id, was } = await seeded(item, { amount: 1 });
+    const staleDelete = { op: "delete", id, version: was.version + 1 };
+    const invalid = { op: "put", id: uuidv7(), values: { amount: "many" } };
+    const before = await send(item, [staleDelete, invalid] as Op[]);
+    refused(before, 0);
+    expect(rowsOf(before)).toEqual([
+      { operation: 0, id, version: was.version, fingerprint: was.fingerprint },
+    ]);
+    const after = await send(item, [invalid, staleDelete] as Op[]);
+    expect(after.status, JSON.stringify(after.error)).toBe(400);
+    expect(after.error?.error.code).toBe("validation_error");
+    expect(after.error?.error.details?.operation).toBe(0);
+    expect(await values(item, id)).toEqual({ amount: 1 });
+  });
+
+  it("answers a null fingerprint in details.rows for a row holding a value the key may not read, whether the operation named a fingerprint, a version alone or an expect, and replays the refusal as first answered", async () => {
+    const { type, item } = await ledger();
+    const hidden = await client.createItem({
+      type: "core.task",
+      source: ctx.source,
+      properties: { title: "Hidden" },
+    });
+    expect(hidden.status).toBe(201);
+    trackItem(ctx, hidden.data.item.id);
+    const { id, was } = await seeded(item, {
+      amount: 1,
+      memo: "a",
+      about: hidden.data.item.id,
+    });
+    counter += 1;
+    const minted = await client.createKey({
+      label: `${ctx.source}-rows-${counter}`,
+      source: `${ctx.source}-rows-${counter}`,
+      sources: [ctx.source],
+      type_permissions: { [type]: "write" },
+    });
+    expect(minted.ok, JSON.stringify(minted.error)).toBe(true);
+    trackKey(ctx, minted.data.id);
+    const narrow = new MarfaClient({
+      baseUrl: apiUrl,
+      apiKey: minted.data.key,
+    });
+    const cases: Op[] = [
+      { op: "patch", id, values: { amount: 2 }, ...was },
+      { op: "patch", id, values: { amount: 2 }, version: was.version + 1 },
+      { op: "patch", id, values: { amount: 2 }, expect: { memo: "b" } },
+    ];
+    for (const operation of cases) {
+      const answered = await send(item, [operation], narrow);
+      refused(answered, 0);
+      expect(rowsOf(answered), JSON.stringify(operation)).toEqual([
+        { operation: 0, id, version: was.version, fingerprint: null },
+      ]);
+      // The witness: a key that reads the whole row is told its fingerprint.
+      if (operation.fingerprint === undefined) {
+        const whole = await send(item, [operation]);
+        expect(rowsOf(whole)[0]!.fingerprint).toBe(was.fingerprint);
+      }
+    }
+    const key = `rows-changed-${randomUUID()}`;
+    const sent = () =>
+      narrow.rawRequest<unknown>(`/items/${item}/tables/lines/rows`, {
+        method: "POST",
+        body: { operations: [cases[2]] },
+        headers: { "Idempotency-Key": key },
+      });
+    const first = await sent();
+    const again = await sent();
+    expect(again.status).toBe(409);
+    expect(again.error).toEqual(first.error);
   });
 });

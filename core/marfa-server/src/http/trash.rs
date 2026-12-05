@@ -16,7 +16,7 @@ use super::query;
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::base::Base;
-use crate::app::items::write::{self, Change, OwnerAct};
+use crate::app::items::write::{self, Change, OwnerAct, TrashEntry};
 use crate::app::items::{self, Listing};
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::types::{check_id, missing_field};
@@ -26,7 +26,7 @@ const TRANSITION_FIELDS: [&str; 2] = ["state", "from"];
 const PREVIEW_FIELDS: [&str; 1] = ["ids"];
 const TRASH_FIELDS: [&str; 2] = ["ids", "digest"];
 const TRASH_NAMED_FIELDS: [&str; 1] = ["items"];
-const NAMED_FIELDS: [&str; 3] = ["id", "version", "fingerprint"];
+const NAMED_FIELDS: [&str; 4] = ["id", "version", "fingerprint", "from"];
 const MAX_TRASH_IDS: usize = 20;
 const MAX_QUERY_CHARS: usize = 500;
 const SUMMARIES_PAGE: i64 = 50;
@@ -203,7 +203,7 @@ pub async fn trash(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> A
     .await
 }
 
-fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<Base>)>> {
+fn named_items(sent: &Map<String, Value>) -> Result<Vec<TrashEntry>> {
     let unread = || invalid_field("items", "items must be a list of objects with an id.");
     let Some(listed) = sent.get("items") else {
         return Err(missing_field("items"));
@@ -217,7 +217,7 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<Base>)>>
             format!("items names from 1 to {MAX_TRASH_IDS} items."),
         ));
     }
-    let mut named: Vec<(String, Option<Base>)> = Vec::with_capacity(listed.len());
+    let mut named: Vec<TrashEntry> = Vec::with_capacity(listed.len());
     for entry in listed {
         let Value::Object(entry) = entry else {
             return Err(unread());
@@ -255,12 +255,26 @@ fn named_items(sent: &Map<String, Value>) -> Result<Vec<(String, Option<Base>)>>
                 fingerprint,
             }),
         };
-        match named.iter().find(|(held, _)| held == id) {
-            None => named.push((id.to_string(), base)),
-            Some((_, held)) if *held != base => {
+        let from = match entry.get("from") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .filter(|from| matches!(*from, "active" | "archived"))
+                    .ok_or_else(|| invalid_field("items", "from is active or archived."))?
+                    .to_string(),
+            ),
+        };
+        match named.iter().find(|held| held.id == id) {
+            None => named.push(TrashEntry {
+                id: id.to_string(),
+                base,
+                from,
+            }),
+            Some(held) if held.base != base || held.from != from => {
                 return Err(invalid_field(
                     "items",
-                    "items names one item with two versions or two fingerprints.",
+                    "items names one item with two versions, two fingerprints or two states.",
                 ));
             }
             Some(_) => {}

@@ -271,7 +271,7 @@ describe("POST /items/trash-named", () => {
     expect(JSON.stringify(refused.error)).not.toContain(bookmark.data.item.id);
   });
 
-  it("refuses one item named with two versions, or with a version and without", async () => {
+  it("refuses one item named with two versions or two states, or with a version or a state and without", async () => {
     const id = await note();
     const version = (await read(id)).version;
     for (const items of [
@@ -280,8 +280,13 @@ describe("POST /items/trash-named", () => {
         { id, version: version + 1 },
       ],
       [{ id, version }, { id }],
+      [
+        { id, from: "active" },
+        { id, from: "archived" },
+      ],
+      [{ id, from: "active" }, { id }],
     ]) {
-      const refused = await client.trashNamedItems(items);
+      const refused = await client.trashNamedItems(items as never);
       expect(refused.status).toBe(400);
       expect(refused.error?.error.code).toBe("validation_error");
       expect(refused.error?.error.details?.field).toBe("items");
@@ -316,6 +321,9 @@ describe("POST /items/trash-named", () => {
       { items: [{ id, version: 1, fingerprint: `2:${"0".repeat(64)}` }] },
       { items: [{ id, fingerprint: `1:${"0".repeat(64)}` }] },
       { items: [{ id: "not-an-id" }] },
+      { items: [{ id, from: "trashed" }] },
+      { items: [{ id, from: "Active" }] },
+      { items: [{ id, from: 1 }] },
       { items: named(id), cascade: false },
       {},
     ];
@@ -327,6 +335,64 @@ describe("POST /items/trash-named", () => {
       expect(refused.status, JSON.stringify(body)).toBe(400);
     }
     expect((await read(id)).state).toBe("active");
+  });
+
+  it("refuses an entry naming a from its item has left 409 state_conflict naming both states and the item, binning none of the named items, and bins entries whose from is their item's state", async () => {
+    const archived = await note();
+    const active = await note();
+    const moved = await client.transitionItem(archived, "archived");
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    const refused = await client.trashNamedItems([
+      { id: active, from: "active" },
+      { id: archived, from: "active" },
+    ] as never);
+    expect(refused.status).toBe(409);
+    expect(refused.error?.error.code).toBe("state_conflict");
+    expect(refused.error?.error.details).toMatchObject({
+      expected: "active",
+      actual: "archived",
+      id: archived,
+    });
+    expect(await states([active, archived])).toEqual(["active", "archived"]);
+
+    const taken = await client.trashNamedItems([
+      { id: active, from: "active" },
+      { id: archived, from: "archived" },
+    ] as never);
+    expect(taken.status, JSON.stringify(taken.error)).toBe(200);
+    expect(await states([active, archived])).toEqual(["trashed", "trashed"]);
+  });
+
+  it("answers an entry naming a stale version, or its item's version with another fingerprint, and a from its item has left version_conflict, not state_conflict", async () => {
+    const id = await note();
+    const moved = await client.transitionItem(id, "archived");
+    expect(moved.status, JSON.stringify(moved.error)).toBe(200);
+    const held = await read(id);
+    for (const entry of [
+      { id, version: held.version + 1, from: "active" },
+      {
+        id,
+        version: held.version,
+        fingerprint: `1:${"0".repeat(64)}`,
+        from: "active",
+      },
+    ]) {
+      const refused = await client.trashNamedItems([entry] as never);
+      expect(refused.status, JSON.stringify(entry)).toBe(409);
+      expect(refused.error?.error.code).toBe("version_conflict");
+    }
+    // The witness: the item's own version and fingerprint reach the state.
+    const state = await client.trashNamedItems([
+      {
+        id,
+        version: held.version,
+        fingerprint: held.fingerprint,
+        from: "active",
+      },
+    ] as never);
+    expect(state.status).toBe(409);
+    expect(state.error?.error.code).toBe("state_conflict");
+    expect((await read(id)).state).toBe("archived");
   });
 
   it("announces item.trashed for each named item and for no other", async ({

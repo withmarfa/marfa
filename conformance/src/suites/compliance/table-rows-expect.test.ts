@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { v7 as uuidv7 } from "uuid";
 import { MarfaClient } from "../../client/api.js";
@@ -562,5 +563,104 @@ describe("refusing an expect", () => {
       ],
     });
     expect(unnamed.status, JSON.stringify(unnamed.error)).toBe(200);
+  });
+});
+
+describe("replaying a refused expect", () => {
+  it("replays a refused expect with null values for a key that may no longer read an item a column it named holds", async () => {
+    counter += 1;
+    const hiddenType = `user.rows-expect-replayed-${counter}-${ctx.runId}`;
+    const registered = await client.registerType({
+      id: hiddenType,
+      fields: { title: { type: "string" } },
+    } as never);
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const hidden = await itemOf(hiddenType);
+    const type = await ledgerType({ about: { type: "item" } });
+    const item = await itemOf(type);
+    const row = uuidv7();
+    const seeded = await client.writeRows(item, "lines", {
+      operations: [
+        {
+          op: "put",
+          id: row,
+          values: { amount: 1, memo: "one", about: hidden },
+        },
+      ],
+    });
+    expect(seeded.status, JSON.stringify(seeded.error)).toBe(200);
+    const made = await client.createKey({
+      label: "rows-expect-replayed",
+      source: `${ctx.source}-replayed-${counter}`,
+      sources: [ctx.source],
+      type_permissions: { [type]: "write", [hiddenType]: "read" },
+    });
+    expect(made.ok, JSON.stringify(made.error)).toBe(true);
+    trackKey(ctx, made.data.id);
+    const writer = new MarfaClient({ baseUrl: apiUrl, apiKey: made.data.key });
+    const keys = new Map<RowOperation, string>();
+    const send = (operation: RowOperation) =>
+      writer.rawRequest<unknown>(`/items/${item}/tables/lines/rows`, {
+        method: "POST",
+        body: { operations: [operation] },
+        headers: { "Idempotency-Key": keys.get(operation) as string },
+      });
+    const named: RowOperation = {
+      op: "patch",
+      id: row,
+      values: { memo: "two" },
+      expect: { about: uuidv7() },
+    };
+    const plain: RowOperation = {
+      op: "patch",
+      id: row,
+      values: { memo: "two" },
+      expect: { memo: "zero" },
+    };
+    keys.set(named, `expect-replay-${randomUUID()}`);
+    keys.set(plain, `expect-replay-${randomUUID()}`);
+    const first = await send(named);
+    const firstPlain = await send(plain);
+    expect(first.status, JSON.stringify(first.error)).toBe(409);
+    expect(first.error?.error.details?.row).toEqual({
+      id: row,
+      values: { about: hidden },
+    });
+    // The witness: while the key reads the item, a replay carries the values as first answered.
+    const same = await send(named);
+    expect(same.error).toEqual(first.error);
+
+    const narrowed = await client.updateKey(made.data.id, {
+      type_permissions: { [type]: "write" },
+    });
+    expect(narrowed.status, JSON.stringify(narrowed.error)).toBe(200);
+
+    const replayed = await send(named);
+    expect(replayed.status, JSON.stringify(replayed.error)).toBe(409);
+    expect(replayed.error).toEqual({
+      error: {
+        ...first.error!.error,
+        details: {
+          ...first.error!.error.details,
+          row: { id: row, values: null },
+          rows: [
+            {
+              ...(first.error!.error.details!.rows as object[])[0],
+              fingerprint: null,
+            },
+          ],
+        },
+      },
+    });
+    // A column that names no item keeps its values, whatever the row holds beside it.
+    const replayedPlain = await send(plain);
+    expect(replayedPlain.status).toBe(409);
+    expect(replayedPlain.error?.error.details?.row).toEqual(
+      firstPlain.error?.error.details?.row,
+    );
+    expect(replayedPlain.error?.error.details?.row).toEqual({
+      id: row,
+      values: { memo: "one" },
+    });
   });
 });

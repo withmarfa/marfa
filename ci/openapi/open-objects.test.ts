@@ -46,7 +46,7 @@ const OPEN_ON_PURPOSE: readonly { pattern: RegExp; reason: string }[] = [
   },
   {
     pattern:
-      /^(TableRow\.values|RowOperation\.(values|expect)|RowsChangedFrame\.rows\.values)$/,
+      /^(TableRow\.values|RowOperation\.(values|expect)|RowsChangedFrame\.rows\.values|RowUndoResult\.results\.values)$/,
     reason:
       "A row's values, whose shape the columns of its table declare at runtime.",
   },

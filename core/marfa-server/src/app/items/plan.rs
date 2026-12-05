@@ -248,6 +248,11 @@ impl<'c> Gate<'_, 'c> {
     fn binnable(&self, asked: &Asked) -> Result<Item> {
         let row = self.writable_row(&asked.id)?;
         require_version(&row, asked.base)?;
+        if let Some(from) = asked.from.as_deref()
+            && row.state != from
+        {
+            return Err(state_moved(from, &row.state).with_detail("id", row.id.as_str()));
+        }
         Ok(row)
     }
 
@@ -290,6 +295,17 @@ pub(super) enum Act {
 pub(super) struct Asked {
     pub id: String,
     pub base: Option<Base>,
+    pub from: Option<String>,
+}
+
+impl Asked {
+    pub fn of(id: String, base: Option<Base>) -> Asked {
+        Asked {
+            id,
+            base,
+            from: None,
+        }
+    }
 }
 
 pub(super) struct Moving {
@@ -633,10 +649,7 @@ pub(super) fn chosen(gate: &Gate<'_, '_>, ids: &[String]) -> Result<Plan> {
     for id in ids {
         if seen.insert(id.as_str()) {
             gate.owner_row(id)?;
-            asked.push(Asked {
-                id: id.clone(),
-                base: None,
-            });
+            asked.push(Asked::of(id.clone(), None));
         }
     }
     purged(gate, &asked, CHOSEN_CAP)

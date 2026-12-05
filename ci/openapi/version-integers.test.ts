@@ -58,6 +58,8 @@ describe("the committed API description", () => {
       !/^components\/schemas\/(PluginBundle|Plugin|PluginInstalled|PluginRemoved\/properties\/removed|TypeProvenance\/properties\/plugin|(ConnectorHost|ConnectorHostSelf)\/properties\/connectors\/items)\/properties\/version$/.test(
         p.where,
       ) &&
+      p.where !==
+        "components/schemas/RowUndoResult/properties/results/items/properties/version" &&
       p.where !== "components/schemas/InstanceDescription/properties/version" &&
       p.where !== "components/schemas/Health/properties/version" &&
       p.where !==

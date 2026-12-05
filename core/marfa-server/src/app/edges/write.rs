@@ -385,11 +385,11 @@ impl<'c> Writing<'_, '_, 'c> {
             .ok_or_else(|| from_missing(id))
     }
 
-    /// A row in the bin takes only a part arriving late.
-    fn row_as_to(&self, kind: &EdgeType, id: &str) -> Result<Item> {
+    /// A row in the bin takes only a part arriving late, or a copy's link to it as its original.
+    fn row_as_to(&self, kind: &EdgeType, id: &str, by: By) -> Result<Item> {
         let row = self.readable_item(id)?.ok_or_else(|| to_missing(id))?;
         let parts = OnDelete::of(Some(&kind.cascade_on_delete)) == OnDelete::WithHosts;
-        if row.state == "trashed" && !parts {
+        if row.state == "trashed" && !parts && by != By::Link {
             return Err(to_missing(id));
         }
         self.note(Need::Item {
@@ -477,7 +477,7 @@ impl<'c> Writing<'_, '_, 'c> {
             return Err(self_loop(kind));
         }
         self.judge_properties(kind, properties, by)?;
-        let to = self.row_as_to(kind, to_id)?;
+        let to = self.row_as_to(kind, to_id, by)?;
         self.judge_cascade(kind, (&to).into())?;
         self.judge_ends(kind, from, (&to).into())
     }
@@ -855,7 +855,7 @@ impl<'c> Writing<'_, '_, 'c> {
             if stands.state == "trashed" {
                 return Err(from_missing(&stands.id));
             }
-            self.row_as_to(kind, &to_id)?;
+            self.row_as_to(kind, &to_id, By::Caller)?;
         } else if update.properties.is_none() {
             return Err(Refusal::new(
                 Code::MissingRequiredField,
@@ -1267,7 +1267,7 @@ pub(crate) fn inline_gates(
     let mut ends = Vec::new();
     for (kind, new, kept) in &named {
         for to in new {
-            ends.push((*kind, writing.row_as_to(kind, to)?));
+            ends.push((*kind, writing.row_as_to(kind, to, By::Inline)?));
         }
         for to in kept {
             writing.readable_item(to)?.ok_or_else(|| to_missing(to))?;

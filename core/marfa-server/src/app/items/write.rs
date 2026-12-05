@@ -144,6 +144,11 @@ pub enum Change {
     View(ViewChange),
     Folder(FolderChange),
     Put(Box<Put>),
+    Copy {
+        original: String,
+        id: String,
+        put: Box<Put>,
+    },
     Update(Box<Update>),
     SetTags {
         id: String,
@@ -186,7 +191,7 @@ pub enum Change {
         digest: Option<String>,
     },
     TrashNamed {
-        named: Vec<(String, Option<Base>)>,
+        named: Vec<TrashEntry>,
     },
     Restore {
         id: String,
@@ -217,6 +222,13 @@ pub enum Change {
     },
 }
 
+#[derive(Debug)]
+pub struct TrashEntry {
+    pub id: String,
+    pub base: Option<Base>,
+    pub from: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnerAct {
     Trash,
@@ -233,7 +245,7 @@ impl Change {
             Change::Folder(FolderChange::Create { .. }) => "folder.create",
             Change::Folder(FolderChange::Update { .. }) => "folder.update",
             Change::Folder(FolderChange::Revoke { .. }) => "folder.revoke",
-            Change::Put(_) => "item.create",
+            Change::Put(_) | Change::Copy { .. } => "item.create",
             Change::Update(_) => "item.update",
             Change::SetTags { .. } => "item.tags.replace",
             Change::AddTags { .. } => "item.tag",
@@ -998,6 +1010,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             Change::View(change) => self.view(change),
             Change::Folder(change) => self.folder(change),
             Change::Put(put) => self.put(*put),
+            Change::Copy { original, id, put } => self.asked_copy(&original, id, *put),
             Change::Update(update) => self.update(*update),
             Change::SetTags {
                 id,
@@ -1530,6 +1543,118 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         }
         self.announce("item.created", &item)?;
         self.with_inline(item, put.edges.as_ref())
+    }
+
+    // Judged as giving the original the copy's type under its source: no `row_gate`, no bin check.
+    fn asked_copy(&self, original_id: &str, id: String, put: Put) -> Result<Done> {
+        let tx = self.unit.tx();
+        let original = self.gate().readable_row(original_id)?;
+        self.gate().note(Need::Item {
+            id: original.id.clone(),
+            type_id: original.type_id.clone(),
+            write: false,
+        });
+        self.gate()
+            .type_gate_under(&put.type_id, Some(&original.source))?;
+        self.refuse_unlisted_source(&put.type_id, &original.source)?;
+        let caller = self.caller();
+        if caller.is_plugin_connector() && original.source != caller.own_source() {
+            caller.require_type(&put.type_id, Level::Write)?;
+        }
+        if let Some(held) = rows::by_id(tx, &id)? {
+            if !caller.may_read_item(&held.type_id, &held.source) {
+                return Err(Refusal::new(
+                    Code::IdReused,
+                    format!("Item with id={id} already exists"),
+                )
+                .with_detail("existing_id", id));
+            }
+            if rows::asked_copy_of(tx, &held)?.as_deref() == Some(original.id.as_str()) {
+                return self.acknowledge(&held);
+            }
+            return Err(Refusal::new(
+                Code::IdReused,
+                format!("Item id {id} already names an item that is not a copy asked for of {original_id}"),
+            )
+            .with_detail("existing_id", id));
+        }
+        let held = rows::tags(tx, original.seq)?;
+        let mut tags = held.clone();
+        tags.extend(put.tags.iter().flatten().cloned());
+        tags.push(COPY_TAG.to_string());
+        let tags = distinct(&tags);
+        let mut inherited = held;
+        inherited.push(COPY_TAG.to_string());
+        validation::tag_count(distinct(&inherited).len(), tags.len()).map_err(ruled)?;
+        let copy = self.copy_created(&original, put, &id)?;
+        rows::record_asked_copy(tx, &copy, &original.id)?;
+        rows::set_tags(tx, copy.seq, &tags)?;
+        self.announce("item.created", &copy)?;
+        let links = super::copy_links(self.unit, &self.catalog, &copy, &original, None)?;
+        edges::copy_edges(&self.edge_writing(), &original, &copy, &links.dropped)?;
+        edges::copy_references(&self.edge_writing(), &copy, &links.named)?;
+        self.unit.audit(
+            "item",
+            &copy.id,
+            Some(json!({ "type": copy.type_id, "conflicted_copy_of": original.id })),
+        )?;
+        let copy = rows::by_id(tx, &copy.id)?.ok_or_else(not_found)?;
+        self.answer_edges(201, &copy, "")
+    }
+
+    fn copy_created(&self, original: &Item, put: Put, id: &str) -> Result<Item> {
+        let rules = &self.catalog.rules;
+        let mut sent = put.properties.unwrap_or_default();
+        refuse_undeclared(self.caller(), &self.catalog, &put.type_id, &sent, None)?;
+        if !rules.known(&put.type_id) {
+            return Err(unknown_type(&put.type_id));
+        }
+        if let Some(field) = self.catalog.link_field(&put.type_id)
+            && original.link.is_some()
+            && link_in(field, &sent) == original.link.as_deref()
+        {
+            sent.shift_remove(field);
+        }
+        let properties = rules.created_properties(&put.type_id, &sent);
+        rules
+            .validate_properties(&put.type_id, &properties, true)
+            .map_err(ruled)?;
+        let mut properties = rules.coerced_properties(&put.type_id, &properties);
+        let decided = self.referenced(None, &put.type_id, &mut properties, Naming::default())?;
+        let properties = rules.in_answer_order(&put.type_id, &properties);
+        let link = self.held_link(&put.type_id, &properties, None)?;
+        let at = self.unit.at.as_str();
+        let tier = put
+            .tier
+            .as_deref()
+            .or(self.caller().tier_for(&put.type_id))
+            .unwrap_or("library");
+        let writer = self.writer();
+        let key = title_key(rules, &put.type_id, &properties);
+        let copy = rows::insert(
+            self.unit.tx(),
+            &NewRow {
+                id,
+                type_id: &put.type_id,
+                state: "active",
+                tier,
+                source: &original.source,
+                source_id: None,
+                properties: &number::object(&properties),
+                title_key: key.as_deref(),
+                schema_version: self.schema_version(&put.type_id),
+                occurred_at: put.occurred_at.as_deref().unwrap_or(at),
+                at,
+                trashed_at: None,
+                trashed_by: None,
+                link: link.as_deref(),
+                capture_latitude: put.capture_latitude,
+                capture_longitude: put.capture_longitude,
+                writer: writer.as_ref(),
+            },
+        )?;
+        decided.apply(self.unit.tx(), Referencing::Item(copy.seq))?;
+        Ok(copy)
     }
 
     fn update(&self, update: Update) -> Result<Done> {
@@ -2637,6 +2762,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
             let asked = [Asked {
                 id: row.id.clone(),
                 base,
+                from: None,
             }];
             let plan = plan::plan(&self.gate(), Act::Bin, &asked)?;
             self.moved_to_bin(&plan.moving)?
@@ -2668,7 +2794,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn delete(&self, id: String, base: Option<Base>) -> Result<Done> {
-        let plan = plan::plan(&self.gate(), Act::Bin, &[Asked { id, base }])?;
+        let plan = plan::plan(&self.gate(), Act::Bin, &[Asked::of(id, base)])?;
         for item in self.moved_to_bin(&plan.moving)? {
             self.unit.audit("item", &item.id, None)?;
             self.announce("item.trashed", &item)?;
@@ -2677,13 +2803,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn trash(&self, ids: Vec<String>, digest: Option<&str>) -> Result<Done> {
-        let asked: Vec<Asked> = ids
-            .iter()
-            .map(|id| Asked {
-                id: id.clone(),
-                base: None,
-            })
-            .collect();
+        let asked: Vec<Asked> = ids.iter().map(|id| Asked::of(id.clone(), None)).collect();
         let plan = plan::plan(&self.gate(), Act::Bin, &asked)?;
         if digest.is_some_and(|digest| digest != plan.digest) {
             return Err(Refusal::new(
@@ -2703,10 +2823,14 @@ impl<'t, 'c> Job<'_, 't, 'c> {
         Ok(done_ok())
     }
 
-    fn trash_named(&self, named: Vec<(String, Option<Base>)>) -> Result<Done> {
+    fn trash_named(&self, named: Vec<TrashEntry>) -> Result<Done> {
         let asked: Vec<Asked> = named
             .into_iter()
-            .map(|(id, base)| Asked { id, base })
+            .map(|entry| Asked {
+                id: entry.id,
+                base: entry.base,
+                from: entry.from,
+            })
             .collect();
         let plan = plan::plan(&self.gate(), Act::BinAlone, &asked)?;
         let moved = self.moved_to_bin(&plan.moving)?;
@@ -2739,14 +2863,7 @@ impl<'t, 'c> Job<'_, 't, 'c> {
     }
 
     fn purged(&self, id: String, base: Option<Base>) -> Result<RowDone> {
-        let plan = plan::plan(
-            &self.gate(),
-            Act::Purge,
-            &[Asked {
-                id: id.clone(),
-                base,
-            }],
-        )?;
+        let plan = plan::plan(&self.gate(), Act::Purge, &[Asked::of(id.clone(), base)])?;
         let mut done = self.purged_walk(&plan.purging)?;
         done.carried.retain(|carried| *carried != id);
         Ok(done)
