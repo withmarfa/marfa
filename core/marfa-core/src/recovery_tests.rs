@@ -1072,13 +1072,15 @@ fn a_kept_create_names_create_only_and_keeps_a_copy_beside_an_item_another_write
 #[test]
 fn an_event_at_this_device_s_unconfirmed_version_with_other_text_takes_the_row_only_once_it_is_set_aside()
  {
-    for seen in [false, true] {
+    for (seen, read_only) in [(false, false), (true, false), (false, true), (true, true)] {
         let server = Scripted::start();
         let core = copy(&server);
         holding_a_catalog(&core);
         let conn = core.conn().unwrap();
         let catalog = crate::catalog::load(&conn).unwrap();
-        store::put_server_item(&conn, &item(2, "mine").as_wire(), Some(&[]), &catalog).unwrap();
+        let mut mine = item(2, "mine").as_wire();
+        mine.read_only = read_only;
+        store::put_server_item(&conn, &mine, Some(&[]), &catalog).unwrap();
         drop(conn);
         answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
         let conn = core.conn().unwrap();
@@ -1100,7 +1102,11 @@ fn an_event_at_this_device_s_unconfirmed_version_with_other_text_takes_the_row_o
         if seen {
             assert!(held.is_empty(), "a confirmed write was set aside: {held:?}");
         } else {
-            assert_eq!(held, ["mine"], "the person's text was not set aside");
+            assert_eq!(
+                held,
+                ["mine"],
+                "the person's text was not set aside (read only: {read_only})"
+            );
         }
     }
 }

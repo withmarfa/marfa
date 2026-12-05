@@ -963,7 +963,7 @@ fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
 pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
     hold_states(conn)?;
     let ids: Vec<String> = conn
-        .prepare("SELECT id FROM items WHERE read_only = 0 AND type NOT LIKE 'system.%'")?
+        .prepare("SELECT id FROM items WHERE type NOT LIKE 'system.%'")?
         .query_map([], |row| row.get(0))?
         .collect::<Result<_, _>>()?;
     hold_items(conn, &ids)?;
@@ -1041,7 +1041,7 @@ fn hold_named(conn: &Connection, named: &[(Subject, String)]) -> Result<(), Core
                 let held = conn
                     .prepare_cached(
                         "SELECT 1 FROM items
-                          WHERE id = ?1 AND read_only = 0 AND type NOT LIKE 'system.%'",
+                          WHERE id = ?1 AND type NOT LIKE 'system.%'",
                     )?
                     .query_row([id], |_| Ok(()))
                     .optional()?;

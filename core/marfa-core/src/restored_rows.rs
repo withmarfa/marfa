@@ -632,7 +632,7 @@ fn holdable(conn: &Connection, item: &str, table: &str) -> Result<Option<bool>> 
             "SELECT t.state IN ('filling', 'whole') OR t.rows > 0
                FROM item_tables t JOIN items i ON i.id = t.item_id
               WHERE t.item_id = ?1 AND t.name = ?2 AND t.state <> 'online'
-                AND i.read_only = 0 AND i.type NOT LIKE 'system.%'",
+                AND i.type NOT LIKE 'system.%'",
             params![item, table],
             |row| row.get(0),
         )
@@ -1922,6 +1922,26 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_row_this_device_wrote_to_a_table_of_a_read_only_item_is_kept() {
+        let conn = copy();
+        conn.execute("UPDATE items SET read_only = 1", []).unwrap();
+        row(&conn, "gone", 3, TEN);
+        answered_put(&conn, "gone", json!({ "count": 3 }));
+        hold_copy(&conn).unwrap();
+        filled(&conn, &[]);
+        keep_lost(&conn, "item", "steps").unwrap();
+        assert_eq!(
+            kept(&conn),
+            vec![(
+                "blocked".into(),
+                Some("server_restored".into()),
+                None,
+                json!([put("gone", 3)])
+            )]
+        );
     }
 
     #[test]

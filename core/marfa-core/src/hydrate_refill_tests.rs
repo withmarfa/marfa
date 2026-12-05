@@ -1637,7 +1637,7 @@ fn a_restore_found_in_a_copy_with_nothing_to_set_aside_still_puts_back_a_removal
     let core = aged_out_after(&server, copy(&server), |core| {
         core.conn()
             .unwrap()
-            .execute_batch("UPDATE items SET read_only = 1; DELETE FROM edges;")
+            .execute_batch("DELETE FROM edges; DELETE FROM items;")
             .unwrap();
     });
     receipt(&core, "binned", 1, true, true);
