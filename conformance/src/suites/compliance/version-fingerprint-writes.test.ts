@@ -159,6 +159,40 @@ describe("a write that names a fingerprint", () => {
     });
     expect(entry.status, JSON.stringify(entry.body)).toBe(200);
     expect(entry.body.results[0].error.code).toBe("validation_error");
+    const beside = await send("POST", "/items", {
+      type: "core.note",
+      source: ctx.source,
+      source_id: `beside-${randomUUID()}`,
+      version: 0,
+      fingerprint: fp(item.fingerprint),
+      properties: { title: "Beside version 0" },
+    });
+    expect(beside.status, JSON.stringify(beside.body)).toBe(400);
+    expect(code(beside)).toBe("validation_error");
+    expect(beside.body.error.details.field).toBe("fingerprint");
+    const besideEntry = await send("POST", "/items/bulk", {
+      atomic: false,
+      items: [
+        {
+          type: "core.note",
+          source: ctx.source,
+          source_id: `beside-${randomUUID()}`,
+          version: 0,
+          fingerprint: fp(item.fingerprint),
+          properties: { title: "Beside version 0 in a page" },
+        },
+      ],
+    });
+    expect(besideEntry.status, JSON.stringify(besideEntry.body)).toBe(200);
+    expect(besideEntry.body.results[0].error.code).toBe("validation_error");
+    const bare = await send("POST", "/items", {
+      type: "core.note",
+      source: ctx.source,
+      source_id: `beside-${randomUUID()}`,
+      version: 0,
+      properties: { title: "Version 0 alone" },
+    });
+    expect(bare.status, JSON.stringify(bare.body)).toBe(201);
 
     const after = await read(item.id);
     expect(after.version).toBe(1);

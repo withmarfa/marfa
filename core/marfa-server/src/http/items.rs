@@ -304,10 +304,16 @@ pub(super) fn fingerprint_of(
         return Ok(None);
     };
     let digest = fingerprint_text(sent.as_str(), field)?;
-    if !body.contains_key(beside) {
-        return Err(needs_version(field, beside));
+    match body.get(beside) {
+        None => Err(needs_version(field, beside)),
+        Some(version) if version.as_i64() == Some(0) => Err(invalid_field(
+            field,
+            format!(
+                "{field} names the content of a {beside} that exists, so it cannot sit beside {beside} 0."
+            ),
+        )),
+        Some(_) => Ok(Some(digest)),
     }
-    Ok(Some(digest))
 }
 
 pub(super) fn base_in(

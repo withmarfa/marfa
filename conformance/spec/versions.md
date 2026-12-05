@@ -520,9 +520,9 @@ If a write names a `fingerprint` or a `from_fingerprint` that is not in the form
 
 ### `versions/base-fingerprint-alone`
 
-If a write that does not require a version names a `fingerprint` without a `version`, or a `from_fingerprint` without a `from_version`, then the server MUST answer `400 validation_error` naming it, or refuse a bulk entry `validation_error`.
+If a write that does not require a version names a `fingerprint` without a `version` or beside `version: 0`, or a `from_fingerprint` without a `from_version`, then the server MUST answer `400 validation_error` naming it, or refuse a bulk entry `validation_error`.
 
-**Reason:** a fingerprint is the content of the version a write names, and it names nothing on its own. A write that requires a version and names none is answered as that operation answers a missing version (`versions/update-version-missing`).
+**Reason:** a fingerprint is the content of the version a write names, and it names nothing on its own or beside version 0, which names no version a row holds. A write that requires a version and names none is answered as that operation answers a missing version (`versions/update-version-missing`).
 
 **Tests:** `compliance/version-fingerprint-writes.test.ts › refuses a fingerprint that is not scheme 1's form, or named without a version where the version is optional, with 400 validation_error naming it, and writes nothing`, `compliance/edge-fingerprint-writes.test.ts › answers an edge create and delete naming the from item's version with another from_fingerprint version_conflict, and changes no edge`, `› refuses a bulk upsert entry naming an edge's version with another fingerprint version_conflict, and writes the entry naming its own`, `compliance/table-rows-write-version.test.ts › refuses a fingerprint named alone, beside version 0 or out of its form, naming operations.N.fingerprint`.
 
