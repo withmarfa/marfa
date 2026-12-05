@@ -159,6 +159,7 @@ CREATE TABLE IF NOT EXISTS row_receipts (
   removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
   answered_at INTEGER NOT NULL,
   seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+  fingerprint TEXT,
   PRIMARY KEY (write_id, id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS row_receipts_batch ON row_receipts (batch);

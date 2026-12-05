@@ -164,6 +164,27 @@ ALTER TABLE answer_receipts ADD COLUMN base TEXT CHECK (base IN ('absent', 'prov
 ALTER TABLE answer_receipts ADD COLUMN base_version INTEGER;
 ALTER TABLE answer_receipts ADD COLUMN base_fingerprint TEXT;
 ALTER TABLE queue ADD COLUMN base_fingerprint TEXT;
+ALTER TABLE row_receipts RENAME TO row_receipts_before;
+CREATE TABLE row_receipts (
+  write_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  batch TEXT NOT NULL,
+  at TEXT NOT NULL,
+  removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
+  answered_at INTEGER NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+  fingerprint TEXT,
+  PRIMARY KEY (write_id, id)
+) WITHOUT ROWID;
+INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
+  SELECT write_id, item_id, name, id, batch, at, removal, answered_at, seen FROM row_receipts_before;
+DROP TABLE row_receipts_before;
+CREATE INDEX row_receipts_batch ON row_receipts (batch);
+CREATE INDEX row_receipts_row ON row_receipts (item_id, name, id);
+CREATE INDEX row_receipts_unseen ON row_receipts (seen, answered_at);
+CREATE INDEX row_receipts_answered ON row_receipts (answered_at);
 CREATE TABLE recoveries (
   write_id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,

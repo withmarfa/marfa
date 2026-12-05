@@ -47,6 +47,27 @@ pub fn as_schema_18(path: &std::path::Path) {
              ALTER TABLE answer_receipts DROP COLUMN base_fingerprint;
              ALTER TABLE queue DROP COLUMN base_fingerprint;
              DROP TABLE recoveries;
+             ALTER TABLE row_receipts RENAME TO row_receipts_after;
+             CREATE TABLE row_receipts (
+               write_id TEXT NOT NULL,
+               item_id TEXT NOT NULL,
+               name TEXT NOT NULL,
+               id TEXT NOT NULL,
+               batch TEXT NOT NULL,
+               at TEXT NOT NULL,
+               removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
+               answered_at INTEGER NOT NULL,
+               seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+               PRIMARY KEY (write_id, id)
+             ) WITHOUT ROWID;
+             INSERT INTO row_receipts
+               SELECT write_id, item_id, name, id, batch, at, removal, answered_at, seen
+               FROM row_receipts_after;
+             DROP TABLE row_receipts_after;
+             CREATE INDEX row_receipts_batch ON row_receipts (batch);
+             CREATE INDEX row_receipts_row ON row_receipts (item_id, name, id);
+             CREATE INDEX row_receipts_unseen ON row_receipts (seen, answered_at);
+             CREATE INDEX row_receipts_answered ON row_receipts (answered_at);
              PRAGMA user_version = 18;",
         )
         .unwrap();

@@ -56,16 +56,27 @@ pub(crate) fn keep_receipts(
         if seen && !removal {
             continue;
         }
+        let fingerprint = result.get("fingerprint").and_then(Value::as_str);
         conn.prepare_cached(
             "INSERT INTO row_receipts
-               (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+               (write_id, item_id, name, id, batch, at, removal, answered_at, seen, fingerprint)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (write_id, id) DO UPDATE SET
                batch = excluded.batch, at = excluded.at, removal = excluded.removal,
-               answered_at = excluded.answered_at, seen = excluded.seen",
+               answered_at = excluded.answered_at, seen = excluded.seen,
+               fingerprint = excluded.fingerprint",
         )?
         .execute(params![
-            write.id, item, table, id, batch, at, removal, now, seen
+            write.id,
+            item,
+            table,
+            id,
+            batch,
+            at,
+            removal,
+            now,
+            seen,
+            fingerprint
         ])?;
     }
     conn.prepare_cached("UPDATE rows_laid SET at = ?2 WHERE batch = ?1")?
@@ -249,6 +260,7 @@ struct Unseen {
     id: String,
     at: String,
     removal: bool,
+    fingerprint: Option<String>,
 }
 
 /// Whether `server` is a time before `at`. A time that does not read orders
@@ -270,7 +282,7 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
     {
         let conn = core.conn()?;
         let mut query = conn.prepare_cached(
-            "SELECT item_id, name, id, at, removal FROM row_receipts
+            "SELECT item_id, name, id, at, removal, fingerprint FROM row_receipts
               WHERE seen = 0 AND answered_at >= ?1 AND answered_at < ?2
               ORDER BY item_id, name",
         )?;
@@ -282,6 +294,7 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
                     id: row.get(2)?,
                     at: row.get(3)?,
                     removal: row.get(4)?,
+                    fingerprint: row.get(5)?,
                 },
             ))
         })?;
@@ -293,7 +306,7 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
     for ((item, table), unseen) in tables {
         crate::catch_up::refuse_if_stopped(stop)?;
         let ids: Vec<String> = unseen.iter().map(|receipt| receipt.id.clone()).collect();
-        let mut held: HashMap<String, Option<String>> = HashMap::new();
+        let mut held: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
         let fetch =
             |params: &crate::tables::Params<'_>| http.table_rows(&item, &table, params, None);
         let read = crate::tables::read_named_or(
@@ -304,11 +317,8 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
             off_shape,
             &fetch,
             &mut |id, row| {
-                let at = row
-                    .get("updated_at")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                held.insert(id, at);
+                let text = |key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+                held.insert(id, (text("updated_at"), text("fingerprint")));
             },
         );
         let conn = core.conn()?;
@@ -322,11 +332,15 @@ pub(crate) fn lost(core: &Core, http: &Http, stop: &AtomicBool, before: i64) -> 
         let gone = !read;
         for receipt in &unseen {
             let server = held.get(&receipt.id);
+            // `device/expire-rows-lost`; a receipt kept with no fingerprint is judged by time (`device/fingerprint-missing-compared`).
             let lost = match (receipt.removal, server) {
                 (false, None) => true,
-                (false, Some(at)) => at.as_deref().is_some_and(|at| earlier(at, &receipt.at)),
-                (true, Some(Some(at))) => !gone && earlier(at, &receipt.at),
-                (true, _) => false,
+                (false, Some((at, print))) => match &receipt.fingerprint {
+                    Some(own) => print.as_ref() != Some(own),
+                    None => at.as_deref().is_some_and(|at| earlier(at, &receipt.at)),
+                },
+                (true, Some(_)) => !gone,
+                (true, None) => false,
             };
             if lost {
                 return Ok(true);
