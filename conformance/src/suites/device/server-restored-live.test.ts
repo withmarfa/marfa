@@ -1,357 +1,48 @@
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { randomUUID } from "node:crypto";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Readable } from "node:stream";
 import { v7 as uuidv7 } from "uuid";
-import { afterAll, describe, expect, it } from "vitest";
-import { MarfaClient } from "../../client/api.js";
-import { CliDevice, newStore } from "../../device/cli-adapter.js";
-import type {
-  DrainReport,
-  Outcome,
-  QueuedWrite,
-} from "../../device/protocol.js";
+import { describe, expect, it } from "vitest";
+import type { QueuedWrite } from "../../device/protocol.js";
 import { ownerOf } from "../../utils/backups.js";
 import { controlRequest } from "../../utils/control-request.js";
-import {
-  bootFreshServer,
-  FRESH_SERVER_TIMEOUT_MS,
-  type FreshServer,
-} from "../../utils/fresh-server.js";
-import { parseEnvFile } from "../../utils/target.js";
-import { connectorOn } from "../../utils/registered-connector.js";
 import { tempFolder } from "../../utils/temp-folder.js";
-import {
-  advanceClock,
-  bootServer,
-  stopServer,
-} from "../../../scripts/marfa-server.js";
+import { advanceClock } from "../../../scripts/marfa-server.js";
 import { DAY_MS } from "../../utils/moved-clock.js";
 import { collectUntil, withStream } from "../../utils/stream.js";
 import {
   asStoreBeforeFingerprints,
   asStoreBeforeRestoredAt,
-  requireBinary,
 } from "./harness.js";
-
-const TIMEOUT = FRESH_SERVER_TIMEOUT_MS * 2;
-const proxies: Server[] = [];
-const servers: FreshServer[] = [];
-const restoredStates: string[] = [];
-
-afterAll(async () => {
-  for (const proxy of proxies) {
-    proxy.closeAllConnections();
-    await new Promise<void>((resolve) => proxy.close(() => resolve()));
-  }
-  for (const state of restoredStates.splice(0)) {
-    await stopServer({ state });
-    rmSync(state, { recursive: true, force: true });
-  }
-  for (const server of servers) await server.stop();
-}, FRESH_SERVER_TIMEOUT_MS);
-
-function value<T>(answer: Outcome<T>): T {
-  expect(answer.ok, JSON.stringify(answer)).toBe(true);
-  if (!answer.ok) throw new Error(answer.refusal.raw);
-  return answer.value;
-}
-
-interface World {
-  original: FreshServer;
-  device: CliDevice;
-  client(): MarfaClient;
-  operator(): MarfaClient;
-  socket(): string;
-  upstream(): string;
-  sent: string[];
-  /** Each row write sent, as `POST <path>`, its body and its key. */
-  rowWrites: { line: string; body: unknown; key: string | undefined }[];
-  /** Each request other than a read, as `<method> <path>`, with its query, body and key. */
-  writes: {
-    line: string;
-    query: URLSearchParams;
-    body: Record<string, unknown>;
-    key: string | undefined;
-  }[];
-  /** A device of its own on this world's proxy, under `key`. */
-  deviceWith(key: string, label: string): CliDevice;
-  /** A key that may only `write` each type named. */
-  keyFor(types: Record<string, string>): Promise<string>;
-  restore(image: string): Promise<void>;
-  answerInstead(answer: Instead): void;
-  loseAnswers(lose: (method: string, path: string) => boolean): void;
-}
-
-type Instead = (
-  method: string,
-  path: string,
-) => { status: number; body: unknown } | undefined;
-
-function asJson(body: Buffer): Record<string, unknown> {
-  try {
-    return JSON.parse(body.toString("utf8")) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-async function world(
-  label: string,
-  env: Record<string, string> = {},
-  types: string[] = ["core.note"],
-): Promise<World> {
-  const original = await bootFreshServer(label, env);
-  servers.push(original);
-  let upstream = original.apiUrl;
-  let state = original.stateDir;
-  let instead: Instead = () => undefined;
-  let lose = (_method: string, _path: string) => false;
-  let contract: string | null = null;
-  const sent: string[] = [];
-  const rowWrites: World["rowWrites"] = [];
-  const writes: World["writes"] = [];
-  const listener = createServer((request, response) => {
-    void (async () => {
-      const method = request.method ?? "";
-      const path = (request.url ?? "").split("?")[0] ?? "";
-      sent.push(`${method} ${path}`);
-      const chunks: Buffer[] = [];
-      for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      const body = Buffer.concat(chunks);
-      if (method !== "GET")
-        writes.push({
-          line: `${method} ${path}`,
-          query: new URLSearchParams((request.url ?? "").split("?")[1] ?? ""),
-          body: asJson(body),
-          key: request.headers["idempotency-key"] as string | undefined,
-        });
-      if (method === "POST" && path.endsWith("/rows"))
-        rowWrites.push({
-          line: `${method} ${path}`,
-          body: JSON.parse(body.toString("utf8")) as unknown,
-          key: request.headers["idempotency-key"] as string | undefined,
-        });
-      const given = instead(method, path);
-      if (given !== undefined) {
-        response.writeHead(given.status, {
-          "content-type": "application/json",
-          ...(contract === null ? {} : { "x-marfa-contract": contract }),
-        });
-        response.end(JSON.stringify(given.body));
-        return;
-      }
-      const headers = new Headers();
-      for (const [name, held] of Object.entries(request.headers)) {
-        if (
-          held !== undefined &&
-          ![
-            "host",
-            "connection",
-            "content-length",
-            "transfer-encoding",
-            "expect",
-          ].includes(name)
-        )
-          headers.set(name, Array.isArray(held) ? held.join(", ") : held);
-      }
-      const answer = await fetch(
-        `${upstream.replace(/\/$/, "")}${request.url ?? ""}`,
-        {
-          method: request.method,
-          headers,
-          ...(body.length === 0 ? {} : { body }),
-          redirect: "manual",
-        },
-      );
-      contract = answer.headers.get("x-marfa-contract") ?? contract;
-      if (lose(method, path)) {
-        await answer.arrayBuffer();
-        response.destroy();
-        return;
-      }
-      const returned: Record<string, string> = {};
-      answer.headers.forEach((kept, name) => {
-        if (
-          !["content-length", "content-encoding", "transfer-encoding"].includes(
-            name,
-          )
-        )
-          returned[name] = kept;
-      });
-      response.writeHead(answer.status, returned);
-      if (answer.body === null) {
-        response.end();
-        return;
-      }
-      const stream = Readable.fromWeb(answer.body as never);
-      stream.on("error", () => response.destroy());
-      response.on("close", () => stream.destroy());
-      stream.pipe(response);
-    })().catch(() => response.destroy());
-  });
-  await new Promise<void>((resolve) =>
-    listener.listen(0, "127.0.0.1", resolve),
-  );
-  proxies.push(listener);
-  const { port } = listener.address() as AddressInfo;
-  const url = `http://127.0.0.1:${String(port)}`;
-  const device = new CliDevice({
-    binary: requireBinary(),
-    store: newStore(label),
-    url,
-    key: original.workingKey,
-  });
-  value(await device.hydrate(types, "library"));
-  return {
-    original,
-    device,
-    sent,
-    rowWrites,
-    writes,
-    deviceWith: (key, named) =>
-      new CliDevice({
-        binary: requireBinary(),
-        store: newStore(named),
-        url,
-        key,
-      }),
-    async keyFor(typePermissions) {
-      const minted = await new MarfaClient({
-        baseUrl: upstream,
-        controlSocket: original.controlSocket,
-      }).createKey({
-        label: `${label} narrow`,
-        source: `${label}-narrow-${randomUUID()}`,
-        type_permissions: typePermissions,
-      });
-      expect(minted.status, JSON.stringify(minted.error)).toBe(201);
-      return minted.data.key;
-    },
-    client: () =>
-      new MarfaClient({ baseUrl: upstream, apiKey: original.workingKey }),
-    operator: () =>
-      new MarfaClient({ baseUrl: upstream, apiKey: original.managementKey }),
-    socket: () =>
-      parseEnvFile(readFileSync(join(state, "env"), "utf8"))
-        .MARFA_CONTROL_SOCKET ?? "",
-    upstream: () => upstream,
-    async restore(image) {
-      await original.stop();
-      restoredStates.push(image);
-      await bootServer({ state: image });
-      const restored = parseEnvFile(
-        readFileSync(join(image, "env"), "utf8"),
-      ).MARFA_API_URL;
-      if (!restored) throw new Error("the restored boot wrote no address");
-      upstream = restored;
-      state = image;
-    },
-    answerInstead(answer) {
-      instead = answer;
-    },
-    loseAnswers(losing) {
-      lose = losing;
-    },
-  };
-}
-
-async function note(
-  client: MarfaClient,
-  title: string,
-): Promise<{ id: string; version: number }> {
-  const made = await client.createItem({
-    type: "core.note",
-    tier: "library",
-    properties: { title },
-  });
-  expect(made.ok, JSON.stringify(made.error)).toBe(true);
-  return { id: made.data.item.id, version: made.data.item.version };
-}
-
-async function parentOf(
-  client: MarfaClient,
-  from_id: string,
-  to_id: string,
-): Promise<void> {
-  const linked = await client.createEdge({
-    from_id,
-    to_id,
-    edge_type: "parent-of",
-  });
-  expect(linked.ok, JSON.stringify(linked.error)).toBe(true);
-}
-
-async function sent(device: CliDevice): Promise<DrainReport> {
-  const report = value(await device.drain());
-  value(await device.forget());
-  return report;
-}
-
-async function made(device: CliDevice, title: string): Promise<string> {
-  const queued = value(
-    await device.create({ type: "core.note", properties: { title } }),
-  );
-  return queued.item_id ?? "";
-}
-
-async function queue(device: CliDevice): Promise<QueuedWrite[]> {
-  return value(await device.queue());
-}
-
-async function keptBlocked(
-  device: CliDevice,
-): Promise<Array<[string, string]>> {
-  const queued = await queue(device);
-  for (const write of queued)
-    expect(
-      [write.verdict, write.reason],
-      `${write.kind} of ${String(write.edge_id ?? write.item_id)} was not held for the person`,
-    ).toEqual(["blocked", "server_restored"]);
-  return queued
-    .map((write): [string, string] => [
-      write.kind,
-      write.edge_id ?? write.item_id ?? "",
-    ])
-    .sort((left, right) => left.join(" ").localeCompare(right.join(" ")));
-}
-
-function expired(answer: Outcome<unknown>): string {
-  return answer.ok ? "caught up" : answer.refusal.code;
-}
-
-async function title(client: MarfaClient, id: string): Promise<unknown> {
-  const read = await client.getItem(id);
-  expect(read.ok, `${id}: ${JSON.stringify(read.error)}`).toBe(true);
-  return read.data.item.properties.title;
-}
-
-/** A client whose items every key reads as read only: a connector holding `core.note` so. */
-async function readOnlyWriter(w: World): Promise<MarfaClient> {
-  const connector = await connectorOn(w.original, "read only notes", {
-    keyChanges: { type_permissions: { "core.note": "write" } },
-    register: { read_only_types: ["core.note"] },
-  });
-  // Installing the connector's plugin changes the catalog, so the copy is built again.
-  value(await w.device.hydrate(["core.note"], "library"));
-  return connector.client;
-}
-
-async function readOnlyNote(
-  writer: MarfaClient,
-  title: string,
-): Promise<string> {
-  const made = await writer.createItem({
-    type: "core.note",
-    tier: "library",
-    properties: { title },
-  });
-  expect(made.ok, JSON.stringify(made.error)).toBe(true);
-  expect(made.data.item.read_only).toBe(true);
-  return made.data.item.id;
-}
+import {
+  TIMEOUT,
+  value,
+  type World,
+  world,
+  note,
+  parentOf,
+  sent,
+  made,
+  queue,
+  keptBlocked,
+  expired,
+  title,
+  readOnlyWriter,
+  readOnlyNote,
+  writesTo,
+  keyed,
+  claim,
+  type Operation,
+  steps,
+  serverSteps,
+  copySteps,
+  put,
+  serverRows,
+  rowWritesTo,
+  byId,
+  named,
+  batchOf,
+} from "./server-restored.shared.js";
 
 describe("a server restored behind work this device sent it", () => {
   it(
@@ -1533,10 +1224,6 @@ async function edgeKeptAfterRestore(label: string): Promise<{
   return { w, from, to, edgeId };
 }
 
-function writesTo(w: World, line: string): World["writes"] {
-  return w.writes.filter((write) => write.line === line);
-}
-
 describe("a write a restored server lost, released after another writer changed what it names", () => {
   it(
     "keeps an edge update blocked where another writer removed the edge, and makes the edge again on the next release",
@@ -1886,166 +1573,6 @@ describe("a write a restored server lost, released after another writer changed 
   );
 });
 
-async function keyed(
-  w: World,
-  title: string,
-  source: string,
-  sourceId: string,
-): Promise<string> {
-  value(
-    await w.device.create({
-      type: "core.note",
-      properties: { title },
-      source,
-      sourceId,
-    }),
-  );
-  expect((await sent(w.device)).answered).toBe(1);
-  const held = value(await w.device.list()).find(
-    (item) => item.source === source && item.source_id === sourceId,
-  );
-  expect(
-    held,
-    "the copy holds no item under the key it was made with",
-  ).toBeDefined();
-  const id = held?.id ?? "";
-  expect((await w.client().getItem(id)).status).toBe(200);
-  return id;
-}
-
-async function claim(w: World, source: string): Promise<string> {
-  const current = await w.client().getCurrentKey();
-  expect(current.ok, JSON.stringify(current.error)).toBe(true);
-  const granted = await controlRequest(w.socket(), `/keys/${current.data.id}`, {
-    method: "PATCH",
-    body: { sources: [source] },
-  });
-  expect(granted.status, JSON.stringify(granted.body)).toBe(200);
-  expect(granted.body.sources).toEqual([source]);
-  return current.data.source ?? "";
-}
-
-type Operation = Record<string, unknown>;
-
-async function steps(
-  client: MarfaClient,
-  label: string,
-  items: Operation[][],
-  more: Record<string, { type: string }> = {},
-): Promise<{ type: string; items: string[] }> {
-  const type = `user.${label}`;
-  const registered = await client.registerType({
-    id: type,
-    fields: { title: { type: "string" } },
-    tables: {
-      steps: {
-        columns: {
-          count: { type: "integer" },
-          note: { type: "string" },
-          ...more,
-        },
-      },
-    },
-  } as never);
-  expect(registered.status, JSON.stringify(registered.error)).toBe(201);
-  const made: string[] = [];
-  for (const operations of items) {
-    const item = await client.createItem({
-      type,
-      tier: "library",
-      properties: { title: "Steps" },
-    } as never);
-    expect(item.ok, JSON.stringify(item.error)).toBe(true);
-    const written = await client.writeRows(item.data.item.id, "steps", {
-      operations,
-    });
-    expect(written.status, JSON.stringify(written.error)).toBe(200);
-    made.push(item.data.item.id);
-  }
-  return { type, items: made };
-}
-
-async function serverSteps(
-  client: MarfaClient,
-  item: string,
-): Promise<Record<string, unknown>> {
-  const read = await client.rawRequest<{
-    data: { id: string; values: Record<string, unknown> }[];
-  }>(`/items/${item}/tables/steps/rows?limit=1000`);
-  expect(read.status, JSON.stringify(read.error)).toBe(200);
-  return Object.fromEntries(
-    read.data.data.map((row) => [row.id, row.values.count]),
-  );
-}
-
-async function copySteps(
-  device: CliDevice,
-  item: string,
-): Promise<Record<string, unknown>> {
-  const page = value(
-    await device.tableRead<{
-      data: { id: string; values: Record<string, unknown> }[];
-    }>(["list", item, "steps", "--limit", "1000"]),
-  );
-  expect(page.held, "the copy does not hold the table whole").toBe(true);
-  return Object.fromEntries(page.data.map((row) => [row.id, row.values.count]));
-}
-
-function put(id: string, count: number): Operation {
-  return { op: "put", id, values: { count } };
-}
-
-interface ServerRow {
-  values: Record<string, unknown>;
-  version: number;
-  fingerprint: string | null;
-}
-
-async function serverRows(
-  client: MarfaClient,
-  item: string,
-): Promise<Record<string, ServerRow>> {
-  const read = await client.rawRequest<{
-    data: ({ id: string } & ServerRow)[];
-  }>(`/items/${item}/tables/steps/rows?limit=1000`);
-  expect(read.status, JSON.stringify(read.error)).toBe(200);
-  return Object.fromEntries(
-    read.data.data.map(({ id, values, version, fingerprint }) => [
-      id,
-      { values, version, fingerprint },
-    ]),
-  );
-}
-
-/** The operations of each row write to `item` sent from `from` on, in order. */
-function rowWritesTo(w: World, item: string, from = 0): Operation[][] {
-  return w.rowWrites
-    .slice(from)
-    .filter(({ line }) => line === `POST /items/${item}/tables/steps/rows`)
-    .map(({ body }) => (body as { operations: Operation[] }).operations);
-}
-
-function byId(operations: Operation[]): Operation[] {
-  return [...operations].sort((left, right) =>
-    String(left.id).localeCompare(String(right.id)),
-  );
-}
-
-/** The base a released kept operation names, from the row the restored server held. */
-function named(row: ServerRow | undefined): Operation {
-  return row === undefined
-    ? { version: 0 }
-    : { version: row.version, fingerprint: row.fingerprint };
-}
-
-async function batchOf(device: CliDevice, id: string): Promise<string> {
-  const write = (await queue(device)).find((one) => one.id === id);
-  const answer = JSON.parse(write?.answer ?? "{}") as { batch?: string };
-  expect(answer.batch, `${id} was answered with no batch`).toBeDefined();
-  return answer.batch ?? "";
-}
-
-/** The earlier rows-only event forces this drain to re-read the rows. */
 async function drainAfterRowsEvent(label: string, failRead: boolean) {
   const w = await world(label);
   const row = uuidv7();
