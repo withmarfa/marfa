@@ -11,6 +11,8 @@ import {
   note,
   parentOf,
   put,
+  readOnlyNote,
+  readOnlyWriter,
   rowWritesTo,
   queue,
   sent,
@@ -18,6 +20,7 @@ import {
   serverRows,
   steps,
   TIMEOUT,
+  title,
   value,
   world,
   writesTo,
@@ -1368,6 +1371,123 @@ describe("row writes kept before the device kept row bases", () => {
           { op: "delete", id: b, ...named(held[b]) },
         ],
       ]);
+    },
+    TIMEOUT,
+  );
+});
+
+describe("a restore keeps what the person did, whatever the copy last read of it", () => {
+  it(
+    "puts back this device's delete whose read-back the restored server answered with the row from before it, with what it took",
+    async () => {
+      const w = await world("fp-trash-read-back");
+      const root = await note(w.client(), "deleted here");
+      const child = await note(w.client(), "taken with it");
+      await parentOf(w.client(), root.id, child.id);
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      // The read-back after the delete is lost, so the copy still holds the row from before it beneath the trashed one.
+      w.loseAnswers(
+        (method, path) => method === "GET" && path === `/items/${root.id}`,
+      );
+      value(await w.device.deleteItem(root.id));
+      expect((await sent(w.device)).answered).toBe(1);
+      w.loseAnswers(() => false);
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([
+        ["transition_item", root.id],
+      ]);
+
+      await released(w);
+      for (const id of [root.id, child.id]) {
+        const read = await w.client().getItem(id);
+        expect(read.ok, JSON.stringify(read.error)).toBe(true);
+        expect(read.data.item.state, id).toBe("trashed");
+      }
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts back this device's edit of a read-only item a restored server lost",
+    async () => {
+      const w = await world("fp-read-only-edit");
+      const connector = await readOnlyWriter(w);
+      const held = await readOnlyNote(connector, "read only");
+      value(await w.device.catchUp());
+      const image = await w.original.image();
+      value(
+        await w.device.update(held, {
+          properties: { title: "edited here" },
+          version: value(await w.device.get(held)).version,
+        }),
+      );
+      expect((await sent(w.device)).answered).toBe(1);
+      value(await w.device.catchUp());
+
+      await w.restore(image);
+      expect(expired(await w.device.catchUp())).toBe("copy_expired");
+      value(await w.device.hydrate(["core.note"], "library"));
+      expect(await keptBlocked(w.device)).toEqual([["update_item", held]]);
+
+      await released(w);
+      expect(await title(w.client(), held)).toBe("edited here");
+      expect(await blocked(w)).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "makes an item again from the edit it holds where an edit released from ancestor_unavailable finds the item gone",
+    async () => {
+      const w = await world("fp-unproven-gone");
+      const held = await note(w.client(), "before");
+      value(await w.device.catchUp());
+      w.answerInstead((method, path) =>
+        method === "PATCH" && path === `/items/${held.id}`
+          ? {
+              status: 409,
+              body: {
+                error: {
+                  code: "ancestor_unavailable",
+                  message: "the base is not proven",
+                },
+              },
+            }
+          : undefined,
+      );
+      value(
+        await w.device.update(held.id, {
+          properties: { title: "mine" },
+          version: held.version,
+        }),
+      );
+      value(await w.device.drain());
+      expect(await blocked(w)).toEqual(["update_item ancestor_unavailable"]);
+      w.answerInstead(() => undefined);
+      const binned = await w.client().deleteItem(held.id);
+      expect(binned.ok, JSON.stringify(binned.error)).toBe(true);
+      const purged = await w.client().purgeItem(held.id);
+      expect(purged.ok, JSON.stringify(purged.error)).toBe(true);
+      expect((await w.client().getItem(held.id)).status).toBe(404);
+
+      w.writes.splice(0);
+      value(await w.device.release({ reason: "ancestor_unavailable" }));
+      value(await w.device.drain());
+      value(await w.device.drain());
+
+      expect(writesTo(w, `PATCH /items/${held.id}`)).toEqual([]);
+      const [made] = writesTo(w, "POST /items");
+      expect(made?.body).toMatchObject({
+        id: held.id,
+        mode: "create_only",
+        properties: { title: "mine" },
+      });
+      expect(await title(w.client(), held.id)).toBe("mine");
+      expect(await blocked(w)).toEqual([]);
     },
     TIMEOUT,
   );
