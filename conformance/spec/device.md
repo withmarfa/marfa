@@ -1720,6 +1720,54 @@ When a device queues under `device/restored-kept` the trash of an item whose las
 
 **Tests:** `device/server-restored-live.test.ts › puts back a trash that named an item alone as one, from what the copy held of it`, `› puts back a trash that named an item alone as one, where only the answer to it remembers the trash`.
 
+### `device/restored-held-states`
+
+When a device first sets aside what its copy holds for a comparison under `device/restored-kept`, and it holds a removal of an item of its own from the last 30 days, a device MUST record the state and `updated_at` of every item the copy holds, as the server last answered them, read-only and `system.` items included.
+
+**Reason:** the rows set aside leave out read-only and `system.` items, and before a fill in place every row no unseen write names, so only this record tells an item the copy did not hold from one it did not set aside (`device/restored-trash-kept-out`, `device/restored-trash-reaches-kept`). A read-only item is locked only in a client's view (`items/read-only-true`): any client can still trash and restore it. A later set-aside before the same comparison may hold what a fill brought, so the first is kept. A comparison that set nothing aside takes the record from the copy as it stands when it judges a removal.
+
+**Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`, `› puts back this device's delete of a read-only item another client restored and trashed alone since as a trash of it alone`.
+
+### `device/restored-held-reaches`
+
+When a device records the items its copy holds under `device/restored-held-states`, a device MUST record each item a trash of one of them would reach through a `cascade` edge or a `with-hosts` edge the copy holds.
+
+**Reason:** a trash takes the to items of `cascade` edges and the parts whose hosts all go (`items/trash-cascade`, `edges/parts-trash`), and a fill clears or replaces the edges the copy held. The device also follows the edges the restored server holds, which a removal of an edge the restore lost brings back.
+
+**Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`.
+
+### `device/restored-trash-kept-out`
+
+If the record of `device/restored-held-states` holds an item out of the bin, then a device MUST NOT queue under `device/restored-kept` a removal of the item that this device made before the record was taken.
+
+**Reason:** the copy saw another writer take the item out of the bin after the person's removal, and the restore lost that too, so putting the removal back would bin what that writer kept. The state the person last saw is the item out of the bin.
+
+**Tests:** `device/server-restored-live.test.ts › puts back nothing of this device's delete of an item another client restored since`.
+
+### `device/restored-trash-retrashed`
+
+When a device puts back under `device/restored-kept` a removal of an item that this device made before the record of `device/restored-held-states` was taken, and that record holds the item in the bin with an `updated_at` later than the time the server gave the removal, a device MUST queue it as a `trash_named_item` naming that item alone.
+
+**Reason:** the copy saw another writer take the item out of the bin after the person's removal and trash it again, and a trash that takes what that writer brought back with it would bin what that writer kept. A trash of the item alone puts the item where the person last saw it. The time of a removal is the `updated_at` of the event that showed it; with no event, the copy saw nothing after it, since events arrive in order.
+
+**Tests:** `device/server-restored-live.test.ts › puts back this device's delete of a read-only item another client restored and trashed alone since as a trash of it alone`.
+
+### `device/restored-trash-reaches-kept`
+
+When a device puts back under `device/restored-kept` an ordinary removal of an item that this device made before the record of `device/restored-held-states` was taken, and a trash of the item would reach, through `device/restored-held-reaches` or the edges the restored server holds, an item that record holds out of the bin with an `updated_at` later than the time the server gave the removal, or an item a waiting write takes out of the bin, a device MUST queue the removal as a `trash_named_item` naming that item alone.
+
+**Reason:** a delete or a transition into the bin would take the reached item another writer took out of the bin since, or the person did. The device errs toward leaving an item out of the bin: an item the copy never held cannot be judged, and only a person can bin it. The time of a removal is as `device/restored-trash-retrashed` gives it.
+
+**Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`.
+
+### `device/restored-trash-reaches-taken`
+
+When a device queues a removal under `device/restored-trash-reaches-kept`, a device MUST also queue a `trash_named_item` for each other item a trash of the removed item reaches, other than through an item `device/restored-trash-reaches-kept` names, that the restored server holds out of the bin and that the record of `device/restored-held-states` does not hold out of the bin with an `updated_at` later than the time the server gave the removal.
+
+**Reason:** the person's removal took these and nobody took them out of the bin since, so they go back where the person last saw them, each judged against its own state, version and fingerprint (`device/restored-state-guarded`). What lies beneath an item another writer took out of the bin came back with it (`items/restore-child`).
+
+**Tests:** `device/server-restored-live.test.ts › puts back this device's delete as a trash of what it took that nobody took out of the bin since`.
+
 ### `device/restored-kept-blocked`
 
 When a device queues a write under `device/restored-kept`, a device MUST give it the verdict `blocked` with the reason `server_restored`.
@@ -2098,7 +2146,7 @@ When a device puts back under `device/restored-kept` an item without a kept dele
 
 **Reason:** a state the server holds may be another writer's choice the person never saw, and a content write says nothing of the state, so recovery keeps the server's state.
 
-**Tests:** waiting on #3833.
+**Tests:** `device/server-restored-live.test.ts › puts back no trash another client made of an item alone, and leaves the children and parts it left in place`.
 
 ### `device/restored-own-metadata`
 
@@ -2110,7 +2158,7 @@ When a device puts back under `device/restored-kept` a change of state of this d
 
 ### `device/restored-delete-transition`
 
-When a device puts back under `device/restored-kept` a delete of an item of this device that it keeps, other than one `device/restored-trash-named` queues, a device MUST send it as a transition to `trashed`, as `device/restored-own-metadata` sends a change of state.
+When a device puts back under `device/restored-kept` a delete of an item of this device that it keeps, other than one `device/restored-trash-named`, `device/restored-trash-retrashed` or `device/restored-trash-reaches-kept` queues, a device MUST send it as a transition to `trashed`, as `device/restored-own-metadata` sends a change of state.
 
 **Reason:** `DELETE /items/{id}` takes no `from`, and a transition into the bin takes what a delete takes (`items/trash-cascade`), so the transition is the delete with the state the person saw checked in the same write.
 
