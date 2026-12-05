@@ -507,3 +507,34 @@ fn an_edit_moved_onto_the_version_an_answer_gave_names_that_answer_s_fingerprint
         Some("1:the-answer-at-5")
     );
 }
+
+#[test]
+fn a_folder_s_edit_moved_back_behind_a_refused_one_goes_on_its_base_though_no_fingerprint_is_known()
+{
+    let core = clearing_copy();
+    store::meta_set(
+        &core.conn().unwrap(),
+        crate::folder::settings_file::META_FOLDER,
+        "folder",
+    )
+    .unwrap();
+    let queued = core.update_item("row", &clear(3, &["notes"])).unwrap();
+    let conn = core.conn().unwrap();
+    assert!(
+        store::base_fingerprint(&conn, &queued.id)
+            .unwrap()
+            .is_some()
+    );
+
+    store::move_edit(&conn, &queued.id, 1, None).unwrap();
+
+    let row = store::queued_write(&conn, &queued.id).unwrap().unwrap();
+    assert_eq!(
+        (
+            row.base_version,
+            store::base_fingerprint(&conn, &queued.id).unwrap()
+        ),
+        (Some(1), None),
+        "an edit that read a refused one's fields stayed ahead of it"
+    );
+}

@@ -577,7 +577,7 @@ pub fn rebase(
     }
 }
 
-/// The fingerprint a write moved onto `version` names: `Some(None)` moves it naming none, and `None` leaves a folder's write on the base it recorded, which a version-only send would no longer guard.
+/// The fingerprint a write moved onto `version` names: `Some(None)` moves it naming none, and `None` leaves a folder's write on the base it recorded, which a version-only send would no longer guard. A move back is always made, since the write then names what it read.
 fn moved_print(
     conn: &Connection,
     id: &str,
@@ -592,6 +592,7 @@ fn moved_print(
     };
     let found = base_fingerprint_of(conn, &row, version)?;
     if found.is_none()
+        && row.base_version.is_some_and(|base| version > base)
         && super::queue::base_fingerprint(conn, id)?.is_some()
         && super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some()
     {
