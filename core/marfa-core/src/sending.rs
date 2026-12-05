@@ -151,7 +151,8 @@ impl Core {
         // batch is both held for the instance and released by one call.
         let mut instance_changed = HashSet::new();
         for id in &ids {
-            if store::blocked_for(&tx, id, reason)? {
+            // `device/restored-rebased-release-one`: only a release of that write sends it over another writer's change.
+            if store::blocked_for(&tx, id, reason)? && !store::restored::rebased(&tx, id)? {
                 store::release_tracking_instance_changes(&tx, id, &mut instance_changed)?;
             }
         }

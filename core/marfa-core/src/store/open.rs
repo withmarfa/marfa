@@ -167,11 +167,12 @@ ALTER TABLE queue ADD COLUMN base_fingerprint TEXT;
 CREATE TABLE recoveries (
   write_id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,
-  copy TEXT NOT NULL,
+  copy TEXT,
   copy_id TEXT NOT NULL,
   phase TEXT NOT NULL CHECK (
     phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
-  )
+  ),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1))
 ) WITHOUT ROWID;
 ";
 

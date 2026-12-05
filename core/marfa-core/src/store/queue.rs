@@ -760,3 +760,26 @@ pub(crate) fn set_base_fingerprint(
     )?;
     Ok(())
 }
+
+/// Sets the base a blocked write names on its next release, which sends it under a fresh key.
+pub(crate) fn set_base(
+    conn: &Connection,
+    id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET base_version = ?2, base_fingerprint = ?3 WHERE id = ?1",
+        params![id, version, fingerprint],
+    )?;
+    Ok(())
+}
+
+/// Sets the body a blocked write sends on its next release, under a fresh key.
+pub(crate) fn set_payload(conn: &Connection, id: &str, payload: &str) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET payload = ?2 WHERE id = ?1",
+        params![id, payload],
+    )?;
+    Ok(())
+}

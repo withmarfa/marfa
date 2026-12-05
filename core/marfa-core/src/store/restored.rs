@@ -1296,31 +1296,146 @@ pub(crate) fn own_state_change(
     Ok(Some((state, at)))
 }
 
-/// Records a content write recovery queued, with the item as the copy held it, for its release (`device/restored-release-same`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Phase {
+    Kept,
+    Exact,
+    Merge,
+    Copy,
+    Create,
+    Refused,
+    Gone,
+    Occupied,
+}
+
+impl Phase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Phase::Kept => "kept",
+            Phase::Exact => "exact",
+            Phase::Merge => "merge",
+            Phase::Copy => "copy",
+            Phase::Create => "create",
+            Phase::Refused => "refused",
+            Phase::Gone => "gone",
+            Phase::Occupied => "occupied",
+        }
+    }
+
+    fn named(name: &str) -> Result<Phase, CoreError> {
+        Ok(match name {
+            "kept" => Phase::Kept,
+            "exact" => Phase::Exact,
+            "merge" => Phase::Merge,
+            "copy" => Phase::Copy,
+            "create" => Phase::Create,
+            "refused" => Phase::Refused,
+            "gone" => Phase::Gone,
+            "occupied" => Phase::Occupied,
+            other => {
+                return Err(CoreError::Store(format!(
+                    "a recovery names {other:?}, which is no phase"
+                )));
+            }
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Recovery {
+    pub(crate) copy: Option<Item>,
+    pub(crate) copy_id: String,
+    pub(crate) phase: Phase,
+}
+
+/// Records a write recovery queued, with the item as the copy held it for a content write.
 pub(crate) fn keep_recovery(
     conn: &Connection,
     write_id: &str,
-    held: &Item,
+    item_id: &str,
+    held: Option<&Item>,
 ) -> Result<(), CoreError> {
     conn.prepare_cached(
         "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase)
          VALUES (?1, ?2, ?3, ?4, 'kept')
-         ON CONFLICT (write_id) DO UPDATE SET copy = excluded.copy, phase = 'kept'",
+         ON CONFLICT (write_id) DO UPDATE SET copy = excluded.copy, phase = 'kept', rebased = 0",
     )?
     .execute(params![
         write_id,
-        held.id,
-        serde_json::to_string(held)?,
+        item_id,
+        held.map(serde_json::to_string).transpose()?,
         uuid::Uuid::now_v7().to_string()
     ])?;
     Ok(())
 }
 
-/// Whether a released recovery edit goes for the server to merge against its base (`device/restored-release-merge`).
-pub(crate) fn merges(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
+/// An update that named a fingerprint and was refused its base as unproven goes, once released, as a conflicted copy of the item as the copy holds it (`device/unproven-edit-released`).
+pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    let Some(row) = super::queue::queued_write(conn, write_id)? else {
+        return Ok(());
+    };
+    let Some(item_id) = row.item_id.as_deref() else {
+        return Ok(());
+    };
+    if row.body.get("fingerprint").is_none() {
+        return Ok(());
+    }
+    let Some(held) = super::reads::items_by_ids(conn, &[item_id.to_string()])?.pop() else {
+        return Ok(());
+    };
+    keep_recovery(conn, write_id, item_id, Some(&held))?;
+    set_phase(conn, write_id, Phase::Copy)
+}
+
+pub(crate) fn recovery(conn: &Connection, write_id: &str) -> Result<Option<Recovery>, CoreError> {
+    let found: Option<(Option<String>, String, String)> = conn
+        .prepare_cached("SELECT copy, copy_id, phase FROM recoveries WHERE write_id = ?1")?
+        .query_row([write_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    found
+        .map(|(copy, copy_id, phase)| {
+            Ok(Recovery {
+                copy: copy.as_deref().map(serde_json::from_str).transpose()?,
+                copy_id,
+                phase: Phase::named(&phase)?,
+            })
+        })
+        .transpose()
+}
+
+pub(crate) fn set_phase(conn: &Connection, write_id: &str, phase: Phase) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE recoveries SET phase = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, phase.as_str()])?;
+    Ok(())
+}
+
+/// `device/conflicted-copy-id-reused`: a fresh ID, recorded before the copy is asked for again.
+pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String, CoreError> {
+    let id = uuid::Uuid::now_v7().to_string();
+    conn.prepare_cached("UPDATE recoveries SET copy_id = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, id])?;
+    Ok(id)
+}
+
+pub(crate) fn set_rebased(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("UPDATE recoveries SET rebased = 1 WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
+}
+
+/// `device/restored-rebased-release-one`.
+pub(crate) fn rebased(conn: &Connection, write_id: &str) -> Result<bool, CoreError> {
     Ok(conn
-        .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND phase = 'merge'")?
+        .prepare_cached("SELECT 1 FROM recoveries WHERE write_id = ?1 AND rebased = 1")?
         .query_row([write_id], |_| Ok(()))
         .optional()?
         .is_some())
+}
+
+pub(crate) fn forget_recovery(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM recoveries WHERE write_id = ?1")?
+        .execute([write_id])?;
+    Ok(())
 }

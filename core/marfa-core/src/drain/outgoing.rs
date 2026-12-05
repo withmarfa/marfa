@@ -84,6 +84,22 @@ impl Walk<'_> {
         row: &QueuedWrite,
         batched: &[QueuedWrite],
     ) -> Step<String> {
+        match crate::recovery::decide(pass.core, pass.http, pass.stop, row) {
+            Ok(Some(crate::recovery::Decided::Send(body))) => return Ok(Ok(body)),
+            Ok(Some(crate::recovery::Decided::Held)) => {
+                self.answers.insert(row.id.clone(), Some(Verdict::Accepted));
+                pass.report.answered += 1;
+                return Ok(Err(Flow::Next));
+            }
+            Ok(None) => {}
+            Err(error) if !matches!(error, CoreError::Unauthorized { .. }) => {
+                telemetry::degraded!(&error);
+                pass.report.unavailable_for(Unreadable::by(&error));
+                self.postpone(pass, &row.id);
+                return Ok(Err(Flow::Next));
+            }
+            Err(error) => return Err(error),
+        }
         let decided = payload_to_send(
             pass.core,
             pass.http,

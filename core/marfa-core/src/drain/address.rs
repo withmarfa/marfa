@@ -5,6 +5,7 @@ use crate::error::CoreError;
 use crate::http::{Answer, Call, CallBody, Http, Method, Outgoing};
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::store;
+use crate::store::restored::Phase;
 use crate::wire::WireErrorEnvelope;
 use crate::{Core, Result};
 
@@ -149,18 +150,18 @@ pub(super) fn readiness(
     Readiness::Ready
 }
 
-/// What a send names beside the queued row: the base's fingerprint (`device/write-names-fingerprint`) and whether it is a recovery edit the server merges unresolved (`device/restored-release-merge`).
+/// What a send names beside the queued row: the base's fingerprint (`device/write-names-fingerprint`) and the release phase of a recovery edit.
 #[derive(Debug, Default)]
 pub(super) struct Named {
     pub(super) fingerprint: Option<String>,
-    pub(super) merge: bool,
+    pub(super) recovery: Option<Phase>,
 }
 
 impl Named {
     pub(super) fn of(conn: &rusqlite::Connection, row: &QueuedWrite) -> Result<Named> {
         Ok(Named {
             fingerprint: store::base_fingerprint(conn, &row.id)?,
-            merge: store::restored::merges(conn, &row.id)?,
+            recovery: crate::recovery::phase(conn, row)?,
         })
     }
 
@@ -235,13 +236,18 @@ pub(super) fn address<'a>(
     };
     match row.kind {
         WriteKind::CreateItem => to(Method::Post, vec!["items".into()], Shape::Item),
+        // `device/conflicted-copy-door` and `device/restored-original-absent`.
+        WriteKind::UpdateItem if matches!(named.recovery, Some(Phase::Copy | Phase::Create)) => {
+            to(Method::Post, vec!["items".into()], Shape::Item)
+        }
         WriteKind::UpdateItem => Ok(Door::Json(
             Outgoing {
                 method: Method::Patch,
                 segments: vec!["items".into(), item_id()?.into()],
                 // The device resolves nothing itself: the server resolves inside
-                // its own transaction rather than leaving two writes.
-                params: if named.merge {
+                // its own transaction rather than leaving two writes. A recovery
+                // edit is the one sent unresolved (`device/restored-release-merge`).
+                params: if matches!(named.recovery, Some(Phase::Exact | Phase::Merge)) {
                     Vec::new()
                 } else {
                     vec![("conflict".into(), "auto".into())]

@@ -74,6 +74,9 @@ mod reads_tests;
 mod reclaim;
 #[cfg(test)]
 mod reclaim_tests;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]

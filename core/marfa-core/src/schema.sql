@@ -121,17 +121,19 @@ CREATE INDEX IF NOT EXISTS answer_receipts_subject ON answer_receipts (subject, 
 CREATE INDEX IF NOT EXISTS answer_receipts_unseen ON answer_receipts (seen, answered_at);
 CREATE INDEX IF NOT EXISTS answer_receipts_answered ON answer_receipts (answered_at);
 
--- A content write recovery queued for an item, kept for its release: `copy`
--- is the item as the copy held it, `copy_id` the ID a conflicted copy takes,
--- and `phase` what the release sends next.
+-- A write recovery queued, kept for its release: `copy` is the item as the
+-- copy held it, for a content write, `copy_id` the ID a conflicted copy takes,
+-- `phase` what the release sends next, and `rebased` where its base is another
+-- writer's change the person has not seen.
 CREATE TABLE IF NOT EXISTS recoveries (
   write_id TEXT PRIMARY KEY,
   item_id TEXT NOT NULL,
-  copy TEXT NOT NULL,
+  copy TEXT,
   copy_id TEXT NOT NULL,
   phase TEXT NOT NULL CHECK (
     phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
-  )
+  ),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1))
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS event_anchor (

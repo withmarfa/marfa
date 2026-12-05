@@ -455,6 +455,17 @@ pub(crate) struct Lost {
 
 #[cfg(test)]
 impl Lost {
+    pub(crate) fn updating(held: Item, server: Item) -> Self {
+        Self {
+            items: vec![LostItem::Update {
+                held,
+                server: Box::new(server),
+                content: true,
+            }],
+            ..Self::creating(Vec::new())
+        }
+    }
+
     pub(crate) fn creating(items: Vec<Item>) -> Self {
         Self {
             items: items.into_iter().map(LostItem::Create).collect(),
@@ -910,7 +921,9 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
             }
             LostEdge::Remove(server) => {
                 show_edge(tx, server)?;
-                kept.push(crate::edge_writes::queue_edge_delete(tx, server, &[])?.id);
+                let delete = crate::edge_writes::queue_edge_delete(tx, server, &[])?.id;
+                store::set_base(tx, &delete, server.version, Some(&server.fingerprint()))?;
+                kept.push(delete);
             }
         }
     }
@@ -975,6 +988,12 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
         }
     }
     for id in &kept {
+        if store::restored::recovery(tx, id)?.is_none()
+            && let Some(row) = store::queued_write(tx, id)?
+            && let Some(subject) = row.item_id.as_deref().or(row.edge_id.as_deref())
+        {
+            store::restored::keep_recovery(tx, id, subject, None)?;
+        }
         store::record_verdict(
             tx,
             id,
@@ -1125,7 +1144,7 @@ fn keep_update(
             bytes,
         )?;
         store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
-        store::restored::keep_recovery(tx, &update, held)?;
+        store::restored::keep_recovery(tx, &update, &held.id, Some(held))?;
         kept.push(update);
     }
     for tag in missing_tags(held, server) {
@@ -1277,6 +1296,7 @@ fn keep_edge_update(tx: &Connection, held: &Edge, server: &Edge) -> Result<Optio
             depends_on: &depends_on,
         },
     )?;
+    store::set_base_fingerprint(tx, &queued.id, Some(&server.fingerprint()))?;
     Ok(Some(queued.id))
 }
 
