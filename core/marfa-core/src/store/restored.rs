@@ -54,6 +54,14 @@ impl Receipt {
     pub(crate) fn answered(&self) -> Option<(i64, &str)> {
         Some((self.version?, self.fingerprint.as_deref()?))
     }
+
+    /// `answered`, for a write that made the version rather than kept it.
+    pub(crate) fn content_answered(&self) -> Option<(i64, &str)> {
+        if self.moves_state() || self.removal {
+            return None;
+        }
+        self.answered()
+    }
 }
 
 fn subject_name(subject: Subject) -> &'static str {
@@ -101,7 +109,9 @@ pub(crate) fn keep_receipt(
         },
         WriteKind::DeleteItem | WriteKind::TrashNamedItem => match (&row.item_id, row.base_version)
         {
-            (Some(id), Some(version)) => (Subject::Item, id.clone(), Some(version), None, true, None),
+            (Some(id), Some(version)) => {
+                (Subject::Item, id.clone(), Some(version), None, true, None)
+            }
             _ => return Ok(()),
         },
         WriteKind::DeleteEdge => match &row.edge_id {
@@ -260,7 +270,9 @@ pub(crate) fn fingerprint_at(
                 AND fingerprint IS NOT NULL
               ORDER BY answered_at DESC LIMIT 1",
         )?
-        .query_row(params![subject_name(subject), id, version], |row| row.get(0))
+        .query_row(params![subject_name(subject), id, version], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
@@ -600,25 +612,31 @@ pub(crate) fn event_print(kind: &str, payload: &EventPayload) -> String {
             rows.item.id, rows.table, rows.batch, rows.last_activity_at
         );
     }
+    let print = |id: &str, version: i64, at: &str, fingerprint: Option<String>| match fingerprint {
+        Some(fingerprint) => format!("{kind} {id} {version} {at} {fingerprint}"),
+        None => format!("{kind} {id} {version} {at}"),
+    };
     if let Some(item) = &payload.item {
-        return format!(
-            "{kind} {} {} {} {}",
-            item.id,
-            item.version,
-            item.updated_at,
-            item.fingerprint().unwrap_or_default()
-        );
+        return print(&item.id, item.version, &item.updated_at, item.fingerprint());
     }
     match &payload.edge {
-        Some(edge) => format!(
-            "{kind} {} {} {} {}",
-            edge.id,
+        Some(edge) => print(
+            &edge.id,
             edge.version,
-            edge.updated_at,
-            edge.fingerprint()
+            &edge.updated_at,
+            Some(edge.fingerprint()),
         ),
         None => kind.to_string(),
     }
+}
+
+/// Whether the print of the last event the copy took names the event printed now; a print kept with no fingerprint is compared without one (`device/fingerprint-missing-compared`).
+pub(crate) fn same_print(kept: &str, now: &str) -> bool {
+    kept == now
+        || now
+            .strip_prefix(kept)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .is_some_and(|print| print.starts_with("1:") && !print.contains(' '))
 }
 
 pub(crate) fn set_anchor(conn: &Connection, id: &str, print: &str) -> Result<(), CoreError> {
@@ -1244,6 +1262,58 @@ mod tests {
         forget_anchor(&conn).unwrap();
         assert_eq!(anchor(&conn).unwrap(), None);
     }
+}
+
+/// The state this device's last kept restore or transition out of the bin gave an item, and when the server answered it.
+pub(crate) fn own_state_change(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<(ItemState, String)>, CoreError> {
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let found: Option<(String, Option<String>, Option<String>)> = conn
+        .prepare_cached(
+            "SELECT kind, body, updated_at FROM answer_receipts
+              WHERE subject = 'item' AND id = ?1 AND removal = 0 AND answered_at >= ?2
+                AND kind IN ('restore_item', 'transition_item')
+              ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        )?
+        .query_row(params![id, floor], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .optional()?;
+    let Some((kind, body, Some(at))) = found else {
+        return Ok(None);
+    };
+    let state = if kind == "restore_item" {
+        ItemState::Active
+    } else {
+        let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("{}"))?;
+        match body.get("state").and_then(serde_json::Value::as_str) {
+            Some(state) => state.parse()?,
+            None => return Ok(None),
+        }
+    };
+    Ok(Some((state, at)))
+}
+
+/// Records a content write recovery queued, with the item as the copy held it, for its release (`device/restored-release-same`).
+pub(crate) fn keep_recovery(
+    conn: &Connection,
+    write_id: &str,
+    held: &Item,
+) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO recoveries (write_id, item_id, copy, copy_id, phase)
+         VALUES (?1, ?2, ?3, ?4, 'kept')
+         ON CONFLICT (write_id) DO UPDATE SET copy = excluded.copy, phase = 'kept'",
+    )?
+    .execute(params![
+        write_id,
+        held.id,
+        serde_json::to_string(held)?,
+        uuid::Uuid::now_v7().to_string()
+    ])?;
+    Ok(())
 }
 
 /// Whether a released recovery edit goes for the server to merge against its base (`device/restored-release-merge`).

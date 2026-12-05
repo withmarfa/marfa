@@ -94,7 +94,9 @@ impl Walk<'_> {
         )?;
         Ok(Ok(match decided {
             Ok(_) if row.kind == WriteKind::WriteRows => rows::body(row, batched),
-            Ok(_) if row.kind == WriteKind::TrashNamedItem => named_alone(&*pass.core.conn()?, row)?,
+            Ok(_) if row.kind == WriteKind::TrashNamedItem => {
+                named_alone(&*pass.core.conn()?, row)?
+            }
             Ok(payload) => payload,
             Err(CoreError::Unauthorized { server, .. }) => {
                 park_for_credential(pass.core, pass.report, server)?;

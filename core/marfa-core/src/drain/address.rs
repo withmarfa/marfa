@@ -257,7 +257,9 @@ pub(super) fn address<'a>(
                 segments: vec!["items".into(), item_id()?.into()],
                 params: {
                     if row.base_version.is_none() {
-                        return Err(CoreError::Invalid("a delete carries no read version".into()));
+                        return Err(CoreError::Invalid(
+                            "a delete carries no read version".into(),
+                        ));
                     }
                     named.guard(row)
                 },

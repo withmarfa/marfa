@@ -855,7 +855,7 @@ fn a_store_from_before_tags_were_replaced_by_their_own_kind_is_refused_with_its_
 }
 
 /// Append one hash per schema version; never change an existing entry.
-const SHAPES: [&str; 18] = [
+const SHAPES: [&str; 19] = [
     "9a505dc1b14cecc6",
     "115c1d4def4a3d91",
     "2d4e4e1e76ec61dc",
@@ -874,6 +874,7 @@ const SHAPES: [&str; 18] = [
     "6bb17621fb8eaee3",
     "343716431e2144b8",
     "c685da5762f5268d",
+    "609fa3223ad93704",
 ];
 
 /// Every table, index and trigger `conn` holds, as SQLite records them.
@@ -1517,4 +1518,35 @@ fn a_folders_complete_copy_upgraded_from_schema_17_owes_no_refill() {
     assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
     assert!(hydrated(&conn).unwrap());
     assert_eq!(refill(&conn).unwrap(), None);
+}
+
+#[test]
+fn a_store_upgraded_from_schema_18_keeps_its_receipts_unproven_and_takes_the_made_shape() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite");
+    drop(open(&path).unwrap());
+    let made = shape_of(&Connection::open(&path).unwrap());
+    queue_one(&Connection::open(&path).unwrap());
+    as_schema_18(&path);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO answer_receipts (write_id, subject, id, version, removal, answered_at, seen)
+             VALUES ('w', 'item', 'i', 2, 0, 1, 0)",
+            [],
+        )
+        .unwrap();
+
+    let conn = open(&path).unwrap();
+    assert_eq!(version(&conn).unwrap(), SCHEMA_VERSION);
+    assert_eq!(shape_of(&conn), made, "the upgrade made another shape");
+    assert_eq!(queued(&path), [("q1".into(), "k1".into())]);
+    let kept: (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT fingerprint, base FROM answer_receipts WHERE write_id = 'w'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (None, None));
 }

@@ -4,7 +4,7 @@ use marfa_rules::fingerprint;
 use serde_json::{Map, Value};
 
 use crate::model::{Edge, Item};
-use crate::wire::{WireEdge, WireItem};
+use crate::wire::{WireEdge, WireItem, WireSnapshot};
 
 pub(crate) fn of_item(
     r#type: &str,
@@ -64,15 +64,39 @@ impl WireItem {
     }
 }
 
+impl WireSnapshot {
+    /// Computed from the snapshot's content as the copy's is, or as answered where the content holds no tier.
+    pub(crate) fn fingerprint(&self) -> Option<String> {
+        of_item(
+            &self.r#type,
+            self.tier.as_deref(),
+            &self.occurred_at,
+            self.source_id.as_deref(),
+            &self.properties,
+        )
+        .or_else(|| self.fingerprint.clone())
+    }
+}
+
 impl Edge {
     pub(crate) fn fingerprint(&self) -> String {
-        of_edge(&self.edge_type, &self.from_id, &self.to_id, &self.properties)
+        of_edge(
+            &self.edge_type,
+            &self.from_id,
+            &self.to_id,
+            &self.properties,
+        )
     }
 }
 
 impl WireEdge {
     pub(crate) fn fingerprint(&self) -> String {
-        of_edge(&self.edge_type, &self.from_id, &self.to_id, &self.properties)
+        of_edge(
+            &self.edge_type,
+            &self.from_id,
+            &self.to_id,
+            &self.properties,
+        )
     }
 }
 
@@ -99,7 +123,13 @@ mod tests {
             Some("1:58cb06534ed2f0fee3f796191606d9513db90c27024542e775cd19a94d5d5124")
         );
         assert_eq!(
-            of_item("core.note", None, "2026-01-02T03:04:05.006Z", None, &properties),
+            of_item(
+                "core.note",
+                None,
+                "2026-01-02T03:04:05.006Z",
+                None,
+                &properties
+            ),
             None
         );
     }

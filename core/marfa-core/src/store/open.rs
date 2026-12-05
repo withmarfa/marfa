@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -25,6 +25,7 @@ pub(super) const UPGRADES: &[&str] = &[
     TRASH_NAMED_KIND,
     ROW_VERSIONS,
     ITEM_RESTORED_AT,
+    FINGERPRINTS,
 ];
 
 // Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
@@ -153,6 +154,26 @@ ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 ";
 
 const ITEM_RESTORED_AT: &str = "ALTER TABLE items ADD COLUMN restored_at TEXT;";
+
+// A receipt kept before has no fingerprint and an unproven base, and is judged by number and time.
+const FINGERPRINTS: &str = "
+ALTER TABLE answer_receipts ADD COLUMN fingerprint TEXT;
+ALTER TABLE answer_receipts ADD COLUMN kind TEXT;
+ALTER TABLE answer_receipts ADD COLUMN body TEXT;
+ALTER TABLE answer_receipts ADD COLUMN base TEXT CHECK (base IN ('absent', 'proven', 'unproven'));
+ALTER TABLE answer_receipts ADD COLUMN base_version INTEGER;
+ALTER TABLE answer_receipts ADD COLUMN base_fingerprint TEXT;
+ALTER TABLE queue ADD COLUMN base_fingerprint TEXT;
+CREATE TABLE recoveries (
+  write_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  copy TEXT NOT NULL,
+  copy_id TEXT NOT NULL,
+  phase TEXT NOT NULL CHECK (
+    phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
+  )
+) WITHOUT ROWID;
+";
 
 // A column added to `items` is empty on every row held until the row is read again.
 // A folder reads no `restored_at`, and a stale copy would stop its offline scan.

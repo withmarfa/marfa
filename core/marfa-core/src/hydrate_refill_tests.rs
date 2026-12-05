@@ -1244,7 +1244,11 @@ fn receipt_of(core: &Core, subject: &str, id: &str, version: i64, removal: bool,
 fn unseen_receipts(core: &Core) -> i64 {
     core.conn()
         .unwrap()
-        .query_row("SELECT count(*) FROM answer_receipts WHERE seen = 0", [], |row| row.get(0))
+        .query_row(
+            "SELECT count(*) FROM answer_receipts WHERE seen = 0",
+            [],
+            |row| row.get(0),
+        )
         .unwrap()
 }
 
@@ -1457,7 +1461,7 @@ fn a_refill_in_place_puts_back_in_the_bin_an_item_the_server_holds_out_of_it() {
     assert!(report.in_place);
     assert_eq!(
         kept_blocked(&core),
-        [("DeleteItem".to_string(), "kept".to_string())],
+        [("TransitionItem".to_string(), "kept".to_string())],
         "the refill judged the removal by the copy's own row in the bin"
     );
     assert_eq!(
@@ -1603,6 +1607,17 @@ fn a_write_answered_while_a_refill_lists_its_row_takes_the_later_row_the_server_
         "active",
         "2026-01-03T00:00:00Z",
     ));
+    // The server's history holds the version the copy holds, so another writer moved it on.
+    let mut held =
+        row_as("kept", 2, "kept, edited", "active", "2026-01-02T00:00:00Z")["item"].clone();
+    held["fingerprint"] = Value::Null;
+    server.on(
+        "/items/kept/versions",
+        vec![scripted::certified(scripted::json(
+            200,
+            &json!({"data": [held], "next_cursor": null}).to_string(),
+        ))],
+    );
     let report = hydrate(&core).unwrap();
 
     assert!(report.in_place);
@@ -1644,7 +1659,7 @@ fn a_restore_found_in_a_copy_with_nothing_to_set_aside_still_puts_back_a_removal
     assert!(!report.in_place);
     assert_eq!(
         kept_blocked(&core),
-        [("DeleteItem".to_string(), "binned".to_string())],
+        [("TransitionItem".to_string(), "binned".to_string())],
         "a restore found with nothing set aside read no removal"
     );
 }

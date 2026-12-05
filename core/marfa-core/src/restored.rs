@@ -97,7 +97,9 @@ impl Opening {
         };
         if !self.settled && at >= *anchor {
             self.settled = true;
-            if at == *anchor && store::restored::event_print(kind, payload) != *print {
+            if at == *anchor
+                && !store::restored::same_print(print, &store::restored::event_print(kind, payload))
+            {
                 return Heard::Went(format!(
                     "the server's event log holds another event at {at}, the last this copy took, {RESTORED}"
                 ));
@@ -148,32 +150,96 @@ pub(crate) fn went_back(
 }
 
 fn judged(http: &Http, stop: &AtomicBool, receipt: &Receipt) -> Result<Option<bool>> {
-    heard(match receipt.subject {
-        Subject::Item => read_item(http, stop, &receipt.id).map(|row| {
-            item_lost(
-                receipt,
-                row.map(|row| {
-                    let trashed = row.item.state == ItemState::Trashed.as_str();
-                    (
-                        Stamp {
-                            version: row.item.version,
-                            updated_at: row.item.updated_at,
-                        },
-                        trashed,
+    match receipt.subject {
+        Subject::Item => {
+            let Some(row) = heard(read_item(http, stop, &receipt.id))? else {
+                return Ok(None);
+            };
+            let server = row.map(|row| HeldItem {
+                stamp: Stamp {
+                    version: row.item.version,
+                    updated_at: row.item.updated_at.clone(),
+                },
+                trashed: row.item.state == ItemState::Trashed.as_str(),
+                fingerprint: row.item.fingerprint(),
+            });
+            let lost = item_lost(receipt, server.as_ref());
+            match (lost, server.is_some(), receipt.content_answered()) {
+                (true, true, Some((version, print))) => {
+                    Ok(
+                        heard(history_holds(http, stop, &receipt.id, version, print))?
+                            .map(|held| !held),
                     )
-                }),
-            )
+                }
+                _ => Ok(Some(lost)),
+            }
+        }
+        Subject::Edge => heard(read_edge(http, stop, &receipt.id)).map(|edge| {
+            edge.map(|edge| {
+                edge_lost(
+                    receipt,
+                    edge.map(|edge| HeldEdge {
+                        fingerprint: edge.fingerprint(),
+                        stamp: Stamp {
+                            version: edge.version,
+                            updated_at: edge.updated_at,
+                        },
+                    })
+                    .as_ref(),
+                )
+            })
         }),
-        Subject::Edge => read_edge(http, stop, &receipt.id).map(|edge| {
-            edge_lost(
-                receipt,
-                edge.map(|edge| Stamp {
-                    version: edge.version,
-                    updated_at: edge.updated_at,
-                }),
-            )
-        }),
-    })
+    }
+}
+
+struct HeldItem {
+    stamp: Stamp,
+    trashed: bool,
+    fingerprint: Option<String>,
+}
+
+struct HeldEdge {
+    stamp: Stamp,
+    fingerprint: String,
+}
+
+/// Whether the server's history holds `version` with `fingerprint`, read oldest first up to it (`device/restored-same-content`).
+fn history_holds(
+    http: &Http,
+    stop: &AtomicBool,
+    id: &str,
+    version: i64,
+    fingerprint: &str,
+) -> Result<bool> {
+    let mut cursor: Option<String> = None;
+    loop {
+        let (id, after) = (id.to_string(), cursor.clone());
+        let page = ask_unless_stopped(stop, http, move |http| {
+            let mut params = vec![("limit", "100".to_string())];
+            if let Some(after) = after {
+                params.push(("cursor", after));
+            }
+            let params: Vec<(&str, &str)> = params
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
+            http.read_whole_with(&["items", &id, "versions"], &params)
+        })?;
+        let Some(page) = page else { return Ok(false) };
+        let page: crate::wire::WireVersionPage = serde_json::from_value(page)?;
+        for snapshot in &page.data {
+            if snapshot.version == version {
+                return Ok(snapshot.fingerprint().as_deref() == Some(fingerprint));
+            }
+            if snapshot.version > version {
+                return Ok(false);
+            }
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(false),
+        }
+    }
 }
 
 /// `None` where the answer was about that row alone: a body that does not read, or a refusal of the read itself (`device/expire-write-unreadable`).
@@ -199,27 +265,35 @@ fn says_nothing(error: &CoreError) -> bool {
     }
 }
 
-fn item_lost(receipt: &Receipt, held: Option<(Stamp, bool)>) -> bool {
+// `device/expire-write-lost`: a content write is held where the server holds the answered version and fingerprint, now or in its history, which the caller reads where this finds it lost.
+fn item_lost(receipt: &Receipt, held: Option<&HeldItem>) -> bool {
     match (receipt.removal, held) {
         (false, None) => true,
-        (false, Some((server, _))) => receipt
+        (false, Some(server)) => match receipt.content_answered() {
+            Some((version, print)) => {
+                server.stamp.version != version || server.fingerprint.as_deref() != Some(print)
+            }
+            None => receipt
+                .stamp()
+                .is_some_and(|taken| taken.later_than(&server.stamp)),
+        },
+        (true, Some(server)) if !server.trashed => receipt
             .stamp()
-            .is_some_and(|taken| taken.later_than(&server)),
-        (true, Some((server, false))) => receipt
-            .stamp()
-            .is_none_or(|removed| !server.later_than(&removed)),
+            .is_none_or(|removed| !server.stamp.later_than(&removed)),
         (true, _) => false,
     }
 }
 
-/// `item_lost` for an edge. An edge removal leaves nothing behind it, so any
-/// row the server holds lacks it.
-fn edge_lost(receipt: &Receipt, held: Option<Stamp>) -> bool {
+// `device/lost-edge-write` and `device/lost-edge-delete`.
+fn edge_lost(receipt: &Receipt, held: Option<&HeldEdge>) -> bool {
     match (receipt.removal, held) {
         (false, None) => true,
-        (false, Some(server)) => receipt
-            .stamp()
-            .is_some_and(|taken| taken.later_than(&server)),
+        (false, Some(server)) => match receipt.answered() {
+            Some((_, print)) => server.fingerprint != print,
+            None => receipt
+                .stamp()
+                .is_some_and(|taken| taken.later_than(&server.stamp)),
+        },
         (true, held) => held.is_some(),
     }
 }
@@ -240,7 +314,7 @@ fn read_edge(http: &Http, stop: &AtomicBool, id: &str) -> Result<Option<WireEdge
     ask_unless_stopped(stop, http, move |http| http.edge(&id))
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Against {
     Same,
     Later,
@@ -248,26 +322,25 @@ enum Against {
     Behind,
 }
 
-/// A write that keeps the version (tags, a move to or from the bin, a state) changes no field, so a row at the same version with a later time and the same fields has moved on through another writer.
-fn against(held: (i64, &str), server: Option<(i64, &str)>, same_fields: bool) -> Against {
-    let Some((version, updated_at)) = server else {
-        return Against::Gone;
-    };
-    let (held_version, held_at) = held;
+// `device/fingerprint-missing-compared`: a write that keeps the version changes no field, so a row at the same version with a later time and the same fields has moved on through another writer.
+fn by_time(held: (i64, &str), server: (i64, &str), same_fields: bool) -> Against {
+    let ((held_version, held_at), (version, updated_at)) = (held, server);
     if version == held_version && updated_at == held_at {
         return Against::Same;
     }
-    let later = match (
-        marfa_rules::time::read(updated_at),
-        marfa_rules::time::read(held_at),
-    ) {
-        (Ok(server), Ok(held)) => server > held,
-        _ => false,
-    };
-    if later && (version > held_version || version == held_version && same_fields) {
+    if later(updated_at, held_at)
+        && (version > held_version || version == held_version && same_fields)
+    {
         Against::Later
     } else {
         Against::Behind
+    }
+}
+
+fn later(at: &str, than: &str) -> bool {
+    match (marfa_rules::time::read(at), marfa_rules::time::read(than)) {
+        (Ok(at), Ok(than)) => at > than,
+        _ => false,
     }
 }
 
@@ -285,9 +358,84 @@ fn same_edge_fields(held: &Edge, server: &Edge) -> bool {
         && held.to_id == server.to_id
 }
 
+/// `device/restored-same-content`; `None` where the history read said nothing.
+fn item_against(
+    http: &Http,
+    stop: &AtomicBool,
+    held: &Item,
+    server: Option<&Item>,
+) -> Result<Option<Against>> {
+    let Some(server) = server else {
+        return Ok(Some(Against::Gone));
+    };
+    let Some(print) = held.fingerprint() else {
+        return Ok(Some(by_time(
+            (held.version, &held.updated_at),
+            (server.version, &server.updated_at),
+            same_item_fields(held, server),
+        )));
+    };
+    if server.version == held.version && server.fingerprint().as_deref() == Some(print.as_str()) {
+        return Ok(Some(Against::Same));
+    }
+    // The history holds only versions the item has left.
+    if server.version <= held.version {
+        return Ok(Some(Against::Behind));
+    }
+    Ok(
+        heard(history_holds(http, stop, &held.id, held.version, &print))?.map(|holds| {
+            if holds {
+                Against::Later
+            } else {
+                Against::Behind
+            }
+        }),
+    )
+}
+
+/// `device/restored-edge-held` and `device/restored-edge-observed`.
+fn edge_against(conn: &Connection, held: &Edge, server: Option<&Edge>) -> Result<Against> {
+    let Some(server) = server else {
+        return Ok(Against::Gone);
+    };
+    let print = server.fingerprint();
+    let held_there = if server.version == held.version {
+        Against::Same
+    } else {
+        Against::Later
+    };
+    let written = store::restored::edge_answer(conn, &held.id)?;
+    if let Some((_, own)) = written.as_ref().and_then(Receipt::answered) {
+        return Ok(if print == own {
+            held_there
+        } else {
+            Against::Behind
+        });
+    }
+    if written.is_some() && held.fingerprint() != print {
+        return Ok(by_time(
+            (held.version, &held.updated_at),
+            (server.version, &server.updated_at),
+            same_edge_fields(held, server),
+        ));
+    }
+    Ok(
+        if print == held.fingerprint() || server.version > held.version {
+            held_there
+        } else {
+            Against::Behind
+        },
+    )
+}
+
 enum LostItem {
     Create(Item),
-    Update { held: Item, server: Box<Item> },
+    /// `content` where the server lost what the copy holds, else only tags or a state.
+    Update {
+        held: Item,
+        server: Box<Item>,
+        content: bool,
+    },
     Remove(Item),
 }
 
@@ -404,37 +552,22 @@ fn copy_edge(conn: &Connection, id: &str) -> Result<Option<Edge>> {
     Ok(Some(store::beneath_edge(conn, id)?.unwrap_or(held)))
 }
 
-fn item_against(held: &Item, server: Option<&Item>) -> Against {
-    against(
-        (held.version, &held.updated_at),
-        server.map(|server| (server.version, server.updated_at.as_str())),
-        server.is_some_and(|server| same_item_fields(held, server)),
-    )
-}
-
-fn edge_against(held: &Edge, server: Option<&Edge>) -> Against {
-    against(
-        (held.version, &held.updated_at),
-        server.map(|server| (server.version, server.updated_at.as_str())),
-        server.is_some_and(|server| same_edge_fields(held, server)),
-    )
-}
-
-fn lost_item(lost: &mut Lost, held: Item, server: Option<Item>) {
-    match (item_against(&held, server.as_ref()), server) {
+fn lost_item(lost: &mut Lost, against: Against, held: Item, server: Option<Item>) {
+    match (against, server) {
         (Against::Gone, _) if matches!(held.state, ItemState::Active | ItemState::Archived) => {
             lost.items.push(LostItem::Create(held));
         }
         (Against::Behind, Some(server)) => lost.items.push(LostItem::Update {
             held,
             server: Box::new(server),
+            content: true,
         }),
         _ => {}
     }
 }
 
-fn lost_edge(lost: &mut Lost, held: Edge, server: Option<Edge>) {
-    match (edge_against(&held, server.as_ref()), server) {
+fn lost_edge(lost: &mut Lost, against: Against, held: Edge, server: Option<Edge>) {
+    match (against, server) {
         (Against::Gone, _) => lost.edges.push(LostEdge::Create(held)),
         (Against::Behind, Some(server)) => lost.edges.push(LostEdge::Update {
             held,
@@ -442,6 +575,40 @@ fn lost_edge(lost: &mut Lost, held: Edge, server: Option<Edge>) {
         }),
         _ => {}
     }
+}
+
+fn missing_tags(held: &Item, server: &Item) -> Vec<String> {
+    let mut missing: Vec<String> = held
+        .tags
+        .iter()
+        .filter(|tag| !server.tags.contains(tag))
+        .cloned()
+        .collect();
+    missing.sort_unstable();
+    missing.dedup();
+    missing
+}
+
+/// The state this device's own kept change gave the item, where the server lost it by time (`device/restored-own-metadata`).
+fn own_state_lost(conn: &Connection, held: &Item, server: &Item) -> Result<Option<ItemState>> {
+    if held.state == server.state
+        || held.state == ItemState::Revoked
+        || server.state == ItemState::Revoked
+    {
+        return Ok(None);
+    }
+    let Some((state, at)) = store::restored::own_state_change(conn, &held.id)? else {
+        return Ok(None);
+    };
+    Ok((state == held.state && later(&at, &server.updated_at)).then_some(state))
+}
+
+// Tags and the state keep no fingerprint, so a loss of either is judged by time (`device/restored-kept`).
+fn metadata_lost(conn: &Connection, held: &Item, server: &Item) -> Result<bool> {
+    Ok(
+        (!missing_tags(held, server).is_empty() && later(&held.updated_at, &server.updated_at))
+            || own_state_lost(conn, held, server)?.is_some(),
+    )
 }
 
 pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Option<Lost>> {
@@ -478,11 +645,18 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Item, &held.id)?;
             continue;
         };
-        match (item_against(&held, server.as_ref()), server) {
-            (Against::Same, Some(server)) if kept_tags(&held) != kept_tags(&server) => {
+        let Some(against) = item_against(http, stop, &held, server.as_ref())? else {
+            unheard(Subject::Item, &held.id)?;
+            continue;
+        };
+        match (against, server) {
+            (Against::Same | Against::Later, Some(server))
+                if metadata_lost(&*core.conn()?, &held, &server)? =>
+            {
                 lost.items.push(LostItem::Update {
                     held,
                     server: Box::new(server),
+                    content: false,
                 });
             }
             (Against::Later, Some(server))
@@ -491,7 +665,7 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                 lost.taken_items.push(server);
             }
             (Against::Same | Against::Later, _) => {}
-            (_, server) => lost_item(&mut lost, held, server),
+            (against, server) => lost_item(&mut lost, against, held, server),
         }
     }
     for held in held_edges {
@@ -503,14 +677,17 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
             unheard(Subject::Edge, &held.id)?;
             continue;
         };
-        match (edge_against(&held, server.as_ref()), server) {
+        match (
+            edge_against(&*core.conn()?, &held, server.as_ref())?,
+            server,
+        ) {
             (Against::Later, Some(server))
                 if store::refused_older(&*core.conn()?, Subject::Edge, &held.id)? =>
             {
                 lost.taken_edges.push(server);
             }
             (Against::Same | Against::Later, _) => {}
-            (_, server) => lost_edge(&mut lost, held, server),
+            (against, server) => lost_edge(&mut lost, against, held, server),
         }
     }
     // A row the fill refused as older than the copy's is judged by the
@@ -530,11 +707,24 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     unheard(Subject::Item, &id)?;
                     continue;
                 };
-                match (item_against(&held, server.as_ref()), server) {
+                let Some(against) = item_against(http, stop, &held, server.as_ref())? else {
+                    unheard(Subject::Item, &id)?;
+                    continue;
+                };
+                match (against, server) {
+                    (Against::Same | Against::Later, Some(server))
+                        if metadata_lost(&*core.conn()?, &held, &server)? =>
+                    {
+                        lost.items.push(LostItem::Update {
+                            held,
+                            server: Box::new(server),
+                            content: false,
+                        });
+                    }
                     (Against::Same | Against::Later, Some(server)) => {
                         lost.taken_items.push(server);
                     }
-                    (_, server) => lost_item(&mut lost, held, server),
+                    (against, server) => lost_item(&mut lost, against, held, server),
                 }
             }
             Subject::Edge => {
@@ -545,18 +735,23 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     unheard(Subject::Edge, &id)?;
                     continue;
                 };
-                match (edge_against(&held, server.as_ref()), server) {
+                match (
+                    edge_against(&*core.conn()?, &held, server.as_ref())?,
+                    server,
+                ) {
                     (Against::Same | Against::Later, Some(server)) => {
                         lost.taken_edges.push(server);
                     }
-                    (_, server) => lost_edge(&mut lost, held, server),
+                    (against, server) => lost_edge(&mut lost, against, held, server),
                 }
             }
         }
     }
     let went_back = restored || !lost.items.is_empty() || !lost.edges.is_empty();
+    // A removal is judged apart from the content: keeping content queues no state (`device/restored-state-kept`).
+    let mut removed: HashSet<(Subject, String)> = HashSet::new();
     for receipt in removals {
-        if (receipt.seen && !went_back) || !named.insert((receipt.subject, receipt.id.clone())) {
+        if (receipt.seen && !went_back) || !removed.insert((receipt.subject, receipt.id.clone())) {
             continue;
         }
         match receipt.subject {
@@ -566,11 +761,15 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
                     continue;
                 };
                 let Some(server) = server else { continue };
-                let at = Stamp {
-                    version: server.version,
-                    updated_at: server.updated_at.clone(),
+                let at = HeldItem {
+                    stamp: Stamp {
+                        version: server.version,
+                        updated_at: server.updated_at.clone(),
+                    },
+                    trashed: server.state == ItemState::Trashed,
+                    fingerprint: None,
                 };
-                if item_lost(&receipt, Some((at, server.state == ItemState::Trashed)))
+                if item_lost(&receipt, Some(&at))
                     && !removal_waits(&*core.conn()?, &server.id, WriteKind::DeleteItem)?
                 {
                     lost.items.push(LostItem::Remove(server));
@@ -591,7 +790,13 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
     let catalog = crate::catalog::load(&*core.conn()?)?;
     let cache = core.cache().ok();
     for item in &lost.items {
-        let (LostItem::Create(held) | LostItem::Update { held, .. }) = item else {
+        let (LostItem::Create(held)
+        | LostItem::Update {
+            held,
+            content: true,
+            ..
+        }) = item
+        else {
             continue;
         };
         let Some(hash) = crate::body::embed::blob_ref_of(&catalog, &held.r#type, &held.properties)
@@ -616,13 +821,6 @@ pub(crate) fn compare(core: &Core, http: &Http, stop: &AtomicBool) -> Result<Opt
         }
     }
     Ok(Some(lost))
-}
-
-fn kept_tags(item: &Item) -> Vec<&str> {
-    let mut tags: Vec<&str> = item.tags.iter().map(String::as_str).collect();
-    tags.sort_unstable();
-    tags.dedup();
-    tags
 }
 
 fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
@@ -676,8 +874,20 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 let create = keep_create(tx, catalog, held, &bytes_of(held), &mut kept)?;
                 created.insert(held.id.clone(), create);
             }
-            LostItem::Update { held, server } => {
-                keep_update(tx, catalog, held, server, &bytes_of(held), &mut kept)?;
+            LostItem::Update {
+                held,
+                server,
+                content,
+            } => {
+                keep_update(
+                    tx,
+                    catalog,
+                    held,
+                    server,
+                    *content,
+                    &bytes_of(held),
+                    &mut kept,
+                )?;
             }
             LostItem::Remove(server) => {
                 show_item(tx, catalog, server)?;
@@ -862,8 +1072,14 @@ fn keep_create(
     // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
     store::restored::follow_nothing(tx, &create)?;
     kept.push(create.clone());
-    if !held.tags.is_empty() {
-        kept.push(queue_tags(tx, held, &[], std::slice::from_ref(&create))?);
+    for tag in missing_tags(
+        held,
+        &Item {
+            tags: Vec::new(),
+            ..held.clone()
+        },
+    ) {
+        kept.push(queue_tag(tx, held, &tag, std::slice::from_ref(&create))?);
     }
     Ok(create)
 }
@@ -873,6 +1089,7 @@ fn keep_update(
     catalog: &Catalog,
     held: &Item,
     server: &Item,
+    content: bool,
     bytes: &[String],
     kept: &mut Vec<String>,
 ) -> Result<()> {
@@ -897,66 +1114,65 @@ fn keep_update(
         || edit.r#type.is_some()
         || edit.tier.is_some()
         || edit.occurred_at.is_some();
-    if changed {
+    if content && changed {
         store::hold_beneath_item(tx, &held.id)?;
-        kept.push(enqueue(
+        let update = enqueue(
             tx,
             WriteKind::UpdateItem,
             held,
             Some(server.version),
             &edit.payload(server.version)?,
             bytes,
-        )?);
+        )?;
+        store::set_base_fingerprint(tx, &update, server.fingerprint().as_deref())?;
+        store::restored::keep_recovery(tx, &update, held)?;
+        kept.push(update);
     }
-    if kept_tags(held) != kept_tags(server) {
-        kept.push(queue_tags(tx, held, &server.tags, &[])?);
+    for tag in missing_tags(held, server) {
+        kept.push(queue_tag(tx, held, &tag, &[])?);
     }
-    if held.state != server.state
-        && held.state != ItemState::Revoked
-        && server.state != ItemState::Revoked
-    {
-        kept.push(queue_state(tx, server, held.state)?);
+    if let Some(state) = own_state_lost(tx, held, server)? {
+        kept.push(queue_state(tx, server, state)?);
     }
     Ok(())
 }
 
-fn queue_tags(
-    tx: &Connection,
-    held: &Item,
-    read: &[String],
-    depends_on: &[String],
-) -> Result<String> {
-    let payload = crate::model::TagsWrite {
-        tags: held.tags.clone(),
-    }
-    .payload(read)?;
+// `device/restored-tags-add-only`.
+fn queue_tag(tx: &Connection, held: &Item, tag: &str, depends_on: &[String]) -> Result<String> {
+    let payload = serde_json::json!({ "tags": [tag] }).to_string();
     store::hold_beneath_item(tx, &held.id)?;
-    store::replace_tags(tx, &held.id, &held.tags)?;
+    store::add_tags(tx, &held.id, &[tag.to_string()])?;
     store::reindex_item(tx, &held.id)?;
-    enqueue(tx, WriteKind::ReplaceTags, held, None, &payload, depends_on)
+    Ok(store::enqueue(
+        tx,
+        &store::NewWrite {
+            kind: WriteKind::AddTag,
+            item_id: Some(&held.id),
+            to_id: None,
+            edge_id: None,
+            namespace: None,
+            tag: Some(tag),
+            blob: None,
+            base_version: None,
+            payload: &payload,
+            depends_on,
+        },
+    )?
+    .id)
 }
 
+// Every lifecycle write names the state, version and fingerprint the server held when the copy was compared (`device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded`, `device/restored-state-guarded`).
 fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<String> {
-    let (kind, payload, base_version) = match (server.state, state) {
-        (_, ItemState::Trashed) => (
-            // A trash this device made of the item alone goes back as one: an
-            // ordinary delete would take what that trash left.
-            if store::trashed_alone(tx, &server.id)? {
-                WriteKind::TrashNamedItem
-            } else {
-                WriteKind::DeleteItem
-            },
-            serde_json::json!({ "version": server.version }).to_string(),
-            Some(server.version),
+    let from = server.state.as_str();
+    let (kind, payload) = match (server.state, state) {
+        (_, ItemState::Trashed) if store::trashed_alone(tx, &server.id)? => (
+            WriteKind::TrashNamedItem,
+            serde_json::json!({ "version": server.version, "from": from }).to_string(),
         ),
-        (ItemState::Trashed, _) if state == ItemState::Active => {
-            (WriteKind::RestoreItem, "{}".to_string(), None)
-        }
+        (ItemState::Trashed, ItemState::Active) => (WriteKind::RestoreItem, "{}".to_string()),
         _ => (
             WriteKind::TransitionItem,
-            serde_json::json!({ "state": state.as_str(), "from": server.state.as_str() })
-                .to_string(),
-            None,
+            serde_json::json!({ "state": state.as_str(), "from": from }).to_string(),
         ),
     };
     let depends_on = store::untaken_creates_for_item(tx, &server.id)?;
@@ -971,13 +1187,14 @@ fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<Strin
             namespace: None,
             tag: None,
             blob: None,
-            base_version,
+            base_version: Some(server.version),
             payload: &payload,
             depends_on: &depends_on,
         },
     )?;
+    store::set_base_fingerprint(tx, &queued.id, server.fingerprint().as_deref())?;
     store::set_item_state(tx, &server.id, state, &queued.queued_at)?;
-    if kind.deletes_item() {
+    if kind.deletes_item() || state == ItemState::Trashed {
         store::record_read(tx, &queued.id, &serde_json::to_value(server)?)?;
     }
     Ok(queued.id)
@@ -1093,66 +1310,134 @@ mod tests {
         }
     }
 
+    fn item_at(version: i64, when: &str, trashed: bool, print: Option<&str>) -> HeldItem {
+        HeldItem {
+            stamp: at(version, when),
+            trashed,
+            fingerprint: print.map(str::to_string),
+        }
+    }
+
+    fn edge_at(version: i64, when: &str, print: &str) -> HeldEdge {
+        HeldEdge {
+            stamp: at(version, when),
+            fingerprint: print.into(),
+        }
+    }
+
+    fn answered(version: i64, print: &str) -> Receipt {
+        Receipt {
+            fingerprint: Some(print.into()),
+            kind: Some(WriteKind::UpdateItem),
+            ..receipt(false, Some(version), Some(PAST_TEN))
+        }
+    }
+
     #[test]
-    fn a_change_is_lost_where_the_server_lacks_its_row_or_holds_an_earlier_stamp() {
+    fn a_change_kept_with_no_fingerprint_is_lost_where_the_server_lacks_it_or_holds_an_earlier_stamp()
+     {
         let taken = receipt(false, Some(3), Some(PAST_TEN));
         assert!(item_lost(&taken, None));
-        assert!(item_lost(&taken, Some((at(2, PAST_TEN), false))));
-        assert!(item_lost(&taken, Some((at(3, TEN), false))));
-        assert!(!item_lost(&taken, Some((at(3, PAST_TEN), false))));
-        assert!(!item_lost(&taken, Some((at(4, TEN), true))));
+        assert!(item_lost(&taken, Some(&item_at(2, PAST_TEN, false, None))));
+        assert!(item_lost(&taken, Some(&item_at(3, TEN, false, None))));
+        assert!(!item_lost(&taken, Some(&item_at(3, PAST_TEN, false, None))));
+        assert!(!item_lost(&taken, Some(&item_at(4, TEN, true, None))));
         assert!(edge_lost(&taken, None));
-        assert!(edge_lost(&taken, Some(at(2, PAST_TEN))));
-        assert!(!edge_lost(&taken, Some(at(3, PAST_TEN))));
+        assert!(edge_lost(&taken, Some(&edge_at(2, PAST_TEN, "1:a"))));
+        assert!(!edge_lost(&taken, Some(&edge_at(3, PAST_TEN, "1:a"))));
         let missing = receipt(false, None, None);
         assert!(item_lost(&missing, None));
-        assert!(!item_lost(&missing, Some((at(1, TEN), false))));
-        assert!(!edge_lost(&missing, Some(at(1, TEN))));
+        assert!(!item_lost(&missing, Some(&item_at(1, TEN, false, None))));
+        assert!(!edge_lost(&missing, Some(&edge_at(1, TEN, "1:a"))));
+    }
+
+    #[test]
+    fn a_change_is_held_only_at_the_version_and_fingerprint_its_answer_gave_whatever_the_time() {
+        let taken = answered(3, "1:a");
+        assert!(!item_lost(
+            &taken,
+            Some(&item_at(3, TEN, false, Some("1:a")))
+        ));
+        // Another text under the same number, at a later time: a restore gave version 3 again.
+        assert!(item_lost(
+            &taken,
+            Some(&item_at(3, "2026-11-19T11:00:00.000Z", false, Some("1:b")))
+        ));
+        // A later version is held only where the history holds the answer's, which the caller reads.
+        assert!(item_lost(
+            &taken,
+            Some(&item_at(4, "2026-11-19T11:00:00.000Z", false, Some("1:a")))
+        ));
+        assert!(item_lost(&taken, Some(&item_at(3, PAST_TEN, false, None))));
+        let mut edge = answered(3, "1:a");
+        edge.subject = Subject::Edge;
+        assert!(!edge_lost(&edge, Some(&edge_at(5, TEN, "1:a"))));
+        assert!(edge_lost(
+            &edge,
+            Some(&edge_at(4, "2026-11-19T11:00:00.000Z", "1:c"))
+        ));
+        // A restore or a transition keeps the version, so it is judged by time.
+        let moved = Receipt {
+            kind: Some(WriteKind::TransitionItem),
+            ..answered(3, "1:a")
+        };
+        assert!(moved.content_answered().is_none());
+        assert!(item_lost(
+            &moved,
+            Some(&item_at(3, TEN, false, Some("1:a")))
+        ));
+        assert!(!item_lost(
+            &moved,
+            Some(&item_at(3, PAST_TEN, false, Some("1:a")))
+        ));
     }
 
     #[test]
     fn a_removal_is_lost_only_where_the_row_stands_again_as_it_was_removed_over() {
         let removed = receipt(true, Some(3), Some(TEN));
-        assert!(item_lost(&removed, Some((at(3, TEN), false))));
+        assert!(item_lost(&removed, Some(&item_at(3, TEN, false, None))));
         assert!(item_lost(
             &removed,
-            Some((at(3, "2026-11-19T09:00:00.000Z"), false))
+            Some(&item_at(3, "2026-11-19T09:00:00.000Z", false, None))
         ));
-        assert!(item_lost(&removed, Some((at(2, PAST_TEN), false))));
-        assert!(!item_lost(&removed, Some((at(3, PAST_TEN), false))));
-        assert!(!item_lost(&removed, Some((at(4, TEN), false))));
-        assert!(!item_lost(&removed, Some((at(3, TEN), true))));
+        assert!(item_lost(
+            &removed,
+            Some(&item_at(2, PAST_TEN, false, None))
+        ));
+        assert!(!item_lost(
+            &removed,
+            Some(&item_at(3, PAST_TEN, false, None))
+        ));
+        assert!(!item_lost(&removed, Some(&item_at(4, TEN, false, None))));
+        assert!(!item_lost(&removed, Some(&item_at(3, TEN, true, None))));
         assert!(!item_lost(&removed, None));
         let unseen = receipt(true, Some(3), None);
-        assert!(item_lost(&unseen, Some((at(3, PAST_TEN), false))));
+        assert!(item_lost(&unseen, Some(&item_at(3, PAST_TEN, false, None))));
         let edge = receipt(true, None, None);
-        assert!(edge_lost(&edge, Some(at(1, TEN))));
+        assert!(edge_lost(&edge, Some(&edge_at(1, TEN, "1:a"))));
         assert!(!edge_lost(&edge, None));
     }
 
     #[test]
-    fn a_row_moved_on_by_another_writer_is_later_and_one_behind_is_not() {
+    fn a_row_moved_on_by_another_writer_is_later_and_one_behind_is_not_where_no_fingerprint_is_held()
+     {
         let held = (3, TEN);
-        assert_eq!(against(held, Some((3, TEN)), false), Against::Same);
+        assert_eq!(by_time(held, (3, TEN), false), Against::Same);
         assert_eq!(
-            against(held, Some((4, "2026-11-19T10:00:01.000Z")), false),
+            by_time(held, (4, "2026-11-19T10:00:01.000Z"), false),
             Against::Later
         );
         assert_eq!(
-            against(held, Some((2, "2026-11-19T09:00:00.000Z")), true),
+            by_time(held, (2, "2026-11-19T09:00:00.000Z"), true),
             Against::Behind
         );
-        assert_eq!(against(held, Some((3, PAST_TEN)), true), Against::Later);
-        assert_eq!(against(held, Some((3, PAST_TEN)), false), Against::Behind);
+        assert_eq!(by_time(held, (3, PAST_TEN), true), Against::Later);
+        assert_eq!(by_time(held, (3, PAST_TEN), false), Against::Behind);
         assert_eq!(
-            against(held, Some((4, "2026-11-19T09:00:00.000Z")), true),
+            by_time(held, (4, "2026-11-19T09:00:00.000Z"), true),
             Against::Behind
         );
-        assert_eq!(
-            against(held, Some((3, "not a time")), true),
-            Against::Behind
-        );
-        assert_eq!(against(held, None, true), Against::Gone);
+        assert_eq!(by_time(held, (3, "not a time"), true), Against::Behind);
     }
 
     #[test]
@@ -1185,7 +1470,7 @@ mod tests {
         let mut body = serde_json::json!({ "event_type": "item.updated" });
         if let Some((id, version, at)) = item {
             body["item"] = serde_json::json!({
-                "id": id, "type": "note", "properties": {}, "state": "active",
+                "id": id, "type": "note", "properties": {}, "state": "active", "tier": "library",
                 "version": version, "schema_version": 1, "source": "s",
                 "occurred_at": at, "created_at": at, "updated_at": at,
             });
@@ -1244,6 +1529,29 @@ mod tests {
         );
         assert!(matches!(
             early.heard("item.updated", Some("7"), &payload(Some(("b", 1, at)))),
+            Heard::Went(_)
+        ));
+    }
+
+    #[test]
+    fn an_anchor_kept_with_no_fingerprint_is_compared_without_one() {
+        let at = "2026-11-19T10:00:00.000Z";
+        let taken = payload(Some(("a", 2, at)));
+        assert_eq!(
+            anchored(7, 7, "item.updated a 2 2026-11-19T10:00:00.000Z").heard(
+                "item.updated",
+                Some("7"),
+                &taken
+            ),
+            Heard::Again
+        );
+        // The witness: a print with another fingerprint is another event.
+        assert!(matches!(
+            anchored(7, 7, "item.updated a 2 2026-11-19T10:00:00.000Z 1:00").heard(
+                "item.updated",
+                Some("7"),
+                &taken
+            ),
             Heard::Went(_)
         ));
     }

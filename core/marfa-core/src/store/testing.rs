@@ -35,7 +35,25 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+pub fn as_schema_18(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE answer_receipts DROP COLUMN fingerprint;
+             ALTER TABLE answer_receipts DROP COLUMN kind;
+             ALTER TABLE answer_receipts DROP COLUMN body;
+             ALTER TABLE answer_receipts DROP COLUMN base;
+             ALTER TABLE answer_receipts DROP COLUMN base_version;
+             ALTER TABLE answer_receipts DROP COLUMN base_fingerprint;
+             ALTER TABLE queue DROP COLUMN base_fingerprint;
+             DROP TABLE recoveries;
+             PRAGMA user_version = 18;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_17(path: &std::path::Path) {
+    as_schema_18(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(

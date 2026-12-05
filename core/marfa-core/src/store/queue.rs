@@ -747,3 +747,16 @@ pub(crate) fn base_fingerprint(conn: &Connection, id: &str) -> Result<Option<Str
         .optional()?
         .flatten())
 }
+
+/// Sets the fingerprint a write names beside its base version, where the caller holds the base itself.
+pub(crate) fn set_base_fingerprint(
+    conn: &Connection,
+    id: &str,
+    fingerprint: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET base_fingerprint = ?2 WHERE id = ?1",
+        params![id, fingerprint],
+    )?;
+    Ok(())
+}
