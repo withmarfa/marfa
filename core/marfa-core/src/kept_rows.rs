@@ -324,12 +324,35 @@ pub(crate) fn answered(
         base.expect = None;
     }
     let mut kept = Vec::with_capacity(ops.len());
+    let mut alone = Vec::new();
     for op in ops {
         let id = op.id().to_string();
         match bases.get(&id) {
+            Some((base, _)) if base.absent() && base.partial => alone.extend(reshaped(op, base)),
             Some((base, _)) => kept.extend(reshaped(op, base)),
             None => kept.push(op),
         }
+    }
+    // `device/restored-rows-absent-partial`: a row never sent goes in a kept write of its own, so the others in this one are not held with it.
+    if !kept.is_empty() && !alone.is_empty() {
+        let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
+            return Ok(None);
+        };
+        for split in row_writes::keep(&tx, item, table, &alone)? {
+            let named: Vec<String> = tx
+                .prepare_cached("SELECT id FROM rows_laid WHERE write_id = ?1")?
+                .query_map([&split], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for id in named {
+                if let Some((base, rebased)) = bases.remove(&id) {
+                    record(&tx, &split, &id, &base, rebased)?;
+                    tx.prepare_cached("DELETE FROM row_bases WHERE write_id = ?1 AND id = ?2")?
+                        .execute(params![write.id, id])?;
+                }
+            }
+        }
+    } else {
+        kept.append(&mut alone);
     }
     for (id, (base, rebased)) in &bases {
         record(&tx, &write.id, id, base, *rebased)?;

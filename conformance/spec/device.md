@@ -2142,11 +2142,11 @@ When a person releases a `patch` queued under `device/restored-rows-kept` of a r
 
 ### `device/restored-rows-absent-partial`
 
-If a device would send a `put` under `device/restored-rows-release-absent` of a row the copy does not hold every value of, then a device MUST keep the write blocked with the reason `server_restored`, and keep the row the copy holds.
+If a device would send a `put` under `device/restored-rows-release-absent` of a row the copy does not hold every value of, then a device MUST keep that operation in a kept write of its own, blocked with the reason `server_restored`, and keep the row the copy holds.
 
-**Reason:** a row with a value withheld from the key is held without it (`tables/rows-event-withheld`), and a put of what the copy holds would bring the row back without the value the person never saw. The person decides, and nothing of the row is dropped.
+**Reason:** a row with a value withheld from the key is held without it (`tables/rows-event-withheld`), and a put of what the copy holds would bring the row back without the value the person never saw. The person decides, and nothing of the row is dropped. The other operations of the kept write it was in go without it, so no row waits on one the device never sends.
 
-**Tests:** `device/server-restored-live.test.ts › puts back a patch and a delete of rows holding a value withheld from the device's key, naming their version and the values it may read, and keeps blocked a row it cannot put back whole`.
+**Tests:** `device/server-restored-live.test.ts › puts back a patch and a delete of rows holding a value withheld from the device's key, naming their version and the values it may read, and keeps blocked a row it cannot put back whole`, `› sends the other rows of a kept write once a partly readable row in it is found gone, keeping that row blocked in a write of its own`.
 
 ### `device/restored-rows-patch-gone`
 

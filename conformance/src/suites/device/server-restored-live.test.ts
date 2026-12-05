@@ -2736,6 +2736,82 @@ describe("table rows a server restored behind lost", () => {
     },
     TIMEOUT,
   );
+
+  it(
+    "sends the other rows of a kept write once a partly readable row in it is found gone, keeping that row blocked in a write of its own",
+    async () => {
+      const w = await world("restored-rows-partial-gone");
+      const [partly, whole] = [uuidv7(), uuidv7()];
+      const linked = await note(w.client(), "Named");
+      const { type, items } = await steps(
+        w.client(),
+        "restored-rows-partial-gone",
+        [
+          [
+            { op: "put", id: partly, values: { count: 1, ref: linked.id } },
+            put(whole, 2),
+          ],
+        ],
+        { ref: { type: "item" } },
+      );
+      const item = items[0] ?? "";
+      const narrow = w.deviceWith(
+        await w.keyFor({ [type]: "write" }),
+        "restored-rows-partial-gone-narrow",
+      );
+      value(await narrow.hydrate([type], "library"));
+      value(await narrow.holdTable(type, "steps"));
+      value(await narrow.catchUp());
+      const image = await w.original.image();
+      value(
+        await narrow.writeRows(item, "steps", [
+          { op: "patch", id: partly, values: { count: 10 } },
+          { op: "patch", id: whole, values: { count: 20 } },
+        ]),
+      );
+      value(await narrow.drain());
+      value(await narrow.forget());
+
+      await w.restore(image);
+      expect(expired(await narrow.catchUp())).toBe("copy_expired");
+      value(await narrow.hydrate([type], "library"));
+      value(await narrow.fillTables());
+      expect(await keptBlocked(narrow)).toEqual([["write_rows", item]]);
+      const gone = await w.client().writeRows(item, "steps", {
+        operations: [{ op: "delete", id: partly }],
+      });
+      expect(gone.status, JSON.stringify(gone.error)).toBe(200);
+
+      value(await narrow.release({ reason: "server_restored" }));
+      value(await narrow.drain());
+      expect(await keptBlocked(narrow)).toEqual([
+        ["write_rows", item],
+        ["write_rows", item],
+      ]);
+      const held = await serverRows(w.client(), item);
+      const from = w.rowWrites.length;
+      expect(value(await narrow.release({ reason: "server_restored" }))).toBe(2);
+      value(await narrow.drain());
+      expect(rowWritesTo(w, item, from)).toEqual([
+        [
+          {
+            op: "patch",
+            id: whole,
+            values: { count: 20 },
+            ...named(held[whole]),
+          },
+        ],
+      ]);
+      expect(await serverSteps(w.client(), item)).toEqual({ [whole]: 20 });
+      value(await narrow.forget());
+      expect(await keptBlocked(narrow)).toEqual([["write_rows", item]]);
+      expect(await copySteps(narrow, item)).toEqual({
+        [partly]: 10,
+        [whole]: 20,
+      });
+    },
+    TIMEOUT,
+  );
 });
 
 describe("a server that was not restored", () => {
