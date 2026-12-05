@@ -1928,7 +1928,7 @@ If the kept writes to an item the server holds, that `device/restored-release-sa
 
 Where the copy holds no fingerprint for a version of an item, an edge or a row, or for the last event it took, other than a row `tables/row-fingerprint-withheld` answers with none, a device MUST make each comparison of it that this section makes by its number and time alone.
 
-**Reason:** a copy taken before devices kept fingerprints, or a version the server answered before an upgrade filled it (`versions/fingerprint-unfilled-null`), holds none, and a missing fingerprint is no difference: counted as one, it would expire every such copy (`device/expire-last-event-other`) and keep every item it holds as lost (`device/restored-same-content`). Such a version is judged as it was before fingerprints, with what that misses after a restore. A row whose values are withheld from the key is kept instead (`device/restored-rows-kept`).
+**Reason:** a copy taken before devices kept fingerprints, a row version the server answered before an upgrade filled it (`versions/fingerprint-unfilled-null`), and an item with no tier hold none; an item or edge version the server answered as `null` holds the one the device computes (`device/receipt-no-fingerprint`), and a missing fingerprint is no difference: counted as one, it would expire every such copy (`device/expire-last-event-other`) and keep every item it holds as lost (`device/restored-same-content`). Such a version is judged as it was before fingerprints, with what that misses after a restore. A row whose values are withheld from the key is kept instead (`device/restored-rows-kept`).
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › expires a copy whose last event, kept without a fingerprint, the restored server numbers as an event written at another time`, `› does not count a missing fingerprint of the last event it took as a difference`.
 
@@ -1968,7 +1968,7 @@ When a device compares an item the copy held with the server's under `device/res
 
 When a device compares with the server's an edge that a kept answer to a create or update of this device names, a device MUST take it as held only where the server holds the edge with the fingerprint that answer gave.
 
-**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content may be the server's state from before the write, and the write stays blocked for the person to release.
+**Reason:** the server keeps no history of an edge, so an edge this device wrote that the server holds with other content may be the server's state from before the write, and the write stays blocked for the person to release. A release names the version and fingerprint the server holds, so where that content is another writer's change made after the person's write, the release replaces it.
 
 **Tests:** `device/server-restored-fingerprints-live.test.ts › takes this device's edge update as %s where the restored server %s`.
 
