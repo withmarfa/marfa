@@ -155,6 +155,20 @@ CREATE TABLE IF NOT EXISTS held_back (
   PRIMARY KEY (subject, id)
 ) WITHOUT ROWID;
 
+-- The state and time of every item the copy held when it was set aside, as the
+-- server last answered them, and what trashing one would reach.
+CREATE TABLE IF NOT EXISTS held_states (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS held_reaches (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  PRIMARY KEY (from_id, to_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS row_receipts (
   write_id TEXT NOT NULL,
   item_id TEXT NOT NULL,

@@ -95,6 +95,8 @@ mod request_limit_tests;
 mod resend_tests;
 mod restored;
 mod restored_rows;
+#[cfg(test)]
+mod restored_trash_tests;
 mod row_writes;
 mod scaffold;
 #[cfg(test)]

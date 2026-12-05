@@ -752,8 +752,162 @@ const META_CHECKING: &str = "restore_check";
 
 const META_RESTORE_FOUND: &str = "restore_found";
 
+const META_HELD_AT: &str = "held_states_at";
+
+// `device/restored-held-states`. The first set-aside wins: a later one may hold what a fill brought.
+fn hold_states(conn: &Connection) -> Result<(), CoreError> {
+    if super::meta_get(conn, META_HELD_AT)?.is_some() {
+        return Ok(());
+    }
+    super::meta_set(conn, META_HELD_AT, &now_millis().to_string())?;
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let trashed = conn
+        .prepare_cached(
+            "SELECT 1 FROM answer_receipts
+              WHERE subject = 'item' AND removal = 1 AND answered_at >= ?1 LIMIT 1",
+        )?
+        .query_row([floor], |_| Ok(()))
+        .optional()?;
+    if trashed.is_none() {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO held_states (id, state, updated_at)
+           SELECT items.id,
+                  coalesce(json_extract(beneath.row, '$.state'), items.state),
+                  coalesce(json_extract(beneath.row, '$.updated_at'), items.updated_at)
+             FROM items
+             LEFT JOIN beneath ON beneath.subject = 'item' AND beneath.id = items.id",
+        [],
+    )?;
+    conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO held_reaches (from_id, to_id)
+               SELECT edges.from_id, edges.to_id FROM edges {CASCADES}
+               UNION ALL
+               SELECT edges.to_id, edges.from_id FROM edges {PARTS}"
+        ),
+        [],
+    )?;
+    Ok(())
+}
+
+const CASCADES: &str = "JOIN edge_types ON edge_types.id = edges.edge_type
+  WHERE CASE WHEN json_valid(edge_types.json)
+        THEN json_extract(edge_types.json, '$.cascade_on_delete') END = 'cascade'";
+
+const PARTS: &str = "JOIN edge_types ON edge_types.id = edges.edge_type
+  WHERE CASE WHEN json_valid(edge_types.json)
+        THEN json_extract(edge_types.json, '$.cascade_on_delete') END = 'with-hosts'";
+
+pub(crate) fn release_held_states(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch("DELETE FROM held_states; DELETE FROM held_reaches;")?;
+    super::meta_delete(conn, META_HELD_AT)
+}
+
+/// How this device's own trash of an item that a restored server lost goes back.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TrashBack {
+    /// `device/restored-trash-kept-out`.
+    Nothing,
+    /// `device/restored-trash-named` and `device/restored-trash-retrashed`.
+    Alone,
+    /// `device/restored-trash-reaches-kept`: a trash naming the item and each of these.
+    Named(Vec<String>),
+    /// `device/restored-delete-transition`.
+    Whole,
+}
+
+pub(crate) fn trash_back(conn: &Connection, id: &str) -> Result<TrashBack, CoreError> {
+    let alone = super::trashed_alone(conn, id)?;
+    // A comparison that set nothing aside judges by the copy as it stands.
+    hold_states(conn)?;
+    let taken_at = super::meta_get(conn, META_HELD_AT)?
+        .and_then(|at| at.parse::<i64>().ok())
+        .unwrap_or(i64::MAX);
+    let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
+    let receipt = receipts_where(
+        conn,
+        "WHERE subject = 'item' AND id = ?1 AND removal = 1 AND answered_at >= ?2
+          ORDER BY answered_at DESC, write_id DESC LIMIT 1",
+        params![id, floor],
+    )?
+    .pop();
+    let whole = if alone {
+        TrashBack::Alone
+    } else {
+        TrashBack::Whole
+    };
+    let Some(receipt) = receipt.filter(|receipt| receipt.answered_at <= taken_at) else {
+        return Ok(whole);
+    };
+    // No time means no event showed the trash, so by event order the copy saw nothing after it.
+    let trashed_at = receipt
+        .updated_at
+        .as_deref()
+        .and_then(|at| marfa_rules::time::read(at).ok());
+    let held = |id: &str| -> Result<Option<(bool, bool)>, CoreError> {
+        let row: Option<(String, String)> = conn
+            .prepare_cached("SELECT state, updated_at FROM held_states WHERE id = ?1")?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()?;
+        Ok(row.map(|(state, at)| {
+            let later = trashed_at.is_some_and(|trashed_at| {
+                marfa_rules::time::read(&at).is_ok_and(|changed| changed > trashed_at)
+            });
+            (state == ItemState::Trashed.as_str(), later)
+        }))
+    };
+    match held(id)? {
+        Some((false, _)) => return Ok(TrashBack::Nothing),
+        Some((true, true)) => return Ok(TrashBack::Alone),
+        _ if alone => return Ok(TrashBack::Alone),
+        _ => {}
+    }
+    let mut reaches = conn.prepare(&format!(
+        "SELECT to_id FROM held_reaches WHERE from_id = ?1
+         UNION SELECT edges.to_id FROM edges {CASCADES} AND edges.from_id = ?1
+         UNION SELECT edges.from_id FROM edges {PARTS} AND edges.to_id = ?1"
+    ))?;
+    let mut seen: HashSet<String> = HashSet::from([id.to_string()]);
+    let mut next = vec![id.to_string()];
+    let mut taken = Vec::new();
+    let mut kept = false;
+    while let Some(at) = next.pop() {
+        let reached: Vec<String> = reaches
+            .query_map([&at], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for reached in reached {
+            if !seen.insert(reached.clone()) {
+                continue;
+            }
+            let out_since = matches!(held(&reached)?, Some((false, true)));
+            if out_since || leaving_bin(conn, &reached)? {
+                kept = true;
+                continue;
+            }
+            taken.push(reached.clone());
+            next.push(reached);
+        }
+    }
+    Ok(if kept { TrashBack::Named(taken) } else { whole })
+}
+
+fn leaving_bin(conn: &Connection, id: &str) -> Result<bool, CoreError> {
+    Ok(super::queue::waiting_writes_for_item(conn, id)?
+        .iter()
+        .rev()
+        .find_map(|row| match row.kind {
+            WriteKind::RestoreItem => Some(true),
+            WriteKind::DeleteItem | WriteKind::TrashNamedItem => Some(false),
+            _ => moved_to(row).map(|state| state != ItemState::Trashed.as_str()),
+        })
+        .unwrap_or(false))
+}
+
 /// Sets aside what the copy holds as the server last answered it, before the copy is cleared.
 pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
+    hold_states(conn)?;
     let ids: Vec<String> = conn
         .prepare("SELECT id FROM items WHERE read_only = 0 AND type NOT LIKE 'system.%'")?
         .query_map([], |row| row.get(0))?
@@ -771,6 +925,7 @@ pub(crate) fn hold_copy(conn: &Connection) -> Result<(), CoreError> {
 
 /// Sets aside the rows the receipts no event has shown name, before a hydration clears or fills the copy again, so the comparison after it finds what the server lost.
 pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
+    hold_states(conn)?;
     if restore_held(conn)? {
         return Ok(());
     }
@@ -785,6 +940,7 @@ pub(crate) fn hold_unseen(conn: &Connection) -> Result<(), CoreError> {
 
 /// `device/restored-aged-cursor-checked`: sets aside each item the copy holds at the version and fingerprint the server answered for this device's last write to it in the last 30 days, before a fill in place replaces it.
 pub(crate) fn hold_answered(conn: &Connection) -> Result<(), CoreError> {
+    hold_states(conn)?;
     let floor = now_millis().saturating_sub(RECEIPTS_KEPT_MILLIS);
     let last: Vec<(String, i64, String)> = conn
         .prepare_cached(
@@ -956,6 +1112,7 @@ pub(crate) fn follow_nothing(conn: &Connection, id: &str) -> Result<(), CoreErro
 
 pub(crate) fn release_held_back(conn: &Connection) -> Result<(), CoreError> {
     conn.execute("DELETE FROM held_back", [])?;
+    release_held_states(conn)?;
     super::meta_delete(conn, META_CHECKING)?;
     super::meta_delete(conn, META_RESTORE_FOUND)
 }

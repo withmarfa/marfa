@@ -211,6 +211,16 @@ CREATE TABLE held_outcomes (
   at TEXT NOT NULL,
   PRIMARY KEY (item_id, name, id)
 ) WITHOUT ROWID;
+CREATE TABLE held_states (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE held_reaches (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  PRIMARY KEY (from_id, to_id)
+) WITHOUT ROWID;
 CREATE TABLE row_bases (
   write_id TEXT NOT NULL,
   id TEXT NOT NULL,

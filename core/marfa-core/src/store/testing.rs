@@ -49,6 +49,8 @@ pub fn as_schema_18(path: &std::path::Path) {
              DROP TABLE recoveries;
              DROP TABLE held_outcomes;
              DROP TABLE row_bases;
+             DROP TABLE held_states;
+             DROP TABLE held_reaches;
              DROP TRIGGER queue_rows_gone;
              CREATE TRIGGER queue_rows_gone AFTER DELETE ON queue
                WHEN OLD.kind = 'write_rows'

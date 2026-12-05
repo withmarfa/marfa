@@ -80,6 +80,8 @@ export function asStoreBeforeFingerprints(store: string): void {
          END`,
         "DROP TABLE held_outcomes",
         "DROP TABLE row_bases",
+        "DROP TABLE held_states",
+        "DROP TABLE held_reaches",
         "ALTER TABLE row_receipts DROP COLUMN patch",
         "ALTER TABLE row_receipts DROP COLUMN ord",
         "ALTER TABLE answer_receipts DROP COLUMN fingerprint",

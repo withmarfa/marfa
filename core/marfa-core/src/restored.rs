@@ -10,7 +10,10 @@ use crate::model::{
     BlockedReason, Draft, Edge, EdgeDraft, EdgeEdit, Edit, Item, ItemState, Subject, Verdict,
     WriteKind,
 };
-use crate::store::{self, Stamp, restored::Receipt};
+use crate::store::{
+    self, Stamp,
+    restored::{Receipt, TrashBack},
+};
 use crate::wire::{EventPayload, WireEdge, WireItemWithMetadata};
 use crate::{Core, Result};
 use marfa_rules::catalog::Catalog;
@@ -868,6 +871,7 @@ fn removal_waits(conn: &Connection, id: &str, kind: WriteKind) -> Result<bool> {
 /// Queued in the transaction that completes the fill and before the queue is laid over the copy.
 pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Result<()> {
     let Some(lost) = lost else {
+        store::restored::release_held_states(tx)?;
         store::forget_refused_older(tx)?;
         return store::restored::forget_change_receipts(tx);
     };
@@ -893,6 +897,25 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
     };
     let mut created: HashMap<String, String> = HashMap::new();
     let mut made_print: HashMap<String, Option<String>> = HashMap::new();
+    // Before the loop, which writes into the copy these read.
+    let mut trashes: HashMap<String, (TrashBack, Vec<Item>)> = HashMap::new();
+    for item in &lost.items {
+        if let LostItem::Remove(server) = item {
+            let back = store::restored::trash_back(tx, &server.id)?;
+            let mut named = Vec::new();
+            if let TrashBack::Named(ids) = &back {
+                for held in store::items_by_ids(tx, ids)? {
+                    let held = store::beneath_item(tx, &held.id)?.unwrap_or(held);
+                    if held.state != ItemState::Trashed
+                        && !removal_waits(tx, &held.id, WriteKind::DeleteItem)?
+                    {
+                        named.push(held);
+                    }
+                }
+            }
+            trashes.insert(server.id.clone(), (back, named));
+        }
+    }
     for item in &lost.items {
         match item {
             LostItem::Create(held) => {
@@ -916,8 +939,18 @@ pub(crate) fn keep(tx: &Connection, catalog: &Catalog, lost: Option<Lost>) -> Re
                 )?;
             }
             LostItem::Remove(server) => {
+                let (back, named) = trashes
+                    .remove(&server.id)
+                    .unwrap_or((TrashBack::Whole, Vec::new()));
+                if back == TrashBack::Nothing {
+                    continue;
+                }
                 show_item(tx, catalog, server)?;
-                kept.push(queue_state(tx, server, ItemState::Trashed)?);
+                let alone = back != TrashBack::Whole;
+                kept.push(queue_state(tx, server, ItemState::Trashed, alone)?);
+                for held in &named {
+                    kept.push(queue_state(tx, held, ItemState::Trashed, true)?);
+                }
             }
         }
     }
@@ -1184,7 +1217,7 @@ fn keep_update(
         kept.push(queue_tag(tx, held, &tag, &[])?);
     }
     if let Some(state) = own_state_lost(tx, held, server)? {
-        kept.push(queue_state(tx, server, state)?);
+        kept.push(queue_state(tx, server, state, false)?);
     }
     Ok(())
 }
@@ -1214,10 +1247,10 @@ fn queue_tag(tx: &Connection, held: &Item, tag: &str, depends_on: &[String]) -> 
 }
 
 // Every lifecycle write names the state, version and fingerprint the server held when the copy was compared (`device/restored-own-metadata`, `device/restored-delete-transition`, `device/restored-restore-guarded`, `device/restored-state-guarded`).
-fn queue_state(tx: &Connection, server: &Item, state: ItemState) -> Result<String> {
+fn queue_state(tx: &Connection, server: &Item, state: ItemState, alone: bool) -> Result<String> {
     let from = server.state.as_str();
     let (kind, payload) = match (server.state, state) {
-        (_, ItemState::Trashed) if store::trashed_alone(tx, &server.id)? => (
+        (_, ItemState::Trashed) if alone => (
             WriteKind::TrashNamedItem,
             serde_json::json!({ "version": server.version, "from": from }).to_string(),
         ),
