@@ -1107,7 +1107,18 @@ fn keep_create(
     row.version = 0;
     store::upsert_item(tx, &row, Some(&held.tags), &catalog.indexing(&held.r#type))?;
     crate::write::pin_unless_declared(tx, catalog, &held.r#type, held.tier, &held.id)?;
-    let create = enqueue(tx, WriteKind::CreateItem, held, None, &payload, bytes)?;
+    let mut payload: serde_json::Value = serde_json::from_str(&payload)?;
+    payload["mode"] = "create_only".into();
+    let create = enqueue(
+        tx,
+        WriteKind::CreateItem,
+        held,
+        None,
+        &payload.to_string(),
+        bytes,
+    )?;
+    store::restored::keep_recovery(tx, &create, &held.id, Some(held))?;
+    store::restored::set_phase(tx, &create, store::restored::Phase::Create)?;
     // The create goes first: a write already waiting on the item is made to wait on it, and a create that followed that write would wait forever.
     store::restored::follow_nothing(tx, &create)?;
     kept.push(create.clone());

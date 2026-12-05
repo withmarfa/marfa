@@ -53,7 +53,12 @@ pub(crate) fn decide(
     let Some(copy) = recovery.copy.clone() else {
         return Ok(None);
     };
-    if row.kind != WriteKind::UpdateItem || !store::unsent(&*core.conn()?, &row.id)? {
+    let content = matches!(row.kind, WriteKind::UpdateItem | WriteKind::CreateItem);
+    if !content || !store::unsent(&*core.conn()?, &row.id)? {
+        return Ok(None);
+    }
+    // A kept create goes first as it was queued (`device/restored-original-absent`).
+    if row.kind == WriteKind::CreateItem && recovery.phase == Phase::Create {
         return Ok(None);
     }
     let original = recovery.found_id.as_deref().unwrap_or(&copy.id);
@@ -72,6 +77,15 @@ pub(crate) fn decide(
         return Ok(Some(Decided::Held));
     }
     if recovery.phase == Phase::Refused || server.state == ItemState::Trashed.as_str() {
+        return send(
+            core,
+            row,
+            Phase::Copy,
+            copy_body(&copy, &copy.id, &recovery.copy_id)?,
+        );
+    }
+    // A create has no base an edit could name.
+    if row.kind == WriteKind::CreateItem {
         return send(
             core,
             row,
@@ -410,6 +424,19 @@ pub(crate) fn answered(
         return lifecycle_or_edge(core, http, stop, row, answer, code);
     }
     let conn = core.conn()?;
+    // A kept create is judged as any create but where an item holds its ID or key.
+    if row.kind == WriteKind::CreateItem
+        && recovery.phase == Phase::Create
+        && !matches!(
+            (answer.status, code),
+            (409, "item_exists" | "id_reused") | (403, "type_not_permitted")
+        )
+    {
+        if answer.is_success() {
+            store::restored::forget_recovery(&conn, &row.id)?;
+        }
+        return Ok(Answered::Ordinary);
+    }
     let set = |phase| store::restored::set_phase(&conn, &row.id, phase);
     match (recovery.phase, answer.is_success(), answer.status, code) {
         (Phase::Exact | Phase::Merge | Phase::Create, true, ..) => {

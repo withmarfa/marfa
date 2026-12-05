@@ -1016,3 +1016,54 @@ fn an_edit_released_from_ancestor_unavailable_asks_for_a_copy_and_sends_it_again
     assert_eq!(posts[0].2, posts[1].2);
     assert_eq!(verdict(&core, &queued.id).0, Some(Verdict::Conflicted));
 }
+
+#[test]
+fn a_kept_create_names_create_only_and_keeps_a_copy_beside_an_item_another_writer_made_at_its_id() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    holding_a_catalog(&core);
+    {
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        store::put_server_item(&conn, &item(1, "mine").as_wire(), Some(&[]), &catalog).unwrap();
+        crate::restored::keep(
+            &conn,
+            &catalog,
+            Some(crate::restored::Lost::creating(vec![item(1, "mine")])),
+        )
+        .unwrap();
+    }
+    let write = core.queue().unwrap()[0].id.clone();
+    let copy = copy_id(&core, &write);
+    server.on(&door(), vec![read(1, "theirs", "active")]);
+    server.on(
+        "/items",
+        vec![
+            certified(scripted::json(
+                409,
+                &json!({ "error": { "code": "item_exists", "message": "scripted",
+                                    "details": { "existing_id": ITEM, "matched_by": "id" } } })
+                .to_string(),
+            )),
+            copy_written(&copy),
+        ],
+    );
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into())),
+        "the person's item was taken as the one another writer made"
+    );
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+
+    let posts = sent(&server, "POST", "/items");
+    assert_eq!(posts.len(), 2, "{:?}", server.paths());
+    assert_eq!(posts[0].1["mode"], "create_only");
+    assert_eq!(posts[0].1["id"], ITEM);
+    assert_eq!(posts[1].1["conflicted_copy_of"], ITEM);
+    assert_eq!(posts[1].1["properties"]["title"], "mine");
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Conflicted));
+}
