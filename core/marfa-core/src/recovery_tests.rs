@@ -197,7 +197,11 @@ fn a_release_asks_the_server_to_merge_where_its_history_holds_the_base_another_w
     answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
     server.on(
         &door(),
-        vec![read(2, "theirs", "active"), written(3, "mine")],
+        vec![
+            read(2, "theirs", "active"),
+            written(3, "merged"),
+            read(3, "merged", "active"),
+        ],
     );
     server.on(
         &format!("{}/versions", door()),
@@ -205,8 +209,7 @@ fn a_release_asks_the_server_to_merge_where_its_history_holds_the_base_another_w
     );
 
     core.release(&write).unwrap();
-    // The scripted copy refuses the read after a merged answer as uncertified, so only the request is judged here.
-    let _ = core.drain();
+    core.drain().unwrap();
 
     let patches = sent(&server, "PATCH", &door());
     assert_eq!(patches.len(), 1, "{:?}", server.paths());
@@ -215,6 +218,18 @@ fn a_release_asks_the_server_to_merge_where_its_history_holds_the_base_another_w
     assert_eq!(body["version"], 1);
     assert_eq!(body["fingerprint"], print("base"));
     assert!(body.get("version_match").is_none());
+    assert_eq!(body["properties"]["title"], "mine");
+    assert_eq!(verdict(&core, &write).0, Some(Verdict::Accepted));
+    assert!(
+        store::restored::recovery(&core.conn().unwrap(), &write)
+            .unwrap()
+            .is_none(),
+        "a merged recovery edit is done"
+    );
+    let held = core.get(ITEM).unwrap().unwrap();
+    assert_eq!(held.version, 3);
+    assert_eq!(held.properties["title"], "merged");
+    assert!(core.queue().unwrap().iter().all(|row| row.id == write));
 }
 
 #[test]
