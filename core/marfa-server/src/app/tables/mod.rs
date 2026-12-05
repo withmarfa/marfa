@@ -377,7 +377,6 @@ impl Found {
             && base::proves(read.fingerprint.as_ref(), self.fingerprint.as_ref())
     }
 
-    // A fingerprint named for a row the key may not read whole is refused whatever it names.
     fn withholds(&self, read: &Read) -> bool {
         read.fingerprint.is_some() && !self.shown
     }
@@ -534,7 +533,6 @@ pub(crate) fn refs_text(refs: &Map<String, Value>) -> Option<String> {
     (!refs.is_empty()).then(|| Value::Object(refs.clone()).to_string())
 }
 
-// A put or a patch that names another state is refused only where it would change the row.
 struct Judged<'a> {
     found: &'a HashMap<String, Found>,
     before: &'a HashMap<String, Stamped>,

@@ -1789,6 +1789,23 @@ mod tests {
                 ],
                 "operations.1.expect",
             ),
+            (
+                vec![json!({ "op": "put", "values": {}, "version": 0 })],
+                "operations.0.version",
+            ),
+            (
+                vec![json!({ "op": "patch", "id": id, "values": {}, "version": 3 })],
+                "operations.0.version",
+            ),
+            (
+                vec![json!({
+                    "op": "delete",
+                    "id": id,
+                    "version": 3,
+                    "fingerprint": format!("1:{}", "ab".repeat(32)),
+                })],
+                "operations.0.fingerprint",
+            ),
         ] {
             let refused = operations(&sent).unwrap_err();
             assert!(
