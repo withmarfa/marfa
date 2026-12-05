@@ -196,7 +196,8 @@ CREATE TABLE recoveries (
   phase TEXT NOT NULL CHECK (
     phase IN ('kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied')
   ),
-  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1))
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  next_base TEXT
 ) WITHOUT ROWID;
 CREATE TABLE held_outcomes (
   item_id TEXT NOT NULL,

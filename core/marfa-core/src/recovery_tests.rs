@@ -820,3 +820,141 @@ fn a_release_after_item_exists_withdraws_the_work_where_the_item_named_holds_its
     assert_eq!(core.get(FOUND).unwrap().unwrap().version, 5);
     assert!(core.get(ITEM).unwrap().is_none());
 }
+
+fn in_a_folder(core: &Core) {
+    store::meta_set(
+        &core.conn().unwrap(),
+        crate::folder::settings_file::META_FOLDER,
+        "folder",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_folder_s_store_keeps_blocked_what_a_release_would_put_beside_its_file_as_an_unbound_copy() {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+    in_a_folder(&core);
+    server.on(
+        &door(),
+        vec![read(1, "base", "active"), read(1, "base", "active")],
+    );
+    server.on(&format!("{}/versions", door()), vec![history(&[])]);
+    server.on("/items", vec![copy_written(&copy_id(&core, &write))]);
+
+    core.release(&write).unwrap();
+    let report = core.drain().unwrap();
+
+    assert!(
+        sent(&server, "POST", "/items").is_empty(),
+        "a copy no file is bound to was asked for: {:?}",
+        server.paths()
+    );
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into()))
+    );
+    assert_eq!(core.get(ITEM).unwrap().unwrap().properties["title"], "mine");
+    assert!(report.held + report.answered > 0, "{report:?}");
+}
+
+#[test]
+fn a_folder_s_recovery_edit_the_item_changed_under_stays_blocked_rather_than_copied() {
+    let server = Scripted::start();
+    let (core, write) = kept(&server, item(2, "mine"), item(1, "base"));
+    in_a_folder(&core);
+    answered_edit(&core, "w1", 2, "mine", proven(1, "base"));
+    server.on(
+        &door(),
+        vec![
+            read(1, "base", "active"),
+            certified(scripted::refusal(409, "ancestor_unavailable")),
+            read(2, "theirs", "active"),
+        ],
+    );
+    server.on(&format!("{}/versions", door()), vec![history(&[])]);
+
+    core.release(&write).unwrap();
+    core.drain().unwrap();
+    core.drain().unwrap();
+
+    assert_eq!(sent(&server, "PATCH", &door()).len(), 1);
+    assert!(
+        sent(&server, "POST", "/items").is_empty(),
+        "{:?}",
+        server.paths()
+    );
+    assert_eq!(
+        verdict(&core, &write),
+        (Some(Verdict::Blocked), Some("server_restored".into()))
+    );
+}
+
+#[test]
+fn a_folder_s_edit_released_from_ancestor_unavailable_gets_no_recovery_row() {
+    let server = Scripted::start();
+    let core = copy(&server);
+    holding_a_catalog(&core);
+    in_a_folder(&core);
+    {
+        let conn = core.conn().unwrap();
+        let catalog = crate::catalog::load(&conn).unwrap();
+        store::put_server_item(&conn, &item(1, "base").as_wire(), Some(&[]), &catalog).unwrap();
+    }
+    let queued = core
+        .update_item(
+            ITEM,
+            &crate::Edit {
+                properties: json!({ "title": "mine" }).as_object().unwrap().clone(),
+                base_version: Some(1),
+                ..crate::Edit::default()
+            },
+        )
+        .unwrap();
+    server.on(
+        &door(),
+        vec![certified(scripted::refusal(409, "ancestor_unavailable"))],
+    );
+    core.drain().unwrap();
+    assert_eq!(
+        verdict(&core, &queued.id),
+        (Some(Verdict::Blocked), Some("ancestor_unavailable".into()))
+    );
+
+    core.release(&queued.id).unwrap();
+
+    assert!(
+        store::restored::recovery(&core.conn().unwrap(), &queued.id)
+            .unwrap()
+            .is_none(),
+        "the folder's own rules decide its file's write, not a copy the core makes"
+    );
+}
+
+#[test]
+fn a_rebased_recovery_write_is_told_in_the_drain_s_report_as_blocked() {
+    let server = Scripted::start();
+    let (core, write) = kept_edge(&server, "mine", "base");
+    let conflict = certified(scripted::json(
+        409,
+        &json!({ "error": { "code": "version_conflict", "message": "scripted" },
+                 "current": edge_wire(3, "theirs") })
+        .to_string(),
+    ));
+    server.on(&edge_door(), vec![conflict]);
+
+    core.release(&write).unwrap();
+    let report = core.drain().unwrap();
+
+    let told: Vec<_> = report
+        .verdicts
+        .iter()
+        .filter(|told| told.id == write)
+        .map(|told| (told.verdict, told.reason.clone()))
+        .collect();
+    assert_eq!(
+        told,
+        [(Some(Verdict::Blocked), Some("server_restored".to_string()))],
+        "{report:?}"
+    );
+}

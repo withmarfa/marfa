@@ -21,6 +21,8 @@ pub(crate) enum Decided {
     Send(String),
     /// `device/restored-release-same`: the server holds the content, so nothing is sent.
     Held,
+    /// Kept blocked `server_restored`: a folder's store makes no copy that no file is bound to.
+    Kept,
 }
 
 /// The door a recovery edit goes through once decided.
@@ -56,6 +58,9 @@ pub(crate) fn decide(
     }
     let original = recovery.found_id.as_deref().unwrap_or(&copy.id);
     if recovery.phase == Phase::Copy {
+        if store::restored::in_folder(&*core.conn()?)? {
+            return Ok(Some(Decided::Kept));
+        }
         return Ok(Some(Decided::Send(copy_body(
             &copy,
             original,
@@ -160,6 +165,10 @@ fn decide_found(
 
 fn send(core: &Core, row: &QueuedWrite, phase: Phase, body: String) -> Result<Option<Decided>> {
     let conn = core.conn()?;
+    if phase == Phase::Copy && store::restored::in_folder(&conn)? {
+        store::restored::set_phase(&conn, &row.id, phase)?;
+        return Ok(Some(Decided::Kept));
+    }
     store::restored::set_phase(&conn, &row.id, phase)?;
     store::set_unsent_payload(&conn, &row.id, &body)?;
     Ok(Some(Decided::Send(body)))
@@ -369,8 +378,6 @@ pub(crate) enum Answered {
     Again,
     /// The copy the server wrote, settled here.
     Copied,
-    /// Kept blocked `server_restored` on the base the answer gave, settled here.
-    Rebased,
 }
 
 pub(crate) fn answered(
@@ -423,6 +430,9 @@ pub(crate) fn answered(
         // `device/restored-release-collision`.
         (Phase::Exact | Phase::Merge, false, 409, "version_conflict" | "ancestor_unavailable") => {
             set(Phase::Copy)?;
+            if store::restored::in_folder(&conn)? {
+                return Ok(Answered::Blocked);
+            }
             again(&conn, row)
         }
         (Phase::Exact | Phase::Merge, false, 404, _) => {
@@ -575,76 +585,52 @@ fn lifecycle_or_edge(
                     None => None,
                 },
             };
-        return rebase_lifecycle(core, row, answer, item.as_ref());
-    }
-    let Some(edge) =
-        current.and_then(|current| serde_json::from_value::<crate::wire::WireEdge>(current).ok())
-    else {
-        return Ok(Answered::Blocked);
-    };
-    rebased(core, row, answer, |tx| {
-        store::set_base(tx, &row.id, edge.version, Some(&edge.fingerprint()))?;
-        let mut body = row.body.clone();
-        if let Some(object) = body.as_object_mut() {
-            object.remove("fingerprint");
-            if object.contains_key("version") {
-                object.insert("version".into(), edge.version.into());
-            }
+        if let Some(item) = item {
+            let body = rebased_body(row, item.version, Some(&item.state));
+            store::restored::set_next_base(
+                &*core.conn()?,
+                &row.id,
+                item.version,
+                item.fingerprint().as_deref(),
+                &body,
+            )?;
         }
-        store::set_payload(tx, &row.id, &body.to_string())
-    })
-}
-
-// The new base and the blocked verdict are one step, so the drain never settles a write it no longer holds as sent.
-fn rebased(
-    core: &Core,
-    row: &QueuedWrite,
-    answer: &Answer,
-    rebase: impl FnOnce(&Connection) -> Result<()>,
-) -> Result<Answered> {
-    let mut conn = core.conn()?;
-    let tx = conn.transaction()?;
-    rebase(&tx)?;
-    store::restored::set_rebased(&tx, &row.id)?;
-    store::record_verdict(
-        &tx,
-        &row.id,
-        &store::Answered {
-            verdict: crate::model::Verdict::Blocked,
-            reason: Some(BLOCKED.as_str()),
-            answer: Some(&answer.body),
-            conflicted_copy_id: None,
-        },
-    )?;
-    tx.commit()?;
-    Ok(Answered::Rebased)
-}
-
-fn rebase_lifecycle(
-    core: &Core,
-    row: &QueuedWrite,
-    answer: &Answer,
-    item: Option<&WireItem>,
-) -> Result<Answered> {
-    let Some(item) = item else {
         return Ok(Answered::Blocked);
-    };
-    rebased(core, row, answer, |tx| rebase_lifecycle_in(tx, row, item))
+    }
+    if let Some(edge) =
+        current.and_then(|current| serde_json::from_value::<crate::wire::WireEdge>(current).ok())
+    {
+        let body = rebased_body(row, edge.version, None);
+        store::restored::set_next_base(
+            &*core.conn()?,
+            &row.id,
+            edge.version,
+            Some(&edge.fingerprint()),
+            &body,
+        )?;
+    }
+    Ok(Answered::Blocked)
 }
 
-fn rebase_lifecycle_in(conn: &Connection, row: &QueuedWrite, item: &WireItem) -> Result<()> {
-    store::set_base(conn, &row.id, item.version, item.fingerprint().as_deref())?;
+fn rebased_body(row: &QueuedWrite, version: i64, state: Option<&str>) -> serde_json::Value {
     let mut body = row.body.clone();
     if let Some(object) = body.as_object_mut() {
         object.remove("fingerprint");
-        if object.contains_key("from") {
-            object.insert("from".into(), item.state.clone().into());
+        if let Some(state) = state
+            && object.contains_key("from")
+        {
+            object.insert("from".into(), state.into());
         }
         if object.contains_key("version") {
-            object.insert("version".into(), item.version.into());
+            object.insert("version".into(), version.into());
         }
     }
-    store::set_payload(conn, &row.id, &body.to_string())
+    body
+}
+
+/// Runs in the step that blocks a recovery write, whether at its answer or before it is sent.
+pub(crate) fn blocked(tx: &Connection, row: &QueuedWrite) -> Result<()> {
+    store::restored::take_next_base(tx, &row.id)
 }
 
 /// The reason a blocked recovery write carries.

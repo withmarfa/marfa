@@ -1106,6 +1106,9 @@ pub(super) fn settle(
                 // Correct its unsent base, without adopting any server data.
                 move_edits_back(&tx, row)?;
             }
+            if reason == crate::recovery::BLOCKED {
+                crate::recovery::blocked(&tx, row)?;
+            }
             tx.commit()?;
             Ok(Settled {
                 stops_the_drain: matches!(class, Classified::BlockQueue(_)),

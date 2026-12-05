@@ -109,6 +109,25 @@ impl Walk<'_> {
         }
         match crate::recovery::decide(pass.core, pass.http, pass.stop, row) {
             Ok(Some(crate::recovery::Decided::Send(body))) => return Ok(Ok(body)),
+            Ok(Some(crate::recovery::Decided::Kept)) => {
+                let mut conn = pass.core.conn()?;
+                let tx = conn.transaction()?;
+                store::record_verdict(
+                    &tx,
+                    &row.id,
+                    &store::Answered {
+                        verdict: Verdict::Blocked,
+                        reason: Some(crate::recovery::BLOCKED.as_str()),
+                        answer: None,
+                        conflicted_copy_id: None,
+                    },
+                )?;
+                crate::recovery::blocked(&tx, row)?;
+                tx.commit()?;
+                self.answers.insert(row.id.clone(), Some(Verdict::Blocked));
+                pass.report.held += 1;
+                return Ok(Err(Flow::Next));
+            }
             Ok(Some(crate::recovery::Decided::Held)) => {
                 self.answers.insert(row.id.clone(), Some(Verdict::Accepted));
                 pass.report.answered += 1;

@@ -1402,6 +1402,9 @@ pub(crate) fn keep_recovery(
 
 /// An update that named a fingerprint and was refused its base as unproven goes, once released, as a conflicted copy of the item as the copy holds it (`device/unproven-edit-released`).
 pub(crate) fn copy_unproven_edit(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    if in_folder(conn)? {
+        return Ok(());
+    }
     let Some(row) = super::queue::queued_write(conn, write_id)? else {
         return Ok(());
     };
@@ -1466,8 +1469,41 @@ pub(crate) fn fresh_copy_id(conn: &Connection, write_id: &str) -> Result<String,
     Ok(id)
 }
 
-pub(crate) fn set_rebased(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
-    conn.prepare_cached("UPDATE recoveries SET rebased = 1 WHERE write_id = ?1")?
+/// A recovery write in a folder's store is left to the folder's own rules wherever it would become a conflicted copy, which no file is bound to.
+pub(crate) fn in_folder(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some())
+}
+
+/// The base and body an answer gave a recovery write, taken by `take_next_base` in the step that blocks it.
+pub(crate) fn set_next_base(
+    conn: &Connection,
+    write_id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+    body: &serde_json::Value,
+) -> Result<(), CoreError> {
+    let next = serde_json::json!({ "version": version, "fingerprint": fingerprint, "body": body });
+    conn.prepare_cached("UPDATE recoveries SET next_base = ?2 WHERE write_id = ?1")?
+        .execute(params![write_id, next.to_string()])?;
+    Ok(())
+}
+
+/// `device/restored-lifecycle-changed-base` and `device/restored-edge-changed-base`.
+pub(crate) fn take_next_base(conn: &Connection, write_id: &str) -> Result<(), CoreError> {
+    let next: Option<Option<String>> = conn
+        .prepare_cached("SELECT next_base FROM recoveries WHERE write_id = ?1")?
+        .query_row([write_id], |row| row.get(0))
+        .optional()?;
+    let Some(Some(next)) = next else {
+        return Ok(());
+    };
+    let next: serde_json::Value = serde_json::from_str(&next)?;
+    let version = next["version"]
+        .as_i64()
+        .ok_or_else(|| CoreError::Store("a recovery's next base names no version".into()))?;
+    super::queue::set_base(conn, write_id, version, next["fingerprint"].as_str())?;
+    super::queue::set_payload(conn, write_id, &next["body"].to_string())?;
+    conn.prepare_cached("UPDATE recoveries SET rebased = 1, next_base = NULL WHERE write_id = ?1")?
         .execute([write_id])?;
     Ok(())
 }
