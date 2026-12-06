@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { Cli } from "../cli/harness.js";
-import { keychainEnv } from "../../utils/keychain.js";
+import { forgetKeptSignIn, keychainEnv } from "../../utils/keychain.js";
 import {
   answers,
   copyHeadRead,
@@ -429,22 +429,7 @@ describe("a renewal a drain meets", ON_MACOS, () => {
       ).toHaveLength(1);
       return { h, before: before.value, result };
     } finally {
-      try {
-        execFileSync(
-          "security",
-          [
-            "delete-generic-password",
-            "-s",
-            "marfa",
-            "-a",
-            h.server.url,
-            keychain,
-          ],
-          { stdio: "ignore" },
-        );
-      } catch {
-        // A renewal the server refused has already let the token go.
-      }
+      forgetKeptSignIn(h.server.url);
     }
   }
 
