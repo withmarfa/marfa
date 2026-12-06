@@ -2110,8 +2110,12 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
              after the backup it was restored from was made. A file whose item is in the bin on \
              the new instance comes back as a new item."
         ),
-        "  3. Delete each deleted file again, and move each moved file again from where the \
-         folder wrote it."
+        "  3. Delete each deleted file again. A file listed as both moved and changed became a \
+         conflicted copy beside its item, and the folder wrote the item back at its old path: \
+         compare the two, delete the one you do not want, and move the other where you want \
+         it. Move each file listed only as moved from where the folder wrote it to the path it \
+         moved to. Never move a file onto another: where a file is already at the path, first \
+         move that one to a name no file has."
             .to_string(),
         format!(
             "  4. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \

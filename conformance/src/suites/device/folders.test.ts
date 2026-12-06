@@ -6238,8 +6238,10 @@ describe("a folder whose server answers as another instance", () => {
     return { folder, count: count! };
   }
 
+  // A rename gives a note its new name as its title, so After.md is changed as well as moved.
   const unsentFiles = [
     { change: "moved", path: "After.md", from: "Before.md" },
+    { change: "changed", path: "After.md" },
     { change: "changed", path: "Edited.md" },
     { change: "deleted", path: "Gone.md" },
     { change: "changed", path: "Later edit.md" },
@@ -6295,6 +6297,7 @@ describe("a folder whose server answers as another instance", () => {
     expect(said).toContain(`${stopped.count} write(s) could not be sent`);
     for (const line of [
       "  moved    After.md, from Before.md",
+      "  changed  After.md",
       "  changed  Edited.md",
       "  deleted  Gone.md",
       "  changed  Later edit.md",
@@ -6316,7 +6319,12 @@ describe("a folder whose server answers as another instance", () => {
       "copy every file of the moved directory but its .marfa folder back into it",
     );
     expect(said).toContain("Delete each deleted file again");
-    expect(said).toContain("move each moved file again");
+    expect(said).toContain(
+      "A file listed as both moved and changed became a conflicted copy beside its item, and the folder wrote the item back at its old path",
+    );
+    expect(said).toContain(
+      "Move each file listed only as moved from where the folder wrote it to the path it moved to. Never move a file onto another",
+    );
     expect(said).toContain(
       "This keeps a change this folder sent whose delivery the new instance never confirmed",
     );
@@ -6434,8 +6442,10 @@ describe("a folder whose server answers as another instance", () => {
     expect(again.ok && again.value.renamed, JSON.stringify(again)).toBe(1);
     await stopByAnotherInstance(harness);
 
+    // Its edit waits too, so it is named as changed as well as moved.
     expect(removedFiles(await harness.folder.remove())).toEqual([
       { change: "moved", path: "Third moved again.md", from: "Third moved.md" },
+      { change: "changed", path: "Third moved again.md" },
     ]);
   });
 

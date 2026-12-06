@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -82,6 +83,8 @@ describe("a directory whose server is now another instance", () => {
     writeFileSync(join(dir, "Unchanged.md"), note("Unchanged", "as it was"));
     writeFileSync(join(dir, "Dropped.md"), note("Dropped", "not wanted"));
     writeFileSync(join(dir, "Late.md"), note("Late", "in the backup"));
+    writeFileSync(join(dir, "Recipe.md"), note("Recipe", "flour"));
+    writeFileSync(join(dir, "Route.md"), note("Route", "north"));
     expect((await first.run(["folders", "push", dir])).code).toBe(0);
     // A second directory of the same folder on this Mac.
     await first.json(["folders", "add", second, "--folder", folder, "--yes"]);
@@ -111,6 +114,17 @@ describe("a directory whose server is now another instance", () => {
     writeFileSync(join(dir, "Plan.md"), "first\nand second\n");
     writeFileSync(join(dir, "New idea.md"), note("New idea", "brand new"));
     rmSync(join(dir, "Dropped.md"));
+    // Moved into a folder under its own name, so no text in it changes; a rename gives a note its new name as its title.
+    mkdirSync(join(dir, "Trips"));
+    renameSync(join(dir, "Route.md"), join(dir, "Trips", "Route.md"));
+    renameSync(join(dir, "Recipe.md"), join(dir, "Recipe moved.md"));
+    expect((await first.run(["folders", "push", dir])).code).toBe(3);
+    // Edited after its move was read, so the folder holds both a move and an edit of it.
+    const recipe = join(dir, "Recipe moved.md");
+    writeFileSync(
+      recipe,
+      readFileSync(recipe, "utf8").replace("flour", "flour\nsugar"),
+    );
     const unsent = await first.run(["folders", "push", dir]);
     expect(unsent.code, unsent.stderr).toBe(3);
     const unchanged = readFileSync(
@@ -155,8 +169,8 @@ describe("a directory whose server is now another instance", () => {
     );
     const files = (): Record<string, string> =>
       Object.fromEntries(
-        readdirSync(dir)
-          .filter((name) => name !== ".marfa")
+        readdirSync(dir, { recursive: true, encoding: "utf8" })
+          .filter((name) => name.endsWith(".md") && !name.startsWith(".marfa"))
           .map((name) => [name, readFileSync(join(dir, name), "utf8")]),
       );
     const before = files();
@@ -164,6 +178,7 @@ describe("a directory whose server is now another instance", () => {
     expect(before["Packing list.md"]).toContain("boots");
     expect(before["Plan.md"]).toContain("and second");
     expect(before["New idea.md"]).toContain("brand new");
+    expect(before["Recipe moved.md"]).toContain("sugar");
 
     const removed = await cli.run(["folders", "remove", dir]);
     expect(removed.code, removed.stderr).toBe(0);
@@ -174,9 +189,15 @@ describe("a directory whose server is now another instance", () => {
       "  new      New idea.md",
       "  changed  Packing list.md",
       "  changed  Plan.md",
+      "  moved    Recipe moved.md, from Recipe.md",
+      "  changed  Recipe moved.md",
+      "  moved    Trips/Route.md, from Route.md",
     ]) {
       expect(lines, removed.stdout).toContain(line);
     }
+    expect(lines, "a file only moved was named as changed").not.toContain(
+      "  changed  Trips/Route.md",
+    );
     expect(removed.stdout).not.toContain("Unchanged.md");
     expect(removed.stdout).not.toContain("Late.md");
     expect(removed.stdout).toContain(
@@ -189,7 +210,7 @@ describe("a directory whose server is now another instance", () => {
       "A file whose item is in the bin on the new instance comes back as a new item.",
     );
     expect(removed.stdout).toContain(
-      "3. Delete each deleted file again, and move each moved file again from where the folder wrote it.",
+      "3. Delete each deleted file again. A file listed as both moved and changed became a conflicted copy beside its item, and the folder wrote the item back at its old path: compare the two, delete the one you do not want, and move the other where you want it. Move each file listed only as moved from where the folder wrote it to the path it moved to. Never move a file onto another: where a file is already at the path, first move that one to a name no file has.",
     );
     expect(removed.stdout).not.toContain("Compare the moved directory");
     expect(removed.stdout).toContain(
@@ -221,6 +242,16 @@ describe("a directory whose server is now another instance", () => {
     expect(existsSync(join(dir, "Dropped.md"))).toBe(true);
     const droppedId = /^marfa_id: (.+)$/m.exec(read(dir, "Dropped.md"))?.[1];
     rmSync(join(dir, "Dropped.md"));
+    // The file only moved holds its item's text, so it is bound to the item and written back at the item's path, and the path it moved to is free.
+    expect(read(dir, "Route.md")).toContain("north");
+    expect(existsSync(join(dir, "Trips", "Route.md"))).toBe(false);
+    mkdirSync(join(dir, "Trips"), { recursive: true });
+    renameSync(join(dir, "Route.md"), join(dir, "Trips", "Route.md"));
+    // The file moved and changed is a conflicted copy beside its item, which the folder wrote back at its old path; the person keeps both, and nothing goes over either.
+    expect(existsSync(join(dir, "Recipe moved.md"))).toBe(false);
+    expect(read(dir, "Recipe (2).md")).toContain("sugar");
+    expect(read(dir, "Recipe.md")).toContain("flour");
+    expect(read(dir, "Recipe.md")).not.toContain("sugar");
     // Step 4. The witness: one push leaves the deletion waiting out the
     // folder's grace for a rename.
     const sent = await cli.run(["folders", "push", dir]);
@@ -262,6 +293,10 @@ describe("a directory whose server is now another instance", () => {
     ]);
     expect(bodies(items, "New idea")).toEqual(["brand new\n"]);
     expect(bodies(items, "Unchanged")).toEqual(["as it was\n"]);
+    // The rename gave the moved note the title of its new name.
+    expect(bodies(items, "Recipe")).toEqual(["flour\n"]);
+    expect(bodies(items, "Recipe moved")).toEqual(["flour\nsugar\n"]);
+    expect(bodies(items, "Route")).toEqual(["north\n"]);
     expect(
       readdirSync(dir)
         .filter((name) => name !== ".marfa")
@@ -274,15 +309,22 @@ describe("a directory whose server is now another instance", () => {
       "Packing list.md",
       "Plan (2).md",
       "Plan.md",
+      "Recipe (2).md",
+      "Recipe.md",
+      "Trips",
       "Unchanged.md",
     ]);
+    expect(read(dir, "Recipe (2).md")).toContain("sugar");
+    expect(read(dir, "Recipe.md")).not.toContain("sugar");
+    expect(readdirSync(join(dir, "Trips"))).toEqual(["Route.md"]);
+    expect(read(dir, "Trips/Route.md")).toContain("north");
     // The ordinary placement order gives the path to the original, and the copy is written beside it.
     expect(read(dir, "Late.md")).toContain("theirs on the new instance");
     expect(read(dir, "Late (2).md")).toContain("sent after the backup");
     expect(read(dir, "Packing list (2).md")).toContain("boots");
     expect(read(dir, "Plan (2).md")).toContain("and second");
     const status = await cli.run(["folders", "status", dir]);
-    expect(status.stdout).toContain("8 file(s) in step");
+    expect(status.stdout).toContain("11 file(s) in step");
 
     // The second directory follows the same steps once the first is done.
     renameSync(second, asideSecond);
@@ -317,6 +359,11 @@ describe("a directory whose server is now another instance", () => {
       bodies(items, "Packing list"),
     );
     expect(bodies(after, "Plan")).toEqual(bodies(items, "Plan"));
+    expect(bodies(after, "Recipe")).toEqual(bodies(items, "Recipe"));
+    expect(bodies(after, "Recipe moved")).toEqual(
+      bodies(items, "Recipe moved"),
+    );
+    expect(bodies(after, "Route")).toEqual(bodies(items, "Route"));
     // The late text the first directory already kept as a copy is not copied again.
     expect(bodies(after, "Late")).toEqual(bodies(items, "Late"));
     expect(
