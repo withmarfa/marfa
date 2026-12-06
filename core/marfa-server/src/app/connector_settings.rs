@@ -177,7 +177,6 @@ impl Held {
         }))
     }
 
-    // A secret the sign-in holds is answered `null`; `set` still says whether it is.
     fn for_connector(
         &self,
         sealer: &Sealer,
