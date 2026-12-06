@@ -154,7 +154,6 @@ fn a_drain_reads_the_writes_its_files_wait_on_by_id_not_the_whole_queue() {
     rows_read();
     folder.hold_refused().unwrap();
     folder.make_edges_gone_before_their_move().unwrap();
-    folder.rebase_thinned().unwrap();
     let read = rows_read();
     assert!(read <= edit.len(), "read {read} queue rows");
     // The witness: the answer the file waited on was read, and recorded.

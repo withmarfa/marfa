@@ -244,6 +244,32 @@ When an unbound raw-text or binary file at an item's placement contains differen
 
 **Tests:** `device/folders-contract-extra-c.test.ts › makes a raw file with different bytes at an unbound placement a new item`, `device/folders-contract-extra-c.test.ts › makes a binary file with different bytes at an unbound placement a new item`.
 
+## A file whose base is unproven
+
+A bound file's base is unproven where a save from it names no generation the folder's record identifies (`folder-documents/version-buffer-identified`, `folder-documents/version-line-unproven`), or the server refused the base its edit named (`folder-documents/version-ancestor-unproven`).
+
+### `folder-files/unproven-held`
+
+While a bound file's base is unproven, a device MUST NOT send anything the file holds of its item, neither content, state, tags, links nor placement, nor a delete, move or rename of the item for the file.
+
+**Reason:** the file may be from another generation than the one it names, so what it adds, lacks or moves may undo another writer's work. The file stays on disk as the person left it, and a move of it on disk is followed without being sent.
+
+**Tests:** `device/folders-placement.test.ts › holds a save whose line names a version the folder never wrote into the file`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a file once the server no longer holds the version its edit names`.
+
+### `folder-files/unproven-flagged`
+
+While a device holds a file under `folder-files/unproven-held`, a device MUST list the file among the folder's flagged files, held, with a reason that says why.
+
+**Tests:** `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a file once the server no longer holds the version its edit names`.
+
+### `folder-files/unproven-current-adopted`
+
+When a file a device holds under `folder-files/unproven-held` shows its item as the copy holds it now, no write of the item waits and the server has not refused the base an edit from the file named, a device MUST record the copy's current version and fingerprint as the file's base, ending the hold without sending an edit.
+
+**Reason:** the content is the same, so nothing is lost and nothing is sent, whatever version the file's line names. A file whose edit the server refused for its base stays held until the device judges it.
+
+**Tests:** `device/folders-contract-a.test.ts › ends the hold on a file once it shows the item as the copy holds it`.
+
 ## Placement
 
 ### `folder-files/placement-path`

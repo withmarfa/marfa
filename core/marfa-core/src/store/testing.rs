@@ -35,7 +35,18 @@ pub fn queue_admitting(conn: &Connection, kind: &str) {
     .unwrap();
 }
 
+pub fn as_schema_19(path: &std::path::Path) {
+    Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE folder_files DROP COLUMN bases;
+             PRAGMA user_version = 19;",
+        )
+        .unwrap();
+}
+
 pub fn as_schema_18(path: &std::path::Path) {
+    as_schema_19(path);
     Connection::open(path)
         .unwrap()
         .execute_batch(
@@ -227,6 +238,7 @@ pub fn wire_item(id: &str, type_: &str, state: &str, occurred_at: &str, props: V
         restored_at: None,
         read_only: false,
         edges: None,
+        fingerprint: None,
     }
 }
 

@@ -628,6 +628,47 @@ describe("where a file sits", () => {
     ).toEqual([["empty.txt", id]]);
   });
 
+  it("names the fingerprint of the generation a text note's file was written or sent at", async () => {
+    const id = "01a00000-0000-7000-8000-0000000016fa";
+    let door: FolderDoor | undefined;
+    const placed = await placedHarness(
+      "folder-text-record-base",
+      [
+        {
+          id,
+          title: "words",
+          properties: { title: "words", body: "plain words\n" },
+          path: "words.txt",
+        },
+      ],
+      { query: { types: ["core.note"] } },
+      (made) => {
+        door = made;
+      },
+    );
+    harness = placed.harness;
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(read(harness, "words.txt")).toBe("plain words\n");
+    const pulled = door!.wire(id).fingerprint;
+    put(harness, "words.txt", "my words\n");
+    expect((await harness.folder.push()).ok).toBe(true);
+    const answered = door!.wire(id).fingerprint;
+    put(harness, "words.txt", "my words, again\n");
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(
+      sentUpdates(harness).map((update) => [
+        update.body.version,
+        update.body.fingerprint,
+      ]),
+      "an edit from a file with no version line named its base by version alone, or by another generation",
+    ).toEqual([
+      [1, pulled],
+      [2, answered],
+    ]);
+    expect(placed.held.get(id)?.properties.body).toBe("my words, again\n");
+  });
+
   it("takes back the files it holds by placement and bytes when it is added again over them", async () => {
     const [photo, paper, words, notes] = [
       "01a00000-0000-7000-8000-0000000016f1",
@@ -4208,6 +4249,13 @@ describe("writing", () => {
       sentUpdates(harness!).map((update) => update.body.version),
       "an edit went on a version it was not made against: the first on the version the copy holds puts the title it read over the other machine's, and the second on the line the first went on is merged against the first",
     ).toEqual([1, 3]);
+    const [first, second] = sentUpdates(harness!).map(
+      (update) => update.body.fingerprint,
+    );
+    expect(
+      [typeof first, typeof second, first === second],
+      "an edit named its base by version alone, or both named one generation",
+    ).toEqual(["string", "string", false]);
     expect(
       pushed.value.drain.verdicts.map((entry) => entry.verdict),
       "the second edit went on the line the first already went on, and was merged against the first as though another machine had written it",
@@ -4227,10 +4275,9 @@ describe("writing", () => {
     expect(now).toContain("marfa_version: 4");
   });
 
-  it("folder rebase accounts for every unmade request", async () => {
+  it("a folder push counts every request it could not make", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b2";
-    const { door, held } = await heldWhileRetitled("folder-rebase-counts", id);
-    door.thin(id, 1);
+    const { held } = await heldWhileRetitled("folder-push-unmade", id);
     put(harness!, "Note.md", held.replace("as read", "my edit"));
     expect((await harness!.folder.scan()).ok).toBe(true);
     const path = join(harness!.dir, ".invalid-upload");
@@ -4245,87 +4292,202 @@ describe("writing", () => {
     const attempts = pushed.value.drain.verdicts.filter(
       (v) => v.kind === "upload_blob",
     );
-    expect(attempts).toHaveLength(2);
+    expect(attempts).toHaveLength(1);
     expect(pushed.value.drain.unmade).toBe(attempts.length);
   });
 
-  it("folder rebase accounts for writes refused in its later pass", async () => {
-    const id = "01a00000-0000-7000-8000-0000000000b2";
-    const { door, held } = await heldWhileRetitled("folder-rebase-counts", id);
-    door.thin(id, 1);
-    put(harness!, "Note.md", held.replace("as read", "my edit"));
-    expect((await harness!.folder.scan()).ok).toBe(true);
-    const path = join(harness!.dir, ".invalid-upload");
-    writeFileSync(path, "bytes");
-    const queued = await harness!.folder
-      .device()
-      .attach(id, path, { mimeType: "text/plain\ninvalid" });
-    expect(queued.ok, JSON.stringify(queued)).toBe(true);
-    for (let n = 0; n < 3; n += 1)
-      expect((await harness!.folder.device().drain()).ok).toBe(true);
-    const pushed = await harness!.folder.push();
-    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    if (!pushed.ok) return;
-    const attempts = pushed.value.drain.verdicts.filter(
-      (v) => v.kind === "upload_blob",
-    );
-    expect(attempts).toHaveLength(2);
-    expect(pushed.value.drain.unsent).toBe(2);
-  });
-
-  it("sends over a thinned version as a merge, and says so", async () => {
+  it("holds a file once the server no longer holds the version its edit names", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b2";
     const { door, rows, held } = await heldWhileRetitled(
       "folder-version-thinned",
       id,
     );
     door.thin(id, 1);
-    // Saved twice from the old buffer before anything is sent, so the second goes after the first rather than beside it.
-    for (const body of ["my edit", "my edit, twice"]) {
-      put(harness!, "Note.md", held.replace("as read", body));
-      expect((await harness!.folder.scan()).ok).toBe(true);
-    }
+    put(harness!, "Note.md", held.replace("as read", "my edit"));
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    // The witness: the edit was sent, on the version and fingerprint the record holds for its line.
+    const [edit] = sentUpdates(harness!);
+    expect([edit?.body.version, typeof edit?.body.fingerprint]).toEqual([
+      1,
+      "string",
+    ]);
+    expect(
+      pushed.value.drain.verdicts.map((entry) => [entry.verdict, entry.reason]),
+    ).toEqual([["blocked", "ancestor_unavailable"]]);
+
+    const again = await harness!.folder.push();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    if (!again.ok) return;
+    expect(
+      sentUpdates(harness!),
+      "the edit was sent again on the version the copy holds, over content the file was never made from",
+    ).toHaveLength(1);
+    const status = await harness!.folder.status();
+    expect(
+      status.ok &&
+        status.value.files.map((file) => [
+          file.path,
+          file.status,
+          file.flag,
+          file.reason,
+        ]),
+    ).toEqual([
+      [
+        "Note.md",
+        "held",
+        "judging",
+        "the version it was edited from is no longer on the server",
+      ],
+    ]);
+    expect(rows.get(id)?.properties).toEqual({
+      title: "NOTE",
+      body: "as read\n",
+    });
+    expect(door.conflictedCopies()).toEqual([]);
+    expect(read(harness!, "Note.md")).toContain("my edit");
+  });
+
+  it("holds a save from a line the folder wrote before the file's last answered edit", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000ba";
+    const { rows, held } = await heldWhileRetitled(
+      "folder-version-record-bound",
+      id,
+    );
+    const now = read(harness!, "Note.md");
+    put(harness!, "Note.md", now.replace("as read", "my edit"));
+    expect((await harness!.folder.push()).ok).toBe(true);
+    expect(sentUpdates(harness!).map((update) => update.body.version)).toEqual([
+      2,
+    ]);
+    expect(read(harness!, "Note.md")).toContain("marfa_version: 3");
+
+    put(harness!, "Note.md", held.replace("as read", "an old buffer"));
     const pushed = await harness!.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     if (!pushed.ok) return;
     expect(
-      sentUpdates(harness!).map((update) => update.body.version),
-      "the edits were not sent again on the version the copy holds, one after the other, once the server said it no longer held the one the file names",
-    ).toEqual([1, 1, 2, 3]);
+      sentUpdates(harness!),
+      "a buffer of a line the record let go went as an edit",
+    ).toHaveLength(1);
     expect(
-      pushed.value.drain.verdicts.map((entry) => [entry.verdict, entry.reason]),
-    ).toEqual([
-      ["blocked", "ancestor_unavailable"],
-      ["blocked", "ancestor_unavailable"],
-      ["accepted", null],
-      ["accepted", null],
-    ]);
-    expect(
-      pushed.value.drain.rebased,
-      "the push did not say the edits went over whatever changed since their file was written",
-    ).toBe(2);
-    expect(
-      sentUpdates(harness!).map(
-        (update) => update.body.properties_mode ?? "merge",
-      ),
-      "an edit from a file behind the copy went whole, clearing whatever another machine added since",
-    ).toEqual(["merge", "merge", "merge", "merge"]);
-    expect(rows.get(id)?.properties).toEqual({
-      title: "Note",
-      body: "my edit, twice\n",
-    });
-    expect(door.conflictedCopies()).toEqual([]);
-    expect(read(harness!, "Note.md")).toContain("marfa_version: 4");
+      pushed.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
+    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    expect(rows.get(id)?.properties.body).toBe("my edit\n");
+    expect(read(harness!, "Note.md")).toContain("an old buffer");
 
-    put(harness!, "Note.md", held.replace("as read", "my edit, again"));
-    const again = await harness!.folder.push();
-    expect(
-      again.ok && [
-        again.value.drain.rebased,
-        sentUpdates(harness!).at(-1)?.body.version,
-      ],
-    ).toEqual([0, 4]);
+    // The witness: a save from the line the answered edit went from is sent.
+    put(harness!, "Note.md", now.replace("as read", "my edit, again"));
+    expect((await harness!.folder.push()).ok).toBe(true);
+    expect(sentUpdates(harness!).at(-1)?.body.version).toBe(3);
     expect(rows.get(id)?.properties.body).toBe("my edit, again\n");
+  });
+
+  it("sends only what changed since an edit merged over another machine's change", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000bb";
+    const { rows, held } = await heldWhileRetitled(
+      "folder-version-merged-diff",
+      id,
+      { status: "draft" },
+    );
+    const done = held.replace("status: draft", "status: done");
+    put(harness!, "Note.md", done);
+    // Drained with no pull after it, as a watch sends a save before it next pulls, so the file still holds the old title.
+    expect((await harness!.folder.scan()).ok).toBe(true);
+    expect((await harness!.folder.device().drain()).ok).toBe(true);
+    expect(rows.get(id)).toMatchObject({
+      version: 3,
+      properties: { title: "NOTE", status: "done", body: "as read\n" },
+    });
+    expect(read(harness!, "Note.md")).not.toMatch(/^title: NOTE$/m);
+
+    put(harness!, "Note.md", done.replace("status: done", "status: draft"));
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    const last = sentUpdates(harness!).at(-1);
+    expect(
+      [
+        last?.body.version,
+        last?.body.properties,
+        last?.body.properties_mode ?? "merge",
+      ],
+      "the save went whole, taking back the other machine's title, or dropped the status the person set back",
+    ).toEqual([3, { status: "draft" }, "merge"]);
+    expect(rows.get(id)?.properties).toEqual({
+      title: "NOTE",
+      body: "as read\n",
+      status: "draft",
+    });
+  });
+
+  it("sends an edit on its version alone where the server gives no fingerprints, and says so", async () => {
+    const id = "01a00000-0000-7000-8000-0000000000bc";
+    harness = await folderHarness("folder-fingerprints-withheld", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 1,
+              properties: { title: "Note", body: "as read\n" },
+            },
+          },
+        ],
+      },
+      hydrate: false,
+    });
+    harness.server.fingerprintsWithheld = true;
+    const rows = scriptFolderWrites(harness, {
+      door: (door) => {
+        // A fingerprint the device computes from a key's projection is never the server's.
+        const update = door.update.bind(door);
+        door.update = ((id, sent, options) =>
+          update(
+            id,
+            sent.fingerprint === undefined
+              ? sent
+              : { ...sent, fingerprint: "not the server's" },
+            options,
+          )) as FolderDoor["update"];
+      },
+    });
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    // The witness that a save names a fingerprint where the server gives them is "bases a stale file's edit on the version written in it".
+    const written = read(harness, "Note.md");
+    put(harness, "Note.md", written.replace("as read", "my edit"));
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    if (!pushed.ok) return;
+    expect(pushed.value.scan.flagged).toEqual([]);
+    put(
+      harness,
+      "Note.md",
+      read(harness, "Note.md").replace("my edit", "my edit, again"),
+    );
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(
+      sentUpdates(harness).map((update) => [
+        update.body.version,
+        "fingerprint" in update.body,
+      ]),
+      "a save from a file whose base the server gave no fingerprint for was held, or named one",
+    ).toEqual([
+      [1, false],
+      [2, false],
+    ]);
+    expect(rows.get(id)?.properties.body).toBe("my edit, again\n");
+    const status = await harness.folder.status();
+    expect(status.ok && status.value.fingerprints_withheld).toBe(true);
+    const said = await harness.folder.statusText();
+    expect(said.ok && said.value).toContain(
+      "the server gives no fingerprints, so the folder is not protected against restores",
+    );
   });
 
   it("merges a file behind the copy, clearing nothing its lines left out", async () => {
@@ -4353,7 +4515,7 @@ describe("writing", () => {
     expect(read(harness!, "Note.md")).toMatch(/^status: draft$/m);
   });
 
-  it("merges a file whose line names a version the copy skipped against that line", async () => {
+  it("holds a save whose line names a version the folder never wrote into the file", async () => {
     const id = "01a00000-0000-7000-8000-000000001493";
     harness = await folderHarness("folder-skipped-version", {
       items: {
@@ -4404,12 +4566,26 @@ describe("writing", () => {
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     if (!pushed.ok) return;
-    const [edit] = sentUpdates(harness).filter((sent) => sent.id === id);
     expect(
-      [edit?.body.version, edit?.body.properties_mode],
-      "a line lower than the copy's that it never held went on the copy's version, or whole",
-    ).toEqual([2, undefined]);
-    expect(pushed.value.scan.flagged, "the merge was flagged").toEqual([]);
+      sentUpdates(harness).filter((sent) => sent.id === id),
+      "a line the folder never wrote into the file went as an edit, though nothing shows what that version held",
+    ).toEqual([]);
+    expect(
+      pushed.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
+    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    expect(door?.rows.get(id)?.properties.body).toBe("as read\n");
+    expect(read(harness, "Note.md")).toContain("my edit");
+
+    // The witness: the same edit on the line the folder wrote is sent.
+    put(harness, "Note.md", written.replace("as read", "my edit"));
+    const sent = await harness.folder.push();
+    expect(sent.ok, JSON.stringify(sent)).toBe(true);
+    const [edit] = sentUpdates(harness).filter((sent) => sent.id === id);
+    expect(edit?.body.version).toBe(3);
     expect(door?.rows.get(id)?.properties).toEqual({
       title: "NOTE",
       body: "my edit\n",
@@ -4479,54 +4655,7 @@ describe("writing", () => {
     });
   });
 
-  it("says in words that an edit went over a thinned version", async () => {
-    const id = "01a00000-0000-7000-8000-0000000000b6";
-    const { door, held } = await heldWhileRetitled(
-      "folder-version-thinned-words",
-      id,
-    );
-    // The witness: a push that rebases nothing says nothing of it.
-    const quiet = await harness!.folder.pushText();
-    expect(quiet.ok && quiet.value).not.toContain("no longer holds");
-    door.thin(id, 1);
-    put(harness!, "Note.md", held.replace("as read", "my edit"));
-    const said = await harness!.folder.pushText();
-    expect(said.ok, JSON.stringify(said)).toBe(true);
-    expect(said.ok && said.value).toContain(
-      "1 edit(s) written from a version the server no longer holds, sent again on the version this copy holds",
-    );
-  });
-
-  it("stops at one resend where the server no longer holds the version the copy holds either", async () => {
-    const id = "01a00000-0000-7000-8000-0000000000b8";
-    const { door, rows, held } = await heldWhileRetitled(
-      "folder-version-thinned-twice",
-      id,
-    );
-    door.update(id, { properties: { title: "Again" }, version: 2 });
-    door.thin(id, 1);
-    door.thin(id, 2);
-    put(harness!, "Note.md", held.replace("as read", "my edit"));
-    const pushed = await harness!.folder.push();
-    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    if (!pushed.ok) return;
-    expect(
-      sentUpdates(harness!).map((update) => update.body.version),
-      "the edit was sent again past the one resend a pass allows",
-    ).toEqual([1, 2]);
-    expect(
-      pushed.value.drain.verdicts.map((entry) => [entry.verdict, entry.reason]),
-    ).toEqual([
-      ["blocked", "ancestor_unavailable"],
-      ["blocked", "ancestor_unavailable"],
-    ]);
-    expect([pushed.value.drain.answered, pushed.value.drain.rebased]).toEqual([
-      2, 1,
-    ]);
-    expect(rows.get(id)?.properties.title).toBe("Again");
-  });
-
-  it("keeps a line spent where a pull writes the file over the edit that spent it", async () => {
+  it("holds a save from an edit's own line once a pull wrote the file over that edit", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b9";
     harness = await folderHarness("folder-version-spent-under-pull", {
       items: {
@@ -4577,14 +4706,28 @@ describe("writing", () => {
     // The witness: the pull wrote the file over the waiting edit.
     expect(read(harness, "Note.md")).toContain("marfa_version: 2");
 
+    const sent = sentUpdates(harness).length;
     put(harness, "Note.md", first.replace("mine", "mine, more"));
     const more = await harness.folder.push();
     expect(more.ok, JSON.stringify(more)).toBe(true);
+    if (!more.ok) return;
+    // The witness: the same push sent the waiting edit again.
     expect(
-      door!.conflictedCopies(),
-      "a save made on from the first was merged against it as another machine's",
-    ).toEqual([]);
-    expect(rows.get(id)?.properties.body).toBe("mine, more\n");
+      sentUpdates(harness)
+        .slice(sent)
+        .map((sent) => (sent.body.properties as Record<string, unknown>).body),
+    ).toEqual(["mine\n"]);
+    expect(
+      more.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
+      "a buffer of the edit's own line, which the pull wrote content over, can be from before the edit",
+    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    expect(door!.conflictedCopies()).toEqual([]);
+    expect(rows.get(id)?.properties.body).toBe("mine\n");
+    expect(read(harness, "Note.md")).toContain("mine, more");
   });
 
   it("sends nothing for a save that changes only the version line", async () => {
@@ -4669,28 +4812,6 @@ describe("writing", () => {
       read(harness, "Note.md"),
       "a file saved without its line never got it back once its edit landed",
     ).toContain("marfa_version: 2");
-  });
-
-  it("says while watching that an edit went over a thinned version", async () => {
-    const id = "01a00000-0000-7000-8000-0000000000b7";
-    const { door, held } = await heldWhileRetitled(
-      "folder-version-thinned-watched",
-      id,
-    );
-    door.thin(id, 1);
-    put(harness!, "Note.md", held.replace("as read", "my edit"));
-    const watching = harness!.folder.watchText();
-    try {
-      await vi.waitFor(
-        () =>
-          expect(watching.stdout).toContain(
-            "1 edit(s) written from a version the server no longer holds",
-          ),
-        { timeout: 20_000, interval: 100 },
-      );
-    } finally {
-      await watching.stop();
-    }
   });
 
   it("does not rewrite a file for its version line alone", async () => {
@@ -4926,8 +5047,8 @@ describe("writing", () => {
     expect(more.ok, JSON.stringify(more)).toBe(true);
     expect(
       sentUpdates(harness).at(-1)?.body.version,
-      "a save from the buffer the pull wrote over the waiting edit went on the line before that edit landed, and was merged against it as though another machine wrote it",
-    ).toBe(4);
+      "a save from the buffer the pull wrote over the waiting edit was not based on that edit's answer",
+    ).toBe(3);
     expect(door!.conflictedCopies()).toEqual([]);
     expect(rows.get(id)?.properties).toMatchObject({
       body: "mine, more\n",
@@ -5176,7 +5297,7 @@ describe("writing", () => {
     ).toBe(3);
   });
 
-  it("keeps a dead edit's line spent, since the server may have taken it", async () => {
+  it("holds a save from a dead edit's line, since the server may have taken it", async () => {
     const id = "01a00000-0000-7000-8000-0000000000c0";
     const { door, edges, update } = await spentLineHarness(
       "folder-version-dead-spent",
@@ -5212,14 +5333,22 @@ describe("writing", () => {
     expect((await harness!.folder.push()).ok).toBe(true);
     expect(read(harness!, "Note.md")).toContain("marfa_version: 3");
 
+    const sent = sentUpdates(harness!).length;
     put(harness!, "Note.md", held.replace("as read", "first, then more"));
     const more = await harness!.folder.push();
     expect(more.ok, JSON.stringify(more)).toBe(true);
+    if (!more.ok) return;
     expect(
-      sentUpdates(harness!).at(-1)?.body.version,
-      "a save after an edit that died went on the line before it, and was merged against it as though another machine wrote it",
-    ).toBe(3);
+      more.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
+      "a save after an edit that died was based on the line before it",
+    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    expect(sentUpdates(harness!).slice(sent)).toEqual([]);
     expect(door.conflictedCopies()).toEqual([]);
+    expect(read(harness!, "Note.md")).toContain("first, then more");
   });
 
   it("takes back a dead edit's line once, released, the server refuses it", async () => {

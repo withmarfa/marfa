@@ -1,4 +1,5 @@
 mod answered;
+pub(crate) mod bases;
 mod beneath;
 mod default_edges;
 mod disk;
@@ -33,6 +34,7 @@ mod render;
 mod retained;
 mod scan;
 mod scoped;
+mod seeding;
 mod selective;
 mod unmatched;
 mod unsent;
@@ -40,6 +42,7 @@ mod usage;
 mod walk;
 pub use beneath::BeneathReport;
 pub use drain::Drained;
+pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
 pub(crate) use first::waiting;
 pub use first::{FirstSync, Synced};
 pub(crate) use paused::paused;
@@ -363,6 +366,10 @@ impl Flagged {
             let held_back = held.starts_with(state::EDGES_WAITING)
                 && reason.contains(crate::store::ITEM_BEING_REMOVED);
             (if held_back { "waiting" } else { "edges" }, reason)
+        } else if let Some(reason) = held.strip_prefix(state::UNPROVEN) {
+            ("unproven", reason)
+        } else if let Some(reason) = held.strip_prefix(state::JUDGING) {
+            ("judging", reason)
         } else if let Some(words) = over_limit_words(held) {
             return Flagged {
                 path: path.to_string(),
@@ -594,7 +601,7 @@ impl Folder {
         )?;
         let core = working(core)?;
         let folder = settings_file::bound(&core)?.ok_or_else(|| not_a_folder(&root))?;
-        Ok(Folder {
+        let opened = Folder {
             root,
             root_dir,
             store_mark: state_dir
@@ -619,7 +626,9 @@ impl Folder {
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
             replaced,
-        })
+        };
+        opened.seed_unseeded()?;
+        Ok(opened)
     }
 
     /// Why the store this open found was refused, where the open replaced it.
@@ -980,6 +989,7 @@ impl Folder {
     }
 
     pub fn catch_up(&self) -> Result<CaughtUp> {
+        self.seed_unseeded()?;
         match self.core.catch_up() {
             Ok(report) if self.slice_moved()? => Ok(CaughtUp {
                 caught_up: Some(report),
@@ -1523,6 +1533,7 @@ impl Folder {
             named: named.cloned(),
             bytes: false,
             blob: bound.and_then(|bound| bound.blob.clone()),
+            bases: bound.map(|bound| bound.bases.clone()),
         };
         self.bind_scanned(file, item_id, (links, embeds), lines, kept)
     }
@@ -1614,6 +1625,8 @@ struct Kept {
     named: Option<(String, Option<Value>)>,
     bytes: bool,
     blob: Option<String>,
+    /// None for a new binding.
+    bases: Option<bases::Bases>,
 }
 
 fn blank(value: &Value) -> bool {
@@ -1751,6 +1764,8 @@ mod pull_write_tests;
 mod quiet_watch_tests;
 #[cfg(test)]
 mod reclaim_tests;
+#[cfg(test)]
+mod record_tests;
 #[cfg(test)]
 mod refused_edge_tests;
 #[cfg(test)]

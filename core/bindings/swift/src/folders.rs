@@ -166,6 +166,8 @@ pub struct FolderStatus {
     pub sync_paused: bool,
     /// How many directories a watch last found it could not watch, from the folder's last health report.
     pub unwatched: u64,
+    /// The server gives no fingerprints, so the folder is not protected against a restore of the server.
+    pub fingerprints_withheld: bool,
 }
 
 /// A file a pass held or warned about, with why.
@@ -257,8 +259,6 @@ pub struct FolderPass {
     pub settings: SettingsFileOutcome,
     pub scan: FolderScan,
     pub drain: DrainReport,
-    /// Edits written from a version the server no longer holds, sent again.
-    pub rebased: u64,
     /// Placements another machine made first, followed instead.
     pub gave_way: u64,
     /// `None` where the catch-up failed after the copy expired, leaving nothing to pull from.
@@ -659,6 +659,7 @@ guarded! {
                 }),
                 sync_paused: report.sync_paused,
                 unwatched: report.unwatched,
+                fingerprints_withheld: report.fingerprints_withheld,
             })
         }
 
@@ -1087,7 +1088,6 @@ fn pass_of(
             unwritten: settings.unwritten,
         },
         scan: scan_of(scan),
-        rebased: drain.rebased as u64,
         gave_way: drain.gave_way as u64,
         drain: drained(drain.report)?,
         pull: pull.map(pull_of),

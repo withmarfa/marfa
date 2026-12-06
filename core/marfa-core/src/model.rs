@@ -233,6 +233,7 @@ impl Item {
             restored_at: self.restored_at.clone(),
             read_only: self.read_only,
             edges: None,
+            fingerprint: None,
         }
     }
 }
@@ -782,6 +783,7 @@ impl Draft {
             restored_at: None,
             read_only: false,
             edges: None,
+            fingerprint: None,
         }
     }
 }

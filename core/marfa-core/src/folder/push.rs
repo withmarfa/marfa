@@ -1,3 +1,4 @@
+use super::bases::{Bases, Generation, Mapped};
 use super::{
     BoundFiles, Catalog, CoreError, Draft, EdgeTypes, EdgeWork, Edit, FILE_TYPE, Flagged, Folder,
     HashSet, Item, ItemState, Kept, LOCAL_ADMISSION_REFUSAL, Map, Names, Path, Resolver, Result,
@@ -59,12 +60,146 @@ impl OwnChanges {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The words a file held because no version it can have been read from is known shows.
+pub const BASE_UNPROVEN: &str = "its base is unproven";
+
+/// A version a save is based on, with the fingerprint it names.
+#[derive(Debug, Clone, PartialEq)]
+struct Base {
+    version: i64,
+    print: Option<String>,
+    /// The record's generation it was found as.
+    on: Option<i64>,
+}
+
+/// folder-documents/version-record-base: what a save is based on, from the file's record.
+#[derive(Debug, Clone, PartialEq)]
 enum Standing {
-    Current,
-    Spent,
-    Behind(i64),
-    Lineless,
+    /// The copy's version: a whole replace.
+    Current(Base),
+    /// On a write from the file not yet answered, queued behind it on the copy's version.
+    Waiting,
+    /// An older generation: a merge on it.
+    Behind(Base),
+    /// folder-documents/version-unknown-base: the last generation, for a buffer with no line.
+    Lineless(Base),
+    /// folder-documents/version-merged-diff: a generation an edit's merge answered.
+    MergedDiff(Base, Map<String, Value>),
+    /// No generation the buffer can have been read from, or the one found is not the server's.
+    Unproven(Option<Generation>),
+}
+
+impl Standing {
+    fn base(&self) -> Option<&Base> {
+        match self {
+            Standing::Current(base)
+            | Standing::Behind(base)
+            | Standing::Lineless(base)
+            | Standing::MergedDiff(base, _) => Some(base),
+            Standing::Waiting | Standing::Unproven(_) => None,
+        }
+    }
+}
+
+/// The standing of a save of a bound file carrying `line`, against `held` and its fingerprint `print`.
+fn standing_of(
+    bases: &Bases,
+    line: Option<i64>,
+    held: &Item,
+    print: Option<&str>,
+    withheld: bool,
+) -> Standing {
+    let mapped = match line {
+        Some(line) => bases.for_line(line),
+        None => bases.for_no_line(),
+    };
+    let generation = match mapped {
+        Mapped::Waiting => return Standing::Waiting,
+        Mapped::Unknown => return Standing::Unproven(None),
+        Mapped::Identified(generation) => generation,
+    };
+    let base = Base {
+        version: generation.version,
+        print: generation.fingerprint.clone(),
+        on: Some(generation.seq),
+    };
+    let current = generation.version == held.version
+        && (withheld || generation.fingerprint.as_deref() == print);
+    let unproven = generation.version > held.version
+        || generation.fingerprint.is_none() && !withheld
+        || line.is_some_and(|line| bases.dead.contains(&line)) && !current;
+    if unproven {
+        return Standing::Unproven(Some(generation.clone()));
+    }
+    match (&generation.kept, line) {
+        (Some(kept), _) => Standing::MergedDiff(base, kept.clone()),
+        (None, None) => Standing::Lineless(base),
+        (None, Some(_)) if current => Standing::Current(base),
+        (None, Some(_)) => Standing::Behind(base),
+    }
+}
+
+/// The checkout by the file's id line, for a file no binding holds.
+fn unbound_standing(line: Option<i64>, held: &Item, print: Option<String>) -> Standing {
+    match line {
+        Some(line) if line == held.version => Standing::Current(Base {
+            version: line,
+            print,
+            on: None,
+        }),
+        Some(line) if line < held.version => Standing::Behind(Base {
+            version: line,
+            print: None,
+            on: None,
+        }),
+        _ => Standing::Waiting,
+    }
+}
+
+/// The binding's record once a save is queued, with the edit it sent.
+fn recorded(bound: Option<&state::Bound>, sent: Option<(Generation, Option<i64>)>) -> Bases {
+    let mut bases = bound.map_or_else(Bases::fresh, |bound| bound.bases.clone());
+    bases.identified = None;
+    if let Some((generation, on)) = sent {
+        bases.add_sent(generation, on);
+    }
+    bases
+}
+
+/// folder-documents/version-record-base: a file first bound on the copy's version holds that generation.
+fn first_record(
+    standing: &Standing,
+    file: &Scanned,
+    held: &Item,
+    sent: Option<(Generation, Option<i64>)>,
+) -> Bases {
+    let mut bases = Bases::fresh();
+    let mut on = None;
+    if let Standing::Current(base) = standing {
+        bases.add_written(
+            Generation {
+                bytes: sent.is_none().then(|| file.hash.clone()),
+                read_back: true,
+                own: Some(fields::Own::of(held)),
+                ..Generation::written(base.version, base.print.clone(), file.line)
+            },
+            super::bases::Since::Nothing,
+        );
+        on = Some(bases.next);
+    }
+    if let Some((generation, _)) = sent {
+        bases.add_sent(generation, on);
+    }
+    bases
+}
+
+/// A write queued from the file's bytes on disk.
+fn sending(write: &str, version: i64, line: Option<i64>, bytes: &str) -> Generation {
+    Generation {
+        bytes: Some(bytes.into()),
+        read_back: true,
+        ..Generation::sent(write, version, line, false)
+    }
 }
 
 struct OwnRead {
@@ -77,7 +212,7 @@ struct OwnRead {
 
 fn own_changes(
     lines: &fields::Lines,
-    standing: Standing,
+    standing: &Standing,
     held: &Item,
     bound: Option<&state::Bound>,
     file_line: Option<i64>,
@@ -86,9 +221,12 @@ fn own_changes(
     let was = bound.and_then(|bound| bound.own.as_ref());
     let written = was.filter(|was| Some(was.line) == file_line);
     let unknown = match standing {
-        Standing::Current => false,
-        Standing::Spent => written.is_none(),
-        Standing::Behind(_) | Standing::Lineless => true,
+        Standing::Current(_) => written.is_none() && file_line != Some(held.version),
+        Standing::Waiting => written.is_none(),
+        Standing::Behind(_)
+        | Standing::Lineless(_)
+        | Standing::MergedDiff(..)
+        | Standing::Unproven(_) => true,
     };
     if unknown {
         let shown = was.map_or(&now, |was| &was.agreed);
@@ -367,6 +505,7 @@ impl Folder {
             }
             other => other?,
         };
+        let create = created.id.clone();
         let item_id = named_item(created, &file.key)?;
         let mut writes = state::Writes {
             save: 1,
@@ -417,6 +556,10 @@ impl Folder {
             Vec::new(),
             Kept {
                 writes,
+                bases: Some(recorded(
+                    None,
+                    Some((sending(&create, 0, None, &file.hash), None)),
+                )),
                 ..Kept::default()
             },
         )?;
@@ -550,19 +693,22 @@ impl Folder {
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
         let draft = file_item_draft(file, file_type, settings, catalog);
-        let item_id = named_item(
-            self.core.create_file_item_from(
-                &file.path,
-                file.source
-                    .as_deref()
-                    .ok_or_else(|| CoreError::Io("file not captured".into()))?,
-                &draft,
-            )?,
-            &file.key,
+        let created = self.core.create_file_item_from(
+            &file.path,
+            file.source
+                .as_deref()
+                .ok_or_else(|| CoreError::Io("file not captured".into()))?,
+            &draft,
         )?;
+        let create = created.id.clone();
+        let item_id = named_item(created, &file.key)?;
         let mut kept = Kept {
             bytes: true,
             blob: file.source.as_deref().map(crate::blob::name_of),
+            bases: Some(recorded(
+                None,
+                Some((sending(&create, 0, None, &file.hash), None)),
+            )),
             ..Kept::default()
         };
         self.record_made_outside(&item_id, ItemState::Active, settings)?;
@@ -596,7 +742,7 @@ impl Folder {
         if bytes_of(&held, catalog).is_some()
             && let Some(bound) = bound
         {
-            return self.queue_update_file(bound, file, &held, catalog);
+            return self.queue_update_file(bound, file, &held, catalog, edge_types, flagged);
         }
         let document = file.document();
         let named = bound.and_then(|bound| {
@@ -608,41 +754,46 @@ impl Folder {
             )
         });
         let read = fields::read(&document.front, edge_types).unwrap_or_default();
-        let spent = bound.and_then(state::Bound::spent);
-        let untaken = bound.and_then(|bound| state::untaken_read_version(&bound.content_hash));
-        let current_but_line = untaken.is_none()
-            && file.line.is_some_and(|line| line != held.version)
-            && !crate::store::item_waits(&*self.core.conn()?, item_id)?
-            && match bound {
-                Some(bound) => {
-                    let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
-                    let rendered = self.render(
-                        &held,
-                        &file.key,
-                        file.line,
-                        catalog,
-                        edge_types,
-                        (&names, Some(&document), &bound.lines),
-                    )?;
-                    rendered.text.as_ref().is_ok_and(|text| {
-                        bound.presentation.as_ref().is_some_and(|agreed| {
-                            agreed.agrees(&document::read(text).presentation(), edge_types)
-                        })
-                    })
-                }
-                None => false,
-            };
-        let standing = match file.line {
-            _ if untaken.is_some() => Standing::Spent,
-            Some(line) if line == held.version || current_but_line => Standing::Current,
-            Some(line) if line < held.version && spent.is_some_and(|spent| line <= spent) => {
-                Standing::Spent
-            }
-            Some(line) if line < held.version => Standing::Behind(line),
-            _ => Standing::Lineless,
+        let (print, withheld) = {
+            let conn = self.core.conn()?;
+            (
+                super::bases::print_at(&conn, item_id, held.version)?,
+                crate::store::fingerprints_withheld(&conn)?,
+            )
         };
-        let whole = standing == Standing::Current;
-        let own = own_changes(&read.lines, standing, &held, bound, file.line);
+        let standing = match bound {
+            Some(bound) => standing_of(&bound.bases, file.line, &held, print.as_deref(), withheld),
+            None => unbound_standing(file.line, &held, print.clone()),
+        };
+        let standing = match standing {
+            Standing::Waiting if file.line == Some(held.version) => Standing::Current(Base {
+                version: held.version,
+                print: print.clone(),
+                on: None,
+            }),
+            other => other,
+        };
+        if let (Some(bound), Standing::Unproven(identified)) = (bound, &standing)
+            && bound.content_hash != file.hash
+        {
+            self.hold_unproven(
+                item_id,
+                bound,
+                file,
+                &held,
+                identified.clone(),
+                catalog,
+                edge_types,
+                named.as_ref(),
+            )?;
+            let now = state::bound_at(&*self.core.conn()?, &file.key)?;
+            if let Some(reason) = now.as_ref().and_then(|now| now.held.as_deref()) {
+                flagged.push(Flagged::of(&file.key, reason));
+            }
+            return Ok(false);
+        }
+        let whole = matches!(standing, Standing::Current(_));
+        let own = own_changes(&read.lines, &standing, &held, bound, file.line);
         if let Some(reason) = &own.flag {
             flagged.push(Flagged {
                 path: file.key.clone(),
@@ -719,6 +870,30 @@ impl Folder {
                     .get(field)
                     .is_some_and(|held| marfa_rules::number::same_value(value, held))
             });
+        let mut clears = Vec::new();
+        let unchanged = match &standing {
+            Standing::MergedDiff(_, kept) => {
+                let mut differ = Map::new();
+                for (field, value) in &properties {
+                    if !kept
+                        .get(field)
+                        .is_some_and(|sent| marfa_rules::number::same_value(value, sent))
+                    {
+                        differ.insert(field.clone(), value.clone());
+                    }
+                }
+                for (field, value) in kept {
+                    if !properties.contains_key(field) && fields::carried(field, value, edge_types)?
+                    {
+                        clears.push(field.clone());
+                    }
+                }
+                let none = differ.is_empty() && clears.is_empty();
+                properties = differ;
+                unchanged || none
+            }
+            _ => unchanged,
+        };
         let in_step = unchanged && changes.is_empty()
             || bound.is_some_and(|bound| {
                 bound.content_hash == file.hash && !local_properties_refusal(bound)
@@ -731,6 +906,7 @@ impl Folder {
         writes.deferred_title = deferred;
         let save = writes.save;
         let mut queued: Vec<(String, Option<i64>)> = Vec::new();
+        let mut sent: Option<(Generation, Option<i64>)> = None;
         if !in_step {
             if let Some(reason) = changes
                 .r#type
@@ -776,17 +952,19 @@ impl Folder {
                 || changes.tier.is_some()
                 || changes.occurred_at.is_some()
             {
-                let read_at = untaken.or(match standing {
-                    Standing::Behind(line) => Some(line),
-                    _ => None,
-                });
+                let as_read = matches!(
+                    standing,
+                    Standing::Behind(_) | Standing::Lineless(_) | Standing::MergedDiff(..)
+                );
+                let base_version = standing.base().map_or(held.version, |base| base.version);
                 let edit = Edit {
                     properties,
-                    base_version: Some(read_at.unwrap_or(held.version)),
+                    base_version: Some(base_version),
                     r#type: changes.r#type.clone(),
                     tier: changes.tier,
                     occurred_at: changes.occurred_at.clone(),
                     replace_properties: whole,
+                    clear_properties: std::mem::take(&mut clears),
                     ..Edit::default()
                 };
                 // Edges go before a retype: the server holds a retype to every edge still standing.
@@ -808,7 +986,7 @@ impl Folder {
                     }
                     queued.extend(ids.into_iter().map(|id| (id, None)));
                 }
-                let updated = if read_at.is_some() {
+                let updated = if as_read {
                     self.core.write_update(
                         item_id,
                         &edit,
@@ -852,6 +1030,21 @@ impl Folder {
                     }
                     other => other?.id,
                 };
+                // folder-documents/version-record-base: an update names its base's fingerprint.
+                if base_version > 0 && (withheld || standing.base().is_some()) {
+                    let named = standing
+                        .base()
+                        .and_then(|base| base.print.as_deref())
+                        .filter(|_| !withheld);
+                    crate::store::set_base_fingerprint(&*self.core.conn()?, &id, named)?;
+                }
+                sent = Some((
+                    Generation {
+                        own: own.base.as_ref().map(|base| base.agreed.clone()),
+                        ..sending(&id, base_version, file.line, &file.hash)
+                    },
+                    standing.base().and_then(|base| base.on),
+                ));
                 queued.push((id, Some(file.line.unwrap_or(0))));
             }
             for tag in &changes.removed {
@@ -930,10 +1123,134 @@ impl Folder {
                 named,
                 bytes: false,
                 blob: bound.and_then(|bound| bound.blob.clone()),
+                bases: Some(match bound {
+                    Some(_) => recorded(bound, sent),
+                    None => first_record(&standing, file, &held, sent),
+                }),
             },
         )?;
         work.push(self.edge_work(file, item_id, bound));
         Ok(!in_step)
+    }
+
+    /// folder-documents/version-buffer-identified: a save whose base is unproven is held, unless the file shows the copy's current item, which it then is bound as.
+    #[allow(clippy::too_many_arguments)]
+    fn hold_unproven(
+        &self,
+        item_id: &str,
+        bound: &state::Bound,
+        file: &Scanned,
+        held: &Item,
+        identified: Option<Generation>,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+        named: Option<&(String, Option<Value>)>,
+    ) -> Result<()> {
+        let judging = bound
+            .held
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with(state::JUDGING));
+        if !judging && self.shows_current(held, file, bound, catalog, edge_types)? {
+            let conn = self.core.conn()?;
+            let mut bases = bound.bases.clone();
+            bases.identified = None;
+            bases.add_written(
+                Generation {
+                    bytes: Some(file.hash.clone()),
+                    read_back: true,
+                    own: Some(fields::Own::of(held)),
+                    ..Generation::written(
+                        held.version,
+                        super::bases::print_at(&conn, item_id, held.version)?,
+                        file.line,
+                    )
+                },
+                super::bases::Since::Nothing,
+            );
+            drop(conn);
+            let kept = Kept {
+                edit_line: bound.edit_line,
+                own: file
+                    .line
+                    .map(|line| fields::OwnBase {
+                        line,
+                        agreed: fields::Own::of(held),
+                        moved: Default::default(),
+                    })
+                    .or_else(|| bound.own.clone()),
+                held: None,
+                writes: bound.writes.clone(),
+                named: named.cloned(),
+                bytes: false,
+                blob: bound.blob.clone(),
+                bases: Some(bases),
+            };
+            return self.bind_scanned(
+                file,
+                item_id,
+                (bound.links.clone(), bound.embeds.clone()),
+                bound.lines.clone(),
+                kept,
+            );
+        }
+        let reason = match &bound.held {
+            Some(reason) if judging => reason.clone(),
+            _ => format!("{}{BASE_UNPROVEN}", state::UNPROVEN),
+        };
+        let mut writes = bound.writes.clone();
+        writes.save += 1;
+        let mut bases = bound.bases.clone();
+        if !judging {
+            bases.identified = identified.map(Box::new);
+        }
+        self.bind_scanned(
+            file,
+            item_id,
+            (bound.links.clone(), bound.embeds.clone()),
+            bound.lines.clone(),
+            Kept {
+                edit_line: bound.edit_line,
+                own: bound.own.clone(),
+                held: Some(reason),
+                writes,
+                named: named.cloned(),
+                bytes: bound.blob.is_some(),
+                blob: bound.blob.clone(),
+                bases: Some(bases),
+            },
+        )
+    }
+
+    /// Whether the file shows what the copy holds now, whatever its version line says.
+    fn shows_current(
+        &self,
+        held: &Item,
+        file: &Scanned,
+        bound: &state::Bound,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<bool> {
+        if crate::store::item_waits(&*self.core.conn()?, &held.id)? {
+            return Ok(false);
+        }
+        if let Some(blob) = bytes_of(held, catalog) {
+            return Ok(file.source.as_deref().map(crate::blob::name_of).as_deref() == Some(blob));
+        }
+        let document = file.document();
+        let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
+        let rendered = self.render(
+            held,
+            &file.key,
+            file.line,
+            catalog,
+            edge_types,
+            (&names, Some(&document), &bound.lines),
+        )?;
+        Ok(rendered.text.as_ref().is_ok_and(|text| {
+            document::read(text)
+                .presentation()
+                .agrees(&document.presentation(), edge_types)
+        }))
     }
 
     pub(super) fn renamed_title(
@@ -1077,16 +1394,47 @@ impl Folder {
         file: &Scanned,
         held: &Item,
         catalog: &Catalog,
+        edge_types: &EdgeTypes,
+        flagged: &mut Vec<Flagged>,
     ) -> Result<bool> {
-        let read_at = state::untaken_read_version(&bound.content_hash);
-        let based = if read_at.is_some() {
+        let (print, withheld) = {
+            let conn = self.core.conn()?;
+            (
+                super::bases::print_at(&conn, &held.id, held.version)?,
+                crate::store::fingerprints_withheld(&conn)?,
+            )
+        };
+        let changed = bound.content_hash != file.hash;
+        let standing = standing_of(&bound.bases, None, held, print.as_deref(), withheld);
+        if let Standing::Unproven(identified) = &standing
+            && changed
+        {
+            self.hold_unproven(
+                &held.id,
+                bound,
+                file,
+                held,
+                identified.clone(),
+                catalog,
+                edge_types,
+                None,
+            )?;
+            let now = state::bound_at(&*self.core.conn()?, &file.key)?;
+            if let Some(reason) = now.as_ref().and_then(|now| now.held.as_deref()) {
+                flagged.push(Flagged::of(&file.key, reason));
+            }
+            return Ok(false);
+        }
+        let base = standing.base().filter(|_| changed);
+        let based = if base.is_some() {
             crate::Based::AsRead
         } else {
             crate::Based::OnHeld
         };
+        let base_version = base.map_or(held.version, |base| base.version);
         let mut edit = Edit {
             properties: Map::new(),
-            base_version: Some(read_at.unwrap_or(held.version)),
+            base_version: Some(base_version),
             ..Edit::default()
         };
         let (old_name, new_name) = (name_of(&bound.path), name_of(&file.key));
@@ -1107,23 +1455,40 @@ impl Folder {
             edit.properties
                 .insert(executable::FIELD.into(), Value::Bool(runs));
         }
-        let queued = if bound.content_hash != file.hash {
-            self.core.update_file_item_from(
-                &held.id,
-                &file.path,
-                file.source
-                    .as_deref()
-                    .ok_or_else(|| CoreError::Io("file not captured".into()))?,
-                &edit,
-                based,
-            )?;
-            true
+        let queued = if changed {
+            Some(
+                self.core.update_file_item_from(
+                    &held.id,
+                    &file.path,
+                    file.source
+                        .as_deref()
+                        .ok_or_else(|| CoreError::Io("file not captured".into()))?,
+                    &edit,
+                    based,
+                )?,
+            )
         } else if !edit.properties.is_empty() {
-            self.core
-                .write_update(&held.id, &edit, based, crate::Body::Folder)?;
-            true
+            Some(
+                self.core
+                    .write_update(&held.id, &edit, based, crate::Body::Folder)?,
+            )
         } else {
-            false
+            None
+        };
+        let sent = match &queued {
+            Some(queued) => {
+                if base_version > 0 && (withheld || base.is_some()) {
+                    let named = base
+                        .and_then(|base| base.print.as_deref())
+                        .filter(|_| !withheld);
+                    crate::store::set_base_fingerprint(&*self.core.conn()?, &queued.id, named)?;
+                }
+                Some((
+                    sending(&queued.id, base_version, None, &file.hash),
+                    base.and_then(|base| base.on),
+                ))
+            }
+            None => None,
         };
         let mut kept = Kept {
             writes: bound.writes.clone(),
@@ -1133,11 +1498,12 @@ impl Folder {
             } else {
                 file.source.as_deref().map(crate::blob::name_of)
             },
+            bases: Some(recorded(Some(bound), sent)),
             ..Kept::default()
         };
-        kept.writes.save += i64::from(bound.content_hash != file.hash);
+        kept.writes.save += i64::from(changed);
         self.bind_scanned(file, &held.id, Default::default(), Vec::new(), kept)?;
-        Ok(queued)
+        Ok(queued.is_some())
     }
 
     pub(super) fn bind_scanned(
@@ -1172,6 +1538,7 @@ impl Folder {
                 held: kept.held,
                 own: kept.own,
                 writes: kept.writes,
+                bases: kept.bases.unwrap_or_else(super::bases::Bases::fresh),
             },
         )
     }
@@ -1179,6 +1546,7 @@ impl Folder {
 
 #[cfg(test)]
 mod tests {
+    use super::super::bases::Since;
     use super::*;
 
     fn held_at(occurred_at: &str) -> Item {
@@ -1204,6 +1572,181 @@ mod tests {
         }
     }
 
+    fn base(version: i64, print: &str) -> Base {
+        Base {
+            version,
+            print: Some(print.into()),
+            on: None,
+        }
+    }
+
+    fn pulled(version: i64, print: &str, line: Option<i64>) -> Generation {
+        Generation {
+            read_back: true,
+            ..Generation::written(version, Some(print.into()), line)
+        }
+    }
+
+    fn standing(bases: &Bases, line: Option<i64>) -> Standing {
+        let mut held = held_at("2026-10-06T00:00:00.000Z");
+        held.version = 3;
+        standing_of(bases, line, &held, Some("f3"), false)
+    }
+
+    fn without_on(standing: Standing) -> Standing {
+        match standing {
+            Standing::Current(base) => Standing::Current(Base { on: None, ..base }),
+            Standing::Behind(base) => Standing::Behind(Base { on: None, ..base }),
+            Standing::Lineless(base) => Standing::Lineless(Base { on: None, ..base }),
+            Standing::MergedDiff(base, kept) => {
+                Standing::MergedDiff(Base { on: None, ..base }, kept)
+            }
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_line_on_the_copys_version_and_fingerprint_is_a_whole_replace() {
+        let bases = Bases::of(pulled(3, "f3", Some(3)));
+        assert_eq!(
+            without_on(standing(&bases, Some(3))),
+            Standing::Current(base(3, "f3"))
+        );
+    }
+
+    #[test]
+    fn a_line_on_the_copys_version_with_another_fingerprint_is_a_merge_on_the_record() {
+        let bases = Bases::of(pulled(3, "restored", Some(3)));
+        assert_eq!(
+            without_on(standing(&bases, Some(3))),
+            Standing::Behind(base(3, "restored"))
+        );
+    }
+
+    #[test]
+    fn a_line_on_an_older_generation_is_a_merge_on_it_with_its_fingerprint() {
+        let mut bases = Bases::of(pulled(1, "f1", Some(1)));
+        bases.add_written(pulled(3, "f3", Some(3)), Since::Content);
+        assert_eq!(
+            without_on(standing(&bases, Some(1))),
+            Standing::Behind(base(1, "f1"))
+        );
+    }
+
+    #[test]
+    fn a_line_no_generation_holds_or_above_the_copy_is_unproven() {
+        let bases = Bases::of(pulled(3, "f3", Some(3)));
+        assert_eq!(standing(&bases, Some(99)), Standing::Unproven(None));
+        let above = Bases::of(pulled(5, "f5", Some(5)));
+        assert!(
+            matches!(standing(&above, Some(5)), Standing::Unproven(Some(found)) if found.version == 5)
+        );
+    }
+
+    #[test]
+    fn a_generation_with_no_fingerprint_is_unproven_unless_the_server_gives_none() {
+        let bases = Bases::of(Generation {
+            read_back: true,
+            ..Generation::written(3, None, Some(3))
+        });
+        assert!(matches!(
+            standing(&bases, Some(3)),
+            Standing::Unproven(Some(_))
+        ));
+        let mut held = held_at("2026-10-06T00:00:00.000Z");
+        held.version = 3;
+        assert!(matches!(
+            standing_of(&bases, Some(3), &held, Some("f3"), true),
+            Standing::Current(_)
+        ));
+    }
+
+    #[test]
+    fn a_line_on_an_unanswered_edit_waits_behind_it() {
+        let mut bases = Bases::of(pulled(2, "f2", Some(2)));
+        bases.add_sent(sending("edit", 2, Some(2), "bytes"), Some(1));
+        assert_eq!(standing(&bases, Some(2)), Standing::Waiting);
+    }
+
+    #[test]
+    fn a_dead_edits_line_is_a_base_only_where_the_copy_still_holds_it() {
+        let mut bases = Bases::of(pulled(2, "f2", Some(2)));
+        bases.add_sent(sending("edit", 2, Some(2), "bytes"), Some(1));
+        bases.mark_dead("edit");
+        assert!(matches!(
+            standing(&bases, Some(2)),
+            Standing::Unproven(Some(_))
+        ));
+        let mut current = Bases::of(pulled(3, "f3", Some(3)));
+        current.add_sent(sending("edit", 3, Some(3), "bytes"), Some(1));
+        current.mark_dead("edit");
+        assert!(matches!(standing(&current, Some(3)), Standing::Current(_)));
+    }
+
+    #[test]
+    fn a_consumed_line_is_based_on_the_answer_while_only_the_line_was_written_since() {
+        let mut bases = Bases::of(pulled(2, "f2", Some(2)));
+        bases.add_sent(sending("edit", 2, Some(2), "bytes"), Some(1));
+        assert!(bases.answer("edit", 3, Some("f3".into()), None));
+        assert_eq!(
+            without_on(standing(&bases, Some(2))),
+            Standing::Current(base(3, "f3"))
+        );
+        bases.add_written(pulled(3, "f3", Some(3)), Since::Line);
+        assert_eq!(
+            without_on(standing(&bases, Some(2))),
+            Standing::Current(base(3, "f3"))
+        );
+        bases.add_written(pulled(4, "f4", Some(3)), Since::Content);
+        assert!(matches!(standing(&bases, Some(2)), Standing::Unproven(_)));
+    }
+
+    #[test]
+    fn a_merged_answer_is_kept_on_every_row_that_finds_it() {
+        let mut kept = Map::new();
+        kept.insert("body".into(), Value::String("mine".into()));
+        let mut bases = Bases::of(pulled(1, "f1", Some(1)));
+        bases.add_sent(sending("edit", 1, Some(1), "bytes"), Some(1));
+        assert!(bases.answer("edit", 3, Some("f3".into()), Some(kept.clone())));
+        assert_eq!(
+            without_on(standing(&bases, Some(1))),
+            Standing::MergedDiff(base(3, "f3"), kept.clone())
+        );
+        assert_eq!(
+            without_on(standing(&bases, None)),
+            Standing::MergedDiff(base(3, "f3"), kept.clone()),
+            "a line-less save of the same buffer"
+        );
+        bases.add_written(pulled(3, "f3", Some(3)), Since::Content);
+        assert_eq!(
+            without_on(standing(&bases, Some(3))),
+            Standing::Current(base(3, "f3")),
+            "content written over the answer ends what it kept"
+        );
+    }
+
+    #[test]
+    fn a_line_less_file_is_a_merge_on_its_last_generation_once_read_back() {
+        let mut bases = Bases::of(Generation {
+            read_back: false,
+            ..Generation::written(2, Some("f2".into()), None)
+        });
+        assert_eq!(standing(&bases, None), Standing::Unproven(None));
+        bases.add_written(pulled(3, "f3", None), Since::Content);
+        assert_eq!(
+            without_on(standing(&bases, None)),
+            Standing::Lineless(base(3, "f3")),
+            "never a whole replace, even on the copy's version"
+        );
+    }
+
+    #[test]
+    fn a_line_less_file_waits_on_its_create() {
+        let mut bases = Bases::fresh();
+        bases.add_sent(sending("create", 0, None, "bytes"), None);
+        assert_eq!(standing(&bases, None), Standing::Waiting);
+    }
+
     fn naming(time: Option<&str>) -> fields::Lines {
         fields::Lines {
             occurred_at: time.map(str::to_string),
@@ -1214,9 +1757,10 @@ mod tests {
     #[test]
     fn a_current_files_time_is_sent_only_where_it_differs_from_the_items() {
         let held = held_at("2026-10-06T00:00:00.000Z");
+        let current = Standing::Current(base(2, "f2"));
         let moved = own_changes(
             &naming(Some("2026-10-07T00:00:00.000Z")),
-            Standing::Current,
+            &current,
             &held,
             None,
             Some(2),
@@ -1226,10 +1770,29 @@ mod tests {
             Some("2026-10-07T00:00:00.000Z")
         );
         for same in [Some("2026-10-06T00:00:00.000Z"), None] {
-            let quiet = own_changes(&naming(same), Standing::Current, &held, None, Some(2));
+            let quiet = own_changes(&naming(same), &current, &held, None, Some(2));
             assert!(quiet.changes.is_empty(), "{same:?} was sent as a change");
             assert_eq!(quiet.flag, None);
         }
+    }
+
+    #[test]
+    fn a_consumed_lines_own_fields_are_flagged_and_never_sent() {
+        let held = held_at("2026-10-06T00:00:00.000Z");
+        let consumed = own_changes(
+            &naming(Some("2026-10-01T00:00:00.000Z")),
+            &Standing::Current(base(2, "f2")),
+            &held,
+            None,
+            Some(1),
+        );
+        assert!(consumed.changes.is_empty());
+        assert!(
+            consumed
+                .flag
+                .is_some_and(|reason| reason.contains("occurred_at")),
+            "the line was not named"
+        );
     }
 
     #[test]
@@ -1237,7 +1800,7 @@ mod tests {
         let held = held_at("2026-10-06T00:00:00.000Z");
         let behind = own_changes(
             &naming(Some("2026-10-01T00:00:00.000Z")),
-            Standing::Behind(1),
+            &Standing::Behind(base(1, "f1")),
             &held,
             None,
             Some(1),

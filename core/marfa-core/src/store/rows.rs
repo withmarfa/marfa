@@ -23,6 +23,9 @@ pub fn upsert_item(
     indexing: &Indexing,
 ) -> Result<(), CoreError> {
     ItemState::from_str_checked(&item.state)?;
+    if let Some(served) = &item.fingerprint {
+        super::note_fingerprint_answered(conn, served.is_some())?;
+    }
     crate::body::rule::rows_changed(conn)?;
     crate::body::rule::item_changing(conn, &item.id, Some(item))?;
     let before = attachments_before(conn, &[&item.id])?;
@@ -308,33 +311,6 @@ pub fn land_on_held_row(
     adopt_answered_id(conn, local, answered)?;
     refollow(conn, answered, &create.id)?;
     Ok(refused)
-}
-
-/// Marks the files bound to `item_id` as holding bytes no row has, read at
-/// `version`, unless an update later than `edit` is queued: the file then
-/// holds that one's bytes and waits on its answer.
-pub fn untake_latest_save(
-    conn: &Connection,
-    edit: &QueuedWrite,
-    item_id: &str,
-    version: i64,
-) -> Result<(), CoreError> {
-    conn.execute_cached(
-        "UPDATE folder_files SET content_hash = ?2
-          WHERE item_id = ?1
-            AND NOT EXISTS (
-              SELECT 1 FROM queue
-               WHERE kind = ?3 AND item_id = ?1
-                 AND seq > (SELECT seq FROM queue WHERE id = ?4)
-            )",
-        params![
-            item_id,
-            crate::folder::state::untaken_read_at(version),
-            WriteKind::UpdateItem.as_str(),
-            edit.id
-        ],
-    )?;
-    Ok(())
 }
 
 pub fn block_creates_naming(conn: &Connection, source: &str) -> Result<Vec<String>, CoreError> {

@@ -927,7 +927,6 @@ export interface BindingFolderPass {
   };
   scan: BindingFolderScan;
   drain: BindingDrainReport;
-  rebased: number;
   gaveWay: number;
   pull?: BindingFolderPull;
   flagged: Array<{ path: string; flag: string; reason: string; item?: string }>;
@@ -1124,7 +1123,6 @@ export class BindingFolder {
   }
   testDrain(): Call<{
     drain: BindingDrainReport;
-    rebased: number;
     gaveWay: number;
   }> {
     return this.device.folderCall("testDrain");

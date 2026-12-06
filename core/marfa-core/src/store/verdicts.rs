@@ -471,6 +471,7 @@ pub fn blocked_for(conn: &Connection, id: &str, reason: BlockedReason) -> Result
 }
 
 /// A spent key is retained so a late answer cannot settle a new attempt.
+#[cfg(test)]
 pub fn release(conn: &Connection, id: &str) -> Result<bool, CoreError> {
     release_tracking_instance_changes(conn, id, &mut HashSet::new())
 }

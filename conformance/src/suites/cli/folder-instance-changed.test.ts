@@ -138,6 +138,9 @@ describe("a directory whose server is now another instance", () => {
       "A file that differs but is not named above may hold a change this folder sent that the new instance lacks",
     );
     expect(removed.stdout).toContain(
+      "A file copied back whole names a version the new instance lacks, so it is held, not sent.",
+    );
+    expect(removed.stdout).toContain(
       `until \`marfa folders status ${dir}\` shows nothing waiting`,
     );
     expect(removed.stdout).toContain(
@@ -170,7 +173,17 @@ describe("a directory whose server is now another instance", () => {
             readFileSync(join(aside, name), "utf8"),
       );
     expect(differs).toEqual(["Late.md"]);
+    const restoredLate = readFileSync(join(dir, "Late.md"), "utf8");
     cpSync(join(aside, "Late.md"), join(dir, "Late.md"));
+    // The copy names a version only the old instance reached.
+    const held = await cli.run(["folders", "push", dir]);
+    expect(held.code, held.stderr).toBe(0);
+    const heldStatus = await cli.run(["folders", "status", dir]);
+    expect(heldStatus.stdout).toContain("Late.md: held, its base is unproven");
+    writeFileSync(
+      join(dir, "Late.md"),
+      restoredLate.replace("in the backup", "sent after the backup"),
+    );
     // Step 5. The witness: one push leaves the deletion waiting out the
     // folder's grace for a rename.
     const sent = await cli.run(["folders", "push", dir]);

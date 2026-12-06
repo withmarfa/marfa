@@ -1584,9 +1584,6 @@ fn drain_lines(folder: &Folder, drained: &marfa_core::Drained) -> Vec<String> {
     }
     lines.extend(output::folder_stopped(&drained.report));
     lines.extend(output::folder_unclaimed(&drained.report));
-    if drained.rebased > 0 {
-        lines.push(rebased_line(drained.rebased));
-    }
     if drained.gave_way > 0 {
         lines.push(gave_way_line(drained.gave_way));
     }
@@ -1700,12 +1697,6 @@ fn send(
     Printer { json }.value(&answer)
 }
 
-pub fn rebased_line(rebased: usize) -> String {
-    format!(
-        "{rebased} edit(s) written from a version the server no longer holds, sent again on the version this copy holds"
-    )
-}
-
 pub fn gave_way_line(gave_way: usize) -> String {
     format!("{gave_way} placement(s) another machine made first, followed instead")
 }
@@ -1802,6 +1793,11 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.reason)
             ),
             "behind" => format!("{}: {}", printable(&file.path), printable(&file.reason)),
+            "unproven" | "judging" => format!(
+                "{} is held, not sent: {}",
+                printable(&file.path),
+                printable(&file.reason)
+            ),
             "edges" => format!(
                 "{} is left as written: {}",
                 printable(&file.path),
@@ -2111,8 +2107,9 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
             .to_string(),
         "  4. Compare the moved directory with the new one. A file that differs but is not named \
          above may hold a change this folder sent that the new instance lacks, such as one sent \
-         after the backup it was restored from was made: check it, and copy it back if the moved \
-         copy is the one to keep."
+         after the backup it was restored from was made: check it, and if the moved copy is the \
+         one to keep, make its changes in the new directory's file. A file copied back whole \
+         names a version the new instance lacks, so it is held, not sent."
             .to_string(),
         format!(
             "  5. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \
@@ -2183,6 +2180,12 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
     if report.sync_paused {
         lines.push(
             "the sync is paused: nothing is sent or written until `folders resume` lets it go on"
+                .into(),
+        );
+    }
+    if report.fingerprints_withheld {
+        lines.push(
+            "the server gives no fingerprints, so the folder is not protected against restores: a save from a file read before the server was restored can overwrite what the restore brought back"
                 .into(),
         );
     }
@@ -2970,6 +2973,18 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("c.md"), "{said}");
+    }
+
+    #[test]
+    fn a_folder_on_a_server_with_no_fingerprints_says_it_is_not_protected_against_restores() {
+        let said = describe_status(&marfa_core::StatusReport {
+            fingerprints_withheld: true,
+            ..Default::default()
+        });
+        assert!(said.contains("not protected against restores"), "{said}");
+        let quiet = describe_status(&marfa_core::StatusReport::default());
+        assert!(quiet.starts_with("0 file(s) in step"), "{quiet}");
+        assert!(!quiet.contains("restores"), "{quiet}");
     }
 
     #[test]
