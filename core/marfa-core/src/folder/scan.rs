@@ -2889,7 +2889,7 @@ impl Folder {
     }
 
     /// Binds the file at its new path and keeps the path it left, sending nothing until the hold ends.
-    /// folder-documents/unproven-removes-nothing: a held file's move is followed, and its title and place are not sent.
+    /// folder-files/unproven-held: a held file's move is followed, and its title and place are not sent.
     fn follow_unproven(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;

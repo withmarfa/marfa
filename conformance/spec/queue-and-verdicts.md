@@ -1084,13 +1084,13 @@ A device MUST count in a drain's `undelivered` the write an environmental failur
 
 A device MUST count in a drain's `unsent` each write the drain gave a verdict without sending it, other than a write it held, a refused credential parked or an upload set aside because its held bytes could not be opened.
 
-**Tests:** `device/classification.test.ts › counts the writes it settled without sending apart from those the server answered`, `device/queue.test.ts › refuses an upload whose bytes are no longer held`, `device/folders-placement.test.ts › folder rebase accounts for writes refused in its later pass`.
+**Tests:** `device/classification.test.ts › counts the writes it settled without sending apart from those the server answered`, `device/queue.test.ts › refuses an upload whose bytes are no longer held`.
 
 ### `queue-and-verdicts/count-unmade`
 
 A device MUST count in a drain's `unmade` each write whose request the device could not make.
 
-**Tests:** `device/folders-placement.test.ts › folder rebase accounts for every unmade request`.
+**Tests:** `device/folders-placement.test.ts › a folder push counts every request it could not make`.
 
 ### `queue-and-verdicts/counts-account-for-pass`
 
@@ -2530,7 +2530,7 @@ When this device's edit of an item is answered `accepted` or `merged` at version
 
 **Reason:** the item at N is then exactly what the later edit was made against: the version it read with the earlier edit laid over it. The version is the one the earlier edit was answered with, not the one the server holds when the later edit goes, so a change another device makes between the two sends is merged or conflicted as N says.
 
-**Tests:** `device/queue.test.ts › sends a second edit of an item on the version the first was answered with`, `› rebases a chain of three edits one answer at a time`, `› sends an edit on the answer to one merged over another device's write where that write left what it carries alone`, `› sends an edit on the answer to one the server answered merged, where the collision left what it carries alone`, `› sends each of three edits on the answer ahead of it, the first merged over another device's write`, `› sends an edit made after a catch-up on the version the edit ahead of it was answered with`, `› leaves a change another device makes between two edits for the server to merge or conflict`, `› sends the edit made after one said to be read on that one's answer`, `device/folders-placement.test.ts › sends a file edited twice before a push as two edits, not a conflict with itself`, `› keeps a line spent where a pull writes the file over the edit that spent it`.
+**Tests:** `device/queue.test.ts › sends a second edit of an item on the version the first was answered with`, `› rebases a chain of three edits one answer at a time`, `› sends an edit on the answer to one merged over another device's write where that write left what it carries alone`, `› sends an edit on the answer to one the server answered merged, where the collision left what it carries alone`, `› sends each of three edits on the answer ahead of it, the first merged over another device's write`, `› sends an edit made after a catch-up on the version the edit ahead of it was answered with`, `› leaves a change another device makes between two edits for the server to merge or conflict`, `› sends the edit made after one said to be read on that one's answer`, `device/folders-placement.test.ts › sends a file edited twice before a push as two edits, not a conflict with itself`.
 
 ### `queue-and-verdicts/edit-not-on-unheld-answer`
 

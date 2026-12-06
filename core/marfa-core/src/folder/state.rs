@@ -185,7 +185,7 @@ impl Bound {
         Some(name(agreed) == name(blob))
     }
 
-    /// folder-files/unproven-state-kept: never deleted, moved or renamed for its file.
+    /// folder-files/unproven-held: never deleted, moved or renamed for its file.
     pub fn unproven(&self) -> bool {
         self.held
             .as_deref()

@@ -2016,7 +2016,7 @@ impl Folder {
         bound: &state::Bound,
         basis: Basis<'_>,
     ) -> Result<bool> {
-        // folder-documents/unproven-bound-removal: a held file's removal is never sent.
+        // folder-files/unproven-held: a held file's removal is never sent.
         if bound.unproven() {
             return Ok(true);
         }

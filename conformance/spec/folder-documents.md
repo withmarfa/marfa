@@ -1118,6 +1118,14 @@ When a file that names a note's item ID replaces the file of a file item at a Ma
 
 ## Document versions
 
+A device attributes a save from a file to a generation of its item only where it can identify, for the saved buffer, the generation that buffer was made from. These statements name the generation identified for a saved buffer:
+
+- A `marfa_version` line that the folder's record holds with one fingerprint, as a generation the device wrote into the file and that no accepted edit consumed, identifies that generation (`folder-documents/version-stale-merge`).
+- A line accepted edits consumed identifies the answer of the last accepted edit from that line where the saved buffer holds that edit: a pull wrote the line over the edit while it waited, or the device has written into the file, since it read the bytes the edit sent, nothing but the `marfa_version` line `folder-documents/version-own-edit-landed` writes (`folder-documents/version-consumed`). A line a pull wrote over a write queued outside the file identifies that write's answer once it lands, since every buffer of that line holds the write (`folder-documents/version-external-write`).
+- A file with no `marfa_version` line, as every `.txt` note and file item is, identifies the last generation the device wrote into the file or sent from it, where the device last read the file back as those bytes (`folder-documents/version-unknown-base`).
+
+A save from a buffer with no generation identified is held as one whose base is unproven (`folder-documents/version-buffer-identified`, `folder-files/unproven-held`).
+
 ### `folder-documents/version-line`
 
 When a pull writes a Markdown file, a device MUST write `marfa_version` naming the item version rendered.
@@ -1126,9 +1134,11 @@ When a pull writes a Markdown file, a device MUST write `marfa_version` naming t
 
 ### `folder-documents/version-stale-merge`
 
-When a file names an older version not consumed by its accepted edits, a device MUST send the property edit as a merge based on that version, including a version the copy never held.
+When a file names an older version not consumed by its accepted edits, which the folder's record holds with one fingerprint as a generation the device wrote into the file, a device MUST send the property edit as a merge based on that version and fingerprint.
 
-**Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › merges a file whose line names a version the copy skipped against that line`, `device/folders-placement.test.ts › merges a file behind the copy, clearing nothing its lines left out`.
+**Reason:** an editor that held the file open while a pull wrote it saves a buffer of an older version, and the record proves which content that generation held. A line naming a version the record does not hold, or holds with more than one fingerprint, is judged under `folder-documents/version-line-unproven`.
+
+**Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › merges a file behind the copy, clearing nothing its lines left out`.
 
 ### `folder-documents/version-absent-merge`
 
@@ -1138,7 +1148,9 @@ When a document edit has no usable version line, a device MUST send its properti
 
 ### `folder-documents/version-consumed`
 
-When an earlier accepted edit consumed a file's version line, a device MUST base the next edit from that line on the copy's current version.
+When accepted edits from a file consumed its version line, and a pull wrote that line over the last of them while it waited, or the device has written into the file, since it read the bytes the last of them sent, nothing but the `marfa_version` line `folder-documents/version-own-edit-landed` writes, a device MUST base the next edit from that line on the version and fingerprint the server answered for the last accepted edit from that line, sent as `folder-documents/version-merged-diff` sends it where `folder-documents/version-merged-base` kept content beside them.
+
+**Reason:** a buffer of a line a pull wrote over the waiting edit holds that edit, and a file into which the device has written, since the edit was sent, only the line that names the edit's answer is the buffer that sent it, with or without that line. An editor that does not reload saves its buffer over the rewritten line and names the same line in every save, so several accepted edits consume it, and the base is the answer of the last of them. Once the device writes anything else into the file, such as a pull's content, a save that still names the edit's own line may come from a buffer made before the edit (`folder-documents/version-buffer-identified`).
 
 **Tests:** `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`, `device/folders-placement.test.ts › keeps a line an edit spent spent after the pull rewrites it`.
 
@@ -1146,7 +1158,7 @@ When an earlier accepted edit consumed a file's version line, a device MUST base
 
 When a pull rewrites a file over its waiting edit and that edit later lands, a device MUST treat the rewritten line as consumed by the accepted edit.
 
-**Tests:** `device/folders-placement.test.ts › keeps the line a pull wrote over a waiting edit spent, once that edit lands`, `device/folders-placement.test.ts › keeps a line spent where a pull writes the file over the edit that spent it`.
+**Tests:** `device/folders-placement.test.ts › keeps the line a pull wrote over a waiting edit spent, once that edit lands`.
 
 ### `folder-documents/version-rewrite-refused`
 
@@ -1168,15 +1180,19 @@ When a pull writes a newer version line over a waiting edit that is then refused
 
 ### `folder-documents/version-external-write`
 
-When a write queued outside the file lands after a pull rewrote the file over it, a device MUST base the next file edit on the copy's current version.
+When a write queued outside the file lands after a pull rewrote the file over it, a device MUST base the next edit from that file's rewritten line on the version and fingerprint the server answered for that write.
+
+**Reason:** the pull rendered the write while it waited, so every buffer of the line it wrote holds the write, and the write's answer is the generation that buffer shows where the server took the write as sent. The copy may have moved past that answer through a pull the buffer never took, and a merge from the answer keeps that pull's change.
 
 **Tests:** `device/folders-placement.test.ts › keeps the line a pull wrote over an edit queued outside the file spent, once that edit lands`.
 
 ### `folder-documents/version-dead-consumed`
 
-When an edit dies after exhausting retries, a device MUST base another edit from that same buffer on the copy's current version.
+When an edit from a file dies after exhausting retries, a device MUST NOT base another edit from that same buffer on the buffer's version line, unless the server's current item holds the buffer's version with the fingerprint the folder's record holds for it, which shows the dead edit did not land.
 
-**Tests:** `device/folders-placement.test.ts › keeps a dead edit's line spent, since the server may have taken it`.
+**Reason:** the server may have taken the dead edit, so the line is spent, and the server's answer, which would say what the edit made, never came. An item the server still holds at the buffer's version with the fingerprint the record holds for it took neither the dead edit nor any other write since, so the line is still the base the save was made from. Otherwise no generation is identified for the buffer (`folder-documents/version-buffer-identified`), unless a released dead edit is refused (`folder-documents/version-dead-refused`). A buffer of a line a later pull writes is identified by that line.
+
+**Tests:** `device/folders-placement.test.ts › holds a save from a dead edit's line, since the server may have taken it`.
 
 ### `folder-documents/version-dead-refused`
 
@@ -1189,30 +1205,6 @@ When a released dead edit is explicitly refused and no accepted edit has used it
 When a save changes only `marfa_version`, a device MUST NOT send an item edit.
 
 **Tests:** `device/folders-placement.test.ts › sends nothing for a save that changes only the version line`.
-
-### `folder-documents/version-ancestor-missing`
-
-When the server no longer holds the file edit's ancestor version, a device MUST retry the edit as a property merge on the copy's current version.
-
-**Tests:** `device/folders-placement.test.ts › sends over a thinned version as a merge, and says so`.
-
-### `folder-documents/version-rebased-count`
-
-When a folder edit is resent after its ancestor version is unavailable, a device MUST count that resend as `rebased`.
-
-**Tests:** `device/folders-placement.test.ts › sends over a thinned version as a merge, and says so`.
-
-### `folder-documents/version-rebased-words`
-
-When a push or watch resends an edit because its ancestor version is unavailable, the CLI MUST say that it was resent on the version the copy holds.
-
-**Tests:** `device/folders-placement.test.ts › says in words that an edit went over a thinned version`, `device/folders-placement.test.ts › says while watching that an edit went over a thinned version`.
-
-### `folder-documents/version-rebase-limit`
-
-When an edit resent after an unavailable ancestor is blocked for another unavailable ancestor, a device MUST leave it blocked until another pass.
-
-**Tests:** `device/folders-placement.test.ts › stops at one resend where the server no longer holds the version the copy holds either`.
 
 ### `folder-documents/version-only-pull`
 
@@ -1234,15 +1226,113 @@ When a file's own edit lands after a pull wrote the file while it waited, a devi
 
 ### `folder-documents/version-unknown-base`
 
-When a document has no version line or names a version ahead of the working copy, a device MUST base its property merge on the copy's current item version.
+When a file of an item holds no `marfa_version` line, a device MUST base an edit from the file on the last generation the folder's record holds for the file only where the device last read the file back as the bytes it wrote or sent at that generation.
 
-**Tests:** `device/folders-contract-a.test.ts › merges on the copy version when the file version line is %s`.
+**Reason:** the record holds the generation the file was last written from or sent at, which the copy may have moved past since by a pull the file has not taken. Where the device did not read the file back as that generation, the edit may come from a buffer of an earlier one, so no generation is identified (`folder-documents/version-buffer-identified`). This is a known limit: a `.txt` note or a file item carries nothing that identifies its buffer, so an editor that saves a buffer made before the device last wrote the file replaces what that write brought, and the replaced content stays in the item's history.
+
+**Tests:** `device/folders-contract-a.test.ts › bases an edit from a file with no version line on the version the folder wrote into it`, `device/folders-placement.test.ts › names the fingerprint of the generation a text note's file was written or sent at`.
+
+### `folder-documents/version-record-base`
+
+When a device writes a file of an item, or an edit from a file lands at the version after the one it was based on, a device MUST add to the folder's record of that file the version and fingerprint of the generation the file then holds, for a Markdown document, a `.txt` note and a file item alike.
+
+**Reason:** a `.txt` note and a file item carry no `marfa_version` line, and an editor can drop or keep an old one in a Markdown document, so the record is what a later edit from the file names as its base (`device/write-names-fingerprint`). The `marfa_version` line only tells the device which generation a buffer may be of.
+
+**Tests:** `device/folders-placement.test.ts › names the fingerprint of the generation a text note's file was written or sent at`, `device/folders-placement.test.ts › bases a stale file's edit on the version written in it`.
+
+### `folder-documents/version-record-bound`
+
+When a device adds a generation to the folder's record of a file, a device MUST keep in that record only the generations of edits from the file the server has not yet answered, the last generation an edit from the file was answered at, and each generation a pull wrote into the file since that answer, or since the device bound the file where no edit from it was answered.
+
+**Reason:** an editor buffer that is still open was made from one of these, and a buffer of an older generation names a line the record no longer holds, which is held as unproven (`folder-documents/version-line-unproven`). The record of a file then grows with the pulls since its last answered edit, not with every version the item ever had.
+
+**Tests:** `device/folders-placement.test.ts › holds a save from a line the folder wrote before the file's last answered edit`.
+
+### `folder-documents/version-record-ambiguous-kept`
+
+When a device drops from the folder's record of a file a generation whose version the record held with more than one fingerprint, a device MUST keep judging a line naming that version as `folder-documents/version-line-unproven` judges a line the record holds with more than one fingerprint.
+
+**Reason:** once one of the two generations is dropped, the one left would read as proof of which content the line stood for, though a buffer of the dropped one can still be open.
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-record-seeded`
+
+When a device opens a folder store that holds a binding with no record of its file, a device MUST record for that file only the copy's current version and fingerprint of the item, and only where the file shows the item as the copy holds it and no write of the item waits.
+
+**Reason:** a store upgraded from one that kept no record has nothing that proves which generation an older file or buffer was made from. A file that shows the copy's item is that generation, and any other file, or a file whose item has a write waiting, is held as unproven until it shows the copy's item (`folder-files/unproven-current-adopted`).
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-merged-base`
+
+When an edit from a file lands at a version more than one past the version it was based on, a device MUST keep beside the answered version and fingerprint, as the file's base, the content of the file that edit sent, until a pull writes the answered version or a later one into the file.
+
+**Reason:** such an edit was merged over another writer's change (`versions/merge-version`), which the answered version holds and the file does not. The next save from the file, sent whole on the answered version, would read as removing that change, and sent on the edit's own base, would read a field the person set back to its old value as an echo of that base and drop it. The content the edit sent is what the file held at the answer, so what the next save changes from it is the person's.
+
+**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`.
+
+### `folder-documents/version-merged-diff`
+
+When a device sends an edit from a file whose base `folder-documents/version-merged-base` kept content beside, a device MUST send on that base only the fields that differ from the kept content, under `properties_mode: merge`, with each property the kept content held and the file no longer holds named in `clear_properties`.
+
+**Reason:** the answered version holds the other writer's change and the accepted edit, and the file holds only the accepted edit, so only what the person changed since the edit was sent is theirs to send. From `v1 {x:0,y:0}`, another writer sets `y:1`, the file sets `x:1` and is merged to `v3 {x:1,y:1}`, and the person sets `x` back to `0`: the device sends `x:0` on `v3`, and the item holds `{x:0,y:1}`. A property the person removed is a change, so it is cleared (`items/update-clear`) rather than left out.
+
+**Tests:** `device/folders-placement.test.ts › sends only what changed since an edit merged over another machine's change`.
+
+### `folder-documents/version-merged-unproven`
+
+If a device cannot establish what an edit from a file changes from the content `folder-documents/version-merged-base` kept beside its base, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
+
+**Reason:** a save the device cannot compare with the content the edit sent, such as one whose kept content was lost or that the device cannot read as fields, may undo the other writer's change or the person's own, and nothing shows which.
+
+**Tests:** waiting on #3373.
+
+### `folder-documents/version-buffer-identified`
+
+If a device cannot identify, as this section's opening names it, the generation a saved buffer of a file was made from, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven.
+
+**Reason:** two buffers made from different generations can save the same line or no line, and an edit attributed to the wrong one overwrites content the buffer never held. The line-less file is the stated exception (`folder-documents/version-unknown-base`).
+
+**Tests:** `device/folders-placement.test.ts › holds a save from an edit's own line once a pull wrote the file over that edit`, `device/folders-placement.test.ts › holds a save from a dead edit's line, since the server may have taken it`.
+
+### `folder-documents/version-line-unproven`
+
+If a file's `marfa_version` line names a version the folder's record does not hold as a generation the device wrote into the file, or holds with more than one fingerprint, then a device MUST NOT send the file's content as an edit of the item based on that version.
+
+**Reason:** a line the record does not hold came from another copy, another instance or a restore, or is one the record no longer keeps (`folder-documents/version-record-bound`). A line the record holds twice is one an item removed from the folder and added again rendered once from one content and once from another, so line `2` can name either. Nothing proves what the version held when the buffer was made, so the file is held as one whose base is unproven (`folder-files/unproven-held`).
+
+**Tests:** `device/folders-placement.test.ts › holds a save whose line names a version the folder never wrote into the file`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a save from a line the folder wrote before the file's last answered edit`.
+
+### `folder-documents/version-ancestor-unproven`
+
+If the server answers an edit from a file `409 ancestor_unavailable`, then a device MUST hold the file as `folder-files/unproven-held` holds a file whose base is unproven, and not send its content again on the version the copy holds.
+
+**Reason:** a thinned version, a restore and a second server on a copy of the data all answer the same, and sending the edit again on the copy's version would overwrite content the file was never made from.
+
+**Tests:** `device/folders-placement.test.ts › holds a file once the server no longer holds the version its edit names`.
+
+### `folder-documents/fingerprints-withheld-version-only`
+
+While the server answers the device's items with a `null` `fingerprint` (`versions/fingerprint-disclosure`), a device MUST send an edit from a file on the version its base names alone, with no fingerprint, rather than hold the file as one whose base is unproven.
+
+**Reason:** a key that may not read every field gets no fingerprints, so no base can be proven, and holding every save would stop the folder. The device knows from the items the server last answered.
+
+**Tests:** `device/folders-placement.test.ts › sends an edit on its version alone where the server gives no fingerprints, and says so`.
+
+### `folder-documents/fingerprints-withheld-status`
+
+While a device sends edits under `folder-documents/fingerprints-withheld-version-only`, a device MUST say in the folder's status that the folder is not protected against restores.
+
+**Reason:** without fingerprints, a restore on the server is not told apart from the version a file was read from, so an edit can go over content the file was never made from, and the person should know.
+
+**Tests:** `device/folders-placement.test.ts › sends an edit on its version alone where the server gives no fingerprints, and says so`.
 
 ### `folder-documents/version-not-property`
 
 When a device sends a document edit, a device MUST omit `marfa_version` from item properties.
 
-**Tests:** `device/folders-contract-a.test.ts › merges on the copy version when the file version line is %s`.
+**Tests:** `device/folders-contract-a.test.ts › ends the hold on a file once it shows the item as the copy holds it`, `device/folders-contract-a.test.ts › bases an edit from a file with no version line on the version the folder wrote into it`.
 
 ## A document's name and its title
 
