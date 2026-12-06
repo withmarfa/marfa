@@ -22,6 +22,9 @@ import {
 } from "../../utils/mcp.js";
 import { instanceIdOf, itemLinks } from "../../utils/item-links.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { withStreamAtCursor } from "../../utils/stream.js";
+import { collectToSentinel, writeSentinel } from "../../utils/sentinel.js";
+import { announces } from "../../utils/stream-tap.js";
 
 // Boots a server of its own: the owner's view is the whole instance.
 let server: FreshServer;
@@ -969,6 +972,141 @@ describe("an app's hidden data over MCP", () => {
     expect(await grantListed(signed.app)).toBe(true);
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
   });
+
+  it("refuses a marfa_end_sign_in preview with remove_data at once, as the confirmed call would be refused, and gives a confirmation without it", async () => {
+    const { vendor, signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    const noSchema = await mint(
+      ["grants.manage", "sign_ins.manage", "items.purge"],
+      { [`${vendor}.*`]: "write" },
+    );
+    const person = await mint(["webhooks.manage"], { "app.*": "read" });
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    const lacking = await connectMcp(
+      server.apiUrl,
+      noSchema,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const withHook = async () => {
+        const hook = ok(
+          await answer(person, "/webhooks", {
+            method: "POST",
+            body: {
+              url: "http://receiver.invalid/mcp-preview",
+              events: ["item.created"],
+              type_filter: `${vendor}.cache`,
+            },
+          }),
+          201,
+        );
+        return hook.id as string;
+      };
+      const hook = await withHook();
+      const asked = { id: grant.id, remove_data: true };
+      const byHook = toolError(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect(byHook.code).toBe("type_in_use");
+      expect(byHook.confirm).toBeUndefined();
+      const byScope = toolError(
+        await callTool(lacking, "marfa_end_sign_in", asked),
+      );
+      expect(byScope.code).toBe("forbidden");
+      expect(byScope.confirm).toBeUndefined();
+
+      // The witnesses: without remove_data the preview gives a confirmation,
+      // and with the webhook gone, the one with the key lacking schema.write
+      // is the refusal left.
+      const kept = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", { id: grant.id }),
+      );
+      expect(typeof kept.confirm).toBe("string");
+      ok(await answer(person, `/webhooks/${hook}`, { method: "DELETE" }));
+      const free = toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect(typeof free.confirm).toBe("string");
+      expect(
+        toolError(await callTool(lacking, "marfa_end_sign_in", asked)).code,
+      ).toBe("forbidden");
+    } finally {
+      await lacking.close();
+      await mcp.close();
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+  });
+
+  it("names a webhook one of the app's keys made on its types in a marfa_end_sign_in preview, and refuses a confirmation given before it", async () => {
+    const { vendor, signed, items } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const grant = await grantOf(signed.app);
+    const key = ok(
+      await answer(signed.token, "/keys", {
+        method: "POST",
+        body: {
+          label: "hooks",
+          source: `hooks-${randomUUID().slice(0, 8)}`,
+          type_permissions: { [`${vendor}.*`]: "read" },
+          permissions: ["webhooks.manage"],
+        },
+      }),
+      201,
+    ).key as string;
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const asked = { id: grant.id, remove_data: true };
+      const before = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", asked),
+      );
+      expect(before.webhooks_dropped).toEqual([]);
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: "http://receiver.invalid/app-key-mcp",
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      const shown = toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect(shown.webhooks).toEqual([]);
+      expect(shown.webhooks_dropped).toEqual([
+        expect.objectContaining({ id: hook.id }),
+      ]);
+      const stale = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: before.confirm as string,
+        }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      // The witness: the confirmation that names the webhook ends the app.
+      const ended = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: shown.confirm as string,
+        }),
+      );
+      expect(ended.ended).toBe(true);
+    } finally {
+      await mcp.close();
+    }
+  });
 });
 
 async function appWithOwnTable(): Promise<{
@@ -1564,6 +1702,7 @@ interface Preview {
   sign_in: { id: string };
   scopes: string[];
   webhooks: unknown[];
+  webhooks_dropped?: Array<{ id: string; type_filter: string | null }>;
   keys?: Array<{ id: string }>;
   keys_kept?: number;
   data?: Array<{
@@ -1589,12 +1728,33 @@ async function auditCount(action: string, resource: string): Promise<number> {
 }
 
 describe("previewing the end of an app over HTTP", () => {
-  it("answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it", async () => {
+  it("answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it", async ({
+    signal,
+  }) => {
+    // Every event after the stream's cursor is the sentinel's, or the real end's.
+    const watcher = await mint([], { "app.*": "read", "core.*": "write" });
+    const eventsAround = async (call: () => Promise<Answer>) =>
+      withStreamAtCursor(server.apiUrl, watcher, { signal }, async (stream) => {
+        const got = await call();
+        const sentinel = await writeSentinel(server.apiUrl, watcher);
+        const { events } = await collectToSentinel(stream, sentinel, signal);
+        return {
+          got,
+          others: events.filter(
+            (event) =>
+              event.event !== "stream_live" && !announces(sentinel)(event),
+          ),
+        };
+      });
     for (const door of DOORS) {
       const { vendor, signed, items, types } = await appWithData();
       const grant = await grantOf(signed.app);
       const url = `${door}${dry(grant.id, "remove_data=true")}`;
-      const body = ok(await answer(owner, url, { method: "DELETE" }));
+      const previewed = await eventsAround(() =>
+        answer(owner, url, { method: "DELETE" }),
+      );
+      expect(previewed.others).toEqual([]);
+      const body = ok(previewed.got);
       await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
       const preview = body as unknown as Preview;
       expect(preview.kind).toBe("app");
@@ -1624,12 +1784,14 @@ describe("previewing the end of an app over HTTP", () => {
         0,
       );
 
-      const ended = ok(
-        await answer(owner, `${door}/${grant.id}?remove_data=true`, {
+      // The witness: the same call without dry_run puts events on the stream.
+      const real = await eventsAround(() =>
+        answer(owner, `${door}/${grant.id}?remove_data=true`, {
           method: "DELETE",
         }),
       );
-      expect(ended.ok).toBe(true);
+      expect(ok(real.got).ok).toBe(true);
+      expect(real.others.map((event) => event.event)).toContain("item.purged");
       expect(await grantListed(signed.app)).toBe(false);
       expect((await dataOf(owner, vendor)).data).toEqual([]);
       expect(await auditCount("auth.grant.revoked", signed.app.clientId)).toBe(
@@ -1888,14 +2050,22 @@ describe("previewing the end of an app over HTTP", () => {
       expect(shown.kind).toBe(kind);
       expect(shown.sign_in.id).toBe(id);
       expect(typeof shown.confirm).toBe("string");
-      expect(
-        refused(
-          await answer(owner, `/owner/sign-ins${dry(id, "remove_data=true")}`, {
+      for (const query of ["remove_data=true", "revoke_keys=true"]) {
+        const preview = refused(
+          await answer(owner, `/owner/sign-ins${dry(id, query)}`, {
             method: "DELETE",
           }),
           400,
-        ).code,
-      ).toBe("validation_error");
+        );
+        expect(preview.code).toBe("validation_error");
+        const call = refused(
+          await answer(owner, `/owner/sign-ins/${id}?${query}`, {
+            method: "DELETE",
+          }),
+          400,
+        );
+        expect(preview).toEqual(call);
+      }
       expect(
         refused(
           await answer(owner, `/grants${dry(id)}`, { method: "DELETE" }),
@@ -1910,6 +2080,170 @@ describe("previewing the end of an app over HTTP", () => {
       (await answer(owner, `/owner/sign-ins/${keyId}`, { method: "DELETE" }))
         .status,
     ).toBe(200);
+  });
+
+  it("names a webhook one of the app's keys made on the app's types, and refuses a confirm given before it", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items } = await appWithData(
+        `${REGISTERS} keys.mint webhooks.manage`,
+      );
+      const grant = await grantOf(signed.app);
+      const key = ok(
+        await answer(signed.token, "/keys", {
+          method: "POST",
+          body: {
+            label: "hooks",
+            source: `hooks-${randomUUID().slice(0, 8)}`,
+            type_permissions: { [`${vendor}.*`]: "read" },
+            permissions: ["webhooks.manage"],
+          },
+        }),
+        201,
+      ).key as string;
+      const previewed = async () => {
+        const body = ok(
+          await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+            method: "DELETE",
+          }),
+        );
+        await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
+        return body as unknown as Preview;
+      };
+      const before = await previewed();
+      expect(before.webhooks_dropped).toEqual([]);
+      const without = ok(
+        await answer(owner, `${door}${dry(grant.id)}`, { method: "DELETE" }),
+      ) as unknown as Preview;
+      expect(without.webhooks_dropped).toBeUndefined();
+
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: "http://receiver.invalid/app-key",
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      const hooked = async () =>
+        (ok(await answer(key, "/webhooks")).data as Array<{ id: string }>).some(
+          (one) => one.id === hook.id,
+        );
+
+      const shown = await previewed();
+      expect(shown.webhooks).toEqual([]);
+      expect(shown.webhooks_dropped).toEqual([
+        expect.objectContaining({
+          id: hook.id,
+          type_filter: `${vendor}.setting`,
+        }),
+      ]);
+      expect(shown.confirm).not.toBe(before.confirm);
+
+      const stale = refused(
+        await answer(
+          owner,
+          `${door}/${grant.id}?remove_data=true&confirm=${before.confirm}`,
+          { method: "DELETE" },
+        ),
+        409,
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await hooked()).toBe(true);
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      // The witness: the confirm that names the webhook ends the app and drops it.
+      ok(
+        await answer(
+          owner,
+          `${door}/${grant.id}?remove_data=true&confirm=${shown.confirm}`,
+          { method: "DELETE" },
+        ),
+      );
+      expect(await hooked()).toBe(false);
+      expect(await grantListed(signed.app)).toBe(false);
+    }
+  });
+
+  it("refuses at one point whatever the door: the cap first, then the type another credential's webhook names", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    await registerType(signed.token, `${vendor}.setting`);
+    await manyItems(signed.token, `${vendor}.setting`, BIG);
+    const person = await mint(["webhooks.manage"], { "app.*": "read" });
+    ok(
+      await answer(person, "/webhooks", {
+        method: "POST",
+        body: {
+          url: "http://receiver.invalid/order",
+          events: ["item.created"],
+          type_filter: `${vendor}.setting`,
+        },
+      }),
+      201,
+    );
+    const grant = await grantOf(signed.app);
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      for (const door of DOORS) {
+        for (const query of [
+          `${dry(grant.id, "remove_data=true")}`,
+          `/${grant.id}?remove_data=true`,
+          `/${grant.id}?remove_data=true&confirm=anything`,
+        ]) {
+          const error = refused(
+            await answer(owner, `${door}${query}`, { method: "DELETE" }),
+            400,
+          );
+          expect(error.code, `${door}${query}`).toBe("bulk_cap_exceeded");
+        }
+      }
+      const over = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          id: grant.id,
+          remove_data: true,
+        }),
+      );
+      expect(over.code).toBe("bulk_cap_exceeded");
+    } finally {
+      await mcp.close();
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+
+    // The witness: below the cap the same webhook is what refuses, at every door.
+    const small = await appWithData();
+    ok(
+      await answer(person, "/webhooks", {
+        method: "POST",
+        body: {
+          url: "http://receiver.invalid/order-small",
+          events: ["item.created"],
+          type_filter: `${small.vendor}.setting`,
+        },
+      }),
+      201,
+    );
+    const smallGrant = await grantOf(small.signed.app);
+    for (const door of DOORS) {
+      for (const query of [
+        dry(smallGrant.id, "remove_data=true"),
+        `/${smallGrant.id}?remove_data=true`,
+      ]) {
+        const error = refused(
+          await answer(owner, `${door}${query}`, { method: "DELETE" }),
+          409,
+        );
+        expect(error.code, `${door}${query}`).toBe("type_in_use");
+      }
+    }
   });
 
   it("refuses a dry run with remove_data while the app holds more than 1,000 items, and ends nothing", async () => {

@@ -91,13 +91,19 @@ fn item_total(tx: &Transaction<'_>, types: &[String]) -> Result<usize> {
     Ok(usize::try_from(total).unwrap_or(usize::MAX))
 }
 
+struct Removable {
+    registered: Vec<String>,
+    dropping: Vec<Subscription>,
+    dropped: Vec<String>,
+}
+
 /// The webhooks that go with the types, once nothing else holds the types.
 fn require_removable(
     tx: &Transaction<'_>,
     catalog: &Catalog,
     caller: &Caller,
     sets: &[(String, Set)],
-) -> Result<(Vec<String>, Vec<Subscription>, Vec<String>)> {
+) -> Result<Removable> {
     let registered: Vec<String> = sets
         .iter()
         .flat_map(|(_, set)| set.registered.iter().cloned())
@@ -105,17 +111,25 @@ fn require_removable(
     let dropping = webhooks::held_naming(tx, &makers_of(tx, sets)?, &registered)?;
     let dropped: Vec<String> = dropping.iter().map(|hook| hook.id.clone()).collect();
     types::write::require_set_free(tx, catalog, caller, &registered, &dropped)?;
-    Ok((registered, dropping, dropped))
+    Ok(Removable {
+        registered,
+        dropping,
+        dropped,
+    })
 }
 
 fn remove_sets(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
     sets: &[(String, Set)],
+    removable: Removable,
 ) -> Result<Removal> {
     let tx = unit.tx();
-    let catalog = catalog::current(cache, tx, Snapshot::Pending)?;
-    let (registered, dropping, dropped) = require_removable(tx, &catalog, &unit.caller, sets)?;
+    let Removable {
+        registered,
+        dropping,
+        dropped,
+    } = removable;
     let mut taken = Vec::with_capacity(sets.len());
     let mut budget = MOST_REMOVED;
     for (_, set) in sets {
@@ -158,7 +172,10 @@ pub(crate) fn remove_in(
 ) -> Result<Removal> {
     unit.caller.require_vendor_data(unit.tx(), vendor, true)?;
     let set = reached_set(unit.tx(), &unit.caller, vendor, true)?;
-    remove_sets(unit, cache, &[(vendor.to_string(), set)])
+    let sets = [(vendor.to_string(), set)];
+    let catalog = catalog::current(cache, unit.tx(), Snapshot::Pending)?;
+    let removable = require_removable(unit.tx(), &catalog, &unit.caller, &sets)?;
+    remove_sets(unit, cache, &sets, removable)
 }
 
 #[derive(Clone, Debug)]
@@ -248,13 +265,47 @@ fn client_sets(
     Ok((holder, sets))
 }
 
+struct Plan {
+    holder: Holder,
+    sets: Vec<(String, Set)>,
+    removable: Removable,
+}
+
+/// What ending a client with its data removes, refused in the order every door shares: reach, the cap, then what holds the types.
+fn plan_of_client(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    caller: &Caller,
+    client_id: &str,
+    paged: &str,
+) -> Result<Plan> {
+    let (holder, sets) = client_sets(tx, caller, client_id)?;
+    let mut total = 0;
+    for (_, set) in &sets {
+        total += item_total(tx, &set.all)?;
+    }
+    if total > MOST_REMOVED {
+        let names: Vec<&str> = sets.iter().map(|(vendor, _)| vendor.as_str()).collect();
+        return Err(over_cap(&names.join(", "), total, paged));
+    }
+    let removable = require_removable(tx, catalog, caller, &sets)?;
+    Ok(Plan {
+        holder,
+        sets,
+        removable,
+    })
+}
+
 pub(crate) fn remove_of_client(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
     client_id: &str,
 ) -> Result<Vec<StillUsed>> {
     unit.caller.require(Permission::ItemsPurge)?;
-    let (_, sets) = client_sets(unit.tx(), &unit.caller, client_id)?;
+    let catalog = catalog::current(cache, unit.tx(), Snapshot::Pending)?;
+    let Plan {
+        sets, removable, ..
+    } = plan_of_client(unit.tx(), &catalog, &unit.caller, client_id, PAGED_CLI)?;
     // Read before the removal, which deletes the types a key's map may name.
     let used = sets
         .iter()
@@ -265,15 +316,7 @@ pub(crate) fn remove_of_client(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let mut total = 0;
-    for (_, set) in &sets {
-        total += item_total(unit.tx(), &set.all)?;
-    }
-    if total > MOST_REMOVED {
-        let names: Vec<&str> = sets.iter().map(|(vendor, _)| vendor.as_str()).collect();
-        return Err(over_cap(&names.join(", "), total, PAGED_CLI));
-    }
-    remove_sets(unit, cache, &sets)?;
+    remove_sets(unit, cache, &sets, removable)?;
     Ok(used)
 }
 
@@ -359,16 +402,26 @@ pub(crate) fn remaining_for(
     }
 }
 
+pub(crate) struct ClientHeld {
+    pub data: Vec<(Held, StillUsed)>,
+    /// Every webhook the removal deletes, whoever made it.
+    pub dropping: Vec<Subscription>,
+}
+
 pub(crate) fn held_of_client(
     tx: &Transaction<'_>,
     catalog: &Catalog,
     caller: &Caller,
     client_id: &str,
-    at: &str,
-) -> Result<Vec<(Held, StillUsed)>> {
-    let (holder, sets) = client_sets(tx, caller, client_id)?;
-    require_removable(tx, catalog, caller, &sets)?;
-    sets.iter()
+    (at, paged): (&str, &str),
+) -> Result<ClientHeld> {
+    let Plan {
+        holder,
+        sets,
+        removable,
+    } = plan_of_client(tx, catalog, caller, client_id, paged)?;
+    let data = sets
+        .iter()
         .map(|(vendor, set)| {
             let used = StillUsed {
                 vendor: vendor.clone(),
@@ -376,7 +429,11 @@ pub(crate) fn held_of_client(
             };
             Ok((held_of_set(tx, vendor, &holder, set)?, used))
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok(ClientHeld {
+        data,
+        dropping: removable.dropping,
+    })
 }
 
 pub async fn preview(app: &App, caller: &Caller, vendor: String) -> Result<(Held, Result<()>)> {

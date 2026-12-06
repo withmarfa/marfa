@@ -7,7 +7,7 @@ use super::confirm::{self, Bound};
 use super::connector::{self, Confirmed};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
-use crate::app::auth::ending::{self, AppEnding, Door, Reading, hashed, only_an_app};
+use crate::app::auth::ending::{self, AppEnding, Door, Reading, hashed, only_an_app_in_mcp};
 use crate::app::auth::session::ENDED;
 use crate::app::auth::sign_ins;
 use crate::app::auth::{Visit, passkeys};
@@ -96,7 +96,7 @@ fn closing(
     if named == Named::Passkey {
         let (listed, credential_id) = passkeys::held(tx, caller, id)?;
         if asked.revoke_keys || asked.remove_data {
-            return Err(only_an_app());
+            return Err(only_an_app_in_mcp());
         }
         let digest = hashed(&json!([listed.id, credential_id, listed.host, listed.name]));
         return Ok(Closing::Passkey {

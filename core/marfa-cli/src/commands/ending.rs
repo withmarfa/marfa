@@ -118,6 +118,16 @@ fn count(value: &Value, name: &str) -> usize {
         .map_or(0, Vec::len)
 }
 
+fn ids<'a>(value: &'a Value, name: &str) -> Vec<&'a str> {
+    value
+        .get(name)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|hook| hook.get("id").and_then(Value::as_str))
+        .collect()
+}
+
 fn plural(n: u64, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -149,6 +159,17 @@ fn details(answer: &Value) -> Vec<String> {
         lines.push(format!(
             "would delete {}, with the events not delivered yet",
             plural(hooks as u64, "webhook", "webhooks")
+        ));
+    }
+    let own = ids(answer, "webhooks");
+    let others = ids(answer, "webhooks_dropped")
+        .into_iter()
+        .filter(|id| !own.contains(id))
+        .count();
+    if others > 0 {
+        lines.push(format!(
+            "would also delete {} on the types it deletes",
+            plural(others as u64, "webhook", "webhooks")
         ));
     }
     if let Some(keys) = answer.get("keys").and_then(Value::as_array) {
@@ -287,6 +308,7 @@ mod tests {
             "kind": "app",
             "sign_in": { "id": "g1", "name": "Reader" },
             "webhooks": [{ "id": "w1" }],
+            "webhooks_dropped": [{ "id": "w1" }, { "id": "w2" }],
             "keys_kept": 2,
             "data": [{
                 "vendor": "app.acme",
@@ -302,6 +324,10 @@ mod tests {
         let said = preview_words(&answer);
         assert!(said.contains("would end the app Reader (g1)"), "{said}");
         assert!(said.contains("would delete 1 webhook"), "{said}");
+        assert!(
+            said.contains("would also delete 1 webhook on the types it deletes"),
+            "{said}"
+        );
         assert!(said.contains("2 keys it made keep working"), "{said}");
         assert!(
             said.contains("would delete the data of app.acme: 1 item and 1 type, for good"),

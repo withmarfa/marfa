@@ -11505,6 +11505,8 @@ export interface components {
             scopes?: string[];
             /** @description For an app, its webhooks, which are deleted with it. */
             webhooks?: components["schemas"]["EndingWebhook"][];
+            /** @description For an app, with `remove_data` `true`, every webhook that ending deletes because it names a type of the namespaces being deleted, whoever made it. It includes the app's own webhooks that name those types. A change to one makes the `confirm` stale. */
+            webhooks_dropped?: components["schemas"]["EndingWebhook"][];
             /** @description For an app, with `revoke_keys` `true`, the keys that are revoked with it. */
             keys?: components["schemas"]["EndingKey"][];
             /** @description For an app, without `revoke_keys`, how many keys it made, which keep working. */
@@ -11518,7 +11520,7 @@ export interface components {
             /** @description Send it as `confirm` with the same `revoke_keys` and `remove_data` to end only what this answer shows. */
             confirm: string;
         };
-        /** @description A webhook that ending an app deletes. */
+        /** @description A webhook that ending an app deletes, or that deleting its data deletes. */
         EndingWebhook: {
             /**
              * @description Unique identifier for the webhook.
@@ -42224,7 +42226,7 @@ export interface operations {
             query?: {
                 /** @description Also revoke every key the app minted, and every key those keys minted, but an owner's key (`owner_key`). Omitting it, or `false`, leaves them working. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
                 remove_data?: boolean;
                 /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
                 dry_run?: boolean;
@@ -44899,7 +44901,7 @@ export interface operations {
             query?: {
                 /** @description For an app, also revoke every key it minted but an owner's key (`owner_key`), as its `minted_by` entries show. Only an app takes it. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
                 remove_data?: boolean;
                 /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
                 dry_run?: boolean;

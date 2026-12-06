@@ -156,12 +156,7 @@ fn to_end(tx: &Transaction<'_>, id: &str, ending: Ending, at: &str) -> Result<Na
     match Named::read(tx, id, at)? {
         Named::Nothing => Err(no_such_sign_in()),
         named @ Named::App(_) => Ok(named),
-        _ if ending.revoke_keys => Err(Refusal::validation(
-            "revoke_keys applies only to an app; this ID names a browser or a key.",
-        )),
-        _ if ending.remove_data => Err(Refusal::validation(
-            "remove_data applies only to an app; this ID names a browser or a key.",
-        )),
+        _ if ending.revoke_keys || ending.remove_data => Err(ending::only_an_app(ending)),
         named => Ok(named),
     }
 }

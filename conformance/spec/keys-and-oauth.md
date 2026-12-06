@@ -3380,6 +3380,14 @@ When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` se
 
 **Tests:** `compliance/app-data.test.ts › answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing`.
 
+### `keys-and-oauth/end-dry-run-webhooks-dropped`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and `remove_data` set to `true` for an app, the server MUST answer under `webhooks_dropped` each webhook the removal deletes (`keys-and-oauth/app-data-drops-app-webhooks`), whichever key or app made it, with its `id`, `url`, `events`, `type_filter` and `active`.
+
+**Reason:** the removal deletes webhooks that the app's own `webhooks` do not list, such as one a key the app made registered, so the owner sees every webhook that goes before agreeing.
+
+**Tests:** `compliance/app-data.test.ts › names a webhook one of the app's keys made on the app's types, and refuses a confirm given before it`.
+
 ### `keys-and-oauth/end-dry-run-key`
 
 When `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and the ID names a browser or a key, the server MUST answer `200` with `kind` `browser` or `key`, its `sign_in` and a `confirm`.
@@ -3396,15 +3404,23 @@ When `DELETE /grants/{id}` carries `dry_run` set to `true` and the ID names a br
 
 ### `keys-and-oauth/end-dry-run-refuses`
 
-If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and the same call without it would be refused, then the server MUST refuse it with the same status and code, which include `403` without the route's permission, without `items.purge` or `schema.write` and for a type map that does not give write on every type, and `400 bulk_cap_exceeded` with `details.cap` `1000`.
+If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and the same call without it would be refused, then the server MUST refuse it with the same status, code and message, which include `403` without the route's permission, without `items.purge` or `schema.write` and for a type map that does not give write on every type, and `400 bulk_cap_exceeded` with `details.cap` `1000`.
 
 **Reason:** a dry run that answers where the call would be refused promises what it cannot do.
 
 **Tests:** `compliance/app-data.test.ts › refuses a dry run as the call itself is refused, and previews a browser and a key at the door that ends them`, `compliance/app-data.test.ts › refuses a dry run with remove_data while the app holds more than 1,000 items, and ends nothing`.
 
+### `keys-and-oauth/end-refusal-order`
+
+If ending an app with `remove_data` set to `true` would be refused for more than one reason, then the server MUST refuse it with the same one at `DELETE /grants/{id}` and `DELETE /owner/sign-ins/{id}` with `dry_run`, without `confirm` and with it, and in a `marfa_end_sign_in` preview: `400 bulk_cap_exceeded` for more than 1,000 items before `409 type_in_use` or `409 type_has_subtypes`.
+
+**Reason:** a dry run that refuses for another reason than the call does sends the owner to fix what the call would not have refused.
+
+**Tests:** `compliance/app-data.test.ts › refuses at one point whatever the door: the cap first, then the type another credential's webhook names`.
+
 ### `keys-and-oauth/end-dry-run-mcp`
 
-When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` for an app, the server MUST answer the `kind`, `sign_in`, `scopes`, `webhooks`, `keys` or `keys_kept`, `data`, `token_chains` and `ends_this_connection` that a `marfa_end_sign_in` preview gives the same credential for the same ID, `revoke_keys` and `remove_data`.
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` for an app, the server MUST answer the `kind`, `sign_in`, `scopes`, `webhooks`, `webhooks_dropped`, `keys` or `keys_kept`, `data`, `token_chains` and `ends_this_connection` that a `marfa_end_sign_in` preview gives the same credential for the same ID, `revoke_keys` and `remove_data`.
 
 **Reason:** the three doors read one thing, so a person and a script see the same answer.
 
@@ -3418,11 +3434,11 @@ When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` 
 
 ### `keys-and-oauth/end-confirm-stale`
 
-If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` and an item, webhook, key or scope the dry run showed has changed, was added or was removed, or `still_used_by` differs, or `revoke_keys` or `remove_data` differs from the dry run's, then the server MUST answer `409 confirmation_stale` and end nothing.
+If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` and an item, webhook, key or scope the dry run showed, or a webhook it named under `webhooks_dropped`, has changed, was added or was removed, or `still_used_by` differs, or `revoke_keys` or `remove_data` differs from the dry run's, then the server MUST answer `409 confirmation_stale` and end nothing.
 
 **Reason:** a confirmation shown for a few items must not delete more written in between, and a confirm for an end that kept the data must not delete it.
 
-**Tests:** `compliance/app-data.test.ts › ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more`.
+**Tests:** `compliance/app-data.test.ts › ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more`, `compliance/app-data.test.ts › names a webhook one of the app's keys made on the app's types, and refuses a confirm given before it`.
 
 ### `keys-and-oauth/end-dry-run-unreadable`
 

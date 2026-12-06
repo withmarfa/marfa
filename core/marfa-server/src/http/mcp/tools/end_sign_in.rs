@@ -27,7 +27,7 @@ const BROWSER_NEXT: &str =
 const APP_NEXT: &str = "Nothing has been ended. Ending this app ends its access at every MCP endpoint and the API, ends its token chains and deletes its webhooks with the events they have not delivered yet. To connect again, it must ask the owner to approve it again.";
 const PASSKEY_NEXT: &str = "Nothing has been removed. Removing this passkey means it can no longer sign the owner in. This cannot be undone: the owner adds a new passkey from a browser.";
 const OWN: &str = "This is the credential making this call. Ending it ends this connection at /mcp, /mcp/schema and /mcp/admin alike, so no call after the confirming one works until the app is connected again.";
-const DATA_GOES: &str = "With remove_data, every item of the app's own data in every state, the trash included, and the types it registered are deleted for good, and only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Items of other types that point at them keep their item and lose the link.";
+const DATA_GOES: &str = "With remove_data, every item of the app's own data in every state, the trash included, and the types it registered are deleted for good, with every webhook of any maker that names those types, which webhooks_dropped lists, and only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Items of other types that point at them keep their item and lose the link.";
 const DATA_SHARED: &str = "Other sign-ins of this app, or keys they made, still use that data: still_used_by names them. It is deleted for them too, so tell the person which.";
 const DATA_KEPT: &str =
     "The app's own data stays. To delete it with the app, preview again with remove_data.";
@@ -80,6 +80,9 @@ pub fn definition() -> Definition {
                 "webhooks": { "type": "array", "items": { "type": "object" },
                     "description": "The app's webhooks, which are deleted with it." },
                 "webhooks_left_out": { "type": "integer" },
+                "webhooks_dropped": { "type": "array", "items": { "type": "object" },
+                    "description": "With remove_data, every webhook the removal deletes that names the types it deletes, whoever made it." },
+                "webhooks_dropped_left_out": { "type": "integer" },
                 "keys": { "type": "array", "items": { "type": "object" },
                     "description": "With revoke_keys, the app's keys that are revoked with it." },
                 "keys_left_out": { "type": "integer" },
@@ -132,6 +135,14 @@ fn app_body(body: &mut Map<String, Value>, app: AppEnding) -> String {
             if app.keys_held > 0 {
                 next.push(KEYS_KEPT);
             }
+        }
+    }
+    if let Some(dropped) = app.webhooks_dropped {
+        let used: usize = body.values().map(json_length).sum();
+        let (dropped, dropped_left) = fit_list(dropped, ROOM.saturating_sub(used));
+        body.insert("webhooks_dropped".into(), Value::Array(dropped));
+        if dropped_left > 0 {
+            body.insert("webhooks_dropped_left_out".into(), dropped_left.into());
         }
     }
     match app.data {

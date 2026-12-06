@@ -18282,6 +18282,13 @@
             },
             "description": "For an app, its webhooks, which are deleted with it."
           },
+          "webhooks_dropped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EndingWebhook"
+            },
+            "description": "For an app, with `remove_data` `true`, every webhook that ending deletes because it names a type of the namespaces being deleted, whoever made it. It includes the app's own webhooks that name those types. A change to one makes the `confirm` stale."
+          },
           "keys": {
             "type": "array",
             "items": {
@@ -18323,7 +18330,7 @@
       },
       "EndingWebhook": {
         "type": "object",
-        "description": "A webhook that ending an app deletes.",
+        "description": "A webhook that ending an app deletes, or that deleting its data deletes.",
         "properties": {
           "id": {
             "type": "string",
@@ -72133,10 +72140,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them."
+              "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them."
             },
             "required": false,
-            "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them.",
+            "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them.",
             "name": "remove_data",
             "in": "query"
           },
@@ -76811,10 +76818,10 @@
           {
             "schema": {
               "type": "boolean",
-              "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them."
+              "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them."
             },
             "required": false,
-            "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them.",
+            "description": "For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them.",
             "name": "remove_data",
             "in": "query"
           },

@@ -2034,7 +2034,7 @@ When `marfa_end_sign_in` ends an app, the server MUST answer under `revoked_keys
 
 ### `mcp/end-sign-in-key`
 
-While a credential holds `sign_ins.manage`, if a `marfa_end_sign_in` call names a key, then the server MUST refuse the call with the tool error code `validation_error` and `use_tool` as `marfa_revoke_key`.
+While a credential holds `sign_ins.manage`, if a `marfa_end_sign_in` call names a key, whether or not it sets `revoke_keys` or `remove_data`, then the server MUST refuse the call with the tool error code `validation_error` and `use_tool` as `marfa_revoke_key`.
 
 **Reason:** a key has one way to be revoked from MCP, whose confirmation binds the key as the person saw it (`mcp/revoke-confirmed`).
 
@@ -2072,11 +2072,27 @@ Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true
 
 ### `mcp/end-sign-in-data-changed`
 
-Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
+Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, or a webhook under `webhooks_dropped` was made, changed or deleted, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
 
 **Reason:** a confirmation shown for a few items must not remove more written in between.
 
-**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
+**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`, `compliance/app-data.test.ts › names a webhook one of the app's keys made on its types in a marfa_end_sign_in preview, and refuses a confirmation given before it`.
+
+### `mcp/end-sign-in-preview-webhooks`
+
+Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true`, the server MUST answer under `webhooks_dropped` each webhook `keys-and-oauth/end-dry-run-webhooks-dropped` names.
+
+**Reason:** the person sees every webhook the removal deletes before agreeing, including those the app's own `webhooks` do not list.
+
+**Tests:** `compliance/app-data.test.ts › names a webhook one of the app's keys made on its types in a marfa_end_sign_in preview, and refuses a confirmation given before it`.
+
+### `mcp/end-sign-in-preview-refuses`
+
+If a `marfa_end_sign_in` call sets `remove_data` to `true` for an app and the call that confirms it would be refused with `forbidden` for `schema.write`, `type_not_permitted`, `type_in_use` or `type_has_subtypes`, then the server MUST refuse the preview with that code and give no `confirm` token.
+
+**Reason:** a confirmation the confirming call would refuse promises what cannot be done.
+
+**Tests:** `compliance/app-data.test.ts › refuses a marfa_end_sign_in preview with remove_data at once, as the confirmed call would be refused, and gives a confirmation without it`.
 
 ### `mcp/end-sign-in-data-cap`
 

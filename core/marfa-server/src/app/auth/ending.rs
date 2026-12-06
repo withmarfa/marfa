@@ -12,6 +12,7 @@ use crate::app::oauth::grants::{self, Ending};
 use crate::app::oauth::store::Consent;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
+use crate::app::webhooks::Subscription;
 use crate::app::{App, keys, vendor_data, webhooks};
 use arc_swap::ArcSwap;
 
@@ -36,6 +37,8 @@ pub struct AppEnding {
     pub sign_in: Value,
     pub scopes: Vec<String>,
     pub webhooks: Vec<Value>,
+    /// With `remove_data`, every webhook the removal deletes, whoever made it.
+    pub webhooks_dropped: Option<Vec<Value>>,
     pub keys: Option<Vec<Value>>,
     pub keys_held: usize,
     pub data: Option<Vec<Value>>,
@@ -81,6 +84,9 @@ impl Reading {
                 body.insert("sign_in".into(), app.sign_in);
                 body.insert("scopes".into(), json!(app.scopes));
                 body.insert("webhooks".into(), Value::Array(app.webhooks));
+                if let Some(dropped) = app.webhooks_dropped {
+                    body.insert("webhooks_dropped".into(), Value::Array(dropped));
+                }
                 match app.keys {
                     Some(keys) => body.insert("keys".into(), Value::Array(keys)),
                     None => body.insert("keys_kept".into(), app.keys_held.into()),
@@ -106,10 +112,41 @@ fn sorted(mut list: Vec<String>) -> Vec<String> {
     list
 }
 
-pub fn only_an_app() -> Refusal {
+/// What both HTTP routes and the preview of either say of a browser or a key.
+pub fn only_an_app(ending: Ending) -> Refusal {
+    let flag = if ending.revoke_keys {
+        "revoke_keys"
+    } else {
+        "remove_data"
+    };
+    Refusal::validation(format!(
+        "{flag} applies only to an app; this ID names a browser or a key."
+    ))
+}
+
+pub fn only_an_app_in_mcp() -> Refusal {
     Refusal::validation(
-        "revoke_keys and remove_data apply only to an app; this ID names a browser, a key or a passkey.",
+        "revoke_keys and remove_data apply only to an app; this ID names a browser or a passkey.",
     )
+}
+
+fn webhook_json(hook: &Subscription) -> Value {
+    json!({
+        "id": hook.id,
+        "url": hook.url,
+        "events": hook.events,
+        "type_filter": hook.type_filter,
+        "active": hook.active,
+    })
+}
+
+fn bound(hooks: &[Subscription]) -> Vec<(String, String)> {
+    let mut bound: Vec<(String, String)> = hooks
+        .iter()
+        .map(|hook| (hook.id.clone(), webhook::held_digest(hook)))
+        .collect();
+    bound.sort_unstable();
+    bound
 }
 
 fn ends_caller(caller: &Caller, consent: &Consent, revoke_keys: bool) -> bool {
@@ -136,11 +173,6 @@ fn app_reading(
     let destinations = sorted(grants::destinations(tx, consent)?);
     let version = grants::item_version(tx, consent)?;
     let hooks = webhooks::of_grant(tx, &consent.grant_id)?;
-    let mut bound_hooks: Vec<(String, String)> = hooks
-        .iter()
-        .map(|hook| (hook.id.clone(), webhook::held_digest(hook)))
-        .collect();
-    bound_hooks.sort_unstable();
     let held = keys::all_of_app(tx, &consent.client_id, at)?;
     let bound_keys = revoke_keys.then(|| {
         let mut bound: Vec<(String, String)> = held
@@ -150,20 +182,15 @@ fn app_reading(
         bound.sort_unstable();
         bound
     });
-    let data = if ending.remove_data {
-        let held = vendor_data::held_of_client(tx, catalog, caller, &consent.client_id, at)?;
-        let total: usize = held.iter().map(|(one, _)| one.items).sum();
-        if total > vendor_data::MOST_REMOVED {
-            let names: Vec<&str> = held.iter().map(|(one, _)| one.vendor.as_str()).collect();
-            return Err(vendor_data::over_cap(
-                &names.join(", "),
-                total,
-                door.paged(),
-            ));
-        }
-        Some(held)
-    } else {
-        None
+    let held_data = ending
+        .remove_data
+        .then(|| {
+            vendor_data::held_of_client(tx, catalog, caller, &consent.client_id, (at, door.paged()))
+        })
+        .transpose()?;
+    let (data, dropping) = match held_data {
+        Some(held) => (Some(held.data), Some(held.dropping)),
+        None => (None, None),
     };
     let digest = hashed(&json!({
         "client_id": consent.client_id,
@@ -172,7 +199,8 @@ fn app_reading(
         "version": version,
         "scopes": scopes,
         "destinations": destinations,
-        "webhooks": bound_hooks,
+        "webhooks": bound(&hooks),
+        "webhooks_dropped": dropping.as_deref().map(bound),
         "keys": bound_keys,
         "data": data.as_ref().map(|held| {
             held.iter()
@@ -183,18 +211,8 @@ fn app_reading(
     let app = AppEnding {
         sign_in,
         scopes: consent.scopes.literals().to_vec(),
-        webhooks: hooks
-            .iter()
-            .map(|hook| {
-                json!({
-                    "id": hook.id,
-                    "url": hook.url,
-                    "events": hook.events,
-                    "type_filter": hook.type_filter,
-                    "active": hook.active,
-                })
-            })
-            .collect(),
+        webhooks: hooks.iter().map(webhook_json).collect(),
+        webhooks_dropped: dropping.map(|hooks| hooks.iter().map(webhook_json).collect()),
         keys: revoke_keys.then(|| {
             held.iter()
                 .map(|key| json!({ "id": key.id, "label": key.label, "source": key.source }))
@@ -232,7 +250,10 @@ pub fn read(
 ) -> Result<Reading> {
     let for_app = ending.revoke_keys || ending.remove_data;
     match sign_ins::held(tx, caller, door, id, at, days)? {
-        Held::Browser { .. } | Held::Key { .. } if for_app => Err(only_an_app()),
+        Held::Browser { .. } if for_app && door == Door::Mcp => Err(only_an_app_in_mcp()),
+        Held::Browser { .. } | Held::Key { .. } if for_app && door != Door::Mcp => {
+            Err(only_an_app(ending))
+        }
         Held::Browser {
             shown,
             token_digest,
