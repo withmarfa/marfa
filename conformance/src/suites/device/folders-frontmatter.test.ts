@@ -7225,9 +7225,9 @@ describe("what frontmatter says", () => {
     ).toBe("replace");
     expect(
       pushed.ok &&
-        pushed.value.scan.flagged.find((file) => file.path === "A.md")?.reason,
-      "a line ahead of the copy was not said to be one",
-    ).toMatch(/names a version this copy does not hold/);
+        pushed.value.scan.flagged.find((file) => file.path === "A.md"),
+      "a line ahead of the copy was not held as unproven",
+    ).toMatchObject({ flag: "unproven", reason: "its base is unproven" });
   });
 
   it("lets a file go once a later save lands after a refused one", async () => {

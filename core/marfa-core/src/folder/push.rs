@@ -221,7 +221,7 @@ fn own_changes(
     let was = bound.and_then(|bound| bound.own.as_ref());
     let written = was.filter(|was| Some(was.line) == file_line);
     let unknown = match standing {
-        Standing::Current(_) => false,
+        Standing::Current(_) => written.is_none() && file_line != Some(held.version),
         Standing::Waiting => written.is_none(),
         Standing::Behind(_)
         | Standing::Lineless(_)
@@ -1774,6 +1774,25 @@ mod tests {
             assert!(quiet.changes.is_empty(), "{same:?} was sent as a change");
             assert_eq!(quiet.flag, None);
         }
+    }
+
+    #[test]
+    fn a_consumed_lines_own_fields_are_flagged_and_never_sent() {
+        let held = held_at("2026-10-06T00:00:00.000Z");
+        let consumed = own_changes(
+            &naming(Some("2026-10-01T00:00:00.000Z")),
+            &Standing::Current(base(2, "f2")),
+            &held,
+            None,
+            Some(1),
+        );
+        assert!(consumed.changes.is_empty());
+        assert!(
+            consumed
+                .flag
+                .is_some_and(|reason| reason.contains("occurred_at")),
+            "the line was not named"
+        );
     }
 
     #[test]
