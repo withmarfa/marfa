@@ -1302,7 +1302,7 @@ If a file's `marfa_version` line names a version the folder's record does not ho
 
 **Reason:** a line the record does not hold came from another copy, another instance or a restore, or is one the record no longer keeps (`folder-documents/version-record-bound`). A line the record holds twice is one an item removed from the folder and added again rendered once from one content and once from another, so line `2` can name either. Nothing proves what the version held when the buffer was made, so the file is held as one whose base is unproven (`folder-files/unproven-held`).
 
-**Tests:** `device/folders-placement.test.ts › holds a save whose line names a version the folder never wrote into the file`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a save from a line the folder wrote before the file's last answered edit`.
+**Tests:** `device/folders-placement.test.ts › holds a save whose line names a version the folder never wrote into the file`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a save from a line the folder wrote before the file's last answered edit`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
 
 ### `folder-documents/version-ancestor-unproven`
 

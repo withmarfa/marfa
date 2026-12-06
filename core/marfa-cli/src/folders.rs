@@ -2107,8 +2107,9 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
             .to_string(),
         "  4. Compare the moved directory with the new one. A file that differs but is not named \
          above may hold a change this folder sent that the new instance lacks, such as one sent \
-         after the backup it was restored from was made: check it, and copy it back if the moved \
-         copy is the one to keep."
+         after the backup it was restored from was made: check it, and if the moved copy is the \
+         one to keep, make its changes in the new directory's file. A file copied back whole \
+         names a version the new instance lacks, so it is held, not sent."
             .to_string(),
         format!(
             "  5. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \
