@@ -816,7 +816,6 @@ impl Folder {
             && !stirred(&settings, &scan, &drain, &pull)
             && scan.settling.is_empty()
             && !self.grace_running(before_sweep)?
-            && drain.rebased == 0
             && drain.report.unavailable.is_none()
             && drain.report.stopped.is_none()
             && drain.report.undelivered == 0
@@ -1446,7 +1445,6 @@ fn quiet(settings: &SettingsFileReport, scan: &ScanReport, drain: &Drained) -> b
             + drain.report.undelivered
             + drain.report.unsent
             + drain.report.unmade
-            + drain.rebased
             + drain.gave_way
             == 0
         && drain.report.unavailable.is_none()
@@ -2217,7 +2215,6 @@ mod tests {
                 unclaimed_sources: Vec::new(),
                 retry_after_seconds: None,
             },
-            rebased: 0,
             gave_way: 0,
             withdrawn: std::collections::HashSet::new(),
         }

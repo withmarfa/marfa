@@ -968,7 +968,6 @@ fn passed(
                 .flatten()
                 .collect::<String>(),
                 [
-                    (drained.rebased > 0).then(|| folders::rebased_line(drained.rebased)),
                     (drained.gave_way > 0).then(|| folders::gave_way_line(drained.gave_way)),
                     unplaced.clone(),
                 ]

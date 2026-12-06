@@ -930,6 +930,7 @@ impl Folder {
                 named,
                 bytes: false,
                 blob: bound.and_then(|bound| bound.blob.clone()),
+                bases: bound.map(|bound| bound.bases.clone()),
             },
         )?;
         work.push(self.edge_work(file, item_id, bound));
@@ -1172,6 +1173,7 @@ impl Folder {
                 held: kept.held,
                 own: kept.own,
                 writes: kept.writes,
+                bases: kept.bases.unwrap_or_else(super::bases::Bases::fresh),
             },
         )
     }

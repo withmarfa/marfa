@@ -255,45 +255,6 @@ impl Core {
         Ok(true)
     }
 
-    pub(crate) fn rebase_on_held(&self, id: &str) -> Result<bool> {
-        self.lock.refuse_unless_writer()?;
-        let mut conn = self.conn()?;
-        let tx = conn.transaction()?;
-        let Some(row) = store::queued_write(&tx, id)? else {
-            return Ok(false);
-        };
-        if row.kind != WriteKind::UpdateItem
-            || row.blocked_reason() != Some(BlockedReason::AncestorUnavailable)
-        {
-            return Ok(false);
-        }
-        let Some(held) = row
-            .item_id
-            .as_deref()
-            .map(|item| store::item_by_id(&tx, item))
-            .transpose()?
-            .flatten()
-        else {
-            return Ok(false);
-        };
-        if row.base_version.is_none_or(|base| base >= held.version) {
-            return Ok(false);
-        }
-        // With its base gone, nothing tells a property it left out from one
-        // added since, so it goes as a merge and clears only what it names.
-        store::merge_properties(&tx, id)?;
-        store::move_edit_printed(&tx, id, held.version, None, held.fingerprint().as_deref())?;
-        store::release(&tx, id)?;
-        hydrate::lay_queue_over(
-            &tx,
-            &crate::catalog::load(&tx)?,
-            &store::whole_edge_types(&tx)?,
-            self.credential().as_deref(),
-        )?;
-        tx.commit()?;
-        Ok(true)
-    }
-
     /// Only terminal verdicts go: a `blocked` or `dead` row may still be released, and a refused write that carried content stays until discarded.
     pub fn forget_answered(&self) -> Result<usize> {
         self.lock.refuse_unless_writer()?;

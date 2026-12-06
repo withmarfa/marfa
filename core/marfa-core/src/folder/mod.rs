@@ -1,4 +1,5 @@
 mod answered;
+pub(crate) mod bases;
 mod beneath;
 mod default_edges;
 mod disk;
@@ -40,6 +41,7 @@ mod usage;
 mod walk;
 pub use beneath::BeneathReport;
 pub use drain::Drained;
+pub(crate) use drain::hold_unproven_edit;
 pub(crate) use first::waiting;
 pub use first::{FirstSync, Synced};
 pub(crate) use paused::paused;
@@ -363,6 +365,10 @@ impl Flagged {
             let held_back = held.starts_with(state::EDGES_WAITING)
                 && reason.contains(crate::store::ITEM_BEING_REMOVED);
             (if held_back { "waiting" } else { "edges" }, reason)
+        } else if let Some(reason) = held.strip_prefix(state::UNPROVEN) {
+            ("unproven", reason)
+        } else if let Some(reason) = held.strip_prefix(state::JUDGING) {
+            ("judging", reason)
         } else if let Some(words) = over_limit_words(held) {
             return Flagged {
                 path: path.to_string(),
@@ -1523,6 +1529,7 @@ impl Folder {
             named: named.cloned(),
             bytes: false,
             blob: bound.and_then(|bound| bound.blob.clone()),
+            bases: bound.map(|bound| bound.bases.clone()),
         };
         self.bind_scanned(file, item_id, (links, embeds), lines, kept)
     }
@@ -1614,6 +1621,8 @@ struct Kept {
     named: Option<(String, Option<Value>)>,
     bytes: bool,
     blob: Option<String>,
+    /// None for a new binding.
+    bases: Option<bases::Bases>,
 }
 
 fn blank(value: &Value) -> bool {

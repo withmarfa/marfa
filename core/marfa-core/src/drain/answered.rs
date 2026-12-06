@@ -190,6 +190,10 @@ impl Walk<'_> {
         if settled.verdict.is_none() || credential_block {
             self.waiting.insert(row.id.clone());
         }
+        for id in &settled.withdrawn {
+            self.answers.insert(id.clone(), Some(Verdict::Blocked));
+            self.waiting.insert(id.clone());
+        }
         for (other, verdict, reason) in &settled.also {
             self.answers.insert(other.id.clone(), Some(*verdict));
             if *verdict == Verdict::Blocked {

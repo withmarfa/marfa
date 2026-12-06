@@ -187,10 +187,6 @@ fn a_reading_handle_is_refused_at_every_write_door() {
                 .release_reason_report(BlockedReason::KeySpent)
                 .unwrap_err(),
         ),
-        (
-            "rebase_on_held",
-            reader.rebase_on_held("blocked").unwrap_err(),
-        ),
         ("withdraw", reader.withdraw("blocked").unwrap_err()),
         (
             "withdraw_alone",

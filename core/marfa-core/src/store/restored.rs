@@ -567,6 +567,22 @@ fn receipts_where(
         .collect()
 }
 
+/// What the server answered a write: its receipt, with the body the write sent.
+pub(crate) fn answer_of(
+    conn: &Connection,
+    write_id: &str,
+) -> Result<Option<(Receipt, Option<String>)>, CoreError> {
+    let Some(receipt) = receipts_where(conn, "WHERE write_id = ?1", [write_id])?.pop() else {
+        return Ok(None);
+    };
+    let body = conn.query_row_cached(
+        "SELECT body FROM answer_receipts WHERE write_id = ?1",
+        [write_id],
+        |row| row.get(0),
+    )?;
+    Ok(Some((receipt, body)))
+}
+
 /// This device's answered writes to an item in the last 30 days, earliest first, shown by an event or not.
 pub(crate) fn item_receipts(conn: &Connection, id: &str) -> Result<Vec<Receipt>, CoreError> {
     receipts_where(

@@ -1401,7 +1401,6 @@ export interface PushReport {
     waiting: string | null;
   } | null;
   drain: DrainReport & {
-    rebased: number;
     gave_way: number;
   };
   catch_up: {

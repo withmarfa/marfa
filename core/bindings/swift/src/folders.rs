@@ -257,8 +257,6 @@ pub struct FolderPass {
     pub settings: SettingsFileOutcome,
     pub scan: FolderScan,
     pub drain: DrainReport,
-    /// Edits written from a version the server no longer holds, sent again.
-    pub rebased: u64,
     /// Placements another machine made first, followed instead.
     pub gave_way: u64,
     /// `None` where the catch-up failed after the copy expired, leaving nothing to pull from.
@@ -1087,7 +1085,6 @@ fn pass_of(
             unwritten: settings.unwritten,
         },
         scan: scan_of(scan),
-        rebased: drain.rebased as u64,
         gave_way: drain.gave_way as u64,
         drain: drained(drain.report)?,
         pull: pull.map(pull_of),

@@ -1584,9 +1584,6 @@ fn drain_lines(folder: &Folder, drained: &marfa_core::Drained) -> Vec<String> {
     }
     lines.extend(output::folder_stopped(&drained.report));
     lines.extend(output::folder_unclaimed(&drained.report));
-    if drained.rebased > 0 {
-        lines.push(rebased_line(drained.rebased));
-    }
     if drained.gave_way > 0 {
         lines.push(gave_way_line(drained.gave_way));
     }
@@ -1700,12 +1697,6 @@ fn send(
     Printer { json }.value(&answer)
 }
 
-pub fn rebased_line(rebased: usize) -> String {
-    format!(
-        "{rebased} edit(s) written from a version the server no longer holds, sent again on the version this copy holds"
-    )
-}
-
 pub fn gave_way_line(gave_way: usize) -> String {
     format!("{gave_way} placement(s) another machine made first, followed instead")
 }
@@ -1802,6 +1793,11 @@ pub fn flagged_lines(flagged: &[marfa_core::folder::Flagged]) -> Vec<String> {
                 printable(&file.reason)
             ),
             "behind" => format!("{}: {}", printable(&file.path), printable(&file.reason)),
+            "unproven" | "judging" => format!(
+                "{} is held, not sent: {}",
+                printable(&file.path),
+                printable(&file.reason)
+            ),
             "edges" => format!(
                 "{} is left as written: {}",
                 printable(&file.path),

@@ -598,7 +598,9 @@ CREATE TABLE IF NOT EXISTS folder_files (
   seen_at TEXT NOT NULL,
   -- The file items the body's embeds named, apart from `links`, since only
   -- an embed new to the body attaches its file. Null where never recorded.
-  embeds TEXT
+  embeds TEXT,
+  -- The versions the file's buffer can be based on; null until seeded.
+  bases TEXT
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS folder_files_item ON folder_files (item_id);
 

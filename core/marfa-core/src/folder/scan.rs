@@ -2301,6 +2301,15 @@ impl Folder {
                 }
                 taken.insert(item.id.clone());
                 let blob = bytes_of(&item, catalog).map(str::to_string);
+                let held = super::bases::Generation {
+                    read_back: true,
+                    bytes: Some(file.hash.clone()),
+                    ..super::bases::Generation::written(
+                        item.version,
+                        super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?,
+                        carries_frontmatter(&file.path).then_some(item.version),
+                    )
+                };
                 claims[at] = Some(Claim {
                     item_id: item.id.clone(),
                     bound: Some(state::Bound {
@@ -2318,6 +2327,7 @@ impl Folder {
                         held: None,
                         own: None,
                         writes: state::Writes::default(),
+                        bases: super::bases::Bases::of(held),
                     }),
                 });
                 break;

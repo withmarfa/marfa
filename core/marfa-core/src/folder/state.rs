@@ -29,6 +29,7 @@ pub struct Bound {
     pub held: Option<String>,
     pub own: Option<OwnBase>,
     pub writes: Writes,
+    pub bases: super::bases::Bases,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -184,6 +185,13 @@ impl Bound {
         Some(name(agreed) == name(blob))
     }
 
+    /// folder-files/unproven-state-kept: never deleted, moved or renamed for its file.
+    pub fn unproven(&self) -> bool {
+        self.held
+            .as_deref()
+            .is_some_and(|held| held.starts_with(UNPROVEN) || held.starts_with(JUDGING))
+    }
+
     pub fn spent(&self) -> Option<i64> {
         self.writes
             .queued
@@ -289,8 +297,8 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
     let before = bound_at(conn, &bound.path)?;
     crate::store::pin(conn, &bound.item_id)?;
     conn.execute_cached(
-        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, seen_at, embeds)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        "INSERT INTO folder_files (path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, seen_at, embeds, bases)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (path) DO UPDATE SET
            item_id = excluded.item_id,
            identity = excluded.identity,
@@ -305,7 +313,8 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
            presentation = excluded.presentation,
            blob = excluded.blob,
            seen_at = excluded.seen_at,
-           embeds = excluded.embeds",
+           embeds = excluded.embeds,
+           bases = excluded.bases",
         params![
             bound.path,
             bound.item_id,
@@ -324,7 +333,8 @@ pub fn bind(conn: &Connection, bound: &Bound) -> Result<(), CoreError> {
             bound.presentation.as_ref().map(serde_json::to_string).transpose().map_err(|error| CoreError::Store(error.to_string()))?,
             bound.blob,
             now_iso(),
-            serde_json::to_string(&bound.embeds).unwrap_or_else(|_| "[]".into())
+            serde_json::to_string(&bound.embeds).unwrap_or_else(|_| "[]".into()),
+            bases_column(&bound.bases)
         ],
     )?;
     if let Some(before) = before {
@@ -696,7 +706,7 @@ pub fn release_edge_end(conn: &Connection, id: &str, made: bool) -> Result<(), C
 }
 
 /// In the order `read_bound` reads and `bindings` digests; `seen_at` is left out because every scan rewrites it.
-const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, embeds";
+const BOUND_COLUMNS: &str = "path, item_id, identity, content_hash, written_hash, links, edge_lines, edit_line, held, own, writes, presentation, blob, embeds, bases";
 
 pub fn bound_at(conn: &Connection, path: &str) -> Result<Option<Bound>, CoreError> {
     Ok(conn
@@ -785,6 +795,20 @@ pub fn bound_awaiting(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
         "WHERE json_valid(writes) AND json_array_length(writes, '$.queued') > 0",
         [],
     )
+}
+
+/// Bindings with a send not yet answered, or a write queued from their file.
+pub fn bound_sending(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    bound_where(
+        conn,
+        "WHERE instr(bases, '\"kind\":\"sent\"') > 0
+           OR (json_valid(writes) AND json_array_length(writes, '$.queued') > 0)",
+        [],
+    )
+}
+
+pub fn bound_unseeded(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    bound_where(conn, "WHERE bases IS NULL", [])
 }
 
 pub fn bound_with_identity(conn: &Connection, identity: &str) -> Result<Vec<Bound>, CoreError> {
@@ -884,8 +908,21 @@ fn read_bound(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bound> {
             .get::<_, Option<String>>(9)?
             .and_then(|own| serde_json::from_str(&own).ok()),
         writes: recorded(row, 10, &path)?,
+        // Unreadable, the binding is seeded again from the copy.
+        bases: row
+            .get::<_, Option<String>>(14)?
+            .and_then(|bases| serde_json::from_str(&bases).ok())
+            .unwrap_or_default(),
         path,
     })
+}
+
+/// An unseeded record stays NULL, so the upgrade's seeding finds it.
+pub(super) fn bases_column(bases: &super::bases::Bases) -> Option<String> {
+    bases
+        .seeded
+        .then(|| serde_json::to_string(bases).ok())
+        .flatten()
 }
 
 /// Read as empty, a record of lines would leave a taken-out line's edge on the server, and one of writes would drop a refusal.
@@ -917,6 +954,10 @@ pub(crate) fn unreadable_record(conn: &Connection) -> Result<Option<String>, Cor
 }
 
 pub const REFUSED: &str = "refused: ";
+/// folder-documents/version-buffer-identified
+pub const UNPROVEN: &str = "unproven: ";
+/// folder-documents/version-ancestor-unproven: kept from the pull until it is judged.
+pub const JUDGING: &str = "judging: ";
 pub const UNREADABLE: &str = "unreadable: ";
 pub const EDGES: &str = "edges: ";
 pub const EDGES_WAITING: &str = "edges, waiting: ";
@@ -1168,7 +1209,7 @@ pub fn record_digest(conn: &Connection) -> Result<[u8; 32], CoreError> {
         Ok(())
     };
     take(
-        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, held, own, writes FROM folder_files ORDER BY path",
+        "SELECT path, item_id, identity, content_hash, presentation, blob, written_hash, links, edge_lines, edit_line, held, own, writes, bases FROM folder_files ORDER BY path",
         &[],
     )?;
     take(

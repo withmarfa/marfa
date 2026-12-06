@@ -489,6 +489,8 @@ pub(super) struct Settled {
     pub(super) joined: Vec<DrainVerdict>,
     pub(super) again: bool,
     pub(super) bytes_again: bool,
+    /// Unsent writes taken out of the queue with this answer, which the pass must not send.
+    pub(super) withdrawn: Vec<String>,
 }
 
 impl Settled {
@@ -520,6 +522,7 @@ impl Settled {
             joined: Vec::new(),
             again: false,
             bytes_again: false,
+            withdrawn: Vec::new(),
         }
     }
 }
@@ -1109,9 +1112,18 @@ pub(super) fn settle(
             if reason == crate::recovery::BLOCKED {
                 crate::recovery::blocked(&tx, row)?;
             }
+            let withdrawn = if reason == BlockedReason::AncestorUnavailable
+                && row.kind == WriteKind::UpdateItem
+                && store::meta_get(&tx, crate::folder::settings_file::META_FOLDER)?.is_some()
+            {
+                crate::folder::hold_unproven_edit(&tx, row)?
+            } else {
+                Vec::new()
+            };
             tx.commit()?;
             Ok(Settled {
                 stops_the_drain: matches!(class, Classified::BlockQueue(_)),
+                withdrawn,
                 ..Settled::plain(
                     Some(Verdict::Blocked),
                     Some(reason.as_str().into()),

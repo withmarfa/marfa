@@ -1785,6 +1785,7 @@ pub(in crate::folder) mod tests {
                     held: None,
                     own: None,
                     writes: Default::default(),
+                    bases: Default::default(),
                 },
             )
             .unwrap();
@@ -2088,6 +2089,7 @@ pub(in crate::folder) mod tests {
                     held: None,
                     own: None,
                     writes: Default::default(),
+                    bases: Default::default(),
                 },
             )
             .unwrap();

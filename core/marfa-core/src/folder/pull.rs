@@ -1,3 +1,4 @@
+use super::bases::{self, Bases, Generation, Since};
 use super::selective::{Pick, Selection};
 use super::{
     ATTACHMENT_EDGE, Among, BoundFiles, Catalog, CoreError, EdgeTypes, FOLDER_TYPE, Flagged,
@@ -46,6 +47,23 @@ fn ends_the_folder_pass(error: &CoreError) -> bool {
 struct Renaming<'a> {
     reserved: HashMap<String, Vec<crate::model::Edge>>,
     lists: &'a Lists,
+}
+
+fn only_its_line_differs(
+    bound: &state::Bound,
+    written: Option<&document::Presentation>,
+    rendering: &Rendering<'_>,
+) -> bool {
+    match (&bound.presentation, written) {
+        (Some(was), Some(written)) => was
+            .clone()
+            .with(fields::VERSION_FIELD, None)
+            .agrees(
+                &written.clone().with(fields::VERSION_FIELD, None),
+                rendering.edge_types,
+            ),
+        _ => false,
+    }
 }
 
 fn journaled_for(conn: &rusqlite::Connection, path: &str, item_id: &str) -> Result<bool> {
@@ -1120,7 +1138,7 @@ impl Folder {
                     content_hash: hash.clone(),
                     presentation: presentation.clone(),
                     blob: bytes_of(item, catalog).map(str::to_string),
-                    written_hash: Some(hash),
+                    written_hash: Some(hash.clone()),
                     links: wrote.0,
                     embeds: wrote.1,
                     lines,
@@ -1128,6 +1146,23 @@ impl Folder {
                     held: None,
                     own,
                     writes: state::Writes::default(),
+                    bases: {
+                        let mut bases = Bases::fresh();
+                        bases.add_written(
+                            Generation {
+                                bytes: Some(hash),
+                                read_back: true,
+                                own: Some(fields::Own::of(item)),
+                                ..Generation::written(
+                                    item.version,
+                                    bases::print_at(&conn, &item.id, item.version)?,
+                                    carries_frontmatter(Path::new(&want)).then_some(item.version),
+                                )
+                            },
+                            Since::Nothing,
+                        );
+                        bases
+                    },
                 },
             )?;
             state::journal_clear(&conn, &want, &item.id)?;
@@ -1139,9 +1174,10 @@ impl Folder {
         }
         if in_place && let Some(bound) = bound {
             let found = self.found_as_written(item, bound, Found::InPlace(&hash), rendering)?;
+            let left = self.left_in_place(item, found.as_ref().unwrap_or(bound), &hash)?;
             return self.stay(
                 item,
-                found.as_ref().unwrap_or(bound),
+                left.as_ref().or(found.as_ref()).unwrap_or(bound),
                 &want,
                 rendering,
                 withheld,
@@ -1170,6 +1206,39 @@ impl Folder {
                 edit_line = Some(edit_line.unwrap_or(0).max(item.version));
             }
         }
+        let mut bases = bound
+            .as_ref()
+            .map_or_else(Bases::fresh, |bound| bound.bases.clone());
+        let line = carries_frontmatter(Path::new(&want)).then_some(item.version);
+        if !waiting.is_empty() && !bases.lift_waiting(line) {
+            let last = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
+                .into_iter()
+                .filter(|write| waiting.contains(&write.id))
+                .last();
+            if let Some(last) = last {
+                bases.add_sent(Generation::sent(&last.id, item.version, line, true), None);
+            }
+        }
+        let since = match bound {
+            Some(bound) if bound.content_hash == hash => Since::Nothing,
+            Some(bound) if only_its_line_differs(bound, presentation.as_ref(), rendering) => {
+                Since::Line
+            }
+            _ => Since::Content,
+        };
+        bases.add_written(
+            Generation {
+                bytes: Some(hash.clone()),
+                read_back: true,
+                own: Some(fields::Own::of(item)),
+                ..Generation::written(
+                    item.version,
+                    bases::print_at(&*self.core.conn()?, &item.id, item.version)?,
+                    line,
+                )
+            },
+            since,
+        );
         let binding = |identity: Option<String>| state::Bound {
             path: want.clone(),
             item_id: item.id.clone(),
@@ -1188,6 +1257,7 @@ impl Folder {
                 landing: None,
                 ..writes.clone()
             },
+            bases: bases.clone(),
         };
         let before = state::bound_at(&*self.core.conn()?, &want)?;
         let over = bound
@@ -2239,12 +2309,67 @@ impl Folder {
             return Ok(None);
         };
         rendering.context.borrow().check(&*self.core.conn()?)?;
+        let mut bases = bound.bases.clone();
+        bases.add_written(
+            Generation {
+                bytes: Some(bound.content_hash.clone()),
+                read_back: true,
+                own: (line == item.version).then(|| fields::Own::of(item)),
+                ..Generation::written(
+                    line,
+                    bases::print_at(&*self.core.conn()?, &item.id, line)?,
+                    document.then_some(line),
+                )
+            },
+            Since::Nothing,
+        );
         let recorded = state::Bound {
             written_hash: Some(bound.content_hash.clone()),
             own: document.then(|| fields::OwnBase::written(None, line, fields::Own::of(item))),
+            bases,
             ..bound.clone()
         };
         state::bind(&*self.core.conn()?, &recorded)?;
+        Ok(Some(recorded))
+    }
+
+    /// folder-documents/version-only-pull: the version a file left as it is now stands for.
+    fn left_in_place(
+        &self,
+        item: &Item,
+        bound: &state::Bound,
+        rendered: &str,
+    ) -> Result<Option<state::Bound>> {
+        let line = if !carries_frontmatter(Path::new(&bound.path)) {
+            None
+        } else if bound.content_hash == rendered {
+            Some(item.version)
+        } else {
+            bound
+                .presentation
+                .as_ref()
+                .and_then(|shown| line_of(shown.front()))
+        };
+        let conn = self.core.conn()?;
+        let print = bases::print_at(&conn, &item.id, item.version)?;
+        if bound.held.is_some()
+            || bound.bases.last_known().is_some_and(|known| {
+                known.version == item.version && known.fingerprint == print && known.line == line
+            })
+        {
+            return Ok(None);
+        }
+        let mut recorded = bound.clone();
+        recorded.bases.add_written(
+            Generation {
+                bytes: Some(bound.content_hash.clone()),
+                read_back: true,
+                own: Some(fields::Own::of(item)),
+                ..Generation::written(item.version, print, line)
+            },
+            Since::Nothing,
+        );
+        state::bind(&conn, &recorded)?;
         Ok(Some(recorded))
     }
 
@@ -2719,6 +2844,7 @@ mod tests {
                     held: None,
                     own: None,
                     writes: state::Writes::default(),
+                    bases: Default::default(),
                 };
                 state::bind(&conn, &bound).unwrap();
                 (store::item_by_id(&conn, "note").unwrap().unwrap(), bound)
