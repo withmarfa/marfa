@@ -45002,8 +45002,8 @@ export interface operations {
                 };
             };
             /**
-             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
-             *     - `type_in_use`: with `remove_data`, something outside the app's namespaces names one of its types.
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
+             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
              *     - `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.
              *
