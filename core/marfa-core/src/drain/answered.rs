@@ -1,5 +1,6 @@
 use super::classify::{
-    Classified, classify, not_the_writes, put_verdict, refine, refused_when_moved, tell,
+    Classified, classify, failure_of, not_the_writes, print_unfilled, put_verdict, refine,
+    refused_when_moved, tell,
 };
 use super::ends::ends_taking_an_answer;
 use super::outgoing::Sent;
@@ -25,7 +26,53 @@ impl Walk<'_> {
         if let Ok(answer) = &sent.answer {
             pass.report.waited(answer.retry_after_seconds);
         }
-        let class = if sent.applied {
+        let kept = if sent.applied {
+            None
+        } else {
+            crate::kept_rows::answered(pass.core, row, &sent.answer)?
+        };
+        if let Some(kept) = kept {
+            let verdict = match kept {
+                crate::kept_rows::Answered::Done => Verdict::Accepted,
+                crate::kept_rows::Answered::Blocked => Verdict::Blocked,
+            };
+            self.answers.insert(row.id.clone(), Some(verdict));
+            pass.report.answered += 1;
+            return Ok(Err(Flow::Next));
+        }
+        if !sent.applied && print_unfilled(&*pass.core.conn()?, row, &sent.answer)? {
+            let mut conn = pass.core.conn()?;
+            let tx = conn.transaction()?;
+            // The server keeps the refusal under the key it was sent with.
+            crate::row_writes::spend_key(&tx, &row.id)?;
+            store::mark_unsent(&tx, &row.id)?;
+            store::note_last_failure(&tx, &row.id, &failure_of(&sent.answer))?;
+            tx.commit()?;
+            drop(conn);
+            self.postpone(pass, &row.id);
+            return Ok(Err(Flow::Next));
+        }
+        let recovered = if sent.applied {
+            crate::recovery::Answered::Ordinary
+        } else {
+            crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)?
+        };
+        match recovered {
+            crate::recovery::Answered::Again => {
+                self.postpone(pass, &row.id);
+                return Ok(Err(Flow::Next));
+            }
+            crate::recovery::Answered::Copied => {
+                self.answers
+                    .insert(row.id.clone(), Some(Verdict::Conflicted));
+                pass.report.answered += 1;
+                return Ok(Err(Flow::Next));
+            }
+            crate::recovery::Answered::Ordinary | crate::recovery::Answered::Blocked => {}
+        }
+        let class = if matches!(recovered, crate::recovery::Answered::Blocked) {
+            Classified::Block(crate::recovery::BLOCKED)
+        } else if sent.applied {
             Classified::Success
         } else {
             let class = refine(

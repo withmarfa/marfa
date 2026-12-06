@@ -58,6 +58,9 @@ pub(super) fn payload_to_send(
     lookups: &mut Lookups,
 ) -> Result<std::result::Result<String, CoreError>> {
     let payload = store::payload_of(&*core.conn()?, &row.id)?;
+    if matches!(row.kind, WriteKind::UpdateItem | WriteKind::UpdateEdge) {
+        return Ok(Ok(named_fingerprint(core, row, payload)?));
+    }
     if row.kind != WriteKind::CreateItem {
         return Ok(Ok(payload));
     }
@@ -110,6 +113,30 @@ pub(super) fn payload_to_send(
         store::set_unsent_payload(&*core.conn()?, &row.id, &decided)?;
     }
     Ok(Ok(decided))
+}
+
+// `device/write-names-fingerprint`: the fingerprint goes beside the version the body names, and is
+// kept in the body so a send again under the key sends the same request.
+fn named_fingerprint(core: &Core, row: &QueuedWrite, payload: String) -> Result<String> {
+    let conn = core.conn()?;
+    let Some(fingerprint) = store::base_fingerprint(&conn, &row.id)? else {
+        return Ok(payload);
+    };
+    let mut body: serde_json::Value = serde_json::from_str(&payload)?;
+    let Some(object) = body.as_object_mut() else {
+        return Ok(payload);
+    };
+    let named = object.get("version").and_then(serde_json::Value::as_i64);
+    if named.is_none() || named != row.base_version || object.contains_key("fingerprint") {
+        return Ok(payload);
+    }
+    if !store::unsent(&conn, &row.id)? {
+        return Ok(payload);
+    }
+    object.insert("fingerprint".into(), fingerprint.into());
+    let decided = body.to_string();
+    store::set_unsent_payload(&conn, &row.id, &decided)?;
+    Ok(decided)
 }
 
 // The source the server stamps a write naming none with (`items/source-own`), as `GET /keys/current` answers it.

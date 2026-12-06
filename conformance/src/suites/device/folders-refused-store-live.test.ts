@@ -19,7 +19,7 @@ import {
   trackFolder,
   trackItem,
 } from "../../utils/setup.js";
-import { requireBinary } from "./harness.js";
+import { asStoreBeforeFingerprints, requireBinary } from "./harness.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
 const WAIT = { timeout: 30_000, interval: 100 };
@@ -919,6 +919,7 @@ it("leaves a refused store whose record of its files is of another shape, and sa
 
 /** Gives the folder's store the shape release 0.0.111 made, schema version 11; callers must first close every writer. */
 function asSchema11(folder: CliFolder): void {
+  asStoreBeforeFingerprints(folder.store);
   const db = new DatabaseSync(folder.store);
   try {
     db.exec(`

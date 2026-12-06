@@ -71,9 +71,14 @@ pub fn readdress_edge_writes(
             body["version"] = Value::from(1);
             payload = body.to_string();
         }
+        let fingerprint = match base {
+            Some(version) => super::restored::fingerprint_at(conn, Subject::Edge, to, version)?,
+            None => None,
+        };
         conn.execute_cached(
-            "UPDATE queue SET edge_id = ?2, base_version = ?3, payload = ?4 WHERE id = ?1",
-            params![row.id, to, base, payload],
+            "UPDATE queue SET edge_id = ?2, base_version = ?3, payload = ?4, base_fingerprint = ?5
+              WHERE id = ?1",
+            params![row.id, to, base, payload, fingerprint],
         )?;
     }
     Ok(!waiting.is_empty())
@@ -202,7 +207,7 @@ fn retain_cleared(body: &mut Map<String, Value>, keep: impl Fn(&str) -> bool) {
     }
 }
 
-fn lay_write(
+pub(super) fn lay_write(
     conn: &Connection,
     item: &mut Item,
     tags: &mut Vec<String>,
@@ -460,6 +465,20 @@ pub fn move_edit(
     version: i64,
     onto: Option<&Map<String, Value>>,
 ) -> Result<(), CoreError> {
+    move_edit_printed(conn, id, version, onto, None)
+}
+
+/// `move_edit` onto a version whose fingerprint the caller holds, such as the one an answer gave.
+pub fn move_edit_printed(
+    conn: &Connection,
+    id: &str,
+    version: i64,
+    onto: Option<&Map<String, Value>>,
+    print: Option<&str>,
+) -> Result<(), CoreError> {
+    let Some(print) = moved_print(conn, id, version, print)? else {
+        return Ok(());
+    };
     if let Some(read) = read_of(conn, id)? {
         let read: Value = serde_json::from_str(&read)?;
         let mut body: Value = serde_json::from_str(&payload_of(conn, id)?)?;
@@ -489,7 +508,7 @@ pub fn move_edit(
             params![id, body.to_string()],
         )?;
     }
-    rebase(conn, id, version)
+    rebase_onto(conn, id, version, print)
 }
 
 fn lay_changes(row: &mut Map<String, Value>, sent: &Map<String, Value>, read: &Map<String, Value>) {
@@ -545,17 +564,77 @@ pub fn merge_properties(conn: &Connection, id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The payload and the column both move, so the queue reports what was sent.
-pub fn rebase(conn: &Connection, id: &str, version: i64) -> Result<(), CoreError> {
+/// The payload and the column both move, so the queue reports what was sent. `print` is the fingerprint of `version` where the caller holds it.
+pub fn rebase(
+    conn: &Connection,
+    id: &str,
+    version: i64,
+    print: Option<&str>,
+) -> Result<(), CoreError> {
+    match moved_print(conn, id, version, print)? {
+        Some(print) => rebase_onto(conn, id, version, print),
+        None => Ok(()),
+    }
+}
+
+/// The fingerprint a write moved onto `version` names: `Some(None)` moves it naming none, and `None` leaves a folder's write on the base it recorded, which a version-only send would no longer guard. A move back is always made, since the write then names what it read.
+fn moved_print(
+    conn: &Connection,
+    id: &str,
+    version: i64,
+    print: Option<&str>,
+) -> Result<Option<Option<String>>, CoreError> {
+    if let Some(print) = print {
+        return Ok(Some(Some(print.to_string())));
+    }
+    let Some(row) = super::queue::queued_write(conn, id)? else {
+        return Ok(Some(None));
+    };
+    let found = base_fingerprint_of(conn, &row, version)?;
+    if found.is_none()
+        && row.base_version.is_some_and(|base| version > base)
+        && super::queue::base_fingerprint(conn, id)?.is_some()
+        && super::meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(found))
+}
+
+fn rebase_onto(
+    conn: &Connection,
+    id: &str,
+    version: i64,
+    fingerprint: Option<String>,
+) -> Result<(), CoreError> {
     let mut payload: Value = serde_json::from_str(&payload_of(conn, id)?)?;
     if let Some(body) = payload.as_object_mut() {
         body.insert("version".into(), Value::from(version));
+        body.remove("fingerprint");
     }
     conn.execute_cached(
-        "UPDATE queue SET payload = ?2, base_version = ?3 WHERE id = ?1",
-        params![id, payload.to_string(), version],
+        "UPDATE queue SET payload = ?2, base_version = ?3, base_fingerprint = ?4 WHERE id = ?1",
+        params![id, payload.to_string(), version, fingerprint],
     )?;
     Ok(())
+}
+
+fn base_fingerprint_of(
+    conn: &Connection,
+    row: &QueuedWrite,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
+    match row.kind.subject() {
+        Some(Subject::Item) => match row.item_id.as_deref() {
+            Some(item) => super::restored::fingerprint_at(conn, Subject::Item, item, version),
+            None => Ok(None),
+        },
+        Some(Subject::Edge) => match row.edge_id.as_deref() {
+            Some(edge) => super::restored::fingerprint_at(conn, Subject::Edge, edge, version),
+            None => Ok(None),
+        },
+        None => Ok(None),
+    }
 }
 
 pub fn readdress_item_edit(conn: &Connection, id: &str, to: &str) -> Result<(), CoreError> {

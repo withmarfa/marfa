@@ -11,7 +11,7 @@ import {
 } from "../../utils/fresh-server.js";
 import { QUIET_SCHEDULE, quiet } from "../../utils/moved-clock.js";
 import { clientsFor } from "../../utils/own-blob-server.js";
-import { requireBinary } from "./harness.js";
+import { asStoreBeforeRestoredAt, requireBinary } from "./harness.js";
 
 let server: FreshServer;
 let working: MarfaClient;
@@ -394,11 +394,11 @@ describe("a device and the version of a row", () => {
       { op: "put", id: made, values: { count: 1 } },
     ]);
     // The store as the schema before row versions had it.
+    asStoreBeforeRestoredAt(device.store);
     const db = new DatabaseSync(device.store);
     try {
       db.exec(
-        `ALTER TABLE items DROP COLUMN restored_at;
-         ALTER TABLE table_rows DROP COLUMN version;
+        `ALTER TABLE table_rows DROP COLUMN version;
          ALTER TABLE rows_beneath DROP COLUMN version;
          ALTER TABLE rows_laid DROP COLUMN version;
          ALTER TABLE rows_laid DROP COLUMN previous;

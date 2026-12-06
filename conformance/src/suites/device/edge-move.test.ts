@@ -169,6 +169,7 @@ describe("an edit that moves an edge's end", () => {
     expect(JSON.parse(edgeWrites[0]!.body)).toEqual({
       properties: {},
       version: 1,
+      fingerprint: wireEdge(succession).fingerprint,
       to_id: OLDEST,
     });
     const held = value(await device.edgesTo(OLDEST)).filter(
@@ -319,7 +320,7 @@ describe("an edit that moves an edge's end", () => {
     ).toEqual([]);
 
     // The witness: the same edit with a property is queued, and its body
-    // carries the property and the version alone.
+    // carries the property and its base, and no end.
     const edited = value(
       await device.updateEdge(SUCCESSION, {
         properties: { rank: 2 },
@@ -332,7 +333,11 @@ describe("an edit that moves an edge's end", () => {
       value(await device.drain()).verdicts.map((row) => row.verdict),
     ).toEqual(["accepted"]);
     expect(patches().map((request) => JSON.parse(request.body))).toEqual([
-      { properties: { rank: 2 }, version: 1 },
+      {
+        properties: { rank: 2 },
+        version: 1,
+        fingerprint: wireEdge(succession).fingerprint,
+      },
     ]);
   });
 

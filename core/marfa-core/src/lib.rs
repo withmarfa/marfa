@@ -36,6 +36,7 @@ pub mod fault;
 mod file_cache;
 mod files;
 mod filter;
+mod fingerprints;
 pub mod folder;
 mod folder_settings;
 #[cfg(test)]
@@ -50,6 +51,9 @@ mod hydrate_refill_tests;
 mod hydrate_resume_tests;
 mod instance;
 mod item_reads;
+mod kept_rows;
+#[cfg(test)]
+mod kept_rows_tests;
 mod lock;
 mod model;
 #[cfg(test)]
@@ -73,6 +77,9 @@ mod reads_tests;
 mod reclaim;
 #[cfg(test)]
 mod reclaim_tests;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
@@ -88,6 +95,8 @@ mod request_limit_tests;
 mod resend_tests;
 mod restored;
 mod restored_rows;
+#[cfg(test)]
+mod restored_trash_tests;
 mod row_writes;
 mod scaffold;
 #[cfg(test)]
@@ -122,6 +131,8 @@ mod trash_tests;
 #[cfg(test)]
 mod trashed_at_tests;
 mod types;
+#[cfg(test)]
+mod unproven_tests;
 #[cfg(test)]
 mod upload_again_tests;
 #[cfg(test)]

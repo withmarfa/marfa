@@ -34,6 +34,7 @@ pub(super) struct Going {
     pub(super) batched: Vec<QueuedWrite>,
     pub(super) payload: String,
     pub(super) body: serde_json::Value,
+    pub(super) named: super::address::Named,
 }
 
 // `all` and `rows` are the queue as the pass began; `answers` is what it has decided since.

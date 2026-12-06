@@ -64,7 +64,7 @@ impl Op {
         }
     }
 
-    fn printed(&self) -> Value {
+    pub(crate) fn printed(&self) -> Value {
         match self {
             Op::Put { id, values } => json!({ "op": "put", "id": id, "values": values }),
             Op::Patch { id, values } => json!({ "op": "patch", "id": id, "values": values }),
@@ -654,6 +654,41 @@ fn beneath(conn: &Connection, item: &str, table: &str, id: &str) -> Result<Optio
     row.map(unstored).transpose()
 }
 
+/// A row the server held, as the copy keeps it.
+pub(crate) struct ServerRow {
+    pub(crate) values: Map<String, Value>,
+    pub(crate) withheld: bool,
+    pub(crate) version: Option<i64>,
+}
+
+/// The row the server held beneath this device's laid writes: `None` where the copy knows nothing of it, `Some(None)` where the server holds none.
+pub(crate) fn server_held(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<Option<ServerRow>>> {
+    let shown = |held: Held| ServerRow {
+        withheld: !held.withheld.is_empty(),
+        values: held.values,
+        version: held.version,
+    };
+    Ok(match beneath(conn, item, table, id)? {
+        Some(under) => Some(under.map(shown)),
+        None => held_row(conn, item, table, id)?.map(|held| Some(shown(held))),
+    })
+}
+
+/// The row as the copy shows it, and whether a value of it is withheld.
+pub(crate) fn shown_row(
+    conn: &Connection,
+    item: &str,
+    table: &str,
+    id: &str,
+) -> Result<Option<(Map<String, Value>, bool)>> {
+    Ok(held_row(conn, item, table, id)?.map(|held| (held.values, !held.withheld.is_empty())))
+}
+
 /// A body of `None` is a row that is not there.
 type Stored = (Option<String>, Option<String>, Option<String>, Option<i64>);
 
@@ -1001,6 +1036,50 @@ pub(crate) fn keep(conn: &Connection, item: &str, table: &str, ops: &[Op]) -> Re
     }
     put_ahead(conn, &kept, &behind)?;
     Ok(kept)
+}
+
+/// Replaces a kept write's operations, laying what it now sends in the copy.
+pub(crate) fn reshape(conn: &Connection, write: &QueuedWrite, ops: &[Op]) -> Result<()> {
+    if queued_ops(&write.body)? == ops {
+        return Ok(());
+    }
+    let (Some(item), Some(table)) = (write.item_id.as_deref(), write.table.as_deref()) else {
+        return Ok(());
+    };
+    let payload = json!({ "operations": ops.iter().map(Op::printed).collect::<Vec<_>>() });
+    store::set_payload(conn, &write.id, &number::json(&payload))?;
+    // A kept write is laid beneath the writes queued before it, not at its own `seq`.
+    let (seq, at): (i64, String) = match conn
+        .query_row_cached(
+            "SELECT seq, at FROM rows_laid WHERE write_id = ?1 AND batch IS NULL LIMIT 1",
+            [&write.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+    {
+        Some(laid) => laid,
+        None => conn.query_row_cached(
+            "SELECT seq, queued_at FROM queue WHERE id = ?1",
+            [&write.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?,
+    };
+    conn.execute_cached(
+        "INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
+         SELECT item_id, name, id FROM rows_laid WHERE write_id = ?1 AND batch IS NULL",
+        [&write.id],
+    )?;
+    conn.execute_cached(
+        "DELETE FROM rows_laid WHERE write_id = ?1 AND batch IS NULL",
+        [&write.id],
+    )?;
+    for id in record_laid(conn, &write.id, seq, item, table, ops, &at)? {
+        conn.execute_cached(
+            "INSERT OR IGNORE INTO rows_dirty (item_id, name, id) VALUES (?1, ?2, ?3)",
+            params![item, table, id],
+        )?;
+    }
+    Ok(())
 }
 
 /// A drain walks the queue in `seq` order and sends the row writes behind one it sends in the same request.

@@ -60,8 +60,9 @@ function text(hash: Hash, value: string): void {
   hash.update(bytes);
 }
 
-function encode(hash: Hash, value: Exact): void {
-  if (value === null) hash.update("n");
+// Content is fingerprinted as JSON carries it: a key whose value is `undefined` is absent, an element `null`.
+function encode(hash: Hash, value: Exact | undefined): void {
+  if (value === null || value === undefined) hash.update("n");
   else if (value === true) hash.update("t");
   else if (value === false) hash.update("f");
   else if (typeof value === "number" || value instanceof ExactNumber) {
@@ -73,9 +74,11 @@ function encode(hash: Hash, value: Exact): void {
     counted(hash, "a", value.length);
     for (const element of value) encode(hash, element);
   } else {
-    const keys = Object.keys(value).sort((a, b) =>
-      Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")),
-    );
+    const keys = Object.keys(value)
+      .filter((key) => value[key] !== undefined)
+      .sort((a, b) =>
+        Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")),
+      );
     counted(hash, "o", keys.length);
     for (const key of keys) {
       text(hash, key);

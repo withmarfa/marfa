@@ -151,7 +151,8 @@ impl Core {
         // batch is both held for the instance and released by one call.
         let mut instance_changed = HashSet::new();
         for id in &ids {
-            if store::blocked_for(&tx, id, reason)? {
+            // `device/restored-rebased-release-one`: only a release of that write sends it over another writer's change.
+            if store::blocked_for(&tx, id, reason)? && !store::restored::rebased(&tx, id)? {
                 store::release_tracking_instance_changes(&tx, id, &mut instance_changed)?;
             }
         }
@@ -281,7 +282,7 @@ impl Core {
         // With its base gone, nothing tells a property it left out from one
         // added since, so it goes as a merge and clears only what it names.
         store::merge_properties(&tx, id)?;
-        store::move_edit(&tx, id, held.version, None)?;
+        store::move_edit_printed(&tx, id, held.version, None, held.fingerprint().as_deref())?;
         store::release(&tx, id)?;
         hydrate::lay_queue_over(
             &tx,

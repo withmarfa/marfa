@@ -204,6 +204,9 @@ export function scriptFolderWrites(
         return options.reading?.(answer, request) ?? answer;
       },
     ],
+    history: [
+      (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+    ],
     tags: [
       (request) => {
         const standIn = options.tagging?.(request);

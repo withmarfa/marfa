@@ -87,14 +87,25 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
         Some(serde_json::to_string(write.depends_on)?)
     };
     let follows = write_ahead(conn, write)?;
+    let base_fingerprint = match (write.base_version, write.kind.subject()) {
+        (Some(version), Some(Subject::Item)) => match write.item_id {
+            Some(item) => super::restored::fingerprint_at(conn, Subject::Item, item, version)?,
+            None => None,
+        },
+        (Some(version), Some(Subject::Edge)) => match write.edge_id {
+            Some(edge) => super::restored::fingerprint_at(conn, Subject::Edge, edge, version)?,
+            None => None,
+        },
+        _ => None,
+    };
     conn.execute_cached(
         "INSERT INTO queue (
              id, kind, item_id, to_id, edge_id, namespace, tag, blob,
              base_version, idempotency_key, payload, depends_on, queued_at,
-             follows, made_for, made_for_origin
+             follows, made_for, made_for_origin, base_fingerprint
          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
              (SELECT value FROM meta WHERE key = 'instance_id' AND value <> ''),
-             (SELECT value FROM meta WHERE key = 'writer_origin'))",
+             (SELECT value FROM meta WHERE key = 'writer_origin'), ?15)",
         params![
             id,
             write.kind.as_str(),
@@ -110,6 +121,7 @@ fn insert(conn: &Connection, write: &NewWrite<'_>) -> Result<QueuedWrite, CoreEr
             depends_on,
             now_iso(),
             follows,
+            base_fingerprint,
         ],
     )?;
     queued_write(conn, &id)?.ok_or_else(|| CoreError::Store("the queued write vanished".into()))
@@ -723,4 +735,51 @@ pub fn untaken_create_for_edge(conn: &Connection, edge_id: &str) -> Result<Vec<S
         }
     }
     Ok(creates)
+}
+
+pub(crate) fn base_fingerprint(conn: &Connection, id: &str) -> Result<Option<String>, CoreError> {
+    Ok(conn
+        .query_row_cached(
+            "SELECT base_fingerprint FROM queue WHERE id = ?1",
+            [id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// Sets the fingerprint a write names beside its base version, where the caller holds the base itself.
+pub(crate) fn set_base_fingerprint(
+    conn: &Connection,
+    id: &str,
+    fingerprint: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET base_fingerprint = ?2 WHERE id = ?1",
+        params![id, fingerprint],
+    )?;
+    Ok(())
+}
+
+/// Sets the base a blocked write names on its next release, which sends it under a fresh key.
+pub(crate) fn set_base(
+    conn: &Connection,
+    id: &str,
+    version: i64,
+    fingerprint: Option<&str>,
+) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET base_version = ?2, base_fingerprint = ?3 WHERE id = ?1",
+        params![id, version, fingerprint],
+    )?;
+    Ok(())
+}
+
+/// Sets the body a blocked write sends on its next release, under a fresh key.
+pub(crate) fn set_payload(conn: &Connection, id: &str, payload: &str) -> Result<(), CoreError> {
+    conn.execute_cached(
+        "UPDATE queue SET payload = ?2 WHERE id = ?1",
+        params![id, payload],
+    )?;
+    Ok(())
 }

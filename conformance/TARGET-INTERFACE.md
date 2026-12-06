@@ -415,6 +415,13 @@ stays because that thing is what it checks.
   file's version, store id and queue before and after the device opens it. No
   command can make an earlier release's store, and the dumps are frozen so that
   the fixture holds a build to what a release wrote.
+- `device/server-restored-fingerprints-live.test.ts` reads the `answer_receipts`
+  and `row_receipts` tables of a device's store, which no command prints: the
+  base and answer a device keeps for each write it sent. It also drops the
+  fingerprint columns and tables of a store its device filled and sets the
+  schema version back to 18 (`asStoreBeforeFingerprints`), so that the next
+  open upgrades a copy a build before fingerprints wrote. No command can make
+  an earlier schema's store.
 - `device/table-row-versions-live.test.ts` removes the row version columns, and
   the later `restored_at` column, from a store its device filled and sets the
   schema version back to 16, so that the next open upgrades a copy a live server

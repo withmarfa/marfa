@@ -518,6 +518,9 @@ fn carry(path: &Path, made: &Path, aside: &Path) -> Result<(), CoreError> {
         _ => None,
     };
     store::raise_queue_seq(&tx, recorded.max(found_top))?;
+    if old.is_some_and(|old| store::version(old).is_ok_and(|found| found < 19)) {
+        store::prove_queued(&tx)?;
+    }
     let carried = kinds(&tx)?;
     let mut whole = read.whole;
     let mut unchecked = Vec::new();

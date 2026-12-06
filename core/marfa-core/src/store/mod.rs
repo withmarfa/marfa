@@ -22,6 +22,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 mod time;
+mod unproven;
 mod unsent;
 mod verdicts;
 mod write_state;
@@ -45,6 +46,7 @@ pub(crate) use removing::*;
 pub use rows::*;
 pub use stamps::*;
 pub use time::*;
+pub(crate) use unproven::prove_queued;
 pub use unsent::*;
 pub use verdicts::*;
 pub use write_state::*;

@@ -13,7 +13,7 @@ pub const SCHEMA: &str = include_str!("../schema.sql");
 
 /// SQLite's `user_version`; a shape change increments it, appends to `SHAPES`
 /// and appends its step to `UPGRADES`.
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 
 pub(super) const OLDEST_UPGRADED: i64 = 11;
 
@@ -25,6 +25,7 @@ pub(super) const UPGRADES: &[&str] = &[
     TRASH_NAMED_KIND,
     ROW_VERSIONS,
     ITEM_RESTORED_AT,
+    FINGERPRINTS,
 ];
 
 // Held rows take no version, which the copy cannot know, and stay for the refill to set aside.
@@ -154,9 +155,101 @@ ALTER TABLE queue ADD COLUMN claim_anchor INTEGER;
 
 const ITEM_RESTORED_AT: &str = "ALTER TABLE items ADD COLUMN restored_at TEXT;";
 
+// A receipt kept before has no fingerprint and an unproven base, and is judged by number and time.
+const FINGERPRINTS: &str = "
+ALTER TABLE answer_receipts ADD COLUMN fingerprint TEXT;
+ALTER TABLE answer_receipts ADD COLUMN kind TEXT;
+ALTER TABLE answer_receipts ADD COLUMN body TEXT;
+ALTER TABLE answer_receipts ADD COLUMN base TEXT CHECK (base IN ('absent', 'proven', 'unproven'));
+ALTER TABLE answer_receipts ADD COLUMN base_version INTEGER;
+ALTER TABLE answer_receipts ADD COLUMN base_fingerprint TEXT;
+ALTER TABLE queue ADD COLUMN base_fingerprint TEXT;
+ALTER TABLE row_receipts RENAME TO row_receipts_before;
+CREATE TABLE row_receipts (
+  write_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  batch TEXT NOT NULL,
+  at TEXT NOT NULL,
+  removal INTEGER NOT NULL CHECK (removal IN (0, 1)),
+  answered_at INTEGER NOT NULL,
+  seen INTEGER NOT NULL DEFAULT 0 CHECK (seen IN (0, 1)),
+  fingerprint TEXT,
+  patch TEXT,
+  ord INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (write_id, id)
+) WITHOUT ROWID;
+INSERT INTO row_receipts (write_id, item_id, name, id, batch, at, removal, answered_at, seen)
+  SELECT write_id, item_id, name, id, batch, at, removal, answered_at, seen FROM row_receipts_before;
+DROP TABLE row_receipts_before;
+CREATE INDEX row_receipts_batch ON row_receipts (batch);
+CREATE INDEX row_receipts_row ON row_receipts (item_id, name, id);
+CREATE INDEX row_receipts_unseen ON row_receipts (seen, answered_at);
+CREATE INDEX row_receipts_answered ON row_receipts (answered_at);
+CREATE TABLE recoveries (
+  write_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  copy TEXT,
+  copy_id TEXT NOT NULL,
+  found_id TEXT,
+  phase TEXT NOT NULL CHECK (
+    phase IN (
+      'kept', 'exact', 'merge', 'copy', 'create', 'refused', 'gone', 'occupied', 'unproven'
+    )
+  ),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  next_base TEXT
+) WITHOUT ROWID;
+CREATE TABLE held_outcomes (
+  item_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  op TEXT NOT NULL CHECK (op IN ('put', 'patch', 'delete')),
+  patch TEXT,
+  fingerprint TEXT,
+  at TEXT NOT NULL,
+  PRIMARY KEY (item_id, name, id)
+) WITHOUT ROWID;
+CREATE TABLE held_states (
+  id TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE held_reaches (
+  from_id TEXT NOT NULL,
+  to_id TEXT NOT NULL,
+  part INTEGER NOT NULL CHECK (part IN (0, 1)),
+  PRIMARY KEY (from_id, to_id, part)
+) WITHOUT ROWID;
+CREATE TABLE row_bases (
+  write_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  fingerprint TEXT,
+  expect TEXT,
+  whole TEXT,
+  partial INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)),
+  rebased INTEGER NOT NULL DEFAULT 0 CHECK (rebased IN (0, 1)),
+  PRIMARY KEY (write_id, id)
+) WITHOUT ROWID;
+DROP TRIGGER queue_rows_gone;
+CREATE TRIGGER queue_rows_gone AFTER DELETE ON queue
+  WHEN OLD.kind = 'write_rows'
+BEGIN
+  DELETE FROM row_bases WHERE write_id = OLD.id;
+  INSERT OR IGNORE INTO rows_dirty (item_id, name, id)
+    SELECT item_id, name, id FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+  DELETE FROM rows_laid WHERE write_id = OLD.id AND batch IS NULL;
+END;
+";
+
 // A column added to `items` is empty on every row held until the row is read again.
 // A folder reads no `restored_at`, and a stale copy would stop its offline scan.
 fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
+    if from < 19 {
+        super::prove_queued(conn)?;
+    }
     if from < 18 && meta_get(conn, crate::folder::settings_file::META_FOLDER)?.is_none() {
         crate::reach::owe_refill(conn)?;
     }
@@ -164,10 +257,15 @@ fn owe_after_upgrade(conn: &Connection, from: i64) -> Result<(), CoreError> {
 }
 
 pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'static str)> {
-    if (15..=SCHEMA_VERSION).contains(&found) {
+    if found == SCHEMA_VERSION {
         Some((&[], ""))
+    } else if (15..SCHEMA_VERSION).contains(&found) {
+        Some((&["base_fingerprint"], ""))
     } else if found == 14 {
-        Some((&["unanswered_sent_at", "claim_anchor"], ""))
+        Some((
+            &["unanswered_sent_at", "claim_anchor", "base_fingerprint"],
+            "",
+        ))
     } else if upgraded(found) {
         Some((
             &[
@@ -177,6 +275,7 @@ pub(crate) fn queue_since(found: i64) -> Option<(&'static [&'static str], &'stat
                 "answered_after_seq",
                 "unanswered_sent_at",
                 "claim_anchor",
+                "base_fingerprint",
             ],
             fill_made_for!(),
         ))

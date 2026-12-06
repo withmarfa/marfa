@@ -329,9 +329,11 @@ describe("where a file sits", () => {
       "a rename sent something other than one change to the file's placement",
     ).toEqual(["PATCH"]);
     expect(sent[0]?.pathname).toMatch(/^\/edges\//);
+    // `device/write-names-fingerprint`: the placement names the fingerprint of the version it read.
     expect(JSON.parse(sent[0]?.body ?? "{}")).toEqual({
       properties: { path: "Done/draft.md" },
       version: 1,
+      fingerprint: expect.stringMatching(/^1:[0-9a-f]{64}$/),
     });
     expect(edges.placements(harness.settings.id).get(id)).toBe("Done/draft.md");
     expect(existsSync(join(harness.dir, "Done", "draft.md"))).toBe(true);
@@ -4286,7 +4288,6 @@ describe("writing", () => {
     const pushed = await harness!.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
     if (!pushed.ok) return;
-
     expect(
       sentUpdates(harness!).map((update) => update.body.version),
       "the edits were not sent again on the version the copy holds, one after the other, once the server said it no longer held the one the file names",

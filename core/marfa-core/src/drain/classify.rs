@@ -220,6 +220,35 @@ fn refine_extension(
     if holds { Classified::Delivered } else { class }
 }
 
+/// A write naming a fingerprint refused where the server holds the version it names with no fingerprint yet: the server is still filling them, so the write goes again as it is.
+pub(super) fn print_unfilled(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+    answer: &std::result::Result<Answer, CoreError>,
+) -> Result<bool> {
+    let Ok(answer) = answer else {
+        return Ok(false);
+    };
+    if answer.status != 409
+        || row.kind.rows()
+        || !matches!(
+            answer.code.as_str(),
+            "ancestor_unavailable" | "version_conflict"
+        )
+        || store::base_fingerprint(conn, &row.id)?.is_none()
+    {
+        return Ok(false);
+    }
+    let body = serde_json::from_str::<serde_json::Value>(&answer.body).unwrap_or_default();
+    Ok(body
+        .pointer("/current/fingerprint")
+        .is_some_and(serde_json::Value::is_null)
+        && body
+            .pointer("/current/version")
+            .and_then(serde_json::Value::as_i64)
+            .is_some_and(|version| Some(version) == row.base_version))
+}
+
 pub(super) fn classify(answer: &std::result::Result<Answer, CoreError>) -> Classified {
     let answer = match answer {
         Ok(answer) => answer,

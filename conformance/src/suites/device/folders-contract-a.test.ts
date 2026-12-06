@@ -1482,6 +1482,9 @@ describe("own-field recovery", () => {
       let refused = false;
       scriptWrites(harness.server, {
         read: [(request) => door.read(request.pathname.split("/").at(-1)!)],
+        history: [
+          (request) => door.versions(request.pathname.split("/").at(-2) ?? ""),
+        ],
         edges: [
           refusal(
             403,
