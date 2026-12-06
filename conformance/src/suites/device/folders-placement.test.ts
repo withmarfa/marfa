@@ -4358,9 +4358,9 @@ describe("writing", () => {
     const now = read(harness!, "Note.md");
     put(harness!, "Note.md", now.replace("as read", "my edit"));
     expect((await harness!.folder.push()).ok).toBe(true);
-    expect(sentUpdates(harness!).map((update) => update.body.version)).toEqual(
-      [2],
-    );
+    expect(sentUpdates(harness!).map((update) => update.body.version)).toEqual([
+      2,
+    ]);
     expect(read(harness!, "Note.md")).toContain("marfa_version: 3");
 
     put(harness!, "Note.md", held.replace("as read", "an old buffer"));
@@ -4372,7 +4372,11 @@ describe("writing", () => {
       "a buffer of a line the record let go went as an edit",
     ).toHaveLength(1);
     expect(
-      pushed.value.scan.flagged.map((file) => [file.path, file.flag, file.reason]),
+      pushed.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(rows.get(id)?.properties.body).toBe("my edit\n");
     expect(read(harness!, "Note.md")).toContain("an old buffer");
@@ -4567,7 +4571,11 @@ describe("writing", () => {
       "a line the folder never wrote into the file went as an edit, though nothing shows what that version held",
     ).toEqual([]);
     expect(
-      pushed.value.scan.flagged.map((file) => [file.path, file.flag, file.reason]),
+      pushed.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(door?.rows.get(id)?.properties.body).toBe("as read\n");
     expect(read(harness, "Note.md")).toContain("my edit");
@@ -4707,10 +4715,14 @@ describe("writing", () => {
     expect(
       sentUpdates(harness)
         .slice(sent)
-        .map((sent) => sent.body.properties?.body),
+        .map((sent) => (sent.body.properties as Record<string, unknown>).body),
     ).toEqual(["mine\n"]);
     expect(
-      more.value.scan.flagged.map((file) => [file.path, file.flag, file.reason]),
+      more.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
       "a buffer of the edit's own line, which the pull wrote content over, can be from before the edit",
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(door!.conflictedCopies()).toEqual([]);
@@ -5327,7 +5339,11 @@ describe("writing", () => {
     expect(more.ok, JSON.stringify(more)).toBe(true);
     if (!more.ok) return;
     expect(
-      more.value.scan.flagged.map((file) => [file.path, file.flag, file.reason]),
+      more.value.scan.flagged.map((file) => [
+        file.path,
+        file.flag,
+        file.reason,
+      ]),
       "a save after an edit that died was based on the line before it",
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(sentUpdates(harness!).slice(sent)).toEqual([]);

@@ -22,6 +22,7 @@ import {
   refusal,
   writeAnswers,
 } from "../../device/marfa-answers.js";
+import type { WireEdgeOptions } from "../../device/marfa-answers.js";
 import { FolderDoor } from "../../device/folder-door.js";
 import { folderHarness, folderItem, scriptWrites } from "./harness.js";
 import type { FolderHarness, FolderItem } from "./harness.js";
@@ -1069,7 +1070,11 @@ describe("remaining document field boundaries", () => {
     const scanned = await harness.folder.scan();
     expect(
       scanned.ok &&
-        scanned.value.flagged.map((file) => [file.path, file.flag, file.reason]),
+        scanned.value.flagged.map((file) => [
+          file.path,
+          file.flag,
+          file.reason,
+        ]),
     ).toEqual([["Base.md", "unproven", "its base is unproven"]]);
     const queue = await harness.folder.device().queue();
     expect(queue.ok, JSON.stringify(queue)).toBe(true);
@@ -1077,9 +1082,78 @@ describe("remaining document field boundaries", () => {
     expect(
       queue.value
         .filter((entry) => entry.kind === "update_item")
-        .map((entry) => (entry.body as { properties: { body?: string } }).properties.body),
+        .map(
+          (entry) =>
+            (entry.body as { properties: { body?: string } }).properties.body,
+        ),
       "a line the copy never held went as an edit",
     ).toEqual(["after\n"]);
+  });
+
+  it("ends the hold on a file once it shows the item as the copy holds it", async () => {
+    const id = "01a00000-0000-7000-8000-000000000ab4";
+    const h = await folderHarness("contract-unproven-adopted", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 3,
+              properties: { title: "Base", body: "before\n" },
+            },
+          },
+        ],
+      },
+    });
+    harness = h;
+    // Adoption waits for every write of the item, its placement included.
+    let placement: WireEdgeOptions | undefined;
+    h.server.answer("POST", "/edges", (request) => {
+      placement = {
+        ...(JSON.parse(request.body) as WireEdgeOptions),
+        version: 1,
+      };
+      return writeAnswers.edge(placement);
+    });
+    h.server.copyAnswer("GET", /^\/edges\/[^/]+$/, () =>
+      placement
+        ? writeAnswers.edge(placement, 200)
+        : refusal(404, "edge_not_found", "No such edge"),
+    );
+    expect((await h.folder.push()).ok).toBe(true);
+    const path = join(h.dir, "Base.md");
+    const ahead = readFileSync(path, "utf8").replace(
+      /^marfa_version:.*\n/m,
+      "marfa_version: 99\n",
+    );
+    const flagged = async () => {
+      const scanned = await h.folder.scan();
+      expect(scanned.ok, JSON.stringify(scanned)).toBe(true);
+      return scanned.ok ? scanned.value.flagged.map((file) => file.flag) : null;
+    };
+    const updates = async () => {
+      const queue = await h.folder.device().queue();
+      expect(queue.ok, JSON.stringify(queue)).toBe(true);
+      return queue.ok
+        ? queue.value
+            .filter((entry) => entry.kind === "update_item")
+            .map((entry) => [
+              entry.base_version,
+              (entry.body as { properties: Record<string, unknown> })
+                .properties,
+            ])
+        : null;
+    };
+    writeFileSync(path, ahead.replace("before", "after"));
+    expect(await flagged()).toEqual(["unproven"]);
+    writeFileSync(path, ahead);
+    expect(await flagged()).toEqual([]);
+    expect(await updates()).toEqual([]);
+    writeFileSync(path, ahead.replace("before", "after"));
+    expect(await flagged()).toEqual([]);
+    expect(await updates(), "the file stayed held").toEqual([
+      [3, { title: "Base", body: "after\n" }],
+    ]);
   });
 
   it("bases an edit from a file with no version line on the version the folder wrote into it", async () => {
