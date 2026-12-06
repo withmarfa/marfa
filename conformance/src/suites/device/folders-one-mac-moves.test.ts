@@ -1029,16 +1029,20 @@ if lib.setattrlist(os.fsencode(sys.argv[1]), ctypes.byref(attrs), ctypes.byref(s
       put(a, "VB.md", read(b, "VB.md").replace("Other.", "Other, returned."));
       const returned = await a.folder.push();
       expect(returned.ok, JSON.stringify(returned)).toBe(true);
-      const titles = sentCreates(a).map(
-        (sent) => (sent.properties as Record<string, unknown>).title,
-      );
+      const titles = sentCreates(a)
+        .filter((sent) => sent.conflicted_copy_of === undefined)
+        .map((sent) => (sent.properties as Record<string, unknown>).title);
       if (kind === SAME_FOLDER) {
         expect(
           titles,
           "a file returned to a directory was made a second item because another directory of its folder had the item's file",
         ).not.toContain("VB");
-        expect(sentUpdates(a).map((sent) => sent.id)).toContain(left.id);
-        expect(idIn(a, "VB.md")).toBe(left.id);
+        // Other bytes than the other directory recorded, so no record proves what it was read from: it is judged against the item and kept as a conflicted copy of it, never sent over it.
+        expect(sentCreates(a).map((sent) => sent.conflicted_copy_of)).toContain(
+          left.id,
+        );
+        expect(sentUpdates(a).map((sent) => sent.id)).not.toContain(left.id);
+        expect(read(a, "VB.md")).toContain("Other, returned.");
       } else {
         expect(titles).toContain("VB");
         expect(idIn(a, "VB.md")).not.toBe(left.id);
