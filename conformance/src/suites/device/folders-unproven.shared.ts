@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { refusal, wireEdge } from "../../device/marfa-answers.js";
-import type { WireEdgeOptions } from "../../device/marfa-answers.js";
+import type {
+  WireEdgeOptions,
+  WireItemOptions,
+} from "../../device/marfa-answers.js";
 import { folderHarness } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
 import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
@@ -56,6 +59,8 @@ export interface RestoredOptions {
   settings?: FolderSettings;
   /** The item's properties at version 3. */
   properties?: Record<string, unknown>;
+  /** Other notes the server holds beside the item. */
+  others?: WireItemOptions[];
 }
 
 /** A folder over a directory another instance wrote: the item is at version 3 with "three", and its history holds 1 and 2. */
@@ -88,6 +93,7 @@ export async function restored(
             },
           },
         },
+        ...(options.others ?? []).map((item) => ({ item })),
       ],
     },
     hydrate: false,

@@ -294,7 +294,7 @@ If the copy holds the item at the version the folder last knew the file as with 
 
 When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals the content of the item the server last gave the copy, a device MUST bind the file to the item at that version and its fingerprint, sending no edit of the item's content.
 
-**Reason:** the content is the same, so nothing is lost and nothing is sent, whatever version the file's line names; content that went from A to B and back to A is adopted at the current version. A file's versioned content is what it represents of the item's `type`, `tier`, `occurred_at` and `properties`, read as a scan reads it, apart from the ID line, the version line and the `executable` property; its tags, links, placement and state are judged on their own. The item compared is the server's, never one a blocked write of the file still shows over it.
+**Reason:** the content is the same, so nothing is lost and nothing is sent, whatever version the file's line names; content that went from A to B and back to A is adopted at the current version. A file's versioned content is what it represents of the item's `type`, `tier`, `occurred_at` and `properties`, read as a scan reads it, apart from the ID line, the version line and the `executable` property; its tags, edge lines, links, placement and state are judged on their own, and those the item lacks are added (`folder-files/unproven-adds-only`). The item compared is the server's, never one a blocked write of the file still shows over it.
 
 **Tests:** `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`, `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`.
 
@@ -321,6 +321,14 @@ When a device keeps a file as a conflicted copy under `folder-files/unproven-dif
 **Reason:** the file still names the original until the copy lands, so a scan that read it as the original's would judge it again and make a second copy; the copy is asked for once (`versions/copy-asked-repeat`).
 
 **Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `device/folders-unproven.test.ts › asks again under a fresh id when the server says the copy's id is another item's`, `device/folders-unproven-restores.test.ts › keeps the copy for a file renamed while it waits, and moves nothing to the bin`, `› makes one copy bound to the person's file after a crash %s`.
+
+### `folder-files/unproven-copy-edges`
+
+When a device binds a file to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST queue the edge lines and links the file holds as edges of the copy, sent after the request for the copy.
+
+**Reason:** the request for the copy carries no edges (`versions/copy-asked-fields`), and the pull writes the file from the copy once it lands, so a line the file holds would otherwise be lost.
+
+**Tests:** `device/folders-unproven-restores.test.ts › adds the edge lines of a judged file the restored item lacks, when it holds %s, and keeps them in the file`.
 
 ### `folder-files/unproven-copy-refused`
 
@@ -396,11 +404,11 @@ When a file a device holds under `folder-files/unproven-held` is moved into anot
 
 ### `folder-files/unproven-adds-only`
 
-When a device binds a file it judged under `folder-files/unproven-same-adopted` or `folder-files/unproven-behind`, a device MUST add only the tags the item lacks and a placement where the item has none in this folder, removing no tag and moving no placement.
+When a device binds a file it judged under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-copy-shared`, a device MUST add only the tags, edge lines and links the file holds that the item lacks and a placement where the item has none in this folder, removing no tag, edge or link and moving no placement.
 
-**Reason:** what the file names may be older than the item, so it adds the person's work without taking another writer's away.
+**Reason:** what the file names may be older than the item, so it adds the person's work without taking another writer's away. A later pull writes the file from the item, so a line the file holds that the item lacks would otherwise be lost.
 
-**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`.
+**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`, `device/folders-unproven-restores.test.ts › adds the edge lines of a judged file the restored item lacks, when it holds %s, and keeps them in the file`.
 
 ### `folder-files/unproven-state-kept`
 

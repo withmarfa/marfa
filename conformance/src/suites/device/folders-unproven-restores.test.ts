@@ -1,14 +1,21 @@
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
-import { refusal } from "../../device/marfa-answers.js";
+import { refusal, wireEdge } from "../../device/marfa-answers.js";
 import type { FolderDoor, DoorItem } from "../../device/folder-door.js";
 import { CONFLICTED_COPY_TAG } from "../../device/folder-door.js";
 import { pastTheGrace } from "../../utils/core-waits.js";
 import { withFault } from "../../utils/device-faults.js";
 import { asStoreBeforeFolderBases } from "./harness.js";
 import type { FolderHarness } from "./harness.js";
-import { read, saveAtomically, sentUpdates } from "./folders.shared.js";
+import {
+  edit,
+  frontOf,
+  read,
+  saveAtomically,
+  sentEdgeWrites,
+  sentUpdates,
+} from "./folders.shared.js";
 import {
   ID,
   copies,
@@ -18,6 +25,9 @@ import {
   restored,
   serveHeld,
 } from "./folders-unproven.shared.js";
+
+const SHELF = "01a00000-0000-7000-8000-0000000c05e1";
+const OTHER = "01a00000-0000-7000-8000-0000000c05e2";
 
 const harnesses: FolderHarness[] = [];
 
@@ -514,4 +524,109 @@ describe("a folder across a restore", () => {
     );
     expect(sentUpdates(harness).map((update) => update.id)).not.toContain(ID);
   });
+
+  it.each([
+    ["the same text, which is adopted", "three\n", false],
+    ["other text, which becomes a copy", "two, restored\n", true],
+  ] as const)(
+    "adds the edge lines of a judged file the restored item lacks, when it holds %s, and keeps them in the file",
+    async (_label, body, differs) => {
+      const made = await restored(
+        `judged-lines-${differs ? "copy" : "adopted"}`,
+        undefined,
+        {
+          others: [
+            { id: SHELF, properties: { title: "Shelf", body: "" } },
+            { id: OTHER, properties: { title: "Other", body: "" } },
+          ],
+        },
+      );
+      const harness = kept(made.harness);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      // Put back to before version 3, so the file's recorded version is gone and the file is judged; the restored item holds an edge the file never showed.
+      made.rows.set(ID, {
+        ...made.rows.get(ID)!,
+        properties: { title: "Note", body },
+        version: 2,
+      });
+      const unshown = {
+        id: "01a00000-0000-7000-8000-0000000c0e01",
+        from_id: ID,
+        to_id: OTHER,
+        edge_type: "about",
+      };
+      made.edges.hold(unshown);
+      harness.items["core.note"]![0]!.item = {
+        id: ID,
+        version: 2,
+        properties: { title: "Note", body },
+        edges: { about: { data: [wireEdge(unshown)], next_cursor: null } },
+      };
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      edit(harness, "Note.md", /marfa_id:/, 'about: ["[[Shelf]]"]\nmarfa_id:');
+      await pushed(harness);
+      const [copy] = copies(harness);
+      expect(copy === undefined, "the judgment was not the one asked for").toBe(
+        !differs,
+      );
+      const judged = differs ? String(copy!.id) : ID;
+      expect(sentUpdates(harness), "the judged file went as an edit").toEqual(
+        [],
+      );
+      // Only the line added, never the edge the file did not show taken away.
+      expect(
+        sentEdgeWrites(harness),
+        "the file's edge line was never sent",
+      ).toEqual([`create ${judged} about ${SHELF}`]);
+      // The server's item changes, and the pull writes the file again from what the server holds.
+      const later = { title: "Note", body: "three\nlater\n" };
+      const row = made.rows.get(judged)!;
+      made.rows.set(judged, {
+        ...row,
+        properties: later,
+        version: row.version + 1,
+      });
+      const served = harness.items["core.note"]!;
+      const own: Record<string, { data: unknown[]; next_cursor: null }> = {};
+      for (const edge of made.edges.edges.values()) {
+        if (edge.from_id !== judged) continue;
+        (own[edge.edge_type ?? "references"] ??= {
+          data: [],
+          next_cursor: null,
+        }).data.push(wireEdge(edge));
+      }
+      const item = {
+        id: judged,
+        version: row.version + 1,
+        properties: later,
+        edges: own,
+      };
+      if (differs) served.push({ item });
+      else served[0]!.item = item;
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      const [name, file] =
+        Object.entries(filesIn(harness)).find(
+          ([, held]) => held.id === judged,
+        ) ?? [];
+      expect(file?.body).toBe("three\nlater\n");
+      expect(
+        frontOf(harness, name!),
+        "the pull wrote the file without its edge line",
+      ).toContain("[[Shelf]]");
+      // The witness: once the file shows an edge, taking its line out removes it.
+      const shown = [...made.edges.edges.values()]
+        .filter((edge) => edge.from_id === judged && edge.edge_type === "about")
+        .map((edge) => `delete ${edge.id}`)
+        .sort();
+      expect(shown).toHaveLength(differs ? 1 : 2);
+      edit(harness, name!, /^about:.*\n(?: {2}- .*\n)*/m, "");
+      await pushed(harness);
+      expect(
+        sentEdgeWrites(harness)
+          .filter((write) => write.startsWith("delete"))
+          .sort(),
+      ).toEqual(shown);
+    },
+  );
 });

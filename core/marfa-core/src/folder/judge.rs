@@ -5,8 +5,9 @@ use super::bases::{Bases, Generation, Since};
 use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
 use super::{
     BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
-    Result, Scanned, Settings, Value, bytes_of, bytes_type, carries_frontmatter, document,
-    executable, fields, identity, is_document, local_admission_refusal, state,
+    Resolver, Result, ScanReport, Scanned, Settings, Value, bytes_of, bytes_type,
+    carries_frontmatter, document, executable, fields, identity, is_document,
+    local_admission_refusal, state,
 };
 use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireSnapshot;
@@ -153,50 +154,101 @@ impl Folder {
         };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judging:{}", bound.path));
+        let judged = |bound_to: &str, queued: bool| -> Result<bool> {
+            Ok(self.queue_judged_edges(&file, bound_to, catalog, edge_types)? || queued)
+        };
         if let Some(item) = &held
             && self.shows(item, &file, catalog, edge_types, names)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
-            return self.bind_judged(
+            return match self.bind_judged(
                 bound,
                 &file,
                 item,
                 (item.version, print),
                 None,
                 (catalog, edge_types, names),
-            );
+            )? {
+                Some(queued) => judged(&item.id, queued),
+                None => Ok(false),
+            };
         }
         if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types, names)? {
-            return match found {
-                Ok(copy) => {
-                    let print =
-                        super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
-                    self.bind_judged(
-                        bound,
-                        &file,
-                        &copy,
-                        (copy.version, print),
-                        Some(bound.item_id.clone()),
-                        (catalog, edge_types, names),
-                    )
-                }
-                Err(()) => self.hold_judged(bound, &file, SAME_AS_COPY).map(|()| false),
+            let Ok(copy) = found else {
+                return self.hold_judged(bound, &file, SAME_AS_COPY).map(|()| false);
+            };
+            let print = super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
+            return match self.bind_judged(
+                bound,
+                &file,
+                &copy,
+                (copy.version, print),
+                Some(bound.item_id.clone()),
+                (catalog, edge_types, names),
+            )? {
+                Some(queued) => judged(&copy.id, queued),
+                None => Ok(false),
             };
         }
         if let Some(item) = &held
             && let Some((version, print)) =
                 self.behind_at(item, &file, catalog, edge_types, names, histories)?
         {
-            return self.bind_judged(
+            return match self.bind_judged(
                 bound,
                 &file,
                 item,
                 (version, Some(print)),
                 None,
                 (catalog, edge_types, names),
-            );
+            )? {
+                Some(queued) => judged(&item.id, queued),
+                None => Ok(false),
+            };
         }
-        self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
+        match self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)? {
+            Some(copy) => judged(&copy, true),
+            None => Ok(false),
+        }
+    }
+
+    /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, removing none, and records them on the binding.
+    fn queue_judged_edges(
+        &self,
+        file: &Scanned,
+        item_id: &str,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<bool> {
+        let Some(bound) = state::bound_at(&*self.core.conn()?, &file.key)? else {
+            return Ok(false);
+        };
+        if bound.item_id != item_id || bound.blob.is_some() || !is_document(&file.path) {
+            return Ok(false);
+        }
+        // Nothing recorded, so every line the file holds only adds.
+        let pending = self.edge_work(file, item_id, Some(&bound));
+        let mut resolver = Resolver::new(&self.core, catalog, &BoundFiles, &crate::NEVER_STOPPED);
+        let names = pending.lookup_names(edge_types);
+        let _ = resolver.prefetch(names.iter().map(String::as_str));
+        let mut queued = Vec::new();
+        let judged = self.queue_edges(
+            &pending,
+            edge_types,
+            catalog,
+            &mut resolver,
+            &mut queued,
+            None,
+        );
+        if let Err(error) = &judged
+            && error.is_copy_wide()
+        {
+            return judged.map(|_| false);
+        }
+        let any = !queued.is_empty();
+        let now = state::copy_moment(&*self.core.conn()?)?;
+        self.record_edges(&pending, judged, queued, &now, &mut ScanReport::default())?;
+        Ok(any)
     }
 
     /// The writes of this binding a blocked or dead verdict left, which judging the file replaces.
@@ -456,7 +508,7 @@ impl Folder {
         Ok(None)
     }
 
-    /// Binds the file to `item` at `at`, a version the server holds with the file's content, and adds what it holds that the item lacks.
+    /// Binds the file to `item` at `at`, a version the server holds with the file's content, and adds the tags and placement it holds that the item lacks. Answers whether it queued a write, or `None` where the file changed and nothing was bound.
     fn bind_judged(
         &self,
         bound: &state::Bound,
@@ -465,7 +517,7 @@ impl Folder {
         at: (i64, Option<String>),
         copy_of: Option<String>,
         (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
-    ) -> Result<bool> {
+    ) -> Result<Option<bool>> {
         let blob = bytes_of(item, catalog).map(str::to_string);
         let lines = if carries_frontmatter(&file.path) && blob.is_none() {
             fields::read(&file.document().front, edge_types)
@@ -484,7 +536,7 @@ impl Folder {
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
-            return Ok(false);
+            return Ok(None);
         }
         let mut writes = state::Writes {
             save: bound.writes.save + 1,
@@ -557,7 +609,7 @@ impl Folder {
             },
         )?;
         tx.commit()?;
-        Ok(queued)
+        Ok(Some(queued))
     }
 
     fn hold_judged(&self, bound: &state::Bound, file: &Scanned, reason: &str) -> Result<()> {
@@ -578,7 +630,7 @@ impl Folder {
         Ok(())
     }
 
-    /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step.
+    /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step. Answers the copy's ID, or `None` where nothing was asked for.
     fn make_copy(
         &self,
         bound: &state::Bound,
@@ -587,7 +639,7 @@ impl Folder {
         settings: &Settings,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
-    ) -> Result<bool> {
+    ) -> Result<Option<String>> {
         let original = bound.item_id.clone();
         let copy_id = uuid::Uuid::now_v7().to_string();
         let bytes_item = bound.blob.is_some()
@@ -623,7 +675,7 @@ impl Folder {
                 }
                 Err(flagged) => {
                     self.hold_judged(bound, file, &flagged.reason)?;
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
         };
@@ -634,7 +686,7 @@ impl Folder {
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
-            return Ok(false);
+            return Ok(None);
         }
         let own = file.line.map(|line| {
             let mut tags = draft.tags.clone();
@@ -709,7 +761,7 @@ impl Folder {
         match made {
             Err(error) if local_admission_refusal(&error) => {
                 self.hold_judged(bound, file, &error.to_string())?;
-                return Ok(false);
+                return Ok(None);
             }
             other => other?,
         };
@@ -717,7 +769,7 @@ impl Folder {
         crate::fault::hold(|| format!("folder-copy-bound:{}", file.key));
         super::landing::crash_if_named(&file.path, "crash-after-copy-bound");
         self.place_copies()?;
-        Ok(true)
+        Ok(Some(copy_id))
     }
 
     /// folder-files/unproven-restore-held: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.

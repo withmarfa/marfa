@@ -1687,90 +1687,103 @@ impl Folder {
             {
                 return judged.map(|_| ());
             }
-            let rejudged = judged.is_ok();
-            if judged.as_ref().is_err_and(removal_holds) {
-                state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
-            }
-            let outcome = judged.unwrap_or_else(|error| lines::Outcome {
-                links: pending.had_links.clone(),
-                embedded: pending.had_embeds.clone(),
-                unattached: pending.had_unattached.clone(),
-                lines: pending.had_lines.clone(),
-                held: Some(format!("{}{error}", state::EDGES_WAITING)),
-                refused: Vec::new(),
-                embeds: Vec::new(),
-                refused_lookups: pending.refused_lookups.clone(),
-                unmatched: false,
-            });
-            report.embeds.extend(
-                outcome
-                    .embeds
-                    .iter()
-                    .map(|reason| embeds::reported(&pending.path, reason.clone())),
-            );
-            let conn = self.core.conn()?;
-            if let Some(bound) = state::bound_at(&conn, &pending.path)? {
-                if let Some(held) = &outcome.held {
-                    report.flagged.push(Flagged::of(&pending.path, held));
-                }
-                let mut writes = bound.writes.clone();
-                writes.rejudge = outcome.held.as_ref().map(|_| {
-                    if outcome.unmatched {
-                        state::Rejudge::Moved(now.clone())
-                    } else {
-                        state::Rejudge::FileChanged
-                    }
-                });
-                writes.refused_lookups = outcome.refused_lookups;
-                writes.unattached = outcome.unattached;
-                let held = outcome.held;
-                let save = writes.save;
-                writes
-                    .queued
-                    .extend(queued.into_iter().map(|id| state::Queued {
-                        id,
-                        save,
-                        line: None,
-                        default: false,
-                    }));
-                writes.refused.retain(|refused| match &refused.change {
-                    state::Change::Edge { .. } if rejudged && copy_refused(refused) => false,
-                    state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
-                    _ => true,
-                });
-                for (line, reason) in outcome.refused {
-                    report.flagged.push(Flagged {
-                        path: pending.path.clone(),
-                        flag: "refused",
-                        reason: reason.clone(),
-                        item: None,
-                    });
-                    let change = state::Change::Edge { line, shown: true };
-                    writes
-                        .refused
-                        .retain(|refused| !change.supersedes(&refused.change));
-                    writes.refused.push(state::Refused {
-                        change,
-                        save,
-                        reason,
-                    });
-                }
-                state::bind(
-                    &conn,
-                    &state::Bound {
-                        links: outcome.links,
-                        embeds: outcome.embedded,
-                        lines: outcome.lines,
-                        held,
-                        writes,
-                        ..bound
-                    },
-                )?;
-            }
+            self.record_edges(&pending, judged, queued, &now, report)?;
         }
         report.lookup_refused = resolver.refused_call().map(str::to_string);
         report.lookup_answered = resolver.answered();
 
+        Ok(())
+    }
+
+    /// Records on the file's binding what queueing its edge lines settled, with the writes queued for them.
+    pub(super) fn record_edges(
+        &self,
+        pending: &EdgeWork,
+        judged: Result<lines::Outcome>,
+        queued: Vec<String>,
+        now: &str,
+        report: &mut ScanReport,
+    ) -> Result<()> {
+        let rejudged = judged.is_ok();
+        if judged.as_ref().is_err_and(removal_holds) {
+            state::add_removal_wait(&*self.core.conn()?, &pending.path)?;
+        }
+        let outcome = judged.unwrap_or_else(|error| lines::Outcome {
+            links: pending.had_links.clone(),
+            embedded: pending.had_embeds.clone(),
+            unattached: pending.had_unattached.clone(),
+            lines: pending.had_lines.clone(),
+            held: Some(format!("{}{error}", state::EDGES_WAITING)),
+            refused: Vec::new(),
+            embeds: Vec::new(),
+            refused_lookups: pending.refused_lookups.clone(),
+            unmatched: false,
+        });
+        report.embeds.extend(
+            outcome
+                .embeds
+                .iter()
+                .map(|reason| embeds::reported(&pending.path, reason.clone())),
+        );
+        let conn = self.core.conn()?;
+        if let Some(bound) = state::bound_at(&conn, &pending.path)? {
+            if let Some(held) = &outcome.held {
+                report.flagged.push(Flagged::of(&pending.path, held));
+            }
+            let mut writes = bound.writes.clone();
+            writes.rejudge = outcome.held.as_ref().map(|_| {
+                if outcome.unmatched {
+                    state::Rejudge::Moved(now.to_string())
+                } else {
+                    state::Rejudge::FileChanged
+                }
+            });
+            writes.refused_lookups = outcome.refused_lookups;
+            writes.unattached = outcome.unattached;
+            let held = outcome.held;
+            let save = writes.save;
+            writes
+                .queued
+                .extend(queued.into_iter().map(|id| state::Queued {
+                    id,
+                    save,
+                    line: None,
+                    default: false,
+                }));
+            writes.refused.retain(|refused| match &refused.change {
+                state::Change::Edge { .. } if rejudged && copy_refused(refused) => false,
+                state::Change::Edge { line, shown } => outcome.lines.contains(line) == *shown,
+                _ => true,
+            });
+            for (line, reason) in outcome.refused {
+                report.flagged.push(Flagged {
+                    path: pending.path.clone(),
+                    flag: "refused",
+                    reason: reason.clone(),
+                    item: None,
+                });
+                let change = state::Change::Edge { line, shown: true };
+                writes
+                    .refused
+                    .retain(|refused| !change.supersedes(&refused.change));
+                writes.refused.push(state::Refused {
+                    change,
+                    save,
+                    reason,
+                });
+            }
+            state::bind(
+                &conn,
+                &state::Bound {
+                    links: outcome.links,
+                    embeds: outcome.embedded,
+                    lines: outcome.lines,
+                    held,
+                    writes,
+                    ..bound
+                },
+            )?;
+        }
         Ok(())
     }
 
