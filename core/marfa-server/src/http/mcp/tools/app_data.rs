@@ -14,7 +14,7 @@ use crate::http::mcp::results::Outcome;
 
 pub const NAME: &str = app_data::TOOL;
 
-const PREVIEW_NEXT: &str = "Nothing has been deleted. Deleting removes for good every item of these types in every state, the trash included, and then the types themselves; items of other types that point at them keep their item and lose the link, as links counts, and every webhook that names its types is deleted, whoever made it, as webhooks_dropped lists. Only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Show the person and ask; only if they agree, call marfa_app_data again with the same vendor and confirm.";
+const PREVIEW_NEXT: &str = "Nothing has been deleted. Deleting removes for good every item of these types in every state, the trash included, and then the types themselves; items of other types linked to them keep their item and lose the link, as links counts, and every webhook that names its types is deleted, whoever made it, as webhooks_dropped lists. Only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Show the person and ask; only if they agree, call marfa_app_data again with the same vendor and confirm.";
 const REFUSED: &str = "This credential may not delete this data";
 const REMOVED_ALL: &str =
     "Deleted. The vendor's items and types are gone; the vendor stays with the app that holds it.";
