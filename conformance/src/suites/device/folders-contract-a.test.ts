@@ -1039,47 +1039,87 @@ describe("remaining document field boundaries", () => {
     ).toEqual(["default", "default"]);
   });
 
-  it.each(["", "marfa_version: 99\n"])(
-    "merges on the copy version when the file version line is %s",
-    async (line) => {
-      const id = "01a00000-0000-7000-8000-000000000ab1";
-      harness = await folderHarness("contract-line-base", {
-        items: {
-          "core.note": [
-            {
-              item: {
-                id,
-                version: 3,
-                properties: { title: "Base", body: "before\n" },
-              },
+  it("holds a save whose line names a version ahead of the copy", async () => {
+    const id = "01a00000-0000-7000-8000-000000000ab3";
+    harness = await folderHarness("contract-line-ahead", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 3,
+              properties: { title: "Base", body: "before\n" },
             },
-          ],
-        },
-      });
-      expect((await harness.folder.pull()).ok).toBe(true);
-      const path = join(harness.dir, "Base.md");
-      writeFileSync(
-        path,
-        readFileSync(path, "utf8")
-          .replace(/^marfa_version:.*\n/m, line)
-          .replace("before", "after"),
-      );
-      expect((await harness.folder.scan()).ok).toBe(true);
-      const queue = await harness.folder.device().queue();
-      expect(queue.ok, JSON.stringify(queue)).toBe(true);
-      if (!queue.ok) return;
-      const update = queue.value.find((entry) => entry.kind === "update_item");
-      expect(update?.base_version).toBe(3);
-      const body = update?.body as {
-        properties: Record<string, unknown>;
-        properties_mode?: string;
-      };
-      expect(body.properties_mode).toBeUndefined();
-      expect(body.properties).toEqual({ title: "Base", body: "after\n" });
-      expect(body.properties).not.toHaveProperty("marfa_id");
-      expect(body.properties).not.toHaveProperty("marfa_version");
-    },
-  );
+          },
+        ],
+      },
+    });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const path = join(harness.dir, "Base.md");
+    const written = readFileSync(path, "utf8");
+    // The witness: the same edit on the line the pull wrote is queued.
+    writeFileSync(path, written.replace("before", "after"));
+    expect((await harness.folder.scan()).ok).toBe(true);
+    writeFileSync(
+      path,
+      written
+        .replace(/^marfa_version:.*\n/m, "marfa_version: 99\n")
+        .replace("before", "after, again"),
+    );
+    const scanned = await harness.folder.scan();
+    expect(
+      scanned.ok &&
+        scanned.value.flagged.map((file) => [file.path, file.flag, file.reason]),
+    ).toEqual([["Base.md", "unproven", "its base is unproven"]]);
+    const queue = await harness.folder.device().queue();
+    expect(queue.ok, JSON.stringify(queue)).toBe(true);
+    if (!queue.ok) return;
+    expect(
+      queue.value
+        .filter((entry) => entry.kind === "update_item")
+        .map((entry) => (entry.body as { properties: { body?: string } }).properties.body),
+      "a line the copy never held went as an edit",
+    ).toEqual(["after\n"]);
+  });
+
+  it("bases an edit from a file with no version line on the version the folder wrote into it", async () => {
+    const id = "01a00000-0000-7000-8000-000000000ab1";
+    harness = await folderHarness("contract-line-base", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id,
+              version: 3,
+              properties: { title: "Base", body: "before\n" },
+            },
+          },
+        ],
+      },
+    });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const path = join(harness.dir, "Base.md");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8")
+        .replace(/^marfa_version:.*\n/m, "")
+        .replace("before", "after"),
+    );
+    expect((await harness.folder.scan()).ok).toBe(true);
+    const queue = await harness.folder.device().queue();
+    expect(queue.ok, JSON.stringify(queue)).toBe(true);
+    if (!queue.ok) return;
+    const update = queue.value.find((entry) => entry.kind === "update_item");
+    expect(update?.base_version).toBe(3);
+    const body = update?.body as {
+      properties: Record<string, unknown>;
+      properties_mode?: string;
+    };
+    expect(body.properties_mode).toBeUndefined();
+    expect(body.properties).toEqual({ title: "Base", body: "after\n" });
+    expect(body.properties).not.toHaveProperty("marfa_id");
+    expect(body.properties).not.toHaveProperty("marfa_version");
+  });
 
   it("writes current own fields over a behind file without sending the old fields", async () => {
     const id = "01a00000-0000-7000-8000-000000000ab2";
@@ -1544,19 +1584,22 @@ describe("own-field recovery", () => {
       });
       changed = true;
       expect((await harness.folder.device().catchUp()).ok).toBe(true);
-      // A current buffer deliberately reverses the now accepted remote value.
-      writeFileSync(
-        path,
-        original.replace("marfa_version: 1", "marfa_version: 2"),
-      );
-      if (kind === "state")
-        writeFileSync(
-          path,
-          readFileSync(path, "utf8").replace(
-            "type: core.note",
-            "state: active\ntype: core.note",
-          ),
-        );
+      expect((await harness.folder.pull()).ok).toBe(true);
+      const reverse = (text: string) =>
+        kind === "tag"
+          ? text.replace("  - b\n", "")
+          : text.replace("state: archived", "state: active");
+      // Taking the refused change back matches line 1, so nothing is sent.
+      writeFileSync(path, reverse(readFileSync(path, "utf8")));
+      const released = await harness.folder.push();
+      expect(released.ok, JSON.stringify(released)).toBe(true);
+      if (!released.ok) return;
+      expect(released.value.pull?.flagged).toEqual([]);
+      expect(released.value.drain.verdicts).toEqual([]);
+      const current = readFileSync(path, "utf8");
+      expect(current).toContain("marfa_version: 2");
+      // A save from the line the folder wrote reverses the accepted remote value.
+      writeFileSync(path, reverse(current));
       const recovered = await harness.folder.push();
       expect(recovered.ok, JSON.stringify(recovered)).toBe(true);
       if (!recovered.ok) return;
