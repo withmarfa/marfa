@@ -77,6 +77,27 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
     })
 }
 
+/// Whether the file states each type, tier, time and source key a kept edit sets as the edit leaves them.
+// `same_content` lets an omitted line match, which keeps the item's own value: right for adoption, but a kept edit that sets the line would be lost.
+fn states_each_set(edit: &Value, held: &Item, file: &Scanned, edge_types: &EdgeTypes) -> bool {
+    let lines = if carries_frontmatter(&file.path) {
+        match fields::read(&file.document().front, edge_types) {
+            Ok(read) => read.lines,
+            Err(_) => return false,
+        }
+    } else {
+        fields::Lines::default()
+    };
+    let sets = |field: &str| edit.get(field).is_some_and(|value| !value.is_null());
+    let time = |at: &str| marfa_rules::time::projected(at);
+    !sets("source_id")
+        && (!sets(fields::TIER_FIELD) || lines.tier == held.tier)
+        && (!sets(fields::OCCURRED_AT_FIELD)
+            || lines.occurred_at.as_deref().map(time) == Some(time(&held.occurred_at)))
+        && (edit.get("retype") != Some(&Value::Bool(true))
+            || lines.r#type.as_deref() == Some(held.r#type.as_str()))
+}
+
 impl Folder {
     /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
     pub(super) fn judge_held(&self, watched: bool) -> Result<bool> {
@@ -229,14 +250,17 @@ impl Folder {
                 if let Some(held) = crate::store::restored::recovery(&conn, &write.id)?
                     .and_then(|recovery| recovery.copy)
                 {
-                    kept.push((write.id, held));
+                    kept.push((write.id, write.body, held));
                 }
             }
             kept
         };
         let mut carried = Vec::new();
-        for (write, held) in kept {
-            if records(bound, &held) || self.shows(&held, file, catalog, edge_types, names)? {
+        for (write, edit, held) in kept {
+            if records(bound, &held)
+                || (states_each_set(&edit, &held, file, edge_types)
+                    && self.shows(&held, file, catalog, edge_types, names)?)
+            {
                 carried.push(write);
             }
         }
@@ -835,13 +859,14 @@ impl Folder {
             {
                 continue;
             }
-            // A later save queued its own edge lines.
-            if let Some(file) = self.read_now(&bound.path, edge_types)?
-                && file.unreadable.is_none()
-                && file.hash == bound.content_hash
-            {
-                queued |= self.queue_judged_edges(&file, &bound.item_id, catalog, edge_types)?;
+            // Bytes the binding does not record are left for the scan; the flag stays until the lines are queued from recorded bytes.
+            let Some(file) = self.read_now(&bound.path, edge_types)? else {
+                continue;
+            };
+            if file.unreadable.is_some() || file.hash != bound.content_hash {
+                continue;
             }
+            queued |= self.queue_judged_edges(&file, &bound.item_id, catalog, edge_types)?;
             let conn = self.core.conn()?;
             if let Some(mut now) = state::bound_at(&conn, &bound.path)?
                 && now.item_id == bound.item_id

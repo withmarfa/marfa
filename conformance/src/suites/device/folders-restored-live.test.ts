@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { UpdateItemInput } from "../../client/api.js";
 import { CliFolder } from "../../device/cli-adapter.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 import { requireBinary } from "./harness.js";
@@ -81,10 +82,11 @@ async function editedAfterTheImage(
   return { a, b, image };
 }
 
-/** A file held to be judged while another writer's edit reaches the copy and never the file, then the server put back to before that edit, which the device keeps blocked. */
+/** A file held to be judged while another writer's edit reaches the copy and never the file, then the server put back to before that edit, which the device keeps blocked. Where the edit holds the file's text, `theirs` reaches the copy by a catch-up, which judges no file. */
 async function keptWhileHeld(
   w: World,
   label: string,
+  theirs?: UpdateItemInput,
 ): Promise<{ a: CliFolder; id: string; path: string }> {
   const made = await w.client().createFolder({
     title: label,
@@ -118,17 +120,21 @@ async function keptWhileHeld(
     path,
     readFileSync(path, "utf8")
       .replace(/^marfa_version: \d+$/m, "marfa_version: 9")
+      .replace(/^(?:tier|occurred_at): .*\n/gm, "")
       .replace("one", "mine"),
   );
   value(await a.push());
-  const theirs = await w.client().updateItem(id, {
-    properties: { body: "theirs\n" },
-    version: 1,
-  });
-  expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
-  value(await a.push());
+  const edited = await w
+    .client()
+    .updateItem(id, theirs ?? { properties: { body: "theirs\n" }, version: 1 });
+  expect(edited.ok, JSON.stringify(edited.error)).toBe(true);
+  if (theirs === undefined) {
+    value(await a.push());
+    expect(readFileSync(path, "utf8")).not.toContain("theirs");
+  } else {
+    expect((await a.device().catchUp()).ok).toBe(true);
+  }
   expect(readFileSync(path, "utf8")).toContain("mine");
-  expect(readFileSync(path, "utf8")).not.toContain("theirs");
   await w.restore(image);
   expect((await a.device().catchUp()).ok).toBe(false);
   value(await a.hydrate());
@@ -194,6 +200,38 @@ describe("an edit kept after a restore that the held file never got", () => {
         ),
         "a copy was made of the edit, bound to no file",
       ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it.each([
+    ["a time", { occurred_at: "2020-01-02T00:00:00.000Z" }],
+    ["a tier", { tier: "feed" }],
+  ] as const)(
+    "stays blocked for the person when it sets %s the judged file does not state, though the file holds its text",
+    async (label, sets) => {
+      const name = `folder-kept-unstated-${label.slice(2)}`;
+      const w = await world(name);
+      const { a, id, path } = await keptWhileHeld(w, name, {
+        properties: { body: "mine\n" },
+        ...sets,
+        version: 1,
+      });
+      // The witness: the file holds the kept edit's text and states none of the field it sets.
+      const held = readFileSync(path, "utf8");
+      expect(held).toContain("\nmine\n");
+      expect(held).not.toMatch(/^(?:tier|occurred_at):/m);
+      value(await a.push());
+      expect(
+        writesTo(w, "POST /items").filter(
+          (write) => write.body.conflicted_copy_of === id,
+        ),
+        "the file was not judged",
+      ).toHaveLength(1);
+      expect(
+        await keptTheirs(a, id),
+        "judging withdrew an edit whose field the file never stated",
+      ).toHaveLength(1);
     },
     TIMEOUT,
   );

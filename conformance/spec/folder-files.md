@@ -450,9 +450,9 @@ When a device would make a conflicted copy of a released recovery edit in a fold
 
 ### `folder-files/unproven-recovery-replaced`
 
-When a device records its verdict on a file under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-different-copy`, a device MUST withdraw, in the same step, every edit of the file's item kept under `device/restored-kept` that waits blocked and whose content the file shows, by the version and fingerprint its record holds or by equal versioned content.
+When a device records its verdict on a file under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-different-copy`, a device MUST withdraw, in the same step, every edit of the file's item kept under `device/restored-kept` that waits blocked and whose content the file shows, by the version and fingerprint its record holds or by equal versioned content in which the file states each type, tier and time the edit sets.
 
-**Reason:** the file holds the person's content, so a kept edit released later would put back what the file already carries, as an edit over the restored item or as a second copy. While it waits, the copy shows the kept edit over the item, and a pull would write that text into the original's file under the restored server's version.
+**Reason:** the file holds the person's content, so a kept edit released later would put back what the file already carries, as an edit over the restored item or as a second copy. While it waits, the copy shows the kept edit over the item, and a pull would write that text into the original's file under the restored server's version. A file that leaves out a type, tier or time line keeps the item's own value, so it does not show a value the edit sets, and after a restore the kept edit is the only record of that value.
 
 **Tests:** `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
 
@@ -462,7 +462,7 @@ When a device judges a file, or would withdraw a released recovery edit under `f
 
 **Reason:** a file held while another writer's edit reached the copy never received that edit, and after a restore the kept edit is the only record of it, so it stays blocked for the person, as it does where no file is bound to the item.
 
-**Tests:** `device/folders-restored-live.test.ts › stays blocked for the person when the folder judges the file into a copy`, `› stays blocked for the person when its release would make a copy and the file is held`.
+**Tests:** `device/folders-restored-live.test.ts › stays blocked for the person when the folder judges the file into a copy`, `› stays blocked for the person when its release would make a copy and the file is held`, `› stays blocked for the person when it sets %s the judged file does not state, though the file holds its text`.
 
 ## Placement
 
