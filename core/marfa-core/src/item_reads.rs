@@ -9,7 +9,7 @@ use crate::fault;
 use crate::{
     BinPage, BodyLinks, CONFLICTED_COPY_EDGE, CONFLICTED_COPY_TAG, Core, CoreError, Edge,
     Hydration, Item, LinkCandidates, ListFilters, Result, Rows, SearchFilters, SearchHit, Shown,
-    Sort, Status, Thumbnail, body, query, search, store, telemetry,
+    Sort, Status, TagCount, Thumbnail, body, query, search, store, telemetry,
 };
 
 impl Core {
@@ -29,6 +29,32 @@ impl Core {
             let catalog = crate::catalog::load(conn)?;
             Ok(Rows {
                 rows: query::list(conn, &catalog, filters, sort.clone())?,
+                completeness,
+            })
+        })
+    }
+
+    /// The ids `list` answers for the same filters and sort, in its order, marked as `list` is, without reading properties or body. A list the copy refuses, such as one sorted by `last_activity_at`, is refused here.
+    pub fn list_ids(
+        &self,
+        filters: &ListFilters,
+        sort: impl Into<Option<Sort>>,
+    ) -> Result<Rows<String>> {
+        let sort = sort.into();
+        store::read_marked(&mut *self.conn()?, |conn, completeness| {
+            let catalog = crate::catalog::load(conn)?;
+            Ok(Rows {
+                rows: query::list_ids(conn, &catalog, filters, sort.clone())?,
+                completeness,
+            })
+        })
+    }
+
+    /// Every tag on an active, listed item of a type that is not hidden, with its item count, by count descending and then tag ascending, as `GET /tags` answers. Marked as `list` is.
+    pub fn list_tags(&self) -> Result<Rows<TagCount>> {
+        store::read_marked(&mut *self.conn()?, |conn, completeness| {
+            Ok(Rows {
+                rows: query::tag_counts(conn)?,
                 completeness,
             })
         })

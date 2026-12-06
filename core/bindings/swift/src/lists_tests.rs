@@ -191,3 +191,67 @@ fn beside_updated_after_either_half_of_its_order_is_taken_alone() {
         assert_eq!(listed.is_ok(), taken, "{name}: {listed:?}");
     }
 }
+
+#[test]
+fn list_ids_and_list_tags_cross_the_swift_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sqlite").display().to_string();
+    let core = Core::open(path, None, None, None).unwrap();
+    let note = |title: &str, tags: &[&str]| {
+        let mut made = draft("core.note", &format!(r#"{{"title":"{title}"}}"#));
+        made.tags = tags.iter().map(|tag| tag.to_string()).collect();
+        core.create_item(made).unwrap().item_id.unwrap()
+    };
+    note("one", &["a", "b"]);
+    note("two", &["a"]);
+    let binned = note("three", &["a", "binned"]);
+    core.delete_item(binned).unwrap();
+
+    for direction in [SortDirection::Ascending, SortDirection::Descending] {
+        let sort = || {
+            Some(Sort {
+                field: Some(SortField::CreatedAt),
+                direction: Some(direction),
+            })
+        };
+        let listed: Vec<String> = core
+            .list(ListFilters::default(), sort())
+            .unwrap()
+            .items()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        let ids = core.list_ids(ListFilters::default(), sort()).unwrap();
+        assert_eq!(ids.ids, listed);
+        assert_eq!(ids.ids.len(), 2);
+        assert_eq!(ids.completeness, Completeness::Complete);
+    }
+
+    let tags = core.list_tags().unwrap();
+    assert_eq!(
+        tags.tags,
+        [
+            TagCount {
+                tag: "a".into(),
+                count: 2
+            },
+            TagCount {
+                tag: "b".into(),
+                count: 1
+            },
+        ],
+        "a tag only the bin carries is not listed"
+    );
+    assert_eq!(tags.completeness, Completeness::Complete);
+
+    assert!(matches!(
+        core.list_ids(
+            ListFilters {
+                types: Some(Vec::new()),
+                ..ListFilters::default()
+            },
+            None
+        ),
+        Err(MarfaError::Validation { .. })
+    ));
+}

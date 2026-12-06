@@ -132,7 +132,8 @@
     reveal("[data-handoff-working]", true);
     postJson("/setup/exchange", { ticket }).then((answer) => {
       if (answer && (answer.status === 200 || answer.status === 409)) {
-        location.replace("/setup");
+        // The query string carries the app's `return_to`, which the server reads again on `/setup`.
+        location.replace("/setup" + location.search);
         return;
       }
       reveal("[data-handoff-working]", false);

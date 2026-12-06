@@ -116,6 +116,22 @@ pub fn items_where(
     Ok(items)
 }
 
+pub fn ids_where(
+    conn: &Connection,
+    where_sql: &str,
+    order_sql: &str,
+    limit_sql: &str,
+    values: &[Value],
+) -> Result<Vec<String>, CoreError> {
+    let sql = format!("SELECT id FROM items WHERE {where_sql} {order_sql} {limit_sql}");
+    let mut statement = conn.prepare(&sql)?;
+    let params = values.iter().map(sql_value).collect::<Vec<_>>();
+    let ids = statement
+        .query_map(params_from_iter(params.iter()), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
 pub fn edges_from(conn: &Connection, from_id: &str) -> Result<Vec<Edge>, CoreError> {
     edges_at(conn, "from_id", from_id, &mut Unreadable::Refuse)
 }

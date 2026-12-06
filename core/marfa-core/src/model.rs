@@ -542,6 +542,13 @@ pub enum Completeness {
     Stale,
 }
 
+/// A tag on active items and how many carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: u64,
+}
+
 /// The rows a local list or search answers, and whether the copy was whole.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows<T> {

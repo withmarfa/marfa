@@ -4,7 +4,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::error::CoreError;
 use crate::filter;
-use crate::model::{Item, ItemState, ListFilters, Sort, SortDirection, SortField};
+use crate::model::{Item, ItemState, ListFilters, Sort, SortDirection, SortField, TagCount};
 use crate::store::{self, Unreadable};
 use marfa_rules::catalog::Catalog;
 use marfa_rules::query as rules;
@@ -33,6 +33,26 @@ pub(crate) fn list_with(
     sort: Option<Sort>,
     unreadable: &mut Unreadable,
 ) -> Result<Vec<Item>> {
+    let selection = selection(conn, catalog, filters, sort)?;
+    selection.items(conn, unreadable)
+}
+
+pub(crate) fn list_ids(
+    conn: &Connection,
+    catalog: &Catalog,
+    filters: &ListFilters,
+    sort: Option<Sort>,
+) -> Result<Vec<String>> {
+    let selection = selection(conn, catalog, filters, sort)?;
+    selection.ids(conn)
+}
+
+fn selection(
+    conn: &Connection,
+    catalog: &Catalog,
+    filters: &ListFilters,
+    sort: Option<Sort>,
+) -> Result<Selection> {
     let mut clauses: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
     let sort = ordered(filters, sort)?;
@@ -93,15 +113,26 @@ pub(crate) fn list_with(
         &mut clauses,
         &mut values,
     )?;
-    list_where_with(
-        conn,
-        &clauses,
-        &values,
-        sort,
-        filters.limit,
-        filters.offset,
-        unreadable,
-    )
+    selection_where(&clauses, &values, sort, filters.limit, filters.offset)
+}
+
+// SQLite orders text by bytes, as the server's tag list does.
+pub(crate) fn tag_counts(conn: &Connection) -> Result<Vec<TagCount>> {
+    let sql = format!(
+        "SELECT tags.tag, COUNT(*) AS carried FROM tags
+           JOIN items ON items.id = tags.item_id
+          WHERE items.state = 'active' AND {VISIBLE} AND {LISTED}
+          GROUP BY tags.tag
+          ORDER BY carried DESC, tags.tag ASC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], |row| {
+        Ok(TagCount {
+            tag: row.get(0)?,
+            count: row.get::<_, i64>(1)? as u64,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The order a list is answered in. A named `updated_after` orders by
@@ -176,6 +207,17 @@ pub(crate) fn list_where_with(
     offset: Option<u32>,
     unreadable: &mut Unreadable,
 ) -> Result<Vec<Item>> {
+    let selection = selection_where(clauses, values, sort, limit, offset)?;
+    selection.items(conn, unreadable)
+}
+
+fn selection_where(
+    clauses: &[String],
+    values: &[Value],
+    sort: Sort,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Selection> {
     let where_sql = if clauses.is_empty() {
         "1 = 1".to_string()
     } else {
@@ -221,7 +263,42 @@ pub(crate) fn list_where_with(
             offset.unwrap_or(0)
         ),
     };
-    store::items_where(conn, &where_sql, &order_sql, &limit_sql, values, unreadable)
+    Ok(Selection {
+        where_sql,
+        order_sql,
+        limit_sql,
+        values: values.to_vec(),
+    })
+}
+
+struct Selection {
+    where_sql: String,
+    order_sql: String,
+    limit_sql: String,
+    values: Vec<Value>,
+}
+
+impl Selection {
+    fn items(&self, conn: &Connection, unreadable: &mut Unreadable) -> Result<Vec<Item>> {
+        store::items_where(
+            conn,
+            &self.where_sql,
+            &self.order_sql,
+            &self.limit_sql,
+            &self.values,
+            unreadable,
+        )
+    }
+
+    fn ids(&self, conn: &Connection) -> Result<Vec<String>> {
+        store::ids_where(
+            conn,
+            &self.where_sql,
+            &self.order_sql,
+            &self.limit_sql,
+            &self.values,
+        )
+    }
 }
 
 fn direction_sql(direction: SortDirection) -> &'static str {
