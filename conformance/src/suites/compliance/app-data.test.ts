@@ -2548,4 +2548,47 @@ describe("the links and webhooks an app's data removal deletes", () => {
       await mcp.close();
     }
   });
+
+  it("fits the webhooks a marfa_app_data removal drops to the answer, counting those that do not fit", async () => {
+    const { vendor, signed } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const key = await hookKey(signed, vendor);
+    const made: string[] = [];
+    // Three URLs this long can't all fit the 40,000-character answer.
+    for (const letter of ["a", "b", "c"]) {
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: `http://receiver.invalid/${letter.repeat(17_000)}`,
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      made.push(hook.id as string);
+    }
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const shown = toolResult(
+        await callTool(mcp, "marfa_app_data", { vendor }),
+      );
+      const listed = shown.webhooks_dropped as Array<{ id: string }>;
+      expect(listed.length).toBeGreaterThan(0);
+      expect(listed.length + (shown.webhooks_dropped_left_out as number)).toBe(
+        made.length,
+      );
+      expect(listed.every((one) => made.includes(one.id))).toBe(true);
+      expect(JSON.stringify(shown).length).toBeLessThan(40_000);
+    } finally {
+      await mcp.close();
+    }
+  });
 });

@@ -10,9 +10,11 @@ use crate::app::mcp::app_data::{self, Repeat};
 use crate::app::mcp::connector::Confirmed;
 use crate::app::mcp::{confirm, webhook};
 use crate::app::vendor_data::{self, MOST_REMOVED, Removal};
-use crate::http::mcp::results::Outcome;
+use crate::http::mcp::results::{ANSWER_BUDGET_CHARS, Outcome, fit_list, json_length};
 
 pub const NAME: &str = app_data::TOOL;
+
+const ROOM: usize = ANSWER_BUDGET_CHARS - 4_000;
 
 const PREVIEW_NEXT: &str = "Nothing has been deleted. Deleting removes for good every item of these types in every state, the trash included, and then the types themselves; items of other types linked to them keep their item and lose the link, as links counts, and every webhook that names its types is deleted, whoever made it, as webhooks_dropped lists. Only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Show the person and ask; only if they agree, call marfa_app_data again with the same vendor and confirm.";
 const REFUSED: &str = "This credential may not delete this data";
@@ -52,6 +54,7 @@ pub fn definition() -> Definition {
                     "description": "How many links between the vendor's items and other items a deletion deletes, in a preview that gives a confirmation. The other items stay." },
                 "webhooks_dropped": { "type": "array", "items": { "type": "object" },
                     "description": "In a preview that gives a confirmation, every webhook a deletion deletes because it names a type of the vendor, whoever made it." },
+                "webhooks_dropped_left_out": { "type": "integer" },
                 "confirm": { "type": "string" },
                 "expires_at": { "type": "string" },
                 "removed_items": { "type": "integer" },
@@ -85,10 +88,15 @@ async fn preview(app: &App, caller: &Caller, vendor: &str) -> Outcome {
         return Ok(Value::Object(body));
     }
     body.insert("links".into(), held.links.into());
-    body.insert(
-        "webhooks_dropped".into(),
+    let room = ROOM.saturating_sub(json_length(&Value::Object(body.clone())));
+    let (dropped, dropped_left) = fit_list(
         previewed.dropping.iter().map(webhook::shown).collect(),
+        room,
     );
+    body.insert("webhooks_dropped".into(), Value::Array(dropped));
+    if dropped_left > 0 {
+        body.insert("webhooks_dropped_left_out".into(), dropped_left.into());
+    }
     let token = app_data::token(app, caller, held)?;
     body.insert("confirm".into(), token.text.into());
     body.insert("expires_at".into(), token.expires_at.text().into());

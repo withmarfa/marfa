@@ -1932,7 +1932,7 @@ When a `marfa_app_data` call carries a `confirm` token that an earlier call by t
 
 ### `mcp/app-data-changed`
 
-If an item the confirming call would delete changed, a type was registered or deleted under the vendor, the number of the vendor's items of any type in any state changed, a webhook under `webhooks_dropped` was made, changed or deleted, or a link counted under `links` was made or removed, since a `marfa_app_data` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and delete nothing.
+If an item the confirming call would delete changed, a type was registered or deleted under the vendor, the number of the vendor's items of any type in any state changed, a webhook under `webhooks_dropped` was made, changed or deleted, or a link counted under `links` was made, changed or removed, since a `marfa_app_data` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and delete nothing.
 
 **Reason:** a confirmation shown for a few items must not delete more written in between.
 
@@ -1945,6 +1945,14 @@ When `marfa_app_data` is called without `confirm` and answers a `confirm` token,
 **Reason:** the person agrees to everything the deletion takes, including the webhooks and links that the vendor's types and items do not list.
 
 **Tests:** `compliance/app-data.test.ts › previews the webhooks and links a marfa_app_data removal deletes, and refuses a confirmation given before either was made`.
+
+### `mcp/app-data-preview-fits`
+
+If the webhooks under `webhooks_dropped` do not all fit the answer of a `marfa_app_data` preview, then the server MUST answer the leading ones that fit and the number it left out in `webhooks_dropped_left_out`.
+
+**Reason:** the answer stays within what a client hands to the model whole.
+
+**Tests:** `compliance/app-data.test.ts › fits the webhooks a marfa_app_data removal drops to the answer, counting those that do not fit`.
 
 ### `mcp/app-data-type-map`
 
@@ -2080,7 +2088,7 @@ Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true
 
 ### `mcp/end-sign-in-data-changed`
 
-Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, a webhook under `webhooks_dropped` was made, changed or deleted, or a link counted under `data` was made or removed, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
+Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, a webhook under `webhooks_dropped` was made, changed or deleted, or a link counted under `data` was made, changed or removed, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
 
 **Reason:** a confirmation shown for a few items must not remove more written in between.
 
