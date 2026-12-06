@@ -377,4 +377,38 @@ describe("conflicted copies of unproven files", () => {
     expect(made.rows.get(String(copy!.id))?.properties.body).toBe("mine\n");
     expect(copies(first), "the buffer became a copy").toHaveLength(1);
   });
+
+  it("judges a file put into another directory of the folder on this Mac before its first pull, and neither replaces the item nor removes its tags", async () => {
+    const made = await restored("record-by-item-only", undefined, {
+      tags: ["kept"],
+    });
+    const first = kept(made.harness);
+    expect((await first.folder.pull()).ok).toBe(true);
+    expect(read(first, "Note.md")).toContain("kept");
+    const second = kept(
+      await anotherDirectory(first, "record-by-item-only-b", { sameMac: true }),
+    );
+    expect((await second.folder.hydrate()).ok).toBe(true);
+    // At the item's version, with other text and no tags line: no record of this directory says what it was read from.
+    put(second, "Note.md", lined(3, "mine\n"));
+    await pushed(second);
+    const tagRemovals = () =>
+      first.server.requests.filter(
+        (request) =>
+          request.method === "DELETE" &&
+          request.pathname.startsWith(`/items/${ID}/tags`),
+      );
+    expect(sentUpdates(first), "the file replaced the item").toEqual([]);
+    expect(tagRemovals(), "the file removed the item's tag").toEqual([]);
+    expect(copies(first).map((copy) => copy.conflicted_copy_of)).toEqual([ID]);
+    expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+    // The witness: in the directory whose record proves its file, taking the tags line out removes the tag.
+    saveAtomically(
+      first,
+      "Note.md",
+      read(first, "Note.md").replace(/^tags:.*\n(?: {2}- .*\n)*/m, ""),
+    );
+    await pushed(first);
+    expect(tagRemovals()).toHaveLength(1);
+  });
 });

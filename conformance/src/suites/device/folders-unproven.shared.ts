@@ -61,6 +61,8 @@ export interface RestoredOptions {
   properties?: Record<string, unknown>;
   /** Other notes the server holds beside the item. */
   others?: WireItemOptions[];
+  /** The item's tags. */
+  tags?: string[];
 }
 
 /** A folder over a directory another instance wrote: the item is at version 3 with "three", and its history holds 1 and 2. */
@@ -92,6 +94,7 @@ export async function restored(
               body: "three\n",
             },
           },
+          ...(options.tags === undefined ? {} : { tags: options.tags }),
         },
         ...(options.others ?? []).map((item) => ({ item })),
       ],

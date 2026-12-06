@@ -1353,7 +1353,7 @@ impl Folder {
                 }) => {
                     // A file moved here from another directory on this machine brings that directory's record of it.
                     let carried = peers.get_or_init(|| self.peers()).record_of(
-                        file.recorded_mark().as_deref(),
+                        (file.recorded_mark().as_deref(), &file.hash),
                         &item_id,
                         &self.folder,
                     );
