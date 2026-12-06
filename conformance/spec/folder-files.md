@@ -442,19 +442,27 @@ When a file a device holds under `folder-files/unproven-held` is gone before the
 
 ### `folder-files/unproven-recovery-judged`
 
-When a device would make a conflicted copy of a released recovery edit in a folder's store (`device/restored-release-copy`) and a file in the directory is bound to the item, a device MUST withdraw that edit and the unsent writes of the file and hold the file under `folder-files/unproven-held`, so that the file is judged.
+When a device would make a conflicted copy of a released recovery edit in a folder's store (`device/restored-release-copy`) and the record of a file in the directory bound to the item holds the edit's version with its fingerprint, a device MUST withdraw that edit and the unsent writes of the file and hold the file under `folder-files/unproven-held`, so that the file is judged, unless the file is held already.
 
-**Reason:** the file holds the person's content, and a copy made from the copy's item would be bound to no file, so a later scan would judge the file and make a second copy. Where no file is bound to the item, the edit stays blocked.
+**Reason:** the file holds the person's content, and a copy made from the copy's item would be bound to no file, so a later scan would judge the file and make a second copy. A file held already keeps its hold, so a copy the person withdrew (`folder-files/unproven-copy-withdrawn`) is not asked for again. Where no file is bound to the item, or the file is not known to hold the edit, the edit stays blocked (`folder-files/unproven-recovery-unshown-kept`).
 
 **Tests:** `device/folders-restored-live.test.ts › judges the file of a released recovery edit in a folder's store into one conflicted copy bound to the file`.
 
 ### `folder-files/unproven-recovery-replaced`
 
-When a device records its verdict on a file under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-different-copy`, a device MUST withdraw, in the same step, every edit of the file's item kept under `device/restored-kept` that waits blocked.
+When a device records its verdict on a file under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-different-copy`, a device MUST withdraw, in the same step, every edit of the file's item kept under `device/restored-kept` that waits blocked and whose content the file shows, by the version and fingerprint its record holds or by equal versioned content.
 
 **Reason:** the file holds the person's content, so a kept edit released later would put back what the file already carries, as an edit over the restored item or as a second copy. While it waits, the copy shows the kept edit over the item, and a pull would write that text into the original's file under the restored server's version.
 
 **Tests:** `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
+
+### `folder-files/unproven-recovery-unshown-kept`
+
+When a device judges a file, or would withdraw a released recovery edit under `folder-files/unproven-recovery-judged`, a device MUST NOT withdraw an edit of the file's item kept under `device/restored-kept` whose content the file is not shown to hold under `folder-files/unproven-recovery-replaced` or `folder-files/unproven-recovery-judged`.
+
+**Reason:** a file held while another writer's edit reached the copy never received that edit, and after a restore the kept edit is the only record of it, so it stays blocked for the person, as it does where no file is bound to the item.
+
+**Tests:** `device/folders-restored-live.test.ts › stays blocked for the person when the folder judges the file into a copy`, `› stays blocked for the person when its release would make a copy and the file is held`.
 
 ## Placement
 

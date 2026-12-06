@@ -81,6 +81,124 @@ async function editedAfterTheImage(
   return { a, b, image };
 }
 
+/** A file held to be judged while another writer's edit reaches the copy and never the file, then the server put back to before that edit, which the device keeps blocked. */
+async function keptWhileHeld(
+  w: World,
+  label: string,
+): Promise<{ a: CliFolder; id: string; path: string }> {
+  const made = await w.client().createFolder({
+    title: label,
+    query: { types: ["core.note"] },
+  });
+  expect(made.ok, JSON.stringify(made.error)).toBe(true);
+  const dir = join(tempFolder(`marfa-${label}-`), "A");
+  mkdirSync(dir);
+  const a = new CliFolder(dir, {
+    binary: requireBinary(),
+    url: w.url,
+    key: w.original.workingKey,
+    registry: join(dir, "..", "folders.json"),
+  });
+  value(await a.add(made.data.item.id));
+  const path = join(dir, "Lost.md");
+  writeFileSync(path, note("Lost", "one"));
+  value(await a.push());
+  const id = /^marfa_id: (.+)$/m.exec(readFileSync(path, "utf8"))?.[1] ?? "";
+  const image = await w.original.image();
+  // The history cannot be read, so the file stays held to be judged and no pull writes over it.
+  w.answerInstead((method, at) =>
+    method === "GET" && at.endsWith(`/items/${id}/versions`)
+      ? {
+          status: 503,
+          body: { error: { code: "unavailable", message: "history is down" } },
+        }
+      : undefined,
+  );
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8")
+      .replace(/^marfa_version: \d+$/m, "marfa_version: 9")
+      .replace("one", "mine"),
+  );
+  value(await a.push());
+  const theirs = await w.client().updateItem(id, {
+    properties: { body: "theirs\n" },
+    version: 1,
+  });
+  expect(theirs.ok, JSON.stringify(theirs.error)).toBe(true);
+  value(await a.push());
+  expect(readFileSync(path, "utf8")).toContain("mine");
+  expect(readFileSync(path, "utf8")).not.toContain("theirs");
+  await w.restore(image);
+  expect((await a.device().catchUp()).ok).toBe(false);
+  value(await a.hydrate());
+  // The witness: the edit the restored server lost is kept, and only here.
+  expect(await keptTheirs(a, id)).toHaveLength(1);
+  w.answerInstead(() => undefined);
+  return { a, id, path };
+}
+
+async function keptTheirs(a: CliFolder, id: string): Promise<unknown[]> {
+  return value(await a.device().queue()).filter(
+    (row) =>
+      row.kind === "update_item" &&
+      row.item_id === id &&
+      row.verdict === "blocked" &&
+      row.reason === "server_restored",
+  );
+}
+
+describe("an edit kept after a restore that the held file never got", () => {
+  it(
+    "stays blocked for the person when the folder judges the file into a copy",
+    async () => {
+      const w = await world("folder-kept-judged");
+      const { a, id } = await keptWhileHeld(w, "folder-kept-judged");
+      value(await a.push());
+      expect(
+        writesTo(w, "POST /items").filter(
+          (write) => write.body.conflicted_copy_of === id,
+        ),
+        "the file was not judged",
+      ).toHaveLength(1);
+      expect(
+        await keptTheirs(a, id),
+        "judging withdrew an edit the file never held",
+      ).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stays blocked for the person when its release would make a copy and the file is held",
+    async () => {
+      const w = await world("folder-kept-released");
+      const { a, id } = await keptWhileHeld(w, "folder-kept-released");
+      // Another writer moves the restored item on, so the released edit collides and would become a copy.
+      const moved = await w.client().updateItem(id, {
+        properties: { body: "moved on\n" },
+        version: 1,
+      });
+      expect(moved.ok, JSON.stringify(moved.error)).toBe(true);
+      value(await a.device().release({ reason: "server_restored" }));
+      // The witness: the release took the edit out of its hold, so the push decides it afresh.
+      expect(await keptTheirs(a, id), "the edit was not released").toEqual([]);
+      value(await a.push());
+      expect(
+        await keptTheirs(a, id),
+        "the released edit was withdrawn though the file never held it",
+      ).toHaveLength(1);
+      expect(
+        writesTo(w, "POST /items").filter((write) =>
+          JSON.stringify(write.body).includes("theirs"),
+        ),
+        "a copy was made of the edit, bound to no file",
+      ).toEqual([]);
+    },
+    TIMEOUT,
+  );
+});
+
 describe("two directories of a folder over a data directory put back", () => {
   it(
     "keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it",

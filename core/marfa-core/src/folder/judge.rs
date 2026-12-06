@@ -151,6 +151,8 @@ impl Folder {
         };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judging:{}", bound.path));
+        let carried = self.kept_carried(bound, &file, catalog, edge_types, names)?;
+        let judging = (bound, carried.as_slice());
         let judged = |bound_to: &str, queued: bool| -> Result<bool> {
             Ok(self.queue_judged_edges(&file, bound_to, catalog, edge_types)? || queued)
         };
@@ -159,7 +161,7 @@ impl Folder {
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
             return match self.bind_judged(
-                bound,
+                judging,
                 &file,
                 item,
                 (item.version, print),
@@ -176,7 +178,7 @@ impl Folder {
             };
             let print = super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
             return match self.bind_judged(
-                bound,
+                judging,
                 &file,
                 &copy,
                 (copy.version, print),
@@ -192,7 +194,7 @@ impl Folder {
                 self.behind_at(item, &file, catalog, edge_types, names, histories)?
         {
             return match self.bind_judged(
-                bound,
+                judging,
                 &file,
                 item,
                 (version, Some(print)),
@@ -203,7 +205,42 @@ impl Folder {
                 None => Ok(false),
             };
         }
-        self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
+        self.make_copy(judging, &file, held.as_ref(), settings, catalog, edge_types)
+    }
+
+    /// folder-files/unproven-recovery-replaced: the edits of the file's item kept after a restore whose content the file shows, by its record or its text.
+    fn kept_carried(
+        &self,
+        bound: &state::Bound,
+        file: &Scanned,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+        names: &OnceCell<Names>,
+    ) -> Result<Vec<String>> {
+        let kept = {
+            let conn = self.core.conn()?;
+            let mut kept = Vec::new();
+            for write in crate::store::waiting_writes_for_item(&conn, &bound.item_id)? {
+                if write.kind != WriteKind::UpdateItem
+                    || write.blocked_reason() != Some(BlockedReason::ServerRestored)
+                {
+                    continue;
+                }
+                if let Some(held) = crate::store::restored::recovery(&conn, &write.id)?
+                    .and_then(|recovery| recovery.copy)
+                {
+                    kept.push((write.id, held));
+                }
+            }
+            kept
+        };
+        let mut carried = Vec::new();
+        for (write, held) in kept {
+            if records(bound, &held) || self.shows(&held, file, catalog, edge_types, names)? {
+                carried.push(write);
+            }
+        }
+        Ok(carried)
     }
 
     /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, removing none, and records them on the binding.
@@ -267,8 +304,12 @@ impl Folder {
         Ok(mine)
     }
 
-    /// Withdraws the writes judging replaces, in the transaction that records the verdict.
-    fn withdraw_replaced(conn: &rusqlite::Connection, bound: &state::Bound) -> Result<()> {
+    /// Withdraws the writes judging replaces, with the kept edits `carried` names, in the transaction that records the verdict.
+    fn withdraw_replaced(
+        conn: &rusqlite::Connection,
+        bound: &state::Bound,
+        carried: &[String],
+    ) -> Result<()> {
         for queued in bound.writes.queued.iter().rev() {
             let Some(write) = crate::store::queued_write(conn, &queued.id)? else {
                 continue;
@@ -279,10 +320,11 @@ impl Folder {
             let held = crate::store::held_for(conn, &write.id)?;
             crate::store::withdraw(conn, &write, &held)?;
         }
-        // folder-files/unproven-recovery-judged: the file carries what an edit kept after a restore held, so the verdict replaces it.
+        // folder-files/unproven-recovery-replaced: an edit kept after a restore that the file never showed stays the person's to release.
         for write in crate::store::waiting_writes_for_item(conn, &bound.item_id)? {
             if write.kind != WriteKind::UpdateItem
                 || write.blocked_reason() != Some(BlockedReason::ServerRestored)
+                || !carried.contains(&write.id)
             {
                 continue;
             }
@@ -510,7 +552,7 @@ impl Folder {
     /// Binds the file to `item` at `at`, a version the server holds with the file's content, and adds the tags and placement it holds that the item lacks. Answers whether it queued a write, or `None` where the file changed and nothing was bound.
     fn bind_judged(
         &self,
-        bound: &state::Bound,
+        (bound, carried): (&state::Bound, &[String]),
         file: &Scanned,
         item: &Item,
         at: (i64, Option<String>),
@@ -579,7 +621,7 @@ impl Folder {
         );
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
-        Self::withdraw_replaced(&tx, bound)?;
+        Self::withdraw_replaced(&tx, bound, carried)?;
         if bound.item_id != item.id {
             state::journal_clear(&tx, &bound.path, &bound.item_id)?;
         }
@@ -622,7 +664,7 @@ impl Folder {
     fn let_go_judged(&self, bound: &state::Bound) -> Result<()> {
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
-        Self::withdraw_replaced(&tx, bound)?;
+        Self::withdraw_replaced(&tx, bound, &[])?;
         state::unbind(&tx, &bound.path)?;
         state::journal_clear(&tx, &bound.path, &bound.item_id)?;
         tx.commit()?;
@@ -632,7 +674,7 @@ impl Folder {
     /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step.
     fn make_copy(
         &self,
-        bound: &state::Bound,
+        (bound, carried): (&state::Bound, &[String]),
         file: &Scanned,
         held: Option<&Item>,
         settings: &Settings,
@@ -711,7 +753,7 @@ impl Folder {
             .then(|| file.source.as_deref().map(crate::blob::name_of))
             .flatten();
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
-            Self::withdraw_replaced(tx, bound)?;
+            Self::withdraw_replaced(tx, bound, carried)?;
             let mut bases = Bases::fresh();
             bases.copy_of = Some(original.clone());
             bases.edges_due = !bytes_item;
@@ -913,7 +955,7 @@ impl Folder {
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
             self.bind_judged(
-                &held,
+                (&held, &[]),
                 file,
                 &item,
                 (item.version, print),
@@ -989,7 +1031,7 @@ impl Folder {
     }
 }
 
-/// folder-files/unproven-recovery-judged: in the transaction that blocks a recovery edit that would become a copy no file is bound to, the file bound to its item is held to be judged, and the edit and the later unsent writes of that file are withdrawn. Gives the withdrawn writes' ids.
+/// folder-files/unproven-recovery-judged: in the transaction that blocks a recovery edit that would become a copy no file is bound to, withdraws it and the later unsent writes of the file bound to its item where that file's record holds it, and holds the file to be judged. Gives the withdrawn writes' ids.
 pub(crate) fn judge_recovered(
     conn: &rusqlite::Connection,
     row: &QueuedWrite,
@@ -1003,6 +1045,11 @@ pub(crate) fn judge_recovered(
     let Some(mut bound) = state::every_bound_to_item(conn, item)?.into_iter().next() else {
         return Ok(Vec::new());
     };
+    // An edit the file is not known to hold stays blocked for the person, as one with no file bound does.
+    let held = crate::store::restored::recovery(conn, &row.id)?.and_then(|recovery| recovery.copy);
+    if !held.is_some_and(|held| records(&bound, &held)) {
+        return Ok(Vec::new());
+    }
     let mut withdrawn = Vec::new();
     crate::store::restored::forget_recovery(conn, &row.id)?;
     let ids: Vec<String> = std::iter::once(row.id.clone())
@@ -1036,7 +1083,22 @@ pub(crate) fn judge_recovered(
     for id in &withdrawn {
         bound.bases.remove_sent(id);
     }
-    bound.held = Some(unproven_hold());
+    // A file held for another reason, such as a withdrawn copy, keeps it: judging it now would undo what the person chose.
+    if !bound.unproven() {
+        bound.held = Some(unproven_hold());
+    }
     state::bind(conn, &bound)?;
     Ok(withdrawn)
+}
+
+/// Whether the file's record holds `held`'s version with its fingerprint, as a pull wrote it or an answer to an edit of the file gave it.
+fn records(bound: &state::Bound, held: &Item) -> bool {
+    let Some(print) = held.fingerprint() else {
+        return false;
+    };
+    bound.bases.held.iter().any(|generation| {
+        !generation.is_sent()
+            && generation.version == held.version
+            && generation.fingerprint.as_deref() == Some(print.as_str())
+    })
 }
