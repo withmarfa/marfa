@@ -235,6 +235,41 @@ impl Core {
         })
     }
 
+    /// As `create_conflicted_copy`, of a file item whose create waits on its bytes' upload.
+    pub(crate) fn create_conflicted_file_copy(
+        &self,
+        path: &Path,
+        reader: impl std::io::Read,
+        draft: &Draft,
+        original: &str,
+        then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
+    ) -> Result<QueuedWrite> {
+        refuse_invalid_names(&draft.tags, &draft.properties)?;
+        self.refuse_unwritable_type(&draft.r#type)?;
+        let mime_type = blob::mime_type_for(path, None);
+        let credential = self.credential();
+        self.with_upload_reader(path, reader, &mime_type, |tx, catalog, upload, taken| {
+            let mut draft = draft.clone();
+            name_bytes(
+                &mut draft.properties,
+                catalog,
+                &draft.r#type,
+                taken,
+                &mime_type,
+            );
+            let queued = queue_create(
+                tx,
+                catalog,
+                &draft,
+                std::slice::from_ref(&upload.id),
+                credential.as_deref(),
+            )?;
+            crate::write::as_copy(tx, &queued, original)?;
+            then(tx, &queued)?;
+            Ok(queued)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn update_file_item(
         &self,

@@ -1,0 +1,725 @@
+use std::collections::HashMap;
+
+use super::bases::{Bases, Generation, Since};
+use super::push::{BASE_UNPROVEN, file_item_draft, new_document};
+use super::{
+    BoundFiles, Catalog, CoreError, EdgeTypes, FILE_TYPE, Flagged, Folder, Item, ItemState, Names,
+    Result, Scanned, Settings, Value, bytes_of, bytes_type, carries_frontmatter, document,
+    executable, fields, identity, is_document, local_admission_refusal, state,
+};
+use crate::model::{QueuedWrite, Verdict, WriteKind};
+use crate::wire::WireSnapshot;
+
+/// The words a file shows while the conflicted copy asked for it is withdrawn.
+pub const COPY_WITHDRAWN: &str = "the conflicted copy asked for it was withdrawn";
+/// The words a file shows that holds the text of a conflicted copy another file here is bound to.
+pub const SAME_AS_COPY: &str = "it holds the text of a conflicted copy another file here is bound to";
+
+pub(super) fn unproven_hold() -> String {
+    format!("{}{BASE_UNPROVEN}", state::UNPROVEN)
+}
+
+/// The history the server holds of each item read this pass; `None` where it holds none the key may read.
+type Histories = HashMap<String, Option<Vec<WireSnapshot>>>;
+
+/// The tags and state a file shows, which a later save of it is judged against.
+fn shown_own(item: &Item, lines: &fields::Lines) -> fields::Own {
+    let mut tags = lines.tags.clone().unwrap_or_default();
+    tags.sort();
+    fields::Own {
+        r#type: item.r#type.clone(),
+        tier: item.tier,
+        tags,
+        state: lines.state.unwrap_or(ItemState::Active),
+        occurred_at: marfa_rules::time::projected(&item.occurred_at),
+    }
+}
+
+fn snapshot_item(base: &Item, snapshot: &WireSnapshot) -> Result<Item> {
+    Ok(Item {
+        r#type: snapshot.r#type.clone(),
+        tier: crate::model::Tier::parse_wire(snapshot.tier.as_deref())?.or(base.tier),
+        occurred_at: snapshot.occurred_at.clone(),
+        source_id: snapshot.source_id.clone(),
+        properties: snapshot.properties.clone(),
+        version: snapshot.version,
+        ..base.clone()
+    })
+}
+
+/// Whether two documents hold the same versioned content: body, properties, type, tier and time, apart from tags, state and edge lines.
+fn same_content(a: &document::Document, b: &document::Document, edge_types: &EdgeTypes) -> bool {
+    if a.body != b.body {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (fields::read(&a.front, edge_types), fields::read(&b.front, edge_types))
+    else {
+        return false;
+    };
+    let named = |x: &Option<String>, y: &Option<String>| x.is_none() || y.is_none() || x == y;
+    if !named(&a.lines.r#type, &b.lines.r#type)
+        || a.lines.tier.zip(b.lines.tier).is_some_and(|(x, y)| x != y)
+        || !named(&a.lines.occurred_at, &b.lines.occurred_at)
+    {
+        return false;
+    }
+    let null = Value::Null;
+    a.properties
+        .keys()
+        .chain(b.properties.keys())
+        .all(|field| {
+            marfa_rules::number::same_value(
+                a.properties.get(field).unwrap_or(&null),
+                b.properties.get(field).unwrap_or(&null),
+            )
+        })
+}
+
+impl Folder {
+    /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
+    pub(super) fn judge_held(&self) -> Result<bool> {
+        let mut queued = self.place_copies()?;
+        let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
+        if held.is_empty() {
+            return Ok(queued);
+        }
+        let settings = self.settings()?;
+        let (catalog, edge_types) = {
+            let conn = self.core.conn()?;
+            (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?)
+        };
+        let mut histories = Histories::new();
+        for bound in held {
+            match self.judge(&bound, &settings, &catalog, &edge_types, &mut histories) {
+                Ok(made) => queued |= made,
+                // Judged again on a later pass.
+                Err(error) if error.is_environmental() => {
+                    crate::telemetry::degraded!(&error);
+                    break;
+                }
+                Err(error) => crate::telemetry::degraded!(&error),
+            }
+        }
+        Ok(queued)
+    }
+
+    fn judge(
+        &self,
+        bound: &state::Bound,
+        settings: &Settings,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+        histories: &mut Histories,
+    ) -> Result<bool> {
+        let Some(file) = self.read_now(&bound.path, edge_types)? else {
+            self.let_go_judged(bound)?;
+            return Ok(false);
+        };
+        if file.unreadable.is_some() {
+            return Ok(false);
+        }
+        {
+            let conn = self.core.conn()?;
+            let mine = self.own_unsettled(&conn, bound)?;
+            if crate::store::waiting_writes_for_item(&conn, &bound.item_id)?
+                .iter()
+                .any(|write| write.verdict.is_none() && !mine.contains(&write.id))
+            {
+                return Ok(false);
+            }
+        }
+        let held = self.core.get(&bound.item_id)?;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-judging:{}", bound.path));
+        if let Some(item) = &held
+            && self.shows(item, &file, catalog, edge_types)?
+        {
+            let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
+            return self.bind_judged(bound, &file, item, (item.version, print), None);
+        }
+        if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types)? {
+            return match found {
+                Ok(copy) => {
+                    let print = super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
+                    self.bind_judged(
+                        bound,
+                        &file,
+                        &copy,
+                        (copy.version, print),
+                        Some(bound.item_id.clone()),
+                    )
+                }
+                Err(()) => self.hold_judged(bound, &file, SAME_AS_COPY).map(|()| false),
+            };
+        }
+        if let Some(item) = &held
+            && let Some((version, print)) =
+                self.behind_at(item, &file, catalog, edge_types, histories)?
+        {
+            return self.bind_judged(bound, &file, item, (version, Some(print)), None);
+        }
+        self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
+    }
+
+    /// The writes of this binding a blocked or dead verdict left, which judging the file replaces.
+    fn own_unsettled(
+        &self,
+        conn: &rusqlite::Connection,
+        bound: &state::Bound,
+    ) -> Result<Vec<String>> {
+        let mut mine = Vec::new();
+        for queued in &bound.writes.queued {
+            if let Some(write) = crate::store::queued_write(conn, &queued.id)?
+                && matches!(write.verdict, Some(Verdict::Blocked | Verdict::Dead))
+            {
+                mine.push(write.id);
+            }
+        }
+        Ok(mine)
+    }
+
+    /// Withdraws the writes judging replaces, in the transaction that records the verdict.
+    fn withdraw_replaced(conn: &rusqlite::Connection, bound: &state::Bound) -> Result<()> {
+        for queued in bound.writes.queued.iter().rev() {
+            let Some(write) = crate::store::queued_write(conn, &queued.id)? else {
+                continue;
+            };
+            if !matches!(write.verdict, Some(Verdict::Blocked | Verdict::Dead)) {
+                continue;
+            }
+            let held = crate::store::held_for(conn, &write.id)?;
+            crate::store::withdraw(conn, &write, &held)?;
+        }
+        crate::row_writes::flush(conn)?;
+        Ok(())
+    }
+
+    fn read_now(&self, key: &str, edge_types: &EdgeTypes) -> Result<Option<Scanned>> {
+        let path = self.root.join(key);
+        let bytes = match self.read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(CoreError::Io(error.to_string())),
+        };
+        let metadata = self.metadata(&path).ok();
+        let (text, not_text) = super::scan::kept_text(&path, &bytes);
+        let read = (not_text.is_none() && carries_frontmatter(&path)).then(|| document::read(&text));
+        let unreadable = match not_text {
+            None => read.as_ref().and_then(|read| {
+                read.unreadable
+                    .clone()
+                    .or_else(|| fields::read(&read.front, edge_types).err())
+            }),
+            Some(reason) => Some(reason.to_string()),
+        };
+        Ok(Some(Scanned {
+            key: key.to_string(),
+            mark: metadata
+                .as_ref()
+                .and_then(identity::of)
+                .map(|found| found.key()),
+            linked: metadata.as_ref().is_some_and(identity::hard_linked),
+            born: metadata.as_ref().and_then(identity::born),
+            executable: self
+                .keeps_permissions()
+                .then(|| metadata.as_ref().is_some_and(executable::of)),
+            hash: state::hash(&bytes),
+            id: super::id_named(&path, &bytes, read.as_ref()),
+            line: read
+                .as_ref()
+                .filter(|read| read.unreadable.is_none())
+                .and_then(|read| super::line_of(&read.front)),
+            text,
+            unreadable,
+            deferred: false,
+            source: Some(bytes),
+            folded: false,
+            path,
+        }))
+    }
+
+    /// The file's bytes are what was judged, read again at the decision.
+    fn unchanged(&self, file: &Scanned) -> bool {
+        self.read(&file.path)
+            .is_ok_and(|bytes| state::hash(&bytes) == file.hash)
+    }
+
+    /// Whether the file holds `item`'s versioned content, whatever its version line names.
+    fn shows(
+        &self,
+        item: &Item,
+        file: &Scanned,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<bool> {
+        if let Some(blob) = bytes_of(item, catalog) {
+            return Ok(file.source.as_deref().map(crate::blob::name_of).as_deref() == Some(blob));
+        }
+        if !is_document(&file.path) {
+            return Ok(false);
+        }
+        let document = file.document();
+        if !carries_frontmatter(&file.path) {
+            let body = item
+                .properties
+                .get(fields::body_field(catalog, &item.r#type))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            return Ok(document.body == body);
+        }
+        let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
+        let rendered = self.render(
+            item,
+            &file.key,
+            file.line,
+            catalog,
+            edge_types,
+            (&names, Some(&document), &[]),
+        )?;
+        Ok(rendered
+            .text
+            .as_ref()
+            .is_ok_and(|text| same_content(&document::read(text), &document, edge_types)))
+    }
+
+    /// A conflicted copy of `original` the copy holds whose content the file shows: `Err` where another file here is bound to it.
+    fn copy_shown(
+        &self,
+        original: &str,
+        file: &Scanned,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<Option<std::result::Result<Item, ()>>> {
+        for edge in self.core.edges_to(original)? {
+            if edge.edge_type != "derived-from" {
+                continue;
+            }
+            let Some(copy) = self.core.get(&edge.from_id)? else {
+                continue;
+            };
+            if !self.shows(&copy, file, catalog, edge_types)? {
+                continue;
+            }
+            let bound = state::bound_to_item(&*self.core.conn()?, &copy.id)?;
+            return Ok(Some(match bound {
+                Some(other) if other.path != file.key => Err(()),
+                _ => Ok(copy),
+            }));
+        }
+        Ok(None)
+    }
+
+    /// folder-documents/version-unproven-behind: the latest earlier version the server holds whose content the file shows.
+    fn behind_at(
+        &self,
+        item: &Item,
+        file: &Scanned,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+        histories: &mut Histories,
+    ) -> Result<Option<(i64, String)>> {
+        let snapshots = match histories.get(&item.id) {
+            Some(read) => read.clone(),
+            None => {
+                let read = crate::recovery::snapshots(self.core.http()?, &item.id)?;
+                histories.insert(item.id.clone(), read.clone());
+                read
+            }
+        };
+        let lined = carries_frontmatter(&file.path) && bytes_of(item, catalog).is_none();
+        for snapshot in snapshots.iter().flatten().rev() {
+            if snapshot.version >= item.version
+                || lined && file.line.is_some_and(|line| line != snapshot.version)
+            {
+                continue;
+            }
+            let Some(print) = snapshot.fingerprint() else {
+                continue;
+            };
+            if self.shows(&snapshot_item(item, snapshot)?, file, catalog, edge_types)? {
+                return Ok(Some((snapshot.version, print)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Binds the file to `item` at `at`, a version the server holds with the file's content, and adds what it holds that the item lacks.
+    fn bind_judged(
+        &self,
+        bound: &state::Bound,
+        file: &Scanned,
+        item: &Item,
+        at: (i64, Option<String>),
+        copy_of: Option<String>,
+    ) -> Result<bool> {
+        let edge_types = EdgeTypes::load(&*self.core.conn()?)?;
+        let lines = if carries_frontmatter(&file.path) && bytes_of(item, &crate::catalog::load(&*self.core.conn()?)?).is_none() {
+            fields::read(&file.document().front, &edge_types)
+                .unwrap_or_default()
+                .lines
+        } else {
+            fields::Lines::default()
+        };
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-judged:{}", file.key));
+        if !self.unchanged(file) {
+            return Ok(false);
+        }
+        let mut writes = state::Writes {
+            save: bound.writes.save + 1,
+            refused: bound.writes.refused.clone(),
+            ..state::Writes::default()
+        };
+        // folder-files/unproven-adds-only
+        let mut queued = false;
+        for tag in lines.tags.iter().flatten() {
+            if item.tags.contains(tag) {
+                continue;
+            }
+            match self.core.add_tag(&item.id, tag) {
+                Ok(write) => {
+                    writes.queued.push(state::Queued {
+                        id: write.id,
+                        save: writes.save,
+                        line: None,
+                        default: false,
+                    });
+                    queued = true;
+                }
+                Err(error) if local_admission_refusal(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if self.placement(&item.id)?.is_none() {
+            queued |= self.place(&item.id, &file.key, &self.withheld()?)?;
+        }
+        let mut bases = Bases::fresh();
+        bases.copy_of = copy_of;
+        bases.add_written(
+            Generation {
+                bytes: Some(file.hash.clone()),
+                read_back: true,
+                own: Some(fields::Own::of(item)),
+                ..Generation::written(at.0, at.1, file.line)
+            },
+            Since::Nothing,
+        );
+        let blob = bytes_of(item, &crate::catalog::load(&*self.core.conn()?)?).map(str::to_string);
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        Self::withdraw_replaced(&tx, bound)?;
+        if bound.item_id != item.id {
+            state::journal_clear(&tx, &bound.path, &bound.item_id)?;
+        }
+        state::bind(
+            &tx,
+            &state::Bound {
+                path: file.key.clone(),
+                item_id: item.id.clone(),
+                identity: file.recorded_mark(),
+                content_hash: file.hash.clone(),
+                presentation: (blob.is_none()).then(|| file.document().presentation()),
+                blob,
+                written_hash: Some(file.hash.clone()),
+                links: Vec::new(),
+                embeds: Vec::new(),
+                lines: Vec::new(),
+                edit_line: None,
+                held: None,
+                own: file.line.map(|line| fields::OwnBase {
+                    line,
+                    agreed: shown_own(item, &lines),
+                    moved: Default::default(),
+                }),
+                writes,
+                bases,
+            },
+        )?;
+        tx.commit()?;
+        Ok(queued)
+    }
+
+    fn hold_judged(&self, bound: &state::Bound, file: &Scanned, reason: &str) -> Result<()> {
+        let mut kept = bound.clone();
+        kept.held = Some(format!("{}{reason}", state::UNPROVEN));
+        kept.content_hash = file.hash.clone();
+        state::bind(&*self.core.conn()?, &kept)
+    }
+
+    /// folder-files/unproven-held: a file gone while it was judged takes nothing of its item with it.
+    fn let_go_judged(&self, bound: &state::Bound) -> Result<()> {
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        Self::withdraw_replaced(&tx, bound)?;
+        state::unbind(&tx, &bound.path)?;
+        state::journal_clear(&tx, &bound.path, &bound.item_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step.
+    fn make_copy(
+        &self,
+        bound: &state::Bound,
+        file: &Scanned,
+        held: Option<&Item>,
+        settings: &Settings,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<bool> {
+        let original = bound.item_id.clone();
+        let copy_id = uuid::Uuid::now_v7().to_string();
+        let bytes_item = bound.blob.is_some()
+            || held.is_some_and(|item| bytes_of(item, catalog).is_some())
+            || !is_document(&file.path);
+        let mut lines = fields::Lines::default();
+        let mut draft = if bytes_item {
+            let file_type = held
+                .map(|item| item.r#type.clone())
+                .or_else(|| bytes_type(&file.path, catalog))
+                .unwrap_or_else(|| FILE_TYPE.to_string());
+            file_item_draft(file, file_type, settings, catalog)
+        } else {
+            let mut document = file.document();
+            if let Some(item) = held {
+                let front = &mut document.front;
+                front
+                    .entry(fields::TYPE_FIELD)
+                    .or_insert_with(|| Value::String(item.r#type.clone()));
+                if let Some(tier) = item.tier {
+                    front
+                        .entry(fields::TIER_FIELD)
+                        .or_insert_with(|| Value::String(tier.as_str().into()));
+                }
+                front
+                    .entry(fields::OCCURRED_AT_FIELD)
+                    .or_insert_with(|| Value::String(item.occurred_at.clone()));
+            }
+            match new_document(&file.key, &document, (settings, catalog, edge_types)) {
+                Ok(made) => {
+                    lines = made.read.lines.clone();
+                    made.draft
+                }
+                Err(flagged) => {
+                    self.hold_judged(bound, file, &flagged.reason)?;
+                    return Ok(false);
+                }
+            }
+        };
+        draft.id = Some(copy_id.clone());
+        draft.tags = lines.tags.clone().unwrap_or_default();
+        draft.source = None;
+        draft.source_id = None;
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-judged:{}", file.key));
+        if !self.unchanged(file) {
+            return Ok(false);
+        }
+        let own = file.line.map(|line| {
+            let mut tags = draft.tags.clone();
+            tags.sort();
+            fields::OwnBase {
+                line,
+                agreed: fields::Own {
+                    r#type: draft.r#type.clone(),
+                    tier: draft.tier,
+                    tags,
+                    state: ItemState::Active,
+                    occurred_at: draft
+                        .occurred_at
+                        .as_deref()
+                        .map(marfa_rules::time::projected)
+                        .unwrap_or_default(),
+                },
+                moved: Default::default(),
+            }
+        });
+        let presentation = (!bytes_item).then(|| file.document().presentation());
+        let blob = bytes_item
+            .then(|| file.source.as_deref().map(crate::blob::name_of))
+            .flatten();
+        let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
+            Self::withdraw_replaced(tx, bound)?;
+            let mut bases = Bases::fresh();
+            bases.copy_of = Some(original.clone());
+            bases.add_sent(
+                Generation {
+                    bytes: Some(file.hash.clone()),
+                    read_back: true,
+                    ..Generation::sent(&queued.id, 0, file.line, false)
+                },
+                None,
+            );
+            state::journal_clear(tx, &bound.path, &bound.item_id)?;
+            state::bind(
+                tx,
+                &state::Bound {
+                    path: file.key.clone(),
+                    item_id: copy_id.clone(),
+                    identity: file.recorded_mark(),
+                    content_hash: file.hash.clone(),
+                    presentation,
+                    blob,
+                    written_hash: None,
+                    links: Vec::new(),
+                    embeds: Vec::new(),
+                    lines: Vec::new(),
+                    edit_line: None,
+                    held: None,
+                    own,
+                    writes: state::Writes {
+                        save: 1,
+                        ..state::Writes::default()
+                    },
+                    bases,
+                },
+            )
+        };
+        let made = if bytes_item {
+            let source = file
+                .source
+                .as_deref()
+                .ok_or_else(|| CoreError::Io("file not captured".into()))?;
+            self.core
+                .create_conflicted_file_copy(&file.path, source, &draft, &original, bind)
+        } else {
+            self.core.create_conflicted_copy(&draft, &original, bind)
+        };
+        match made {
+            Err(error) if local_admission_refusal(&error) => {
+                self.hold_judged(bound, file, &error.to_string())?;
+                return Ok(false);
+            }
+            other => other?,
+        };
+        #[cfg(debug_assertions)]
+        crate::fault::hold(|| format!("folder-copy-bound:{}", file.key));
+        self.place_copies()?;
+        Ok(true)
+    }
+
+    /// Places each pending conflicted copy a file is bound to that has no placement in this folder yet.
+    fn place_copies(&self) -> Result<bool> {
+        let mut placed = false;
+        let copies = state::bound_to_copies(&*self.core.conn()?)?;
+        for bound in copies {
+            if bound.held.is_some()
+                || !crate::store::item_held(&*self.core.conn()?, &bound.item_id)?
+                || self.placement(&bound.item_id)?.is_some()
+            {
+                continue;
+            }
+            placed |= self.place(&bound.item_id, &bound.path, &self.withheld()?)?;
+        }
+        Ok(placed)
+    }
+
+    /// folder-files/id-checkout: an unbound file naming an item no other file here is bound to is held until the folder judges it.
+    pub(super) fn hold_unbound(
+        &self,
+        item_id: &str,
+        file: &Scanned,
+        flagged: &mut Vec<Flagged>,
+    ) -> Result<()> {
+        let reason = unproven_hold();
+        state::bind(
+            &*self.core.conn()?,
+            &state::Bound {
+                path: file.key.clone(),
+                item_id: item_id.to_string(),
+                identity: file.recorded_mark(),
+                content_hash: file.hash.clone(),
+                presentation: None,
+                blob: None,
+                written_hash: None,
+                links: Vec::new(),
+                embeds: Vec::new(),
+                lines: Vec::new(),
+                edit_line: None,
+                held: Some(reason.clone()),
+                own: None,
+                writes: state::Writes::default(),
+                bases: Bases::fresh(),
+            },
+        )?;
+        flagged.push(Flagged::of(&file.key, &reason));
+        Ok(())
+    }
+
+    /// folder-files/unproven-copy-withdrawn: a file whose copy was withdrawn goes back to its original, held.
+    pub(super) fn hold_withdrawn_copy(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+        let Some(original) = bound.bases.copy_of.clone() else {
+            return Ok(());
+        };
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        state::journal_clear(&tx, &bound.path, &bound.item_id)?;
+        state::bind(
+            &tx,
+            &state::Bound {
+                path: file.key.clone(),
+                item_id: original,
+                identity: file.recorded_mark(),
+                content_hash: file.hash.clone(),
+                presentation: None,
+                blob: None,
+                written_hash: None,
+                links: Vec::new(),
+                embeds: Vec::new(),
+                lines: Vec::new(),
+                edit_line: None,
+                held: Some(format!("{}{COPY_WITHDRAWN}", state::UNPROVEN)),
+                own: None,
+                writes: state::Writes::default(),
+                bases: Bases::fresh(),
+            },
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// folder-files/unproven-recovery-judged: in the transaction that blocks a recovery edit that would become a copy no file is bound to, the file bound to its item is held to be judged, and the edit and the later unsent writes of that file are withdrawn. Gives the withdrawn writes' ids.
+pub(crate) fn judge_recovered(
+    conn: &rusqlite::Connection,
+    row: &QueuedWrite,
+) -> Result<Vec<String>> {
+    let Some(item) = row.item_id.as_deref() else {
+        return Ok(Vec::new());
+    };
+    if row.kind != WriteKind::UpdateItem {
+        return Ok(Vec::new());
+    }
+    let Some(mut bound) = state::every_bound_to_item(conn, item)?.into_iter().next() else {
+        return Ok(Vec::new());
+    };
+    let mut withdrawn = Vec::new();
+    crate::store::restored::forget_recovery(conn, &row.id)?;
+    let ids: Vec<String> = std::iter::once(row.id.clone())
+        .chain(bound.writes.queued.iter().rev().map(|queued| queued.id.clone()))
+        .collect();
+    for id in ids {
+        let Some(write) = crate::store::queued_write(conn, &id)? else {
+            continue;
+        };
+        if id != row.id
+            && (!state::unsent(&write) || crate::store::last_sent_seq(conn, &id)?.is_some())
+        {
+            continue;
+        }
+        let held = crate::store::held_for(conn, &id)?;
+        crate::store::withdraw(conn, &write, &held)?;
+        withdrawn.push(id);
+    }
+    crate::row_writes::flush(conn)?;
+    bound
+        .writes
+        .queued
+        .retain(|queued| !withdrawn.contains(&queued.id));
+    for id in &withdrawn {
+        bound.bases.remove_sent(id);
+    }
+    bound.held = Some(unproven_hold());
+    state::bind(conn, &bound)?;
+    Ok(withdrawn)
+}

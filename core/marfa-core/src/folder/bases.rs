@@ -25,6 +25,9 @@ pub struct Bases {
     /// The generation found for the buffer a held binding keeps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identified: Option<Box<Generation>>,
+    /// folder-files/unproven-copy-bound: the original a file bound to its conflicted copy still names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

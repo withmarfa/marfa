@@ -55,7 +55,12 @@ impl Walk<'_> {
         let recovered = if sent.applied {
             crate::recovery::Answered::Ordinary
         } else {
-            crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)?
+            match crate::recovery::answered(pass.core, pass.http, pass.stop, row, &sent.answer)? {
+                crate::recovery::Answered::Ordinary => {
+                    crate::recovery::copy_answered(pass.core, row, &sent.answer)?
+                }
+                recovered => recovered,
+            }
         };
         match recovered {
             crate::recovery::Answered::Again => {

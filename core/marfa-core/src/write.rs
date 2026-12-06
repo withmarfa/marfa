@@ -109,6 +109,19 @@ fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Dra
     Ok(())
 }
 
+/// Rewrites a queued create's body as `POST /items` asks for a conflicted copy: `versions/copy-asked-fields`.
+pub(crate) fn as_copy(tx: &Connection, queued: &QueuedWrite, original: &str) -> Result<()> {
+    let sent: Value = serde_json::from_str(&store::payload_of(tx, &queued.id)?)?;
+    let mut body = serde_json::Map::new();
+    body.insert("conflicted_copy_of".into(), original.into());
+    for field in ["id", "type", "tier", "occurred_at", "properties", "tags"] {
+        if let Some(value) = sent.get(field).filter(|value| !value.is_null()) {
+            body.insert(field.into(), value.clone());
+        }
+    }
+    store::set_unsent_payload(tx, &queued.id, &Value::Object(body).to_string())
+}
+
 pub(crate) fn queue_create(
     tx: &Connection,
     catalog: &marfa_rules::catalog::Catalog,
@@ -682,6 +695,25 @@ impl Core {
             store::note_limit_refused(&*self.conn()?)?;
         }
         written
+    }
+
+    /// `device/conflicted-copy-door`: a create of `draft` as a conflicted copy of `original`, with `then` run in its transaction.
+    pub(crate) fn create_conflicted_copy(
+        &self,
+        draft: &Draft,
+        original: &str,
+        then: impl FnOnce(&Connection, &QueuedWrite) -> Result<()>,
+    ) -> Result<QueuedWrite> {
+        self.lock.refuse_unless_writer()?;
+        let mut conn = self.conn()?;
+        store::refuse_unless_writable(&conn)?;
+        let tx = conn.transaction()?;
+        let catalog = crate::catalog::load(&tx)?;
+        let queued = queue_create(&tx, &catalog, draft, &[], self.credential().as_deref())?;
+        as_copy(&tx, &queued, original)?;
+        then(&tx, &queued)?;
+        tx.commit()?;
+        Ok(queued)
     }
 
     pub(crate) fn write_create(&self, draft: &Draft, body: Body) -> Result<QueuedWrite> {

@@ -47,7 +47,7 @@ impl RemovalWaits {
     }
 }
 
-fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static str>) {
+pub(super) fn kept_text(path: &Path, bytes: &[u8]) -> (String, Option<&'static str>) {
     if !is_document(path) {
         return (String::new(), None);
     }
@@ -1251,6 +1251,14 @@ impl Folder {
                     item_id,
                     bound: Some(bound),
                 }) if self.core.get(&item_id)?.is_none() => {
+                    if bound.bases.copy_of.is_some() {
+                        self.hold_withdrawn_copy(&bound, file)?;
+                        report.flagged.push(Flagged::of(
+                            &file.key,
+                            &format!("{}{}", state::UNPROVEN, super::judge::COPY_WITHDRAWN),
+                        ));
+                        continue;
+                    }
                     if let Some(refused) = bound
                         .writes
                         .refused_state()
@@ -1338,28 +1346,10 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
-                    let updated = self.queue_update(
-                        &item_id,
-                        None,
-                        file,
-                        None,
-                        catalog,
-                        edge_types,
-                        &mut work,
-                        &mut report.flagged,
-                    );
-                    match removal_waits.of(updated, &file.key, report)? {
-                        None => continue,
-                        Some(true) => {
-                            report.updated += 1;
-                            report
-                                .warnings
-                                .extend(self.size_warning(file, &item_id, catalog)?);
-                        }
-                        Some(false) => report.unchanged += 1,
+                    let held = self.hold_unbound(&item_id, file, &mut report.flagged);
+                    if removal_waits.of(held, &file.key, report)?.is_some() {
+                        report.unchanged += 1;
                     }
-                    let placed = self.place(&item_id, &file.key, &withheld);
-                    removal_waits.of(placed, &file.key, report)?;
                 }
                 Some(Claim {
                     item_id,
@@ -1367,7 +1357,9 @@ impl Folder {
                 }) if bound.path == file.key => {
                     if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
                         let waiting = unanswered.contains(&item_id);
+                        // folder-files/unproven-executable-left
                         if let Some(runs) = file.executable
+                            && !bound.unproven()
                             && let Some(held) = self.core.get(&item_id)?
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs
@@ -2138,10 +2130,12 @@ impl Folder {
             }
         };
 
+        // folder-files/unproven-copy-bound: a file bound to a copy still names the original until a pull writes the copy's ID.
         let kept_by_path = |file: &Scanned, id: &str| {
-            by_path
-                .get(file.key.as_str())
-                .is_some_and(|bound| bound.identity == file.mark && bound.item_id != id)
+            by_path.get(file.key.as_str()).is_some_and(|bound| {
+                bound.item_id != id
+                    && (bound.identity == file.mark || bound.bases.copy_of.as_deref() == Some(id))
+            })
         };
         let arriving = |file: &Scanned, id: &str| {
             !kept_by_path(file, id) && named(file).is_none_or(|bound| bound.item_id != id)
@@ -2309,10 +2303,33 @@ impl Folder {
                 let Some(item) = self.core.get(&edge.from_id)? else {
                     continue;
                 };
-                if carries_frontmatter(&file.path) && bytes_of(&item, catalog).is_none()
-                    || !self.holds_bytes(&item, file, catalog)
-                {
+                if carries_frontmatter(&file.path) && bytes_of(&item, catalog).is_none() {
                     continue;
+                }
+                // folder-files/identity-placement-different: judged against the item, never a new item.
+                if !self.holds_bytes(&item, file, catalog) {
+                    taken.insert(item.id.clone());
+                    claims[at] = Some(Claim {
+                        item_id: item.id.clone(),
+                        bound: Some(state::Bound {
+                            path: file.key.clone(),
+                            item_id: item.id,
+                            identity: None,
+                            content_hash: file.hash.clone(),
+                            presentation: None,
+                            blob: None,
+                            written_hash: None,
+                            links: Vec::new(),
+                            embeds: Vec::new(),
+                            lines: Vec::new(),
+                            edit_line: None,
+                            held: Some(super::judge::unproven_hold()),
+                            own: None,
+                            writes: state::Writes::default(),
+                            bases: super::bases::Bases::fresh(),
+                        }),
+                    });
+                    break;
                 }
                 taken.insert(item.id.clone());
                 let blob = bytes_of(&item, catalog).map(str::to_string);
