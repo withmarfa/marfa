@@ -21,6 +21,24 @@ pub const META_WRITER_ORIGIN: &str = "writer_origin";
 
 pub const META_ANOTHER_INSTANCE: &str = "another_instance_answered";
 
+/// Set while the server's answers to this store's item writes carry no fingerprint (`versions/fingerprint-disclosure`).
+const META_FINGERPRINTS_WITHHELD: &str = "fingerprints_withheld";
+
+pub fn fingerprints_withheld(conn: &Connection) -> Result<bool, CoreError> {
+    Ok(meta_get(conn, META_FINGERPRINTS_WITHHELD)?.is_some())
+}
+
+pub(crate) fn note_fingerprint_answered(conn: &Connection, given: bool) -> Result<(), CoreError> {
+    if fingerprints_withheld(conn)? == !given {
+        return Ok(());
+    }
+    if given {
+        meta_delete(conn, META_FINGERPRINTS_WITHHELD)
+    } else {
+        meta_set(conn, META_FINGERPRINTS_WITHHELD, "1")
+    }
+}
+
 pub fn another_instance_answered(conn: &Connection) -> Result<bool, CoreError> {
     Ok(meta_get(conn, META_ANOTHER_INSTANCE)?.is_some())
 }

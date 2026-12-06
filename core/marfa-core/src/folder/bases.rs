@@ -16,6 +16,9 @@ pub struct Bases {
     /// Lines that stood for two generations of different content.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub twice: Vec<i64>,
+    /// folder-documents/version-dead-consumed: lines a dead edit was sent with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dead: Vec<i64>,
     /// False only on a binding the upgrade has not read yet.
     pub seeded: bool,
     pub next: i64,
@@ -179,7 +182,10 @@ impl Bases {
         if self.twice.contains(&line) {
             return Mapped::Unknown;
         }
-        match candidates.into_iter().max_by_key(|generation| generation.seq) {
+        match candidates
+            .into_iter()
+            .max_by_key(|generation| generation.seq)
+        {
             None => Mapped::Unknown,
             Some(generation) => match generation.how {
                 How::Answered { outside: false, .. } if generation.since == Since::Content => {
@@ -254,7 +260,11 @@ impl Bases {
     /// Lifts the lines of the file's waiting sends to the line a pull wrote over them; false where none waits.
     pub fn lift_waiting(&mut self, line: Option<i64>) -> bool {
         let mut lifted = false;
-        for generation in self.held.iter_mut().filter(|generation| generation.is_sent()) {
+        for generation in self
+            .held
+            .iter_mut()
+            .filter(|generation| generation.is_sent())
+        {
             if line.is_some() {
                 generation.line = line;
             }
@@ -304,6 +314,21 @@ impl Bases {
             self.bound();
         }
         removed
+    }
+
+    /// Removes a dead write's send; its line no longer stands for a version the server is known to hold.
+    pub fn mark_dead(&mut self, write: &str) -> bool {
+        let line = self
+            .held
+            .iter()
+            .find(|generation| matches!(&generation.how, How::Sent { write: sent, .. } if sent == write))
+            .and_then(|generation| generation.line);
+        if let Some(line) = line
+            && !self.dead.contains(&line)
+        {
+            self.dead.push(line);
+        }
+        self.remove_sent(write)
     }
 
     pub fn sent_writes(&self) -> Vec<String> {
@@ -411,7 +436,10 @@ mod tests {
         assert!(bases.answer("w1", 4, print("b"), None));
         match bases.for_line(3) {
             Mapped::Identified(generation) => {
-                assert_eq!((generation.version, generation.fingerprint.as_deref()), (4, Some("b")));
+                assert_eq!(
+                    (generation.version, generation.fingerprint.as_deref()),
+                    (4, Some("b"))
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -455,9 +483,19 @@ mod tests {
         kept.insert("body".into(), Value::String("x".into()));
         bases.answer("w1", 5, print("m"), Some(kept));
         bases.add_written(written(5, "m"), Since::Line);
-        assert!(bases.held.iter().any(|generation| generation.kept.is_some()));
+        assert!(
+            bases
+                .held
+                .iter()
+                .any(|generation| generation.kept.is_some())
+        );
         bases.add_written(written(6, "n"), Since::Content);
-        assert!(bases.held.iter().all(|generation| generation.kept.is_none()));
+        assert!(
+            bases
+                .held
+                .iter()
+                .all(|generation| generation.kept.is_none())
+        );
     }
 
     #[test]
@@ -497,7 +535,11 @@ mod tests {
             .iter()
             .filter(|generation| generation.how == How::Written)
             .count();
-        assert_eq!(written_kept, PULLED_KEPT + 1, "the cap plus the send's base");
+        assert_eq!(
+            written_kept,
+            PULLED_KEPT + 1,
+            "the cap plus the send's base"
+        );
         assert!(bases.held.iter().any(|generation| generation.seq == 1));
         assert!(bases.waiting());
         assert!(matches!(bases.for_line(1_000), Mapped::Identified(_)));
@@ -513,7 +555,9 @@ mod tests {
         for version in 1..=5 {
             bases.add_written(written(version, &format!("r{version}")), Since::Content);
         }
-        assert!(matches!(bases.for_line(5), Mapped::Identified(g) if g.fingerprint.as_deref() == Some("r5")));
+        assert!(
+            matches!(bases.for_line(5), Mapped::Identified(g) if g.fingerprint.as_deref() == Some("r5"))
+        );
         assert!(matches!(bases.for_line(100), Mapped::Identified(_)));
         assert_eq!(bases.for_line(10), Mapped::Unknown);
     }
@@ -536,6 +580,9 @@ mod tests {
         bases.add_sent(Generation::sent("w1", 1, Some(1), true), Some(1));
         let json = serde_json::to_string(&bases).unwrap();
         assert_eq!(serde_json::from_str::<Bases>(&json).unwrap(), bases);
-        assert_eq!(serde_json::from_str::<Bases>("{}").unwrap(), Bases::default());
+        assert_eq!(
+            serde_json::from_str::<Bases>("{}").unwrap(),
+            Bases::default()
+        );
     }
 }

@@ -1,8 +1,8 @@
+use super::bases::{self, Bases, Generation};
 use super::{
     Folder, HashSet, Result, Serialize, Value, WriteKind, default_edges, local_admission_refusal,
     local_refusal_reason, over_limit_held, over_limit_words, removal_holds, state, waited_on,
 };
-use super::bases::{self, Bases, Generation};
 use crate::drain::Cut;
 
 /// The words a file held from the pull after its edit's base was gone shows.
@@ -292,8 +292,11 @@ impl Folder {
                 match crate::store::queued_write(&conn, &write)? {
                     Some(row) => match row.verdict {
                         None | Some(Verdict::Blocked) => {}
-                        Some(Verdict::Refused | Verdict::Dead) => {
+                        Some(Verdict::Refused) => {
                             bound.bases.remove_sent(&write);
+                        }
+                        Some(Verdict::Dead) => {
+                            bound.bases.mark_dead(&write);
                         }
                         Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
                             answer_sent(&conn, &mut bound.bases, &write)?;
@@ -307,7 +310,11 @@ impl Folder {
                     continue;
                 };
                 if bound.bases.sent_writes().contains(&queued.id)
-                    || bound.bases.held.iter().any(|generation| generation.write() == Some(&queued.id))
+                    || bound
+                        .bases
+                        .held
+                        .iter()
+                        .any(|generation| generation.write() == Some(&queued.id))
                 {
                     continue;
                 }

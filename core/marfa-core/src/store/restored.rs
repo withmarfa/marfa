@@ -93,6 +93,15 @@ pub(crate) fn keep_receipt(
     answer: Option<&str>,
 ) -> Result<(), CoreError> {
     let answered = answer.and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok());
+    if matches!(row.kind, WriteKind::CreateItem | WriteKind::UpdateItem)
+        && let Some(item) = answered.as_ref().and_then(|answered| answered.get("item"))
+    {
+        super::note_fingerprint_answered(
+            conn,
+            item.get("fingerprint")
+                .is_some_and(|print| print.is_string()),
+        )?;
+    }
     let named = |key: &str| answered_row(answered.as_ref()?.get(key)?, key);
     let binned = moved_to(row) == Some(ItemState::Trashed.as_str());
     let (subject, id, version, updated_at, removal, fingerprint) = match row.kind {

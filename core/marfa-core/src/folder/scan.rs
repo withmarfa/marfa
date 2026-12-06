@@ -1370,7 +1370,14 @@ impl Folder {
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs
                         {
-                            let updated = self.queue_update_file(&bound, file, &held, catalog);
+                            let updated = self.queue_update_file(
+                                &bound,
+                                file,
+                                &held,
+                                catalog,
+                                edge_types,
+                                &mut report.flagged,
+                            );
                             if removal_waits.of(updated, &file.key, report)?.is_some() {
                                 report.updated += 1;
                             }

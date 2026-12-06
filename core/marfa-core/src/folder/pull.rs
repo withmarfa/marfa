@@ -55,13 +55,10 @@ fn only_its_line_differs(
     rendering: &Rendering<'_>,
 ) -> bool {
     match (&bound.presentation, written) {
-        (Some(was), Some(written)) => was
-            .clone()
-            .with(fields::VERSION_FIELD, None)
-            .agrees(
-                &written.clone().with(fields::VERSION_FIELD, None),
-                rendering.edge_types,
-            ),
+        (Some(was), Some(written)) => was.clone().with(fields::VERSION_FIELD, None).agrees(
+            &written.clone().with(fields::VERSION_FIELD, None),
+            rendering.edge_types,
+        ),
         _ => false,
     }
 }
