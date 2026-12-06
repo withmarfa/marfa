@@ -2138,7 +2138,7 @@ When a person releases content kept under `device/conflicted-copy-refused`, a de
 
 **Reason:** a folder keeps the file bound to that ID, and a refusal does not prove the copy was not written, so a request under another ID could make a second copy. The server kept the refusal under the old key, which would answer the same refusal again, and a copy already written at the ID is acknowledged as it stands (`versions/copy-asked-repeat`).
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › asks again for the copy a release brings back under the ID it recorded and a fresh key`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › asks again for the copy a release brings back under the ID it recorded and a fresh key`, `device/folders-unproven-restores.test.ts › asks again for a refused copy a person releases, under the id it recorded and a fresh key`.
 
 ### `device/conflicted-copy-id-reused`
 

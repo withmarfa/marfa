@@ -1242,11 +1242,11 @@ When a device writes a file of an item, or an edit from a file lands at the vers
 
 ### `folder-documents/version-record-bound`
 
-When a device adds a generation to the folder's record of a file, a device MUST keep in that record only the generations of edits from the file the server has not yet answered, the last generation an edit from the file was answered at, and each generation a pull wrote into the file since that answer, or since the device bound the file where no edit from it was answered.
+When a device adds a generation to the folder's record of a file, a device MUST keep in that record only the generations of edits from the file the server has not yet answered, the generation each of those edits was based on, the last generation an edit from the file was answered at, and the last 64 generations a pull wrote into the file since that answer, or since the device bound the file where no edit from it was answered.
 
-**Reason:** an editor buffer that is still open was made from one of these, and a buffer of an older generation names a line the record no longer holds, which is held as unproven (`folder-documents/version-line-unproven`). The record of a file then grows with the pulls since its last answered edit, not with every version the item ever had.
+**Reason:** an editor buffer that is still open was made from one of these, and a buffer of an older generation names a line the record no longer holds, which is held as unproven (`folder-documents/version-line-unproven`). The cap of 64 never drops an edit not yet answered or the generation it was based on, which stays after the server refuses the edit, so the next save from the buffer that made it is judged on it. It leaves room for another writer that saves often while a buffer stays open, and keeps the record of a file pulled many times without a local edit from growing with every pull.
 
-**Tests:** `device/folders-placement.test.ts › keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy`.
+**Tests:** `device/folders-placement.test.ts › keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy`, `device/folders-unproven-copies.test.ts › keeps the last 64 versions a pull wrote into a file, so a buffer of one of them merges and a buffer of an older one is held`.
 
 ### `folder-documents/version-record-ambiguous-kept`
 
@@ -1262,7 +1262,7 @@ When a device opens a folder store that holds a binding with no record of its fi
 
 **Reason:** a store upgraded from one that kept no record has nothing that proves which generation an older file or buffer was made from. A file that shows the copy's item is that generation, and any other file, or a file whose item has a write waiting, is held as unproven until it shows the copy's item (`folder-files/unproven-current-adopted`).
 
-**Tests:** waiting on #3373.
+**Tests:** `device/folders-unproven-restores.test.ts › moves no file of a conflicted copy and its original made before the upgrade`.
 
 ### `folder-documents/version-merged-base`
 
@@ -1295,6 +1295,14 @@ If a device cannot identify, as this section's opening names it, the generation 
 **Reason:** two buffers made from different generations can save the same line or no line, and an edit attributed to the wrong one overwrites content the buffer never held. The line-less file is the stated exception (`folder-documents/version-unknown-base`).
 
 **Tests:** `device/folders-placement.test.ts › keeps a save from an edit's own line as a conflicted copy once a pull wrote the file over that edit`, `device/folders-placement.test.ts › keeps a save from a dead edit's line as a conflicted copy, since the server may have taken it`.
+
+### `folder-documents/version-same-number-unproven`
+
+If the folder's record holds the version a file's `marfa_version` line names with a fingerprint other than the one the device works out for the copy's item at that version, then a device MUST NOT send the file's content as an edit of the item based on that version, whether or not the server answers fingerprints.
+
+**Reason:** a restore gives the number again to other content, and a server put back from data written before it kept fingerprints answers none until it fills them (`versions/fingerprint-unfilled-null`), so a missing answer is no proof that the content is the same. Both fingerprints are worked out on the device from the content, with the encoding that ignores key order and number spelling (`versions/fingerprint-bytes`), so the same values a restore writes back in another order or spelling compare equal. The file is held as one whose base is unproven (`folder-files/unproven-held`).
+
+**Tests:** `device/folders-unproven-restores.test.ts › sends an edit of a file whose version the restored server %s only where the content is the same`, `› keeps the file's text where a server put back from data made before fingerprints answers none yet for %s under the file's number`.
 
 ### `folder-documents/version-line-unproven`
 

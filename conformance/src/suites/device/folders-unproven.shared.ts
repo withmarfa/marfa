@@ -8,11 +8,20 @@ import type { FolderHarness } from "./harness.js";
 import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
 import type { FolderSettings } from "../../device/cli-adapter.js";
 import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
-import { EdgeDoor, put, scriptFolderWrites, sentCreates } from "./folders.shared.js";
+import {
+  EdgeDoor,
+  put,
+  scriptFolderWrites,
+  sentCreates,
+} from "./folders.shared.js";
 
 export const ID = "01a00000-0000-7000-8000-0000000c0001";
 
-export function note(version: number, body: string, tags: string[] = []): DoorItem {
+export function note(
+  version: number,
+  body: string,
+  tags: string[] = [],
+): DoorItem {
   return {
     properties: { title: "Note", body },
     type: "core.note",
@@ -72,7 +81,10 @@ export async function restored(
           item: {
             id: ID,
             version: 3,
-            properties: options.properties ?? { title: "Note", body: "three\n" },
+            properties: options.properties ?? {
+              title: "Note",
+              body: "three\n",
+            },
           },
         },
       ],
@@ -109,7 +121,9 @@ export async function restored(
   const hydrated = await harness.folder.hydrate();
   if (!hydrated.ok) {
     await harness.stop();
-    throw new Error(`the fixture could not hydrate: ${JSON.stringify(hydrated)}`);
+    throw new Error(
+      `the fixture could not hydrate: ${JSON.stringify(hydrated)}`,
+    );
   }
   if (file !== undefined) put(harness, "Note.md", file);
   return { harness, rows, edges };
@@ -130,7 +144,10 @@ export function anotherDirectory(
 }
 
 /** Serves what the door holds now on the hydration doors, with each item's placements and its derived-from link, as a later hydration reads it. */
-export function serveHeld(harness: FolderHarness, restoredFolder: Restored): void {
+export function serveHeld(
+  harness: FolderHarness,
+  restoredFolder: Restored,
+): void {
   const { rows, edges } = restoredFolder;
   harness.items["core.note"] = [...rows].map(([id, row]) => {
     const placements = [...edges.edges.values()].filter(
@@ -138,7 +155,10 @@ export function serveHeld(harness: FolderHarness, restoredFolder: Restored): voi
     );
     const own: Record<string, unknown> = {};
     if (placements.length > 0) {
-      own["in-folder"] = { data: placements.map((edge) => wireEdge(edge)), next_cursor: null };
+      own["in-folder"] = {
+        data: placements.map((edge) => wireEdge(edge)),
+        next_cursor: null,
+      };
     }
     if (row.derivedFrom !== undefined) {
       own["derived-from"] = {
@@ -161,7 +181,9 @@ export function serveHeld(harness: FolderHarness, restoredFolder: Restored): voi
         properties: row.properties,
         ...(row.source === undefined ? {} : { source: row.source }),
         ...(row.tier === undefined ? {} : { tier: row.tier }),
-        ...(row.occurred_at === undefined ? {} : { occurred_at: row.occurred_at }),
+        ...(row.occurred_at === undefined
+          ? {}
+          : { occurred_at: row.occurred_at }),
         ...(row.state === undefined ? {} : { state: row.state }),
         ...(row.trashed === true
           ? { state: "trashed", trashed_at: "2026-09-19T00:00:00.000Z" }
@@ -174,9 +196,13 @@ export function serveHeld(harness: FolderHarness, restoredFolder: Restored): voi
 }
 
 /** Every Markdown file in the directory, by name, with the id and body it holds. */
-export function filesIn(harness: FolderHarness): Record<string, { id: string | undefined; body: string }> {
+export function filesIn(
+  harness: FolderHarness,
+): Record<string, { id: string | undefined; body: string }> {
   const found: Record<string, { id: string | undefined; body: string }> = {};
-  for (const name of readdirSync(harness.dir).filter((name) => name.endsWith(".md")).sort()) {
+  for (const name of readdirSync(harness.dir)
+    .filter((name) => name.endsWith(".md"))
+    .sort()) {
     const text = readFileSync(join(harness.dir, name), "utf8");
     found[name] = {
       id: /^marfa_id: (.+)$/m.exec(text)?.[1],

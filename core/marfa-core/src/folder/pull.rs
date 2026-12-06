@@ -1221,7 +1221,8 @@ impl Folder {
                 .into_iter()
                 .rfind(|write| waiting.contains(&write.id));
             if let Some(last) = last {
-                bases.add_sent(Generation::sent(&last.id, item.version, line, true), None);
+                let on = bases.base_of(last.base_version);
+                bases.add_sent(Generation::sent(&last.id, item.version, line, true), on);
             }
         }
         let print = bases::print_at(&*self.core.conn()?, &item.id, item.version)?;

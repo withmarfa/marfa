@@ -152,7 +152,7 @@ describe("a file whose base is unproven", () => {
     const again = await harness!.folder.push();
     expect(again.ok, JSON.stringify(again)).toBe(true);
     expect(copies(harness!), "a second copy was asked for").toHaveLength(1);
-    // Once the copy lands, the person's file keeps its path as the copy's file and the original is written beside it.
+    // The original has no placement in the folder, so once the copy lands the person's file keeps its path and the original is written beside it.
     expect(read(harness!, "Note.md")).toContain(
       `marfa_id: ${String(copy.id)}\n`,
     );

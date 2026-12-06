@@ -1,8 +1,9 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
+import type { FolderDoor } from "../../device/folder-door.js";
 import type { FolderHarness } from "./harness.js";
-import { put, read, sentUpdates } from "./folders.shared.js";
+import { put, read, saveAtomically, sentUpdates } from "./folders.shared.js";
 import {
   ID,
   anotherDirectory,
@@ -86,17 +87,24 @@ describe("conflicted copies of unproven files", () => {
     await pushed(first);
     const [copy] = copies(first);
     expect(copy, "the first directory made no copy").toBeDefined();
-    const second = kept(await anotherDirectory(first, "copy-two-directories-b"));
+    const second = kept(
+      await anotherDirectory(first, "copy-two-directories-b"),
+    );
     serveHeld(first, made);
     expect((await second.folder.hydrate()).ok).toBe(true);
     put(second, "Note.md", lined(2, "mine\n"));
     await pushed(second);
     await pushed(second);
-    expect(copies(first), "the second directory asked for a second copy").toHaveLength(1);
+    expect(
+      copies(first),
+      "the second directory asked for a second copy",
+    ).toHaveLength(1);
     expect(sentUpdates(first), "the original was edited").toEqual([]);
     const files = filesIn(second);
     expect(
-      Object.values(files).filter((file) => file.body === "mine\n").map((file) => file.id),
+      Object.values(files)
+        .filter((file) => file.body === "mine\n")
+        .map((file) => file.id),
       "the second directory's file is not bound to the copy the first made",
     ).toEqual([String(copy!.id)]);
     expect(Object.values(files).filter((file) => file.id === ID)).toEqual([
@@ -114,7 +122,10 @@ describe("conflicted copies of unproven files", () => {
     put(second, "Note.md", lined(2, "second mac\n"));
     await pushed(first);
     await pushed(second);
-    expect(copies(first).map((copy) => copy.conflicted_copy_of)).toEqual([ID, ID]);
+    expect(copies(first).map((copy) => copy.conflicted_copy_of)).toEqual([
+      ID,
+      ID,
+    ]);
     const [fromFirst, fromSecond] = copies(first);
     serveHeld(first, made);
     for (const mac of [first, second]) {
@@ -123,14 +134,21 @@ describe("conflicted copies of unproven files", () => {
     }
     for (const mac of [first, second]) {
       const files = filesIn(mac);
-      expect(Object.values(files).map((file) => [file.id, file.body]).sort()).toEqual(
+      expect(
+        Object.values(files)
+          .map((file) => [file.id, file.body])
+          .sort(),
+      ).toEqual(
         [
           [ID, "three\n"],
           [String(fromFirst!.id), "first mac\n"],
           [String(fromSecond!.id), "second mac\n"],
         ].sort(),
       );
-      expect(files["Note.md"], "the original lost its path").toEqual({ id: ID, body: "three\n" });
+      expect(files["Note.md"], "the original lost its path").toEqual({
+        id: ID,
+        body: "three\n",
+      });
     }
     expect(copies(first), "a third copy was asked for").toHaveLength(2);
     expect(sentUpdates(first), "an item was edited").toEqual([]);
@@ -144,7 +162,9 @@ describe("conflicted copies of unproven files", () => {
     const harness = kept(made.harness);
     await pushed(harness);
     const [copy] = copies(harness);
-    expect(read(harness, "Note (2).md")).toContain(`marfa_id: ${String(copy!.id)}`);
+    expect(read(harness, "Note (2).md")).toContain(
+      `marfa_id: ${String(copy!.id)}`,
+    );
     // The original is archived elsewhere and leaves the directory, so a file naming it is bound to nothing here.
     made.rows.set(ID, { ...made.rows.get(ID)!, state: "archived" });
     serveHeld(harness, made);
@@ -168,7 +188,10 @@ describe("conflicted copies of unproven files", () => {
           .filter((file) => file.status === "held")
           .map((file) => [file.path, file.reason]),
     ).toEqual([
-      ["Old.md", "it holds the text of a conflicted copy another file here is bound to"],
+      [
+        "Old.md",
+        "it holds the text of a conflicted copy another file here is bound to",
+      ],
     ]);
   });
 
@@ -194,6 +217,54 @@ describe("conflicted copies of unproven files", () => {
     expect(copies(harness)).toHaveLength(2);
   });
 
+  it("keeps the last 64 versions a pull wrote into a file, so a buffer of one of them merges and a buffer of an older one is held", async () => {
+    let door: FolderDoor | undefined;
+    const made = await restored("record-cap", undefined, {
+      door: (held) => {
+        door = held;
+      },
+    });
+    const harness = kept(made.harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const buffers = new Map<number, string>([[3, read(harness, "Note.md")]]);
+    // 64 pulls past version 3, each written into the file, so version 3 is the first the cap lets go.
+    for (let version = 4; version <= 3 + 64; version += 1) {
+      const properties = { title: "Note", body: `pull ${String(version)}\n` };
+      door!.keepHistory(ID, [made.rows.get(ID)!]);
+      made.rows.set(ID, { ...made.rows.get(ID)!, properties, version });
+      harness.items["core.note"]![0]!.item = { id: ID, version, properties };
+      expect((await harness.folder.hydrate()).ok).toBe(true);
+      expect((await harness.folder.pull()).ok).toBe(true);
+      buffers.set(version, read(harness, "Note.md"));
+    }
+    const kept4 = buffers.get(4)!;
+    expect(kept4).toContain("marfa_version: 4");
+    saveAtomically(
+      harness,
+      "Note.md",
+      kept4.replace("pull 4\n", "pull 4\nmine\n"),
+    );
+    await pushed(harness);
+    // The witness: a buffer the record still holds is a merge on its version.
+    expect(
+      sentUpdates(harness).map((update) => [update.id, update.body.version]),
+    ).toEqual([[ID, 4]]);
+    expect(copies(harness)).toEqual([]);
+    saveAtomically(
+      harness,
+      "Note.md",
+      buffers.get(3)!.replace("three\n", "three, mine\n"),
+    );
+    await pushed(harness);
+    expect(
+      sentUpdates(harness),
+      "a buffer older than the record was sent",
+    ).toHaveLength(1);
+    expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
+      ID,
+    ]);
+  }, 120_000);
+
   it("keeps a held file held when it is moved into another directory of the folder on this Mac, and that directory's pull writes nothing over it", async () => {
     const made = await restored("held-carried", lined(2, "mine\n"));
     const first = kept(made.harness);
@@ -202,17 +273,26 @@ describe("conflicted copies of unproven files", () => {
       scanned.ok && scanned.value.flagged.map((file) => file.flag),
       "the file was not held",
     ).toEqual(["unproven"]);
-    const second = kept(await anotherDirectory(first, "held-carried-b", { sameMac: true }));
+    const second = kept(
+      await anotherDirectory(first, "held-carried-b", { sameMac: true }),
+    );
     expect((await second.folder.hydrate()).ok).toBe(true);
     renameSync(join(first.dir, "Note.md"), join(second.dir, "Note.md"));
     expect((await second.folder.scan()).ok).toBe(true);
     const pulled = await second.folder.pull();
     expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
-    expect(read(second, "Note.md"), "the pull wrote the item over the held file").toContain("mine\n");
+    expect(
+      read(second, "Note.md"),
+      "the pull wrote the item over the held file",
+    ).toContain("mine\n");
     await pushed(second);
     expect(copies(first).map((copy) => copy.conflicted_copy_of)).toEqual([ID]);
     expect(sentUpdates(first), "the original was edited").toEqual([]);
-    expect(Object.values(filesIn(second)).map((file) => file.body).sort()).toEqual(["mine\n", "three\n"]);
+    expect(
+      Object.values(filesIn(second))
+        .map((file) => file.body)
+        .sort(),
+    ).toEqual(["mine\n", "three\n"]);
   });
 
   it("never moves the original on another Mac, whose old buffer of it then saves an edit of the original", async () => {
@@ -220,7 +300,9 @@ describe("conflicted copies of unproven files", () => {
       placed: "Note.md",
     });
     const first = kept(made.harness);
-    const second = kept(await anotherDirectory(first, "copy-other-mac-buffer-b"));
+    const second = kept(
+      await anotherDirectory(first, "copy-other-mac-buffer-b"),
+    );
     expect((await second.folder.hydrate()).ok).toBe(true);
     expect((await second.folder.pull()).ok).toBe(true);
     const buffer = readFileSync(join(second.dir, "Note.md"), "utf8");
@@ -236,7 +318,10 @@ describe("conflicted copies of unproven files", () => {
       "Note (2).md": { id: String(copy!.id), body: "mine\n" },
     });
     // The editor never reloaded: it saves its old buffer of the original at the original's path.
-    writeFileSync(join(second.dir, "Note.md"), buffer.replace("three", "three, edited"));
+    writeFileSync(
+      join(second.dir, "Note.md"),
+      buffer.replace("three", "three, edited"),
+    );
     await pushed(second);
     expect(sentUpdates(first).map((update) => update.id)).toEqual([ID]);
     expect(made.rows.get(ID)?.properties.body).toBe("three, edited\n");

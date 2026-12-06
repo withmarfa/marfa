@@ -1428,8 +1428,13 @@ impl Folder {
             )
         };
         let changed = bound.content_hash != file.hash;
-        let standing = match standing_of(&bound.bases, (None, false), held, print.as_deref(), withheld)
-        {
+        let standing = match standing_of(
+            &bound.bases,
+            (None, false),
+            held,
+            print.as_deref(),
+            withheld,
+        ) {
             Standing::Unproven(identified) => Standing::Unproven(identified),
             _ if bound.unproven() => Standing::Unproven(None),
             other => other,
@@ -1689,7 +1694,8 @@ mod tests {
     }
 
     #[test]
-    fn a_generation_whose_print_differs_at_the_held_version_is_unproven_though_the_server_gives_none() {
+    fn a_generation_whose_print_differs_at_the_held_version_is_unproven_though_the_server_gives_none()
+     {
         let bases = Bases::of(pulled(3, "f3", Some(3)));
         let mut held = held_at("2026-10-06T00:00:00.000Z");
         held.version = 3;
