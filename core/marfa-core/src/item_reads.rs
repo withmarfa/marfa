@@ -34,7 +34,7 @@ impl Core {
         })
     }
 
-    /// The ids `list` answers for the same filters and sort, in its order, marked as `list` is. It reads no properties or body, so an app holds a long list as ids and reads the rows on screen with `get`. A list the copy refuses, such as one sorted by `last_activity_at`, is refused here.
+    /// The ids `list` answers for the same filters and sort, in its order, marked as `list` is, without reading properties or body. A list the copy refuses, such as one sorted by `last_activity_at`, is refused here.
     pub fn list_ids(
         &self,
         filters: &ListFilters,
@@ -50,7 +50,7 @@ impl Core {
         })
     }
 
-    /// Every tag on an active item the copy lists, with the number of such items that carry it, by count descending and then tag ascending, as `GET /tags` answers (`items/tag-counts`). Items of a hidden type are left out. Marked as `list` is.
+    /// Every tag on an active, listed item of a type that is not hidden, with its item count, by count descending and then tag ascending, as `GET /tags` answers. Marked as `list` is.
     pub fn list_tags(&self) -> Result<Rows<TagCount>> {
         store::read_marked(&mut *self.conn()?, |conn, completeness| {
             Ok(Rows {

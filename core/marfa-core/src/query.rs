@@ -37,8 +37,6 @@ pub(crate) fn list_with(
     selection.items(conn, unreadable)
 }
 
-/// The ids `list` answers, in its order. Both build the one `Selection`, so
-/// they cannot answer different rows.
 pub(crate) fn list_ids(
     conn: &Connection,
     catalog: &Catalog,
@@ -118,8 +116,7 @@ fn selection(
     selection_where(&clauses, &values, sort, filters.limit, filters.offset)
 }
 
-/// The tags of active, visible, listed items with their item counts, in the
-/// order `GET /tags` answers. SQLite compares text by bytes, as Rust does.
+// SQLite orders text by bytes, as the server's tag list does.
 pub(crate) fn tag_counts(conn: &Connection) -> Result<Vec<TagCount>> {
     let sql = format!(
         "SELECT tags.tag, COUNT(*) AS carried FROM tags
@@ -274,8 +271,6 @@ fn selection_where(
     })
 }
 
-/// What a listing selects, in what order and how far, apart from the columns
-/// it reads.
 struct Selection {
     where_sql: String,
     order_sql: String,

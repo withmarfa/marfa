@@ -386,7 +386,7 @@ pub struct Listing {
     pub completeness: Completeness,
 }
 
-/// The IDs a local list answers, in its order, and whether the copy was whole. One text a row crosses as a plain sequence: there is no record per row to read field by field, so it needs no packed layout.
+/// The IDs a local list answers, in its order, and whether the copy was whole.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct IdListing {
     pub ids: Vec<String>,

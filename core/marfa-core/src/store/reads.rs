@@ -116,7 +116,6 @@ pub fn items_where(
     Ok(items)
 }
 
-/// The ids `items_where` would answer, in its order, reading no other column.
 pub fn ids_where(
     conn: &Connection,
     where_sql: &str,

@@ -60,7 +60,12 @@ export function runPageScript(
     },
     fetch: (path: string, init: RequestInit) => {
       const answer = request(path, init);
-      open.push(answer.catch(() => undefined));
+      // The script reads the body after the headers: count that read as open too.
+      open.push(
+        answer
+          .then((response) => response.clone().arrayBuffer())
+          .catch(() => undefined),
+      );
       return answer;
     },
     HTMLElement: class {},

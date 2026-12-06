@@ -382,9 +382,6 @@ const STAMP: (&str, &str, &str) = (
 
 #[test]
 fn list_tags_counts_the_tags_of_active_visible_items_by_count_then_tag() {
-    // The server's rule (`items/tag-counts`, `items/hidden-types`): each tag on an
-    // active item of a type that is not hidden, by count descending and then
-    // tag ascending, compared as bytes.
     let server = Scripted::start();
     let core = copy(&server);
     holding_a_catalog(&core);
