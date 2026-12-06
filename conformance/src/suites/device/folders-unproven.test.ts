@@ -1,0 +1,229 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, it, expect, afterEach } from "vitest";
+import { refusal } from "../../device/marfa-answers.js";
+import { folderHarness } from "./harness.js";
+import type { FolderHarness } from "./harness.js";
+import type { DoorItem, FolderDoor } from "../../device/folder-door.js";
+import type { Answer, RecordedRequest } from "../../device/scripted-server.js";
+import {
+  put,
+  read,
+  scriptFolderWrites,
+  sentCreates,
+  sentUpdates,
+} from "./folders.shared.js";
+
+let harness: FolderHarness | undefined;
+
+afterEach(async () => {
+  await harness?.stop();
+  harness = undefined;
+});
+
+const ID = "01a00000-0000-7000-8000-0000000c0001";
+
+function note(version: number, body: string, tags: string[] = []): DoorItem {
+  return {
+    properties: { title: "Note", body },
+    type: "core.note",
+    source: "device-fixtures",
+    source_id: null,
+    version,
+    tier: "library",
+    tags,
+  };
+}
+
+/** A folder over a directory another instance wrote: the item is at version 3 with "three", and its history holds 1 and 2. */
+async function restored(
+  label: string,
+  file: string,
+  options: {
+    door?: (door: FolderDoor) => void;
+    creating?: (answer: Answer, request: RecordedRequest) => Answer;
+  } = {},
+): Promise<Map<string, DoorItem>> {
+  harness = await folderHarness(label, {
+    items: {
+      "core.note": [
+        {
+          item: {
+            id: ID,
+            version: 3,
+            properties: { title: "Note", body: "three\n" },
+          },
+        },
+      ],
+    },
+  });
+  const rows = scriptFolderWrites(harness, {
+    door: (door) => {
+      door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]);
+      options.door?.(door);
+    },
+    ...(options.creating === undefined ? {} : { creating: options.creating }),
+  });
+  put(harness, "Note.md", file);
+  return rows;
+}
+
+function lined(version: number, body: string): string {
+  return `---\nmarfa_id: ${ID}\nmarfa_version: ${version}\ntitle: Note\n---\n${body}`;
+}
+
+function copies(h: FolderHarness): Array<Record<string, unknown>> {
+  return sentCreates(h).filter((sent) => sent.conflicted_copy_of !== undefined);
+}
+
+describe("a file whose base is unproven", () => {
+  it("adopts a file whose text equals the item's current text, whatever version it names, and sends nothing", async () => {
+    await restored("unproven-adopted", lined(1, "three\n"));
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(sentUpdates(harness!), "the file's text went as an edit").toEqual([]);
+    expect(copies(harness!), "a file equal to the item became a copy").toEqual([]);
+    const again = await harness!.folder.push();
+    expect(
+      again.ok && again.value.scan.flagged,
+      "the adopted file stayed held",
+    ).toEqual([]);
+  });
+
+  it("binds a file only behind the item at the version it names, and makes no copy", async () => {
+    await restored("unproven-behind", lined(2, "two\n"));
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(copies(harness!), "a file only behind became a copy").toEqual([]);
+    expect(sentUpdates(harness!), "a file only behind went as an edit").toEqual(
+      [],
+    );
+    // The witness: the history was read, so the version it names was compared.
+    expect(
+      harness!.server.requests.some((request) =>
+        request.pathname.endsWith(`/items/${ID}/versions`),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone", async () => {
+    const rows = await restored("unproven-copy", lined(2, "mine\n"));
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    const asked = copies(harness!);
+    expect(asked).toHaveLength(1);
+    const copy = asked[0]!;
+    expect(copy.conflicted_copy_of).toBe(ID);
+    expect(typeof copy.id).toBe("string");
+    expect(copy.id).not.toBe(ID);
+    expect((copy.properties as Record<string, unknown>).body).toBe("mine\n");
+    for (const field of ["source", "source_id", "mode", "state", "edges"]) {
+      expect(copy, `the copy named ${field}`).not.toHaveProperty(field);
+    }
+    expect(sentUpdates(harness!), "the original was edited").toEqual([]);
+    expect(rows.get(ID)?.properties.body).toBe("three\n");
+    expect(rows.get(String(copy.id))?.properties.body).toBe("mine\n");
+    expect(
+      readFileSync(join(harness!.dir, "Note.md"), "utf8"),
+      "the person's file was written over",
+    ).toContain("mine\n");
+    const again = await harness!.folder.push();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(copies(harness!), "a second copy was asked for").toHaveLength(1);
+  });
+
+  it("sends a later save of a file bound to its copy as an edit of the copy", async () => {
+    await restored("unproven-copy-later", lined(2, "mine\n"));
+    expect((await harness!.folder.push()).ok).toBe(true);
+    const [copy] = copies(harness!);
+    const path = join(harness!.dir, "Note.md");
+    writeFileSync(path, readFileSync(path, "utf8").replace("mine", "mine, more"));
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(copies(harness!), "a copy of the copy was asked for").toHaveLength(1);
+    expect(
+      sentUpdates(harness!).map((update) => update.id),
+      "the save did not reach the copy",
+    ).toContain(String(copy!.id));
+    expect(sentUpdates(harness!).map((update) => update.id)).not.toContain(ID);
+  });
+
+  it("asks again under a fresh id when the server says the copy's id is another item's", async () => {
+    let refused = 0;
+    let rows: Map<string, DoorItem> | undefined;
+    rows = await restored("unproven-copy-id-reused", lined(2, "mine\n"), {
+      creating: (answer, request) => {
+        const sent = JSON.parse(request.body) as Record<string, unknown>;
+        if (sent.conflicted_copy_of !== undefined && refused === 0) {
+          refused += 1;
+          // Another item holds the id, so the door writes no copy under it.
+          rows?.set(String(sent.id), note(1, "another item\n"));
+          return refusal(409, "id_reused", "The id names another item");
+        }
+        return answer;
+      },
+    });
+    expect((await harness!.folder.push()).ok).toBe(true);
+    // The fresh id goes on the next drain, as a released write does.
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    const asked = copies(harness!);
+    expect(refused).toBe(1);
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    expect(asked[1]!.id).not.toBe(asked[0]!.id);
+    expect(
+      harness!.server.requests
+        .filter(
+          (request) =>
+            request.method === "POST" &&
+            request.pathname === "/items" &&
+            request.body.includes("conflicted_copy_of"),
+        )
+        .map((request) => request.headers["idempotency-key"]),
+      "the copy went again under the key the refusal was kept under",
+    ).toSatisfy((keys: unknown[]) => new Set(keys).size === keys.length);
+  });
+
+  it("keeps the file bound to its copy when the server refuses the copy, and asks for no other", async () => {
+    await restored("unproven-copy-refused", lined(2, "mine\n"), {
+      creating: (answer, request) =>
+        request.body.includes("conflicted_copy_of")
+          ? refusal(403, "forbidden", "The fixture refuses the copy")
+          : answer,
+    });
+    expect((await harness!.folder.push()).ok).toBe(true);
+    const queue = await harness!.folder.device().queue();
+    expect(queue.ok && queue.value.map((row) => [row.kind, row.verdict, row.reason])).toContainEqual(
+      ["create_item", "blocked", "server_restored"],
+    );
+    const again = await harness!.folder.push();
+    expect(again.ok, JSON.stringify(again)).toBe(true);
+    expect(copies(harness!), "a second copy was asked for").toHaveLength(1);
+    expect(sentCreates(harness!).filter((sent) => sent.conflicted_copy_of === undefined)).toEqual([]);
+    expect(read(harness!, "Note.md")).toContain("mine\n");
+  });
+
+  it("makes a copy of a file whose version line names a version ahead of the item", async () => {
+    await restored("unproven-ahead", lined(99, "three\nand more\n"));
+    expect((await harness!.folder.push()).ok).toBe(true);
+    expect(copies(harness!)).toHaveLength(1);
+    expect(sentUpdates(harness!)).toEqual([]);
+  });
+
+  it("lets go of a file deleted while it waits to be judged, and moves nothing to the bin", async () => {
+    await restored("unproven-deleted", lined(2, "mine\n"));
+    expect((await harness!.folder.scan()).ok).toBe(true);
+    const path = join(harness!.dir, "Note.md");
+    rmSync(path);
+    const pushed = await harness!.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(copies(harness!)).toEqual([]);
+    expect(
+      harness!.server.requests.some(
+        (request) => request.method === "DELETE" && request.pathname === `/items/${ID}`,
+      ),
+      "the item went to the bin with the file",
+    ).toBe(false);
+    expect(existsSync(path), "the pull wrote the item back").toBe(true);
+  });
+});

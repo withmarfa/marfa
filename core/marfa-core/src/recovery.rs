@@ -638,11 +638,12 @@ pub(crate) fn copy_answered(
             let fresh = uuid::Uuid::now_v7().to_string();
             let mut conn = core.conn()?;
             let tx = conn.transaction()?;
+            // Unsent first: the rename and the body reach only an unsent row.
+            store::restored::send_afresh(&tx, &row.id)?;
             store::adopt_answered_id(&tx, local, &fresh)?;
             let mut body = row.body.clone();
             body["id"] = fresh.as_str().into();
             store::set_unsent_payload(&tx, &row.id, &body.to_string())?;
-            store::restored::send_afresh(&tx, &row.id)?;
             tx.commit()?;
             Ok(Answered::Again)
         }
