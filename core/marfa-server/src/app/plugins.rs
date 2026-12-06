@@ -374,6 +374,7 @@ pub async fn install(
     require_shape(&bundle)?;
     require_server(app, &bundle)?;
     let cache = app.catalog_handle();
+    let name_of_install = text(&bundle, "name");
     let answered = app
         .write(caller, "plugin.install", move |unit| {
             let caller = &unit.caller;
@@ -490,6 +491,9 @@ pub async fn install(
         .await?;
     if answered.0 != Outcome::Unchanged {
         app.publish_catalog().await;
+    }
+    if answered.0 == Outcome::Updated {
+        app.access_tokens.forget(&name_of_install);
     }
     Ok(answered)
 }

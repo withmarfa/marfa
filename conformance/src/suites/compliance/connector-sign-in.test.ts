@@ -183,7 +183,14 @@ async function tokenForConnector(
   expect(registered.status, JSON.stringify(registered.error)).toBe(201);
   const own = await key.client.readOwnConnectorSettings(registered.data.id);
   expect(own.status, JSON.stringify(own.error)).toBe(200);
-  shown.push(JSON.stringify(own.data));
+  // The connector's own key is the one reader of the client secret, so it is left out of what is shown.
+  shown.push(
+    JSON.stringify(
+      (own.data.settings as Entry[]).filter(
+        (entry) => entry.name !== "client_secret",
+      ),
+    ),
+  );
   const scripted = provider.answer;
   provider.answer = () => ({
     status: 200,
@@ -563,12 +570,16 @@ describe("the callback", () => {
     const replay = await ready("replay");
     const once = await started(replay.name);
     const code = randomUUID();
+    let issued: Answer | undefined;
+    provider.answer = () => (issued = granted());
     expectPage(await arrive({ state: once.state, code }), 200);
-    const tokenBefore = await tokenForConnector(replay.name);
+    provider.answer = granted;
     asked = provider.asked.length;
     expectPage(await arrive({ state: once.state, code }), 400);
     expect(provider.asked.length).toBe(asked);
-    expect(await tokenForConnector(replay.name)).toBe(tokenBefore);
+    expect(await tokenForConnector(replay.name)).toBe(
+      (issued!.body as { refresh_token: string }).refresh_token,
+    );
 
     const replaced = await ready("replaced");
     const first = await started(replaced.name);
@@ -846,7 +857,7 @@ describe("what a sign-in shows and keeps", () => {
     expect(expired.ended_at).toBeNull();
   });
 
-  it("shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret", async () => {
+  it("shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token", async () => {
     const { name, clientSecret } = await ready("nowhere");
     const code = `4/code-${randomUUID()}`;
     const failedCode = `4/failed-${randomUUID()}`;

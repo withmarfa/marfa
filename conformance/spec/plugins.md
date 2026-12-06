@@ -834,7 +834,7 @@ If `PUT /plugins/{name}/connector` names no `host`, or a `host` that is neither 
 
 ## A connector's settings
 
-Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`), except the refresh token and client secret a sign-in holds, which no request reads (`connectors/settings-sign-in-withheld`).
+Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`), except the refresh token a sign-in holds, which no request reads (`connectors/settings-refresh-token-withheld`).
 
 `GET /plugins/{name}/connector/settings` judges the caller's permission, the plugin, then its connector. `PATCH /plugins/{name}/connector/settings` judges the caller's permission, the body, the plugin, its connector, then each setting the body names.
 
@@ -943,6 +943,14 @@ When `POST /plugins` updates a plugin with a connector, the server MUST keep the
 **Reason:** a value kept under a setting that changed its kind or secrecy would reach the connector as something it no longer is.
 
 **Tests:** `compliance/connector-settings.test.ts › keeps through a newer version each value whose setting keeps its kind and secrecy, and drops the rest`, `› keeps the value of a text setting a newer version changes only in multiline`.
+
+### `plugins/settings-update-drops-grant`
+
+When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, and the newer version declares no `sign_in` or one whose `token_setting` names another setting, the server MUST remove the value set for the earlier version's `token_setting`.
+
+**Reason:** a refresh token the newer version no longer declares as a sign-in's grant would otherwise reach the connector as an ordinary secret setting.
+
+**Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› keeps the grant when a newer version keeps the sign-in and its token setting`.
 
 ### `plugins/settings-removed`
 
@@ -1178,19 +1186,19 @@ When the server answers `GET /connect/oauth/callback` with an HTML page, the ser
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in any answer, page, `Location` or refusal.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
 
 ### `plugins/sign-in-not-logged`
 
 The server MUST NOT write the code a provider sent, a token the provider answered or the client secret to its log or its standard error.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
 
 ### `plugins/sign-in-not-audited`
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in an audit entry.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
 
 ### `plugins/sign-in-audited`
 
@@ -1280,7 +1288,7 @@ The server MUST NOT include text the provider sent in an answer, a page, a `Loca
 
 **Reason:** a provider's `error_description` and its other text are the provider's to write, so the owner reads only words Marfa fixes.
 
-**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
+**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
 
 ### `plugins/sign-in-removed`
 
