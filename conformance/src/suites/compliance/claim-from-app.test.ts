@@ -23,6 +23,7 @@ import {
   toolNames,
 } from "../../utils/mcp.js";
 import { describedWords } from "../../utils/page-html.js";
+import { runPageScript, scriptOf } from "../../utils/page-script.js";
 import { CALLBACK, pkce } from "../../utils/signed-in.js";
 import { tempFolder } from "../../utils/temp-folder.js";
 
@@ -46,6 +47,7 @@ interface Instance {
   url: string;
   origin: string;
   code(): Promise<string>;
+  ticket(): Promise<string>;
   advanceClock(ms: number): Promise<void>;
   restart(): Promise<void>;
 }
@@ -84,6 +86,8 @@ async function withInstance(
       origin: new URL(url).origin,
       code: async () =>
         (await control("/_control/setup/code", {})).code as string,
+      ticket: async () =>
+        (await control("/_control/setup/ticket", {})).ticket as string,
       advanceClock: async (ms) => {
         await control("/_control/test/clock", { advance_ms: ms });
       },
@@ -148,6 +152,21 @@ class Browser {
       await fetch(new URL(path, this.instance.url), {
         redirect: "manual",
         headers: this.headers(),
+      }),
+    );
+  }
+
+  /** A request the page's own script makes, as a browser sends it from the instance's page. */
+  async scriptRequest(path: string, init: RequestInit): Promise<Response> {
+    return this.keep(
+      await fetch(new URL(path, this.instance.url), {
+        ...init,
+        redirect: "manual",
+        headers: {
+          ...(init.headers as Record<string, string>),
+          ...this.headers(),
+          origin: this.instance.origin,
+        },
       }),
     );
   }
@@ -978,6 +997,67 @@ describe("a claim another tab or a refused sign-in finished", () => {
           ["return_to", AUTHORIZE],
         ]);
         expect(location(signedIn)).toBe(AUTHORIZE);
+      });
+    },
+    BUDGET_MS,
+  );
+
+  it(
+    "keeps return_to through a handoff link, refuses one setup refuses, and claims on to the app",
+    async () => {
+      await withInstance({}, async (instance) => {
+        const opened = async (
+          browser: Browser,
+          search: string,
+        ): Promise<string> => {
+          const page = await browser.get(`/setup${search}`);
+          expect(page.status).toBe(200);
+          const run = runPageScript(
+            scriptOf(await page.text()),
+            {
+              pathname: "/setup",
+              search,
+              hash: `#handoff=${await instance.ticket()}`,
+            },
+            (path, init) => browser.scriptRequest(path, init),
+          );
+          await run.settled();
+          expect(run.replaced).toHaveLength(1);
+          return run.replaced[0]!;
+        };
+
+        // A return_to that leaves the instance is read as the default after the handoff.
+        const outside = new Browser(instance, "192.0.2.80");
+        const outsideSearch = `?return_to=${encodeURIComponent("https://elsewhere.example/oauth/authorize")}`;
+        const outsideTarget = await opened(outside, outsideSearch);
+        expect(outsideTarget).toBe(`/setup${outsideSearch}`);
+        expect(outside.holds("marfa_setup")).toBe(true);
+        const outsideHtml = await (await outside.get(outsideTarget)).text();
+        expect(carried(outsideHtml)).toEqual(["/"]);
+
+        // The same handoff link with no query string loads plain setup.
+        const plain = new Browser(instance, "192.0.2.81");
+        expect(await opened(plain, "")).toBe("/setup");
+
+        // The app's own request, encoded as the app wrote it, reaches the claim form and the claim continues to it.
+        const browser = new Browser(instance, "192.0.2.82");
+        const search = `?return_to=${encodeURIComponent(AUTHORIZE)}`;
+        const target = await opened(browser, search);
+        expect(target).toBe(`/setup${search}`);
+        const details = await browser.get(target);
+        expect(details.status).toBe(200);
+        const html = await details.text();
+        expect(html).toContain('id="owner-form"');
+        expect(carried(html)).toEqual([AUTHORIZE]);
+        const claimed = await browser.post("/setup/claim", [
+          ["username", OWNER.username],
+          ["password", OWNER.password],
+          ["confirm_password", OWNER.password],
+          ["name", ""],
+          ["return_to", AUTHORIZE],
+        ]);
+        expect(location(claimed)).toBe(AUTHORIZE);
+        expect(browser.holds("marfa_session")).toBe(true);
       });
     },
     BUDGET_MS,
