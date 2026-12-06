@@ -64,8 +64,21 @@ export function asStoreBeforeRestoredAt(store: string): void {
   }
 }
 
+/** A store as a build before folders kept a record of each file's bases left it, at schema 19. */
+export function asStoreBeforeFolderBases(store: string): void {
+  const db = new DatabaseSync(store);
+  try {
+    db.exec(
+      "ALTER TABLE folder_files DROP COLUMN bases; PRAGMA user_version = 19",
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** A store as a build before devices kept fingerprints left it, at schema 18. */
 export function asStoreBeforeFingerprints(store: string): void {
+  asStoreBeforeFolderBases(store);
   const db = new DatabaseSync(store);
   try {
     db.exec(
