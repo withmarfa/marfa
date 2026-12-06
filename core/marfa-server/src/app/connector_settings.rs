@@ -177,12 +177,21 @@ impl Held {
         }))
     }
 
-    fn for_connector(&self, sealer: &Sealer) -> Result<Value> {
+    // A secret the sign-in holds is answered `null`; `set` still says whether it is.
+    fn for_connector(
+        &self,
+        sealer: &Sealer,
+        sign_in: Option<&plugin_connector::SignIn>,
+    ) -> Result<Value> {
         let mut settings = Vec::new();
         for setting in &self.declared {
             let now = self.now(setting, sealer)?;
+            let withheld = sign_in.is_some_and(|held| {
+                setting.name == held.token_setting || setting.name == held.client_secret_setting
+            });
             let value = match &now {
                 Now::Plain(value) => value.clone(),
+                Now::Opened(_) if withheld => Value::Null,
                 Now::Opened(secret) => serde_json::from_str(secret.expose()).map_err(|_| {
                     Refusal::internal(&format!(
                         "an opened secret of plugin {} does not read",
@@ -240,19 +249,24 @@ pub(crate) struct ForSignIn {
     held: Held,
 }
 
-pub(crate) fn for_sign_in(tx: &Transaction<'_>, plugin: &str) -> Result<ForSignIn> {
-    let held = held(tx, plugin)?;
-    let installed = plugins::installed(tx, plugin)?.ok_or_else(|| plugin_not_found(plugin))?;
-    let sign_in = installed
+fn sign_in_of(installed: &plugins::Installed) -> Result<Option<plugin_connector::SignIn>> {
+    installed
         .manifest
         .get("connector")
         .and_then(Value::as_object)
         .and_then(plugin_connector::sign_in)
         .ok_or_else(|| {
             Refusal::internal(&format!(
-                "the stored sign-in of plugin {plugin}'s connector does not read"
+                "the stored sign-in of plugin {}'s connector does not read",
+                installed.name
             ))
-        })?;
+        })
+}
+
+pub(crate) fn for_sign_in(tx: &Transaction<'_>, plugin: &str) -> Result<ForSignIn> {
+    let held = held(tx, plugin)?;
+    let installed = plugins::installed(tx, plugin)?.ok_or_else(|| plugin_not_found(plugin))?;
+    let sign_in = sign_in_of(&installed)?;
     Ok(ForSignIn {
         install: held.install.clone(),
         sign_in,
@@ -393,7 +407,10 @@ pub async fn own(app: &App, caller: &Caller, registration: String) -> Result<Val
         caller.require_own_connector_key(&found.key_id)?;
         let record =
             connector_hosts::record_of_key(tx, &found.key_id)?.ok_or_else(no_plugin_connector)?;
-        held_of(tx, &record)?.for_connector(&sealer)
+        let installed = plugins::installed(tx, &record.plugin)?
+            .ok_or_else(|| Refusal::internal("a plugin's connector outlived its plugin"))?;
+        let sign_in = sign_in_of(&installed)?;
+        held_of(tx, &record)?.for_connector(&sealer, sign_in.as_ref())
     })
     .await
 }

@@ -834,7 +834,7 @@ If `PUT /plugins/{name}/connector` names no `host`, or a `host` that is neither 
 
 ## A connector's settings
 
-Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`).
+Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`), except the refresh token and client secret a sign-in holds, which no request reads (`connectors/settings-sign-in-withheld`).
 
 `GET /plugins/{name}/connector/settings` judges the caller's permission, the plugin, then its connector. `PATCH /plugins/{name}/connector/settings` judges the caller's permission, the body, the plugin, its connector, then each setting the body names.
 
@@ -1178,19 +1178,19 @@ When the server answers `GET /connect/oauth/callback` with an HTML page, the ser
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in any answer, page, `Location` or refusal.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
 
 ### `plugins/sign-in-not-logged`
 
 The server MUST NOT write the code a provider sent, a token the provider answered or the client secret to its log or its standard error.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
 
 ### `plugins/sign-in-not-audited`
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in an audit entry.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
 
 ### `plugins/sign-in-audited`
 
@@ -1280,7 +1280,7 @@ The server MUST NOT include text the provider sent in an answer, a page, a `Loca
 
 **Reason:** a provider's `error_description` and its other text are the provider's to write, so the owner reads only words Marfa fixes.
 
-**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret`.
 
 ### `plugins/sign-in-removed`
 

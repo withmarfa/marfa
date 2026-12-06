@@ -2101,7 +2101,7 @@ export interface paths {
         };
         /**
          * Get a connector's own settings
-         * @description Returns each setting of the plugin's connector, every secret's value included. Only the key its connector host minted gets an answer, checked as Marfa answers. Read it at the start of each run.
+         * @description Returns each setting of the plugin's connector, every secret's value included except a sign-in's refresh token and client secret, which are `null`. Only the key its connector host minted gets an answer, checked as Marfa answers.
          */
         get: operations["getConnectorSettings"];
         put?: never;

@@ -171,7 +171,11 @@ async function statusOf(name: string): Promise<Record<string, any>> {
   return read.data;
 }
 
-async function tokenForConnector(name: string): Promise<unknown> {
+// No request is answered the stored refresh token, so the provider's request for an access token shows it.
+async function tokenForConnector(
+  name: string,
+  shown: string[] = [],
+): Promise<unknown> {
   const assigned = await owner.assignConnector(name, host.id);
   expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
   const key = await connectorKey(server, host, name);
@@ -179,9 +183,29 @@ async function tokenForConnector(name: string): Promise<unknown> {
   expect(registered.status, JSON.stringify(registered.error)).toBe(201);
   const own = await key.client.readOwnConnectorSettings(registered.data.id);
   expect(own.status, JSON.stringify(own.error)).toBe(200);
-  return (own.data.settings as Entry[]).find(
-    (entry) => entry.name === "refresh_token",
-  )?.value;
+  shown.push(JSON.stringify(own.data));
+  const scripted = provider.answer;
+  provider.answer = () => ({
+    status: 200,
+    body: {
+      access_token: `access-${randomUUID()}`,
+      expires_in: 3599,
+      token_type: "Bearer",
+    },
+  });
+  const from = provider.asked.length;
+  try {
+    await server.advanceClock(3600 * 1000);
+    const answer = await key.client.getConnectorAccessToken(registered.data.id);
+    expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+  } finally {
+    provider.answer = scripted;
+  }
+  const asked = provider.asked
+    .slice(from)
+    .filter((request) => request.form.get("grant_type") === "refresh_token");
+  expect(asked).toHaveLength(1);
+  return asked[0]!.form.get("refresh_token");
 }
 
 function errorPaths(answer: { error?: { error: { details?: unknown } } }) {
@@ -540,8 +564,8 @@ describe("the callback", () => {
     const once = await started(replay.name);
     const code = randomUUID();
     expectPage(await arrive({ state: once.state, code }), 200);
-    asked = provider.asked.length;
     const tokenBefore = await tokenForConnector(replay.name);
+    asked = provider.asked.length;
     expectPage(await arrive({ state: once.state, code }), 400);
     expect(provider.asked.length).toBe(asked);
     expect(await tokenForConnector(replay.name)).toBe(tokenBefore);
@@ -822,7 +846,7 @@ describe("what a sign-in shows and keeps", () => {
     expect(expired.ended_at).toBeNull();
   });
 
-  it("shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token", async () => {
+  it("shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer neither token nor client secret", async () => {
     const { name, clientSecret } = await ready("nowhere");
     const code = `4/code-${randomUUID()}`;
     const failedCode = `4/failed-${randomUUID()}`;
@@ -861,11 +885,11 @@ describe("what a sign-in shows and keeps", () => {
     seen.push(JSON.stringify(audit.data));
 
     const body = given!.body as { refresh_token: string; access_token: string };
-    // The witnesses: the provider was given the code, and the connector reads the token.
+    // The witnesses: the provider was given the code and is sent the stored token for the connector.
     expect(
       provider.asked.some((asked) => asked.form.get("code") === code),
     ).toBe(true);
-    expect(await tokenForConnector(name)).toBe(body.refresh_token);
+    expect(await tokenForConnector(name, seen)).toBe(body.refresh_token);
 
     const log = await serverOutput(server.stateDir);
     const hidden = {
