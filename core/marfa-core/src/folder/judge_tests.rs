@@ -1,0 +1,69 @@
+use super::held_links_tests::{nothing_found, online_folder};
+use super::test_support::{id_at, landed, queued_edge_writes, read};
+use super::*;
+
+/// folder-files/unproven-copy-edges: a file bound to a landed copy whose lines wait to be added.
+fn copy_due(folder: &Folder, path: &str, text: &str) {
+    std::fs::write(folder.root.join(path), text).unwrap();
+    let conn = folder.core.conn().unwrap();
+    let mut bound = state::bound_at(&conn, path).unwrap().unwrap();
+    bound.content_hash = state::hash(text.as_bytes());
+    bound.links = Vec::new();
+    bound.lines = Vec::new();
+    bound.bases.copy_of = Some("01a00000-0000-7000-8000-00000000c0f1".into());
+    bound.bases.edges_due = true;
+    state::bind(&conn, &bound).unwrap();
+}
+
+fn edges_due(folder: &Folder, path: &str) -> bool {
+    state::bound_at(&folder.core.conn().unwrap(), path)
+        .unwrap()
+        .unwrap()
+        .bases
+        .edges_due
+}
+
+#[test]
+fn a_copys_lines_stay_due_while_its_file_holds_bytes_the_binding_does_not_record() {
+    // The server answers a title lookup, so the link resolves to the note here.
+    let (dir, folder, _server) = online_folder(nothing_found());
+    for title in ["Copy", "Shelf"] {
+        std::fs::write(
+            dir.path().join(format!("{title}.md")),
+            format!("---\ntitle: {title}\n---\nbody\n"),
+        )
+        .unwrap();
+    }
+    assert_eq!(folder.scan().unwrap().created, 2);
+    folder.scan().unwrap();
+    let (copy, shelf) = (landed(&folder, "Copy.md"), landed(&folder, "Shelf.md"));
+    folder
+        .core
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM queue", [])
+        .unwrap();
+    let recorded = read(dir.path(), "Copy.md")
+        .unwrap()
+        .replace("body\n", "See [[Shelf]].\n");
+    copy_due(&folder, "Copy.md", &recorded);
+    assert_eq!(id_at(&folder, "Copy.md"), copy);
+
+    // Different bytes at the check, which no scan has read.
+    std::fs::write(dir.path().join("Copy.md"), format!("{recorded}more\n")).unwrap();
+    assert!(!folder.add_copy_edges().unwrap());
+    assert_eq!(queued_edge_writes(&folder), []);
+    assert!(
+        edges_due(&folder, "Copy.md"),
+        "the lines were taken as queued while the file held bytes no scan read"
+    );
+
+    // The bytes are back before any scan, so only the flag can still add the line.
+    std::fs::write(dir.path().join("Copy.md"), &recorded).unwrap();
+    assert!(folder.add_copy_edges().unwrap());
+    assert_eq!(
+        queued_edge_writes(&folder),
+        [("create", copy, LINK_EDGE.to_string(), shelf)]
+    );
+    assert!(!edges_due(&folder, "Copy.md"));
+}

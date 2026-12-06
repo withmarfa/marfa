@@ -1753,6 +1753,8 @@ mod held_links_tests;
 #[cfg(test)]
 mod held_tests;
 #[cfg(test)]
+mod judge_tests;
+#[cfg(test)]
 mod moved_save_tests;
 #[cfg(test)]
 mod narrow_pull_tests;
