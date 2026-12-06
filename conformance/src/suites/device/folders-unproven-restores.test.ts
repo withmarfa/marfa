@@ -578,6 +578,25 @@ describe("a folder across a restore", () => {
         sentEdgeWrites(harness),
         "the file's edge line was never sent",
       ).toEqual([`create ${judged} about ${SHELF}`]);
+      if (differs) {
+        const first = (sent: (pathname: string, body: string) => boolean) =>
+          harness.server.requests.findIndex(
+            (request) =>
+              request.method === "POST" && sent(request.pathname, request.body),
+          );
+        expect(
+          first(
+            (pathname, sent) =>
+              pathname === "/edges" && sent.includes('"about"'),
+          ),
+          "the copy's edge went before the copy landed",
+        ).toBeGreaterThan(
+          first(
+            (pathname, sent) =>
+              pathname === "/items" && sent.includes("conflicted_copy_of"),
+          ),
+        );
+      }
       // The server's item changes, and the pull writes the file again from what the server holds.
       const later = { title: "Note", body: "three\nlater\n" };
       const row = made.rows.get(judged)!;

@@ -324,9 +324,9 @@ When a device keeps a file as a conflicted copy under `folder-files/unproven-dif
 
 ### `folder-files/unproven-copy-edges`
 
-When a device binds a file to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST queue the edge lines and links the file holds as edges of the copy, sent after the request for the copy.
+When a conflicted copy a device asked for under `folder-files/unproven-copy-bound` lands, a device MUST queue as edges of the copy the edge lines and links its file holds that the copy lacks, before the pull writes the copy into the file.
 
-**Reason:** the request for the copy carries no edges (`versions/copy-asked-fields`), and the pull writes the file from the copy once it lands, so a line the file holds would otherwise be lost.
+**Reason:** the request for the copy carries no edges (`versions/copy-asked-fields`), and the pull writes the file from the copy, so a line the file holds would otherwise be lost. The server gives the copy the original's edges (`versions/copy-edges-own`) in its answer, so a line the original also holds is not asked for twice.
 
 **Tests:** `device/folders-unproven-restores.test.ts › adds the edge lines of a judged file the restored item lacks, when it holds %s, and keeps them in the file`.
 

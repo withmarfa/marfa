@@ -96,10 +96,7 @@ impl Folder {
             }
         }
         let settings = self.settings()?;
-        let (catalog, edge_types) = {
-            let conn = self.core.conn()?;
-            (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?)
-        };
+        let (catalog, edge_types) = self.edge_catalog()?;
         let mut histories = Histories::new();
         let names = OnceCell::new();
         for bound in held {
@@ -206,10 +203,7 @@ impl Folder {
                 None => Ok(false),
             };
         }
-        match self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)? {
-            Some(copy) => judged(&copy, true),
-            None => Ok(false),
-        }
+        self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
     }
 
     /// folder-files/unproven-adds-only: queues the edge lines and links of a file just bound by judging that its item lacks, removing none, and records them on the binding.
@@ -249,6 +243,11 @@ impl Folder {
         let now = state::copy_moment(&*self.core.conn()?)?;
         self.record_edges(&pending, judged, queued, &now, &mut ScanReport::default())?;
         Ok(any)
+    }
+
+    fn edge_catalog(&self) -> Result<(Catalog, EdgeTypes)> {
+        let conn = self.core.conn()?;
+        Ok((crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?))
     }
 
     /// The writes of this binding a blocked or dead verdict left, which judging the file replaces.
@@ -630,7 +629,7 @@ impl Folder {
         Ok(())
     }
 
-    /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step. Answers the copy's ID, or `None` where nothing was asked for.
+    /// folder-files/unproven-different-copy and -copy-bound: asks for a conflicted copy under an ID made here, and binds the file to it in the same step.
     fn make_copy(
         &self,
         bound: &state::Bound,
@@ -639,7 +638,7 @@ impl Folder {
         settings: &Settings,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
-    ) -> Result<Option<String>> {
+    ) -> Result<bool> {
         let original = bound.item_id.clone();
         let copy_id = uuid::Uuid::now_v7().to_string();
         let bytes_item = bound.blob.is_some()
@@ -675,7 +674,7 @@ impl Folder {
                 }
                 Err(flagged) => {
                     self.hold_judged(bound, file, &flagged.reason)?;
-                    return Ok(None);
+                    return Ok(false);
                 }
             }
         };
@@ -686,7 +685,7 @@ impl Folder {
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
-            return Ok(None);
+            return Ok(false);
         }
         let own = file.line.map(|line| {
             let mut tags = draft.tags.clone();
@@ -715,6 +714,7 @@ impl Folder {
             Self::withdraw_replaced(tx, bound)?;
             let mut bases = Bases::fresh();
             bases.copy_of = Some(original.clone());
+            bases.edges_due = !bytes_item;
             bases.add_sent(
                 Generation {
                     bytes: Some(file.hash.clone()),
@@ -761,7 +761,7 @@ impl Folder {
         match made {
             Err(error) if local_admission_refusal(&error) => {
                 self.hold_judged(bound, file, &error.to_string())?;
-                return Ok(None);
+                return Ok(false);
             }
             other => other?,
         };
@@ -769,7 +769,46 @@ impl Folder {
         crate::fault::hold(|| format!("folder-copy-bound:{}", file.key));
         super::landing::crash_if_named(&file.path, "crash-after-copy-bound");
         self.place_copies()?;
-        Ok(Some(copy_id))
+        Ok(true)
+    }
+
+    /// folder-files/unproven-copy-edges: adds the edge lines of each file bound to a copy that has landed since, against the edges the copy holds then.
+    pub(super) fn add_copy_edges(&self) -> Result<bool> {
+        let due: Vec<state::Bound> = state::bound_to_copies(&*self.core.conn()?)?
+            .into_iter()
+            .filter(|bound| bound.bases.edges_due && bound.held.is_none())
+            .collect();
+        if due.is_empty() {
+            return Ok(false);
+        }
+        let (catalog, edge_types) = self.edge_catalog()?;
+        let (catalog, edge_types) = (&catalog, &edge_types);
+        let mut queued = false;
+        for bound in due {
+            // The answer to the copy's create carries the edges the server copied from the original, which an add must not repeat.
+            if self
+                .core
+                .get(&bound.item_id)?
+                .is_none_or(|copy| copy.version == 0)
+            {
+                continue;
+            }
+            // A later save queued its own edge lines.
+            if let Some(file) = self.read_now(&bound.path, edge_types)?
+                && file.unreadable.is_none()
+                && file.hash == bound.content_hash
+            {
+                queued |= self.queue_judged_edges(&file, &bound.item_id, catalog, edge_types)?;
+            }
+            let conn = self.core.conn()?;
+            if let Some(mut now) = state::bound_at(&conn, &bound.path)?
+                && now.item_id == bound.item_id
+            {
+                now.bases.edges_due = false;
+                state::bind(&conn, &now)?;
+            }
+        }
+        Ok(queued)
     }
 
     /// folder-files/unproven-restore-held: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.

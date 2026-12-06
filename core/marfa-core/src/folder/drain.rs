@@ -273,6 +273,11 @@ impl Folder {
                 true => self.drain_remaking(&one, &mut report),
                 false => Ok(()),
             })
+            // Before the pull writes a copy that just landed over its file.
+            .and_then(|()| match self.add_copy_edges()? {
+                true => self.drain_remaking(&one, &mut report),
+                false => Ok(()),
+            })
             .err();
         if let Some(drain_error) = ended {
             let error = self
