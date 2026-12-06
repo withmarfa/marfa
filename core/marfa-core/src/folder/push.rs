@@ -139,7 +139,7 @@ fn standing_of(
     }
 }
 
-/// Today's checkout by the file's id line, for a file no binding holds.
+/// The checkout by the file's id line, for a file no binding holds.
 fn unbound_standing(line: Option<i64>, held: &Item, print: Option<String>) -> Standing {
     match line {
         Some(line) if line == held.version => Standing::Current(Base {

@@ -21,7 +21,7 @@ pub const META_WRITER_ORIGIN: &str = "writer_origin";
 
 pub const META_ANOTHER_INSTANCE: &str = "another_instance_answered";
 
-/// Set while the server's answers to this store's item writes carry no fingerprint (`versions/fingerprint-disclosure`).
+/// Set while the item the server last answered this store with carried a `null` fingerprint (`versions/fingerprint-disclosure`).
 const META_FINGERPRINTS_WITHHELD: &str = "fingerprints_withheld";
 
 pub fn fingerprints_withheld(conn: &Connection) -> Result<bool, CoreError> {

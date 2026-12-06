@@ -365,13 +365,22 @@ fn a_landed_item_says_whether_the_server_gives_fingerprints() {
     let landed = |fingerprint: Option<Option<String>>| {
         let item = crate::wire::WireItem {
             fingerprint,
-            ..wire_item("x", "core.note", "active", "2026-01-01T00:00:00Z", json!({}))
+            ..wire_item(
+                "x",
+                "core.note",
+                "active",
+                "2026-01-01T00:00:00Z",
+                json!({}),
+            )
         };
         upsert_item(&conn, &item, None, &Indexing::default()).unwrap();
         fingerprints_withheld(&conn).unwrap()
     };
     assert!(!landed(None));
-    assert!(landed(Some(None)), "an item answered with a null fingerprint");
+    assert!(
+        landed(Some(None)),
+        "an item answered with a null fingerprint"
+    );
     assert!(landed(None), "an answer with no member says nothing");
     assert!(!landed(Some(Some("f".into()))));
 }
