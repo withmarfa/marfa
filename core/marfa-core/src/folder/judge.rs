@@ -8,7 +8,7 @@ use super::{
     Result, Scanned, Settings, Value, bytes_of, bytes_type, carries_frontmatter, document,
     executable, fields, identity, is_document, local_admission_refusal, state,
 };
-use crate::model::{QueuedWrite, Verdict, WriteKind};
+use crate::model::{BlockedReason, QueuedWrite, Verdict, WriteKind};
 use crate::wire::WireSnapshot;
 
 /// The words a file shows while the conflicted copy asked for it is withdrawn.
@@ -83,6 +83,14 @@ impl Folder {
         let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
         if held.is_empty() {
             return Ok(queued);
+        }
+        // Judged on what the server holds now, so a copy another directory or device made is found.
+        match self.core.catch_up() {
+            Ok(_) => {}
+            Err(error) if error.is_environmental() => return Ok(queued),
+            // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
+            Err(CoreError::CopyExpired { .. }) => return Ok(queued),
+            Err(error) => return Err(error),
         }
         let settings = self.settings()?;
         let (catalog, edge_types) = {
@@ -215,6 +223,17 @@ impl Folder {
             if !matches!(write.verdict, Some(Verdict::Blocked | Verdict::Dead)) {
                 continue;
             }
+            let held = crate::store::held_for(conn, &write.id)?;
+            crate::store::withdraw(conn, &write, &held)?;
+        }
+        // folder-files/unproven-recovery-judged: the file carries what an edit kept after a restore held, so the verdict replaces it.
+        for write in crate::store::waiting_writes_for_item(conn, &bound.item_id)? {
+            if write.kind != WriteKind::UpdateItem
+                || write.blocked_reason() != Some(BlockedReason::ServerRestored)
+            {
+                continue;
+            }
+            crate::store::restored::forget_recovery(conn, &write.id)?;
             let held = crate::store::held_for(conn, &write.id)?;
             crate::store::withdraw(conn, &write, &held)?;
         }

@@ -366,9 +366,9 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 
 When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals a conflicted copy of its item that the copy holds and no other file in the directory is bound to, a device MUST bind the file to that copy, asking for no other copy.
 
-**Reason:** two directories or devices holding the same text the item never held then make one copy, not one each.
+**Reason:** two directories or devices holding the same text the item never held then make one copy, not one each. The device catches up with the server before it judges, so it finds a copy another directory made since its last pass.
 
-**Tests:** `device/folders-unproven-copies.test.ts › makes one copy where two directories hold the same differing text`.
+**Tests:** `device/folders-unproven-copies.test.ts › makes one copy where two directories hold the same differing text`, `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
 
 ### `folder-files/unproven-copy-taken`
 
@@ -438,7 +438,15 @@ When a device would make a conflicted copy of a released recovery edit in a fold
 
 **Reason:** the file holds the person's content, and a copy made from the copy's item would be bound to no file, so a later scan would judge the file and make a second copy. Where no file is bound to the item, the edit stays blocked.
 
-**Tests:** waiting on #3921.
+**Tests:** `device/folders-restored-live.test.ts › judges the file of a released recovery edit in a folder's store into one conflicted copy bound to the file`.
+
+### `folder-files/unproven-recovery-replaced`
+
+When a device records its verdict on a file under `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` or `folder-files/unproven-different-copy`, a device MUST withdraw, in the same step, every edit of the file's item kept under `device/restored-kept` that waits blocked.
+
+**Reason:** the file holds the person's content, so a kept edit released later would put back what the file already carries, as an edit over the restored item or as a second copy. While it waits, the copy shows the kept edit over the item, and a pull would write that text into the original's file under the restored server's version.
+
+**Tests:** `device/folders-restored-live.test.ts › keeps the text both directories hold that the put-back data directory lost as one conflicted copy, and writes nothing over it`.
 
 ## Placement
 
