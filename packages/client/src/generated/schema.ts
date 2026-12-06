@@ -11481,7 +11481,10 @@ export interface components {
              * @example app.acme
              */
             vendor: string;
-            /** @description The OAuth client ID of the app that holds the namespace. */
+            /**
+             * @description The OAuth client ID of the app that holds the namespace.
+             * @example 01a1011f-4028-7e88-81e8-f1bbcd88f1b8
+             */
             client_id: string | null;
             /** @description Each type under the namespace, with its items counted by state. */
             types: components["schemas"]["AppVendorDataType"][];
@@ -11497,17 +11500,13 @@ export interface components {
              * @enum {string}
              */
             kind: "browser" | "app" | "key";
-            sign_in: components["schemas"]["SignIn"];
+            sign_in: components["schemas"]["SignIn"] & unknown;
             /** @description For an app, what it was approved for. */
             scopes?: string[];
             /** @description For an app, its webhooks, which are deleted with it. */
-            webhooks?: {
-                [key: string]: unknown;
-            }[];
+            webhooks?: components["schemas"]["EndingWebhook"][];
             /** @description For an app, with `revoke_keys` `true`, the keys that are revoked with it. */
-            keys?: {
-                [key: string]: unknown;
-            }[];
+            keys?: components["schemas"]["EndingKey"][];
             /** @description For an app, without `revoke_keys`, how many keys it made, which keep working. */
             keys_kept?: number;
             /** @description For an app, with `remove_data` `true`, each namespace it holds. */
@@ -11518,6 +11517,34 @@ export interface components {
             ends_this_connection?: boolean;
             /** @description Send it as `confirm` with the same `revoke_keys` and `remove_data` to end only what this answer shows. */
             confirm: string;
+        };
+        /** @description A webhook that ending an app deletes. */
+        EndingWebhook: {
+            /**
+             * @description Unique identifier for the webhook.
+             * @example 01a1011f-4028-7e88-81e8-f1bbcd88f1b8
+             */
+            id: string;
+            /** @description Where Marfa sends the events. */
+            url: string;
+            /** @description The events Marfa sends, such as `item.created`. */
+            events: string[];
+            /** @description The type, with its subtypes, or the pattern whose item events Marfa sends, or `null` for every type. */
+            type_filter: string | null;
+            /** @description Whether Marfa sends events. */
+            active: boolean;
+        };
+        /** @description An API key that ending an app with `revoke_keys` revokes. */
+        EndingKey: {
+            /**
+             * @description Unique identifier for the key.
+             * @example 01a1011f-4028-7e88-81e8-f1bbcd88f1b8
+             */
+            id: string;
+            /** @description The key's label. */
+            label: string;
+            /** @description The key's own source. */
+            source: string;
         };
     };
     responses: never;
@@ -42243,7 +42270,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `revoke_keys`, `remove_data` or `dry_run` is neither `true` nor `false`, or is named more than once, or `confirm` is empty or comes with `dry_run`. Nothing is revoked.
+             * @description - `validation_error`: the query has a parameter this endpoint doesn't take, `revoke_keys`, `remove_data` or `dry_run` isn't `true` or `false` or is named twice, or `confirm` is empty or comes with `dry_run`. Nothing is revoked.
              *     - `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing is revoked; delete them first with `DELETE /app-vendors/{vendor}/data`.
              */
             400: {
@@ -42297,9 +42324,11 @@ export interface operations {
                 };
             };
             /**
-             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.
-             *     - `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.
-             *     - `confirmation_stale`: with `confirm`, the app's webhooks, keys, scopes or data, or `revoke_keys` or `remove_data`, differs from the dry run that gave it. Nothing ends.
+             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
+             *     - `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.
+             *
+             *     Nothing is revoked.
              */
             409: {
                 headers: {
@@ -44919,7 +44948,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `validation_error`: `revoke_keys`, `remove_data` or `dry_run` is neither `true` nor `false`, or is named more than once, or `revoke_keys` or `remove_data` is `true` and the ID names a browser or a key, or `confirm` is empty or comes with `dry_run`. Nothing ends.
+             * @description - `validation_error`: `revoke_keys`, `remove_data` or `dry_run` isn't `true` or `false` or is named twice, either of the first two is `true` for a browser or a key, or `confirm` is empty or comes with `dry_run`. Nothing ends.
              *     - `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing ends; delete them first with `DELETE /app-vendors/{vendor}/data`.
              */
             400: {
@@ -44973,12 +45002,12 @@ export interface operations {
                 };
             };
             /**
-             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
-             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             *     - `type_in_use`: with `remove_data`, something outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
+             *     - `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.
              *
              *     Nothing ends.
-             *     - `confirmation_stale`: with `confirm`, the sign-in, or what ending it would end, or `revoke_keys` or `remove_data`, differs from the dry run that gave it. Nothing ends.
              */
             409: {
                 headers: {

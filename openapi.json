@@ -18213,7 +18213,8 @@
               "string",
               "null"
             ],
-            "description": "The OAuth client ID of the app that holds the namespace."
+            "description": "The OAuth client ID of the app that holds the namespace.",
+            "example": "01a1011f-4028-7e88-81e8-f1bbcd88f1b8"
           },
           "types": {
             "type": "array",
@@ -18258,7 +18259,14 @@
             "description": "What the ID names."
           },
           "sign_in": {
-            "$ref": "#/components/schemas/SignIn"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SignIn"
+              },
+              {
+                "description": "The sign-in the ID names."
+              }
+            ]
           },
           "scopes": {
             "type": "array",
@@ -18270,16 +18278,14 @@
           "webhooks": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/components/schemas/EndingWebhook"
             },
             "description": "For an app, its webhooks, which are deleted with it."
           },
           "keys": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": {}
+              "$ref": "#/components/schemas/EndingKey"
             },
             "description": "For an app, with `revoke_keys` `true`, the keys that are revoked with it."
           },
@@ -18314,6 +18320,72 @@
           "sign_in",
           "confirm"
         ]
+      },
+      "EndingWebhook": {
+        "type": "object",
+        "description": "A webhook that ending an app deletes.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the webhook.",
+            "example": "01a1011f-4028-7e88-81e8-f1bbcd88f1b8"
+          },
+          "url": {
+            "type": "string",
+            "description": "Where Marfa sends the events."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The events Marfa sends, such as `item.created`."
+          },
+          "type_filter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The type, with its subtypes, or the pattern whose item events Marfa sends, or `null` for every type."
+          },
+          "active": {
+            "type": "boolean",
+            "description": "Whether Marfa sends events."
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "events",
+          "type_filter",
+          "active"
+        ],
+        "additionalProperties": false
+      },
+      "EndingKey": {
+        "type": "object",
+        "description": "An API key that ending an app with `revoke_keys` revokes.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the key.",
+            "example": "01a1011f-4028-7e88-81e8-f1bbcd88f1b8"
+          },
+          "label": {
+            "type": "string",
+            "description": "The key's label."
+          },
+          "source": {
+            "type": "string",
+            "description": "The key's own source."
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "source"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {},
@@ -72132,7 +72204,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, or `revoke_keys`, `remove_data` or `dry_run` is neither `true` nor `false`, or is named more than once, or `confirm` is empty or comes with `dry_run`. Nothing is revoked.\n- `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing is revoked; delete them first with `DELETE /app-vendors/{vendor}/data`.",
+            "description": "- `validation_error`: the query has a parameter this endpoint doesn't take, `revoke_keys`, `remove_data` or `dry_run` isn't `true` or `false` or is named twice, or `confirm` is empty or comes with `dry_run`. Nothing is revoked.\n- `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing is revoked; delete them first with `DELETE /app-vendors/{vendor}/data`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -72216,7 +72288,7 @@
             }
           },
           "409": {
-            "description": "- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.\n- `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.\n- `confirmation_stale`: with `confirm`, the app's webhooks, keys, scopes or data, or `revoke_keys` or `remove_data`, differs from the dry run that gave it. Nothing ends.",
+            "description": "- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n- `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.\n\nNothing is revoked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -76820,7 +76892,7 @@
             }
           },
           "400": {
-            "description": "- `validation_error`: `revoke_keys`, `remove_data` or `dry_run` is neither `true` nor `false`, or is named more than once, or `revoke_keys` or `remove_data` is `true` and the ID names a browser or a key, or `confirm` is empty or comes with `dry_run`. Nothing ends.\n- `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing ends; delete them first with `DELETE /app-vendors/{vendor}/data`.",
+            "description": "- `validation_error`: `revoke_keys`, `remove_data` or `dry_run` isn't `true` or `false` or is named twice, either of the first two is `true` for a browser or a key, or `confirm` is empty or comes with `dry_run`. Nothing ends.\n- `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing ends; delete them first with `DELETE /app-vendors/{vendor}/data`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -76904,7 +76976,7 @@
             }
           },
           "409": {
-            "description": "- `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n\nNothing ends.\n- `confirmation_stale`: with `confirm`, the sign-in, or what ending it would end, or `revoke_keys` or `remove_data`, differs from the dry run that gave it. Nothing ends.",
+            "description": "- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `type_in_use`: with `remove_data`, something outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n- `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.\n\nNothing ends.",
             "content": {
               "application/json": {
                 "schema": {
