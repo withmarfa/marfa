@@ -1,4 +1,10 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import { refusal } from "../../device/marfa-answers.js";
@@ -42,8 +48,19 @@ async function restored(
   options: {
     door?: (door: FolderDoor) => void;
     creating?: (answer: Answer, request: RecordedRequest) => Answer;
+    refuseCopies?: boolean;
   } = {},
 ): Promise<Map<string, DoorItem>> {
+  let held: Map<string, DoorItem> | undefined;
+  if (options.refuseCopies === true) {
+    options.creating = (answer, request) => {
+      const sent = JSON.parse(request.body) as Record<string, unknown>;
+      if (sent.conflicted_copy_of === undefined) return answer;
+      // The door writes the copy before this answer replaces its own, so the copy is taken back out.
+      held?.delete(String(sent.id));
+      return refusal(403, "forbidden", "The fixture refuses the copy");
+    };
+  }
   harness = await folderHarness(label, {
     items: {
       "core.note": [
@@ -64,6 +81,7 @@ async function restored(
     },
     ...(options.creating === undefined ? {} : { creating: options.creating }),
   });
+  held = rows;
   put(harness, "Note.md", file);
   return rows;
 }
@@ -81,8 +99,12 @@ describe("a file whose base is unproven", () => {
     await restored("unproven-adopted", lined(1, "three\n"));
     const pushed = await harness!.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(sentUpdates(harness!), "the file's text went as an edit").toEqual([]);
-    expect(copies(harness!), "a file equal to the item became a copy").toEqual([]);
+    expect(sentUpdates(harness!), "the file's text went as an edit").toEqual(
+      [],
+    );
+    expect(copies(harness!), "a file equal to the item became a copy").toEqual(
+      [],
+    );
     const again = await harness!.folder.push();
     expect(
       again.ok && again.value.scan.flagged,
@@ -130,6 +152,13 @@ describe("a file whose base is unproven", () => {
     const again = await harness!.folder.push();
     expect(again.ok, JSON.stringify(again)).toBe(true);
     expect(copies(harness!), "a second copy was asked for").toHaveLength(1);
+    // Once the copy lands, the person's file keeps its path as the copy's file and the original is written beside it.
+    expect(read(harness!, "Note.md")).toContain(
+      `marfa_id: ${String(copy.id)}\n`,
+    );
+    expect(read(harness!, "Note.md")).toContain("mine\n");
+    expect(read(harness!, "Note (2).md")).toContain(`marfa_id: ${ID}\n`);
+    expect(read(harness!, "Note (2).md")).toContain("three\n");
   });
 
   it("sends a later save of a file bound to its copy as an edit of the copy", async () => {
@@ -137,10 +166,15 @@ describe("a file whose base is unproven", () => {
     expect((await harness!.folder.push()).ok).toBe(true);
     const [copy] = copies(harness!);
     const path = join(harness!.dir, "Note.md");
-    writeFileSync(path, readFileSync(path, "utf8").replace("mine", "mine, more"));
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace("mine", "mine, more"),
+    );
     const pushed = await harness!.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(copies(harness!), "a copy of the copy was asked for").toHaveLength(1);
+    expect(copies(harness!), "a copy of the copy was asked for").toHaveLength(
+      1,
+    );
     expect(
       sentUpdates(harness!).map((update) => update.id),
       "the save did not reach the copy",
@@ -186,21 +220,26 @@ describe("a file whose base is unproven", () => {
 
   it("keeps the file bound to its copy when the server refuses the copy, and asks for no other", async () => {
     await restored("unproven-copy-refused", lined(2, "mine\n"), {
-      creating: (answer, request) =>
-        request.body.includes("conflicted_copy_of")
-          ? refusal(403, "forbidden", "The fixture refuses the copy")
-          : answer,
+      refuseCopies: true,
     });
     expect((await harness!.folder.push()).ok).toBe(true);
     const queue = await harness!.folder.device().queue();
-    expect(queue.ok && queue.value.map((row) => [row.kind, row.verdict, row.reason])).toContainEqual(
-      ["create_item", "blocked", "server_restored"],
-    );
+    expect(
+      queue.ok && queue.value.map((row) => [row.kind, row.verdict, row.reason]),
+    ).toContainEqual(["create_item", "blocked", "server_restored"]);
     const again = await harness!.folder.push();
     expect(again.ok, JSON.stringify(again)).toBe(true);
     expect(copies(harness!), "a second copy was asked for").toHaveLength(1);
-    expect(sentCreates(harness!).filter((sent) => sent.conflicted_copy_of === undefined)).toEqual([]);
+    expect(
+      sentCreates(harness!).filter(
+        (sent) => sent.conflicted_copy_of === undefined,
+      ),
+    ).toEqual([]);
     expect(read(harness!, "Note.md")).toContain("mine\n");
+    expect(
+      readdirSync(harness!.dir).filter((name) => name.endsWith(".md")),
+      "the original was written beside a copy that never landed",
+    ).toEqual(["Note.md"]);
   });
 
   it("makes a copy of a file whose version line names a version ahead of the item", async () => {
@@ -208,6 +247,164 @@ describe("a file whose base is unproven", () => {
     expect((await harness!.folder.push()).ok).toBe(true);
     expect(copies(harness!)).toHaveLength(1);
     expect(sentUpdates(harness!)).toEqual([]);
+  });
+
+  it("keeps a file held after its edit's base is gone through later saves until it is judged", async () => {
+    harness = await folderHarness("unproven-held-later-save", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id: ID,
+              version: 1,
+              properties: { title: "Note", body: "one\n" },
+            },
+          },
+        ],
+      },
+    });
+    // The history cannot be read, so the file waits to be judged across both pushes.
+    harness.server.answer(
+      "GET",
+      `/items/${ID}/versions`,
+      refusal(503, "unavailable", "The fixture's history is down"),
+    );
+    const rows = scriptFolderWrites(harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const path = join(harness.dir, "Note.md");
+    rows.set(ID, { ...note(2, "two, elsewhere\n"), version: 2 });
+    writeFileSync(path, readFileSync(path, "utf8").replace("one", "mine"));
+    const first = await harness.folder.push();
+    expect(first.ok).toBe(true);
+    // The witness: the first save went, and the server refused its base.
+    expect(sentUpdates(harness).map((update) => update.id)).toEqual([ID]);
+    expect(
+      first.ok && first.value.drain.verdicts.map((verdict) => verdict.reason),
+    ).toContain("ancestor_unavailable");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace("mine", "mine, more"),
+    );
+    const pushed = await harness.folder.push();
+    expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    expect(
+      sentUpdates(harness).map((update) => update.id),
+      "a later save of a held file was sent",
+    ).toEqual([ID]);
+    expect(
+      read(harness, "Note.md"),
+      "the pull wrote the copy over the file",
+    ).toContain("mine, more\n");
+    expect(
+      pushed.ok && pushed.value.scan.flagged.map((file) => file.flag),
+    ).toEqual(["judging"]);
+  });
+
+  it("holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it", async () => {
+    harness = await folderHarness("unproven-restored-below", {
+      items: {
+        "core.note": [
+          {
+            item: {
+              id: ID,
+              version: 3,
+              properties: { title: "Note", body: "three\n" },
+            },
+          },
+        ],
+      },
+    });
+    const rows = scriptFolderWrites(harness, {
+      door: (door) =>
+        door.keepHistory(ID, [note(1, "one\n"), note(2, "two\n")]),
+    });
+    expect((await harness.folder.pull()).ok).toBe(true);
+    expect(read(harness, "Note.md")).toContain("three\n");
+    // The server is put back to before version 3: its copy and the device's go back to 2.
+    rows.set(ID, note(2, "two, restored\n"));
+    harness.items["core.note"]![0]!.item = {
+      id: ID,
+      version: 2,
+      properties: { title: "Note", body: "two, restored\n" },
+    };
+    expect((await harness.folder.hydrate()).ok).toBe(true);
+    const pulled = await harness.folder.pull();
+    expect(pulled.ok, JSON.stringify(pulled)).toBe(true);
+    expect(
+      read(harness, "Note.md"),
+      "the restored copy was written over the file",
+    ).toContain("three\n");
+    expect((await harness.folder.push()).ok).toBe(true);
+    expect(copies(harness).map((copy) => copy.conflicted_copy_of)).toEqual([
+      ID,
+    ]);
+    expect(sentUpdates(harness)).toEqual([]);
+  });
+
+  it("adds the tags a judged file holds that the item lacks, and removes none and moves no state", async () => {
+    await restored(
+      "unproven-adds-only",
+      `---\nmarfa_id: ${ID}\nmarfa_version: 1\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`,
+      { door: (door) => door.rows.set(ID, note(3, "three\n", ["elsewhere"])) },
+    );
+    expect((await harness!.folder.push()).ok).toBe(true);
+    const tagWrites = () =>
+      harness!.server.requests
+        .filter((request) => /^\/items\/[^/]+\/tags/.test(request.pathname))
+        .map(
+          (request) =>
+            `${request.method} ${decodeURIComponent(request.pathname.split("/").at(-1) ?? "")} ${request.body}`,
+        );
+    expect(tagWrites()).toEqual([`POST tags {"tags":["mine"]}`]);
+    expect(
+      harness!.server.requests.some((request) =>
+        request.pathname.endsWith("/transition"),
+      ),
+      "the file's state line moved the item's state",
+    ).toBe(false);
+    // The witness: once the file is judged, a tag the person takes out of it is removed.
+    const path = join(harness!.dir, "Note.md");
+    writeFileSync(path, readFileSync(path, "utf8").replace("  - mine\n", ""));
+    expect((await harness!.folder.push()).ok).toBe(true);
+    expect(tagWrites().filter((write) => write.startsWith("DELETE"))).toEqual([
+      "DELETE mine {}",
+    ]);
+  });
+
+  it("goes back to the original, held, when its copy is withdrawn, and judges the file again once it changes", async () => {
+    await restored("unproven-copy-withdrawn", lined(2, "mine\n"), {
+      refuseCopies: true,
+    });
+    expect((await harness!.folder.push()).ok).toBe(true);
+    const queue = await harness!.folder.device().queue();
+    const create = queue.ok
+      ? queue.value.find((row) => row.kind === "create_item")
+      : undefined;
+    expect(create).toBeDefined();
+    expect((await harness!.folder.device().withdraw(create!.id)).ok).toBe(true);
+    const held = await harness!.folder.push();
+    expect(held.ok, JSON.stringify(held)).toBe(true);
+    expect(
+      held.ok &&
+        held.value.pull?.flagged.map((file) => [file.flag, file.reason]),
+    ).toEqual([["unproven", "the conflicted copy asked for it was withdrawn"]]);
+    expect(
+      copies(harness!),
+      "the withdrawn copy was asked for again",
+    ).toHaveLength(1);
+    expect(
+      sentCreates(harness!).filter(
+        (sent) => sent.conflicted_copy_of === undefined,
+      ),
+      "the file went as a new item",
+    ).toEqual([]);
+    const path = join(harness!.dir, "Note.md");
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace("mine", "mine, again"),
+    );
+    expect((await harness!.folder.push()).ok).toBe(true);
+    expect(copies(harness!)).toHaveLength(2);
   });
 
   it("lets go of a file deleted while it waits to be judged, and moves nothing to the bin", async () => {
@@ -220,7 +417,8 @@ describe("a file whose base is unproven", () => {
     expect(copies(harness!)).toEqual([]);
     expect(
       harness!.server.requests.some(
-        (request) => request.method === "DELETE" && request.pathname === `/items/${ID}`,
+        (request) =>
+          request.method === "DELETE" && request.pathname === `/items/${ID}`,
       ),
       "the item went to the bin with the file",
     ).toBe(false);

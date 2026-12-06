@@ -135,11 +135,12 @@ describe("a directory whose server is now another instance", () => {
     expect(removed.stdout).not.toContain("Unchanged.md");
     expect(removed.stdout).not.toContain("Late.md");
     expect(removed.stdout).toContain(
-      "A file that differs but is not named above may hold a change this folder sent that the new instance lacks",
+      "A file that differs but is not named above may hold a change this folder sent whose delivery the new instance never confirmed",
     );
     expect(removed.stdout).toContain(
-      "A file copied back whole names a version the new instance lacks, so it is held, not sent.",
+      "Nothing is overwritten: a file whose text the new instance never held becomes a conflicted copy beside its item, to compare there.",
     );
+    expect(removed.stdout).not.toContain("Compare the moved directory");
     expect(removed.stdout).toContain(
       `until \`marfa folders status ${dir}\` shows nothing waiting`,
     );
@@ -174,16 +175,8 @@ describe("a directory whose server is now another instance", () => {
       );
     expect(differs).toEqual(["Late.md"]);
     const restoredLate = readFileSync(join(dir, "Late.md"), "utf8");
+    expect(restoredLate).toContain("in the backup");
     cpSync(join(aside, "Late.md"), join(dir, "Late.md"));
-    // The copy names a version only the old instance reached.
-    const held = await cli.run(["folders", "push", dir]);
-    expect(held.code, held.stderr).toBe(0);
-    const heldStatus = await cli.run(["folders", "status", dir]);
-    expect(heldStatus.stdout).toContain("Late.md: held, its base is unproven");
-    writeFileSync(
-      join(dir, "Late.md"),
-      restoredLate.replace("in the backup", "sent after the backup"),
-    );
     // Step 5. The witness: one push leaves the deletion waiting out the
     // folder's grace for a rename.
     const sent = await cli.run(["folders", "push", dir]);
@@ -209,32 +202,51 @@ describe("a directory whose server is now another instance", () => {
       "100",
     ]);
     const titles = items.data.map((item) => item.properties.title).sort();
+    // A named file copied back over the file the new directory wrote is based on what the new instance holds, so its edit is sent; the late file names a version only the old instance reached, so it is kept as a conflicted copy beside its item.
     expect(titles).toEqual([
+      "Late",
       "Late",
       "New idea",
       "Packing list",
       "Plan",
       "Unchanged",
     ]);
-    const body = (title: string): string | undefined =>
-      items.data.find((item) => item.properties.title === title)?.properties
-        .body;
-    expect(body("Packing list")).toContain("boots");
-    expect(body("Plan")).toContain("and second");
-    expect(body("New idea")).toContain("brand new");
-    expect(body("Late")).toContain("sent after the backup");
+    const bodies = (title: string): string[] =>
+      items.data
+        .filter((item) => item.properties.title === title)
+        .map((item) => String(item.properties.body))
+        .sort();
+    expect(bodies("Packing list")).toEqual([expect.stringContaining("boots")]);
+    expect(bodies("Plan")).toEqual([expect.stringContaining("and second")]);
+    expect(bodies("New idea")).toEqual([expect.stringContaining("brand new")]);
+    expect(
+      bodies("Late").some((body) => body.includes("sent after the backup")),
+    ).toBe(true);
+    expect(bodies("Late").some((body) => body.includes("in the backup"))).toBe(
+      true,
+    );
     expect(
       readdirSync(dir)
         .filter((name) => name !== ".marfa")
         .sort(),
     ).toEqual([
+      "Late (2).md",
       "Late.md",
       "New idea.md",
       "Packing list.md",
       "Plan.md",
       "Unchanged.md",
     ]);
+    // The ordinary placement order gives the path to one of the two, and the other is written beside it.
+    expect(
+      ["Late.md", "Late (2).md"]
+        .map((name) => readFileSync(join(dir, name), "utf8"))
+        .map((text) =>
+          text.includes("sent after the backup") ? "copy" : "original",
+        )
+        .sort(),
+    ).toEqual(["copy", "original"]);
     const status = await cli.run(["folders", "status", dir]);
-    expect(status.stdout).toContain("5 file(s) in step");
+    expect(status.stdout).toContain("6 file(s) in step");
   });
 });

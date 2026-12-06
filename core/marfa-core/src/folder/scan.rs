@@ -1252,7 +1252,10 @@ impl Folder {
                     bound: Some(bound),
                 }) if self.core.get(&item_id)?.is_none() => {
                     if bound.bases.copy_of.is_some() {
-                        self.hold_withdrawn_copy(&bound, file)?;
+                        self.hold_withdrawn_copy(
+                            &bound,
+                            (&file.key, file.recorded_mark(), &file.hash),
+                        )?;
                         report.flagged.push(Flagged::of(
                             &file.key,
                             &format!("{}{}", state::UNPROVEN, super::judge::COPY_WITHDRAWN),
@@ -1346,7 +1349,12 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
-                    let held = self.hold_unbound(&item_id, file, (catalog, edge_types), &mut report.flagged);
+                    let held = self.hold_unbound(
+                        &item_id,
+                        file,
+                        (catalog, edge_types),
+                        &mut report.flagged,
+                    );
                     if removal_waits.of(held, &file.key, report)?.is_some() {
                         report.unchanged += 1;
                     }

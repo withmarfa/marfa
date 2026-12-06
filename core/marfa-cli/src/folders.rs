@@ -2103,13 +2103,11 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
         "  2. In the new directory, delete each deleted file again and move each moved file \
          again from where it was."
             .to_string(),
-        "  3. Copy only the changed, new and moved files back in from the moved directory."
-            .to_string(),
-        "  4. Compare the moved directory with the new one. A file that differs but is not named \
-         above may hold a change this folder sent that the new instance lacks, such as one sent \
-         after the backup it was restored from was made: check it, and if the moved copy is the \
-         one to keep, make its changes in the new directory's file. A file copied back whole \
-         names a version the new instance lacks, so it is held, not sent."
+        "  3. Copy the changed, new and moved files back in from the moved directory.".to_string(),
+        "  4. A file that differs but is not named above may hold a change this folder sent \
+         whose delivery the new instance never confirmed, such as one sent after the backup it \
+         was restored from was made: copy it back too. Nothing is overwritten: a file whose text \
+         the new instance never held becomes a conflicted copy beside its item, to compare there."
             .to_string(),
         format!(
             "  5. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \

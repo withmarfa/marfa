@@ -111,7 +111,10 @@ export class FolderDoor {
 
   create(sent: DoorCreate): DoorDecision {
     if (sent.conflicted_copy_of !== undefined) {
-      return this.copy({ ...sent, conflicted_copy_of: sent.conflicted_copy_of });
+      return this.copy({
+        ...sent,
+        conflicted_copy_of: sent.conflicted_copy_of,
+      });
     }
     sent = { ...sent, properties: this.properties(sent.type, sent.properties) };
     if (sent.source !== undefined && !this.claims(sent.source)) {
@@ -252,7 +255,9 @@ export class FolderDoor {
   }
 
   /** `POST /items` naming `conflicted_copy_of` (`versions/copy-asked`, `-repeat`, `-id-taken`). */
-  copy(sent: DoorCreate & { conflicted_copy_of: string; tags?: string[] }): DoorDecision {
+  copy(
+    sent: DoorCreate & { conflicted_copy_of: string; tags?: string[] },
+  ): DoorDecision {
     const original = this.rows.get(sent.conflicted_copy_of);
     if (original === undefined || !this.reads(original.type ?? "core.note")) {
       return { answer: answers.itemNotFound() };

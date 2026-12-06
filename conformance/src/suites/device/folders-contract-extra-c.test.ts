@@ -417,8 +417,12 @@ describe("folder contract edge and identity boundaries", () => {
       status.ok &&
         status.value.files.find((file) => file.path === "Held.txt")?.item_id,
     ).toBe(id(1));
-    expect((await queue()).filter((write) => write.kind === "create_item")).toEqual([]);
-    expect((await pull()).written, "the item was written over the file").toBe(0);
+    expect(
+      (await queue()).filter((write) => write.kind === "create_item"),
+    ).toEqual([]);
+    expect((await pull()).written, "the item was written over the file").toBe(
+      0,
+    );
     expect(read("Held.txt")).toBe("different\n");
   });
 });
@@ -771,7 +775,9 @@ describe("binary placement identity", () => {
         status.value.files.find((file) => file.path === "Different.bin")
           ?.item_id,
     ).toBe(id(1));
-    expect((await queue()).filter((write) => write.kind === "create_item")).toEqual([]);
+    expect(
+      (await queue()).filter((write) => write.kind === "create_item"),
+    ).toEqual([]);
     expect(read("Different.bin")).toBe("different bytes\n");
   });
 });

@@ -13,7 +13,8 @@ use crate::wire::WireSnapshot;
 /// The words a file shows while the conflicted copy asked for it is withdrawn.
 pub const COPY_WITHDRAWN: &str = "the conflicted copy asked for it was withdrawn";
 /// The words a file shows that holds the text of a conflicted copy another file here is bound to.
-pub const SAME_AS_COPY: &str = "it holds the text of a conflicted copy another file here is bound to";
+pub const SAME_AS_COPY: &str =
+    "it holds the text of a conflicted copy another file here is bound to";
 
 pub(super) fn unproven_hold() -> String {
     format!("{}{BASE_UNPROVEN}", state::UNPROVEN)
@@ -52,8 +53,10 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
     if a.body != b.body {
         return false;
     }
-    let (Ok(a), Ok(b)) = (fields::read(&a.front, edge_types), fields::read(&b.front, edge_types))
-    else {
+    let (Ok(a), Ok(b)) = (
+        fields::read(&a.front, edge_types),
+        fields::read(&b.front, edge_types),
+    ) else {
         return false;
     };
     let named = |x: &Option<String>, y: &Option<String>| x.is_none() || y.is_none() || x == y;
@@ -64,15 +67,12 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
         return false;
     }
     let null = Value::Null;
-    a.properties
-        .keys()
-        .chain(b.properties.keys())
-        .all(|field| {
-            marfa_rules::number::same_value(
-                a.properties.get(field).unwrap_or(&null),
-                b.properties.get(field).unwrap_or(&null),
-            )
-        })
+    a.properties.keys().chain(b.properties.keys()).all(|field| {
+        marfa_rules::number::same_value(
+            a.properties.get(field).unwrap_or(&null),
+            b.properties.get(field).unwrap_or(&null),
+        )
+    })
 }
 
 impl Folder {
@@ -128,19 +128,32 @@ impl Folder {
                 return Ok(false);
             }
         }
-        let held = self.core.get(&bound.item_id)?;
+        // The server's item, not one a blocked write of this file still shows over it.
+        let beneath = crate::store::beneath_item(&*self.core.conn()?, &bound.item_id)?;
+        let held = match beneath {
+            Some(item) => Some(item),
+            None => self.core.get(&bound.item_id)?,
+        };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judging:{}", bound.path));
         if let Some(item) = &held
             && self.shows(item, &file, catalog, edge_types)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
-            return self.bind_judged(bound, &file, item, (item.version, print), None, (catalog, edge_types));
+            return self.bind_judged(
+                bound,
+                &file,
+                item,
+                (item.version, print),
+                None,
+                (catalog, edge_types),
+            );
         }
         if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types)? {
             return match found {
                 Ok(copy) => {
-                    let print = super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
+                    let print =
+                        super::bases::print_at(&*self.core.conn()?, &copy.id, copy.version)?;
                     self.bind_judged(
                         bound,
                         &file,
@@ -157,7 +170,14 @@ impl Folder {
             && let Some((version, print)) =
                 self.behind_at(item, &file, catalog, edge_types, histories)?
         {
-            return self.bind_judged(bound, &file, item, (version, Some(print)), None, (catalog, edge_types));
+            return self.bind_judged(
+                bound,
+                &file,
+                item,
+                (version, Some(print)),
+                None,
+                (catalog, edge_types),
+            );
         }
         self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
     }
@@ -204,7 +224,8 @@ impl Folder {
         };
         let metadata = self.metadata(&path).ok();
         let (text, not_text) = super::scan::kept_text(&path, &bytes);
-        let read = (not_text.is_none() && carries_frontmatter(&path)).then(|| document::read(&text));
+        let read =
+            (not_text.is_none() && carries_frontmatter(&path)).then(|| document::read(&text));
         let unreadable = match not_text {
             None => read.as_ref().and_then(|read| {
                 read.unreadable
@@ -333,7 +354,7 @@ impl Folder {
         Ok(None)
     }
 
-    /// folder-documents/version-unproven-behind: the latest earlier version the server holds whose content the file shows.
+    /// folder-files/unproven-behind: the latest earlier version the server holds whose content the file shows.
     fn behind_at(
         &self,
         item: &Item,
@@ -386,7 +407,8 @@ impl Folder {
             fields::Lines::default()
         };
         // Only bytes the folder would write itself are its to remove or replace unasked.
-        let written = blob.is_some() || at.0 == item.version && self.renders_as(item, file, catalog, edge_types)?;
+        let written = blob.is_some()
+            || at.0 == item.version && self.renders_as(item, file, catalog, edge_types)?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
@@ -624,7 +646,7 @@ impl Folder {
         Ok(true)
     }
 
-    /// folder-documents/version-record-disproven: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
+    /// folder-files/unproven-restore-held: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
     pub(super) fn disproven(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
         if bound.unproven() || bound.bases.waiting() {
             return Ok(false);
@@ -646,11 +668,40 @@ impl Folder {
         Ok(held.is_some() && held != known.fingerprint)
     }
 
+    /// Whether the create that asks for the file's copy is gone from the queue with no answer, as a withdrawal leaves it.
+    fn copy_withdrawn(&self, bound: &state::Bound) -> Result<bool> {
+        let conn = self.core.conn()?;
+        if bound.bases.held.is_empty()
+            || bound
+                .bases
+                .held
+                .iter()
+                .any(|generation| !generation.is_sent())
+        {
+            return Ok(false);
+        }
+        for write in bound.bases.sent_writes() {
+            if crate::store::queued_write(&conn, &write)?.is_some()
+                || crate::store::restored::answer_of(&conn, &write)?.is_some()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Places each pending conflicted copy a file is bound to that has no placement in this folder yet.
     fn place_copies(&self) -> Result<bool> {
         let mut placed = false;
         let copies = state::bound_to_copies(&*self.core.conn()?)?;
         for bound in copies {
+            if bound.held.is_none() && self.copy_withdrawn(&bound)? {
+                self.hold_withdrawn_copy(
+                    &bound,
+                    (&bound.path, bound.identity.clone(), &bound.content_hash),
+                )?;
+                continue;
+            }
             if bound.held.is_some()
                 || !crate::store::item_held(&*self.core.conn()?, &bound.item_id)?
                 || self.placement(&bound.item_id)?.is_some()
@@ -695,7 +746,14 @@ impl Folder {
             && self.shows(&item, file, catalog, edge_types)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
-            self.bind_judged(&held, file, &item, (item.version, print), None, (catalog, edge_types))?;
+            self.bind_judged(
+                &held,
+                file,
+                &item,
+                (item.version, print),
+                None,
+                (catalog, edge_types),
+            )?;
             return Ok(());
         }
         state::bind(
@@ -723,20 +781,27 @@ impl Folder {
     }
 
     /// folder-files/unproven-copy-withdrawn: a file whose copy was withdrawn goes back to its original, held.
-    pub(super) fn hold_withdrawn_copy(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+    pub(super) fn hold_withdrawn_copy(
+        &self,
+        bound: &state::Bound,
+        (path, identity, hash): (&str, Option<String>, &str),
+    ) -> Result<()> {
         let Some(original) = bound.bases.copy_of.clone() else {
             return Ok(());
         };
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         state::journal_clear(&tx, &bound.path, &bound.item_id)?;
+        if bound.path != path {
+            state::unbind(&tx, &bound.path)?;
+        }
         state::bind(
             &tx,
             &state::Bound {
-                path: file.key.clone(),
+                path: path.to_string(),
                 item_id: original,
-                identity: file.recorded_mark(),
-                content_hash: file.hash.clone(),
+                identity,
+                content_hash: hash.to_string(),
                 presentation: None,
                 blob: None,
                 written_hash: None,
@@ -772,7 +837,14 @@ pub(crate) fn judge_recovered(
     let mut withdrawn = Vec::new();
     crate::store::restored::forget_recovery(conn, &row.id)?;
     let ids: Vec<String> = std::iter::once(row.id.clone())
-        .chain(bound.writes.queued.iter().rev().map(|queued| queued.id.clone()))
+        .chain(
+            bound
+                .writes
+                .queued
+                .iter()
+                .rev()
+                .map(|queued| queued.id.clone()),
+        )
         .collect();
     for id in ids {
         let Some(write) = crate::store::queued_write(conn, &id)? else {
