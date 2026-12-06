@@ -23,6 +23,9 @@ pub fn upsert_item(
     indexing: &Indexing,
 ) -> Result<(), CoreError> {
     ItemState::from_str_checked(&item.state)?;
+    if let Some(served) = &item.fingerprint {
+        super::note_fingerprint_answered(conn, served.is_some())?;
+    }
     crate::body::rule::rows_changed(conn)?;
     crate::body::rule::item_changing(conn, &item.id, Some(item))?;
     let before = attachments_before(conn, &[&item.id])?;

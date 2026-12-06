@@ -238,6 +238,7 @@ pub fn wire_item(id: &str, type_: &str, state: &str, occurred_at: &str, props: V
         restored_at: None,
         read_only: false,
         edges: None,
+        fingerprint: None,
     }
 }
 
