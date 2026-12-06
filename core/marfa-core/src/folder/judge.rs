@@ -78,19 +78,21 @@ fn same_content(a: &document::Document, b: &document::Document, edge_types: &Edg
 
 impl Folder {
     /// folder-files/unproven-same-adopted and -different-copy: judges each file held for it. Answers whether it queued a write.
-    pub(super) fn judge_held(&self) -> Result<bool> {
+    pub(super) fn judge_held(&self, watched: bool) -> Result<bool> {
         let mut queued = self.place_copies()?;
         let held = state::bound_judging(&*self.core.conn()?, &unproven_hold())?;
         if held.is_empty() {
             return Ok(queued);
         }
-        // Judged on what the server holds now, so a copy another directory or device made is found.
-        match self.core.catch_up() {
-            Ok(_) => {}
-            Err(error) if error.is_environmental() => return Ok(queued),
-            // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
-            Err(CoreError::CopyExpired { .. }) => return Ok(queued),
-            Err(error) => return Err(error),
+        // Judged on what the server holds now, so a copy another directory or device made is found; a watch's stream keeps the copy current itself.
+        if !watched {
+            match self.core.catch_up() {
+                Ok(_) => {}
+                Err(error) if error.is_environmental() => return Ok(queued),
+                // A copy that must be read again first is the sync's to rebuild; the files are judged on a later pass.
+                Err(CoreError::CopyExpired { .. }) => return Ok(queued),
+                Err(error) => return Err(error),
+            }
         }
         let settings = self.settings()?;
         let (catalog, edge_types) = {

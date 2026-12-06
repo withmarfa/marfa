@@ -269,7 +269,7 @@ impl Folder {
             .clear_answered_if_due()
             .and_then(|_| self.drain_remaking(&one, &mut report))
             // After the drain, so writes the judging waits on have their answers.
-            .and_then(|()| match self.judge_held()? {
+            .and_then(|()| match self.judge_held(watched)? {
                 true => self.drain_remaking(&one, &mut report),
                 false => Ok(()),
             })
