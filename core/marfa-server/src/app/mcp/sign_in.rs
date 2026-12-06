@@ -2,20 +2,19 @@ use std::sync::Arc;
 
 use rusqlite::Transaction;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::confirm::{self, Bound};
 use super::connector::{self, Confirmed};
-use super::{revoke, webhook};
+use crate::app::App;
 use crate::app::access::{Caller, Permission};
+use crate::app::auth::ending::{self, AppEnding, Door, Reading, hashed, only_an_app};
 use crate::app::auth::session::ENDED;
-use crate::app::auth::sign_ins::{self, Held};
+use crate::app::auth::sign_ins;
 use crate::app::auth::{Visit, passkeys};
+use crate::app::catalog::{self, Catalog, Snapshot};
 use crate::app::oauth::grants::{self, Ended, Ending};
-use crate::app::oauth::store::Consent;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
-use crate::app::{App, keys, vendor_data, webhooks};
 
 pub const TOOL: &str = "marfa_end_sign_in";
 
@@ -60,18 +59,6 @@ impl Kind {
     }
 }
 
-pub struct AppEnding {
-    pub sign_in: Value,
-    pub scopes: Vec<String>,
-    pub webhooks: Vec<Value>,
-    pub keys: Option<Vec<Value>>,
-    pub keys_held: usize,
-    pub data: Option<Vec<Value>>,
-    pub shared: bool,
-    pub token_chains: usize,
-    pub ends_caller: bool,
-}
-
 pub enum Closing {
     Browser { sign_in: Value, digest: String },
     App { app: Box<AppEnding>, digest: String },
@@ -99,143 +86,16 @@ impl Closing {
     }
 }
 
-fn hashed(value: &Value) -> String {
-    hex::encode(Sha256::digest(value.to_string().as_bytes()))
-}
-
-fn sorted(mut list: Vec<String>) -> Vec<String> {
-    list.sort_unstable();
-    list
-}
-
-fn only_an_app() -> Refusal {
-    Refusal::validation(
-        "revoke_keys and remove_data apply only to an app; this ID names a browser or a passkey.",
-    )
-}
-
-fn ends_caller(caller: &Caller, consent: &Consent, revoke_keys: bool) -> bool {
-    match caller {
-        Caller::App { grant, .. } => grant.client_id == consent.client_id,
-        Caller::Key(key) => {
-            revoke_keys && key.oauth_client_id.as_deref() == Some(consent.client_id.as_str())
-        }
-        _ => false,
-    }
-}
-
-/// Token chains are left out: an app refreshes them as it works.
-fn app_ending(
+fn closing(
     tx: &Transaction<'_>,
+    catalog: &Catalog,
     caller: &Caller,
-    sign_in: Value,
-    consent: &Consent,
-    ending: Ending,
-    at: &str,
+    (named, id, asked): (Named, &str, Ending),
+    (at, days): (&str, u64),
 ) -> Result<Closing> {
-    let revoke_keys = ending.revoke_keys;
-    let scopes = sorted(consent.scopes.literals().to_vec());
-    let destinations = sorted(grants::destinations(tx, consent)?);
-    let version = grants::item_version(tx, consent)?;
-    let hooks = webhooks::of_grant(tx, &consent.grant_id)?;
-    let mut bound_hooks: Vec<(String, String)> = hooks
-        .iter()
-        .map(|hook| (hook.id.clone(), webhook::held_digest(hook)))
-        .collect();
-    bound_hooks.sort_unstable();
-    let held = keys::all_of_app(tx, &consent.client_id, at)?;
-    let bound_keys = revoke_keys.then(|| {
-        let mut bound: Vec<(String, String)> = held
-            .iter()
-            .map(|key| (key.id.clone(), revoke::digest_of(key)))
-            .collect();
-        bound.sort_unstable();
-        bound
-    });
-    let data = if ending.remove_data {
-        let held = vendor_data::held_of_client(tx, caller, &consent.client_id, at)?;
-        let total: usize = held.iter().map(|(one, _)| one.items).sum();
-        if total > vendor_data::MOST_REMOVED {
-            let names: Vec<&str> = held.iter().map(|(one, _)| one.vendor.as_str()).collect();
-            return Err(vendor_data::over_cap(
-                &names.join(", "),
-                total,
-                super::app_data::TOOL,
-            ));
-        }
-        Some(held)
-    } else {
-        None
-    };
-    let digest = hashed(&json!({
-        "client_id": consent.client_id,
-        "version": version,
-        "scopes": scopes,
-        "destinations": destinations,
-        "webhooks": bound_hooks,
-        "keys": bound_keys,
-        "data": data.as_ref().map(|held| {
-            held.iter()
-                .map(|(one, used)| json!([one.digest, used.to_json()]))
-                .collect::<Vec<_>>()
-        }),
-    }));
-    let app = AppEnding {
-        sign_in,
-        scopes: consent.scopes.literals().to_vec(),
-        webhooks: hooks
-            .iter()
-            .map(|hook| {
-                json!({
-                    "id": hook.id,
-                    "url": hook.url,
-                    "events": hook.events,
-                    "type_filter": hook.type_filter,
-                    "active": hook.active,
-                })
-            })
-            .collect(),
-        keys: revoke_keys.then(|| {
-            held.iter()
-                .map(|key| json!({ "id": key.id, "label": key.label, "source": key.source }))
-                .collect()
-        }),
-        keys_held: held.len(),
-        shared: data
-            .iter()
-            .flatten()
-            .any(|(_, used)| !used.still_used_by.is_empty()),
-        data: data.map(|held| {
-            held.iter()
-                .map(|(one, used)| {
-                    let mut listed = one.to_json();
-                    listed["still_used_by"] = used.to_json()["still_used_by"].take();
-                    listed
-                })
-                .collect()
-        }),
-        token_chains: grants::token_chains(tx, consent)?,
-        ends_caller: ends_caller(caller, consent, revoke_keys),
-    };
-    Ok(Closing::App {
-        app: Box::new(app),
-        digest,
-    })
-}
-
-fn ending(
-    tx: &Transaction<'_>,
-    caller: &Caller,
-    named: Named,
-    id: &str,
-    ending: Ending,
-    at: &str,
-    days: u64,
-) -> Result<Closing> {
-    let for_app = ending.revoke_keys || ending.remove_data;
     if named == Named::Passkey {
         let (listed, credential_id) = passkeys::held(tx, caller, id)?;
-        if for_app {
+        if asked.revoke_keys || asked.remove_data {
             return Err(only_an_app());
         }
         let digest = hashed(&json!([listed.id, credential_id, listed.host, listed.name]));
@@ -244,23 +104,13 @@ fn ending(
             digest,
         });
     }
-    match sign_ins::held(tx, caller, id, at, days)? {
-        Held::Browser { .. } if for_app => Err(only_an_app()),
-        Held::Browser {
-            shown,
-            token_digest,
-        } => Ok(Closing::Browser {
-            sign_in: shown.to_json(),
-            digest: hashed(&json!([id, token_digest])),
-        }),
-        Held::App { shown, consent } => {
-            if ending.remove_data {
-                caller.require(Permission::ItemsPurge)?;
-            }
-            app_ending(tx, caller, shown.to_json(), &consent, ending, at)
-        }
-        Held::Key => Ok(Closing::Key),
-    }
+    Ok(
+        match ending::read(tx, catalog, caller, (Door::Mcp, id, asked), (at, days))? {
+            Reading::Browser { sign_in, digest } => Closing::Browser { sign_in, digest },
+            Reading::App { app, digest } => Closing::App { app, digest },
+            Reading::Key { .. } => Closing::Key,
+        },
+    )
 }
 
 pub async fn preview(
@@ -273,10 +123,12 @@ pub async fn preview(
     let caller = caller.clone();
     let at = app.clock.stamp();
     let days = sign_ins::inactivity_days(app);
+    let cache = app.catalog_handle();
     app.db
         .read(move |tx| {
             let caller = caller.current(tx, &at)?;
-            ending(tx, &caller, named, &id, asked, &at, days)
+            let catalog = catalog::current(&cache, tx, Snapshot::Committed)?;
+            closing(tx, &catalog, &caller, (named, &id, asked), (&at, days))
         })
         .await
 }
@@ -335,6 +187,7 @@ pub async fn end_confirmed(
         return Ok((None, Confirmed::Stale));
     };
     let cache = app.catalog_handle();
+    let current = cache.clone();
     let days = sign_ins::inactivity_days(app);
     let reading = id.clone();
     let confirmed = connector::confirmed_as(
@@ -343,15 +196,16 @@ pub async fn end_confirmed(
         (TOOL, kind.action(), target),
         bound,
         move |unit| {
-            let read = ending(
-                unit.tx(),
-                &unit.caller,
-                named,
-                &reading,
-                asked,
-                &unit.at,
-                days,
-            );
+            let read =
+                catalog::current(&current, unit.tx(), Snapshot::Pending).and_then(|catalog| {
+                    closing(
+                        unit.tx(),
+                        &catalog,
+                        &unit.caller,
+                        (named, &reading, asked),
+                        (&unit.at, days),
+                    )
+                });
             Ok(read_now(read)?
                 .filter(|closing| closing.kind() == Some(kind))
                 .and_then(|closing| closing.digest().map(str::to_string)))

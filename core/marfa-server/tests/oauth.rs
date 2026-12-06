@@ -4481,8 +4481,7 @@ async fn a_key_without_sign_ins_manage_cannot_end_or_rename_a_sign_in_inside_the
         let ended = sign_ins::end(
             &instance.app,
             &caller,
-            id.to_string(),
-            Ending::default(),
+            (id.to_string(), Ending::default(), None),
             Visit::default(),
         )
         .await;

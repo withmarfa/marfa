@@ -422,6 +422,8 @@ marfa apps narrow [OPTIONS] <ID>
 
 End an app's grant. Its keys and its own data stay unless asked. Requires `grants.manage`. With --remove-data, also `items.purge`; a key also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
 
+To end only what you have seen, run it with --dry-run, then again with the --confirm value the dry run printed. --remove-data without either asks at a terminal, and elsewhere ends nothing.
+
 ```text
 marfa apps revoke [OPTIONS] <ID>
 ```
@@ -434,7 +436,8 @@ marfa apps revoke [OPTIONS] <ID>
 | --- | --- |
 | `--revoke-keys` | Also revoke every key the app minted, and every key those keys minted, but an owner's key. |
 | `--remove-data` | Also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces the app holds, as `marfa apps vendors data delete` does. Run `marfa backups run` first: only a backup taken before brings them back. Refused, ending nothing, above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
-| `--confirm <WORD>` | Confirm --remove-data with `PURGE`. One of `PURGE`. |
+| `--dry-run` | Show what would end and be deleted, and end nothing. It refuses as the command without it would. |
+| `--confirm <VALUE>` | The value a dry run printed. Nothing ends if what it showed has changed since, or if --revoke-keys or --remove-data differs from the dry run. |
 
 ### marfa apps vendors
 
@@ -542,6 +545,8 @@ marfa sign-ins rename [OPTIONS] <ID> <NAME>
 
 End a sign-in at once: its next request is refused, and an app can't refresh its tokens. What it wrote stays unless --remove-data is given, and so do the keys an app minted unless --revoke-keys is given. Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a key also needs write on every type under the app's namespaces, and `schema.write` while a type is registered there.
 
+To end only what you have seen, run it with --dry-run, then again with the --confirm value the dry run printed. --remove-data without either asks at a terminal, and elsewhere ends nothing.
+
 ```text
 marfa sign-ins end [OPTIONS] <ID>
 ```
@@ -554,7 +559,8 @@ marfa sign-ins end [OPTIONS] <ID>
 | --- | --- |
 | `--revoke-keys` | For an app, also revoke every key it minted, and every key those keys minted, but an owner's key. Refused for a browser or a key. |
 | `--remove-data` | For an app, also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces it holds. Run `marfa backups run` first: only a backup taken before brings them back. Refused for a browser or a key, and above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
-| `--confirm <WORD>` | Confirm --remove-data with `PURGE`. One of `PURGE`. |
+| `--dry-run` | Show what would end and be deleted, and end nothing. It refuses as the command without it would. |
+| `--confirm <VALUE>` | The value a dry run printed. Nothing ends if what it showed has changed since, or if --revoke-keys or --remove-data differs from the dry run. |
 
 ### marfa sign-ins end-all
 

@@ -1553,3 +1553,375 @@ describe("an app's hidden data over MCP above one removal", () => {
     expect(await grantListed(signed.app)).toBe(true);
   });
 });
+
+const DOORS = ["/grants", "/owner/sign-ins"] as const;
+
+interface Preview {
+  kind: string;
+  sign_in: { id: string };
+  scopes: string[];
+  webhooks: unknown[];
+  keys?: Array<{ id: string }>;
+  keys_kept?: number;
+  data?: Array<{
+    vendor: string;
+    items: number;
+    types: Array<{ type: string }>;
+    still_used_by: unknown[];
+  }>;
+  token_chains: number;
+  ends_this_connection: boolean;
+  confirm: string;
+}
+
+const dry = (id: string, query = "") =>
+  `/${id}?dry_run=true${query === "" ? "" : `&${query}`}`;
+
+async function auditCount(action: string, resource: string): Promise<number> {
+  const auditor = await mint(["audit.read"]);
+  const page = ok(await answer(auditor, `/audit?action=${action}&limit=200`));
+  return (page.data as Array<{ resource_id: string }>).filter(
+    (row) => row.resource_id === resource,
+  ).length;
+}
+
+describe("previewing the end of an app over HTTP", () => {
+  it("answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items, types } = await appWithData();
+      const grant = await grantOf(signed.app);
+      const url = `${door}${dry(grant.id, "remove_data=true")}`;
+      const body = ok(await answer(owner, url, { method: "DELETE" }));
+      await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
+      const preview = body as unknown as Preview;
+      expect(preview.kind).toBe("app");
+      expect(preview.sign_in.id).toBe(grant.id);
+      expect(preview.data).toEqual([
+        {
+          vendor,
+          client_id: signed.app.clientId,
+          items: items.length,
+          types: types.map((type) => ({
+            type,
+            active: expect.any(Number),
+            archived: expect.any(Number),
+            trashed: expect.any(Number),
+          })),
+          still_used_by: [],
+        },
+      ]);
+      expect(preview.keys_kept).toBe(0);
+      expect(typeof preview.confirm).toBe("string");
+      expect(body.ok).toBeUndefined();
+
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+      for (const type of types) expect(await typeExists(type)).toBe(true);
+      expect(await auditCount("auth.grant.revoked", signed.app.clientId)).toBe(
+        0,
+      );
+
+      const ended = ok(
+        await answer(owner, `${door}/${grant.id}?remove_data=true`, {
+          method: "DELETE",
+        }),
+      );
+      expect(ended.ok).toBe(true);
+      expect(await grantListed(signed.app)).toBe(false);
+      expect((await dataOf(owner, vendor)).data).toEqual([]);
+      expect(await auditCount("auth.grant.revoked", signed.app.clientId)).toBe(
+        1,
+      );
+    }
+  });
+
+  it("answers what marfa_end_sign_in previews for the same app, with and without revoke_keys, and names an app with no data", async () => {
+    const base = freshVendor();
+    const signed = await signedIn(`${REGISTERS} keys.mint`);
+    for (const vendor of [`${base}a`, `${base}b`]) {
+      await registerType(signed.token, `${vendor}.setting`);
+      await createItem(signed.token, `${vendor}.setting`, vendor);
+    }
+    ok(
+      await answer(signed.token, "/keys", {
+        method: "POST",
+        body: {
+          label: "app-made",
+          source: `app-made-${randomUUID().slice(0, 8)}`,
+          type_permissions: {},
+          permissions: [],
+        },
+      }),
+      201,
+    );
+    const bare = await signedIn(REGISTERS);
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      for (const app of [signed.app, bare.app]) {
+        const grant = await grantOf(app);
+        for (const query of [
+          "",
+          "revoke_keys=true",
+          "remove_data=true",
+          "revoke_keys=true&remove_data=true",
+        ]) {
+          const asked = {
+            id: grant.id,
+            revoke_keys: query.includes("revoke_keys"),
+            remove_data: query.includes("remove_data"),
+          };
+          const seen = toolResult(
+            await callTool(mcp, "marfa_end_sign_in", asked),
+          );
+          for (const door of DOORS) {
+            const over = ok(
+              await answer(owner, `${door}${dry(grant.id, query)}`, {
+                method: "DELETE",
+              }),
+            );
+            const pick = (from: Record<string, unknown>) =>
+              Object.fromEntries(
+                [
+                  "kind",
+                  "sign_in",
+                  "scopes",
+                  "webhooks",
+                  "keys",
+                  "keys_kept",
+                  "data",
+                  "token_chains",
+                  "ends_this_connection",
+                ].map((name) => [name, from[name]]),
+              );
+            expect(pick(over), `${door} ${query}`).toEqual(pick(seen));
+          }
+        }
+      }
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items } = await appWithData();
+      const grant = await grantOf(signed.app);
+      const url = `${door}/${grant.id}`;
+      const keptOnly = ok(
+        await answer(owner, `${door}${dry(grant.id)}`, { method: "DELETE" }),
+      ) as unknown as Preview;
+      const shown = ok(
+        await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+          method: "DELETE",
+        }),
+      ) as unknown as Preview;
+
+      for (const [query, confirm] of [
+        ["remove_data=true", keptOnly.confirm],
+        ["", shown.confirm],
+        ["revoke_keys=true&remove_data=true", shown.confirm],
+        ["remove_data=true", "not-a-digest"],
+      ] as const) {
+        const stale = refused(
+          await answer(
+            owner,
+            `${url}?${query === "" ? "" : `${query}&`}confirm=${confirm}`,
+            { method: "DELETE" },
+          ),
+          409,
+        );
+        expect(stale.code).toBe("confirmation_stale");
+      }
+      await createItem(signed.token, `${vendor}.setting`, "written since");
+      const changed = refused(
+        await answer(
+          owner,
+          `${url}?remove_data=true&confirm=${shown.confirm}`,
+          {
+            method: "DELETE",
+          },
+        ),
+        409,
+      );
+      expect(changed.code).toBe("confirmation_stale");
+      expect(await grantListed(signed.app)).toBe(true);
+      expect((await dataOf(owner, vendor)).data.length).toBe(items.length + 1);
+
+      const again = ok(
+        await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+          method: "DELETE",
+        }),
+      ) as unknown as Preview;
+      const ended = ok(
+        await answer(
+          owner,
+          `${url}?remove_data=true&confirm=${again.confirm}`,
+          {
+            method: "DELETE",
+          },
+        ),
+      );
+      expect(ended.ok).toBe(true);
+      expect(await grantListed(signed.app)).toBe(false);
+      expect((await dataOf(owner, vendor)).data).toEqual([]);
+    }
+  });
+
+  it("refuses a dry run with a confirm or a dry_run that is neither true nor false or is named twice, 400, and ends nothing", async () => {
+    const { vendor, signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    for (const door of DOORS) {
+      for (const query of [
+        "dry_run=true&confirm=x",
+        "dry_run=yes",
+        "dry_run=1",
+        "dry_run=true&dry_run=true",
+        "dry_run=false&dry_run=true",
+        "confirm=a&confirm=b",
+        "confirm=",
+      ]) {
+        const error = refused(
+          await answer(owner, `${door}/${grant.id}?${query}`, {
+            method: "DELETE",
+          }),
+          400,
+        );
+        expect(error.code, query).toBe("validation_error");
+      }
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+  });
+
+  it("refuses a dry run as the call itself is refused, and previews a browser and a key at the door that ends them", async () => {
+    const { vendor, signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    const noPurge = await mint(["grants.manage", "sign_ins.manage"], {
+      "app.*": "write",
+    });
+    const noSchema = await mint(["grants.manage", "items.purge"], {
+      [`${vendor}.*`]: "write",
+    });
+    const blind = await mint(["grants.manage", "items.purge", "schema.write"]);
+    const manager = await signedIn("grants.manage items.purge");
+    const asks = `remove_data=true&dry_run=true`;
+    for (const door of DOORS) {
+      const at = `${door}/${grant.id}?${asks}`;
+      const real = at.replace("&dry_run=true", "");
+      for (const [credential, status, code] of [
+        [noPurge, 403, "forbidden"],
+        [blind, 403, "type_not_permitted"],
+        [manager.token, 403, "forbidden"],
+      ] as const) {
+        if (door === "/owner/sign-ins" && credential === manager.token)
+          continue;
+        const error = refused(
+          await answer(credential, at, { method: "DELETE" }),
+          status,
+        );
+        expect(error.code).toBe(code);
+        expect(
+          refused(await answer(credential, real, { method: "DELETE" }), status)
+            .code,
+        ).toBe(code);
+      }
+    }
+    expect(
+      refused(
+        await answer(noSchema, `/grants/${grant.id}?${asks}`, {
+          method: "DELETE",
+        }),
+        403,
+      ).details?.required_scope,
+    ).toBe("schema.write");
+    expect(
+      refused(
+        await answer(owner, `/grants/missing?${asks}`, { method: "DELETE" }),
+        404,
+      ).code,
+    ).toBe("grant_not_found");
+    expect(
+      refused(
+        await answer(owner, `/owner/sign-ins/missing?${asks}`, {
+          method: "DELETE",
+        }),
+        404,
+      ).code,
+    ).toBe("sign_in_not_found");
+    expect(await grantListed(signed.app)).toBe(true);
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+    const listing = ok(await answer(owner, "/owner/sign-ins")) as {
+      data: Array<{ id: string; kind: string }>;
+    };
+    const browser = listing.data.find((row) => row.kind === "browser")!;
+    const minted = await controlRequest(server.controlSocket, "/keys", {
+      method: "POST",
+      body: {
+        label: "to end",
+        source: `to-end-${randomUUID().slice(0, 8)}`,
+        permissions: [],
+        type_permissions: {},
+      },
+    });
+    const keyId = (minted.body as { id: string }).id;
+    for (const [id, kind] of [
+      [browser.id, "browser"],
+      [keyId, "key"],
+    ] as const) {
+      const shown = ok(
+        await answer(owner, `/owner/sign-ins${dry(id)}`, { method: "DELETE" }),
+      ) as unknown as Preview;
+      expect(shown.kind).toBe(kind);
+      expect(shown.sign_in.id).toBe(id);
+      expect(typeof shown.confirm).toBe("string");
+      expect(
+        refused(
+          await answer(owner, `/owner/sign-ins${dry(id, "remove_data=true")}`, {
+            method: "DELETE",
+          }),
+          400,
+        ).code,
+      ).toBe("validation_error");
+      expect(
+        refused(
+          await answer(owner, `/grants${dry(id)}`, { method: "DELETE" }),
+          404,
+        ).code,
+      ).toBe("grant_not_found");
+    }
+    expect(
+      (await answer(minted.body.key as string, "/keys/current")).status,
+    ).toBe(200);
+    expect(
+      (await answer(owner, `/owner/sign-ins/${keyId}`, { method: "DELETE" }))
+        .status,
+    ).toBe(200);
+  });
+
+  it("refuses a dry run with remove_data while the app holds more than 1,000 items, and ends nothing", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    await registerType(signed.token, `${vendor}.setting`);
+    await manyItems(signed.token, `${vendor}.setting`, BIG);
+    const grant = await grantOf(signed.app);
+    for (const door of DOORS) {
+      // The witness: without remove_data the same dry run answers.
+      ok(await answer(owner, `${door}${dry(grant.id)}`, { method: "DELETE" }));
+      const error = refused(
+        await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+          method: "DELETE",
+        }),
+        400,
+      );
+      expect(error.code).toBe("bulk_cap_exceeded");
+      expect(error.details?.cap).toBe(1_000);
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+  });
+});

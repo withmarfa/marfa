@@ -66,6 +66,7 @@ async function send(
 async function appHolding(count: number): Promise<{
   vendor: string;
   clientId: string;
+  token: string;
 }> {
   const vendor = freshVendor();
   const app = await registerApp(server, REGISTERS);
@@ -85,7 +86,7 @@ async function appHolding(count: number): Promise<{
       properties: { title: `setting ${i}` },
     })),
   });
-  return { vendor, clientId: app.clientId };
+  return { vendor, clientId: app.clientId, token };
 }
 
 interface Listed {
@@ -178,21 +179,54 @@ it("ends an app with its data with apps revoke --remove-data, and keeps it witho
   expect(keptData.data).toHaveLength(3);
 
   const removedGrant = await grantOf(removed.clientId);
-  const refused = await local.run([
+  // No terminal here, so nothing asks: the command ends nothing and says what to run.
+  for (const command of [
+    ["apps", "revoke"],
+    ["sign-ins", "end"],
+  ]) {
+    const refused = await local.run([
+      ...command,
+      removedGrant.id,
+      "--remove-data",
+    ]);
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain("--dry-run");
+    expect(refused.stderr).toContain("--confirm");
+    expect(await grantOf(removed.clientId)).toBeDefined();
+  }
+
+  const dry = await local.run([
     "apps",
     "revoke",
     removedGrant.id,
     "--remove-data",
+    "--dry-run",
   ]);
-  expect(refused.code).not.toBe(0);
-  const unconfirmedEnd = await local.run([
+  expect(dry.code, dry.stderr).toBe(0);
+  expect(dry.stdout).toContain(`would delete the data of ${removed.vendor}`);
+  expect(dry.stdout).toContain("3 items");
+  const shown = await local.json<{ confirm: string }>([
     "sign-ins",
     "end",
     removedGrant.id,
     "--remove-data",
+    "--dry-run",
   ]);
-  expect(unconfirmedEnd.code).not.toBe(0);
+  expect(dry.stdout).toContain(
+    `to end only this, run it again with --confirm ${shown.confirm}`,
+  );
   expect(await grantOf(removed.clientId)).toBeDefined();
+  expect(
+    (
+      await local.json<Listed>([
+        "apps",
+        "vendors",
+        "data",
+        "list",
+        removed.vendor,
+      ])
+    ).data,
+  ).toHaveLength(3);
 
   const ended = await local.run([
     "apps",
@@ -200,7 +234,7 @@ it("ends an app with its data with apps revoke --remove-data, and keeps it witho
     removedGrant.id,
     "--remove-data",
     "--confirm",
-    "PURGE",
+    shown.confirm,
   ]);
   expect(ended.code, ended.stderr).toBe(0);
   expect(ended.stdout).toContain(
@@ -217,4 +251,58 @@ it("ends an app with its data with apps revoke --remove-data, and keeps it witho
     removed.vendor,
   ]);
   expect(removedData).toMatchObject({ types: [], data: [] });
+});
+
+it("ends nothing on a confirm that an added item made stale, and refuses a dry run with a confirm", async () => {
+  const held = await appHolding(2);
+  const grant = (
+    await local.json<{
+      data: Array<{ id: string; client_id: string }>;
+    }>(["apps", "list"])
+  ).data.find((one) => one.client_id === held.clientId)!;
+  const dry = await local.json<{ confirm: string; keys_kept: number }>([
+    "sign-ins",
+    "end",
+    grant.id,
+    "--remove-data",
+    "--dry-run",
+  ]);
+  expect(dry.keys_kept).toBe(0);
+  await send(held.token, "/items", {
+    type: `${held.vendor}.setting`,
+    properties: { title: "written since" },
+  });
+  const stale = await local.run([
+    "sign-ins",
+    "end",
+    grant.id,
+    "--remove-data",
+    "--confirm",
+    dry.confirm,
+  ]);
+  expect(stale.code).not.toBe(0);
+  expect(stale.stderr).toContain("nothing ended");
+  expect(stale.stderr).toContain("--dry-run");
+  const still = await local.json<Listed>([
+    "apps",
+    "vendors",
+    "data",
+    "list",
+    held.vendor,
+  ]);
+  expect(still.data).toHaveLength(3);
+  expect(
+    (await local.json<{ data: unknown[] }>(["apps", "list"])).data,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: grant.id })]),
+  );
+  const clash = await local.run([
+    "apps",
+    "revoke",
+    grant.id,
+    "--dry-run",
+    "--confirm",
+    dry.confirm,
+  ]);
+  expect(clash.code).not.toBe(0);
 });

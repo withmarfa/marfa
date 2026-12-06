@@ -11,6 +11,7 @@ use super::scope::{ScopeSet, first_uncovered, grants_beyond};
 use super::store::{self, Client, Consent};
 use super::sweep::MS_PER_DAY;
 use crate::app::access::{Caller, Permission};
+use crate::app::auth::ending::{self, Door};
 use crate::app::auth::names;
 use crate::app::catalog::Catalog;
 use crate::app::clock::Stamp;
@@ -304,10 +305,22 @@ pub(crate) fn revoke_in(
     withdraw(unit, cache, &consent, ending)
 }
 
-pub async fn revoke(app: &Arc<App>, caller: &Caller, id: String, ending: Ending) -> Result<Ended> {
+pub async fn revoke(
+    app: &Arc<App>,
+    caller: &Caller,
+    (id, ending, confirm): (String, Ending, Option<String>),
+) -> Result<Ended> {
     let cache = app.catalog_handle();
+    let days = crate::app::auth::sign_ins::inactivity_days(app);
     let ended = app
         .write(caller, REVOKED, move |unit| {
+            ending::require_confirmed(
+                unit,
+                &cache,
+                (Door::Grants, &id, ending),
+                confirm.as_deref(),
+                days,
+            )?;
             revoke_in(unit, &cache, &id, ending)
         })
         .await?;

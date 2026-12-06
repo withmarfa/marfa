@@ -11,6 +11,7 @@ use super::oauth::{grants, store};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
 use super::vendors::{self, Holder};
+use super::webhooks::Subscription;
 use super::{App, instance, items, keys, types, webhooks};
 
 pub const MOST_REMOVED: usize = 1_000;
@@ -90,6 +91,23 @@ fn item_total(tx: &Transaction<'_>, types: &[String]) -> Result<usize> {
     Ok(usize::try_from(total).unwrap_or(usize::MAX))
 }
 
+/// The webhooks that go with the types, once nothing else holds the types.
+fn require_removable(
+    tx: &Transaction<'_>,
+    catalog: &Catalog,
+    caller: &Caller,
+    sets: &[(String, Set)],
+) -> Result<(Vec<String>, Vec<Subscription>, Vec<String>)> {
+    let registered: Vec<String> = sets
+        .iter()
+        .flat_map(|(_, set)| set.registered.iter().cloned())
+        .collect();
+    let dropping = webhooks::held_naming(tx, &makers_of(tx, sets)?, &registered)?;
+    let dropped: Vec<String> = dropping.iter().map(|hook| hook.id.clone()).collect();
+    types::write::require_set_free(tx, catalog, caller, &registered, &dropped)?;
+    Ok((registered, dropping, dropped))
+}
+
 fn remove_sets(
     unit: &Unit<'_, '_>,
     cache: &ArcSwap<Catalog>,
@@ -97,13 +115,7 @@ fn remove_sets(
 ) -> Result<Removal> {
     let tx = unit.tx();
     let catalog = catalog::current(cache, tx, Snapshot::Pending)?;
-    let registered: Vec<String> = sets
-        .iter()
-        .flat_map(|(_, set)| set.registered.iter().cloned())
-        .collect();
-    let dropping = webhooks::held_naming(tx, &makers_of(tx, sets)?, &registered)?;
-    let dropped: Vec<String> = dropping.iter().map(|hook| hook.id.clone()).collect();
-    types::write::require_set_free(tx, &catalog, &unit.caller, &registered, &dropped)?;
+    let (registered, dropping, dropped) = require_removable(tx, &catalog, &unit.caller, sets)?;
     let mut taken = Vec::with_capacity(sets.len());
     let mut budget = MOST_REMOVED;
     for (_, set) in sets {
@@ -349,11 +361,13 @@ pub(crate) fn remaining_for(
 
 pub(crate) fn held_of_client(
     tx: &Transaction<'_>,
+    catalog: &Catalog,
     caller: &Caller,
     client_id: &str,
     at: &str,
 ) -> Result<Vec<(Held, StillUsed)>> {
     let (holder, sets) = client_sets(tx, caller, client_id)?;
+    require_removable(tx, catalog, caller, &sets)?;
     sets.iter()
         .map(|(vendor, set)| {
             let used = StillUsed {
