@@ -258,13 +258,13 @@ While a bound file's base is unproven, a device MUST NOT send anything the file 
 
 **Reason:** the file may be from another generation than the one it names, so what it adds, lacks or moves may undo another writer's work. The file stays on disk as the person left it, and a move of it on disk is followed without being sent.
 
-**Tests:** `device/folders-placement.test.ts › holds a save whose line names a version the folder never wrote into the file`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a file once the server no longer holds the version its edit names`.
+**Tests:** `device/folders-placement.test.ts › keeps a save whose line names a version the folder never wrote into the file as a conflicted copy`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`.
 
 ### `folder-files/unproven-flagged`
 
 While a device holds a file under `folder-files/unproven-held`, a device MUST list the file among the folder's flagged files, held, with a reason that says why.
 
-**Tests:** `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a file once the server no longer holds the version its edit names`.
+**Tests:** `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`.
 
 ### `folder-files/unproven-current-adopted`
 

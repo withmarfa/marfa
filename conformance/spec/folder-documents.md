@@ -1192,7 +1192,7 @@ When an edit from a file dies after exhausting retries, a device MUST NOT base a
 
 **Reason:** the server may have taken the dead edit, so the line is spent, and the server's answer, which would say what the edit made, never came. An item the server still holds at the buffer's version with the fingerprint the record holds for it took neither the dead edit nor any other write since, so the line is still the base the save was made from. Otherwise no generation is identified for the buffer (`folder-documents/version-buffer-identified`), unless a released dead edit is refused (`folder-documents/version-dead-refused`). A buffer of a line a later pull writes is identified by that line.
 
-**Tests:** `device/folders-placement.test.ts › holds a save from a dead edit's line, since the server may have taken it`.
+**Tests:** `device/folders-placement.test.ts › keeps a save from a dead edit's line as a conflicted copy, since the server may have taken it`.
 
 ### `folder-documents/version-dead-refused`
 
@@ -1246,7 +1246,7 @@ When a device adds a generation to the folder's record of a file, a device MUST 
 
 **Reason:** an editor buffer that is still open was made from one of these, and a buffer of an older generation names a line the record no longer holds, which is held as unproven (`folder-documents/version-line-unproven`). The record of a file then grows with the pulls since its last answered edit, not with every version the item ever had.
 
-**Tests:** `device/folders-placement.test.ts › holds a save from a line the folder wrote before the file's last answered edit`.
+**Tests:** `device/folders-placement.test.ts › keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy`.
 
 ### `folder-documents/version-record-ambiguous-kept`
 
@@ -1294,7 +1294,7 @@ If a device cannot identify, as this section's opening names it, the generation 
 
 **Reason:** two buffers made from different generations can save the same line or no line, and an edit attributed to the wrong one overwrites content the buffer never held. The line-less file is the stated exception (`folder-documents/version-unknown-base`).
 
-**Tests:** `device/folders-placement.test.ts › holds a save from an edit's own line once a pull wrote the file over that edit`, `device/folders-placement.test.ts › holds a save from a dead edit's line, since the server may have taken it`.
+**Tests:** `device/folders-placement.test.ts › keeps a save from an edit's own line as a conflicted copy once a pull wrote the file over that edit`, `device/folders-placement.test.ts › keeps a save from a dead edit's line as a conflicted copy, since the server may have taken it`.
 
 ### `folder-documents/version-line-unproven`
 
@@ -1302,7 +1302,7 @@ If a file's `marfa_version` line names a version the folder's record does not ho
 
 **Reason:** a line the record does not hold came from another copy, another instance or a restore, or is one the record no longer keeps (`folder-documents/version-record-bound`). A line the record holds twice is one an item removed from the folder and added again rendered once from one content and once from another, so line `2` can name either. Nothing proves what the version held when the buffer was made, so the file is held as one whose base is unproven (`folder-files/unproven-held`).
 
-**Tests:** `device/folders-placement.test.ts › holds a save whose line names a version the folder never wrote into the file`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › holds a save from a line the folder wrote before the file's last answered edit`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
+**Tests:** `device/folders-placement.test.ts › keeps a save whose line names a version the folder never wrote into the file as a conflicted copy`, `device/folders-contract-a.test.ts › holds a save whose line names a version ahead of the copy`, `device/folders-placement.test.ts › keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy`, `cli/folder-instance-changed.test.ts › sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice`.
 
 ### `folder-documents/version-ancestor-unproven`
 
@@ -1310,7 +1310,7 @@ If the server answers an edit from a file `409 ancestor_unavailable`, then a dev
 
 **Reason:** a thinned version, a restore and a second server on a copy of the data all answer the same, and sending the edit again on the copy's version would overwrite content the file was never made from.
 
-**Tests:** `device/folders-placement.test.ts › holds a file once the server no longer holds the version its edit names`.
+**Tests:** `device/folders-placement.test.ts › keeps a file as a conflicted copy once the server no longer holds the version its edit names`.
 
 ### `folder-documents/fingerprints-withheld-version-only`
 
