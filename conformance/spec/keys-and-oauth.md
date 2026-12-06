@@ -3358,6 +3358,78 @@ If `DELETE /owner/sign-ins/{id}` sets `remove_data` to `true` and the ID names a
 
 **Tests:** `compliance/app-data.test.ts › ends an app with its data at DELETE /owner/sign-ins/{id} with remove_data, and refuses remove_data for a sign-in that is no app`.
 
+### `keys-and-oauth/end-dry-run`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true`, the server MUST answer `200` with `kind`, `sign_in` and a `confirm`, and for an app also `scopes`, `webhooks`, `token_chains`, `ends_this_connection`, and `keys` where `revoke_keys` is `true` or `keys_kept` where it is not.
+
+**Reason:** an owner sees what ending would end before it ends, as `marfa_end_sign_in` shows a person (`mcp/end-sign-in-preview`), at the HTTP routes and in the command line.
+
+**Tests:** `compliance/app-data.test.ts › answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it`, `compliance/app-data.test.ts › answers what marfa_end_sign_in previews for the same app, with and without revoke_keys, and names an app with no data`.
+
+### `keys-and-oauth/end-dry-run-writes-nothing`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true`, the server MUST end nothing, delete nothing, and write no audit entry and no event.
+
+**Tests:** `compliance/app-data.test.ts › answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing`.
+
+### `keys-and-oauth/end-dry-run-data`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and `remove_data` set to `true` for an app, the server MUST answer under `data` each vendor the app holds, with its `vendor`, its `types` with their items counted by state, the number of its `items` and, under `still_used_by`, the clients `keys-and-oauth/app-data-end-users` names.
+
+**Reason:** the owner agrees to a removal for good knowing what goes and which other sign-ins of the app find it gone.
+
+**Tests:** `compliance/app-data.test.ts › answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing`.
+
+### `keys-and-oauth/end-dry-run-key`
+
+When `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and the ID names a browser or a key, the server MUST answer `200` with `kind` `browser` or `key`, its `sign_in` and a `confirm`.
+
+**Reason:** each route finds what it names as its call without `dry_run` does, so a browser or a key is previewed where it is ended.
+
+**Tests:** `compliance/app-data.test.ts › refuses a dry run as the call itself is refused, and previews a browser and a key at the door that ends them`.
+
+### `keys-and-oauth/end-dry-run-grants-only`
+
+When `DELETE /grants/{id}` carries `dry_run` set to `true` and the ID names a browser or a key, the server MUST answer `404 grant_not_found`.
+
+**Tests:** `compliance/app-data.test.ts › refuses a dry run as the call itself is refused, and previews a browser and a key at the door that ends them`.
+
+### `keys-and-oauth/end-dry-run-refuses`
+
+If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and the same call without it would be refused, then the server MUST refuse it with the same status and code, which include `403` without the route's permission, without `items.purge` or `schema.write` and for a type map that does not give write on every type, and `400 bulk_cap_exceeded` with `details.cap` `1000`.
+
+**Reason:** a dry run that answers where the call would be refused promises what it cannot do.
+
+**Tests:** `compliance/app-data.test.ts › refuses a dry run as the call itself is refused, and previews a browser and a key at the door that ends them`, `compliance/app-data.test.ts › refuses a dry run with remove_data while the app holds more than 1,000 items, and ends nothing`.
+
+### `keys-and-oauth/end-dry-run-mcp`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` for an app, the server MUST answer the `kind`, `sign_in`, `scopes`, `webhooks`, `keys` or `keys_kept`, `data`, `token_chains` and `ends_this_connection` that a `marfa_end_sign_in` preview gives the same credential for the same ID, `revoke_keys` and `remove_data`.
+
+**Reason:** the three doors read one thing, so a person and a script see the same answer.
+
+**Tests:** `compliance/app-data.test.ts › answers what marfa_end_sign_in previews for the same app, with and without revoke_keys, and names an app with no data`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing`.
+
+### `keys-and-oauth/end-confirm`
+
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` that a dry run gave and what that dry run showed still holds, with the same `revoke_keys` and `remove_data`, the server MUST end the app as the call without `confirm` does.
+
+**Tests:** `compliance/app-data.test.ts › ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more`.
+
+### `keys-and-oauth/end-confirm-stale`
+
+If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` and an item, webhook, key or scope the dry run showed has changed, was added or was removed, or `still_used_by` differs, or `revoke_keys` or `remove_data` differs from the dry run's, then the server MUST answer `409 confirmation_stale` and end nothing.
+
+**Reason:** a confirmation shown for a few items must not delete more written in between, and a confirm for an end that kept the data must not delete it.
+
+**Tests:** `compliance/app-data.test.ts › ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more`.
+
+### `keys-and-oauth/end-dry-run-unreadable`
+
+If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to a value other than `true` or `false`, names `dry_run` or `confirm` more than once, carries an empty `confirm`, or carries `confirm` with `dry_run` set to `true`, then the server MUST answer `400 validation_error` and end nothing.
+
+**Tests:** `compliance/app-data.test.ts › refuses a dry run with a confirm or a dry_run that is neither true nor false or is named twice, 400, and ends nothing`.
+
 ## Web pages
 
 A web page connects as an app does, registered as a web client, whose redirect URIs registration holds to `https` off the loopback. The owner's approval is what lets the page's address call the instance from a browser. These rules cover the `Access-Control-Allow-Origin` header the server answers a request that carries an `Origin`; what the page may then do is what its credential holds.

@@ -281,7 +281,7 @@ it("ends nothing on a confirm that an added item made stale, and refuses a dry r
     dry.confirm,
   ]);
   expect(stale.code).not.toBe(0);
-  expect(stale.stderr).toContain("nothing ended");
+  expect(stale.stderr).toContain("Nothing ended");
   expect(stale.stderr).toContain("--dry-run");
   const still = await local.json<Listed>([
     "apps",
@@ -305,4 +305,42 @@ it("ends nothing on a confirm that an added item made stale, and refuses a dry r
     dry.confirm,
   ]);
   expect(clash.code).not.toBe(0);
+});
+
+it("asks at a terminal before deleting an app's data, and ends nothing unless the answer is yes", async () => {
+  const held = await appHolding(2);
+  const grantOf = async () =>
+    (
+      await local.json<{
+        data: Array<{ id: string; client_id: string }>;
+      }>(["apps", "list"])
+    ).data.find((one) => one.client_id === held.clientId);
+  const grant = (await grantOf())!;
+  const no = await local.runAtTerminal(
+    ["apps", "revoke", grant.id, "--remove-data"],
+    "n",
+  );
+  expect(no.code).not.toBe(0);
+  expect(no.stdout).toContain(`would delete the data of ${held.vendor}`);
+  expect(no.stdout).toContain("[y/N]");
+  expect(await grantOf()).toBeDefined();
+  const items = async () =>
+    (
+      await local.json<Listed>([
+        "apps",
+        "vendors",
+        "data",
+        "list",
+        held.vendor,
+      ])
+    ).data;
+  expect(await items()).toHaveLength(2);
+
+  const yes = await local.runAtTerminal(
+    ["apps", "revoke", grant.id, "--remove-data"],
+    "y",
+  );
+  expect(yes.code, yes.stdout).toBe(0);
+  expect(await grantOf()).toBeUndefined();
+  expect(await items()).toHaveLength(0);
 });

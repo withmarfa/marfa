@@ -1134,9 +1134,12 @@ describe("a vendor's data and the caller's type map", () => {
 
   it("refuses a removal that would delete types to a key without schema.write before it removes anything", async () => {
     const { vendor, items, types } = await appWithData();
-    const noSchema = await mint(["grants.manage", "items.purge"], {
-      [`${vendor}.*`]: "write",
-    });
+    const noSchema = await mint(
+      ["grants.manage", "sign_ins.manage", "items.purge"],
+      {
+        [`${vendor}.*`]: "write",
+      },
+    );
     const error = refused(await removeData(noSchema, vendor), 403);
     expect(error.details?.required_scope).toBe("schema.write");
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
@@ -1807,7 +1810,12 @@ describe("previewing the end of an app over HTTP", () => {
     const noSchema = await mint(["grants.manage", "items.purge"], {
       [`${vendor}.*`]: "write",
     });
-    const blind = await mint(["grants.manage", "items.purge", "schema.write"]);
+    const blind = await mint([
+      "grants.manage",
+      "sign_ins.manage",
+      "items.purge",
+      "schema.write",
+    ]);
     const manager = await signedIn("grants.manage items.purge");
     const asks = `remove_data=true&dry_run=true`;
     for (const door of DOORS) {

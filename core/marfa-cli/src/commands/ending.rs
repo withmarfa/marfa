@@ -94,7 +94,7 @@ pub fn end(
             write!(question, "Delete this data for good? [y/N] ")?;
             question.flush()?;
             if !agreed(std::io::stdin().lock())? {
-                return out.line("nothing ended");
+                return Err(CliError::Invalid("nothing ended".into()));
             }
             let confirm = text(&answer_shown, "confirm");
             let answer = remote.json(&build(false, Some(confirm)))?;
