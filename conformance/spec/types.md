@@ -1674,7 +1674,7 @@ When the last write of a type move's job fails and a later try of it lands, the 
 
 ### `types/move-settings-refused`
 
-If no item of the type remains once a type move's job has run, and `to` is no longer registered or, on a move that names no `confirm` and that no confirmed `marfa_move_items` call started, a folder's or view's own operation would refuse its rewrite, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer that refusal's `code`, `message` and `details` in `result.settings_error`.
+If no item of the type remains once a type move's job has run, and `to` is no longer registered or, on a move that names no `confirm` and that no confirmed `marfa_move_items` call started, no setting is one `types/move-settings-blocked` names and a folder's or view's own operation would refuse its rewrite, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer that refusal's `code`, `message` and `details` in `result.settings_error`.
 
 **Reason:** a setting rewritten past its own checks would name a type nothing can hold, or refuse the person's next edit of it.
 
@@ -1682,7 +1682,7 @@ If no item of the type remains once a type move's job has run, and `to` is no lo
 
 ### `types/move-settings-blocked`
 
-If no item of the type remains once a type move's job has run, `to` is registered, the move names no `confirm` and no confirmed `marfa_move_items` call started it, and a folder, view or webhook names the type in a way `types/move-blocked` would refuse, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer in `result.settings_error` the `code`, `message` and `details` that `types/move-blocked` gives, with `details.settings` naming each such setting.
+If no item of the type remains once a type move's job has run, `to` is registered, the move names no `confirm` and no confirmed `marfa_move_items` call started it, and a folder, view or webhook names the type in a way `types/move-blocked` or `types/move-settings-authority` would refuse, then the server MUST rewrite no setting, set `result.settings_rewritten` to `false`, and answer in `result.settings_error` the `code`, `message` and `details` of the `409 type_move_blocked` that `POST /types/{id}/move` would answer at that point, with `details.settings` naming each such setting.
 
 **Reason:** a setting can come to name the type while the job runs, after the request that `types/move-blocked` would have refused; the caller is owed the same reason, and rewriting only the other settings would split what the person made.
 

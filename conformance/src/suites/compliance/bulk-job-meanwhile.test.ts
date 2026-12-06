@@ -435,11 +435,11 @@ describe("a type move held before its last step", () => {
       settings_rewritten: false,
       settings_error: { code: "type_move_blocked" },
     });
-    const blocked = (
-      held.ended.result?.settings_error as {
-        details: { settings: { id: string; reason: string }[] };
-      }
-    ).details.settings;
+    const answered = held.ended.result?.settings_error;
+    const blocked = (answered?.details?.settings ?? []) as {
+      id: string;
+      reason: string;
+    }[];
     expect(blocked.map((one) => `${one.id} ${one.reason}`).sort()).toEqual(
       [
         `${held.view.data.item.id} filter_term`,
@@ -450,9 +450,24 @@ describe("a type move held before its last step", () => {
     expect(left.data.item.properties.query).toEqual({
       types: [held.types.deal],
     });
-    const stopped = await working.getItem(held.view.data.item.id);
-    expect(stopped.data.item.properties.query).toEqual({
-      filter: held.filter,
+    for (const one of [held.view, held.folder]) {
+      const stopped = await working.getItem(one.data.item.id);
+      expect(stopped.data.item.properties.query).toEqual({
+        filter: held.filter,
+      });
+    }
+    const asked = await working.moveType(held.types.deal, {
+      to: held.types.contract,
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(409);
+    expect({
+      code: answered?.code,
+      message: answered?.message,
+      details: answered?.details,
+    }).toEqual({
+      code: asked.error?.error.code,
+      message: asked.error?.error.message,
+      details: asked.error?.error.details,
     });
 
     // The witness: the same move with no edit while it ran rewrites all three.
@@ -463,6 +478,12 @@ describe("a type move held before its last step", () => {
     expect(rewritten.data.item.properties.query).toEqual({
       types: [plain.types.contract],
     });
+    for (const one of [plain.view, plain.folder]) {
+      const moved = await working.getItem(one.data.item.id);
+      expect(moved.data.item.properties.query).toEqual({
+        filter: `type eq "${plain.types.contract}"`,
+      });
+    }
   });
 });
 
