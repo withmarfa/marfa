@@ -3839,15 +3839,15 @@ export interface components {
             remaining?: number;
             /** @description On a type move, `true` if items your source filter hides are still of the old type. A move takes only items you can see. Absent otherwise. */
             remaining_hidden?: boolean;
-            /** @description On a type move, `true` if Marfa rewrote `settings`. `false`, with none rewritten, if an old-type item remains, `settings_error` names a refusal or, without `confirm`, a setting has a `reason`. Absent otherwise. */
+            /** @description On a type move, `true` if Marfa rewrote `settings`. `false`, with none rewritten, if an old-type item remains or `settings_error` says why. Absent otherwise. */
             settings_rewritten?: boolean;
-            /** @description On a type move, why Marfa rewrote none of `settings`: the new type is gone or, without `confirm`, a folder or view would refuse its rewrite. Fix that, then run the move again. Absent otherwise. */
+            /** @description On a type move, why Marfa rewrote none of `settings`: the new type is gone or, without `confirm`, a setting is one a move can't rewrite or a folder or view would refuse its rewrite. Fix that, then run the move again. Absent otherwise. */
             settings_error?: {
                 /** @description A machine-readable code for the refusal. Use it in your logic. */
                 code: string;
                 /** @description A description of the refusal for a person to read. It can change, so don't match on it. */
                 message: string;
-                /** @description More about the refusal, as the setting's own operation gives it. */
+                /** @description More about the refusal, as the setting's own operation or a refused move gives it. */
                 details?: {
                     [key: string]: unknown;
                 };
