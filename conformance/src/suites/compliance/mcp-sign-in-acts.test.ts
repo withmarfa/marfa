@@ -556,9 +556,16 @@ describe("marfa_end_sign_in ends an app", () => {
   it("refuses a key with a pointer to marfa_revoke_key, and revokes nothing", async () => {
     const { id, key } = await mint(`refused-${randomUUID()}`, []);
     expect((await signIns()).map((row) => row.id)).toContain(id);
-    const refused = toolError(await callTool(admin, END, { id }));
-    expect(refused.code).toBe("validation_error");
-    expect(refused.use_tool).toBe("marfa_revoke_key");
+    for (const flags of [
+      {},
+      { revoke_keys: true },
+      { remove_data: true },
+      { revoke_keys: true, remove_data: true },
+    ]) {
+      const refused = toolError(await callTool(admin, END, { id, ...flags }));
+      expect(refused.code, JSON.stringify(flags)).toBe("validation_error");
+      expect(refused.use_tool, JSON.stringify(flags)).toBe("marfa_revoke_key");
+    }
     expect(await keyLive(key)).toBe(true);
   });
 

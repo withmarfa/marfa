@@ -11,6 +11,7 @@ import {
   registerApp,
   signIn,
 } from "../../utils/signed-in.js";
+import { controlRequest } from "../../utils/control-request.js";
 import { Cli, requireBinary } from "./harness.js";
 
 // A server of its own: apps are signed in by a person.
@@ -66,6 +67,7 @@ async function send(
 async function appHolding(count: number): Promise<{
   vendor: string;
   clientId: string;
+  token: string;
 }> {
   const vendor = freshVendor();
   const app = await registerApp(server, REGISTERS);
@@ -85,7 +87,7 @@ async function appHolding(count: number): Promise<{
       properties: { title: `setting ${i}` },
     })),
   });
-  return { vendor, clientId: app.clientId };
+  return { vendor, clientId: app.clientId, token };
 }
 
 interface Listed {
@@ -178,21 +180,54 @@ it("ends an app with its data with apps revoke --remove-data, and keeps it witho
   expect(keptData.data).toHaveLength(3);
 
   const removedGrant = await grantOf(removed.clientId);
-  const refused = await local.run([
+  // No terminal here, so nothing asks: the command ends nothing and says what to run.
+  for (const command of [
+    ["apps", "revoke"],
+    ["sign-ins", "end"],
+  ]) {
+    const refused = await local.run([
+      ...command,
+      removedGrant.id,
+      "--remove-data",
+    ]);
+    expect(refused.code).not.toBe(0);
+    expect(refused.stderr).toContain("--dry-run");
+    expect(refused.stderr).toContain("--confirm");
+    expect(await grantOf(removed.clientId)).toBeDefined();
+  }
+
+  const dry = await local.run([
     "apps",
     "revoke",
     removedGrant.id,
     "--remove-data",
+    "--dry-run",
   ]);
-  expect(refused.code).not.toBe(0);
-  const unconfirmedEnd = await local.run([
+  expect(dry.code, dry.stderr).toBe(0);
+  expect(dry.stdout).toContain(`would delete the data of ${removed.vendor}`);
+  expect(dry.stdout).toContain("3 items");
+  const shown = await local.json<{ confirm: string }>([
     "sign-ins",
     "end",
     removedGrant.id,
     "--remove-data",
+    "--dry-run",
   ]);
-  expect(unconfirmedEnd.code).not.toBe(0);
+  expect(dry.stdout).toContain(
+    `to end only this, run it again with --confirm ${shown.confirm}`,
+  );
   expect(await grantOf(removed.clientId)).toBeDefined();
+  expect(
+    (
+      await local.json<Listed>([
+        "apps",
+        "vendors",
+        "data",
+        "list",
+        removed.vendor,
+      ])
+    ).data,
+  ).toHaveLength(3);
 
   const ended = await local.run([
     "apps",
@@ -200,7 +235,7 @@ it("ends an app with its data with apps revoke --remove-data, and keeps it witho
     removedGrant.id,
     "--remove-data",
     "--confirm",
-    "PURGE",
+    shown.confirm,
   ]);
   expect(ended.code, ended.stderr).toBe(0);
   expect(ended.stdout).toContain(
@@ -217,4 +252,147 @@ it("ends an app with its data with apps revoke --remove-data, and keeps it witho
     removed.vendor,
   ]);
   expect(removedData).toMatchObject({ types: [], data: [] });
+});
+
+it("ends nothing on a confirm that an added item made stale, and refuses a dry run with a confirm", async () => {
+  const held = await appHolding(2);
+  const grant = (
+    await local.json<{
+      data: Array<{ id: string; client_id: string }>;
+    }>(["apps", "list"])
+  ).data.find((one) => one.client_id === held.clientId)!;
+  const dry = await local.json<{ confirm: string; keys_kept: number }>([
+    "sign-ins",
+    "end",
+    grant.id,
+    "--remove-data",
+    "--dry-run",
+  ]);
+  expect(dry.keys_kept).toBe(0);
+  await send(held.token, "/items", {
+    type: `${held.vendor}.setting`,
+    properties: { title: "written since" },
+  });
+  const stale = await local.run([
+    "sign-ins",
+    "end",
+    grant.id,
+    "--remove-data",
+    "--confirm",
+    dry.confirm,
+  ]);
+  expect(stale.code).not.toBe(0);
+  expect(stale.stderr).toContain("Nothing ended");
+  expect(stale.stderr).toContain("--dry-run");
+  const still = await local.json<Listed>([
+    "apps",
+    "vendors",
+    "data",
+    "list",
+    held.vendor,
+  ]);
+  expect(still.data).toHaveLength(3);
+  expect(
+    (await local.json<{ data: unknown[] }>(["apps", "list"])).data,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: grant.id })]),
+  );
+  const clash = await local.run([
+    "apps",
+    "revoke",
+    grant.id,
+    "--dry-run",
+    "--confirm",
+    dry.confirm,
+  ]);
+  expect(clash.code).not.toBe(0);
+});
+
+it("says in a dry run how many links to other items the removal deletes, and ends nothing on a confirm given before one was made", async () => {
+  const held = await appHolding(2);
+  const grant = (
+    await local.json<{
+      data: Array<{ id: string; client_id: string }>;
+    }>(["apps", "list"])
+  ).data.find((one) => one.client_id === held.clientId)!;
+  const dryRun = ["sign-ins", "end", grant.id, "--remove-data", "--dry-run"];
+  const before = await local.json<{ confirm: string }>(dryRun);
+  expect((await local.run(dryRun)).stdout).not.toContain("link");
+
+  const minted = await controlRequest(server.controlSocket, "/keys", {
+    method: "POST",
+    body: {
+      label: "app-data-links",
+      source: `app-data-links-${randomUUID().slice(0, 8)}`,
+      type_permissions: { "core.note": "write", "app.*": "write" },
+      edge_permissions: { about: "write" },
+      permissions: [],
+    },
+  });
+  expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+  const person = minted.body.key as string;
+  const note = (
+    (await send(person, "/items", {
+      type: "core.note",
+      properties: { title: "about a setting" },
+    })) as { item: { id: string } }
+  ).item.id;
+  const [first] = (
+    await local.json<Listed>(["apps", "vendors", "data", "list", held.vendor])
+  ).data as Array<{ id: string }>;
+  await send(person, "/edges", {
+    from_id: note,
+    to_id: first!.id,
+    edge_type: "about",
+  });
+  const shown = await local.run(dryRun);
+  expect(shown.code, shown.stderr).toBe(0);
+  expect(shown.stdout).toContain("1 link to another item is deleted");
+
+  const stale = await local.run([
+    "sign-ins",
+    "end",
+    grant.id,
+    "--remove-data",
+    "--confirm",
+    before.confirm,
+  ]);
+  expect(stale.code).not.toBe(0);
+  expect(stale.stderr).toContain("Nothing ended");
+  expect(
+    (await local.json<{ data: unknown[] }>(["apps", "list"])).data,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: grant.id })]),
+  );
+});
+
+it("asks at a terminal before deleting an app's data, and ends nothing unless the answer is yes", async () => {
+  const held = await appHolding(2);
+  const grantOf = async () =>
+    (
+      await local.json<{
+        data: Array<{ id: string; client_id: string }>;
+      }>(["apps", "list"])
+    ).data.find((one) => one.client_id === held.clientId);
+  const grant = (await grantOf())!;
+  const no = await local.runAtTerminal(
+    ["apps", "revoke", grant.id, "--remove-data"],
+    "n",
+  );
+  expect(no.code).not.toBe(0);
+  expect(no.stdout).toContain(`would delete the data of ${held.vendor}`);
+  expect(no.stdout).toContain("[y/N]");
+  expect(await grantOf()).toBeDefined();
+  const items = async () =>
+    (await local.json<Listed>(["apps", "vendors", "data", "list", held.vendor]))
+      .data;
+  expect(await items()).toHaveLength(2);
+
+  const yes = await local.runAtTerminal(
+    ["apps", "revoke", grant.id, "--remove-data"],
+    "y",
+  );
+  expect(yes.code, yes.stdout).toBe(0);
+  expect(await grantOf()).toBeUndefined();
+  expect(await items()).toHaveLength(0);
 });

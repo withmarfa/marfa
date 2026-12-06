@@ -10,6 +10,7 @@ pub mod docs;
 pub mod duplicate;
 pub mod edge_types;
 pub mod edges;
+pub mod ending;
 pub mod events;
 pub mod export;
 pub mod extensions;

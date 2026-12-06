@@ -2,7 +2,7 @@ use clap::Subcommand;
 use serde_json::{Value, json};
 
 use super::PageArgs;
-use super::sign_ins::with_still_used;
+use super::ending::{self, Ask, Ending, Flags};
 use crate::error::CliError;
 use crate::output::{self, Printer, printable};
 use crate::remote::{Remote, request::Request};
@@ -28,6 +28,10 @@ pub enum AppsCommand {
     /// Requires `grants.manage`. With --remove-data, also `items.purge`; a key
     /// also needs write on every type under the app's namespaces, and
     /// `schema.write` while a type is registered there.
+    ///
+    /// To end only what you have seen, run it with --dry-run, then again with
+    /// the --confirm value the dry run printed. --remove-data without either
+    /// asks at a terminal, and elsewhere ends nothing.
     Revoke {
         /// The app grant's ID.
         id: String,
@@ -37,16 +41,16 @@ pub enum AppsCommand {
         revoke_keys: bool,
         /// Also delete for good, in the same write, every item and type of the
         /// `app.<vendor>` namespaces the app holds, as `marfa apps vendors data
-        /// delete` does. Run `marfa backups run` first: only a backup taken
+        /// delete` does, with every webhook that names one of those types,
+        /// whoever made it. Run `marfa backups run` first: only a backup taken
         /// before brings them back. Refused, ending nothing, above 1,000 items.
         /// It goes ahead while another sign-in of the app uses that data, and
         /// then names the sign-ins and keys that did. `marfa apps list` shows
         /// beforehand which grants hold the same namespaces.
-        #[arg(long, requires = "confirm")]
+        #[arg(long)]
         remove_data: bool,
-        /// Confirm --remove-data with `PURGE`.
-        #[arg(long, value_name = "WORD", value_parser = ["PURGE"], requires = "remove_data")]
-        confirm: Option<String>,
+        #[command(flatten)]
+        flags: Flags,
     },
     /// The `app.<vendor>` namespaces apps hold. An app holds the namespace it
     /// registered the first type under; the owner holds one no single app is
@@ -121,10 +125,14 @@ pub fn narrow_request(id: &str, scopes: &[String], expected: &Value) -> Request 
     Request::patch(&["grants", id]).json(json!({ "scopes": scopes, "expected_scopes": expected }))
 }
 
-pub fn revoke_request(id: &str, revoke_keys: bool, remove_data: bool) -> Request {
-    Request::delete(&["grants", id])
-        .query_flag("revoke_keys", revoke_keys)
-        .query_flag("remove_data", remove_data)
+pub fn revoke_request(ask: &Ask<'_>, dry_run: bool, confirm: Option<&str>) -> Request {
+    ending::built(
+        Request::delete(&["grants", ask.id])
+            .query_flag("revoke_keys", ask.revoke_keys)
+            .query_flag("remove_data", ask.remove_data),
+        dry_run,
+        confirm,
+    )
 }
 
 pub fn vendors_request() -> Request {
@@ -306,16 +314,33 @@ pub fn run(command: AppsCommand, remote: &Remote, out: &Printer) -> Result<(), C
             id,
             revoke_keys,
             remove_data,
-            ..
+            flags,
         } => {
-            let answer = remote.json(&revoke_request(&id, revoke_keys, remove_data))?;
-            out.report(&answer, |answer| {
-                if remove_data {
-                    with_still_used(format!("revoked the app {id} and deleted its data"), answer)
-                } else {
-                    format!("revoked the app {id}")
-                }
-            })
+            let ask = Ask {
+                id: &id,
+                revoke_keys,
+                remove_data,
+            };
+            ending::end(
+                &Ending {
+                    remove_data,
+                    flags: &flags,
+                    command: "marfa apps revoke",
+                },
+                |dry_run, confirm| revoke_request(&ask, dry_run, confirm),
+                remote,
+                out,
+                |answer| {
+                    if remove_data {
+                        ending::with_still_used(
+                            format!("revoked the app {id} and deleted its data"),
+                            answer,
+                        )
+                    } else {
+                        format!("revoked the app {id}")
+                    }
+                },
+            )
         }
         AppsCommand::Vendors {
             command: VendorsCommand::List,
@@ -350,9 +375,14 @@ mod tests {
 
     #[test]
     fn revoke_sends_remove_data_only_when_asked_and_data_names_the_vendor() {
-        assert!(revoke_request("g1", false, false).query.is_empty());
+        let ask = |remove_data| Ask {
+            id: "g1",
+            revoke_keys: false,
+            remove_data,
+        };
+        assert!(revoke_request(&ask(false), false, None).query.is_empty());
         assert_eq!(
-            revoke_request("g1", false, true).query,
+            revoke_request(&ask(true), false, None).query,
             [("remove_data".to_string(), "true".to_string())]
         );
         let page = PageArgs {
@@ -371,21 +401,21 @@ mod tests {
     }
 
     #[test]
-    fn remove_data_needs_the_confirm_word() {
+    fn remove_data_takes_a_dry_run_or_a_confirm_value_and_no_word() {
         use clap::Parser;
-        let refused =
-            crate::Cli::try_parse_from(["marfa", "apps", "revoke", "g1", "--remove-data"]);
-        assert!(refused.is_err());
-        let taken = crate::Cli::try_parse_from([
-            "marfa",
-            "apps",
-            "revoke",
-            "g1",
-            "--remove-data",
-            "--confirm",
-            "PURGE",
-        ]);
-        assert!(taken.is_ok());
+        let line = |words: &[&str]| {
+            let mut argv = vec!["marfa", "apps", "revoke", "g1", "--remove-data"];
+            argv.extend_from_slice(words);
+            crate::Cli::try_parse_from(argv)
+        };
+        assert!(line(&[]).is_ok());
+        assert!(line(&["--dry-run"]).is_ok());
+        assert!(line(&["--confirm", "abc"]).is_ok());
+        assert!(line(&["--dry-run", "--confirm", "abc"]).is_err());
+        let help = crate::Cli::try_parse_from(["marfa", "apps", "revoke", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(!help.contains("PURGE"), "{help}");
         let deleted = crate::Cli::try_parse_from([
             "marfa",
             "apps",

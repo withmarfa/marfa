@@ -612,11 +612,14 @@ fn edges_taken(
     Ok(edges)
 }
 
-pub(super) fn rows_walk(tx: &Transaction<'_>, rows: Vec<Item>) -> Result<Vec<Purging>> {
-    let mut taken = HashSet::new();
+pub(super) fn rows_walk(
+    tx: &Transaction<'_>,
+    rows: Vec<Item>,
+    taken: &mut HashSet<String>,
+) -> Result<Vec<Purging>> {
     rows.into_iter()
         .map(|item| {
-            let edges = edges_taken(tx, &item.id, &mut taken)?;
+            let edges = edges_taken(tx, &item.id, taken)?;
             Ok(Purging { item, edges })
         })
         .collect()

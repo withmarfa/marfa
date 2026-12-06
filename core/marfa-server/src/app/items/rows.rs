@@ -1179,23 +1179,6 @@ fn probe_types_under(
     Ok(false)
 }
 
-pub(super) fn versions_of_types(
-    tx: &Transaction<'_>,
-    types: &[String],
-    limit: i64,
-) -> Result<Vec<(String, i64)>> {
-    Ok(tx
-        .prepare_cached(
-            "SELECT id, version FROM items WHERE type IN (SELECT value FROM json_each(?1)) \
-             ORDER BY created_at, id LIMIT ?2",
-        )?
-        .query_map(
-            params![serde_json::json!(types).to_string(), limit],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 pub(super) fn of_types(
     tx: &Transaction<'_>,
     types: &[String],

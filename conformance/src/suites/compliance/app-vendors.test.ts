@@ -1974,6 +1974,53 @@ describe("an app signed in again, or on another computer", () => {
     }
   });
 
+  it("previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing", async () => {
+    const software = freshSoftware();
+    const { vendor, first, item } = await claimed(software);
+    const second = await signedIn(`${REGISTERS} keys.mint`, software);
+    await appKey(second.token, { [`${vendor}.*`]: "read" });
+    const owner = await remover();
+    const grant = await grantOf(first.app);
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const seen = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          id: grant,
+          remove_data: true,
+        }),
+      );
+      for (const door of ["/grants", "/owner/sign-ins"]) {
+        const over = await answer(
+          owner,
+          `${door}/${grant}?remove_data=true&dry_run=true`,
+          { method: "DELETE" },
+        );
+        expect(over.status, JSON.stringify(over.body)).toBe(200);
+        expect(over.body.data).toEqual(seen.data);
+        expect(over.body.data).toMatchObject([
+          {
+            vendor,
+            still_used_by: [
+              {
+                client_id: second.app.clientId,
+                signed_in: true,
+                keys: 1,
+              },
+            ],
+          },
+        ]);
+      }
+    } finally {
+      await mcp.close();
+    }
+    expect(await reads(first.token, item)).toBe(true);
+  });
+
   it("names on both approval pages each sign-in that holds the vendor now, and draws them again when those change", async () => {
     const software = freshSoftware();
     const vendor = freshVendor();

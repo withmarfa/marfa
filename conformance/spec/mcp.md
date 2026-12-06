@@ -1932,11 +1932,27 @@ When a `marfa_app_data` call carries a `confirm` token that an earlier call by t
 
 ### `mcp/app-data-changed`
 
-If an item the confirming call would delete changed, a type was registered or deleted under the vendor, or the number of the vendor's items of any type in any state changed, since a `marfa_app_data` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and delete nothing.
+If an item the confirming call would delete changed, a type was registered or deleted under the vendor, the number of the vendor's items of any type in any state changed, a webhook under `webhooks_dropped` was made, changed or deleted, or a link counted under `links` was made, changed or removed, since a `marfa_app_data` preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale` and delete nothing.
 
 **Reason:** a confirmation shown for a few items must not delete more written in between.
 
-**Tests:** `compliance/app-data.test.ts › previews a vendor's data with marfa_app_data, deletes nothing on a stale confirmation, and deletes it on a fresh one`, `› refuses a marfa_app_data confirmation once an item was added under a vendor holding more than 1,000 items`.
+**Tests:** `compliance/app-data.test.ts › previews a vendor's data with marfa_app_data, deletes nothing on a stale confirmation, and deletes it on a fresh one`, `› refuses a marfa_app_data confirmation once an item was added under a vendor holding more than 1,000 items`, `compliance/app-data.test.ts › previews the webhooks and links a marfa_app_data removal deletes, and refuses a confirmation given before either was made`.
+
+### `mcp/app-data-preview-deletes`
+
+When `marfa_app_data` is called without `confirm` and answers a `confirm` token, the server MUST answer under `links` the number of links between the vendor's items and other items that the deletion deletes (`keys-and-oauth/app-data-keeps-linked`), and under `webhooks_dropped` each webhook it deletes (`keys-and-oauth/app-data-drops-app-webhooks`), whichever key or app made it, with its `id`, `url`, `events`, `type_filter` and `active`.
+
+**Reason:** the person agrees to everything the deletion takes, including the webhooks and links that the vendor's types and items do not list.
+
+**Tests:** `compliance/app-data.test.ts › previews the webhooks and links a marfa_app_data removal deletes, and refuses a confirmation given before either was made`.
+
+### `mcp/app-data-preview-fits`
+
+If the webhooks under `webhooks_dropped` do not all fit the answer of a `marfa_app_data` preview, then the server MUST answer the leading ones that fit and the number it left out in `webhooks_dropped_left_out`.
+
+**Reason:** the answer stays within what a client hands to the model whole.
+
+**Tests:** `compliance/app-data.test.ts › fits the webhooks a marfa_app_data removal drops to the answer, counting those that do not fit`.
 
 ### `mcp/app-data-type-map`
 
@@ -1978,11 +1994,11 @@ When `marfa_end_sign_in` previews ending an app, the server MUST answer `kind` a
 
 ### `mcp/end-sign-in-preview-fits`
 
-If an app's webhooks or keys do not all fit the answer of a `marfa_end_sign_in` preview, then the server MUST answer the leading ones that fit and the number it left out in `webhooks_left_out` or `keys_left_out`.
+If an app's webhooks, keys or `webhooks_dropped` do not all fit the answer of a `marfa_end_sign_in` preview, then the server MUST answer the leading ones that fit and the number it left out in `webhooks_left_out`, `keys_left_out` or `webhooks_dropped_left_out`, each list within a share of the room of its own.
 
-**Reason:** the answer stays within what a client hands to the model whole.
+**Reason:** the answer stays within what a client hands to the model whole, and one list never leaves another with no room.
 
-**Tests:** `compliance/mcp-sign-in-acts.test.ts › previews the app's webhooks and keys that fit the answer, counting those it leaves out`.
+**Tests:** `compliance/mcp-sign-in-acts.test.ts › previews the app's webhooks and keys that fit the answer, counting those it leaves out`, `compliance/app-data.test.ts › gives the webhooks a marfa_end_sign_in removal drops a share of the answer of their own, counting those that do not fit`.
 
 ### `mcp/end-sign-in-own-connection`
 
@@ -2034,7 +2050,7 @@ When `marfa_end_sign_in` ends an app, the server MUST answer under `revoked_keys
 
 ### `mcp/end-sign-in-key`
 
-While a credential holds `sign_ins.manage`, if a `marfa_end_sign_in` call names a key, then the server MUST refuse the call with the tool error code `validation_error` and `use_tool` as `marfa_revoke_key`.
+While a credential holds `sign_ins.manage`, if a `marfa_end_sign_in` call names a key, whether or not it sets `revoke_keys` or `remove_data`, then the server MUST refuse the call with the tool error code `validation_error` and `use_tool` as `marfa_revoke_key`.
 
 **Reason:** a key has one way to be revoked from MCP, whose confirmation binds the key as the person saw it (`mcp/revoke-confirmed`).
 
@@ -2064,19 +2080,35 @@ Where a `marfa_end_sign_in` preview of ending an app set `revoke_keys` to `true`
 
 ### `mcp/end-sign-in-preview-data`
 
-Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true`, the server MUST answer under `data` each vendor the app holds, with its `vendor`, its `types` with their items counted by state, and the number of its `items`.
+Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true`, the server MUST answer under `data` each vendor the app holds, with its `vendor`, its `types` with their items counted by state, the number of its `items` and, under `links`, the number of links between its items and other items that `keys-and-oauth/end-dry-run-data` counts.
 
 **Reason:** the person agrees to the data that is removed for good with the app, and sees that it is there before agreeing.
 
-**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`.
+**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`, `compliance/app-data.test.ts › counts the links in a marfa_end_sign_in preview and refuses a confirmation given before one was made`.
 
 ### `mcp/end-sign-in-data-changed`
 
-Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
+Where a `marfa_end_sign_in` preview of ending an app set `remove_data` to `true`, if an item the confirming call would remove changed, or an item was added under a vendor the app holds or removed from one, or the sign-ins and keys a vendor's `still_used_by` names changed, a webhook under `webhooks_dropped` was made, changed or deleted, or a link counted under `data` was made, changed or removed, since the preview, then the server MUST refuse the call that confirms it with the tool error code `confirmation_stale`, or `bulk_cap_exceeded` once the app holds more than 1,000 items under its vendors, and end nothing.
 
 **Reason:** a confirmation shown for a few items must not remove more written in between.
 
-**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`.
+**Tests:** `compliance/app-data.test.ts › previews ending an app with remove_data naming its data, ends nothing on a stale confirmation, and ends it with its data on a fresh one`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor with its data, naming the other and its key, then removes the data`, `compliance/app-data.test.ts › names a webhook one of the app's keys made on its types in a marfa_end_sign_in preview, and refuses a confirmation given before it`, `compliance/app-data.test.ts › counts the links in a marfa_end_sign_in preview and refuses a confirmation given before one was made`.
+
+### `mcp/end-sign-in-preview-webhooks`
+
+Where a `marfa_end_sign_in` preview of ending an app sets `remove_data` to `true`, the server MUST answer under `webhooks_dropped` each webhook `keys-and-oauth/end-dry-run-webhooks-dropped` names.
+
+**Reason:** the person sees every webhook the removal deletes before agreeing, including those the app's own `webhooks` do not list.
+
+**Tests:** `compliance/app-data.test.ts › names a webhook one of the app's keys made on its types in a marfa_end_sign_in preview, and refuses a confirmation given before it`.
+
+### `mcp/end-sign-in-preview-refuses`
+
+If a `marfa_end_sign_in` call sets `remove_data` to `true` for an app and the call that confirms it would be refused with `forbidden` for `schema.write`, `type_not_permitted`, `type_in_use` or `type_has_subtypes`, then the server MUST refuse the preview with that code and give no `confirm` token.
+
+**Reason:** a confirmation the confirming call would refuse promises what cannot be done.
+
+**Tests:** `compliance/app-data.test.ts › refuses a marfa_end_sign_in preview with remove_data at once, as the confirmed call would be refused, and gives a confirmation without it`.
 
 ### `mcp/end-sign-in-data-cap`
 

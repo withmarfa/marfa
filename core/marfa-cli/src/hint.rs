@@ -57,6 +57,16 @@ pub fn for_error(error: &CliError, aim: &Aim) -> Option<String> {
             Some(confirm_address(aim, details.as_deref()))
         }
         CliError::Refused {
+            status: 409, code, ..
+        } if code == "confirmation_stale"
+            && matches!(aim.command.as_str(), "marfa apps revoke" | "marfa sign-ins end") =>
+        {
+            Some(
+                "Nothing ended: what the dry run showed has changed. Run it again with --dry-run to see what would end now, then confirm with the new value."
+                    .into(),
+            )
+        }
+        CliError::Refused {
             status: 400, code, ..
         } if code == "invalid_properties" && PROPS_AS_TEXT.load(Ordering::Relaxed) => Some(
             "--prop sends text where the type's fields cannot be read. For a number, a boolean, an object or a list, use --properties '{\"field\": value}'."

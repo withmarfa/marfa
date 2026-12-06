@@ -6,11 +6,13 @@ use serde_json::{Map, Value, json};
 
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
-use crate::app::oauth::grants::{self, Ending, Narrowing};
+use crate::app::auth::ending::{self, Door};
+use crate::app::oauth::grants::{self, Narrowing};
 use crate::app::oauth::scope::ScopeSet;
 use crate::app::refusal::{Code, Refusal};
 use crate::http::answer::{Answer, json_answer};
 use crate::http::body::JsonBody;
+use crate::http::ends::{self, Ask};
 use crate::http::query;
 
 const NARROW_FIELDS: [&str; 2] = ["scopes", "expected_scopes"];
@@ -79,14 +81,18 @@ pub async fn revoke(
     caller: Caller,
 ) -> Answer {
     caller.require(Permission::GrantsManage)?;
-    query::only(&uri, &["revoke_keys", "remove_data"])?;
-    let ending = Ending {
-        revoke_keys: query::flag(&uri, "revoke_keys")?.unwrap_or(false),
-        remove_data: query::flag(&uri, "remove_data")?.unwrap_or(false),
-    };
+    let (ending, ask) = ends::asked(&uri)?;
     if ending.remove_data {
         caller.require(Permission::ItemsPurge)?;
     }
-    let ended = grants::revoke(&app, &caller, id, ending).await?;
-    Ok(json_answer(StatusCode::OK, &ended.answer()))
+    match ask {
+        Ask::Preview => {
+            let reading = ending::preview(&app, &caller, (Door::Grants, id, ending)).await?;
+            Ok(json_answer(StatusCode::OK, &reading.answer()))
+        }
+        Ask::End(confirm) => {
+            let ended = grants::revoke(&app, &caller, (id, ending, confirm)).await?;
+            Ok(json_answer(StatusCode::OK, &ended.answer()))
+        }
+    }
 }

@@ -2,6 +2,7 @@ pub mod allowance;
 pub mod avatar;
 pub mod claim;
 pub mod device;
+pub mod ending;
 pub mod limits;
 pub mod names;
 pub mod owner;

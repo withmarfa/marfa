@@ -25,6 +25,7 @@ mod document;
 mod doors;
 mod edge_types;
 mod edges;
+mod ends;
 mod events;
 mod export;
 mod folders;

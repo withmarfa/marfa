@@ -8,8 +8,9 @@ use super::{Definition, text};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::auth::Visit;
+use crate::app::auth::ending::AppEnding;
 use crate::app::mcp::connector::Confirmed;
-use crate::app::mcp::sign_in::{self, AppEnding, Closing, Kind, Named};
+use crate::app::mcp::sign_in::{self, Closing, Kind, Named};
 use crate::app::mcp::{app_data, confirm};
 use crate::app::oauth::grants::Ending;
 use crate::app::refusal::{Code, Refusal};
@@ -26,7 +27,7 @@ const BROWSER_NEXT: &str =
 const APP_NEXT: &str = "Nothing has been ended. Ending this app ends its access at every MCP endpoint and the API, ends its token chains and deletes its webhooks with the events they have not delivered yet. To connect again, it must ask the owner to approve it again.";
 const PASSKEY_NEXT: &str = "Nothing has been removed. Removing this passkey means it can no longer sign the owner in. This cannot be undone: the owner adds a new passkey from a browser.";
 const OWN: &str = "This is the credential making this call. Ending it ends this connection at /mcp, /mcp/schema and /mcp/admin alike, so no call after the confirming one works until the app is connected again.";
-const DATA_GOES: &str = "With remove_data, every item of the app's own data in every state, the trash included, and the types it registered are deleted for good, and only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Items of other types that point at them keep their item and lose the link.";
+const DATA_GOES: &str = "With remove_data, every item of the app's own data in every state, the trash included, and the types it registered are deleted for good, with every webhook that names those types, whoever made it, as webhooks_dropped lists. Only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Items of other types linked to them keep their item and lose the link, and links counts those links for each vendor.";
 const DATA_SHARED: &str = "Other sign-ins of this app, or keys they made, still use that data: still_used_by names them. It is deleted for them too, so tell the person which.";
 const DATA_KEPT: &str =
     "The app's own data stays. To delete it with the app, preview again with remove_data.";
@@ -79,13 +80,16 @@ pub fn definition() -> Definition {
                 "webhooks": { "type": "array", "items": { "type": "object" },
                     "description": "The app's webhooks, which are deleted with it." },
                 "webhooks_left_out": { "type": "integer" },
+                "webhooks_dropped": { "type": "array", "items": { "type": "object" },
+                    "description": "With remove_data, every webhook the removal deletes that names the types it deletes, whoever made it." },
+                "webhooks_dropped_left_out": { "type": "integer" },
                 "keys": { "type": "array", "items": { "type": "object" },
                     "description": "With revoke_keys, the app's keys that are revoked with it." },
                 "keys_left_out": { "type": "integer" },
                 "keys_kept": { "type": "integer",
                     "description": "Without revoke_keys, the app's keys, which keep working." },
                 "data": { "type": "array", "items": { "type": "object" },
-                    "description": "With remove_data, each vendor the app holds. A preview gives its types and how many items each holds by state, which are deleted with it. still_used_by names each other sign-in of the app that uses the vendor, itself or by keys it made." },
+                    "description": "With remove_data, each vendor the app holds. A preview gives its types, how many items each holds by state and how many links to items outside it, which are deleted with it. still_used_by names each other sign-in of the app that uses the vendor, itself or by keys it made." },
                 "token_chains": { "type": "integer" },
                 "ends_this_connection": { "type": "boolean",
                     "description": "Whether ending the app ends the credential making this call." },
@@ -109,7 +113,8 @@ pub fn definition() -> Definition {
 
 fn app_body(body: &mut Map<String, Value>, app: AppEnding) -> String {
     let scopes = json!(app.scopes);
-    let room = ROOM.saturating_sub(json_length(&app.sign_in) + json_length(&scopes)) / 2;
+    let lists = 1 + usize::from(app.keys.is_some()) + usize::from(app.webhooks_dropped.is_some());
+    let room = ROOM.saturating_sub(json_length(&app.sign_in) + json_length(&scopes)) / lists;
     body.insert("sign_in".into(), app.sign_in);
     body.insert("scopes".into(), scopes);
     let (hooks, hooks_left) = fit_list(app.webhooks, room);
@@ -131,6 +136,13 @@ fn app_body(body: &mut Map<String, Value>, app: AppEnding) -> String {
             if app.keys_held > 0 {
                 next.push(KEYS_KEPT);
             }
+        }
+    }
+    if let Some(dropped) = app.webhooks_dropped {
+        let (dropped, dropped_left) = fit_list(dropped, room);
+        body.insert("webhooks_dropped".into(), Value::Array(dropped));
+        if dropped_left > 0 {
+            body.insert("webhooks_dropped_left_out".into(), dropped_left.into());
         }
     }
     match app.data {

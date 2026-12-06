@@ -870,12 +870,53 @@ impl Reader<'_, '_> {
     }
 }
 
-pub fn versions_of_types(
+/// The first `limit` items of `types` that a removal takes, each with the links it deletes. Links in `taken` are not listed again.
+pub(super) fn types_walk(
     tx: &Transaction<'_>,
     types: &[String],
-    limit: i64,
-) -> Result<Vec<(String, i64)>> {
-    rows::versions_of_types(tx, types, limit)
+    limit: usize,
+    taken: &mut HashSet<String>,
+) -> Result<Vec<plan::Purging>> {
+    let rows = rows::of_types(tx, types, None, i64::try_from(limit).unwrap_or(i64::MAX))?;
+    plan::rows_walk(tx, rows, taken)
+}
+
+pub(crate) struct Walked {
+    pub items: Vec<(String, i64)>,
+    pub links: Vec<WalkedLink>,
+}
+
+pub(crate) struct WalkedLink {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub version: i64,
+    pub fingerprint: String,
+}
+
+pub(crate) fn walked_of_types(
+    tx: &Transaction<'_>,
+    types: &[String],
+    limit: usize,
+    taken: &mut HashSet<String>,
+) -> Result<Walked> {
+    let mut going = Walked {
+        items: Vec::new(),
+        links: Vec::new(),
+    };
+    for purging in types_walk(tx, types, limit, taken)? {
+        going.items.push((purging.item.id, purging.item.version));
+        for (edge, _) in purging.edges {
+            going.links.push(WalkedLink {
+                fingerprint: hex::encode(edge.known_fingerprint()?),
+                id: edge.id,
+                from: edge.from_id,
+                to: edge.to_id,
+                version: edge.version,
+            });
+        }
+    }
+    Ok(going)
 }
 
 pub fn types_under_vendor(tx: &Transaction<'_>, vendor: &str) -> Result<Vec<String>> {

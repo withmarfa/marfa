@@ -38,7 +38,7 @@ pub async fn remove_confirmed(
         (TOOL, REMOVED, target(&vendor)),
         bound,
         move |unit| match vendor_data::held(unit.tx(), &unit.caller, &reading) {
-            Ok(held) => Ok(Some(held.digest)),
+            Ok(previewed) => Ok(Some(previewed.held.digest)),
             Err(Refusal {
                 code: Code::NotFound,
                 ..

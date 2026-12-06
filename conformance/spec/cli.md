@@ -2540,11 +2540,53 @@ If a caller runs `marfa apps vendors data delete VENDOR` without `--confirm PURG
 
 **Tests:** `cli/app-data.test.ts › lists an app's data and deletes it in pages until none is left, and refuses the delete without --confirm PURGE`.
 
-### `cli/remove-data-confirm`
+### `cli/remove-data-refuses`
 
-If a caller runs `marfa apps revoke ID --remove-data` or `marfa sign-ins end ID --remove-data` without `--confirm PURGE`, then the CLI MUST exit with a code other than `0` and end nothing.
+If a caller runs `marfa apps revoke ID --remove-data` or `marfa sign-ins end ID --remove-data` with neither `--dry-run` nor `--confirm`, at no terminal or with `--json`, then the CLI MUST exit with a code other than `0`, end nothing, and say to run it with `--dry-run` and then with `--confirm`.
+
+**Reason:** the data purges, and a script that has not shown what goes has not agreed to it.
 
 **Tests:** `cli/app-data.test.ts › ends an app with its data with apps revoke --remove-data, and keeps it without`.
+
+### `cli/remove-data-prompt`
+
+When a caller runs `marfa apps revoke ID --remove-data` or `marfa sign-ins end ID --remove-data` with neither `--dry-run` nor `--confirm` at a terminal without `--json`, the CLI MUST print what would end and be deleted and ask whether to delete it for good, with no as the default.
+
+**Reason:** the person sees what goes before answering, and an answer other than yes ends nothing.
+
+**Tests:** `cli/app-data.test.ts › asks at a terminal before deleting an app's data, and ends nothing unless the answer is yes`.
+
+### `cli/end-dry-run`
+
+When a caller runs `marfa apps revoke ID --dry-run` or `marfa sign-ins end ID --dry-run`, the CLI MUST print what would end and be deleted, name the `--confirm` value to run it again with, end nothing, and with `--json` print the server's answer.
+
+**Tests:** `cli/app-data.test.ts › ends an app with its data with apps revoke --remove-data, and keeps it without`.
+
+### `cli/end-dry-run-links`
+
+When a caller runs `marfa apps revoke ID --remove-data --dry-run` or `marfa sign-ins end ID --remove-data --dry-run` and the server's answer counts links under `data`, the CLI MUST print how many links to other items are deleted.
+
+**Reason:** the person sees the links that go with the data before running it again with `--confirm`.
+
+**Tests:** `cli/app-data.test.ts › says in a dry run how many links to other items the removal deletes, and ends nothing on a confirm given before one was made`.
+
+### `cli/end-confirm`
+
+When a caller runs `marfa apps revoke ID` or `marfa sign-ins end ID` with `--confirm` and the value a dry run printed, the CLI MUST send that value.
+
+**Tests:** `cli/app-data.test.ts › ends an app with its data with apps revoke --remove-data, and keeps it without`.
+
+### `cli/end-confirm-stale`
+
+If the server answers `confirmation_stale` to `marfa apps revoke ID --confirm VALUE` or `marfa sign-ins end ID --confirm VALUE`, then the CLI MUST exit with a code other than `0` and say that nothing ended and to run `--dry-run` again.
+
+**Tests:** `cli/app-data.test.ts › ends nothing on a confirm that an added item made stale, and refuses a dry run with a confirm`.
+
+### `cli/end-confirm-conflict`
+
+If a caller runs `marfa apps revoke ID` or `marfa sign-ins end ID` with both `--dry-run` and `--confirm`, then the CLI MUST exit with a code other than `0` and send nothing.
+
+**Tests:** `cli/app-data.test.ts › ends nothing on a confirm that an added item made stale, and refuses a dry run with a confirm`.
 
 ## Item summaries
 

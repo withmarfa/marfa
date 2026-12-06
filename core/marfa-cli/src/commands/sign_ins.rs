@@ -1,6 +1,7 @@
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
+use super::ending::{self, Ask, Ending, Flags};
 use crate::error::CliError;
 use crate::output::{Printer, printable};
 use crate::remote::Remote;
@@ -28,6 +29,10 @@ pub enum SignInsCommand {
     /// Requires `sign_ins.manage`. With --remove-data, also `items.purge`; a
     /// key also needs write on every type under the app's namespaces, and
     /// `schema.write` while a type is registered there.
+    ///
+    /// To end only what you have seen, run it with --dry-run, then again with
+    /// the --confirm value the dry run printed. --remove-data without either
+    /// asks at a terminal, and elsewhere ends nothing.
     End {
         /// The sign-in's id.
         id: String,
@@ -36,17 +41,17 @@ pub enum SignInsCommand {
         #[arg(long)]
         revoke_keys: bool,
         /// For an app, also delete for good, in the same write, every item and
-        /// type of the `app.<vendor>` namespaces it holds. Run `marfa backups
+        /// type of the `app.<vendor>` namespaces it holds, with every webhook
+        /// that names one of those types, whoever made it. Run `marfa backups
         /// run` first: only a backup taken before brings them back. Refused for
         /// a browser or a key, and above 1,000 items. It goes ahead while
         /// another sign-in of the app uses that data, and then names the
         /// sign-ins and keys that did. `marfa apps list` shows beforehand
         /// which grants hold the same namespaces.
-        #[arg(long, requires = "confirm")]
+        #[arg(long)]
         remove_data: bool,
-        /// Confirm --remove-data with `PURGE`.
-        #[arg(long, value_name = "WORD", value_parser = ["PURGE"], requires = "remove_data")]
-        confirm: Option<String>,
+        #[command(flatten)]
+        flags: Flags,
     },
     /// End every sign-in of the chosen kinds at once, except the ones named
     /// with --keep. With no --kind it ends every browser. It refuses, ending
@@ -89,10 +94,14 @@ pub fn rename_request(id: &str, name: &str) -> Request {
     Request::patch(&["owner", "sign-ins", id]).json(json!({ "name": name }))
 }
 
-pub fn end_request(id: &str, revoke_keys: bool, remove_data: bool) -> Request {
-    Request::delete(&["owner", "sign-ins", id])
-        .query_flag("revoke_keys", revoke_keys)
-        .query_flag("remove_data", remove_data)
+pub fn end_request(ask: &Ask<'_>, dry_run: bool, confirm: Option<&str>) -> Request {
+    ending::built(
+        Request::delete(&["owner", "sign-ins", ask.id])
+            .query_flag("revoke_keys", ask.revoke_keys)
+            .query_flag("remove_data", ask.remove_data),
+        dry_run,
+        confirm,
+    )
 }
 
 pub fn run(command: SignInsCommand, remote: &Remote, out: &Printer) -> Result<(), CliError> {
@@ -113,38 +122,28 @@ pub fn run(command: SignInsCommand, remote: &Remote, out: &Printer) -> Result<()
             id,
             revoke_keys,
             remove_data,
-            ..
+            flags,
         } => {
-            let answer = remote.json(&end_request(&id, revoke_keys, remove_data))?;
-            out.report(&answer, |answer| {
-                with_still_used(format!("ended sign-in {}", printable(&id)), answer)
-            })
-        }
-    }
-}
-
-pub fn with_still_used(done: String, answer: &Value) -> String {
-    let list = |value: &Value, key: &str| value[key].as_array().cloned().unwrap_or_default();
-    let text = |value: &Value, key: &str| printable(value[key].as_str().unwrap_or_default());
-    let mut lines = vec![done];
-    for vendor in list(answer, "data") {
-        for user in list(&vendor, "still_used_by") {
-            let signed_in = user["signed_in"].as_bool() == Some(true);
-            let how = match (signed_in, user["keys"].as_u64().unwrap_or(0)) {
-                (true, 0) => "signed in".to_string(),
-                (true, 1) => "signed in, and 1 key it made".to_string(),
-                (true, keys) => format!("signed in, and {keys} keys it made"),
-                (false, 1) => "1 key it made".to_string(),
-                (false, keys) => format!("{keys} keys it made"),
+            let ask = Ask {
+                id: &id,
+                revoke_keys,
+                remove_data,
             };
-            lines.push(format!(
-                "{} was also used by {} ({how})",
-                text(&vendor, "vendor"),
-                text(&user, "name"),
-            ));
+            ending::end(
+                &Ending {
+                    remove_data,
+                    flags: &flags,
+                    command: "marfa sign-ins end",
+                },
+                |dry_run, confirm| end_request(&ask, dry_run, confirm),
+                remote,
+                out,
+                |answer| {
+                    ending::with_still_used(format!("ended sign-in {}", printable(&id)), answer)
+                },
+            )
         }
     }
-    lines.join("\n")
 }
 
 fn chosen(answer: &Value, kinds: &[Kind], keep: &[String]) -> Vec<String> {
@@ -258,7 +257,12 @@ fn end_chosen(kinds: &[Kind], keep: &[String], remote: &Remote) -> Result<Outcom
         failed: Vec::new(),
     };
     for id in found {
-        match remote.json(&end_request(&id, false, false)) {
+        let ask = Ask {
+            id: &id,
+            revoke_keys: false,
+            remove_data: false,
+        };
+        match remote.json(&end_request(&ask, false, None)) {
             Ok(_) => outcome.ended.push(id),
             Err(error) if is_already_ended(&error) => outcome.ended.push(id),
             Err(error) => outcome.failed.push((id, error)),
@@ -312,24 +316,6 @@ fn listing(answer: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_removal_names_each_other_user_of_the_data_it_removed() {
-        let used = |name: &str, signed_in: bool, keys: u64| json!({ "client_id": name, "name": name, "signed_in": signed_in, "keys": keys });
-        let answer = json!({ "ok": true, "data": [
-            { "vendor": "app.acme", "still_used_by": [used("Desk", true, 0), used("Old", false, 2)] },
-            { "vendor": "app.alone", "still_used_by": [] },
-        ] });
-        assert_eq!(
-            with_still_used("done".to_string(), &answer),
-            "done\napp.acme was also used by Desk (signed in)\n\
-             app.acme was also used by Old (2 keys it made)"
-        );
-        assert_eq!(
-            with_still_used("done".to_string(), &json!({ "ok": true })),
-            "done"
-        );
-    }
 
     #[test]
     fn a_listing_names_each_sign_in_on_a_line() {
@@ -466,17 +452,22 @@ mod tests {
         assert_eq!(rename.method, Method::Patch);
         assert_eq!(rename.segments, ["owner", "sign-ins", "g1"]);
         assert_eq!(rename.body, Body::Json(json!({ "name": "Work laptop" })));
-        let end = end_request("g1", false, false);
+        let ask = |revoke_keys, remove_data| Ask {
+            id: "g1",
+            revoke_keys,
+            remove_data,
+        };
+        let end = end_request(&ask(false, false), false, None);
         assert_eq!(end.method, Method::Delete);
         assert_eq!(end.segments, ["owner", "sign-ins", "g1"]);
         assert_eq!(end.body, Body::None);
         assert!(end.query.is_empty());
-        let with_keys = end_request("g1", true, false);
+        let with_keys = end_request(&ask(true, false), false, None);
         assert_eq!(
             with_keys.query,
             [("revoke_keys".to_string(), "true".to_string())]
         );
-        let with_data = end_request("g1", false, true);
+        let with_data = end_request(&ask(false, true), false, None);
         assert_eq!(
             with_data.query,
             [("remove_data".to_string(), "true".to_string())]

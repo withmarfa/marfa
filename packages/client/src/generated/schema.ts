@@ -11483,6 +11483,82 @@ export interface components {
             /** @description With `remove_data` `true`, each namespace the app holds, whose data was removed. Left out otherwise. */
             data?: components["schemas"]["RemovedVendorData"][];
         };
+        /** @description A vendor's data that ending an app would delete, with the sign-ins that still use it. */
+        EndingVendorData: {
+            /**
+             * @description The `app.<vendor>` namespace.
+             * @example app.acme
+             */
+            vendor: string;
+            /**
+             * @description The OAuth client ID of the app that holds the namespace.
+             * @example 01a1011f-4028-7e88-81e8-f1bbcd88f1b8
+             */
+            client_id: string | null;
+            /** @description Each type under the namespace, with its items counted by state. */
+            types: components["schemas"]["AppVendorDataType"][];
+            /** @description How many items the namespace holds in every state. */
+            items: number;
+            /** @description How many links the removal deletes between the namespace's items and items it keeps. Those items stay. A link made, changed or removed since makes the `confirm` stale. */
+            links: number;
+            /** @description Each other sign-in of the app that uses the namespace. Empty when there is none. */
+            still_used_by: components["schemas"]["VendorUser"][];
+        };
+        /** @description What ending a sign-in would end and delete. Nothing has ended. */
+        EndingPreview: {
+            /**
+             * @description What the ID names.
+             * @enum {string}
+             */
+            kind: "browser" | "app" | "key";
+            sign_in: components["schemas"]["SignIn"] & unknown;
+            /** @description For an app, what it was approved for. */
+            scopes?: string[];
+            /** @description For an app, its webhooks, which are deleted with it. */
+            webhooks?: components["schemas"]["EndingWebhook"][];
+            /** @description For an app, with `remove_data` `true`, every webhook that ending deletes because it names a type of the namespaces being deleted, whoever made it. It includes the app's own webhooks that name those types. A change to one makes the `confirm` stale. */
+            webhooks_dropped?: components["schemas"]["EndingWebhook"][];
+            /** @description For an app, with `revoke_keys` `true`, the keys that are revoked with it. */
+            keys?: components["schemas"]["EndingKey"][];
+            /** @description For an app, without `revoke_keys`, how many keys it made, which keep working. */
+            keys_kept?: number;
+            /** @description For an app, with `remove_data` `true`, each namespace it holds. */
+            data?: components["schemas"]["EndingVendorData"][];
+            /** @description For an app, how many token chains end with it. The count is of now: the app refreshes them as it works. */
+            token_chains?: number;
+            /** @description For an app, whether ending it ends the credential that made this request. */
+            ends_this_connection?: boolean;
+            /** @description Send it as `confirm` with the same `revoke_keys` and `remove_data` to end only what this answer shows. */
+            confirm: string;
+        };
+        /** @description A webhook that ending an app deletes, or that deleting its data deletes. */
+        EndingWebhook: {
+            /**
+             * @description Unique identifier for the webhook.
+             * @example 01a1011f-4028-7e88-81e8-f1bbcd88f1b8
+             */
+            id: string;
+            /** @description Where Marfa sends the events. */
+            url: string;
+            /** @description The events Marfa sends, such as `item.created`. */
+            events: string[];
+            /** @description The type, with its subtypes, or the pattern whose item events Marfa sends, or `null` for every type. */
+            type_filter: string | null;
+            /** @description Whether Marfa sends events. */
+            active: boolean;
+        };
+        /** @description An API key that ending an app with `revoke_keys` revokes. */
+        EndingKey: {
+            /**
+             * @description Unique identifier for the key.
+             * @example 01a1011f-4028-7e88-81e8-f1bbcd88f1b8
+             */
+            id: string;
+            /** @description The key's label. */
+            label: string;
+            /** @description The key's own source. */
+            source: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -42167,8 +42243,12 @@ export interface operations {
             query?: {
                 /** @description Also revoke every key the app minted, and every key those keys minted, but an owner's key (`owner_key`). Omitting it, or `false`, leaves them working. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. `false` or omitted keeps them. */
                 remove_data?: boolean;
+                /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
+                dry_run?: boolean;
+                /** @description The `confirm` a dry run returned, sent with the same `revoke_keys` and `remove_data`. If what it showed has changed, nothing ends and the answer is `409 confirmation_stale`. Not with `dry_run`. */
+                confirm?: string;
             };
             header?: never;
             path: {
@@ -42179,7 +42259,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. The app's grant is revoked. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. */
+            /** @description Returns `ok: true`. The app's grant is revoked. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. With `dry_run` `true`, returns what ending would end and delete instead, and nothing ends. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -42205,11 +42285,11 @@ export interface operations {
                      *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["SignInEnded"];
+                    "application/json": components["schemas"]["SignInEnded"] | components["schemas"]["EndingPreview"];
                 };
             };
             /**
-             * @description - `validation_error`: the query has a parameter this endpoint doesn't take, or `revoke_keys` or `remove_data` is neither `true` nor `false`, or is named more than once. Nothing is revoked.
+             * @description - `validation_error`: the query has a parameter this endpoint doesn't take, `revoke_keys`, `remove_data` or `dry_run` isn't `true` or `false` or is named twice, or `confirm` is empty or comes with `dry_run`. Nothing is revoked.
              *     - `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing is revoked; delete them first with `DELETE /app-vendors/{vendor}/data`.
              */
             400: {
@@ -42263,8 +42343,11 @@ export interface operations {
                 };
             };
             /**
-             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types. Nothing is revoked.
-             *     - `type_has_subtypes`: with `remove_data`, a type outside the app's namespaces inherits from one of its types. Nothing is revoked.
+             * @description - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
+             *     - `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.
+             *
+             *     Nothing is revoked.
              */
             409: {
                 headers: {
@@ -42274,7 +42357,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TypeHasSubtypesOrTypeInUseRefusal"];
+                    "application/json": components["schemas"]["TypeHasSubtypesOrTypeInUseRefusal"] | components["schemas"]["ConfirmationStaleRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */
@@ -44835,8 +44918,12 @@ export interface operations {
             query?: {
                 /** @description For an app, also revoke every key it minted but an owner's key (`owner_key`), as its `minted_by` entries show. Only an app takes it. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. `false` or omitted keeps them. */
                 remove_data?: boolean;
+                /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
+                dry_run?: boolean;
+                /** @description The `confirm` a dry run returned, sent with the same `revoke_keys` and `remove_data`. If what it showed has changed, nothing ends and the answer is `409 confirmation_stale`. Not with `dry_run`. */
+                confirm?: string;
             };
             header?: {
                 /** @description The ID of the instance you expect, as `GET /` returns it. If another instance answers at this address, Marfa returns `409 instance_changed` and doesn't write. Leave it out to send the request to whichever instance answers. */
@@ -44850,7 +44937,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns `ok: true`. The sign-in has ended. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. */
+            /** @description Returns `ok: true`. The sign-in has ended. With `remove_data` `true`, also returns `data`: each namespace whose data was removed, and the other sign-ins that used it. With `dry_run` `true`, returns what ending would end and delete instead, and nothing ends. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -44876,11 +44963,11 @@ export interface operations {
                      *       ]
                      *     }
                      */
-                    "application/json": components["schemas"]["SignInEnded"];
+                    "application/json": components["schemas"]["SignInEnded"] | components["schemas"]["EndingPreview"];
                 };
             };
             /**
-             * @description - `validation_error`: `revoke_keys` or `remove_data` is neither `true` nor `false`, or is named more than once, or it is `true` and the ID names a browser or a key. Nothing ends.
+             * @description - `validation_error`: `revoke_keys`, `remove_data` or `dry_run` isn't `true` or `false` or is named twice, either of the first two is `true` for a browser or a key, or `confirm` is empty or comes with `dry_run`. Nothing ends.
              *     - `bulk_cap_exceeded`: with `remove_data`, the app holds more than 1,000 items. Nothing ends; delete them first with `DELETE /app-vendors/{vendor}/data`.
              */
             400: {
@@ -44934,9 +45021,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
-             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or column outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
+             *     - `confirmation_stale`: `confirm` no longer matches what would end, `revoke_keys` or `remove_data`.
              *
              *     Nothing ends.
              */
@@ -44948,7 +45036,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"];
+                    "application/json": components["schemas"]["InstanceChangedOrTypeHasSubtypesOrTypeInUseRefusal"] | components["schemas"]["ConfirmationStaleRefusal"];
                 };
             };
             /** @description `contract_mismatch`: `X-Marfa-Contract` names another contract version than this instance speaks, or is not a whole number. Nothing was done. */

@@ -22,6 +22,9 @@ import {
 } from "../../utils/mcp.js";
 import { instanceIdOf, itemLinks } from "../../utils/item-links.js";
 import { expectMatchesSchema } from "../../utils/openapi.js";
+import { withStreamAtCursor } from "../../utils/stream.js";
+import { collectToSentinel, writeSentinel } from "../../utils/sentinel.js";
+import { announces } from "../../utils/stream-tap.js";
 
 // Boots a server of its own: the owner's view is the whole instance.
 let server: FreshServer;
@@ -969,6 +972,141 @@ describe("an app's hidden data over MCP", () => {
     expect(await grantListed(signed.app)).toBe(true);
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
   });
+
+  it("refuses a marfa_end_sign_in preview with remove_data at once, as the confirmed call would be refused, and gives a confirmation without it", async () => {
+    const { vendor, signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    const noSchema = await mint(
+      ["grants.manage", "sign_ins.manage", "items.purge"],
+      { [`${vendor}.*`]: "write" },
+    );
+    const person = await mint(["webhooks.manage"], { "app.*": "read" });
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    const lacking = await connectMcp(
+      server.apiUrl,
+      noSchema,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const withHook = async () => {
+        const hook = ok(
+          await answer(person, "/webhooks", {
+            method: "POST",
+            body: {
+              url: "http://receiver.invalid/mcp-preview",
+              events: ["item.created"],
+              type_filter: `${vendor}.cache`,
+            },
+          }),
+          201,
+        );
+        return hook.id as string;
+      };
+      const hook = await withHook();
+      const asked = { id: grant.id, remove_data: true };
+      const byHook = toolError(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect(byHook.code).toBe("type_in_use");
+      expect(byHook.confirm).toBeUndefined();
+      const byScope = toolError(
+        await callTool(lacking, "marfa_end_sign_in", asked),
+      );
+      expect(byScope.code).toBe("forbidden");
+      expect(byScope.confirm).toBeUndefined();
+
+      // The witnesses: without remove_data the preview gives a confirmation,
+      // and with the webhook gone, the one with the key lacking schema.write
+      // is the refusal left.
+      const kept = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", { id: grant.id }),
+      );
+      expect(typeof kept.confirm).toBe("string");
+      ok(await answer(person, `/webhooks/${hook}`, { method: "DELETE" }));
+      const free = toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect(typeof free.confirm).toBe("string");
+      expect(
+        toolError(await callTool(lacking, "marfa_end_sign_in", asked)).code,
+      ).toBe("forbidden");
+    } finally {
+      await lacking.close();
+      await mcp.close();
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+  });
+
+  it("names a webhook one of the app's keys made on its types in a marfa_end_sign_in preview, and refuses a confirmation given before it", async () => {
+    const { vendor, signed, items } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const grant = await grantOf(signed.app);
+    const key = ok(
+      await answer(signed.token, "/keys", {
+        method: "POST",
+        body: {
+          label: "hooks",
+          source: `hooks-${randomUUID().slice(0, 8)}`,
+          type_permissions: { [`${vendor}.*`]: "read" },
+          permissions: ["webhooks.manage"],
+        },
+      }),
+      201,
+    ).key as string;
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const asked = { id: grant.id, remove_data: true };
+      const before = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", asked),
+      );
+      expect(before.webhooks_dropped).toEqual([]);
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: "http://receiver.invalid/app-key-mcp",
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      const shown = toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect(shown.webhooks).toEqual([]);
+      expect(shown.webhooks_dropped).toEqual([
+        expect.objectContaining({ id: hook.id }),
+      ]);
+      const stale = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: before.confirm as string,
+        }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      // The witness: the confirmation that names the webhook ends the app.
+      const ended = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: shown.confirm as string,
+        }),
+      );
+      expect(ended.ended).toBe(true);
+    } finally {
+      await mcp.close();
+    }
+  });
 });
 
 async function appWithOwnTable(): Promise<{
@@ -1134,9 +1272,12 @@ describe("a vendor's data and the caller's type map", () => {
 
   it("refuses a removal that would delete types to a key without schema.write before it removes anything", async () => {
     const { vendor, items, types } = await appWithData();
-    const noSchema = await mint(["grants.manage", "items.purge"], {
-      [`${vendor}.*`]: "write",
-    });
+    const noSchema = await mint(
+      ["grants.manage", "sign_ins.manage", "items.purge"],
+      {
+        [`${vendor}.*`]: "write",
+      },
+    );
     const error = refused(await removeData(noSchema, vendor), 403);
     expect(error.details?.required_scope).toBe("schema.write");
     expect(ids(await dataOf(owner, vendor))).toEqual(items);
@@ -1551,5 +1692,903 @@ describe("an app's hidden data over MCP above one removal", () => {
       await mcp.close();
     }
     expect(await grantListed(signed.app)).toBe(true);
+  });
+});
+
+const DOORS = ["/grants", "/owner/sign-ins"] as const;
+
+interface Preview {
+  kind: string;
+  sign_in: { id: string };
+  scopes: string[];
+  webhooks: unknown[];
+  webhooks_dropped?: Array<{ id: string; type_filter: string | null }>;
+  keys?: Array<{ id: string }>;
+  keys_kept?: number;
+  data?: Array<{
+    vendor: string;
+    items: number;
+    links: number;
+    types: Array<{ type: string }>;
+    still_used_by: unknown[];
+  }>;
+  token_chains: number;
+  ends_this_connection: boolean;
+  confirm: string;
+}
+
+const dry = (id: string, query = "") =>
+  `/${id}?dry_run=true${query === "" ? "" : `&${query}`}`;
+
+async function auditCount(action: string, resource: string): Promise<number> {
+  const auditor = await mint(["audit.read"]);
+  const page = ok(await answer(auditor, `/audit?action=${action}&limit=200`));
+  return (page.data as Array<{ resource_id: string }>).filter(
+    (row) => row.resource_id === resource,
+  ).length;
+}
+
+describe("previewing the end of an app over HTTP", () => {
+  it("answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it", async ({
+    signal,
+  }) => {
+    // Every event after the stream's cursor is the sentinel's, or the real end's.
+    const watcher = await mint([], { "app.*": "read", "core.*": "write" });
+    const eventsAround = async (call: () => Promise<Answer>) =>
+      withStreamAtCursor(server.apiUrl, watcher, { signal }, async (stream) => {
+        const got = await call();
+        const sentinel = await writeSentinel(server.apiUrl, watcher);
+        const { events } = await collectToSentinel(stream, sentinel, signal);
+        return {
+          got,
+          others: events.filter(
+            (event) =>
+              event.event !== "stream_live" && !announces(sentinel)(event),
+          ),
+        };
+      });
+    for (const door of DOORS) {
+      const { vendor, signed, items, types } = await appWithData();
+      const grant = await grantOf(signed.app);
+      const url = `${door}${dry(grant.id, "remove_data=true")}`;
+      const previewed = await eventsAround(() =>
+        answer(owner, url, { method: "DELETE" }),
+      );
+      expect(previewed.others).toEqual([]);
+      const body = ok(previewed.got);
+      await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
+      const preview = body as unknown as Preview;
+      expect(preview.kind).toBe("app");
+      expect(preview.sign_in.id).toBe(grant.id);
+      expect(preview.data).toEqual([
+        {
+          vendor,
+          client_id: signed.app.clientId,
+          items: items.length,
+          links: 0,
+          types: types.map((type) => ({
+            type,
+            active: expect.any(Number),
+            archived: expect.any(Number),
+            trashed: expect.any(Number),
+          })),
+          still_used_by: [],
+        },
+      ]);
+      expect(preview.keys_kept).toBe(0);
+      expect(typeof preview.confirm).toBe("string");
+      expect(body.ok).toBeUndefined();
+
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+      for (const type of types) expect(await typeExists(type)).toBe(true);
+      expect(await auditCount("auth.grant.revoked", signed.app.clientId)).toBe(
+        0,
+      );
+
+      // The witness: the same call without dry_run puts events on the stream.
+      const real = await eventsAround(() =>
+        answer(owner, `${door}/${grant.id}?remove_data=true`, {
+          method: "DELETE",
+        }),
+      );
+      expect(ok(real.got).ok).toBe(true);
+      expect(real.others.map((event) => event.event)).toContain("item.purged");
+      expect(await grantListed(signed.app)).toBe(false);
+      expect((await dataOf(owner, vendor)).data).toEqual([]);
+      expect(await auditCount("auth.grant.revoked", signed.app.clientId)).toBe(
+        1,
+      );
+    }
+  });
+
+  it("answers what marfa_end_sign_in previews for the same app, with and without revoke_keys, and names an app with no data", async () => {
+    const base = freshVendor();
+    const signed = await signedIn(`${REGISTERS} keys.mint`);
+    for (const vendor of [`${base}a`, `${base}b`]) {
+      await registerType(signed.token, `${vendor}.setting`);
+      await createItem(signed.token, `${vendor}.setting`, vendor);
+    }
+    ok(
+      await answer(signed.token, "/keys", {
+        method: "POST",
+        body: {
+          label: "app-made",
+          source: `app-made-${randomUUID().slice(0, 8)}`,
+          type_permissions: {},
+          permissions: [],
+        },
+      }),
+      201,
+    );
+    const bare = await signedIn(REGISTERS);
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      for (const app of [signed.app, bare.app]) {
+        const grant = await grantOf(app);
+        for (const query of [
+          "",
+          "revoke_keys=true",
+          "remove_data=true",
+          "revoke_keys=true&remove_data=true",
+        ]) {
+          const asked = {
+            id: grant.id,
+            revoke_keys: query.includes("revoke_keys"),
+            remove_data: query.includes("remove_data"),
+          };
+          const seen = toolResult(
+            await callTool(mcp, "marfa_end_sign_in", asked),
+          );
+          for (const door of DOORS) {
+            const over = ok(
+              await answer(owner, `${door}${dry(grant.id, query)}`, {
+                method: "DELETE",
+              }),
+            );
+            const pick = (from: Record<string, unknown>) =>
+              Object.fromEntries(
+                [
+                  "kind",
+                  "sign_in",
+                  "scopes",
+                  "webhooks",
+                  "keys",
+                  "keys_kept",
+                  "data",
+                  "token_chains",
+                  "ends_this_connection",
+                ].map((name) => [name, from[name]]),
+              );
+            expect(pick(over), `${door} ${query}`).toEqual(pick(seen));
+          }
+        }
+      }
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items } = await appWithData();
+      const grant = await grantOf(signed.app);
+      const url = `${door}/${grant.id}`;
+      const keptOnly = ok(
+        await answer(owner, `${door}${dry(grant.id)}`, { method: "DELETE" }),
+      ) as unknown as Preview;
+      const shown = ok(
+        await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+          method: "DELETE",
+        }),
+      ) as unknown as Preview;
+
+      for (const [query, confirm] of [
+        ["remove_data=true", keptOnly.confirm],
+        ["", shown.confirm],
+        ["revoke_keys=true&remove_data=true", shown.confirm],
+        ["remove_data=true", "not-a-digest"],
+      ] as const) {
+        const stale = refused(
+          await answer(
+            owner,
+            `${url}?${query === "" ? "" : `${query}&`}confirm=${confirm}`,
+            { method: "DELETE" },
+          ),
+          409,
+        );
+        expect(stale.code).toBe("confirmation_stale");
+      }
+      await createItem(signed.token, `${vendor}.setting`, "written since");
+      const changed = refused(
+        await answer(
+          owner,
+          `${url}?remove_data=true&confirm=${shown.confirm}`,
+          {
+            method: "DELETE",
+          },
+        ),
+        409,
+      );
+      expect(changed.code).toBe("confirmation_stale");
+      expect(await grantListed(signed.app)).toBe(true);
+      expect((await dataOf(owner, vendor)).data.length).toBe(items.length + 1);
+
+      const again = ok(
+        await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+          method: "DELETE",
+        }),
+      ) as unknown as Preview;
+      const ended = ok(
+        await answer(
+          owner,
+          `${url}?remove_data=true&confirm=${again.confirm}`,
+          {
+            method: "DELETE",
+          },
+        ),
+      );
+      expect(ended.ok).toBe(true);
+      expect(await grantListed(signed.app)).toBe(false);
+      expect((await dataOf(owner, vendor)).data).toEqual([]);
+    }
+  });
+
+  it("refuses a dry run with a confirm or a dry_run that is neither true nor false or is named twice, 400, and ends nothing", async () => {
+    const { vendor, signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    for (const door of DOORS) {
+      for (const query of [
+        "dry_run=true&confirm=x",
+        "dry_run=yes",
+        "dry_run=1",
+        "dry_run=true&dry_run=true",
+        "dry_run=false&dry_run=true",
+        "confirm=a&confirm=b",
+        "confirm=",
+      ]) {
+        const error = refused(
+          await answer(owner, `${door}/${grant.id}?${query}`, {
+            method: "DELETE",
+          }),
+          400,
+        );
+        expect(error.code, query).toBe("validation_error");
+      }
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+  });
+
+  it("refuses a dry run as the call itself is refused, and previews a browser and a key at the door that ends them", async () => {
+    const { vendor, signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    const noPurge = await mint(["grants.manage", "sign_ins.manage"], {
+      "app.*": "write",
+    });
+    const noSchema = await mint(["grants.manage", "items.purge"], {
+      [`${vendor}.*`]: "write",
+    });
+    const blind = await mint([
+      "grants.manage",
+      "sign_ins.manage",
+      "items.purge",
+      "schema.write",
+    ]);
+    const manager = await signedIn("grants.manage items.purge");
+    const asks = `remove_data=true&dry_run=true`;
+    for (const door of DOORS) {
+      const at = `${door}/${grant.id}?${asks}`;
+      const real = at.replace("&dry_run=true", "");
+      for (const [credential, status, code] of [
+        [noPurge, 403, "forbidden"],
+        [blind, 403, "type_not_permitted"],
+        [manager.token, 403, "forbidden"],
+      ] as const) {
+        if (door === "/owner/sign-ins" && credential === manager.token)
+          continue;
+        const error = refused(
+          await answer(credential, at, { method: "DELETE" }),
+          status,
+        );
+        expect(error.code).toBe(code);
+        expect(
+          refused(await answer(credential, real, { method: "DELETE" }), status)
+            .code,
+        ).toBe(code);
+      }
+    }
+    expect(
+      refused(
+        await answer(noSchema, `/grants/${grant.id}?${asks}`, {
+          method: "DELETE",
+        }),
+        403,
+      ).details?.required_scope,
+    ).toBe("schema.write");
+    expect(
+      refused(
+        await answer(owner, `/grants/missing?${asks}`, { method: "DELETE" }),
+        404,
+      ).code,
+    ).toBe("grant_not_found");
+    expect(
+      refused(
+        await answer(owner, `/owner/sign-ins/missing?${asks}`, {
+          method: "DELETE",
+        }),
+        404,
+      ).code,
+    ).toBe("sign_in_not_found");
+    expect(await grantListed(signed.app)).toBe(true);
+    expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+    const listing = ok(await answer(owner, "/owner/sign-ins")) as {
+      data: Array<{ id: string; kind: string }>;
+    };
+    const browser = listing.data.find((row) => row.kind === "browser")!;
+    const minted = await controlRequest(server.controlSocket, "/keys", {
+      method: "POST",
+      body: {
+        label: "to end",
+        source: `to-end-${randomUUID().slice(0, 8)}`,
+        permissions: [],
+        type_permissions: {},
+      },
+    });
+    const keyId = (minted.body as { id: string }).id;
+    for (const [id, kind] of [
+      [browser.id, "browser"],
+      [keyId, "key"],
+    ] as const) {
+      const shown = ok(
+        await answer(owner, `/owner/sign-ins${dry(id)}`, { method: "DELETE" }),
+      ) as unknown as Preview;
+      expect(shown.kind).toBe(kind);
+      expect(shown.sign_in.id).toBe(id);
+      expect(typeof shown.confirm).toBe("string");
+      for (const query of ["remove_data=true", "revoke_keys=true"]) {
+        const preview = refused(
+          await answer(owner, `/owner/sign-ins${dry(id, query)}`, {
+            method: "DELETE",
+          }),
+          400,
+        );
+        expect(preview.code).toBe("validation_error");
+        const call = refused(
+          await answer(owner, `/owner/sign-ins/${id}?${query}`, {
+            method: "DELETE",
+          }),
+          400,
+        );
+        expect(preview).toEqual(call);
+      }
+      expect(
+        refused(
+          await answer(owner, `/grants${dry(id)}`, { method: "DELETE" }),
+          404,
+        ).code,
+      ).toBe("grant_not_found");
+    }
+    expect(
+      (await answer(minted.body.key as string, "/keys/current")).status,
+    ).toBe(200);
+    expect(
+      (await answer(owner, `/owner/sign-ins/${keyId}`, { method: "DELETE" }))
+        .status,
+    ).toBe(200);
+  });
+
+  it("names a webhook one of the app's keys made on the app's types, and refuses a confirm given before it", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items } = await appWithData(
+        `${REGISTERS} keys.mint webhooks.manage`,
+      );
+      const grant = await grantOf(signed.app);
+      const key = ok(
+        await answer(signed.token, "/keys", {
+          method: "POST",
+          body: {
+            label: "hooks",
+            source: `hooks-${randomUUID().slice(0, 8)}`,
+            type_permissions: { [`${vendor}.*`]: "read" },
+            permissions: ["webhooks.manage"],
+          },
+        }),
+        201,
+      ).key as string;
+      const previewed = async () => {
+        const body = ok(
+          await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+            method: "DELETE",
+          }),
+        );
+        await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
+        return body as unknown as Preview;
+      };
+      const before = await previewed();
+      expect(before.webhooks_dropped).toEqual([]);
+      const without = ok(
+        await answer(owner, `${door}${dry(grant.id)}`, { method: "DELETE" }),
+      ) as unknown as Preview;
+      expect(without.webhooks_dropped).toBeUndefined();
+
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: "http://receiver.invalid/app-key",
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      const hooked = async () =>
+        (ok(await answer(key, "/webhooks")).data as Array<{ id: string }>).some(
+          (one) => one.id === hook.id,
+        );
+
+      const shown = await previewed();
+      expect(shown.webhooks).toEqual([]);
+      expect(shown.webhooks_dropped).toEqual([
+        expect.objectContaining({
+          id: hook.id,
+          type_filter: `${vendor}.setting`,
+        }),
+      ]);
+      expect(shown.confirm).not.toBe(before.confirm);
+
+      const stale = refused(
+        await answer(
+          owner,
+          `${door}/${grant.id}?remove_data=true&confirm=${before.confirm}`,
+          { method: "DELETE" },
+        ),
+        409,
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await hooked()).toBe(true);
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      // The witness: the confirm that names the webhook ends the app and drops it.
+      ok(
+        await answer(
+          owner,
+          `${door}/${grant.id}?remove_data=true&confirm=${shown.confirm}`,
+          { method: "DELETE" },
+        ),
+      );
+      expect(await hooked()).toBe(false);
+      expect(await grantListed(signed.app)).toBe(false);
+    }
+  });
+
+  it("refuses at one point whatever the door: the cap first, then the type another credential's webhook names", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    await registerType(signed.token, `${vendor}.setting`);
+    await manyItems(signed.token, `${vendor}.setting`, BIG);
+    const person = await mint(["webhooks.manage"], { "app.*": "read" });
+    ok(
+      await answer(person, "/webhooks", {
+        method: "POST",
+        body: {
+          url: "http://receiver.invalid/order",
+          events: ["item.created"],
+          type_filter: `${vendor}.setting`,
+        },
+      }),
+      201,
+    );
+    const grant = await grantOf(signed.app);
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      for (const door of DOORS) {
+        for (const query of [
+          `${dry(grant.id, "remove_data=true")}`,
+          `/${grant.id}?remove_data=true`,
+          `/${grant.id}?remove_data=true&confirm=anything`,
+        ]) {
+          const error = refused(
+            await answer(owner, `${door}${query}`, { method: "DELETE" }),
+            400,
+          );
+          expect(error.code, `${door}${query}`).toBe("bulk_cap_exceeded");
+        }
+      }
+      const over = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          id: grant.id,
+          remove_data: true,
+        }),
+      );
+      expect(over.code).toBe("bulk_cap_exceeded");
+    } finally {
+      await mcp.close();
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+
+    // The witness: below the cap the same webhook is what refuses, at every door.
+    const small = await appWithData();
+    ok(
+      await answer(person, "/webhooks", {
+        method: "POST",
+        body: {
+          url: "http://receiver.invalid/order-small",
+          events: ["item.created"],
+          type_filter: `${small.vendor}.setting`,
+        },
+      }),
+      201,
+    );
+    const smallGrant = await grantOf(small.signed.app);
+    for (const door of DOORS) {
+      for (const query of [
+        dry(smallGrant.id, "remove_data=true"),
+        `/${smallGrant.id}?remove_data=true`,
+      ]) {
+        const error = refused(
+          await answer(owner, `${door}${query}`, { method: "DELETE" }),
+          409,
+        );
+        expect(error.code, `${door}${query}`).toBe("type_in_use");
+      }
+    }
+  });
+
+  it("refuses a dry run with remove_data while the app holds more than 1,000 items, and ends nothing", async () => {
+    const vendor = freshVendor();
+    const signed = await signedIn(REGISTERS);
+    await registerType(signed.token, `${vendor}.setting`);
+    await manyItems(signed.token, `${vendor}.setting`, BIG);
+    const grant = await grantOf(signed.app);
+    for (const door of DOORS) {
+      // The witness: without remove_data the same dry run answers.
+      ok(await answer(owner, `${door}${dry(grant.id)}`, { method: "DELETE" }));
+      const error = refused(
+        await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+          method: "DELETE",
+        }),
+        400,
+      );
+      expect(error.code).toBe("bulk_cap_exceeded");
+      expect(error.details?.cap).toBe(1_000);
+    }
+    expect(await grantListed(signed.app)).toBe(true);
+  });
+});
+
+async function hookKey(signed: Signed, vendor: string): Promise<string> {
+  return ok(
+    await answer(signed.token, "/keys", {
+      method: "POST",
+      body: {
+        label: "hooks",
+        source: `hooks-${randomUUID().slice(0, 8)}`,
+        type_permissions: { [`${vendor}.*`]: "read" },
+        permissions: ["webhooks.manage"],
+      },
+    }),
+    201,
+  ).key as string;
+}
+
+async function personWithNote(): Promise<{ person: string; note: string }> {
+  const person = await mint(
+    [],
+    { "core.note": "write", "app.*": "write" },
+    { about: "write" },
+  );
+  return { person, note: await createItem(person, "core.note", "about it") };
+}
+
+async function link(person: string, from: string, to: string): Promise<string> {
+  const made = ok(
+    await answer(person, "/edges", {
+      method: "POST",
+      body: { from_id: from, to_id: to, edge_type: "about" },
+    }),
+    201,
+  );
+  return (made.edge as { id: string }).id;
+}
+
+async function linked(person: string, edge: string): Promise<boolean> {
+  return (await answer(person, `/edges/${edge}`)).status === 200;
+}
+
+describe("the links and webhooks an app's data removal deletes", () => {
+  it("counts the links between the app's items and other items in the dry run, and refuses a confirm given before one was made or removed", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items } = await appWithData();
+      const grant = await grantOf(signed.app);
+      const { person, note } = await personWithNote();
+      const previewed = async () => {
+        const body = ok(
+          await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+            method: "DELETE",
+          }),
+        );
+        await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
+        return body as unknown as Preview;
+      };
+      const confirmed = (confirm: string) =>
+        answer(
+          owner,
+          `${door}/${grant.id}?remove_data=true&confirm=${confirm}`,
+          { method: "DELETE" },
+        );
+      const before = await previewed();
+      expect(before.data![0]!.links).toBe(0);
+
+      // A link between two of the app's own items goes with them and is not counted.
+      await link(person, items[0]!, items[1]!);
+      expect((await previewed()).data![0]!.links).toBe(0);
+
+      const edge = await link(person, note, items[0]!);
+      const shown = await previewed();
+      expect(shown.data![0]!.links).toBe(1);
+      expect(shown.confirm).not.toBe(before.confirm);
+
+      const stale = refused(await confirmed(before.confirm), 409);
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await linked(person, edge)).toBe(true);
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      ok(await answer(person, `/edges/${edge}`, { method: "DELETE" }));
+      const gone = refused(await confirmed(shown.confirm), 409);
+      expect(gone.code).toBe("confirmation_stale");
+      expect(await grantListed(signed.app)).toBe(true);
+
+      // The witness: a confirm that names the link ends the app, drops the link and keeps the note.
+      const again = await link(person, note, items[0]!);
+      const named = await previewed();
+      expect(named.data![0]!.links).toBe(1);
+      ok(await confirmed(named.confirm));
+      expect(await linked(person, again)).toBe(false);
+      expect((await answer(person, `/items/${note}`)).status).toBe(200);
+      expect(await grantListed(signed.app)).toBe(false);
+    }
+  });
+
+  it("counts the links in a marfa_end_sign_in preview and refuses a confirmation given before one was made", async () => {
+    const { signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    const { person, note } = await personWithNote();
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const asked = { id: grant.id, remove_data: true };
+      const before = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", asked),
+      );
+      expect((before.data as Array<{ links: number }>)[0]!.links).toBe(0);
+      const edge = await link(person, note, items[0]!);
+      const shown = toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect((shown.data as Array<{ links: number }>)[0]!.links).toBe(1);
+      const stale = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: before.confirm as string,
+        }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await linked(person, edge)).toBe(true);
+
+      // The witness: the confirmation that counts the link ends the app.
+      const ended = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: shown.confirm as string,
+        }),
+      );
+      expect(ended.ended).toBe(true);
+      expect(await linked(person, edge)).toBe(false);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("previews the webhooks and links a marfa_app_data removal deletes, and refuses a confirmation given before either was made", async () => {
+    const { vendor, signed, items } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const key = await hookKey(signed, vendor);
+    const { person, note } = await personWithNote();
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const preview = async () =>
+        toolResult(await callTool(mcp, "marfa_app_data", { vendor }));
+      const before = await preview();
+      expect(before.webhooks_dropped).toEqual([]);
+      expect(before.links).toBe(0);
+
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: "http://receiver.invalid/app-data-hook",
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      const hooked = await preview();
+      expect(hooked.webhooks_dropped).toEqual([
+        expect.objectContaining({ id: hook.id }),
+      ]);
+      expect(hooked.confirm).not.toBe(before.confirm);
+      const noHook = toolError(
+        await callTool(mcp, "marfa_app_data", {
+          vendor,
+          confirm: before.confirm as string,
+        }),
+      );
+      expect(noHook.code).toBe("confirmation_stale");
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      const edge = await link(person, note, items[0]!);
+      const shown = await preview();
+      expect(shown.links).toBe(1);
+      expect(shown.confirm).not.toBe(hooked.confirm);
+      const noLink = toolError(
+        await callTool(mcp, "marfa_app_data", {
+          vendor,
+          confirm: hooked.confirm as string,
+        }),
+      );
+      expect(noLink.code).toBe("confirmation_stale");
+      expect(await linked(person, edge)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      // The witness: the confirmation that names both removes the data, the webhook and the link.
+      const done = toolResult(
+        await callTool(mcp, "marfa_app_data", {
+          vendor,
+          confirm: shown.confirm as string,
+        }),
+      );
+      expect(done.removed_items).toBe(items.length);
+      expect(await linked(person, edge)).toBe(false);
+      expect(
+        (ok(await answer(key, "/webhooks")).data as Array<{ id: string }>).some(
+          (one) => one.id === hook.id,
+        ),
+      ).toBe(false);
+      expect((await answer(person, `/items/${note}`)).status).toBe(200);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("gives the webhooks a marfa_end_sign_in removal drops a share of the answer of their own, counting those that do not fit", async () => {
+    const { vendor, signed } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const grant = await grantOf(signed.app);
+    const long = "a".repeat(17_000);
+    ok(
+      await answer(signed.token, "/webhooks", {
+        method: "POST",
+        body: {
+          url: `https://hooks.example.com/${long}`,
+          events: ["item.created"],
+        },
+      }),
+      201,
+    );
+    ok(
+      await answer(signed.token, "/keys", {
+        method: "POST",
+        body: {
+          label: long,
+          source: `long-${randomUUID().slice(0, 8)}`,
+          permissions: [],
+        },
+      }),
+      201,
+    );
+    const key = await hookKey(signed, vendor);
+    const named = ok(
+      await answer(key, "/webhooks", {
+        method: "POST",
+        body: {
+          url: `http://receiver.invalid/${"b".repeat(3_000)}`,
+          events: ["item.created"],
+          type_filter: `${vendor}.setting`,
+        },
+      }),
+      201,
+    );
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const shown = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          id: grant.id,
+          revoke_keys: true,
+          remove_data: true,
+        }),
+      );
+      expect(shown.webhooks_dropped).toEqual([
+        expect.objectContaining({ id: named.id }),
+      ]);
+      expect(shown.webhooks_dropped_left_out).toBeUndefined();
+      expect(shown.webhooks_left_out).toBe(1);
+      expect(shown.keys_left_out).toBe(2);
+      expect(JSON.stringify(shown).length).toBeLessThan(40_000);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("fits the webhooks a marfa_app_data removal drops to the answer, counting those that do not fit", async () => {
+    const { vendor, signed } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const key = await hookKey(signed, vendor);
+    const made: string[] = [];
+    // Three URLs this long can't all fit the 40,000-character answer.
+    for (const letter of ["a", "b", "c"]) {
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: `http://receiver.invalid/${letter.repeat(17_000)}`,
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      made.push(hook.id as string);
+    }
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const shown = toolResult(
+        await callTool(mcp, "marfa_app_data", { vendor }),
+      );
+      const listed = shown.webhooks_dropped as Array<{ id: string }>;
+      expect(listed.length).toBeGreaterThan(0);
+      expect(listed.length + (shown.webhooks_dropped_left_out as number)).toBe(
+        made.length,
+      );
+      expect(listed.every((one) => made.includes(one.id))).toBe(true);
+      expect(JSON.stringify(shown).length).toBeLessThan(40_000);
+    } finally {
+      await mcp.close();
+    }
   });
 });

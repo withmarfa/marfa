@@ -5,6 +5,7 @@ use rusqlite::Transaction;
 use serde_json::{Value, json};
 
 use super::Visit;
+use super::ending::{self, Door};
 use super::owner::said_name;
 use super::session::{self, ENDED, Session};
 use crate::app::App;
@@ -155,12 +156,7 @@ fn to_end(tx: &Transaction<'_>, id: &str, ending: Ending, at: &str) -> Result<Na
     match Named::read(tx, id, at)? {
         Named::Nothing => Err(no_such_sign_in()),
         named @ Named::App(_) => Ok(named),
-        _ if ending.revoke_keys => Err(Refusal::validation(
-            "revoke_keys applies only to an app; this ID names a browser or a key.",
-        )),
-        _ if ending.remove_data => Err(Refusal::validation(
-            "remove_data applies only to an app; this ID names a browser or a key.",
-        )),
+        _ if ending.revoke_keys || ending.remove_data => Err(ending::only_an_app(ending)),
         named => Ok(named),
     }
 }
@@ -175,12 +171,16 @@ pub(crate) enum Held {
         shown: SignIn,
         consent: Box<Consent>,
     },
-    Key,
+    Key {
+        shown: SignIn,
+        key: Box<Key>,
+    },
 }
 
 pub(crate) fn held(
     tx: &Transaction<'_>,
     caller: &Caller,
+    door: Door,
     id: &str,
     at: &str,
     days: u64,
@@ -191,9 +191,17 @@ pub(crate) fn held(
             consent: Box::new(consent),
         })
     };
-    if !caller.holds(Permission::SignInsManage) {
-        caller.require(Permission::GrantsManage)?;
-        return app(grants::of_owner(tx, id)?.ok_or_else(grants::no_such_grant)?);
+    match door {
+        Door::Grants => {
+            caller.require(Permission::GrantsManage)?;
+            return app(grants::of_owner(tx, id)?.ok_or_else(grants::no_such_grant)?);
+        }
+        Door::SignIns => caller.require(Permission::SignInsManage)?,
+        Door::Mcp if !caller.holds(Permission::SignInsManage) => {
+            caller.require(Permission::GrantsManage)?;
+            return app(grants::of_owner(tx, id)?.ok_or_else(grants::no_such_grant)?);
+        }
+        Door::Mcp => {}
     }
     if let Some((session, client_ip, token_digest)) =
         session::live_held_by_id(tx, id, Stamp::read(at)?)?
@@ -207,7 +215,10 @@ pub(crate) fn held(
         return app(consent);
     }
     match keys::live_by_id(tx, id, at)? {
-        Some(_) => Ok(Held::Key),
+        Some(key) => Ok(Held::Key {
+            shown: key_of(&key, &grants::all_of_owner(tx)?)?,
+            key: Box::new(key),
+        }),
         None => Err(no_such_sign_in()),
     }
 }
@@ -243,10 +254,10 @@ pub(crate) fn end_in(
 pub async fn end(
     app: &Arc<App>,
     caller: &Caller,
-    id: String,
-    ending: Ending,
+    (id, ending, confirm): (String, Ending, Option<String>),
     visit: Visit,
 ) -> Result<Ended> {
+    let days = inactivity_days(app);
     let asking = caller.clone();
     let looked_for = id.clone();
     let at = app.clock.stamp();
@@ -266,6 +277,13 @@ pub async fn end(
     let cache = app.catalog_handle();
     let ended = app
         .write(caller, action, move |unit| {
+            ending::require_confirmed(
+                unit,
+                &cache,
+                (Door::SignIns, &id, ending),
+                confirm.as_deref(),
+                days,
+            )?;
             end_in(unit, &cache, &id, ending, &visit)
         })
         .await?;
