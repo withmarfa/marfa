@@ -135,7 +135,7 @@ impl Folder {
             && self.shows(item, &file, catalog, edge_types)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
-            return self.bind_judged(bound, &file, item, (item.version, print), None);
+            return self.bind_judged(bound, &file, item, (item.version, print), None, (catalog, edge_types));
         }
         if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types)? {
             return match found {
@@ -147,6 +147,7 @@ impl Folder {
                         &copy,
                         (copy.version, print),
                         Some(bound.item_id.clone()),
+                        (catalog, edge_types),
                     )
                 }
                 Err(()) => self.hold_judged(bound, &file, SAME_AS_COPY).map(|()| false),
@@ -156,7 +157,7 @@ impl Folder {
             && let Some((version, print)) =
                 self.behind_at(item, &file, catalog, edge_types, histories)?
         {
-            return self.bind_judged(bound, &file, item, (version, Some(print)), None);
+            return self.bind_judged(bound, &file, item, (version, Some(print)), None, (catalog, edge_types));
         }
         self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
     }
@@ -282,6 +283,29 @@ impl Folder {
             .is_ok_and(|text| same_content(&document::read(text), &document, edge_types)))
     }
 
+    /// Whether the file's bytes are what a pull writes for `item` at the line it carries into a new file.
+    fn renders_as(
+        &self,
+        item: &Item,
+        file: &Scanned,
+        catalog: &Catalog,
+        edge_types: &EdgeTypes,
+    ) -> Result<bool> {
+        let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
+        // No typed document: a render shaped by the file keeps what the person added to it.
+        let rendered = self.render(
+            item,
+            &file.key,
+            file.line,
+            catalog,
+            edge_types,
+            (&names, None, &[]),
+        )?;
+        Ok(rendered
+            .text
+            .is_ok_and(|text| state::hash(text.as_bytes()) == file.hash))
+    }
+
     /// A conflicted copy of `original` the copy holds whose content the file shows: `Err` where another file here is bound to it.
     fn copy_shown(
         &self,
@@ -351,15 +375,18 @@ impl Folder {
         item: &Item,
         at: (i64, Option<String>),
         copy_of: Option<String>,
+        (catalog, edge_types): (&Catalog, &EdgeTypes),
     ) -> Result<bool> {
-        let edge_types = EdgeTypes::load(&*self.core.conn()?)?;
-        let lines = if carries_frontmatter(&file.path) && bytes_of(item, &crate::catalog::load(&*self.core.conn()?)?).is_none() {
-            fields::read(&file.document().front, &edge_types)
+        let blob = bytes_of(item, catalog).map(str::to_string);
+        let lines = if carries_frontmatter(&file.path) && blob.is_none() {
+            fields::read(&file.document().front, edge_types)
                 .unwrap_or_default()
                 .lines
         } else {
             fields::Lines::default()
         };
+        // Only bytes the folder would write itself are its to remove or replace unasked.
+        let written = blob.is_some() || at.0 == item.version && self.renders_as(item, file, catalog, edge_types)?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
@@ -404,7 +431,6 @@ impl Folder {
             },
             Since::Nothing,
         );
-        let blob = bytes_of(item, &crate::catalog::load(&*self.core.conn()?)?).map(str::to_string);
         let mut conn = self.core.conn()?;
         let tx = conn.transaction()?;
         Self::withdraw_replaced(&tx, bound)?;
@@ -420,7 +446,7 @@ impl Folder {
                 content_hash: file.hash.clone(),
                 presentation: (blob.is_none()).then(|| file.document().presentation()),
                 blob,
-                written_hash: Some(file.hash.clone()),
+                written_hash: written.then(|| file.hash.clone()),
                 links: Vec::new(),
                 embeds: Vec::new(),
                 lines: Vec::new(),
@@ -598,6 +624,28 @@ impl Folder {
         Ok(true)
     }
 
+    /// folder-documents/version-record-disproven: whether the copy holds the version the file was last known as with other content, or holds none that high, as after a restore.
+    pub(super) fn disproven(&self, bound: &state::Bound, item: &Item) -> Result<bool> {
+        if bound.unproven() || bound.bases.waiting() {
+            return Ok(false);
+        }
+        let Some(known) = bound.bases.last_known() else {
+            return Ok(false);
+        };
+        if known.version > item.version {
+            return Ok(true);
+        }
+        if known.version < item.version || known.fingerprint.is_none() {
+            return Ok(false);
+        }
+        let conn = self.core.conn()?;
+        if crate::store::fingerprints_withheld(&conn)? {
+            return Ok(false);
+        }
+        let held = super::bases::print_at(&conn, &item.id, item.version)?;
+        Ok(held.is_some() && held != known.fingerprint)
+    }
+
     /// Places each pending conflicted copy a file is bound to that has no placement in this folder yet.
     fn place_copies(&self) -> Result<bool> {
         let mut placed = false;
@@ -619,9 +667,37 @@ impl Folder {
         &self,
         item_id: &str,
         file: &Scanned,
+        (catalog, edge_types): (&Catalog, &EdgeTypes),
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
         let reason = unproven_hold();
+        let held = state::Bound {
+            path: file.key.clone(),
+            item_id: item_id.to_string(),
+            identity: file.recorded_mark(),
+            content_hash: file.hash.clone(),
+            presentation: None,
+            blob: None,
+            written_hash: None,
+            links: Vec::new(),
+            embeds: Vec::new(),
+            lines: Vec::new(),
+            edit_line: None,
+            held: Some(reason.clone()),
+            own: None,
+            writes: state::Writes::default(),
+            bases: Bases::fresh(),
+        };
+        // folder-files/unproven-same-adopted: decided here when the copy shows it, with no history to read.
+        if let Some(item) = self.core.get(item_id)?
+            && file.unreadable.is_none()
+            && !crate::store::item_waits(&*self.core.conn()?, item_id)?
+            && self.shows(&item, file, catalog, edge_types)?
+        {
+            let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
+            self.bind_judged(&held, file, &item, (item.version, print), None, (catalog, edge_types))?;
+            return Ok(());
+        }
         state::bind(
             &*self.core.conn()?,
             &state::Bound {

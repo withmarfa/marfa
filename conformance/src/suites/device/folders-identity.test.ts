@@ -542,7 +542,7 @@ describe("identity", () => {
     expect(idIn(harness, "note.md")).toBe(id);
   });
 
-  it("sends a checked-out file's edits to the item its id names, and nothing for one in step", async () => {
+  it("keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step", async () => {
     const [edited, same] = [
       "01a00000-0000-7000-8000-00000000000c",
       "01a00000-0000-7000-8000-00000000000d",
@@ -575,12 +575,16 @@ describe("identity", () => {
     );
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
-    expect(sentCreates(harness)).toEqual([]);
     expect(
-      sentUpdates(harness).map((update) => update.id),
-      "a checked-out file's edit never reached its item, or one in step was sent",
+      sentCreates(harness).map((sent) => sent.conflicted_copy_of),
+      "a checked-out file that differs was not kept as a copy, or one in step was",
     ).toEqual([edited]);
-    expect(rows.get(edited)?.properties.body).toBe("in a checkout\n");
+    expect(
+      sentUpdates(harness),
+      "a checked-out file with no record overwrote its item",
+    ).toEqual([]);
+    expect(rows.get(edited)?.properties.body).toBe("server\n");
+    expect(read(harness, "edited.md")).toContain("in a checkout\n");
   });
 
   it("reads the id of a Markdown file whatever the case of its extension", async () => {

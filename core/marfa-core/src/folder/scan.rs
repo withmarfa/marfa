@@ -1346,7 +1346,7 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
-                    let held = self.hold_unbound(&item_id, file, &mut report.flagged);
+                    let held = self.hold_unbound(&item_id, file, (catalog, edge_types), &mut report.flagged);
                     if removal_waits.of(held, &file.key, report)?.is_some() {
                         report.unchanged += 1;
                     }

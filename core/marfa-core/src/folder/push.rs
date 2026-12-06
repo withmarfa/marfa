@@ -773,6 +773,13 @@ impl Folder {
             }),
             other => other,
         };
+        // folder-files/unproven-held: a held file stays held through later saves until it is judged.
+        let standing = match bound {
+            Some(bound) if bound.unproven() && !matches!(standing, Standing::Unproven(_)) => {
+                Standing::Unproven(None)
+            }
+            _ => standing,
+        };
         if let (Some(bound), Standing::Unproven(identified)) = (bound, &standing)
             && bound.content_hash != file.hash
         {
@@ -1405,7 +1412,11 @@ impl Folder {
             )
         };
         let changed = bound.content_hash != file.hash;
-        let standing = standing_of(&bound.bases, None, held, print.as_deref(), withheld);
+        let standing = match standing_of(&bound.bases, None, held, print.as_deref(), withheld) {
+            Standing::Unproven(identified) => Standing::Unproven(identified),
+            _ if bound.unproven() => Standing::Unproven(None),
+            other => other,
+        };
         if let Standing::Unproven(identified) = &standing
             && changed
         {

@@ -582,6 +582,14 @@ impl Folder {
             }) {
                 continue;
             }
+            if let Some(bound) = &bound
+                && self.disproven(bound, item)?
+            {
+                let mut held = bound.clone();
+                held.held = Some(super::judge::unproven_hold());
+                state::bind(&*self.core.conn()?, &held)?;
+                continue;
+            }
             if *unmatched
                 && bound
                     .as_ref()
