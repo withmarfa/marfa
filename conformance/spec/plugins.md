@@ -834,7 +834,7 @@ If `PUT /plugins/{name}/connector` names no `host`, or a `host` that is neither 
 
 ## A connector's settings
 
-Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`).
+Each setting a plugin's connector section declares holds the value the owner sets, or its `default` while none is set. A secret setting's value is sealed, never answered to the owner, and read only by the connector's own key (`connectors/settings-read`), except the refresh token a sign-in holds, which no request reads (`connectors/settings-refresh-token-withheld`).
 
 `GET /plugins/{name}/connector/settings` judges the caller's permission, the plugin, then its connector. `PATCH /plugins/{name}/connector/settings` judges the caller's permission, the body, the plugin, its connector, then each setting the body names.
 
@@ -938,11 +938,19 @@ When the server stores a `PATCH /plugins/{name}/connector/settings` that names a
 
 ### `plugins/settings-update-keeps`
 
-When `POST /plugins` updates a plugin with a connector, the server MUST keep the value set for each setting the newer version declares with the same `kind` and `secret` and, for a `choice`, among its `choices`, and remove every other value set.
+When `POST /plugins` updates a plugin with a connector, the server MUST keep the value set for each setting the newer version declares with the same `kind` and `secret` and, for a `choice`, among its `choices`, unless `plugins/settings-update-drops-grant` names it, and remove every other value set.
 
 **Reason:** a value kept under a setting that changed its kind or secrecy would reach the connector as something it no longer is.
 
 **Tests:** `compliance/connector-settings.test.ts › keeps through a newer version each value whose setting keeps its kind and secrecy, and drops the rest`, `› keeps the value of a text setting a newer version changes only in multiline`.
+
+### `plugins/settings-update-drops-grant`
+
+When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, and the newer version declares no `sign_in` or one whose `token_setting` names another setting, the server MUST remove the value set for the earlier version's `token_setting`.
+
+**Reason:** a refresh token the newer version no longer declares as a sign-in's grant would otherwise reach the connector as an ordinary secret setting.
+
+**Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued`, `› keeps the grant when a newer version keeps the sign-in and its token setting`.
 
 ### `plugins/settings-removed`
 
@@ -990,7 +998,7 @@ If the server cannot read the record or the declared settings of one plugin's co
 
 ## A connector's sign-in
 
-A plugin's connector whose section declares `sign_in` gets its refresh token through the owner's browser. `POST /plugins/{name}/connector/sign-in` answers the provider's authorization address, the provider sends the browser back to `GET /connect/oauth/callback`, and the server exchanges the code at the provider's token address and seals the refresh token into the setting `token_setting` names. The client ID and client secret are the owner's own, held in the settings `client_id_setting` and `client_secret_setting` name. The one provider is `google`, whose authorization address is `https://accounts.google.com/o/oauth2/v2/auth` and whose token address is `https://oauth2.googleapis.com/token`. A sign-in is pending from its start until a callback ends it, a later start replaces it, or ten minutes pass. Each start answers an `id` naming its sign-in, so a caller that waits can tell its own sign-in from a later one. A sign-in that fails records one outcome word saying why, which the owner and an app read in the audit entry and the status; no text the provider wrote is kept or shown.
+A plugin's connector whose section declares `sign_in` is signed in to its provider through the owner's browser. `POST /plugins/{name}/connector/sign-in` answers the provider's authorization address, the provider sends the browser back to `GET /connect/oauth/callback`, and the server exchanges the code at the provider's token address and seals the refresh token into the setting `token_setting` names. The client ID and client secret are the owner's own, held in the settings `client_id_setting` and `client_secret_setting` name. The one provider is `google`, whose authorization address is `https://accounts.google.com/o/oauth2/v2/auth` and whose token address is `https://oauth2.googleapis.com/token`. A sign-in is pending from its start until a callback ends it, a later start replaces it, or ten minutes pass. Each start answers an `id` naming its sign-in, so a caller that waits can tell its own sign-in from a later one. A sign-in that fails records one outcome word saying why, which the owner and an app read in the audit entry and the status; no text the provider wrote is kept or shown.
 
 `POST /plugins/{name}/connector/sign-in` judges the caller's permission, the body, the plugin, its connector, its `sign_in`, then the client settings. `GET /plugins/{name}/connector/sign-in` judges the caller's permission, the plugin, its connector, then its `sign_in`.
 
@@ -1176,21 +1184,21 @@ When the server answers `GET /connect/oauth/callback` with an HTML page, the ser
 
 ### `plugins/sign-in-not-shown`
 
-The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in any answer, page, `Location` or refusal.
+The server MUST NOT include the code a provider sent or a token the provider answered in any answer, page, `Location` or refusal, nor the client secret in any of them other than an answer to `GET /connectors/{id}/settings` from the key `connectors/settings-read` names.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-not-logged`
 
 The server MUST NOT write the code a provider sent, a token the provider answered or the client secret to its log or its standard error.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-not-audited`
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in an audit entry.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-audited`
 
@@ -1280,7 +1288,7 @@ The server MUST NOT include text the provider sent in an answer, a page, a `Loca
 
 **Reason:** a provider's `error_description` and its other text are the provider's to write, so the owner reads only words Marfa fixes.
 
-**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, where the connector's own key reads the refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-removed`
 
