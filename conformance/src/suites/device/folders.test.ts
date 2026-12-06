@@ -6312,10 +6312,13 @@ describe("a folder whose server answers as another instance", () => {
     expect(said).toContain(
       `marfa folders add ${harness.dir} --folder ${harness.settings.id}`,
     );
-    expect(said).toContain("delete each deleted file again");
+    expect(said).toContain(
+      "copy every file of the moved directory but its .marfa folder back into it",
+    );
+    expect(said).toContain("Delete each deleted file again");
     expect(said).toContain("move each moved file again");
     expect(said).toContain(
-      "A file that differs but is not named above may hold a change this folder sent whose delivery the new instance never confirmed",
+      "This keeps a change this folder sent whose delivery the new instance never confirmed",
     );
     expect(said).toContain(
       "a file whose text the new instance never held becomes a conflicted copy beside its item",

@@ -2097,20 +2097,24 @@ fn removed_said(dir: &Path, folder: &str, unsent: &marfa_core::folder::UnsentCha
              deletion or a move is in no file. To send them to that instance:"
         ),
         format!(
-            "  1. Move {shown} aside, run `marfa folders add {word} --folder {folder}` with a key \
-             for that instance, and run `marfa folders push {word}`."
+            "  1. Move {shown} aside, make an empty directory at {shown}, and copy every file of \
+             the moved directory but its .marfa folder back into it, each at its own path."
         ),
-        "  2. In the new directory, delete each deleted file again and move each moved file \
-         again from where it was."
-            .to_string(),
-        "  3. Copy the changed, new and moved files back in from the moved directory.".to_string(),
-        "  4. A file that differs but is not named above may hold a change this folder sent \
-         whose delivery the new instance never confirmed, such as one sent after the backup it \
-         was restored from was made: copy it back too. Nothing is overwritten: a file whose text \
-         the new instance never held becomes a conflicted copy beside its item, to compare there."
+        format!(
+            "  2. Run `marfa folders add {word} --folder {folder}` with a key for that instance, \
+             and run `marfa folders push {word}`. Nothing is overwritten: each file copied back \
+             is judged by its text, so a file that holds its item's text, or an earlier version \
+             of it, is bound to the item, and a file whose text the new instance never held \
+             becomes a conflicted copy beside its item, to compare there. This keeps a change \
+             this folder sent whose delivery the new instance never confirmed, such as one sent \
+             after the backup it was restored from was made. A file whose item is in the bin on \
+             the new instance comes back as a new item."
+        ),
+        "  3. Delete each deleted file again, and move each moved file again from where the \
+         folder wrote it."
             .to_string(),
         format!(
-            "  5. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \
+            "  4. Run `marfa folders push {word}`, and again until `marfa folders status {word}` \
              shows nothing waiting: a deleted file's item is deleted only once the folder's grace \
              for a rename has passed."
         ),

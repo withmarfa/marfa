@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -43,6 +43,17 @@ interface Listed {
 
 const note = (title: string, body: string): string =>
   `---\ntitle: ${title}\n---\n${body}\n`;
+
+const read = (dir: string, name: string): string =>
+  readFileSync(join(dir, name), "utf8");
+
+/** Copies every file of `from` but its `.marfa` folder into a new directory `to`. */
+function copyBack(from: string, to: string): void {
+  cpSync(from, to, {
+    recursive: true,
+    filter: (source) => basename(source) !== ".marfa",
+  });
+}
 
 describe("a directory whose server is now another instance", () => {
   it("sends a directory's unsent changes to the instance a backup was restored into, with marfa commands alone and no item twice", async () => {
@@ -121,6 +132,20 @@ describe("a directory whose server is now another instance", () => {
     const cli = new Cli(binary, target.apiUrl, target.workingKey).withEnv({
       MARFA_FOLDER_REGISTRY: registry,
     });
+    // Another writer edits the late note on the new instance, so its version 2 holds other text than the old instance's version 2, which the file names.
+    const lateFile = readFileSync(join(dir, "Late.md"), "utf8");
+    expect(lateFile).toContain("marfa_version: 2\n");
+    const lateId = /^marfa_id: (.+)$/m.exec(lateFile)?.[1] ?? "";
+    const theirs = await cli.json<ItemEnvelope>([
+      "items",
+      "update",
+      lateId,
+      "--version",
+      "1",
+      "--prop",
+      "body=theirs on the new instance",
+    ]);
+    expect(theirs.item.version).toBe(2);
 
     const stopped = await cli.refused(["folders", "push", dir]);
     expect(JSON.stringify(stopped.envelope)).toContain("instance_changed");
@@ -155,10 +180,16 @@ describe("a directory whose server is now another instance", () => {
     expect(removed.stdout).not.toContain("Unchanged.md");
     expect(removed.stdout).not.toContain("Late.md");
     expect(removed.stdout).toContain(
-      "A file that differs but is not named above may hold a change this folder sent whose delivery the new instance never confirmed",
+      `1. Move ${dir} aside, make an empty directory at ${dir}, and copy every file of the moved directory but its .marfa folder back into it, each at its own path.`,
     );
     expect(removed.stdout).toContain(
-      "Nothing is overwritten: a file whose text the new instance never held becomes a conflicted copy beside its item, to compare there.",
+      "Nothing is overwritten: each file copied back is judged by its text, so a file that holds its item's text, or an earlier version of it, is bound to the item, and a file whose text the new instance never held becomes a conflicted copy beside its item, to compare there.",
+    );
+    expect(removed.stdout).toContain(
+      "A file whose item is in the bin on the new instance comes back as a new item.",
+    );
+    expect(removed.stdout).toContain(
+      "3. Delete each deleted file again, and move each moved file again from where the folder wrote it.",
     );
     expect(removed.stdout).not.toContain("Compare the moved directory");
     expect(removed.stdout).toContain(
@@ -178,32 +209,19 @@ describe("a directory whose server is now another instance", () => {
     );
     expect(removedSecond.stdout).not.toContain("Late.md");
 
+    // Step 1: every file goes back before the folder is added, so each is judged by its text.
     renameSync(dir, aside);
+    copyBack(aside, dir);
+    // Step 2.
     await cli.json(["folders", "add", dir, "--folder", folder, "--yes"]);
     const written = await cli.run(["folders", "push", dir]);
     expect(written.code, written.stderr).toBe(0);
-    // The witness: the backup brings back the file deleted while the server
-    // was down, which is why the removal names it.
+    // Step 3. The witness: the backup brings back the file deleted while the
+    // server was down, which is why the removal names it.
     expect(existsSync(join(dir, "Dropped.md"))).toBe(true);
+    const droppedId = /^marfa_id: (.+)$/m.exec(read(dir, "Dropped.md"))?.[1];
     rmSync(join(dir, "Dropped.md"));
-    const named = ["Packing list.md", "Plan.md", "New idea.md"];
-    for (const name of named) {
-      cpSync(join(aside, name), join(dir, name));
-    }
-    // Step 4: a file that differs but is not named was sent after the backup.
-    const differs = readdirSync(aside)
-      .filter((name) => name !== ".marfa" && !named.includes(name))
-      .filter(
-        (name) =>
-          !existsSync(join(dir, name)) ||
-          readFileSync(join(dir, name), "utf8") !==
-            readFileSync(join(aside, name), "utf8"),
-      );
-    expect(differs).toEqual(["Late.md"]);
-    const restoredLate = readFileSync(join(dir, "Late.md"), "utf8");
-    expect(restoredLate).toContain("in the backup");
-    cpSync(join(aside, "Late.md"), join(dir, "Late.md"));
-    // Step 5. The witness: one push leaves the deletion waiting out the
+    // Step 4. The witness: one push leaves the deletion waiting out the
     // folder's grace for a rename.
     const sent = await cli.run(["folders", "push", dir]);
     expect(sent.code, sent.stderr).toBe(0);
@@ -227,30 +245,23 @@ describe("a directory whose server is now another instance", () => {
       "--limit",
       "100",
     ]);
-    const titles = items.data.map((item) => item.properties.title).sort();
-    // A named file copied back over the file the new directory wrote is based on what the new instance holds, so its edit is sent; the late file names a version only the old instance reached, so it is kept as a conflicted copy beside its item.
-    expect(titles).toEqual([
-      "Late",
-      "Late",
-      "New idea",
-      "Packing list",
-      "Plan",
-      "Unchanged",
-    ]);
-    const bodies = (title: string): string[] =>
-      items.data
+    const bodies = (listed: Listed, title: string): string[] =>
+      listed.data
         .filter((item) => item.properties.title === title)
         .map((item) => String(item.properties.body))
         .sort();
-    expect(bodies("Packing list")).toEqual([expect.stringContaining("boots")]);
-    expect(bodies("Plan")).toEqual([expect.stringContaining("and second")]);
-    expect(bodies("New idea")).toEqual([expect.stringContaining("brand new")]);
-    expect(
-      bodies("Late").some((body) => body.includes("sent after the backup")),
-    ).toBe(true);
-    expect(bodies("Late").some((body) => body.includes("in the backup"))).toBe(
-      true,
-    );
+    // Nothing is overwritten: the new instance keeps every text it held, the late note's text from another writer among them, and each file whose text it never held is a conflicted copy beside its item.
+    expect(bodies(items, "Packing list")).toEqual([
+      "socks\n",
+      "socks\nboots\n",
+    ]);
+    expect(bodies(items, "Plan")).toEqual(["first\n", "first\nand second\n"]);
+    expect(bodies(items, "Late")).toEqual([
+      "sent after the backup\n",
+      "theirs on the new instance",
+    ]);
+    expect(bodies(items, "New idea")).toEqual(["brand new\n"]);
+    expect(bodies(items, "Unchanged")).toEqual(["as it was\n"]);
     expect(
       readdirSync(dir)
         .filter((name) => name !== ".marfa")
@@ -259,46 +270,24 @@ describe("a directory whose server is now another instance", () => {
       "Late (2).md",
       "Late.md",
       "New idea.md",
+      "Packing list (2).md",
       "Packing list.md",
+      "Plan (2).md",
       "Plan.md",
       "Unchanged.md",
     ]);
-    // The ordinary placement order gives the path to one of the two, and the other is written beside it.
-    expect(
-      ["Late.md", "Late (2).md"]
-        .map((name) => readFileSync(join(dir, name), "utf8"))
-        .map((text) =>
-          text.includes("sent after the backup") ? "copy" : "original",
-        )
-        .sort(),
-    ).toEqual(["copy", "original"]);
+    // The ordinary placement order gives the path to the original, and the copy is written beside it.
+    expect(read(dir, "Late.md")).toContain("theirs on the new instance");
+    expect(read(dir, "Late (2).md")).toContain("sent after the backup");
+    expect(read(dir, "Packing list (2).md")).toContain("boots");
+    expect(read(dir, "Plan (2).md")).toContain("and second");
     const status = await cli.run(["folders", "status", dir]);
-    expect(status.stdout).toContain("6 file(s) in step");
+    expect(status.stdout).toContain("8 file(s) in step");
 
     // The second directory follows the same steps once the first is done.
     renameSync(second, asideSecond);
+    copyBack(asideSecond, second);
     await cli.json(["folders", "add", second, "--folder", folder, "--yes"]);
-    const writtenSecond = await cli.run(["folders", "push", second]);
-    expect(writtenSecond.code, writtenSecond.stderr).toBe(0);
-    cpSync(join(asideSecond, "Unchanged.md"), join(second, "Unchanged.md"));
-    const differsSecond = readdirSync(asideSecond)
-      .filter((name) => name !== ".marfa" && name !== "Unchanged.md")
-      .filter(
-        (name) =>
-          !existsSync(join(second, name)) ||
-          readFileSync(join(second, name), "utf8") !==
-            readFileSync(join(asideSecond, name), "utf8"),
-      );
-    // The second directory's files of the first directory's edits are only behind, and the deleted one is gone.
-    expect(differsSecond.sort()).toEqual([
-      "Dropped.md",
-      "Late.md",
-      "Packing list.md",
-      "Plan.md",
-    ]);
-    for (const name of ["Late.md", "Packing list.md", "Plan.md"]) {
-      cpSync(join(asideSecond, name), join(second, name));
-    }
     for (let pass = 0; pass < 2; pass += 1) {
       const pushed = await cli.run(["folders", "push", second]);
       expect(pushed.code, pushed.stderr).toBe(0);
@@ -311,31 +300,29 @@ describe("a directory whose server is now another instance", () => {
       "--limit",
       "100",
     ]);
-    const afterBodies = (title: string): string[] =>
-      after.data
-        .filter((item) => item.properties.title === title)
-        .map((item) => String(item.properties.body));
-    expect(afterBodies("Unchanged")).toEqual([
-      expect.stringContaining("and more from the second directory"),
-    ]);
-    // A file only behind the item is bound as behind: neither sent back over the newer text nor kept as a copy.
-    expect(afterBodies("Packing list")).toEqual([
-      expect.stringContaining("boots"),
-    ]);
-    expect(afterBodies("Plan")).toEqual([
-      expect.stringContaining("and second"),
-    ]);
-    // The late text the first directory already kept as a copy is not copied again.
-    expect(afterBodies("Late")).toHaveLength(2);
+    // The note the first directory deleted again is in the bin, so the second directory's file of it comes back as a new item, as the steps say.
+    expect(bodies(items, "Dropped")).toEqual([]);
     expect(
-      afterBodies("Late").filter((body) =>
-        body.includes("sent after the backup"),
-      ),
-    ).toHaveLength(1);
+      after.data
+        .filter((item) => item.properties.title === "Dropped")
+        .map((item) => [item.id === droppedId, item.properties.body]),
+    ).toEqual([[false, "not wanted\n"]]);
+    // The second directory's edit the new instance never held is a copy beside its item.
+    expect(bodies(after, "Unchanged")).toEqual([
+      "as it was\n",
+      "as it was\nand more from the second directory\n",
+    ]);
+    // A file holding its item's text is bound to it, so nothing is sent for it and no copy is made.
+    expect(bodies(after, "Packing list")).toEqual(
+      bodies(items, "Packing list"),
+    );
+    expect(bodies(after, "Plan")).toEqual(bodies(items, "Plan"));
+    // The late text the first directory already kept as a copy is not copied again.
+    expect(bodies(after, "Late")).toEqual(bodies(items, "Late"));
     expect(
       readdirSync(second)
         .filter((name) => name !== ".marfa")
-        .map((name) => readFileSync(join(second, name), "utf8"))
+        .map((name) => read(second, name))
         .filter((text) => text.includes("sent after the backup")).length,
       "the second directory lost the late text",
     ).toBeGreaterThan(0);
