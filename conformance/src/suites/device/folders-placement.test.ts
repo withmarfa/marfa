@@ -373,20 +373,32 @@ describe("where a file sits", () => {
     expect(text).not.toContain("in-folder");
   });
 
-  it("places a checked-out file where it sits", async () => {
-    const id = "01a00000-0000-7000-8000-0000000016e1";
+  it("places a checked-out file where it sits where its item has no placement, and moves no placement its item has", async () => {
+    const [id, loose] = [
+      "01a00000-0000-7000-8000-0000000016e1",
+      "01a00000-0000-7000-8000-0000000016e2",
+    ];
     const placed = await placedHarness("placement-checkout", [
       { id, title: "Plan", path: "Elsewhere/Plan.md" },
+      { id: loose, title: "Loose" },
     ]);
     harness = placed.harness;
     put(harness, "Plan.md", `---\nmarfa_id: ${id}\ntitle: Plan\n---\nPlan\n`);
+    put(
+      harness,
+      "Loose.md",
+      `---\nmarfa_id: ${loose}\ntitle: Loose\n---\nLoose\n`,
+    );
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
-      placed.edges.placements(harness.settings.id).get(id),
+      placed.edges.placements(harness.settings.id).get(loose),
       "a file the person put in the folder was not placed where they put it",
-    ).toBe("Plan.md");
-    expect(idIn(harness, "Plan.md")).toBe(id);
-    expect(existsSync(join(harness.dir, "Elsewhere", "Plan.md"))).toBe(false);
+    ).toBe("Loose.md");
+    expect(idIn(harness, "Loose.md")).toBe(loose);
+    expect(
+      placed.edges.placements(harness.settings.id).get(id),
+      "a file with no record moved its item's placement",
+    ).toBe("Elsewhere/Plan.md");
   });
 
   it.each([false, true])(

@@ -312,7 +312,7 @@ When a device judges a file it holds under `folder-files/unproven-held` and the 
 
 **Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and the person compares them. A file whose version line names a version the item never reached, or whose edit the server refused for its base, is judged the same way.
 
-**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`.
+**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `› keeps as a copy a file whose text differs from the item's at its number and now, its number %s than the item's`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`.
 
 ### `folder-files/unproven-copy-bound`
 
@@ -434,9 +434,11 @@ When a device gives an unplaced item a file, a device MUST create the item's `in
 
 ### `folder-files/placement-checkout`
 
-When a checked-out document is first bound, a device MUST place its item where the file sits.
+When a checked-out document is first bound and its item has no placement in the folder, a device MUST place its item where the file sits.
 
-**Tests:** `device/folders-placement.test.ts › places a checked-out file where it sits`.
+**Reason:** a checked-out file has no record, so a placement its item already has in the folder is left as it is (`folder-files/unproven-adds-only`).
+
+**Tests:** `device/folders-placement.test.ts › places a checked-out file where it sits where its item has no placement, and moves no placement its item has`.
 
 ### `folder-files/placement-rename-only`
 

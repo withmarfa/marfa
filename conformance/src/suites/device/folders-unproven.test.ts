@@ -242,6 +242,22 @@ describe("a file whose base is unproven", () => {
     ).toEqual(["Note.md"]);
   });
 
+  it.each([
+    ["lower", 2],
+    ["equal", 3],
+    ["higher", 4],
+  ])(
+    "keeps as a copy a file whose text differs from the item's at its number and now, its number %s than the item's",
+    async (label, line) => {
+      await restored(`unproven-number-${label}`, lined(line, "neither\n"));
+      expect((await harness!.folder.push()).ok).toBe(true);
+      expect(copies(harness!).map((copy) => copy.conflicted_copy_of)).toEqual([
+        ID,
+      ]);
+      expect(sentUpdates(harness!)).toEqual([]);
+    },
+  );
+
   it("makes a copy of a file whose version line names a version ahead of the item", async () => {
     await restored("unproven-ahead", lined(99, "three\nand more\n"));
     expect((await harness!.folder.push()).ok).toBe(true);
@@ -344,7 +360,7 @@ describe("a file whose base is unproven", () => {
   it("adds the tags a judged file holds that the item lacks, and removes none and moves no state", async () => {
     await restored(
       "unproven-adds-only",
-      `---\nmarfa_id: ${ID}\nmarfa_version: 1\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`,
+      `---\nmarfa_id: ${ID}\nmarfa_version: 3\ntitle: Note\ntags:\n  - mine\nstate: archived\n---\nthree\n`,
       { door: (door) => door.rows.set(ID, note(3, "three\n", ["elsewhere"])) },
     );
     expect((await harness!.folder.push()).ok).toBe(true);
