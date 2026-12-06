@@ -1155,6 +1155,7 @@ impl Folder {
         let mut moved_since: Vec<(String, EdgeWork)> = Vec::new();
         let mut unsettled: HashSet<String> = HashSet::new();
         let judged_names = OnceCell::new();
+        let peers = OnceCell::new();
 
         for (at, (file, claim)) in files.iter().zip(claims).enumerate() {
             if let Some(gone) = self.root_gone() {
@@ -1350,6 +1351,38 @@ impl Folder {
                     item_id,
                     bound: None,
                 }) => {
+                    // A file moved here from another directory on this machine brings that directory's record of it.
+                    let carried = peers.get_or_init(|| self.peers()).record_of(
+                        file.recorded_mark().as_deref(),
+                        &item_id,
+                        &self.folder,
+                    );
+                    if let Some(theirs) = carried {
+                        let bound = state::Bound {
+                            path: file.key.clone(),
+                            identity: file.recorded_mark(),
+                            writes: state::Writes::default(),
+                            ..theirs
+                        };
+                        let updated = self.queue_update(
+                            &item_id,
+                            Some(&bound),
+                            file,
+                            None,
+                            catalog,
+                            edge_types,
+                            &mut work,
+                            &mut report.flagged,
+                        );
+                        match removal_waits.of(updated, &file.key, report)? {
+                            None => continue,
+                            Some(true) => report.updated += 1,
+                            Some(false) => report.unchanged += 1,
+                        }
+                        let placed = self.place(&item_id, &file.key, &withheld);
+                        removal_waits.of(placed, &file.key, report)?;
+                        continue;
+                    }
                     let held = self.hold_unbound(
                         &item_id,
                         file,
