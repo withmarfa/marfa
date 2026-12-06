@@ -1358,6 +1358,24 @@ impl Folder {
                         &self.folder,
                     );
                     if let Some(theirs) = carried {
+                        // folder-files/unproven-held: a file held where it was stays held here until it is judged.
+                        if let Some(hold) = theirs.held.clone().filter(|_| theirs.unproven()) {
+                            state::bind(
+                                &*self.core.conn()?,
+                                &state::Bound {
+                                    path: file.key.clone(),
+                                    identity: file.recorded_mark(),
+                                    content_hash: file.hash.clone(),
+                                    writes: state::Writes::default(),
+                                    written_hash: None,
+                                    own: None,
+                                    ..theirs
+                                },
+                            )?;
+                            report.flagged.push(Flagged::of(&file.key, &hold));
+                            report.unchanged += 1;
+                            continue;
+                        }
                         // Written bytes and own lines are judged against this folder's render, not the other's.
                         let bound = state::Bound {
                             path: file.key.clone(),
@@ -1923,6 +1941,14 @@ impl Folder {
                 let kept = state::Kept::Unsure(state::Unsure::why(why));
                 state::journal_keep(&*self.core.conn()?, &path, &item_id, Some(&kept))?;
             }
+            // A copy not yet sent is withdrawn before a drain can send it for a file that is gone.
+            let copy_bound = state::bound_at(&*self.core.conn()?, &path)?
+                .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some());
+            if let Some(bound) = copy_bound
+                && self.copy_unsent(&bound)?
+            {
+                self.let_go_copy_asked(&bound, Letting::Sweep)?;
+            }
             report.missing += 1;
         }
         if scan.walk_again {
@@ -2190,7 +2216,13 @@ impl Folder {
             by_path.get(file.key.as_str()).is_some_and(|bound| {
                 bound.item_id != id
                     && (bound.identity == file.mark || bound.bases.copy_of.as_deref() == Some(id))
-            })
+            }) || file
+                .mark
+                .as_deref()
+                .and_then(|mark| by_mark.get(mark))
+                .is_some_and(|bound| {
+                    bound.item_id != id && bound.bases.copy_of.as_deref() == Some(id)
+                })
         };
         let arriving = |file: &Scanned, id: &str| {
             !kept_by_path(file, id) && named(file).is_none_or(|bound| bound.item_id != id)
@@ -3254,6 +3286,12 @@ impl Folder {
                 state::journaled_at(&conn, path, item_id)?,
             )
         };
+        if let Some(bound) = bound
+            .as_ref()
+            .filter(|bound| bound.bases.copy_of.is_some() && bound.bases.waiting())
+        {
+            return self.let_go_copy_asked(bound, letting);
+        }
         let mut leaves = true;
         let missing = if let Some(item) = held.filter(|item| item.state != ItemState::Trashed) {
             let holds = self.holds(item_id, settings, &sweep.members);
@@ -3442,6 +3480,52 @@ impl Folder {
         Self::unbind_item_at(&tx, path, item_id)?;
         tx.commit()?;
         Ok(missing)
+    }
+
+    fn copy_unsent(&self, bound: &state::Bound) -> Result<bool> {
+        let conn = self.core.conn()?;
+        let mut asked = false;
+        for id in bound.bases.sent_writes() {
+            let Some(write) = crate::store::queued_write(&conn, &id)? else {
+                continue;
+            };
+            if !state::unsent(&write) || crate::store::last_sent_seq(&conn, &id)?.is_some() {
+                return Ok(false);
+            }
+            asked = true;
+        }
+        Ok(asked)
+    }
+
+    /// folder-files/unproven-copy-bound: a file gone before its copy was answered bins nothing; an unsent copy is withdrawn, and one the server may have made is kept.
+    fn let_go_copy_asked(&self, bound: &state::Bound, letting: Letting) -> Result<Missing> {
+        let conn = self.core.conn()?;
+        let tx = conn.unchecked_transaction()?;
+        let mut asked = Vec::new();
+        for id in bound.bases.sent_writes() {
+            let Some(write) = crate::store::queued_write(&tx, &id)? else {
+                continue;
+            };
+            if !state::unsent(&write) || crate::store::last_sent_seq(&tx, &id)?.is_some() {
+                drop(tx);
+                if letting != Letting::Trash {
+                    state::journal_keep(&conn, &bound.path, &bound.item_id, None)?;
+                }
+                return Ok(Missing::Changed(
+                    "the conflicted copy asked for it may have been made",
+                ));
+            }
+            asked.push(write);
+        }
+        for write in asked.iter().rev() {
+            let held = crate::store::held_for(&tx, &write.id)?;
+            crate::store::withdraw(&tx, write, &held)?;
+        }
+        crate::row_writes::flush(&tx)?;
+        state::journal_clear(&tx, &bound.path, &bound.item_id)?;
+        Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        tx.commit()?;
+        Ok(Missing::Gone)
     }
 }
 

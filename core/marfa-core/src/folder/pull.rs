@@ -1224,9 +1224,17 @@ impl Folder {
                 bases.add_sent(Generation::sent(&last.id, item.version, line, true), None);
             }
         }
+        let print = bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
         let since = match bound {
             Some(bound) if bound.content_hash == hash => Since::Nothing,
             Some(bound) if only_its_line_differs(bound, presentation.as_ref(), rendering) => {
+                Since::Line
+            }
+            // folder-files/unproven-copy-bound: the copy as its create left it differs from the file only in the lines the folder writes.
+            Some(bound)
+                if bound.bases.copy_of.is_some()
+                    && bound.bases.answered_as(item.version, print.as_deref()) =>
+            {
                 Since::Line
             }
             _ => Since::Content,
@@ -1236,11 +1244,7 @@ impl Folder {
                 bytes: Some(hash.clone()),
                 read_back: true,
                 own: Some(fields::Own::of(item)),
-                ..Generation::written(
-                    item.version,
-                    bases::print_at(&*self.core.conn()?, &item.id, item.version)?,
-                    line,
-                )
+                ..Generation::written(item.version, print, line)
             },
             since,
         );

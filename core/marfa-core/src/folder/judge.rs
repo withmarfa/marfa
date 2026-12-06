@@ -117,6 +117,7 @@ impl Folder {
         (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
         histories: &mut Histories,
     ) -> Result<bool> {
+        super::landing::crash_if_named(&self.root.join(&bound.path), "crash-while-judging");
         let Some(file) = self.read_now(&bound.path, edge_types)? else {
             self.let_go_judged(bound)?;
             return Ok(false);
@@ -377,6 +378,18 @@ impl Folder {
                 Some(other) if other.path != file.key => Err(()),
                 _ => Ok(copy),
             }));
+        }
+        // A copy asked for and not yet landed has no derived-from link in the copy, only its file's binding.
+        let pending = state::bound_to_copies(&*self.core.conn()?)?;
+        for other in pending {
+            if other.path == file.key || other.bases.copy_of.as_deref() != Some(original) {
+                continue;
+            }
+            if let Some(copy) = self.core.get(&other.item_id)?
+                && self.shows(&copy, file, catalog, edge_types, names)?
+            {
+                return Ok(Some(Err(())));
+            }
         }
         Ok(None)
     }
@@ -681,6 +694,7 @@ impl Folder {
         };
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-copy-bound:{}", file.key));
+        super::landing::crash_if_named(&file.path, "crash-after-copy-bound");
         self.place_copies()?;
         Ok(true)
     }
@@ -703,11 +717,7 @@ impl Folder {
         {
             return Ok(false);
         }
-        let conn = self.core.conn()?;
-        if crate::store::fingerprints_withheld(&conn)? {
-            return Ok(false);
-        }
-        let held = super::bases::print_at(&conn, &item.id, item.version)?;
+        let held = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
         Ok(held.is_some() && held != known.fingerprint)
     }
 

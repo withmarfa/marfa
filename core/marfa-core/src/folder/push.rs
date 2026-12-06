@@ -104,12 +104,13 @@ impl Standing {
 /// The standing of a save of a bound file carrying `line`, against `held` and its fingerprint `print`.
 fn standing_of(
     bases: &Bases,
-    line: Option<i64>,
+    (line, names_original): (Option<i64>, bool),
     held: &Item,
     print: Option<&str>,
     withheld: bool,
 ) -> Standing {
     let mapped = match line {
+        Some(line) if names_original => bases.for_original_line(line),
         Some(line) => bases.for_line(line),
         None => bases.for_no_line(),
     };
@@ -123,9 +124,15 @@ fn standing_of(
         print: generation.fingerprint.clone(),
         on: Some(generation.seq),
     };
-    let current = generation.version == held.version
-        && (withheld || generation.fingerprint.as_deref() == print);
+    // Both prints are worked out here from content, so they compare even where the server answers none.
+    let same_print = match (generation.fingerprint.as_deref(), print) {
+        (Some(recorded), Some(held)) => recorded == held,
+        (None, _) => withheld,
+        (Some(_), None) => false,
+    };
+    let current = generation.version == held.version && same_print;
     let unproven = generation.version > held.version
+        || generation.version == held.version && !same_print
         || generation.fingerprint.is_none() && !withheld
         || line.is_some_and(|line| bases.dead.contains(&line)) && !current;
     if unproven {
@@ -762,7 +769,16 @@ impl Folder {
             )
         };
         let standing = match bound {
-            Some(bound) => standing_of(&bound.bases, file.line, &held, print.as_deref(), withheld),
+            Some(bound) => standing_of(
+                &bound.bases,
+                (
+                    file.line,
+                    bound.bases.copy_of.is_some() && bound.bases.copy_of == file.id,
+                ),
+                &held,
+                print.as_deref(),
+                withheld,
+            ),
             None => unbound_standing(file.line, &held, print.clone()),
         };
         let standing = match standing {
@@ -1412,7 +1428,8 @@ impl Folder {
             )
         };
         let changed = bound.content_hash != file.hash;
-        let standing = match standing_of(&bound.bases, None, held, print.as_deref(), withheld) {
+        let standing = match standing_of(&bound.bases, (None, false), held, print.as_deref(), withheld)
+        {
             Standing::Unproven(identified) => Standing::Unproven(identified),
             _ if bound.unproven() => Standing::Unproven(None),
             other => other,
@@ -1609,7 +1626,7 @@ mod tests {
     fn standing(bases: &Bases, line: Option<i64>) -> Standing {
         let mut held = held_at("2026-10-06T00:00:00.000Z");
         held.version = 3;
-        standing_of(bases, line, &held, Some("f3"), false)
+        standing_of(bases, (line, false), &held, Some("f3"), false)
     }
 
     fn without_on(standing: Standing) -> Standing {
@@ -1675,8 +1692,43 @@ mod tests {
         let mut held = held_at("2026-10-06T00:00:00.000Z");
         held.version = 3;
         assert!(matches!(
-            standing_of(&bases, Some(3), &held, Some("f3"), true),
+            standing_of(&bases, (Some(3), false), &held, Some("f3"), true),
             Standing::Current(_)
+        ));
+    }
+
+    #[test]
+    fn a_generation_whose_print_differs_at_the_held_version_is_unproven_though_the_server_gives_none() {
+        let bases = Bases::of(pulled(3, "f3", Some(3)));
+        let mut held = held_at("2026-10-06T00:00:00.000Z");
+        held.version = 3;
+        for withheld in [false, true] {
+            assert!(matches!(
+                standing_of(&bases, (Some(3), false), &held, Some("restored"), withheld),
+                Standing::Unproven(Some(_))
+            ));
+            assert!(matches!(
+                standing_of(&bases, (Some(3), false), &held, Some("f3"), withheld),
+                Standing::Current(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_buffer_naming_the_original_is_read_against_the_files_own_sends_not_the_copys_versions() {
+        let mut bases = Bases::fresh();
+        bases.add_sent(sending("copy", 0, Some(2), "mine"), None);
+        assert!(bases.answer("copy", 1, None, None));
+        bases.add_written(pulled(2, "f2", Some(2)), Since::Content);
+        let mut held = held_at("2026-10-06T00:00:00.000Z");
+        held.version = 2;
+        assert!(matches!(
+            standing_of(&bases, (Some(2), false), &held, Some("f2"), false),
+            Standing::Current(_)
+        ));
+        assert!(matches!(
+            standing_of(&bases, (Some(2), true), &held, Some("f2"), false),
+            Standing::Unproven(_)
         ));
     }
 

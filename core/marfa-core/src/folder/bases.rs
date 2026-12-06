@@ -175,16 +175,39 @@ impl Bases {
             .max_by_key(|generation| generation.seq)
     }
 
+    /// Whether the last answered write from the file left the item at `version` with `fingerprint`.
+    pub fn answered_as(&self, version: i64, fingerprint: Option<&str>) -> bool {
+        self.held
+            .iter()
+            .filter(|generation| matches!(generation.how, How::Answered { .. }))
+            .max_by_key(|generation| generation.seq)
+            .is_some_and(|answered| {
+                answered.version == version
+                    && fingerprint.is_some()
+                    && answered.fingerprint.as_deref() == fingerprint
+            })
+    }
+
     pub fn waiting(&self) -> bool {
         self.held.iter().any(Generation::is_sent)
     }
 
     /// The generation a buffer carrying `line` was read from.
     pub fn for_line(&self, line: i64) -> Mapped<'_> {
+        self.for_line_among(line, true)
+    }
+
+    /// folder-files/unproven-copy-bound: for a buffer that still names the original, whose line counts the original's versions, never the copy's.
+    pub fn for_original_line(&self, line: i64) -> Mapped<'_> {
+        self.for_line_among(line, false)
+    }
+
+    fn for_line_among(&self, line: i64, written: bool) -> Mapped<'_> {
         let candidates: Vec<&Generation> = self
             .held
             .iter()
             .filter(|generation| generation.line == Some(line))
+            .filter(|generation| written || generation.how != How::Written)
             .collect();
         if candidates.iter().any(|generation| generation.is_sent()) {
             return Mapped::Waiting;
