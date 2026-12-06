@@ -166,6 +166,33 @@ fn recorded(bound: Option<&state::Bound>, sent: Option<(Generation, Option<i64>)
     bases
 }
 
+/// folder-documents/version-record-base: a file first bound on the copy's version holds that generation.
+fn first_record(
+    standing: &Standing,
+    file: &Scanned,
+    held: &Item,
+    sent: Option<(Generation, Option<i64>)>,
+) -> Bases {
+    let mut bases = Bases::fresh();
+    let mut on = None;
+    if let Standing::Current(base) = standing {
+        bases.add_written(
+            Generation {
+                bytes: sent.is_none().then(|| file.hash.clone()),
+                read_back: true,
+                own: Some(fields::Own::of(held)),
+                ..Generation::written(base.version, base.print.clone(), file.line)
+            },
+            super::bases::Since::Nothing,
+        );
+        on = Some(bases.next);
+    }
+    if let Some((generation, _)) = sent {
+        bases.add_sent(generation, on);
+    }
+    bases
+}
+
 /// A write queued from the file's bytes on disk.
 fn sending(write: &str, version: i64, line: Option<i64>, bytes: &str) -> Generation {
     Generation {
@@ -1096,7 +1123,10 @@ impl Folder {
                 named,
                 bytes: false,
                 blob: bound.and_then(|bound| bound.blob.clone()),
-                bases: Some(recorded(bound, sent)),
+                bases: Some(match bound {
+                    Some(_) => recorded(bound, sent),
+                    None => first_record(&standing, file, &held, sent),
+                }),
             },
         )?;
         work.push(self.edge_work(file, item_id, bound));

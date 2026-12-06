@@ -146,6 +146,7 @@ pub struct FolderStatus {
     pub first_sync: Option<WaitingFirstSync>,
     pub sync_paused: bool,
     pub unwatched: i64,
+    pub fingerprints_withheld: bool,
 }
 #[napi(object)]
 pub struct FlaggedFile {
@@ -736,6 +737,7 @@ impl Task for ReadFolderStatus {
                 }),
                 sync_paused: report.sync_paused,
                 unwatched: count(report.unwatched),
+                fingerprints_withheld: report.fingerprints_withheld,
             })
         })()
         .map_err(|error| record(&mut self.failed, error))

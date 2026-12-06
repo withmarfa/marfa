@@ -310,33 +310,6 @@ pub fn land_on_held_row(
     Ok(refused)
 }
 
-/// Marks the files bound to `item_id` as holding bytes no row has, read at
-/// `version`, unless an update later than `edit` is queued: the file then
-/// holds that one's bytes and waits on its answer.
-pub fn untake_latest_save(
-    conn: &Connection,
-    edit: &QueuedWrite,
-    item_id: &str,
-    version: i64,
-) -> Result<(), CoreError> {
-    conn.execute_cached(
-        "UPDATE folder_files SET content_hash = ?2
-          WHERE item_id = ?1
-            AND NOT EXISTS (
-              SELECT 1 FROM queue
-               WHERE kind = ?3 AND item_id = ?1
-                 AND seq > (SELECT seq FROM queue WHERE id = ?4)
-            )",
-        params![
-            item_id,
-            crate::folder::state::untaken_read_at(version),
-            WriteKind::UpdateItem.as_str(),
-            edit.id
-        ],
-    )?;
-    Ok(())
-}
-
 pub fn block_creates_naming(conn: &Connection, source: &str) -> Result<Vec<String>, CoreError> {
     let mut blocked = Vec::new();
     for row in read_writes(

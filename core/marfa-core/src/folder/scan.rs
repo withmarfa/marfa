@@ -294,6 +294,8 @@ impl Folder {
             ControlFlow::Break(report) => return Ok(report),
             ControlFlow::Continue(start) => start,
         };
+        self.seed_unseeded()?;
+        self.settle_generations()?;
         if mode == Files::Write {
             // Before the files are read, so a held-back state is not read as the file's change.
             self.settle_held_states()?;
@@ -1444,6 +1446,12 @@ impl Folder {
                     }
                 }
                 Some(Claim {
+                    bound: Some(bound), ..
+                }) if bound.unproven() => {
+                    self.follow_unproven(&bound, file)?;
+                    report.renamed += 1;
+                }
+                Some(Claim {
                     item_id,
                     bound: Some(bound),
                 }) => {
@@ -2396,7 +2404,7 @@ impl Folder {
                         item_id: theirs.item_id.clone(),
                         bound: Some(state::Bound {
                             edit_line: None,
-                            held: None,
+                            held: theirs.held.clone().filter(|_| theirs.unproven()),
                             writes: state::Writes::default(),
                             ..theirs
                         }),
@@ -2423,6 +2431,9 @@ impl Folder {
             return Ok(());
         };
         let mut writes = bound.writes.clone();
+        if bound.path != file.key && bound.unproven() {
+            return self.follow_unproven(&bound, file);
+        }
         if bound.path != file.key {
             if let Err(error) = self.core.refuse_removing(&bound.item_id) {
                 self.keep_renamed_while_held(&bound, file)?;
@@ -2878,6 +2889,24 @@ impl Folder {
     }
 
     /// Binds the file at its new path and keeps the path it left, sending nothing until the hold ends.
+    /// folder-documents/unproven-removes-nothing: a held file's move is followed, and its title and place are not sent.
+    fn follow_unproven(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
+        let mut conn = self.core.conn()?;
+        let tx = conn.transaction()?;
+        Self::unbind_item_at(&tx, &bound.path, &bound.item_id)?;
+        state::bind(
+            &tx,
+            &state::Bound {
+                path: file.key.clone(),
+                identity: file.recorded_mark(),
+                ..bound.clone()
+            },
+        )?;
+        state::journal_clear(&tx, &file.key, &bound.item_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn keep_renamed_while_held(&self, bound: &state::Bound, file: &Scanned) -> Result<()> {
         let mut kept = bound.clone();
         kept.writes.renamed_from = Some(
@@ -2912,7 +2941,9 @@ impl Folder {
         else {
             return Ok(Ok(claim));
         };
-        if let Some(from) = bound.writes.renamed_from.clone() {
+        if let Some(from) = bound.writes.renamed_from.clone()
+            && !bound.unproven()
+        {
             if let Err(error) = self.core.refuse_removing(&item_id) {
                 return Ok(Err(error.to_string()));
             }
@@ -3187,6 +3218,14 @@ impl Folder {
                     let kept = state::Kept::Unsure(unsure);
                     state::journal_keep(&*self.core.conn()?, path, item_id, Some(&kept))?;
                     return Ok(Missing::Unsure(reason));
+                }
+                Look::Nowhere if bound.as_ref().is_some_and(state::Bound::unproven) => {
+                    if !trash {
+                        state::journal_keep(&*self.core.conn()?, path, item_id, None)?;
+                    }
+                    return Ok(Missing::Changed(
+                        "it is held, not sent: its base is unproven",
+                    ));
                 }
                 Look::Nowhere => {
                     let mut decided = sweep.decided.borrow_mut().remove(item_id);

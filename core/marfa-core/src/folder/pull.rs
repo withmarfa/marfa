@@ -387,6 +387,7 @@ impl Folder {
             return Ok(true);
         }
         let context = crate::reach::Context::capture(&*self.core.conn()?)?;
+        self.seed_unseeded()?;
         self.settle_displaced()?;
         self.settle_landings()?;
         let mut pick = match &selection {
@@ -2016,6 +2017,10 @@ impl Folder {
         bound: &state::Bound,
         basis: Basis<'_>,
     ) -> Result<bool> {
+        // folder-documents/unproven-bound-removal: a held file's removal is never sent.
+        if bound.unproven() {
+            return Ok(true);
+        }
         match bytes_of(item, basis.0) {
             Some(blob) => Ok(bound.agreed_blob(blob) != Some(true)),
             None => Ok(!self.deleted_as_agreed(item, bound, basis)?),

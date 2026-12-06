@@ -383,38 +383,6 @@ pub(super) fn holds(conn: &rusqlite::Connection, id: &str, at: &AnsweredAt<'_>) 
     Ok(true)
 }
 
-fn against_its_own(
-    conn: &rusqlite::Connection,
-    row: &QueuedWrite,
-    answer: &WireWriteAnswer,
-) -> Result<bool> {
-    let Some(resolution) = &answer.conflict_resolution else {
-        return Ok(false);
-    };
-    let Some(read) = store::read_of(conn, &row.id)? else {
-        return Ok(false);
-    };
-    let read: serde_json::Value = serde_json::from_str(&read)?;
-    let body: serde_json::Value = serde_json::from_str(&store::payload_of(conn, &row.id)?)?;
-    let null = serde_json::Value::Null;
-    let mut kept = 0;
-    for field in &resolution.fields {
-        let token = pointer_token(field);
-        let Some(sent) = sent_value(&body, field) else {
-            continue;
-        };
-        let held = answer.item.properties.get(field).unwrap_or(&null);
-        if held == sent {
-            continue;
-        }
-        kept += 1;
-        if read.pointer(&format!("/properties/{token}")) != Some(held) {
-            return Ok(false);
-        }
-    }
-    Ok(kept > 0)
-}
-
 fn pointer_token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
@@ -798,12 +766,6 @@ pub(super) fn land_item_answer(
     )?;
     if matches!(verdict, Verdict::Accepted | Verdict::Merged) {
         move_deletes_behind(conn, row, &parsed.item, parsed.acknowledged)?;
-    }
-    if verdict == Verdict::Conflicted
-        && row.kind == WriteKind::UpdateItem
-        && against_its_own(conn, row, parsed)?
-    {
-        store::untake_latest_save(conn, row, &parsed.item.id, parsed.item.version)?;
     }
     // The receipt can rename a pin, but the fresh response was checked
     // against the exact pre-adoption pin set while this transaction held

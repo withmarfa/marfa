@@ -1454,6 +1454,7 @@ pub(in crate::folder) mod tests {
             beneath_waiting_reason: None,
             sync_paused: false,
             unwatched: 0,
+            fingerprints_withheld: false,
         };
         let snapshot = local_snapshot(&status);
         assert_eq!(snapshot.pending_uploads, 1);

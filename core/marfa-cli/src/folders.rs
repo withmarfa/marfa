@@ -2182,6 +2182,12 @@ fn describe_status(report: &marfa_core::StatusReport) -> String {
                 .into(),
         );
     }
+    if report.fingerprints_withheld {
+        lines.push(
+            "the server gives no fingerprints, so the folder is not protected against restores: a save from a file read before the server was restored can overwrite what the restore brought back"
+                .into(),
+        );
+    }
     if report.unwatched > 0 {
         lines.push(format!(
             "{} could not be registered with the system's file watch; the watch registers them again and looks at their files on a short interval until it can",
@@ -2966,6 +2972,18 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("c.md"), "{said}");
+    }
+
+    #[test]
+    fn a_folder_on_a_server_with_no_fingerprints_says_it_is_not_protected_against_restores() {
+        let said = describe_status(&marfa_core::StatusReport {
+            fingerprints_withheld: true,
+            ..Default::default()
+        });
+        assert!(said.contains("not protected against restores"), "{said}");
+        let quiet = describe_status(&marfa_core::StatusReport::default());
+        assert!(quiet.starts_with("0 file(s) in step"), "{quiet}");
+        assert!(!quiet.contains("restores"), "{quiet}");
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod render;
 mod retained;
 mod scan;
 mod scoped;
+mod seeding;
 mod selective;
 mod unmatched;
 mod unsent;
@@ -600,7 +601,7 @@ impl Folder {
         )?;
         let core = working(core)?;
         let folder = settings_file::bound(&core)?.ok_or_else(|| not_a_folder(&root))?;
-        Ok(Folder {
+        let opened = Folder {
             root,
             root_dir,
             store_mark: state_dir
@@ -625,7 +626,9 @@ impl Folder {
             every_addition: std::sync::atomic::AtomicBool::new(false),
             unwatched: std::sync::atomic::AtomicUsize::new(0),
             replaced,
-        })
+        };
+        opened.seed_unseeded()?;
+        Ok(opened)
     }
 
     /// Why the store this open found was refused, where the open replaced it.
@@ -986,6 +989,7 @@ impl Folder {
     }
 
     pub fn catch_up(&self) -> Result<CaughtUp> {
+        self.seed_unseeded()?;
         match self.core.catch_up() {
             Ok(report) if self.slice_moved()? => Ok(CaughtUp {
                 caught_up: Some(report),

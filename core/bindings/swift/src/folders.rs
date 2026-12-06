@@ -166,6 +166,8 @@ pub struct FolderStatus {
     pub sync_paused: bool,
     /// How many directories a watch last found it could not watch, from the folder's last health report.
     pub unwatched: u64,
+    /// The server gives no fingerprints, so the folder is not protected against a restore of the server.
+    pub fingerprints_withheld: bool,
 }
 
 /// A file a pass held or warned about, with why.
@@ -657,6 +659,7 @@ guarded! {
                 }),
                 sync_paused: report.sync_paused,
                 unwatched: report.unwatched,
+                fingerprints_withheld: report.fingerprints_withheld,
             })
         }
 

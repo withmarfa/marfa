@@ -113,7 +113,21 @@ fn old_buffer(item_id: &str, title: &str, body: &str) -> String {
 fn moved_by_a_pull(dir: &ScannedDir, folder: &Folder, item_id: &str, from: &str, to: &str) {
     std::fs::rename(dir.path().join(from), dir.path().join(to)).unwrap();
     let conn = folder.core.conn().unwrap();
-    let bound = state::bound_at(&conn, from).unwrap().unwrap();
+    let mut bound = state::bound_at(&conn, from).unwrap().unwrap();
+    conn.execute("UPDATE items SET version = 5 WHERE id = ?1", [item_id])
+        .unwrap();
+    let print = crate::store::item_by_id(&conn, item_id)
+        .unwrap()
+        .and_then(|item| item.fingerprint());
+    for (version, print) in [(3, Some("an earlier version".to_string())), (5, print)] {
+        bound.bases.add_written(
+            bases::Generation {
+                read_back: true,
+                ..bases::Generation::written(version, print, Some(version))
+            },
+            bases::Since::Content,
+        );
+    }
     state::unbind(&conn, from).unwrap();
     state::bind(
         &conn,

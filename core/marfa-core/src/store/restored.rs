@@ -272,6 +272,16 @@ pub(crate) fn fingerprint_at(
     if held.is_some() {
         return Ok(held);
     }
+    receipt_fingerprint(conn, subject, id, version)
+}
+
+/// The fingerprint the server answered this device's own write at `version` with.
+pub(crate) fn receipt_fingerprint(
+    conn: &Connection,
+    subject: Subject,
+    id: &str,
+    version: i64,
+) -> Result<Option<String>, CoreError> {
     Ok(conn
         .prepare_cached(
             "SELECT fingerprint FROM answer_receipts
