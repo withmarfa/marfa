@@ -41,7 +41,8 @@ pub enum SignInsCommand {
         #[arg(long)]
         revoke_keys: bool,
         /// For an app, also delete for good, in the same write, every item and
-        /// type of the `app.<vendor>` namespaces it holds. Run `marfa backups
+        /// type of the `app.<vendor>` namespaces it holds, with every webhook
+        /// that names one of those types, whoever made it. Run `marfa backups
         /// run` first: only a backup taken before brings them back. Refused for
         /// a browser or a key, and above 1,000 items. It goes ahead while
         /// another sign-in of the app uses that data, and then names the

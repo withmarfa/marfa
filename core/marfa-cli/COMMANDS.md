@@ -435,7 +435,7 @@ marfa apps revoke [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--revoke-keys` | Also revoke every key the app minted, and every key those keys minted, but an owner's key. |
-| `--remove-data` | Also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces the app holds, as `marfa apps vendors data delete` does. Run `marfa backups run` first: only a backup taken before brings them back. Refused, ending nothing, above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
+| `--remove-data` | Also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces the app holds, as `marfa apps vendors data delete` does, with every webhook that names one of those types, whoever made it. Run `marfa backups run` first: only a backup taken before brings them back. Refused, ending nothing, above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
 | `--dry-run` | Show what would end and be deleted, and end nothing. It refuses as the command without it would. |
 | `--confirm <VALUE>` | The value a dry run printed. Nothing ends if what it showed has changed since, or if --revoke-keys or --remove-data differs from the dry run. |
 
@@ -558,7 +558,7 @@ marfa sign-ins end [OPTIONS] <ID>
 | Option | Description |
 | --- | --- |
 | `--revoke-keys` | For an app, also revoke every key it minted, and every key those keys minted, but an owner's key. Refused for a browser or a key. |
-| `--remove-data` | For an app, also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces it holds. Run `marfa backups run` first: only a backup taken before brings them back. Refused for a browser or a key, and above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
+| `--remove-data` | For an app, also delete for good, in the same write, every item and type of the `app.<vendor>` namespaces it holds, with every webhook that names one of those types, whoever made it. Run `marfa backups run` first: only a backup taken before brings them back. Refused for a browser or a key, and above 1,000 items. It goes ahead while another sign-in of the app uses that data, and then names the sign-ins and keys that did. `marfa apps list` shows beforehand which grants hold the same namespaces. |
 | `--dry-run` | Show what would end and be deleted, and end nothing. It refuses as the command without it would. |
 | `--confirm <VALUE>` | The value a dry run printed. Nothing ends if what it showed has changed since, or if --revoke-keys or --remove-data differs from the dry run. |
 

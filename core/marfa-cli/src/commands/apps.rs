@@ -41,7 +41,8 @@ pub enum AppsCommand {
         revoke_keys: bool,
         /// Also delete for good, in the same write, every item and type of the
         /// `app.<vendor>` namespaces the app holds, as `marfa apps vendors data
-        /// delete` does. Run `marfa backups run` first: only a backup taken
+        /// delete` does, with every webhook that names one of those types,
+        /// whoever made it. Run `marfa backups run` first: only a backup taken
         /// before brings them back. Refused, ending nothing, above 1,000 items.
         /// It goes ahead while another sign-in of the app uses that data, and
         /// then names the sign-ins and keys that did. `marfa apps list` shows
