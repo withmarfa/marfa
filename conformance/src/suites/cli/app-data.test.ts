@@ -325,15 +325,8 @@ it("asks at a terminal before deleting an app's data, and ends nothing unless th
   expect(no.stdout).toContain("[y/N]");
   expect(await grantOf()).toBeDefined();
   const items = async () =>
-    (
-      await local.json<Listed>([
-        "apps",
-        "vendors",
-        "data",
-        "list",
-        held.vendor,
-      ])
-    ).data;
+    (await local.json<Listed>(["apps", "vendors", "data", "list", held.vendor]))
+      .data;
   expect(await items()).toHaveLength(2);
 
   const yes = await local.runAtTerminal(
