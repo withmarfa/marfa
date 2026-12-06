@@ -118,7 +118,6 @@ impl Plan {
     }
 }
 
-/// A webhook as a preview lists the ones an act deletes.
 pub fn shown(hook: &Subscription) -> Value {
     json!({
         "id": hook.id,
@@ -129,7 +128,6 @@ pub fn shown(hook: &Subscription) -> Value {
     })
 }
 
-/// Each webhook with the digest of its state, in order.
 pub fn bound(hooks: &[Subscription]) -> Vec<(String, String)> {
     let mut bound: Vec<(String, String)> = hooks
         .iter()

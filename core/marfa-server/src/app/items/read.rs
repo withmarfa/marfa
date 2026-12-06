@@ -894,7 +894,6 @@ pub(crate) struct WalkedLink {
     pub fingerprint: String,
 }
 
-/// What `types_walk` reads, for a preview: each item's version and the state of each link.
 pub(crate) fn walked_of_types(
     tx: &Transaction<'_>,
     types: &[String],

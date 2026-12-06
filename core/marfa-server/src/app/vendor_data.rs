@@ -376,7 +376,6 @@ impl Held {
         })
     }
 
-    /// What a removal would delete, as the preview of one shows it.
     pub fn removal_json(&self) -> Value {
         let mut shown = self.to_json();
         shown["links"] = self.links.into();
