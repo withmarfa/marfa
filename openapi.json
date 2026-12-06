@@ -18231,7 +18231,7 @@
           "links": {
             "type": "integer",
             "minimum": 0,
-            "description": "How many links between the namespace's items and items outside the namespaces being deleted the removal deletes. The items they point to or from stay. A link made or removed since makes the `confirm` stale."
+            "description": "How many links the removal deletes between the namespace's items and items it keeps. Those items stay. A link made, changed or removed since makes the `confirm` stale."
           },
           "still_used_by": {
             "type": "array",
@@ -76989,7 +76989,7 @@
             }
           },
           "409": {
-            "description": "- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n- `confirmation_stale`: with `confirm`, what ending would end or `remove_data` differs from the dry run.\n\nNothing ends.",
+            "description": "- `instance_changed`: `X-Marfa-Instance-Id` names another instance.\n- `type_in_use`: with `remove_data`, a folder, view, webhook or column outside the app's namespaces names one of its types.\n- `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.\n- `confirmation_stale`: `confirm` no longer matches what would end, `revoke_keys` or `remove_data`.\n\nNothing ends.",
             "content": {
               "application/json": {
                 "schema": {

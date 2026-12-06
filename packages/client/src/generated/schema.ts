@@ -11490,7 +11490,7 @@ export interface components {
             types: components["schemas"]["AppVendorDataType"][];
             /** @description How many items the namespace holds in every state. */
             items: number;
-            /** @description How many links between the namespace's items and items outside the namespaces being deleted the removal deletes. The items they point to or from stay. A link made or removed since makes the `confirm` stale. */
+            /** @description How many links the removal deletes between the namespace's items and items it keeps. Those items stay. A link made, changed or removed since makes the `confirm` stale. */
             links: number;
             /** @description Each other sign-in of the app that uses the namespace. Empty when there is none. */
             still_used_by: components["schemas"]["VendorUser"][];
@@ -45009,7 +45009,7 @@ export interface operations {
              * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
              *     - `type_in_use`: with `remove_data`, a folder, view, webhook or column outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
-             *     - `confirmation_stale`: with `confirm`, what ending would end or `remove_data` differs from the dry run.
+             *     - `confirmation_stale`: `confirm` no longer matches what would end, `revoke_keys` or `remove_data`.
              *
              *     Nothing ends.
              */
