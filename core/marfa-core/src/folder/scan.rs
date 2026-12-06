@@ -1154,6 +1154,7 @@ impl Folder {
         let mut work: Vec<EdgeWork> = Vec::new();
         let mut moved_since: Vec<(String, EdgeWork)> = Vec::new();
         let mut unsettled: HashSet<String> = HashSet::new();
+        let judged_names = OnceCell::new();
 
         for (at, (file, claim)) in files.iter().zip(claims).enumerate() {
             if let Some(gone) = self.root_gone() {
@@ -1352,7 +1353,7 @@ impl Folder {
                     let held = self.hold_unbound(
                         &item_id,
                         file,
-                        (catalog, edge_types),
+                        (catalog, edge_types, &judged_names),
                         &mut work,
                         &mut report.flagged,
                     );

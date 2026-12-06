@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use super::bases::{Bases, Generation, Since};
@@ -89,8 +90,14 @@ impl Folder {
             (crate::catalog::load(&conn)?, EdgeTypes::load(&conn)?)
         };
         let mut histories = Histories::new();
+        let names = OnceCell::new();
         for bound in held {
-            match self.judge(&bound, &settings, &catalog, &edge_types, &mut histories) {
+            match self.judge(
+                &bound,
+                &settings,
+                (&catalog, &edge_types, &names),
+                &mut histories,
+            ) {
                 Ok(made) => queued |= made,
                 // Judged again on a later pass.
                 Err(error) if error.is_environmental() => {
@@ -107,8 +114,7 @@ impl Folder {
         &self,
         bound: &state::Bound,
         settings: &Settings,
-        catalog: &Catalog,
-        edge_types: &EdgeTypes,
+        (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
         histories: &mut Histories,
     ) -> Result<bool> {
         let Some(file) = self.read_now(&bound.path, edge_types)? else {
@@ -137,7 +143,7 @@ impl Folder {
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judging:{}", bound.path));
         if let Some(item) = &held
-            && self.shows(item, &file, catalog, edge_types)?
+            && self.shows(item, &file, catalog, edge_types, names)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
             return self.bind_judged(
@@ -146,10 +152,10 @@ impl Folder {
                 item,
                 (item.version, print),
                 None,
-                (catalog, edge_types),
+                (catalog, edge_types, names),
             );
         }
-        if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types)? {
+        if let Some(found) = self.copy_shown(&bound.item_id, &file, catalog, edge_types, names)? {
             return match found {
                 Ok(copy) => {
                     let print =
@@ -160,7 +166,7 @@ impl Folder {
                         &copy,
                         (copy.version, print),
                         Some(bound.item_id.clone()),
-                        (catalog, edge_types),
+                        (catalog, edge_types, names),
                     )
                 }
                 Err(()) => self.hold_judged(bound, &file, SAME_AS_COPY).map(|()| false),
@@ -168,7 +174,7 @@ impl Folder {
         }
         if let Some(item) = &held
             && let Some((version, print)) =
-                self.behind_at(item, &file, catalog, edge_types, histories)?
+                self.behind_at(item, &file, catalog, edge_types, names, histories)?
         {
             return self.bind_judged(
                 bound,
@@ -176,7 +182,7 @@ impl Folder {
                 item,
                 (version, Some(print)),
                 None,
-                (catalog, edge_types),
+                (catalog, edge_types, names),
             );
         }
         self.make_copy(bound, &file, held.as_ref(), settings, catalog, edge_types)
@@ -266,6 +272,15 @@ impl Folder {
             .is_ok_and(|bytes| state::hash(&bytes) == file.hash)
     }
 
+    /// The names a render reads, loaded once for the pass.
+    fn names_of<'a>(&self, names: &'a OnceCell<Names>, catalog: &Catalog) -> Result<&'a Names> {
+        if let Some(loaded) = names.get() {
+            return Ok(loaded);
+        }
+        let loaded = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
+        Ok(names.get_or_init(|| loaded))
+    }
+
     /// Whether the file holds `item`'s versioned content, whatever its version line names.
     fn shows(
         &self,
@@ -273,6 +288,7 @@ impl Folder {
         file: &Scanned,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
+        names: &OnceCell<Names>,
     ) -> Result<bool> {
         if let Some(blob) = bytes_of(item, catalog) {
             return Ok(file.source.as_deref().map(crate::blob::name_of).as_deref() == Some(blob));
@@ -289,14 +305,14 @@ impl Folder {
                 .unwrap_or_default();
             return Ok(document.body == body);
         }
-        let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
+        let names = self.names_of(names, catalog)?;
         let rendered = self.render(
             item,
             &file.key,
             file.line,
             catalog,
             edge_types,
-            (&names, Some(&document), &[]),
+            (names, Some(&document), &[]),
         )?;
         Ok(rendered
             .text
@@ -311,6 +327,7 @@ impl Folder {
         file: &Scanned,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
+        names: &OnceCell<Names>,
     ) -> Result<bool> {
         let typed = carries_frontmatter(&file.path).then(|| file.document());
         // As `found_as_written`: a comment or an empty property the person added is theirs.
@@ -322,14 +339,14 @@ impl Folder {
         }) {
             return Ok(false);
         }
-        let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
+        let names = self.names_of(names, catalog)?;
         let rendered = self.render(
             item,
             &file.key,
             file.line,
             catalog,
             edge_types,
-            (&names, typed.as_ref(), &[]),
+            (names, typed.as_ref(), &[]),
         )?;
         Ok(rendered
             .text
@@ -343,6 +360,7 @@ impl Folder {
         file: &Scanned,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
+        names: &OnceCell<Names>,
     ) -> Result<Option<std::result::Result<Item, ()>>> {
         for edge in self.core.edges_to(original)? {
             if edge.edge_type != "derived-from" {
@@ -351,7 +369,7 @@ impl Folder {
             let Some(copy) = self.core.get(&edge.from_id)? else {
                 continue;
             };
-            if !self.shows(&copy, file, catalog, edge_types)? {
+            if !self.shows(&copy, file, catalog, edge_types, names)? {
                 continue;
             }
             let bound = state::bound_to_item(&*self.core.conn()?, &copy.id)?;
@@ -370,6 +388,7 @@ impl Folder {
         file: &Scanned,
         catalog: &Catalog,
         edge_types: &EdgeTypes,
+        names: &OnceCell<Names>,
         histories: &mut Histories,
     ) -> Result<Option<(i64, String)>> {
         let snapshots = match histories.get(&item.id) {
@@ -390,7 +409,13 @@ impl Folder {
             let Some(print) = snapshot.fingerprint() else {
                 continue;
             };
-            if self.shows(&snapshot_item(item, snapshot)?, file, catalog, edge_types)? {
+            if self.shows(
+                &snapshot_item(item, snapshot)?,
+                file,
+                catalog,
+                edge_types,
+                names,
+            )? {
                 return Ok(Some((snapshot.version, print)));
             }
         }
@@ -405,7 +430,7 @@ impl Folder {
         item: &Item,
         at: (i64, Option<String>),
         copy_of: Option<String>,
-        (catalog, edge_types): (&Catalog, &EdgeTypes),
+        (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
     ) -> Result<bool> {
         let blob = bytes_of(item, catalog).map(str::to_string);
         let lines = if carries_frontmatter(&file.path) && blob.is_none() {
@@ -417,7 +442,7 @@ impl Folder {
         };
         // Only bytes the folder would write itself are its to remove or replace unasked.
         let written = blob.is_some()
-            || at.0 == item.version && self.renders_as(item, file, catalog, edge_types)?;
+            || at.0 == item.version && self.renders_as(item, file, catalog, edge_types, names)?;
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
@@ -728,7 +753,7 @@ impl Folder {
         &self,
         item_id: &str,
         file: &Scanned,
-        (catalog, edge_types): (&Catalog, &EdgeTypes),
+        (catalog, edge_types, names): (&Catalog, &EdgeTypes, &OnceCell<Names>),
         work: &mut Vec<super::EdgeWork>,
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
@@ -754,7 +779,7 @@ impl Folder {
         if let Some(item) = self.core.get(item_id)?
             && file.unreadable.is_none()
             && !crate::store::item_waits(&*self.core.conn()?, item_id)?
-            && self.shows(&item, file, catalog, edge_types)?
+            && self.shows(&item, file, catalog, edge_types, names)?
         {
             let print = super::bases::print_at(&*self.core.conn()?, &item.id, item.version)?;
             self.bind_judged(
@@ -763,7 +788,7 @@ impl Folder {
                 &item,
                 (item.version, print),
                 None,
-                (catalog, edge_types),
+                (catalog, edge_types, names),
             )?;
             // With no line recorded, the edge lines it holds only add.
             let bound = state::bound_at(&*self.core.conn()?, &file.key)?;
