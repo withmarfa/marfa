@@ -1282,11 +1282,11 @@
           },
           "settings_rewritten": {
             "type": "boolean",
-            "description": "On a type move, `true` if Marfa rewrote `settings`. `false`, with none rewritten, if an old-type item remains, `settings_error` names a refusal or, without `confirm`, a setting has a `reason`. Absent otherwise."
+            "description": "On a type move, `true` if Marfa rewrote `settings`. `false`, with none rewritten, if an old-type item remains or `settings_error` says why. Absent otherwise."
           },
           "settings_error": {
             "type": "object",
-            "description": "On a type move, why Marfa rewrote none of `settings`: the new type is gone or, without `confirm`, a folder or view would refuse its rewrite. Fix that, then run the move again. Absent otherwise.",
+            "description": "On a type move, why Marfa rewrote none of `settings`: the new type is gone or, without `confirm`, a setting is one a move can't rewrite or a folder or view would refuse its rewrite. Fix that, then run the move again. Absent otherwise.",
             "properties": {
               "code": {
                 "type": "string",
@@ -1299,7 +1299,7 @@
               "details": {
                 "type": "object",
                 "additionalProperties": {},
-                "description": "More about the refusal, as the setting's own operation gives it."
+                "description": "More about the refusal, as the setting's own operation or a refused move gives it."
               }
             },
             "required": [

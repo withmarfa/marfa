@@ -613,12 +613,14 @@ pub(crate) fn finish_move(
     let hidden = items::count_of_type(tx, from)? > remaining;
     let mut plan = plan(tx, &unit.caller, from, to, listed)?;
     let mut rewritten = false;
-    if remaining == 0 && !hidden && (listed.is_some() || !plan.blocked()) {
+    if remaining == 0 && !hidden {
         let stopped = if !catalog.holds(to) {
             Some(unknown_type(to))
         } else if listed.is_some() {
             rewrite_each(unit, cache, &catalog, &mut plan, from, to)?;
             None
+        } else if plan.blocked() {
+            Some(plan.refusal(from, None))
         } else {
             rewrite(unit, cache, &catalog, &plan.rewrites, to)?
         };

@@ -373,6 +373,118 @@ describe("a type move held before its last step", () => {
     expect(kept.data.type_filter).toBe(types.deal);
     expect((await working.deleteWebhook(hook.data.id)).ok).toBe(true);
   });
+
+  it("rewrites none of the settings, and says why, when a view or folder comes to name the type in a way a move can't rewrite", async ({
+    signal,
+  }) => {
+    async function movedPastAFilter(edited: boolean) {
+      const types = await dealTypes();
+      const made = await working.createItem({
+        type: types.deal,
+        properties: { name: "deal" },
+      });
+      expect(made.ok, JSON.stringify(made.error)).toBe(true);
+      const kept = await working.createView({
+        title: fresh("kept"),
+        query: { types: [types.deal] },
+      });
+      expect(kept.status, JSON.stringify(kept.error)).toBe(201);
+      const view = await working.createView({
+        title: fresh("view"),
+        query: { filter: `type eq "${types.deal}"` },
+      });
+      expect(view.status, JSON.stringify(view.error)).toBe(201);
+      const folder = await working.createFolder({
+        title: fresh("folder"),
+        query: { filter: `type eq "${types.deal}"` },
+      });
+      expect(folder.status, JSON.stringify(folder.error)).toBe(201);
+
+      await server.setFault(HOLD.finishing);
+      const moved = await working.moveType(types.deal, { to: types.contract });
+      expect(moved.status, JSON.stringify(moved.error)).toBe(202);
+      const id = (moved.data as BulkActionJob).id;
+      queued.push(id);
+      await server.waitForHold(HOLD.finishing, signal);
+      const filter = `type starts_with "${types.deal.slice(0, -1)}"`;
+      if (edited) {
+        const viewRead = await working.getItem(view.data.item.id);
+        const viewEdit = await working.updateView(view.data.item.id, {
+          query: { filter },
+          version: viewRead.data.item.version,
+        });
+        expect(viewEdit.ok, JSON.stringify(viewEdit.error)).toBe(true);
+        const folderRead = await working.getItem(folder.data.item.id);
+        const folderEdit = await working.updateFolder(folder.data.item.id, {
+          query: { filter },
+          version: folderRead.data.item.version,
+        });
+        expect(folderEdit.ok, JSON.stringify(folderEdit.error)).toBe(true);
+      }
+      await server.clearFault();
+      const ended = await working.pollBulkActionToTerminal(id, signal);
+      expect(ended.status, ended.error).toBe("completed");
+      return { types, kept, view, folder, filter, ended };
+    }
+
+    const held = await movedPastAFilter(true);
+    expect(held.ended.result).toMatchObject({
+      succeeded: 1,
+      remaining: 0,
+      remaining_hidden: false,
+      settings_rewritten: false,
+      settings_error: { code: "type_move_blocked" },
+    });
+    const answered = held.ended.result?.settings_error;
+    const blocked = (answered?.details?.settings ?? []) as {
+      id: string;
+      reason: string;
+    }[];
+    expect(blocked.map((one) => `${one.id} ${one.reason}`).sort()).toEqual(
+      [
+        `${held.view.data.item.id} filter_term`,
+        `${held.folder.data.item.id} filter_term`,
+      ].sort(),
+    );
+    const left = await working.getItem(held.kept.data.item.id);
+    expect(left.data.item.properties.query).toEqual({
+      types: [held.types.deal],
+    });
+    for (const one of [held.view, held.folder]) {
+      const stopped = await working.getItem(one.data.item.id);
+      expect(stopped.data.item.properties.query).toEqual({
+        filter: held.filter,
+      });
+    }
+    const asked = await working.moveType(held.types.deal, {
+      to: held.types.contract,
+    });
+    expect(asked.status, JSON.stringify(asked.error)).toBe(409);
+    expect({
+      code: answered?.code,
+      message: answered?.message,
+      details: answered?.details,
+    }).toEqual({
+      code: asked.error?.error.code,
+      message: asked.error?.error.message,
+      details: asked.error?.error.details,
+    });
+
+    // The witness: the same move with no edit while it ran rewrites all three.
+    const plain = await movedPastAFilter(false);
+    expect(plain.ended.result).toMatchObject({ settings_rewritten: true });
+    expect(plain.ended.result).not.toHaveProperty("settings_error");
+    const rewritten = await working.getItem(plain.kept.data.item.id);
+    expect(rewritten.data.item.properties.query).toEqual({
+      types: [plain.types.contract],
+    });
+    for (const one of [plain.view, plain.folder]) {
+      const moved = await working.getItem(one.data.item.id);
+      expect(moved.data.item.properties.query).toEqual({
+        filter: `type eq "${plain.types.contract}"`,
+      });
+    }
+  });
 });
 
 describe("a type move that names the dry run it was agreed from", () => {
