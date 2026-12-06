@@ -857,7 +857,7 @@ describe("what a sign-in shows and keeps", () => {
     expect(expired.ended_at).toBeNull();
   });
 
-  it("shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token", async () => {
+  it("shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token", async () => {
     const { name, clientSecret } = await ready("nowhere");
     const code = `4/code-${randomUUID()}`;
     const failedCode = `4/failed-${randomUUID()}`;

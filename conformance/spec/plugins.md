@@ -1184,21 +1184,21 @@ When the server answers `GET /connect/oauth/callback` with an HTML page, the ser
 
 ### `plugins/sign-in-not-shown`
 
-The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in any answer, page, `Location` or refusal.
+The server MUST NOT include the code a provider sent or a token the provider answered in any answer, page, `Location` or refusal, nor the client secret in any of them other than an answer to `GET /connectors/{id}/settings` from the key `connectors/settings-read` names.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-not-logged`
 
 The server MUST NOT write the code a provider sent, a token the provider answered or the client secret to its log or its standard error.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-not-audited`
 
 The server MUST NOT include the code a provider sent, a token the provider answered or the client secret in an audit entry.
 
-**Tests:** `compliance/connector-sign-in.test.ts › shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-audited`
 
@@ -1288,7 +1288,7 @@ The server MUST NOT include text the provider sent in an answer, a page, a `Loca
 
 **Reason:** a provider's `error_description` and its other text are the provider's to write, so the owner reads only words Marfa fixes.
 
-**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code, the tokens and the client secret nowhere: no answer, page, redirect, audit entry or log line, and the connector's own settings answer no refresh token`.
+**Tests:** `compliance/connector-sign-in.test.ts › records the provider's own word for each of the six token errors of RFC 6749, keeping none of the provider's text`, `› ends the sign-in on an error from the provider, showing the page that says it did not finish and storing nothing`, `› shows the code and the tokens nowhere, and the client secret only to the connector's own key: no answer, page, redirect, audit entry or log line, and that key's settings answer no refresh token`.
 
 ### `plugins/sign-in-removed`
 
