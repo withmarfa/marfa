@@ -254,6 +254,14 @@ If a setting of a bundle's connector of `kind` `choice` gives no `choices`, or a
 
 **Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a connector section with an unknown key, no kinds, a kind type outside the bundle, a choice with no choices, a secret with a default or a sign-in naming an undeclared setting, naming each path and installing nothing`.
 
+### `plugins/connector-setting-multiline`
+
+If a setting of a bundle's connector gives a `multiline` that is not `true` or `false`, or gives `true` for a setting whose `kind` is not `text`, then the server MUST answer `400 validation_error` with `details.errors` naming the setting's `multiline`.
+
+**Reason:** an app draws a multi-line field, secure for a secret, for a value such as a private key in PEM form, which a one-line field cannot hold.
+
+**Tests:** `compliance/plugin-connectors.test.ts › refuses 400 validation_error a multiline on a setting that is not text or that is not true or false, naming its multiline, and installs a multiline text and secret`.
+
 ### `plugins/connector-sign-in`
 
 If a bundle's `connector.sign_in` names in `client_id_setting`, `client_secret_setting` or `token_setting` a setting the connector does not declare, or names in `client_secret_setting` or `token_setting` a setting whose `secret` is not `true`, then the server MUST answer `400 validation_error` with `details.errors` naming that field of `connector.sign_in`.
@@ -832,9 +840,11 @@ Each setting a plugin's connector section declares holds the value the owner set
 
 ### `plugins/settings-list`
 
-When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/settings` for a plugin with a connector, the server MUST answer `200` with `plugin`, `settings` holding an entry for each setting the connector declares, in the order it declares them, with its `name`, `label`, `kind`, `choices`, `secret`, `required`, `default`, `value`, `set` and `unreadable`, and `missing`.
+When a caller holding `connectors.manage` sends `GET /plugins/{name}/connector/settings` for a plugin with a connector, the server MUST answer `200` with `plugin`, `settings` holding an entry for each setting the connector declares, in the order it declares them, with its `name`, `label`, `kind`, `choices`, `secret`, `required`, `multiline`, `default`, `value`, `set` and `unreadable`, and `missing`, where `multiline` is `true` only for a setting that declares it.
 
-**Tests:** `compliance/connector-settings.test.ts › lists each declared setting with its default, sets values of each kind, clears one with null, and names a required setting with no value as missing`.
+**Reason:** an app draws a multi-line field, secure for a secret, such as a private key in PEM form.
+
+**Tests:** `compliance/connector-settings.test.ts › lists each declared setting with its default, sets values of each kind, clears one with null, and names a required setting with no value as missing`, `› answers multiline true for a text setting that declares it and false for every other, on both settings doors, and stores a value with line breaks as written`.
 
 ### `plugins/settings-value`
 
@@ -932,7 +942,7 @@ When `POST /plugins` updates a plugin with a connector, the server MUST keep the
 
 **Reason:** a value kept under a setting that changed its kind or secrecy would reach the connector as something it no longer is.
 
-**Tests:** `compliance/connector-settings.test.ts › keeps through a newer version each value whose setting keeps its kind and secrecy, and drops the rest`.
+**Tests:** `compliance/connector-settings.test.ts › keeps through a newer version each value whose setting keeps its kind and secrecy, and drops the rest`, `› keeps the value of a text setting a newer version changes only in multiline`.
 
 ### `plugins/settings-removed`
 

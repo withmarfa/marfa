@@ -424,9 +424,9 @@ A plugin's connector reads its settings, its secrets opened, from its own regist
 
 ### `connectors/settings-read`
 
-When the key a connector host minted for a plugin's connector, and under which the registration was made, sends `GET /connectors/{id}/settings`, the server MUST answer `200` with `plugin`, `settings` holding an entry for each setting the connector declares, in the order it declares them, with its `name`, `kind`, `secret`, `required`, `value`, `set` and `unreadable`, and `missing` as `plugins/settings-missing` says.
+When the key a connector host minted for a plugin's connector, and under which the registration was made, sends `GET /connectors/{id}/settings`, the server MUST answer `200` with `plugin`, `settings` holding an entry for each setting the connector declares, in the order it declares them, with its `name`, `kind`, `secret`, `required`, `multiline`, `value`, `set` and `unreadable`, and `missing` as `plugins/settings-missing` says, where `multiline` is as `plugins/settings-list` says.
 
-**Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
+**Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`, `compliance/connector-settings.test.ts › answers multiline true for a text setting that declares it and false for every other, on both settings doors, and stores a value with line breaks as written`.
 
 ### `connectors/settings-secret-opened`
 

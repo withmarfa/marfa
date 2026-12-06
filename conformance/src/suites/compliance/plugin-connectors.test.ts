@@ -519,6 +519,63 @@ describe("the connector section", () => {
     expect(taken.status, JSON.stringify(taken.error)).toBe(201);
   });
 
+  it("refuses 400 validation_error a multiline on a setting that is not text or that is not true or false, naming its multiline, and installs a multiline text and secret", async () => {
+    const part = fresh();
+    const root = `multiline${part}`;
+    const name = `multiline-${part}`;
+    const base = connectorSection(`${root}.entry`, name);
+    const bundleOf = (setting: Record<string, unknown>) =>
+      connectorBundle(name, root, name, {
+        connector: {
+          ...base,
+          settings: [
+            { name: "every", label: "Every", kind: "number", required: false },
+            { name: "one", label: "One", required: false, ...setting },
+          ],
+        },
+      });
+    for (const [kind, extra] of [
+      ["number", {}],
+      ["boolean", {}],
+      ["choice", { choices: ["one", "two"] }],
+    ] as const) {
+      const refused = await owner.installPlugin(
+        bundleOf({ kind, multiline: true, ...extra }),
+      );
+      expect(refused.status, kind).toBe(400);
+      expect(refused.error?.error.code, kind).toBe("validation_error");
+      expect(errorPaths(refused), kind).toEqual([
+        "connector.settings.1.multiline",
+      ]);
+      expect((await owner.getPlugin(name)).status, kind).toBe(404);
+    }
+    for (const multiline of ["true", 1, null]) {
+      const refused = await owner.installPlugin(
+        bundleOf({ kind: "text", multiline }),
+      );
+      expect(refused.status, String(multiline)).toBe(400);
+      expect(errorPaths(refused), String(multiline)).toEqual([
+        "connector.settings.1.multiline",
+      ]);
+      expect((await owner.getPlugin(name)).status).toBe(404);
+    }
+    const falseOnNumber = await owner.installPlugin(
+      bundleOf({ kind: "number", multiline: false }),
+    );
+    expect(falseOnNumber.status, JSON.stringify(falseOnNumber.error)).toBe(201);
+    const removed = await owner.removePlugin(name);
+    expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+    // The witnesses: the same setting as multiline text, secret or not, installs.
+    for (const secret of [false, true]) {
+      const taken = await owner.installPlugin(
+        bundleOf({ kind: "text", multiline: true, secret }),
+      );
+      expect(taken.status, JSON.stringify(taken.error)).toBe(201);
+      const removed = await owner.removePlugin(name);
+      expect(removed.status, JSON.stringify(removed.error)).toBe(200);
+    }
+  });
+
   it("refuses 400 validation_error an edge type the connector names that is unknown, named twice, reserved or on a system type, naming each path, and installs the bundle without them", async () => {
     const part = fresh();
     const root = `edgenames${part}`;
