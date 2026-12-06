@@ -317,6 +317,134 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_listing_names_each_sign_in_on_a_line() {
+        let answer = json!({
+            "data": [
+                {"id": "s1", "kind": "browser", "name": "Safari on macOS",
+                 "last_used_at": "2026-10-10T09:00:00.000Z"},
+                {"id": "g1", "kind": "app", "name": "marfa on studio",
+                 "last_used_at": null},
+            ],
+            "next_cursor": null,
+        });
+        assert_eq!(
+            listing(&answer),
+            "s1  browser  Safari on macOS  last used 2026-10-10T09:00:00.000Z\n\
+             g1  app      marfa on studio  never used"
+        );
+        assert_eq!(
+            listing(&json!({"data": [], "next_cursor": null})),
+            "no sign-ins"
+        );
+    }
+
+    #[test]
+    fn end_all_chooses_browsers_unless_told_otherwise_and_spares_what_is_kept() {
+        let answer = json!({ "data": [
+            {"id": "b1", "kind": "browser"},
+            {"id": "b2", "kind": "browser"},
+            {"id": "a1", "kind": "app"},
+            {"id": "k1", "kind": "key"},
+        ], "next_cursor": null });
+        assert_eq!(chosen(&answer, &[], &[]), ["b1", "b2"]);
+        assert_eq!(chosen(&answer, &[], &["b2".to_string()]), ["b1"]);
+        assert_eq!(chosen(&answer, &[Kind::App, Kind::Key], &[]), ["a1", "k1"]);
+    }
+
+    fn refused(status: &'static str, code: &str) -> crate::door::Answer {
+        crate::door::Answer::json(
+            status,
+            &format!(r#"{{"error":{{"code":"{code}","message":"no"}}}}"#),
+        )
+    }
+
+    fn listing_of(rows: &[(&str, &str)]) -> crate::door::Answer {
+        let data: Vec<Value> = rows
+            .iter()
+            .map(|(id, kind)| json!({ "id": id, "kind": kind }))
+            .collect();
+        crate::door::Answer::json(
+            "200 OK",
+            &json!({ "data": data, "next_cursor": null }).to_string(),
+        )
+    }
+
+    fn ended() -> crate::door::Answer {
+        crate::door::Answer::json("200 OK", r#"{"ended":true}"#)
+    }
+
+    #[test]
+    fn a_keep_that_names_no_sign_in_ends_nothing() {
+        use crate::door::Door;
+        let door = Door::open(vec![listing_of(&[("b1", "browser"), ("b2", "browser")])]);
+        let remote = Remote::keyed(&door.url, "key").unwrap();
+        let keep = ["b3".to_string(), "b2".to_string(), "b4".to_string()];
+        let error = match end_chosen(&[], &keep, &remote) {
+            Ok(_) => panic!("a misspelled --keep ended sign-ins"),
+            Err(error) => error,
+        };
+        match &error {
+            CliError::Refused {
+                status,
+                code,
+                message,
+                ..
+            } => {
+                assert_eq!((*status, code.as_str()), (400, "validation_error"));
+                assert!(
+                    message.contains("b3") && message.contains("b4"),
+                    "{message}"
+                );
+                assert!(!message.contains("b2"), "{message}");
+            }
+            other => panic!("refused as {other:?}"),
+        }
+        assert_eq!(error.exit(), crate::error::Exit::Refused);
+        let calls = door.received();
+        assert_eq!(calls.len(), 1, "only the listing was asked for");
+        assert_eq!(calls[0].method(), "GET");
+    }
+
+    #[test]
+    fn a_keep_that_names_a_listed_sign_in_of_another_kind_is_accepted() {
+        use crate::door::Door;
+        let door = Door::open(vec![
+            listing_of(&[("b1", "browser"), ("a1", "app")]),
+            ended(),
+        ]);
+        let remote = Remote::keyed(&door.url, "key").unwrap();
+        let outcome = end_chosen(&[], &["a1".to_string()], &remote).unwrap();
+        assert_eq!(outcome.ended, ["b1"]);
+        let calls = door.received();
+        assert_eq!(calls[1].method(), "DELETE");
+        assert_eq!(calls[1].path(), "/owner/sign-ins/b1");
+    }
+
+    #[test]
+    fn a_failure_is_named_after_the_count_and_one_already_ended_is_not_a_failure() {
+        use crate::door::Door;
+        let door = Door::open(vec![
+            listing_of(&[("b1", "browser"), ("b2", "browser"), ("b3", "browser")]),
+            refused("404 Not Found", "sign_in_not_found"),
+            refused("403 Forbidden", "forbidden").with_header("X-Request-ID", "req-end-2"),
+            ended(),
+        ]);
+        let remote = Remote::keyed(&door.url, "key").unwrap();
+        let outcome = end_chosen(&[], &[], &remote).unwrap();
+        assert_eq!(outcome.ended, ["b1", "b3"]);
+        assert_eq!(outcome.failed.len(), 1);
+        let text = outcome.text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines[0], "ended 2 sign-ins");
+        assert!(lines[1].starts_with("could not end b2: "), "{text}");
+        assert_eq!(lines[2], "Request ID: req-end-2");
+        assert_eq!(outcome.json()["failed"][0]["id"], "b2");
+        assert_eq!(outcome.json()["failed"][0]["request_id"], "req-end-2");
+        assert_eq!(door.received().len(), 4);
+    }
+
+    #[test]
     fn rename_sends_the_name_and_end_sends_a_delete() {
         use crate::remote::request::{Body, Method};
         let rename = rename_request("g1", "Work laptop");
