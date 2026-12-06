@@ -71,6 +71,13 @@ const SETTINGS = [
     secret: true,
     required: false,
   },
+  {
+    name: "spare",
+    label: "Spare",
+    kind: "text",
+    secret: true,
+    required: false,
+  },
 ];
 
 const SIGN_IN = {
@@ -186,6 +193,7 @@ type Connector = {
   clientSecret: string;
   refresh: string;
   client: MarfaClient;
+  key: string;
   id: string;
 };
 
@@ -201,6 +209,7 @@ async function signedIn(prefix: string, finish = true): Promise<Connector> {
     ...made,
     refresh: refreshToken,
     client: key.client,
+    key: key.key,
     id: registered.data.id,
   };
 }
@@ -217,12 +226,23 @@ async function statusOf(name: string): Promise<Record<string, any>> {
   return read.data;
 }
 
-async function tokenSetting(connector: Connector): Promise<unknown> {
-  const own = await connector.client.readOwnConnectorSettings(connector.id);
-  expect(own.status, JSON.stringify(own.error)).toBe(200);
-  return (own.data.settings as { name: string; value: unknown }[]).find(
-    (entry) => entry.name === "refresh_token",
-  )?.value;
+// The stored refresh token is answered to no request, so the provider's next request shows it.
+async function nextRefreshToken(
+  connector: Pick<Connector, "client" | "id">,
+): Promise<string> {
+  const scripted = refresh;
+  refresh = refreshed;
+  const from = provider.asked.length;
+  try {
+    await server.advanceClock(LIFE_SECONDS * 1000);
+    const answer = await connector.client.getConnectorAccessToken(connector.id);
+    expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+  } finally {
+    refresh = scripted;
+  }
+  const asked = refreshesFrom(from);
+  expect(asked).toHaveLength(1);
+  return asked[0]!.form.get("refresh_token") ?? "";
 }
 
 async function tokenEntries(name: string): Promise<Record<string, any>[]> {
@@ -366,7 +386,6 @@ describe("an access token", () => {
         connector.id,
       );
       expect(first.status, JSON.stringify(first.error)).toBe(200);
-      expect(await tokenSetting(connector)).toBe(rotated);
 
       const held = await connector.client.getConnectorAccessToken(connector.id);
       expect(held.data).toEqual(first.data);
@@ -397,6 +416,7 @@ describe("an access token", () => {
     const connector = await signedIn("stale");
     const older = `1//older-${randomUUID()}`;
     const from = provider.asked.length;
+    let newer = "";
     refresh = () => {
       const answer = { ...refreshed(), delayMs: 1500 };
       (answer.body as Record<string, unknown>).refresh_token = older;
@@ -406,7 +426,7 @@ describe("an access token", () => {
     try {
       const waiting = connector.client.getConnectorAccessToken(connector.id);
       await expect.poll(() => refreshesFrom(from).length).toBe(1);
-      const newer = await finishSignIn(connector.name);
+      newer = await finishSignIn(connector.name);
       const answered = await waiting;
       expect(answered.status, JSON.stringify(answered.error)).toBe(503);
       expect(answered.error?.error.code).toBe("connector_sign_in_unavailable");
@@ -418,7 +438,6 @@ describe("an access token", () => {
 
       // The witness: the late answer carried a refresh token to store.
       expect(older).not.toBe(newer);
-      expect(await tokenSetting(connector)).toBe(newer);
       expect(await tokenEntries(connector.name)).toEqual([]);
     } finally {
       restore();
@@ -428,9 +447,7 @@ describe("an access token", () => {
     expect(next.status, JSON.stringify(next.error)).toBe(200);
     const asked = refreshesFrom(from);
     expect(asked).toHaveLength(2);
-    expect(asked[1]!.form.get("refresh_token")).toBe(
-      await tokenSetting(connector),
-    );
+    expect(asked[1]!.form.get("refresh_token")).toBe(newer);
     expect(
       (await tokenEntries(connector.name)).map(
         (entry) => entry.details.outcome,
@@ -739,7 +756,6 @@ describe("a provider that does not give a token", () => {
         ).toBe("unreadable_answer");
         expect(JSON.stringify(failed.error)).not.toContain("access-");
         expect(rotated).not.toBe(connector.refresh);
-        expect(await tokenSetting(connector), what).toBe(rotated);
         expect(await tokenEntries(connector.name)).toEqual([]);
       } finally {
         restore();
@@ -774,12 +790,12 @@ describe("a provider that does not give a token", () => {
         if (rotated === taken) {
           // The witness: the same answer with a token the setting takes is stored, audited and answered.
           expect(answered.status, JSON.stringify(answered.error)).toBe(200);
-          expect(await tokenSetting(connector), what).toBe(rotated);
           expect(
             (await tokenEntries(connector.name)).map(
               (entry) => entry.details.outcome,
             ),
           ).toEqual(["rotated"]);
+          expect(await nextRefreshToken(connector), what).toBe(rotated);
           continue;
         }
         expect(
@@ -793,7 +809,6 @@ describe("a provider that does not give a token", () => {
           (answered.error?.error.details as { reason?: string }).reason,
         ).toBe("unreadable_answer");
         expect(JSON.stringify(answered.error)).not.toContain("access-");
-        expect(await tokenSetting(connector), what).toBe(connector.refresh);
         expect(await tokenEntries(connector.name), what).toEqual([]);
       } finally {
         restore();
@@ -992,13 +1007,6 @@ describe("a refresh that outlasts what it answers", () => {
       expect(registered.status, JSON.stringify(registered.error)).toBe(201);
       // The witness: the answer carried a token that is not the one stored before it.
       expect(rotated).not.toBe(connector.refresh);
-      expect(
-        await tokenSetting({
-          ...connector,
-          ...replacement,
-          id: registered.data.id,
-        }),
-      ).toBe(rotated);
 
       const own = await replacement.client.getConnectorAccessToken(
         registered.data.id,
@@ -1039,9 +1047,6 @@ describe("a refresh that outlasts what it answers", () => {
       expect(JSON.stringify(answered.error)).not.toContain("access-");
       expect(await tokenEntries(connector.name)).toEqual([]);
       expect(rotated).not.toBe(connector.refresh);
-      expect(await tokenSetting({ ...connector, id: registered.data.id })).toBe(
-        rotated,
-      );
 
       const own = await connector.client.getConnectorAccessToken(
         registered.data.id,
@@ -1255,6 +1260,15 @@ describe("what is never shown", () => {
     keep(await owner.getPlugin(connector.name));
     keep(await owner.listPlugins());
     keep(await owner.getConnectorSettings(connector.name));
+    // The connector's own key is the one reader of the client secret, so it is left out of what is shown.
+    const own = await connector.client.readOwnConnectorSettings(connector.id);
+    seen.push(
+      JSON.stringify(
+        (own.data?.settings as { name: string }[]).filter(
+          (entry) => entry.name !== "client_secret",
+        ),
+      ),
+    );
     keep(await owner.getConnectorSignIn(connector.name));
     keep(await owner.getConnectorSignIn(refused.name));
     keep(await owner.getConnector(connector.id));
@@ -1295,7 +1309,13 @@ describe("what is never shown", () => {
     // The witness: the backup carries the plugin.
     expect(backup).toContain(connector.name);
 
-    const hidden = { access, written, rotated };
+    const hidden = {
+      access,
+      written,
+      rotated,
+      stored: connector.refresh,
+      clientSecret: connector.clientSecret,
+    };
     for (const [what, value] of Object.entries(hidden)) {
       for (const [index, shown] of seen.entries()) {
         expect(
@@ -1307,7 +1327,162 @@ describe("what is never shown", () => {
       expect(log.includes(value), `${what} in the log`).toBe(false);
       expect(backup.includes(value), `${what} in the backup`).toBe(false);
     }
-    // The witness: the connector's own key reads the refresh token a refresh stored.
-    expect(await tokenSetting(connector)).toBe(rotated);
+    // The witness: the refresh stored the token, which the provider's next request carries.
+    expect(await nextRefreshToken(connector)).toBe(rotated);
+  });
+});
+
+function newerVersion(
+  connector: Pick<Connector, "name">,
+  signInSection: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const type = `${connector.name.replaceAll("-", "")}.entry`;
+  const extra: Record<string, unknown> = { settings: SETTINGS };
+  if (signInSection !== null) extra.sign_in = signInSection;
+  return {
+    ...connectorBundle(
+      connector.name,
+      type.replace(".entry", ""),
+      connector.name,
+    ),
+    version: "1.1.0",
+    connector: connectorSection(type, connector.name, extra),
+  };
+}
+
+describe("a sign-in's secrets", () => {
+  it("answers a signed-in connector's own key no refresh token, set true beside every other secret opened, and still answers an access token", async () => {
+    const connector = await signedIn("withheld");
+    const spare = `spare-${randomUUID()}`;
+    const stored = await owner.setConnectorSettings(connector.name, { spare });
+    expect(stored.status, JSON.stringify(stored.error)).toBe(200);
+    const read = await connector.client.readOwnConnectorSettings(connector.id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    expect(read.data.missing).toEqual([]);
+    const held = (name: string) =>
+      (read.data.settings as Record<string, unknown>[]).find(
+        (entry) => entry.name === name,
+      );
+    expect(held("refresh_token")).toMatchObject({
+      value: null,
+      set: true,
+      unreadable: false,
+    });
+    expect(held("client_secret")).toMatchObject({
+      value: connector.clientSecret,
+      set: true,
+    });
+    expect(held("client_id")).toMatchObject({ value: connector.clientId });
+    expect(held("spare")).toMatchObject({ value: spare, set: true });
+    expect(JSON.stringify(read.data)).not.toContain(connector.refresh);
+
+    // The witness: the refresh token, on a connector that declares no sign-in, is opened.
+    const { name, bundle } = signInBundle("plain", null);
+    const made = await owner.installPlugin(bundle);
+    expect(made.status, JSON.stringify(made.error)).toBe(201);
+    const secrets = {
+      client_secret: `GOCSPX-${randomUUID()}`,
+      refresh_token: `1//plain-${randomUUID()}`,
+    };
+    const filled = await owner.setConnectorSettings(name, {
+      client_id: "plain",
+      ...secrets,
+    });
+    expect(filled.status, JSON.stringify(filled.error)).toBe(200);
+    const assigned = await owner.assignConnector(name, host.id);
+    expect(assigned.status, JSON.stringify(assigned.error)).toBe(200);
+    const key = await connectorKey(server, host, name);
+    const registered = await key.client.registerConnector({ name });
+    expect(registered.status, JSON.stringify(registered.error)).toBe(201);
+    const plain = await key.client.readOwnConnectorSettings(registered.data.id);
+    expect(plain.status, JSON.stringify(plain.error)).toBe(200);
+    for (const [secret, value] of Object.entries(secrets)) {
+      expect(
+        (plain.data.settings as Record<string, unknown>[]).find(
+          (entry) => entry.name === secret,
+        ),
+      ).toMatchObject({ value, set: true });
+    }
+
+    const answer = await connector.client.getConnectorAccessToken(connector.id);
+    expect(answer.status, JSON.stringify(answer.error)).toBe(200);
+    expect(answer.data.access_token).toMatch(/^access-\d+-/);
+  });
+
+  it("drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more", async () => {
+    const connector = await signedIn("dropped");
+    const first = await connector.client.getConnectorAccessToken(connector.id);
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    const from = provider.asked.length;
+    const updated = await owner.installPlugin(newerVersion(connector, null));
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const read = await connector.client.readOwnConnectorSettings(connector.id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    const token = (read.data.settings as Record<string, unknown>[]).find(
+      (entry) => entry.name === "refresh_token",
+    );
+    expect(token).toMatchObject({ value: null, set: false });
+    expect(JSON.stringify(read.data)).not.toContain(connector.refresh);
+    const after = await connector.client.getConnectorAccessToken(connector.id);
+    expect(after.status).toBe(409);
+    expect(after.error?.error.code).toBe("connector_sign_in_not_declared");
+    expect(provider.asked.length).toBe(from);
+  });
+
+  it("drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued", async () => {
+    const connector = await signedIn("renamed");
+    const first = await connector.client.getConnectorAccessToken(connector.id);
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    const from = provider.asked.length;
+    const updated = await owner.installPlugin(
+      newerVersion(connector, { ...SIGN_IN, token_setting: "spare" }),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const read = await connector.client.readOwnConnectorSettings(connector.id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    expect(
+      (read.data.settings as Record<string, unknown>[]).find(
+        (entry) => entry.name === "refresh_token",
+      ),
+    ).toMatchObject({ set: false });
+    expect(JSON.stringify(read.data)).not.toContain(connector.refresh);
+    const after = await connector.client.getConnectorAccessToken(connector.id);
+    expect(after.status).toBe(409);
+    expect(after.error?.error.code).toBe("connector_not_signed_in");
+    expect(provider.asked.length).toBe(from);
+  });
+
+  it("keeps the grant when a newer version keeps the sign-in and its token setting", async () => {
+    const connector = await signedIn("kept");
+    const updated = await owner.installPlugin(newerVersion(connector, SIGN_IN));
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const read = await connector.client.readOwnConnectorSettings(connector.id);
+    expect(
+      (read.data.settings as Record<string, unknown>[]).find(
+        (entry) => entry.name === "refresh_token",
+      ),
+    ).toMatchObject({ value: null, set: true });
+    expect(await nextRefreshToken(connector)).toBe(connector.refresh);
+  });
+
+  it("answers an access token after the server restarts, made from the refresh token the earlier run stored, with no new sign-in", async () => {
+    const connector = await signedIn("restarted");
+    const from = provider.asked.length;
+    const first = await connector.client.getConnectorAccessToken(connector.id);
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    await server.restart();
+    await server.setFault(`sign-in-provider=${provider.origin}`);
+    const again = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: connector.key,
+    });
+    const after = await again.getConnectorAccessToken(connector.id);
+    expect(after.status, JSON.stringify(after.error)).toBe(200);
+    expect(after.data.access_token).not.toBe(first.data.access_token);
+
+    // The witness: the restart dropped the held token, so the provider was asked again.
+    const asked = refreshesFrom(from);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]!.form.get("refresh_token")).toBe(connector.refresh);
   });
 });

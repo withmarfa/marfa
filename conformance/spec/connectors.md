@@ -420,7 +420,7 @@ If an app token lacking `connectors.manage` sends `GET /connectors/{id}` or `GET
 
 ## A plugin connector's settings
 
-A plugin's connector reads its settings, its secrets opened, from its own registration. The owner sets them through `PATCH /plugins/{name}/connector/settings` (`plugins/settings-set`). `GET /connectors/{id}/settings` judges the credential, the registration, the caller's key, then the plugin.
+A plugin's connector reads its settings, its secrets opened, from its own registration, except the refresh token a sign-in holds (`connectors/settings-refresh-token-withheld`). The owner sets them through `PATCH /plugins/{name}/connector/settings` (`plugins/settings-set`). `GET /connectors/{id}/settings` judges the credential, the registration, the caller's key, then the plugin.
 
 ### `connectors/settings-read`
 
@@ -430,9 +430,17 @@ When the key a connector host minted for a plugin's connector, and under which t
 
 ### `connectors/settings-secret-opened`
 
-When the server answers `GET /connectors/{id}/settings`, the server MUST answer a secret setting's `value` as the value set for it, or `null` while none is set.
+When the server answers `GET /connectors/{id}/settings`, the server MUST answer a secret setting's `value` as the value set for it, or `null` while none is set, unless `connectors/settings-refresh-token-withheld` names the setting.
 
 **Tests:** `compliance/connector-settings.test.ts › answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
+
+### `connectors/settings-refresh-token-withheld`
+
+Where the plugin's connector section declares `sign_in`, when the server answers `GET /connectors/{id}/settings`, the server MUST answer the setting that `token_setting` names with `value` `null`, and with `set` and `unreadable` as it would for any secret setting.
+
+**Reason:** a connector host that leaks its secrets leaks only an access token that expires within the hour (`connectors/access-token-answer`), never the refresh token that makes more, and `set` still tells the connector whether its owner has signed in.
+
+**Tests:** `compliance/connector-access-token.test.ts › answers a signed-in connector's own key no refresh token, set true beside every other secret opened, and still answers an access token`.
 
 ### `connectors/settings-unreadable`
 
@@ -470,7 +478,7 @@ If the key a registration was made under is revoked before its waiting `GET /con
 
 The server MUST NOT include the value of a secret setting of a plugin's connector in an answer to any request other than `GET /connectors/{id}/settings` from the key `connectors/settings-read` names, refusals included.
 
-**Reason:** the owner, an app holding `connectors.manage`, the private socket, a connector host's key and another connector's key are not trusted with a credential the owner gave one connector.
+**Reason:** the owner, an app holding `connectors.manage`, the private socket, a connector host's key and another connector's key are not trusted with a credential the owner gave one connector. The refresh token a sign-in holds is answered to no request at all (`connectors/settings-refresh-token-withheld`).
 
 **Tests:** `compliance/connector-settings.test.ts › is shown back nowhere: no answer, refusal, audit entry, log, export, backup or database page holds a connector's secret, where a setting that is no secret is shown`, `› answers every setting with its secret opened to the connector's own key alone, 403 to the owner, an app and another connector's key, and 401 to the host's key`.
 
@@ -496,7 +504,7 @@ The server MUST NOT put the value of a secret setting of a plugin's connector in
 
 ## A plugin connector's access token
 
-A plugin's connector whose section declares `sign_in` gets a short-lived access token for its provider from `POST /connectors/{id}/access-token`, made from the refresh token its sign-in stored (`plugins/sign-in-token-stored`), so the connector holds no refresh token and no client secret. The server holds an access token in memory only, one for each plugin. The server judges the credential, the registration, the caller's key, the plugin and its `sign_in`, the stored refresh token, the client settings, then a sign-in the provider refused.
+A plugin's connector whose section declares `sign_in` gets a short-lived access token for its provider from `POST /connectors/{id}/access-token`, made from the refresh token its sign-in stored (`plugins/sign-in-token-stored`), so the connector never holds the refresh token. The server holds an access token in memory only, one for each plugin. The server judges the credential, the registration, the caller's key, the plugin and its `sign_in`, the stored refresh token, the client settings, then a sign-in the provider refused.
 
 ### `connectors/access-token-answer`
 
