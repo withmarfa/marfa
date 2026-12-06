@@ -386,6 +386,27 @@ pub struct Listing {
     pub completeness: Completeness,
 }
 
+/// The IDs a local list answers, in its order, and whether the copy was whole. One text a row crosses as a plain sequence: there is no record per row to read field by field, so it needs no packed layout.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct IdListing {
+    pub ids: Vec<String>,
+    pub completeness: Completeness,
+}
+
+/// A tag on active items and the number of items that carry it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagCount {
+    pub tag: String,
+    pub count: u64,
+}
+
+/// The tags a local copy holds on active items, most carried first, and whether the copy was whole.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TagListing {
+    pub tags: Vec<TagCount>,
+    pub completeness: Completeness,
+}
+
 /// The hits a local search answers, best match first, and whether the copy was whole.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Found {
@@ -1731,6 +1752,37 @@ guarded! {
             let filters = filters.into();
             let sort = sort.and_then(|sort| sort.named(&filters));
             Ok(listing(self.inner.list_kept(&filters, sort)?))
+        }
+
+        /// The IDs `list` answers for the same filters and sort, in its order, without reading any item's properties or body. Read the rows on screen with `get`.
+        pub fn list_ids(
+            &self,
+            filters: ListFilters,
+            sort: Option<Sort>,
+        ) -> Result<IdListing, MarfaError> {
+            let filters = filters.into();
+            let sort = sort.and_then(|sort| sort.named(&filters));
+            let listed = self.inner.list_ids(&filters, sort)?;
+            Ok(IdListing {
+                ids: listed.rows,
+                completeness: listed.completeness.into(),
+            })
+        }
+
+        /// Every tag on an active item the copy lists, with its item count, most carried first and then by tag, as the server's tag list answers. Hidden types are left out.
+        pub fn list_tags(&self) -> Result<TagListing, MarfaError> {
+            let listed = self.inner.list_tags()?;
+            Ok(TagListing {
+                tags: listed
+                    .rows
+                    .into_iter()
+                    .map(|tag| TagCount {
+                        tag: tag.tag,
+                        count: tag.count,
+                    })
+                    .collect(),
+                completeness: listed.completeness.into(),
+            })
         }
 
         pub fn get(&self, id: String) -> Result<Option<Item>, MarfaError> {

@@ -54,6 +54,8 @@ mod item_reads;
 mod kept_rows;
 #[cfg(test)]
 mod kept_rows_tests;
+#[cfg(test)]
+mod local_list_tests;
 mod lock;
 mod model;
 #[cfg(test)]
@@ -202,7 +204,7 @@ pub use model::{
     Completeness, Draft, Edge, EdgeDraft, EdgeEdit, EdgeOp, Edit, FieldRefusal, GrantKind,
     GrantLevel, HydrateReport, HydrateRestart, Hydration, Item, ItemState, LastFailure,
     ListFilters, MissingGrant, Outcome, QueuedWrite, Refusal, RowConflict, Rows, SearchFilters,
-    SearchHit, Shown, SliceTier, Sort, SortDirection, SortField, Status, TagsWrite, Tier,
+    SearchHit, Shown, SliceTier, Sort, SortDirection, SortField, Status, TagCount, TagsWrite, Tier,
     UnregisteredType, UnsentWrite, UnsentWrites, Verdict, WriteKind,
 };
 pub use reads::CopyChanges;
