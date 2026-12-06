@@ -74,6 +74,7 @@ export async function restored(
       return refusal(403, "forbidden", "The fixture refuses the copy");
     };
   }
+  const edges = new EdgeDoor();
   const harness = await folderHarness(label, {
     items: {
       "core.note": [
@@ -90,9 +91,10 @@ export async function restored(
       ],
     },
     hydrate: false,
+    // A watch pulls on the server's events, which the door logs as it answers.
+    events: [edges.stream()],
     ...(options.settings === undefined ? {} : { settings: options.settings }),
   });
-  const edges = new EdgeDoor();
   if (options.placed !== undefined) {
     const edge: WireEdgeOptions = {
       id: randomUUID(),

@@ -2,6 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import type { FolderDoor } from "../../device/folder-door.js";
+import { pollUntil } from "../../utils/wait.js";
 import type { FolderHarness } from "./harness.js";
 import { put, read, saveAtomically, sentUpdates } from "./folders.shared.js";
 import {
@@ -264,6 +265,54 @@ describe("conflicted copies of unproven files", () => {
       ID,
     ]);
   }, 120_000);
+
+  it("judges a file while a folder watch runs, and sends the saves that follow as edits of its copy", async (context) => {
+    const made = await restored("copy-watched", undefined);
+    const harness = kept(made.harness);
+    expect((await harness.folder.pull()).ok).toBe(true);
+    const watch = harness.folder.watch();
+    try {
+      // The file another instance wrote arrives while the watch runs.
+      saveAtomically(harness, "Note.md", lined(2, "mine\n"));
+      const copy = await pollUntil(
+        "the watch to ask for a copy",
+        () => copies(harness)[0],
+        context.signal,
+      );
+      const id = String(copy.id);
+      const moved = await pollUntil(
+        "the watch to write the copy's id into the person's file",
+        () => {
+          try {
+            const files = filesIn(harness);
+            return Object.keys(files).find(
+              (name) =>
+                files[name]!.id === id && files[name]!.body === "mine\n",
+            );
+          } catch {
+            // The watch renames the file into place as this reads it.
+            return undefined;
+          }
+        },
+        context.signal,
+      );
+      // The editor follows the file it opened and never reloaded, so it saves its buffer naming the original there.
+      saveAtomically(harness, moved, lined(2, "mine, more\n"));
+      await pollUntil(
+        "the watch to send the save as an edit of the copy",
+        () =>
+          made.rows.get(id)?.properties.body === "mine, more\n"
+            ? true
+            : undefined,
+        context.signal,
+      );
+    } finally {
+      await watch.stop();
+    }
+    expect(copies(harness), "a save became a copy of the copy").toHaveLength(1);
+    expect(sentUpdates(harness).map((update) => update.id)).not.toContain(ID);
+    expect(made.rows.get(ID)?.properties.body).toBe("three\n");
+  });
 
   it("keeps a held file held when it is moved into another directory of the folder on this Mac, and that directory's pull writes nothing over it", async () => {
     const made = await restored("held-carried", lined(2, "mine\n"));

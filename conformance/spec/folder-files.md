@@ -360,7 +360,7 @@ When a program saves a file bound to a conflicted copy under `folder-files/unpro
 
 **Reason:** the buffer's version line counts the original's versions, and the copy's versions reuse the same small numbers, so line `2` from the original can name the copy's version 2, which another writer may have made. Read as the copy's, the save would replace that writer's text whole. Where a pull wrote only the copy's ID and version lines over the content the copy was made from, the copy's answered version stays the buffer's base, so continued saves from a buffer that never reloads are edits of the copy.
 
-**Tests:** `device/folders-unproven-restores.test.ts › sends each save of a buffer that never reloads as an edit of the copy, across the copy landing and the pull writing its id`, `› records version 1 for a copy the server acknowledges after it moved on elsewhere, and sends no whole replace over it`.
+**Tests:** `device/folders-unproven-restores.test.ts › sends each save of a buffer that never reloads as an edit of the copy, across the copy landing and the pull writing its id`, `› records version 1 for a copy the server acknowledges after it moved on elsewhere, and sends no whole replace over it`, `device/folders-unproven-copies.test.ts › judges a file while a folder watch runs, and sends the saves that follow as edits of its copy`.
 
 ### `folder-files/unproven-copy-shared`
 
