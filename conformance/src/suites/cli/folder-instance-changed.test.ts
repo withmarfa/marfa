@@ -49,6 +49,8 @@ describe("a directory whose server is now another instance", () => {
     const registry = join(root, "registry", "folders.json");
     const dir = join(root, "Home");
     const aside = join(root, "Home.before-restore");
+    const second = join(root, "Second");
+    const asideSecond = join(root, "Second.before-restore");
     const binary = requireBinary();
     const first = new Cli(binary, origin!.apiUrl, origin!.workingKey).withEnv({
       MARFA_FOLDER_REGISTRY: registry,
@@ -70,6 +72,10 @@ describe("a directory whose server is now another instance", () => {
     writeFileSync(join(dir, "Dropped.md"), note("Dropped", "not wanted"));
     writeFileSync(join(dir, "Late.md"), note("Late", "in the backup"));
     expect((await first.run(["folders", "push", dir])).code).toBe(0);
+    // A second directory of the same folder on this Mac.
+    await first.json(["folders", "add", second, "--folder", folder, "--yes"]);
+    expect((await first.run(["folders", "push", second])).code).toBe(0);
+    expect(readFileSync(join(second, "Plan.md"), "utf8")).toContain("first");
     const backup = await (await everythingClient(origin!)).exportArchive();
     expect(backup.status).toBe(200);
     const archive = join(root, "backup.tar");
@@ -78,6 +84,10 @@ describe("a directory whose server is now another instance", () => {
     // queue holds it.
     writeFileSync(join(dir, "Late.md"), note("Late", "sent after the backup"));
     expect((await first.run(["folders", "push", dir])).code).toBe(0);
+    expect((await first.run(["folders", "push", second])).code).toBe(0);
+    expect(readFileSync(join(second, "Late.md"), "utf8")).toContain(
+      "sent after the backup",
+    );
 
     const port = new URL(origin!.apiUrl).port;
     await origin!.stop();
@@ -92,6 +102,12 @@ describe("a directory whose server is now another instance", () => {
     rmSync(join(dir, "Dropped.md"));
     const unsent = await first.run(["folders", "push", dir]);
     expect(unsent.code, unsent.stderr).toBe(3);
+    const unchanged = readFileSync(
+      join(second, "Unchanged.md"),
+      "utf8",
+    ).replace("as it was", "as it was\nand more from the second directory");
+    writeFileSync(join(second, "Unchanged.md"), unchanged);
+    expect((await first.run(["folders", "push", second])).code).toBe(3);
 
     target = await bootFreshServer("cli-folder-instance-target", {
       ...DISK_ONLY,
@@ -108,6 +124,10 @@ describe("a directory whose server is now another instance", () => {
 
     const stopped = await cli.refused(["folders", "push", dir]);
     expect(JSON.stringify(stopped.envelope)).toContain("instance_changed");
+    const stoppedSecond = await cli.refused(["folders", "push", second]);
+    expect(JSON.stringify(stoppedSecond.envelope)).toContain(
+      "instance_changed",
+    );
     const files = (): Record<string, string> =>
       Object.fromEntries(
         readdirSync(dir)
@@ -151,6 +171,12 @@ describe("a directory whose server is now another instance", () => {
     expect(removed.stdout).toContain(command);
     expect(existsSync(join(dir, ".marfa", "core.sqlite"))).toBe(false);
     expect(files()).toEqual(before);
+    const removedSecond = await cli.run(["folders", "remove", second]);
+    expect(removedSecond.code, removedSecond.stderr).toBe(0);
+    expect(removedSecond.stdout.split("\n"), removedSecond.stdout).toContain(
+      "  changed  Unchanged.md",
+    );
+    expect(removedSecond.stdout).not.toContain("Late.md");
 
     renameSync(dir, aside);
     await cli.json(["folders", "add", dir, "--folder", folder, "--yes"]);
@@ -248,5 +274,70 @@ describe("a directory whose server is now another instance", () => {
     ).toEqual(["copy", "original"]);
     const status = await cli.run(["folders", "status", dir]);
     expect(status.stdout).toContain("6 file(s) in step");
+
+    // The second directory follows the same steps once the first is done.
+    renameSync(second, asideSecond);
+    await cli.json(["folders", "add", second, "--folder", folder, "--yes"]);
+    const writtenSecond = await cli.run(["folders", "push", second]);
+    expect(writtenSecond.code, writtenSecond.stderr).toBe(0);
+    cpSync(join(asideSecond, "Unchanged.md"), join(second, "Unchanged.md"));
+    const differsSecond = readdirSync(asideSecond)
+      .filter((name) => name !== ".marfa" && name !== "Unchanged.md")
+      .filter(
+        (name) =>
+          !existsSync(join(second, name)) ||
+          readFileSync(join(second, name), "utf8") !==
+            readFileSync(join(asideSecond, name), "utf8"),
+      );
+    // The second directory's files of the first directory's edits are only behind, and the deleted one is gone.
+    expect(differsSecond.sort()).toEqual([
+      "Dropped.md",
+      "Late.md",
+      "Packing list.md",
+      "Plan.md",
+    ]);
+    for (const name of ["Late.md", "Packing list.md", "Plan.md"]) {
+      cpSync(join(asideSecond, name), join(second, name));
+    }
+    for (let pass = 0; pass < 2; pass += 1) {
+      const pushed = await cli.run(["folders", "push", second]);
+      expect(pushed.code, pushed.stderr).toBe(0);
+    }
+    const after = await cli.json<Listed>([
+      "items",
+      "list",
+      "--type",
+      "core.note",
+      "--limit",
+      "100",
+    ]);
+    const afterBodies = (title: string): string[] =>
+      after.data
+        .filter((item) => item.properties.title === title)
+        .map((item) => String(item.properties.body));
+    expect(afterBodies("Unchanged")).toEqual([
+      expect.stringContaining("and more from the second directory"),
+    ]);
+    // A file only behind the item is bound as behind: neither sent back over the newer text nor kept as a copy.
+    expect(afterBodies("Packing list")).toEqual([
+      expect.stringContaining("boots"),
+    ]);
+    expect(afterBodies("Plan")).toEqual([
+      expect.stringContaining("and second"),
+    ]);
+    // The late text the first directory already kept as a copy is not copied again.
+    expect(afterBodies("Late")).toHaveLength(2);
+    expect(
+      afterBodies("Late").filter((body) =>
+        body.includes("sent after the backup"),
+      ),
+    ).toHaveLength(1);
+    expect(
+      readdirSync(second)
+        .filter((name) => name !== ".marfa")
+        .map((name) => readFileSync(join(second, name), "utf8"))
+        .filter((text) => text.includes("sent after the backup")).length,
+      "the second directory lost the late text",
+    ).toBeGreaterThan(0);
   });
 });
