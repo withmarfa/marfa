@@ -99,6 +99,23 @@ fn answer_sent(
         bases.remove_sent(write);
         return Ok(());
     };
+    // A repeated create answers the item as it stands, which may have moved on elsewhere: the file holds version 1.
+    let acknowledged = crate::store::queued_write(conn, write)?.is_some_and(|row| {
+        row.kind == WriteKind::CreateItem
+            && row
+                .answer
+                .as_deref()
+                .and_then(|answer| serde_json::from_str::<Value>(answer).ok())
+                .is_some_and(|answer| answer["acknowledged"] == Value::Bool(true))
+    });
+    if acknowledged {
+        let print = match version {
+            1 => receipt.fingerprint.clone(),
+            _ => None,
+        };
+        bases.answer(write, 1, print, None);
+        return Ok(());
+    }
     let fingerprint = match receipt.fingerprint {
         Some(print) => Some(print),
         None => bases::print_at(conn, &receipt.id, version)?,
@@ -251,6 +268,11 @@ impl Folder {
         let ended = self
             .clear_answered_if_due()
             .and_then(|_| self.drain_remaking(&one, &mut report))
+            // After the drain, so writes the judging waits on have their answers.
+            .and_then(|()| match self.judge_held()? {
+                true => self.drain_remaking(&one, &mut report),
+                false => Ok(()),
+            })
             .err();
         if let Some(drain_error) = ended {
             let error = self

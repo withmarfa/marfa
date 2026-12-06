@@ -1109,17 +1109,21 @@ pub(super) fn settle(
                 // Correct its unsent base, without adopting any server data.
                 move_edits_back(&tx, row)?;
             }
-            if reason == crate::recovery::BLOCKED {
-                crate::recovery::blocked(&tx, row)?;
-            }
-            let withdrawn = if reason == BlockedReason::AncestorUnavailable
-                && row.kind == WriteKind::UpdateItem
-                && store::meta_get(&tx, crate::folder::settings_file::META_FOLDER)?.is_some()
-            {
-                crate::folder::hold_unproven_edit(&tx, row)?
+            let mut withdrawn = if reason == crate::recovery::BLOCKED {
+                crate::recovery::blocked(&tx, row)?
             } else {
                 Vec::new()
             };
+            withdrawn.extend(
+                if reason == BlockedReason::AncestorUnavailable
+                    && row.kind == WriteKind::UpdateItem
+                    && store::meta_get(&tx, crate::folder::settings_file::META_FOLDER)?.is_some()
+                {
+                    crate::folder::hold_unproven_edit(&tx, row)?
+                } else {
+                    Vec::new()
+                },
+            );
             tx.commit()?;
             Ok(Settled {
                 stops_the_drain: matches!(class, Classified::BlockQueue(_)),

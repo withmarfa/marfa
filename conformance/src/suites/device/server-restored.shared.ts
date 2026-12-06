@@ -60,6 +60,8 @@ export interface World {
   socket(): string;
   upstream(): string;
   sent: string[];
+  /** The address of this world's proxy, which stays the same across a restore. */
+  url: string;
   /** Each row write sent, as `POST <path>`, its body and its key. */
   rowWrites: { line: string; body: unknown; key: string | undefined }[];
   /** Each request other than a read, as `<method> <path>`, with its query, body and key. */
@@ -213,6 +215,7 @@ export async function world(
   return {
     original,
     device,
+    url,
     sent,
     rowWrites,
     writes,

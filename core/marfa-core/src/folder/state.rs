@@ -780,6 +780,20 @@ pub fn bound_held_or_refused(conn: &Connection) -> Result<Vec<Bound>, CoreError>
     )
 }
 
+/// Bindings held until the folder judges their file: `folder-files/unproven-held`.
+pub fn bound_judging(conn: &Connection, unproven: &str) -> Result<Vec<Bound>, CoreError> {
+    bound_where(
+        conn,
+        "WHERE substr(held, 1, length(?1)) = ?1 OR held = ?2",
+        params![JUDGING, unproven],
+    )
+}
+
+/// Bindings of files bound to a conflicted copy of the item they name.
+pub fn bound_to_copies(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
+    bound_where(conn, "WHERE instr(bases, '\"copy_of\"') > 0", [])
+}
+
 pub fn bound_refused(conn: &Connection) -> Result<Vec<Bound>, CoreError> {
     bound_where(
         conn,

@@ -25,6 +25,12 @@ pub struct Bases {
     /// The generation found for the buffer a held binding keeps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identified: Option<Box<Generation>>,
+    /// folder-files/unproven-copy-bound: the original a file bound to its conflicted copy still names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
+    /// folder-files/unproven-executable-baseline: the permission a file had on disk when it was bound with no record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,16 +175,39 @@ impl Bases {
             .max_by_key(|generation| generation.seq)
     }
 
+    /// Whether the last answered write from the file left the item at `version` with `fingerprint`.
+    pub fn answered_as(&self, version: i64, fingerprint: Option<&str>) -> bool {
+        self.held
+            .iter()
+            .filter(|generation| matches!(generation.how, How::Answered { .. }))
+            .max_by_key(|generation| generation.seq)
+            .is_some_and(|answered| {
+                answered.version == version
+                    && fingerprint.is_some()
+                    && answered.fingerprint.as_deref() == fingerprint
+            })
+    }
+
     pub fn waiting(&self) -> bool {
         self.held.iter().any(Generation::is_sent)
     }
 
     /// The generation a buffer carrying `line` was read from.
     pub fn for_line(&self, line: i64) -> Mapped<'_> {
+        self.for_line_among(line, true)
+    }
+
+    /// folder-files/unproven-copy-bound: for a buffer that still names the original, whose line counts the original's versions, never the copy's.
+    pub fn for_original_line(&self, line: i64) -> Mapped<'_> {
+        self.for_line_among(line, false)
+    }
+
+    fn for_line_among(&self, line: i64, written: bool) -> Mapped<'_> {
         let candidates: Vec<&Generation> = self
             .held
             .iter()
             .filter(|generation| generation.line == Some(line))
+            .filter(|generation| written || generation.how != How::Written)
             .collect();
         if candidates.iter().any(|generation| generation.is_sent()) {
             return Mapped::Waiting;
@@ -263,6 +292,16 @@ impl Bases {
         self.stamp(generation);
     }
 
+    /// The `seq` a send at `version` was based on: the latest known generation at that version, else the latest known.
+    pub fn base_of(&self, version: Option<i64>) -> Option<i64> {
+        let known = || self.held.iter().filter(|generation| !generation.is_sent());
+        known()
+            .filter(|generation| Some(generation.version) == version)
+            .max_by_key(|generation| generation.seq)
+            .or_else(|| known().max_by_key(|generation| generation.seq))
+            .map(|generation| generation.seq)
+    }
+
     /// Lifts the lines of the file's waiting sends to the line a pull wrote over them; false where none waits.
     ///
     /// A line an edit from the file is lifted from stands for both the generation written with it and that edit's buffer, so it identifies neither (folder-documents/version-consumed).
@@ -323,13 +362,19 @@ impl Bases {
 
     /// Removes a refused, dead or withdrawn write's send.
     pub fn remove_sent(&mut self, write: &str) -> bool {
+        let on = self
+            .held
+            .iter()
+            .find(|generation| matches!(&generation.how, How::Sent { write: sent, .. } if sent == write))
+            .and_then(|generation| generation.on);
         let before = self.held.len();
         self.held.retain(
             |generation| !matches!(&generation.how, How::Sent { write: sent, .. } if sent == write),
         );
         let removed = self.held.len() != before;
         if removed {
-            self.bound();
+            // The buffer that made the send still names its base, so the next save from it is judged on it.
+            self.bound_keeping(on);
         }
         removed
     }
@@ -359,11 +404,16 @@ impl Bases {
 
     /// folder-documents/version-record-bound
     fn bound(&mut self) {
+        self.bound_keeping(None);
+    }
+
+    fn bound_keeping(&mut self, kept: Option<i64>) {
         let bases: Vec<i64> = self
             .held
             .iter()
             .filter(|generation| generation.is_sent())
             .filter_map(|generation| generation.on)
+            .chain(kept)
             .collect();
         let answered = self
             .held
@@ -399,6 +449,31 @@ mod tests {
 
     fn written(version: i64, fingerprint: &str) -> Generation {
         Generation::written(version, print(fingerprint), Some(version))
+    }
+
+    #[test]
+    fn a_send_keeps_its_base_past_the_cap_and_after_it_is_refused() {
+        let run = |on_base: bool| {
+            let mut bases = Bases::fresh();
+            bases.add_written(written(1, "a"), Since::Content);
+            let on = if on_base {
+                bases.base_of(Some(1))
+            } else {
+                None
+            };
+            bases.add_sent(Generation::sent("w1", 1, Some(1), false), on);
+            for version in 2..(PULLED_KEPT as i64 + 10) {
+                bases.add_written(written(version, &format!("p{version}")), Since::Content);
+            }
+            assert!(bases.remove_sent("w1"));
+            matches!(bases.for_line(1), Mapped::Identified(found) if found.version == 1)
+        };
+        assert!(
+            run(true),
+            "a refused send's buffer lost its base to the cap"
+        );
+        // The witness: a send naming no base leaves it to the cap.
+        assert!(!run(false));
     }
 
     #[test]

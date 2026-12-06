@@ -183,8 +183,9 @@ export function scriptFolderWrites(
     create: [
       (request) => {
         const { answer } = door.create(JSON.parse(request.body) as DoorCreate);
-        edges.logItem("item.created", answer);
-        return options.creating?.(answer, request) ?? answer;
+        const sent = options.creating?.(answer, request) ?? answer;
+        edges.logItem("item.created", sent);
+        return sent;
       },
     ],
     update: [

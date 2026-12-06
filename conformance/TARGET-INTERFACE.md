@@ -422,6 +422,10 @@ stays because that thing is what it checks.
   schema version back to 18 (`asStoreBeforeFingerprints`), so that the next
   open upgrades a copy a build before fingerprints wrote. No command can make
   an earlier schema's store.
+- `device/folders-unproven-restores.test.ts` drops the `bases` column of a
+  folder's own store and sets its schema version back to 19
+  (`asStoreBeforeFolderBases`), so that the next open seeds the record of
+  files a build before it wrote. No command can make an earlier schema's store.
 - `device/table-row-versions-live.test.ts` removes the row version columns, and
   the later `restored_at` column, from a store its device filled and sets the
   schema version back to 16, so that the next open upgrades a copy a live server

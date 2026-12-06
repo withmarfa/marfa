@@ -2122,7 +2122,7 @@ When a device keeps content as a conflicted copy, a device MUST ask the server f
 
 **Reason:** the server writes the copy, its tags, its edges and its link to the original together, under the right to write the copy's type under the original's source (`versions/copy-asked-authorized`), so a key that may write the type the device held under that source may ask for the copy, even where the original is in the bin or has moved to another type (`versions/copy-asked`), which a device could not do with its own writes when the original is in the bin or the key holds no grant on `derived-from`. An ID recorded first lets a retry after a lost answer find the same copy (`versions/copy-asked-repeat`), and lets a folder bind the file to it before any scan can claim it.
 
-**Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`.
+**Tests:** `device/server-restored-live.test.ts › keeps blocked an item made again where another writer made an item at its ID, and keeps a copy beside it once released again`, `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`.
 
 ### `device/conflicted-copy-refused`
 
@@ -2130,7 +2130,7 @@ If the server refuses a request `device/conflicted-copy-door` sends, other than 
 
 **Reason:** the content is the person's, and a copy the server refused is no reason to lose it. The person can release or withdraw it.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the content of a conflicted copy the server refused as a blocked write`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › keeps the content of a conflicted copy the server refused as a blocked write`, `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`.
 
 ### `device/conflicted-copy-released`
 
@@ -2138,7 +2138,7 @@ When a person releases content kept under `device/conflicted-copy-refused`, a de
 
 **Reason:** a folder keeps the file bound to that ID, and a refusal does not prove the copy was not written, so a request under another ID could make a second copy. The server kept the refusal under the old key, which would answer the same refusal again, and a copy already written at the ID is acknowledged as it stands (`versions/copy-asked-repeat`).
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › asks again for the copy a release brings back under the ID it recorded and a fresh key`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › asks again for the copy a release brings back under the ID it recorded and a fresh key`, `device/folders-unproven-restores.test.ts › asks again for a refused copy a person releases, under the id it recorded and a fresh key`.
 
 ### `device/conflicted-copy-id-reused`
 
@@ -2146,7 +2146,7 @@ If the server refuses a request `device/conflicted-copy-door` sends `409 id_reus
 
 **Reason:** another item holds the ID (`versions/copy-asked-id-taken`), so the server refuses the same ID on every release and the content could never be copied. The refusal is definitive, so no copy was written under the old ID, and the folder binds its file to the new one before the request.
 
-**Tests:** `device/server-restored-fingerprints-live.test.ts › records a fresh ID for a copy the server refuses 409 id_reused before it asks again`.
+**Tests:** `device/server-restored-fingerprints-live.test.ts › records a fresh ID for a copy the server refuses 409 id_reused before it asks again`, `device/folders-unproven.test.ts › asks again under a fresh id when the server says the copy's id is another item's`.
 
 ### `device/restored-tags-add-only`
 

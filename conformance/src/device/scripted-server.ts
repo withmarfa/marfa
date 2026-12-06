@@ -151,6 +151,8 @@ export class ScriptedServer {
   contract: string | null = BUILT_FOR;
   /** Answers every fingerprint as `null`, as `versions/fingerprint-disclosure` does for a key that may not read every field. */
   fingerprintsWithheld = false;
+  /** Rewrites the text of every answer, as a server that stores the same values spells them: a number written another way, keys in another order. */
+  respelled?: (text: string) => string;
   private recorded: RecordedRequest[] = [];
   private seq = 0;
   private unmatched: string[] = [];
@@ -355,9 +357,10 @@ export class ScriptedServer {
   }
 
   private shown(text: string): string {
+    const spelled = this.respelled?.(text) ?? text;
     return this.fingerprintsWithheld
-      ? text.replace(/"fingerprint":"[^"]*"/g, '"fingerprint":null')
-      : text;
+      ? spelled.replace(/"fingerprint":"[^"]*"/g, '"fingerprint":null')
+      : spelled;
   }
 
   private send(answer: Answer, response: ServerResponse): void {

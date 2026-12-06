@@ -373,20 +373,32 @@ describe("where a file sits", () => {
     expect(text).not.toContain("in-folder");
   });
 
-  it("places a checked-out file where it sits", async () => {
-    const id = "01a00000-0000-7000-8000-0000000016e1";
+  it("places a checked-out file where it sits where its item has no placement, and moves no placement its item has", async () => {
+    const [id, loose] = [
+      "01a00000-0000-7000-8000-0000000016e1",
+      "01a00000-0000-7000-8000-0000000016e2",
+    ];
     const placed = await placedHarness("placement-checkout", [
       { id, title: "Plan", path: "Elsewhere/Plan.md" },
+      { id: loose, title: "Loose" },
     ]);
     harness = placed.harness;
     put(harness, "Plan.md", `---\nmarfa_id: ${id}\ntitle: Plan\n---\nPlan\n`);
+    put(
+      harness,
+      "Loose.md",
+      `---\nmarfa_id: ${loose}\ntitle: Loose\n---\nLoose\n`,
+    );
     expect((await harness.folder.push()).ok).toBe(true);
     expect(
-      placed.edges.placements(harness.settings.id).get(id),
+      placed.edges.placements(harness.settings.id).get(loose),
       "a file the person put in the folder was not placed where they put it",
-    ).toBe("Plan.md");
-    expect(idIn(harness, "Plan.md")).toBe(id);
-    expect(existsSync(join(harness.dir, "Elsewhere", "Plan.md"))).toBe(false);
+    ).toBe("Loose.md");
+    expect(idIn(harness, "Loose.md")).toBe(loose);
+    expect(
+      placed.edges.placements(harness.settings.id).get(id),
+      "a file with no record moved its item's placement",
+    ).toBe("Elsewhere/Plan.md");
   });
 
   it.each([false, true])(
@@ -4296,7 +4308,7 @@ describe("writing", () => {
     expect(pushed.value.drain.unmade).toBe(attempts.length);
   });
 
-  it("holds a file once the server no longer holds the version its edit names", async () => {
+  it("keeps a file as a conflicted copy once the server no longer holds the version its edit names", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b2";
     const { door, rows, held } = await heldWhileRetitled(
       "folder-version-thinned",
@@ -4315,7 +4327,7 @@ describe("writing", () => {
     ]);
     expect(
       pushed.value.drain.verdicts.map((entry) => [entry.verdict, entry.reason]),
-    ).toEqual([["blocked", "ancestor_unavailable"]]);
+    ).toContainEqual(["blocked", "ancestor_unavailable"]);
 
     const again = await harness!.folder.push();
     expect(again.ok, JSON.stringify(again)).toBe(true);
@@ -4324,32 +4336,17 @@ describe("writing", () => {
       sentUpdates(harness!),
       "the edit was sent again on the version the copy holds, over content the file was never made from",
     ).toHaveLength(1);
-    const status = await harness!.folder.status();
-    expect(
-      status.ok &&
-        status.value.files.map((file) => [
-          file.path,
-          file.status,
-          file.flag,
-          file.reason,
-        ]),
-    ).toEqual([
-      [
-        "Note.md",
-        "held",
-        "judging",
-        "the version it was edited from is no longer on the server",
-      ],
-    ]);
     expect(rows.get(id)?.properties).toEqual({
       title: "NOTE",
       body: "as read\n",
     });
-    expect(door.conflictedCopies()).toEqual([]);
-    expect(read(harness!, "Note.md")).toContain("my edit");
+    expect(
+      door.conflictedCopies().map(([, row]) => row.properties.body),
+      "the edit the server refused for its base was lost, or kept twice",
+    ).toEqual(["my edit\n"]);
   });
 
-  it("holds a save from a line the folder wrote before the file's last answered edit", async () => {
+  it("keeps a save from a line the folder wrote before the file's last answered edit as a conflicted copy", async () => {
     const id = "01a00000-0000-7000-8000-0000000000ba";
     const { rows, held } = await heldWhileRetitled(
       "folder-version-record-bound",
@@ -4379,10 +4376,19 @@ describe("writing", () => {
       ]),
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(rows.get(id)?.properties.body).toBe("my edit\n");
-    expect(read(harness!, "Note.md")).toContain("an old buffer");
+    expect(
+      [...rows.values()]
+        .filter((row) => (row.tags ?? []).includes("conflicted-copy"))
+        .map((row) => row.properties.body),
+    ).toEqual(["an old buffer\n"]);
+    expect(read(harness!, "Note.md")).toContain(`marfa_id: ${id}`);
 
-    // The witness: a save from the line the answered edit went from is sent.
-    put(harness!, "Note.md", now.replace("as read", "my edit, again"));
+    // The witness: a save of the original's file as the pull wrote it is sent.
+    put(
+      harness!,
+      "Note.md",
+      read(harness!, "Note.md").replace("my edit", "my edit, again"),
+    );
     expect((await harness!.folder.push()).ok).toBe(true);
     expect(sentUpdates(harness!).at(-1)?.body.version).toBe(3);
     expect(rows.get(id)?.properties.body).toBe("my edit, again\n");
@@ -4515,7 +4521,7 @@ describe("writing", () => {
     expect(read(harness!, "Note.md")).toMatch(/^status: draft$/m);
   });
 
-  it("holds a save whose line names a version the folder never wrote into the file", async () => {
+  it("keeps a save whose line names a version the folder never wrote into the file as a conflicted copy", async () => {
     const id = "01a00000-0000-7000-8000-000000001493";
     harness = await folderHarness("folder-skipped-version", {
       items: {
@@ -4578,7 +4584,10 @@ describe("writing", () => {
       ]),
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(door?.rows.get(id)?.properties.body).toBe("as read\n");
-    expect(read(harness, "Note.md")).toContain("my edit");
+    expect(
+      door?.conflictedCopies().map(([, row]) => row.properties.body),
+    ).toEqual(["my edit\n"]);
+    expect(read(harness, "Note.md")).toContain(`marfa_id: ${id}`);
 
     // The witness: the same edit on the line the folder wrote is sent.
     put(harness, "Note.md", written.replace("as read", "my edit"));
@@ -4655,7 +4664,7 @@ describe("writing", () => {
     });
   });
 
-  it("holds a save from an edit's own line once a pull wrote the file over that edit", async () => {
+  it("keeps a save from an edit's own line as a conflicted copy once a pull wrote the file over that edit", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b9";
     harness = await folderHarness("folder-version-spent-under-pull", {
       items: {
@@ -4725,9 +4734,10 @@ describe("writing", () => {
       ]),
       "a buffer of the edit's own line, which the pull wrote content over, can be from before the edit",
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
-    expect(door!.conflictedCopies()).toEqual([]);
     expect(rows.get(id)?.properties.body).toBe("mine\n");
-    expect(read(harness, "Note.md")).toContain("mine, more");
+    expect(
+      door!.conflictedCopies().map(([, row]) => row.properties.body),
+    ).toEqual(["mine, more\n"]);
   });
 
   it("sends nothing for a save that changes only the version line", async () => {
@@ -5297,7 +5307,7 @@ describe("writing", () => {
     ).toBe(3);
   });
 
-  it("holds a save from a dead edit's line, since the server may have taken it", async () => {
+  it("keeps a save from a dead edit's line as a conflicted copy, since the server may have taken it", async () => {
     const id = "01a00000-0000-7000-8000-0000000000c0";
     const { door, edges, update } = await spentLineHarness(
       "folder-version-dead-spent",
@@ -5347,8 +5357,9 @@ describe("writing", () => {
       "a save after an edit that died was based on the line before it",
     ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
     expect(sentUpdates(harness!).slice(sent)).toEqual([]);
-    expect(door.conflictedCopies()).toEqual([]);
-    expect(read(harness!, "Note.md")).toContain("first, then more");
+    expect(
+      door.conflictedCopies().map(([, row]) => row.properties.body),
+    ).toEqual(["first, then more\n"]);
   });
 
   it("takes back a dead edit's line once, released, the server refuses it", async () => {

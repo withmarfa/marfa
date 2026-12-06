@@ -106,6 +106,7 @@ impl Folder {
                 continue;
             }
             live = true;
+            let on = bases.base_of(row.base_version);
             bases.add_sent(
                 Generation {
                     read_back: true,
@@ -116,7 +117,7 @@ impl Folder {
                         false,
                     )
                 },
-                None,
+                on,
             );
         }
         if !live
