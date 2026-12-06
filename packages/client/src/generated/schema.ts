@@ -10297,6 +10297,11 @@ export interface components {
              * @default false
              */
             secret: boolean;
+            /**
+             * @description `true` if the value spans several lines, so an app draws a multi-line field. Only a `text` setting takes it.
+             * @default false
+             */
+            multiline: boolean;
             /** @description The value the setting starts with, of its `kind`. A secret setting has none. */
             default?: unknown;
             /** @description `true` if the connector needs the setting set to run. */
@@ -10820,6 +10825,8 @@ export interface components {
             secret: boolean;
             /** @description `true` if the connector needs a value to run. */
             required: boolean;
+            /** @description `true` if the value spans several lines. */
+            multiline: boolean;
             /** @description The value set, a secret's included, or for a setting that isn't secret its default while none is set. `null` while no value is set and for a secret Marfa can't read. */
             value: unknown;
             /** @description `true` if a value Marfa can read is set. */
@@ -10853,6 +10860,8 @@ export interface components {
             secret: boolean;
             /** @description `true` if the connector needs a value to run. */
             required: boolean;
+            /** @description `true` if the value spans several lines, so draw a multi-line field. Always `false` unless `kind` is `text`. */
+            multiline: boolean;
             /** @description The value the connector reads while none is set, or `null`. Always `null` for a secret. */
             default: unknown;
             /** @description The value set, or the `default` while none is set. Always `null` for a secret. */
@@ -23689,6 +23698,7 @@ export interface operations {
                      *           "choices": null,
                      *           "secret": false,
                      *           "required": true,
+                     *           "multiline": false,
                      *           "default": null,
                      *           "value": "https://example.com/feed.xml",
                      *           "set": true,
@@ -23701,6 +23711,7 @@ export interface operations {
                      *           "choices": null,
                      *           "secret": true,
                      *           "required": true,
+                     *           "multiline": false,
                      *           "default": null,
                      *           "value": null,
                      *           "set": true,
@@ -23886,6 +23897,7 @@ export interface operations {
                      *           "choices": null,
                      *           "secret": false,
                      *           "required": true,
+                     *           "multiline": false,
                      *           "default": null,
                      *           "value": "https://example.com/feed.xml",
                      *           "set": true,
@@ -23898,6 +23910,7 @@ export interface operations {
                      *           "choices": null,
                      *           "secret": true,
                      *           "required": true,
+                     *           "multiline": false,
                      *           "default": null,
                      *           "value": null,
                      *           "set": true,
@@ -37891,6 +37904,7 @@ export interface operations {
                      *           "kind": "text",
                      *           "secret": false,
                      *           "required": true,
+                     *           "multiline": false,
                      *           "value": "https://example.com/feed.xml",
                      *           "set": true,
                      *           "unreadable": false
@@ -37900,6 +37914,7 @@ export interface operations {
                      *           "kind": "text",
                      *           "secret": true,
                      *           "required": true,
+                     *           "multiline": false,
                      *           "value": "a secret value",
                      *           "set": true,
                      *           "unreadable": false

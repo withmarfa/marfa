@@ -38,8 +38,15 @@ const KIND_KEYS: [&str; 6] = [
     "favorite",
 ];
 const DIRECTIONS: [&str; 3] = ["in", "out", "both"];
-const SETTING_KEYS: [&str; 7] = [
-    "name", "label", "kind", "secret", "default", "required", "choices",
+const SETTING_KEYS: [&str; 8] = [
+    "name",
+    "label",
+    "kind",
+    "secret",
+    "default",
+    "required",
+    "choices",
+    "multiline",
 ];
 const SETTING_KINDS: [&str; 4] = ["text", "number", "boolean", "choice"];
 const SIGN_IN_KEYS: [&str; 6] = [
@@ -295,6 +302,13 @@ impl Judge {
                 self.wrong(format!("{at}.secret"), "A secret setting is text");
             }
             self.flag(setting, &at, "required", true);
+            let multiline = self.flag(setting, &at, "multiline", false);
+            if multiline && kind.is_some_and(|kind| kind != "text") {
+                self.wrong(
+                    format!("{at}.multiline"),
+                    "Only a text setting is multiline",
+                );
+            }
             let choices = self.choices(setting, &at, kind);
             if let Some(default) = setting.get("default") {
                 let fits = match kind {
@@ -684,6 +698,7 @@ pub struct Setting {
     pub kind: Kind,
     pub secret: bool,
     pub required: bool,
+    pub multiline: bool,
     pub default: Option<Value>,
     pub choices: Vec<String>,
 }
@@ -717,6 +732,7 @@ pub fn settings(section: &Obj) -> Option<Vec<Setting>> {
                 kind: Kind::of(text("kind")?)?,
                 secret: flag("secret")?,
                 required: setting.get("required")?.as_bool()?,
+                multiline: flag("multiline")?,
                 default: setting.get("default").cloned(),
                 choices,
             })
@@ -1234,6 +1250,69 @@ mod tests {
     }
 
     #[test]
+    fn only_a_text_setting_is_multiline_and_it_is_true_or_false() {
+        for (kind, secret, multiline, expected) in [
+            ("text", false, json!(true), None),
+            ("text", true, json!(true), None),
+            ("text", false, json!(false), None),
+            (
+                "number",
+                false,
+                json!(true),
+                Some("connector.settings.0.multiline"),
+            ),
+            (
+                "boolean",
+                false,
+                json!(true),
+                Some("connector.settings.0.multiline"),
+            ),
+            (
+                "choice",
+                false,
+                json!(true),
+                Some("connector.settings.0.multiline"),
+            ),
+            ("number", false, json!(false), None),
+            (
+                "text",
+                false,
+                json!("yes"),
+                Some("connector.settings.0.multiline"),
+            ),
+            (
+                "text",
+                false,
+                json!(1),
+                Some("connector.settings.0.multiline"),
+            ),
+        ] {
+            let mut held = base();
+            let mut one = json!({ "name": "s", "label": "S", "kind": kind, "secret": secret, "multiline": multiline, "required": false });
+            if kind == "choice" {
+                one["choices"] = json!(["a"]);
+            }
+            held["settings"] = json!([one]);
+            let expected: Vec<&str> = expected.into_iter().collect();
+            assert_eq!(paths(held), expected, "{kind} {secret} {multiline}");
+        }
+    }
+
+    #[test]
+    fn a_setting_is_multiline_only_when_it_says_so() {
+        let mut held = base();
+        held["settings"] = json!([
+            { "name": "a", "label": "A", "kind": "text", "multiline": true, "required": false },
+            { "name": "b", "label": "B", "kind": "text", "required": false },
+        ]);
+        let listed = settings(&section(held)).unwrap();
+        assert_eq!(
+            listed.iter().map(|one| one.multiline).collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
+
+    #[test]
     fn a_newer_version_keeps_a_value_whose_setting_keeps_its_kind_secrecy_and_choice() {
         let setting = |kind: &str, secret: bool, choices: &[&str]| {
             let mut held = base();
@@ -1251,5 +1330,9 @@ mod tests {
         let wide = setting("choice", false, &["a", "b"]);
         assert!(setting("choice", false, &["b", "c"]).keeps(&wide, Some(&json!("b"))));
         assert!(!setting("choice", false, &["c"]).keeps(&wide, Some(&json!("b"))));
+        let mut lines = text.clone();
+        lines.multiline = true;
+        assert!(lines.keeps(&text, Some(&json!("x"))));
+        assert!(text.keeps(&lines, Some(&json!("x"))));
     }
 }

@@ -210,6 +210,7 @@ describe("the owner's settings doors", () => {
       choices: null,
       secret: false,
       required: true,
+      multiline: false,
       default: null,
       value: null,
       set: false,
@@ -275,6 +276,89 @@ describe("the owner's settings doors", () => {
     expect(cleared.data.missing).toEqual(["feed_url"]);
     const again = await owner.getConnectorSettings(name);
     expect(again.data).toEqual(cleared.data);
+  });
+
+  it("answers multiline true for a text setting that declares it and false for every other, on both settings doors, and stores a value with line breaks as written", async () => {
+    const name = `lines-${fresh()}`;
+    await installed(owner, name, [
+      {
+        name: "notes",
+        label: "Notes",
+        kind: "text",
+        multiline: true,
+        required: false,
+      },
+      {
+        name: "key",
+        label: "Key",
+        kind: "text",
+        secret: true,
+        multiline: true,
+        required: false,
+      },
+      {
+        name: "one",
+        label: "One",
+        kind: "text",
+        multiline: false,
+        required: false,
+      },
+      { name: "plain", label: "Plain", kind: "text", required: false },
+      { name: "every", label: "Every", kind: "number", required: false },
+    ]);
+    const expected = {
+      notes: true,
+      key: true,
+      one: false,
+      plain: false,
+      every: false,
+    };
+    const flags = (answer: { data?: Record<string, any> }) =>
+      Object.fromEntries(
+        (answer.data?.settings as Entry[]).map((held) => [
+          held.name,
+          held.multiline,
+        ]),
+      );
+    const listed = await owner.getConnectorSettings(name);
+    expect(listed.status, JSON.stringify(listed.error)).toBe(200);
+    expect(flags(listed)).toEqual(expected);
+
+    const pem = `-----BEGIN PRIVATE KEY-----\n${randomUUID()}\n${randomUUID()}\n-----END PRIVATE KEY-----`;
+    const notes = "first line\r\nsecond line\n\nfourth line";
+    const set = await owner.setConnectorSettings(name, { notes, key: pem });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    await expectMatchesSchema(
+      "PATCH",
+      "/plugins/{name}/connector/settings",
+      200,
+      set.data,
+    );
+    expect(flags(set)).toEqual(expected);
+    expect(entry(set, "notes")).toMatchObject({ value: notes, set: true });
+    expect(entry(set, "key")).toMatchObject({ value: null, set: true });
+    expect(flags(await owner.getConnectorSettings(name))).toEqual(expected);
+
+    const connector = await running(origin, owner, host, name);
+    const own = await connector.client.readOwnConnectorSettings(
+      connector.registration,
+    );
+    expect(own.status, JSON.stringify(own.error)).toBe(200);
+    await expectMatchesSchema(
+      "GET",
+      "/connectors/{id}/settings",
+      200,
+      own.data,
+    );
+    expect(flags(own)).toEqual(expected);
+    expect(entry(own, "notes").value).toBe(notes);
+    expect(entry(own, "key").value).toBe(pem);
+
+    const padded = await owner.setConnectorSettings(name, {
+      key: `${pem}\n`,
+    });
+    expect(padded.status).toBe(400);
+    expect(errorPaths(padded)).toEqual(["key"]);
   });
 
   it("refuses 400 validation_error an unknown setting, a value of another kind, a choice outside its choices and a padded secret, naming each setting and storing nothing", async () => {
@@ -545,6 +629,50 @@ describe("the owner's settings doors", () => {
     expect(entry(read, "new_one")).toMatchObject({ set: false });
   });
 
+  it("keeps the value of a text setting a newer version changes only in multiline", async () => {
+    const name = `flipped-${fresh()}`;
+    const setting = (multiline: boolean) => [
+      {
+        name: "notes",
+        label: "Notes",
+        kind: "text",
+        multiline,
+        required: false,
+      },
+      {
+        name: "key",
+        label: "Key",
+        kind: "text",
+        secret: true,
+        multiline,
+        required: false,
+      },
+    ];
+    await installed(owner, name, setting(false));
+    const key = `key-${randomUUID()}`;
+    const set = await owner.setConnectorSettings(name, {
+      notes: "one\ntwo",
+      key,
+    });
+    expect(set.status, JSON.stringify(set.error)).toBe(200);
+    const updated = await owner.installPlugin(
+      settingsBundle(name, setting(true), "1.1.0"),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const read = await owner.getConnectorSettings(name);
+    expect(entry(read, "notes")).toMatchObject({
+      multiline: true,
+      value: "one\ntwo",
+      set: true,
+    });
+    expect(entry(read, "key")).toMatchObject({ multiline: true, set: true });
+    const connector = await running(origin, owner, host, name);
+    const own = await connector.client.readOwnConnectorSettings(
+      connector.registration,
+    );
+    expect(entry(own, "key").value).toBe(key);
+  });
+
   it("removes every setting and secret with the plugin, so the plugin installed again starts with none", async () => {
     const name = `removed-${fresh()}`;
     await installed(owner, name);
@@ -595,6 +723,7 @@ describe("the connector's own settings", () => {
       kind: "text",
       secret: true,
       required: true,
+      multiline: false,
       value: secret,
       set: true,
       unreadable: false,
