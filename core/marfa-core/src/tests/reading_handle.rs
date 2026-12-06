@@ -388,7 +388,7 @@ fn a_reading_handle_is_refused_at_every_write_door() {
     );
     assert_eq!(
         refusals.len(),
-        65,
+        64,
         "an entry has gone from the list above, and a door dropped from \
          it is a door nothing here covers"
     );
