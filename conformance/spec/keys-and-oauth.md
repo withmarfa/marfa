@@ -3374,11 +3374,11 @@ When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` se
 
 ### `keys-and-oauth/end-dry-run-data`
 
-When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and `remove_data` set to `true` for an app, the server MUST answer under `data` each vendor the app holds, with its `vendor`, its `types` with their items counted by state, the number of its `items` and, under `still_used_by`, the clients `keys-and-oauth/app-data-end-users` names.
+When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries `dry_run` set to `true` and `remove_data` set to `true` for an app, the server MUST answer under `data` each vendor the app holds, with its `vendor`, its `types` with their items counted by state, the number of its `items`, under `links` the number of links between its items and items outside the namespaces being deleted that the removal deletes (`keys-and-oauth/app-data-keeps-linked`) and, under `still_used_by`, the clients `keys-and-oauth/app-data-end-users` names.
 
-**Reason:** the owner agrees to a removal for good knowing what goes and which other sign-ins of the app find it gone.
+**Reason:** the owner agrees to a removal for good knowing what goes, which links to other items go with it, and which other sign-ins of the app find it gone.
 
-**Tests:** `compliance/app-data.test.ts › answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing`.
+**Tests:** `compliance/app-data.test.ts › answers what ending the app with remove_data would delete at both doors and changes nothing, where the same call without dry_run deletes it`, `compliance/app-vendors.test.ts › previews ending one of two sign-ins that hold a vendor at both doors as marfa_end_sign_in does, naming the other and its key, and ends nothing`, `compliance/app-data.test.ts › counts the links between the app's items and other items in the dry run, and refuses a confirm given before one was made or removed`.
 
 ### `keys-and-oauth/end-dry-run-webhooks-dropped`
 
@@ -3434,11 +3434,11 @@ When `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` 
 
 ### `keys-and-oauth/end-confirm-stale`
 
-If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` and an item, webhook, key or scope the dry run showed, or a webhook it named under `webhooks_dropped`, has changed, was added or was removed, or `still_used_by` differs, or `revoke_keys` or `remove_data` differs from the dry run's, then the server MUST answer `409 confirmation_stale` and end nothing.
+If `DELETE /grants/{id}` or `DELETE /owner/sign-ins/{id}` carries a `confirm` and an item, webhook, key or scope the dry run showed, a webhook it named under `webhooks_dropped`, or a link it counted under `data`, has changed, was added or was removed, or `still_used_by` differs, or `revoke_keys` or `remove_data` differs from the dry run's, then the server MUST answer `409 confirmation_stale` and end nothing.
 
 **Reason:** a confirmation shown for a few items must not delete more written in between, and a confirm for an end that kept the data must not delete it.
 
-**Tests:** `compliance/app-data.test.ts › ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more`, `compliance/app-data.test.ts › names a webhook one of the app's keys made on the app's types, and refuses a confirm given before it`.
+**Tests:** `compliance/app-data.test.ts › ends the app and removes its data with the confirm its dry run gave, and ends nothing once an item was added or the call asks for more`, `compliance/app-data.test.ts › names a webhook one of the app's keys made on the app's types, and refuses a confirm given before it`, `compliance/app-data.test.ts › counts the links between the app's items and other items in the dry run, and refuses a confirm given before one was made or removed`.
 
 ### `keys-and-oauth/end-dry-run-unreadable`
 

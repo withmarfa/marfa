@@ -1708,6 +1708,7 @@ interface Preview {
   data?: Array<{
     vendor: string;
     items: number;
+    links: number;
     types: Array<{ type: string }>;
     still_used_by: unknown[];
   }>;
@@ -1764,6 +1765,7 @@ describe("previewing the end of an app over HTTP", () => {
           vendor,
           client_id: signed.app.clientId,
           items: items.length,
+          links: 0,
           types: types.map((type) => ({
             type,
             active: expect.any(Number),
@@ -2265,5 +2267,285 @@ describe("previewing the end of an app over HTTP", () => {
       expect(error.details?.cap).toBe(1_000);
     }
     expect(await grantListed(signed.app)).toBe(true);
+  });
+});
+
+async function hookKey(signed: Signed, vendor: string): Promise<string> {
+  return ok(
+    await answer(signed.token, "/keys", {
+      method: "POST",
+      body: {
+        label: "hooks",
+        source: `hooks-${randomUUID().slice(0, 8)}`,
+        type_permissions: { [`${vendor}.*`]: "read" },
+        permissions: ["webhooks.manage"],
+      },
+    }),
+    201,
+  ).key as string;
+}
+
+async function personWithNote(): Promise<{ person: string; note: string }> {
+  const person = await mint(
+    [],
+    { "core.note": "write", "app.*": "write" },
+    { about: "write" },
+  );
+  return { person, note: await createItem(person, "core.note", "about it") };
+}
+
+async function link(person: string, from: string, to: string): Promise<string> {
+  const made = ok(
+    await answer(person, "/edges", {
+      method: "POST",
+      body: { from_id: from, to_id: to, edge_type: "about" },
+    }),
+    201,
+  );
+  return (made.edge as { id: string }).id;
+}
+
+async function linked(person: string, edge: string): Promise<boolean> {
+  return (await answer(person, `/edges/${edge}`)).status === 200;
+}
+
+describe("the links and webhooks an app's data removal deletes", () => {
+  it("counts the links between the app's items and other items in the dry run, and refuses a confirm given before one was made or removed", async () => {
+    for (const door of DOORS) {
+      const { vendor, signed, items } = await appWithData();
+      const grant = await grantOf(signed.app);
+      const { person, note } = await personWithNote();
+      const previewed = async () => {
+        const body = ok(
+          await answer(owner, `${door}${dry(grant.id, "remove_data=true")}`, {
+            method: "DELETE",
+          }),
+        );
+        await expectMatchesSchema("DELETE", `${door}/{id}`, 200, body);
+        return body as unknown as Preview;
+      };
+      const confirmed = (confirm: string) =>
+        answer(
+          owner,
+          `${door}/${grant.id}?remove_data=true&confirm=${confirm}`,
+          { method: "DELETE" },
+        );
+      const before = await previewed();
+      expect(before.data![0]!.links).toBe(0);
+
+      // A link between two of the app's own items goes with them and is not counted.
+      await link(person, items[0]!, items[1]!);
+      expect((await previewed()).data![0]!.links).toBe(0);
+
+      const edge = await link(person, note, items[0]!);
+      const shown = await previewed();
+      expect(shown.data![0]!.links).toBe(1);
+      expect(shown.confirm).not.toBe(before.confirm);
+
+      const stale = refused(await confirmed(before.confirm), 409);
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await linked(person, edge)).toBe(true);
+      expect(await grantListed(signed.app)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      ok(await answer(person, `/edges/${edge}`, { method: "DELETE" }));
+      const gone = refused(await confirmed(shown.confirm), 409);
+      expect(gone.code).toBe("confirmation_stale");
+      expect(await grantListed(signed.app)).toBe(true);
+
+      // The witness: a confirm that names the link ends the app, drops the link and keeps the note.
+      const again = await link(person, note, items[0]!);
+      const named = await previewed();
+      expect(named.data![0]!.links).toBe(1);
+      ok(await confirmed(named.confirm));
+      expect(await linked(person, again)).toBe(false);
+      expect((await answer(person, `/items/${note}`)).status).toBe(200);
+      expect(await grantListed(signed.app)).toBe(false);
+    }
+  });
+
+  it("counts the links in a marfa_end_sign_in preview and refuses a confirmation given before one was made", async () => {
+    const { signed, items } = await appWithData();
+    const grant = await grantOf(signed.app);
+    const { person, note } = await personWithNote();
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const asked = { id: grant.id, remove_data: true };
+      const before = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", asked),
+      );
+      expect((before.data as Array<{ links: number }>)[0]!.links).toBe(0);
+      const edge = await link(person, note, items[0]!);
+      const shown = toolResult(await callTool(mcp, "marfa_end_sign_in", asked));
+      expect((shown.data as Array<{ links: number }>)[0]!.links).toBe(1);
+      const stale = toolError(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: before.confirm as string,
+        }),
+      );
+      expect(stale.code).toBe("confirmation_stale");
+      expect(await linked(person, edge)).toBe(true);
+
+      // The witness: the confirmation that counts the link ends the app.
+      const ended = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          ...asked,
+          confirm: shown.confirm as string,
+        }),
+      );
+      expect(ended.ended).toBe(true);
+      expect(await linked(person, edge)).toBe(false);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("previews the webhooks and links a marfa_app_data removal deletes, and refuses a confirmation given before either was made", async () => {
+    const { vendor, signed, items } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const key = await hookKey(signed, vendor);
+    const { person, note } = await personWithNote();
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const preview = async () =>
+        toolResult(await callTool(mcp, "marfa_app_data", { vendor }));
+      const before = await preview();
+      expect(before.webhooks_dropped).toEqual([]);
+      expect(before.links).toBe(0);
+
+      const hook = ok(
+        await answer(key, "/webhooks", {
+          method: "POST",
+          body: {
+            url: "http://receiver.invalid/app-data-hook",
+            events: ["item.created"],
+            type_filter: `${vendor}.setting`,
+          },
+        }),
+        201,
+      );
+      const hooked = await preview();
+      expect(hooked.webhooks_dropped).toEqual([
+        expect.objectContaining({ id: hook.id }),
+      ]);
+      expect(hooked.confirm).not.toBe(before.confirm);
+      const noHook = toolError(
+        await callTool(mcp, "marfa_app_data", {
+          vendor,
+          confirm: before.confirm as string,
+        }),
+      );
+      expect(noHook.code).toBe("confirmation_stale");
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      const edge = await link(person, note, items[0]!);
+      const shown = await preview();
+      expect(shown.links).toBe(1);
+      expect(shown.confirm).not.toBe(hooked.confirm);
+      const noLink = toolError(
+        await callTool(mcp, "marfa_app_data", {
+          vendor,
+          confirm: hooked.confirm as string,
+        }),
+      );
+      expect(noLink.code).toBe("confirmation_stale");
+      expect(await linked(person, edge)).toBe(true);
+      expect(ids(await dataOf(owner, vendor))).toEqual(items);
+
+      // The witness: the confirmation that names both removes the data, the webhook and the link.
+      const done = toolResult(
+        await callTool(mcp, "marfa_app_data", {
+          vendor,
+          confirm: shown.confirm as string,
+        }),
+      );
+      expect(done.removed_items).toBe(items.length);
+      expect(await linked(person, edge)).toBe(false);
+      expect(
+        (ok(await answer(key, "/webhooks")).data as Array<{ id: string }>).some(
+          (one) => one.id === hook.id,
+        ),
+      ).toBe(false);
+      expect((await answer(person, `/items/${note}`)).status).toBe(200);
+    } finally {
+      await mcp.close();
+    }
+  });
+
+  it("gives the webhooks a marfa_end_sign_in removal drops a share of the answer of their own, counting those that do not fit", async () => {
+    const { vendor, signed } = await appWithData(
+      `${REGISTERS} keys.mint webhooks.manage`,
+    );
+    const grant = await grantOf(signed.app);
+    const long = "a".repeat(17_000);
+    ok(
+      await answer(signed.token, "/webhooks", {
+        method: "POST",
+        body: {
+          url: `https://hooks.example.com/${long}`,
+          events: ["item.created"],
+        },
+      }),
+      201,
+    );
+    ok(
+      await answer(signed.token, "/keys", {
+        method: "POST",
+        body: {
+          label: long,
+          source: `long-${randomUUID().slice(0, 8)}`,
+          permissions: [],
+        },
+      }),
+      201,
+    );
+    const key = await hookKey(signed, vendor);
+    const named = ok(
+      await answer(key, "/webhooks", {
+        method: "POST",
+        body: {
+          url: `http://receiver.invalid/${"b".repeat(3_000)}`,
+          events: ["item.created"],
+          type_filter: `${vendor}.setting`,
+        },
+      }),
+      201,
+    );
+    const mcp = await connectMcp(
+      server.apiUrl,
+      owner,
+      "2026-07-28",
+      "/mcp/admin",
+    );
+    try {
+      const shown = toolResult(
+        await callTool(mcp, "marfa_end_sign_in", {
+          id: grant.id,
+          revoke_keys: true,
+          remove_data: true,
+        }),
+      );
+      expect(shown.webhooks_dropped).toEqual([
+        expect.objectContaining({ id: named.id }),
+      ]);
+      expect(shown.webhooks_dropped_left_out).toBeUndefined();
+      expect(shown.webhooks_left_out).toBe(1);
+      expect(shown.keys_left_out).toBe(2);
+      expect(JSON.stringify(shown).length).toBeLessThan(40_000);
+    } finally {
+      await mcp.close();
+    }
   });
 });

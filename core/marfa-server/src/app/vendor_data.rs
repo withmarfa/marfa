@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use arc_swap::ArcSwap;
 use rusqlite::Transaction;
@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 
 use super::access::{self, Caller, Maker, Permission};
 use super::catalog::{self, Catalog, Snapshot};
+use super::mcp::webhook;
 use super::oauth::{grants, store};
 use super::refusal::{Code, Refusal, Result};
 use super::unit::Unit;
@@ -97,6 +98,21 @@ struct Removable {
     dropped: Vec<String>,
 }
 
+/// The webhooks the removal deletes with the types: those any maker set on them.
+fn removable_of(tx: &Transaction<'_>, sets: &[(String, Set)]) -> Result<Removable> {
+    let registered: Vec<String> = sets
+        .iter()
+        .flat_map(|(_, set)| set.registered.iter().cloned())
+        .collect();
+    let dropping = webhooks::held_naming(tx, &makers_of(tx, sets)?, &registered)?;
+    let dropped: Vec<String> = dropping.iter().map(|hook| hook.id.clone()).collect();
+    Ok(Removable {
+        registered,
+        dropping,
+        dropped,
+    })
+}
+
 /// The webhooks that go with the types, once nothing else holds the types.
 fn require_removable(
     tx: &Transaction<'_>,
@@ -104,18 +120,15 @@ fn require_removable(
     caller: &Caller,
     sets: &[(String, Set)],
 ) -> Result<Removable> {
-    let registered: Vec<String> = sets
-        .iter()
-        .flat_map(|(_, set)| set.registered.iter().cloned())
-        .collect();
-    let dropping = webhooks::held_naming(tx, &makers_of(tx, sets)?, &registered)?;
-    let dropped: Vec<String> = dropping.iter().map(|hook| hook.id.clone()).collect();
-    types::write::require_set_free(tx, catalog, caller, &registered, &dropped)?;
-    Ok(Removable {
-        registered,
-        dropping,
-        dropped,
-    })
+    let removable = removable_of(tx, sets)?;
+    types::write::require_set_free(
+        tx,
+        catalog,
+        caller,
+        &removable.registered,
+        &removable.dropped,
+    )?;
+    Ok(removable)
 }
 
 fn remove_sets(
@@ -347,7 +360,9 @@ pub struct Held {
     pub client_id: Option<String>,
     pub types: Vec<Value>,
     pub items: usize,
-    /// Covers the registered types, the counts and the versions of the items one removal takes.
+    /// Links between the vendor's items and items the removal leaves, which it deletes.
+    pub links: usize,
+    /// Covers the registered types, the counts, the versions of the items one removal takes and the state of the links it deletes.
     pub digest: String,
 }
 
@@ -360,31 +375,89 @@ impl Held {
             "items": self.items,
         })
     }
+
+    /// What a removal would delete, as the preview of one shows it.
+    pub fn removal_json(&self) -> Value {
+        let mut shown = self.to_json();
+        shown["links"] = self.links.into();
+        shown
+    }
 }
 
-fn held_of_set(tx: &Transaction<'_>, vendor: &str, holder: &Holder, set: &Set) -> Result<Held> {
-    let counts = items::counts_of_types(tx, &set.all)?;
-    let bound = i64::try_from(MOST_REMOVED).unwrap_or(i64::MAX);
-    let versions = items::versions_of_types(tx, &set.all, bound)?;
-    let digest = hex::encode(Sha256::digest(
-        json!([vendor, holder_id(holder), set.registered, counts, versions])
+/// The sets one removal takes, read with the walk the removal runs: the same items, and the links it deletes, each once.
+fn held_of_sets(
+    tx: &Transaction<'_>,
+    holder: &Holder,
+    sets: &[(String, Set)],
+) -> Result<Vec<Held>> {
+    let mut taken = HashSet::new();
+    let walks = sets
+        .iter()
+        .map(|(_, set)| items::walked_of_types(tx, &set.all, MOST_REMOVED, &mut taken))
+        .collect::<Result<Vec<_>>>()?;
+    let going: HashSet<&str> = walks
+        .iter()
+        .flat_map(|walk| walk.items.iter().map(|(id, _)| id.as_str()))
+        .collect();
+    sets.iter()
+        .zip(&walks)
+        .map(|((vendor, set), walk)| {
+            let counts = items::counts_of_types(tx, &set.all)?;
+            let mut leaving: Vec<(&str, i64, &str)> = walk
+                .links
+                .iter()
+                .filter(|link| {
+                    !(going.contains(link.from.as_str()) && going.contains(link.to.as_str()))
+                })
+                .map(|link| (link.id.as_str(), link.version, link.fingerprint.as_str()))
+                .collect();
+            leaving.sort_unstable();
+            let digest = hex::encode(Sha256::digest(
+                json!([
+                    vendor,
+                    holder_id(holder),
+                    set.registered,
+                    counts,
+                    walk.items,
+                    leaving
+                ])
+                .to_string()
+                .as_bytes(),
+            ));
+            let total: i64 = counts.iter().map(|(_, _, count)| count).sum();
+            Ok(Held {
+                vendor: vendor.clone(),
+                client_id: holder_id(holder),
+                types: counts_json(&set.all, &counts),
+                items: usize::try_from(total).unwrap_or(usize::MAX),
+                links: leaving.len(),
+                digest,
+            })
+        })
+        .collect()
+}
+
+pub struct Previewed {
+    pub held: Held,
+    /// Every webhook the removal deletes, whoever made it.
+    pub dropping: Vec<Subscription>,
+}
+
+/// One vendor as its removal would take it. The digest also covers the webhooks the removal drops.
+pub(crate) fn held(tx: &Transaction<'_>, caller: &Caller, vendor: &str) -> Result<Previewed> {
+    let holder = caller.require_vendor_data(tx, vendor, false)?;
+    let set = reached_set(tx, caller, vendor, false)?;
+    let sets = [(vendor.to_string(), set)];
+    let mut held = held_of_sets(tx, &holder, &sets)?
+        .pop()
+        .ok_or_else(|| Refusal::internal("a vendor was read as no set"))?;
+    let dropping = removable_of(tx, &sets)?.dropping;
+    held.digest = hex::encode(Sha256::digest(
+        json!([held.digest, webhook::bound(&dropping)])
             .to_string()
             .as_bytes(),
     ));
-    let total: i64 = counts.iter().map(|(_, _, count)| count).sum();
-    Ok(Held {
-        vendor: vendor.to_string(),
-        client_id: holder_id(holder),
-        types: counts_json(&set.all, &counts),
-        items: usize::try_from(total).unwrap_or(usize::MAX),
-        digest,
-    })
-}
-
-pub(crate) fn held(tx: &Transaction<'_>, caller: &Caller, vendor: &str) -> Result<Held> {
-    let holder = caller.require_vendor_data(tx, vendor, false)?;
-    let set = reached_set(tx, caller, vendor, false)?;
-    held_of_set(tx, vendor, &holder, &set)
+    Ok(Previewed { held, dropping })
 }
 
 pub(crate) fn remaining_for(
@@ -420,14 +493,15 @@ pub(crate) fn held_of_client(
         sets,
         removable,
     } = plan_of_client(tx, catalog, caller, client_id, paged)?;
-    let data = sets
-        .iter()
-        .map(|(vendor, set)| {
+    let data = held_of_sets(tx, &holder, &sets)?
+        .into_iter()
+        .zip(&sets)
+        .map(|(held, (vendor, set))| {
             let used = StillUsed {
                 vendor: vendor.clone(),
                 still_used_by: sharers(tx, vendor, &set.all, client_id, at)?,
             };
-            Ok((held_of_set(tx, vendor, &holder, set)?, used))
+            Ok((held, used))
         })
         .collect::<Result<_>>()?;
     Ok(ClientHeld {
@@ -436,17 +510,21 @@ pub(crate) fn held_of_client(
     })
 }
 
-pub async fn preview(app: &App, caller: &Caller, vendor: String) -> Result<(Held, Result<()>)> {
+pub async fn preview(
+    app: &App,
+    caller: &Caller,
+    vendor: String,
+) -> Result<(Previewed, Result<()>)> {
     let caller = caller.clone();
     let at = app.clock.stamp();
     app.db
         .read(move |tx| {
             let caller = caller.current(tx, &at)?;
-            let held = held(tx, &caller, &vendor)?;
+            let previewed = held(tx, &caller, &vendor)?;
             let removable = caller
                 .require_vendor_data(tx, &vendor, true)
                 .and_then(|_| reached_set(tx, &caller, &vendor, true).map(|_| ()));
-            Ok((held, removable))
+            Ok((previewed, removable))
         })
         .await
 }

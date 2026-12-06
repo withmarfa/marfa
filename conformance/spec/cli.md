@@ -2562,6 +2562,14 @@ When a caller runs `marfa apps revoke ID --dry-run` or `marfa sign-ins end ID --
 
 **Tests:** `cli/app-data.test.ts › ends an app with its data with apps revoke --remove-data, and keeps it without`.
 
+### `cli/end-dry-run-links`
+
+When a caller runs `marfa apps revoke ID --remove-data --dry-run` or `marfa sign-ins end ID --remove-data --dry-run` and the server's answer counts links under `data`, the CLI MUST print how many links to other items are deleted.
+
+**Reason:** the person sees the links that go with the data before running it again with `--confirm`.
+
+**Tests:** `cli/app-data.test.ts › says in a dry run how many links to other items the removal deletes, and ends nothing on a confirm given before one was made`.
+
 ### `cli/end-confirm`
 
 When a caller runs `marfa apps revoke ID` or `marfa sign-ins end ID` with `--confirm` and the value a dry run printed, the CLI MUST send that value.

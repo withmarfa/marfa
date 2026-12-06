@@ -200,6 +200,18 @@ fn details(answer: &Value) -> Vec<String> {
             plural(count(vendor, "types") as u64, "type", "types")
         ));
     }
+    let links: u64 = answer
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|vendor| vendor.get("links").and_then(Value::as_u64))
+        .sum();
+    match links {
+        0 => {}
+        1 => lines.push("1 link to another item is deleted".into()),
+        many => lines.push(format!("{many} links to other items are deleted")),
+    }
     if answer.get("ends_this_connection").and_then(Value::as_bool) == Some(true) {
         lines.push("this ends the connection making this request".into());
     }
@@ -314,6 +326,7 @@ mod tests {
                 "vendor": "app.acme",
                 "types": [{ "type": "app.acme.a", "active": 1, "archived": 0, "trashed": 0 }],
                 "items": 1,
+                "links": 2,
                 "still_used_by": [
                     { "client_id": "c2", "name": "Laptop", "signed_in": true, "keys": 1 }
                 ],
@@ -329,6 +342,16 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("2 keys it made keep working"), "{said}");
+        assert!(
+            said.contains("2 links to other items are deleted"),
+            "{said}"
+        );
+        let one =
+            preview_words(&json!({ "kind": "app", "data": [{ "vendor": "app.a", "links": 1 }] }));
+        assert!(one.contains("1 link to another item is deleted"), "{one}");
+        let none =
+            preview_words(&json!({ "kind": "app", "data": [{ "vendor": "app.a", "links": 0 }] }));
+        assert!(!none.contains("link"), "{none}");
         assert!(
             said.contains("would delete the data of app.acme: 1 item and 1 type, for good"),
             "{said}"

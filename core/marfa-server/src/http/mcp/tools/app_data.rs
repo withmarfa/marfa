@@ -7,14 +7,14 @@ use super::{Definition, text};
 use crate::app::App;
 use crate::app::access::{Caller, Permission};
 use crate::app::mcp::app_data::{self, Repeat};
-use crate::app::mcp::confirm;
 use crate::app::mcp::connector::Confirmed;
+use crate::app::mcp::{confirm, webhook};
 use crate::app::vendor_data::{self, MOST_REMOVED, Removal};
 use crate::http::mcp::results::Outcome;
 
 pub const NAME: &str = app_data::TOOL;
 
-const PREVIEW_NEXT: &str = "Nothing has been deleted. Deleting removes for good every item of these types in every state, the trash included, and then the types themselves; items of other types that point at them keep their item and lose the link. Only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Show the person and ask; only if they agree, call marfa_app_data again with the same vendor and confirm.";
+const PREVIEW_NEXT: &str = "Nothing has been deleted. Deleting removes for good every item of these types in every state, the trash included, and then the types themselves; items of other types that point at them keep their item and lose the link, as links counts, and every webhook that names its types is deleted, whoever made it, as webhooks_dropped lists. Only a backup taken before brings them back: run marfa_take_backup first if the person may want them. Show the person and ask; only if they agree, call marfa_app_data again with the same vendor and confirm.";
 const REFUSED: &str = "This credential may not delete this data";
 const REMOVED_ALL: &str =
     "Deleted. The vendor's items and types are gone; the vendor stays with the app that holds it.";
@@ -48,6 +48,10 @@ pub fn definition() -> Definition {
                 "types": { "type": "array", "items": { "type": "object" },
                     "description": "Each type under the vendor, with how many items it holds in each state." },
                 "items": { "type": "integer", "description": "How many items the vendor holds in every state." },
+                "links": { "type": "integer",
+                    "description": "How many links between the vendor's items and other items a deletion deletes, in a preview that gives a confirmation. The other items stay." },
+                "webhooks_dropped": { "type": "array", "items": { "type": "object" },
+                    "description": "In a preview that gives a confirmation, every webhook a deletion deletes because it names a type of the vendor, whoever made it." },
                 "confirm": { "type": "string" },
                 "expires_at": { "type": "string" },
                 "removed_items": { "type": "integer" },
@@ -67,7 +71,8 @@ pub fn definition() -> Definition {
 }
 
 async fn preview(app: &App, caller: &Caller, vendor: &str) -> Outcome {
-    let (held, removable) = vendor_data::preview(app, caller, vendor.to_string()).await?;
+    let (previewed, removable) = vendor_data::preview(app, caller, vendor.to_string()).await?;
+    let held = &previewed.held;
     let mut body = match held.to_json() {
         Value::Object(body) => body,
         _ => Map::new(),
@@ -79,7 +84,12 @@ async fn preview(app: &App, caller: &Caller, vendor: &str) -> Outcome {
         );
         return Ok(Value::Object(body));
     }
-    let token = app_data::token(app, caller, &held)?;
+    body.insert("links".into(), held.links.into());
+    body.insert(
+        "webhooks_dropped".into(),
+        previewed.dropping.iter().map(webhook::shown).collect(),
+    );
+    let token = app_data::token(app, caller, held)?;
     body.insert("confirm".into(), token.text.into());
     body.insert("expires_at".into(), token.expires_at.text().into());
     let mut next = PREVIEW_NEXT.to_string();

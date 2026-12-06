@@ -118,6 +118,27 @@ impl Plan {
     }
 }
 
+/// A webhook as a preview lists the ones an act deletes.
+pub fn shown(hook: &Subscription) -> Value {
+    json!({
+        "id": hook.id,
+        "url": hook.url,
+        "events": hook.events,
+        "type_filter": hook.type_filter,
+        "active": hook.active,
+    })
+}
+
+/// Each webhook with the digest of its state, in order.
+pub fn bound(hooks: &[Subscription]) -> Vec<(String, String)> {
+    let mut bound: Vec<(String, String)> = hooks
+        .iter()
+        .map(|hook| (hook.id.clone(), held_digest(hook)))
+        .collect();
+    bound.sort_unstable();
+    bound
+}
+
 pub fn held_digest(held: &Subscription) -> String {
     Plan {
         id: Some(held.id.clone()),

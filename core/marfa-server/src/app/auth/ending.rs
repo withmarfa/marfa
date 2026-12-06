@@ -12,7 +12,6 @@ use crate::app::oauth::grants::{self, Ending};
 use crate::app::oauth::store::Consent;
 use crate::app::refusal::{Code, Refusal, Result};
 use crate::app::unit::Unit;
-use crate::app::webhooks::Subscription;
 use crate::app::{App, keys, vendor_data, webhooks};
 use arc_swap::ArcSwap;
 
@@ -130,25 +129,6 @@ pub fn only_an_app_in_mcp() -> Refusal {
     )
 }
 
-fn webhook_json(hook: &Subscription) -> Value {
-    json!({
-        "id": hook.id,
-        "url": hook.url,
-        "events": hook.events,
-        "type_filter": hook.type_filter,
-        "active": hook.active,
-    })
-}
-
-fn bound(hooks: &[Subscription]) -> Vec<(String, String)> {
-    let mut bound: Vec<(String, String)> = hooks
-        .iter()
-        .map(|hook| (hook.id.clone(), webhook::held_digest(hook)))
-        .collect();
-    bound.sort_unstable();
-    bound
-}
-
 fn ends_caller(caller: &Caller, consent: &Consent, revoke_keys: bool) -> bool {
     match caller {
         Caller::App { grant, .. } => grant.client_id == consent.client_id,
@@ -199,8 +179,8 @@ fn app_reading(
         "version": version,
         "scopes": scopes,
         "destinations": destinations,
-        "webhooks": bound(&hooks),
-        "webhooks_dropped": dropping.as_deref().map(bound),
+        "webhooks": webhook::bound(&hooks),
+        "webhooks_dropped": dropping.as_deref().map(webhook::bound),
         "keys": bound_keys,
         "data": data.as_ref().map(|held| {
             held.iter()
@@ -211,8 +191,8 @@ fn app_reading(
     let app = AppEnding {
         sign_in,
         scopes: consent.scopes.literals().to_vec(),
-        webhooks: hooks.iter().map(webhook_json).collect(),
-        webhooks_dropped: dropping.map(|hooks| hooks.iter().map(webhook_json).collect()),
+        webhooks: hooks.iter().map(webhook::shown).collect(),
+        webhooks_dropped: dropping.map(|hooks| hooks.iter().map(webhook::shown).collect()),
         keys: revoke_keys.then(|| {
             held.iter()
                 .map(|key| json!({ "id": key.id, "label": key.label, "source": key.source }))
@@ -226,7 +206,7 @@ fn app_reading(
         data: data.map(|held| {
             held.iter()
                 .map(|(one, used)| {
-                    let mut listed = one.to_json();
+                    let mut listed = one.removal_json();
                     listed["still_used_by"] = used.to_json()["still_used_by"].take();
                     listed
                 })

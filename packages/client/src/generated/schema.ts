@@ -11490,6 +11490,8 @@ export interface components {
             types: components["schemas"]["AppVendorDataType"][];
             /** @description How many items the namespace holds in every state. */
             items: number;
+            /** @description How many links between the namespace's items and items outside the namespaces being deleted the removal deletes. The items they point to or from stay. A link made or removed since makes the `confirm` stale. */
+            links: number;
             /** @description Each other sign-in of the app that uses the namespace. Empty when there is none. */
             still_used_by: components["schemas"]["VendorUser"][];
         };
@@ -42226,7 +42228,7 @@ export interface operations {
             query?: {
                 /** @description Also revoke every key the app minted, and every key those keys minted, but an owner's key (`owner_key`). Omitting it, or `false`, leaves them working. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. `false` or omitted keeps them. */
                 remove_data?: boolean;
                 /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
                 dry_run?: boolean;
@@ -44901,7 +44903,7 @@ export interface operations {
             query?: {
                 /** @description For an app, also revoke every key it minted but an owner's key (`owner_key`), as its `minted_by` entries show. Only an app takes it. */
                 revoke_keys?: boolean;
-                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, in the same write, with every webhook, whoever made it, that names those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. Omitting it, or `false`, keeps them. */
+                /** @description For an app, also delete for good the items and types of every `app.<vendor>` namespace it holds, and every webhook naming those types. Needs `items.purge`; a key also needs write on those types and `schema.write`. `false` or omitted keeps them. */
                 remove_data?: boolean;
                 /** @description With `true`, returns what ending would end and delete and ends nothing. It refuses as the call without it would. Not with `confirm`. Omitting it, or `false`, ends the sign-in. */
                 dry_run?: boolean;
@@ -45004,10 +45006,10 @@ export interface operations {
                 };
             };
             /**
-             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Rebuild the working copy from the instance at this address.
-             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or table column outside the app's namespaces names one of its types.
+             * @description - `instance_changed`: `X-Marfa-Instance-Id` names another instance.
+             *     - `type_in_use`: with `remove_data`, a folder, view, webhook or column outside the app's namespaces names one of its types.
              *     - `type_has_subtypes`: with `remove_data`, a type outside them inherits from one.
-             *     - `confirmation_stale`: with `confirm`, what ending would end, `revoke_keys` or `remove_data` differs from the dry run that gave it.
+             *     - `confirmation_stale`: with `confirm`, what ending would end or `remove_data` differs from the dry run.
              *
              *     Nothing ends.
              */

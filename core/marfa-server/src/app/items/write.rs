@@ -1,6 +1,6 @@
 //! [`apply`] is the one way an item is written, with every access check on the committed state.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -380,13 +380,7 @@ pub(crate) fn purge_of_types(
             claim: None,
             server_own: false,
         };
-        let rows = rows::of_types(
-            unit.tx(),
-            types,
-            None,
-            i64::try_from(limit).unwrap_or(i64::MAX),
-        )?;
-        let walk = plan::rows_walk(unit.tx(), rows)?;
+        let walk = super::read::types_walk(unit.tx(), types, limit, &mut HashSet::new())?;
         let done = job.purged_walk(&walk)?;
         index::settle(unit.tx(), &job.catalog.rules)?;
         Ok(done.carried.len())

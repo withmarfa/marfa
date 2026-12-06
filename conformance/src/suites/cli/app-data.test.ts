@@ -11,6 +11,7 @@ import {
   registerApp,
   signIn,
 } from "../../utils/signed-in.js";
+import { controlRequest } from "../../utils/control-request.js";
 import { Cli, requireBinary } from "./harness.js";
 
 // A server of its own: apps are signed in by a person.
@@ -305,6 +306,64 @@ it("ends nothing on a confirm that an added item made stale, and refuses a dry r
     dry.confirm,
   ]);
   expect(clash.code).not.toBe(0);
+});
+
+it("says in a dry run how many links to other items the removal deletes, and ends nothing on a confirm given before one was made", async () => {
+  const held = await appHolding(2);
+  const grant = (
+    await local.json<{
+      data: Array<{ id: string; client_id: string }>;
+    }>(["apps", "list"])
+  ).data.find((one) => one.client_id === held.clientId)!;
+  const dryRun = ["sign-ins", "end", grant.id, "--remove-data", "--dry-run"];
+  const before = await local.json<{ confirm: string }>(dryRun);
+  expect((await local.run(dryRun)).stdout).not.toContain("link");
+
+  const minted = await controlRequest(server.controlSocket, "/keys", {
+    method: "POST",
+    body: {
+      label: "app-data-links",
+      source: `app-data-links-${randomUUID().slice(0, 8)}`,
+      type_permissions: { "core.note": "write", "app.*": "write" },
+      edge_permissions: { about: "write" },
+      permissions: [],
+    },
+  });
+  expect(minted.status, JSON.stringify(minted.body)).toBe(201);
+  const person = minted.body.key as string;
+  const note = (
+    (await send(person, "/items", {
+      type: "core.note",
+      properties: { title: "about a setting" },
+    })) as { item: { id: string } }
+  ).item.id;
+  const [first] = (
+    await local.json<Listed>(["apps", "vendors", "data", "list", held.vendor])
+  ).data as Array<{ id: string }>;
+  await send(person, "/edges", {
+    from_id: note,
+    to_id: first!.id,
+    edge_type: "about",
+  });
+  const shown = await local.run(dryRun);
+  expect(shown.code, shown.stderr).toBe(0);
+  expect(shown.stdout).toContain("1 link to another item is deleted");
+
+  const stale = await local.run([
+    "sign-ins",
+    "end",
+    grant.id,
+    "--remove-data",
+    "--confirm",
+    before.confirm,
+  ]);
+  expect(stale.code).not.toBe(0);
+  expect(stale.stderr).toContain("Nothing ended");
+  expect(
+    (await local.json<{ data: unknown[] }>(["apps", "list"])).data,
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: grant.id })]),
+  );
 });
 
 it("asks at a terminal before deleting an app's data, and ends nothing unless the answer is yes", async () => {
