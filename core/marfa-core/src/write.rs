@@ -110,11 +110,19 @@ fn refuse_unmakeable_create(catalog: &marfa_rules::catalog::Catalog, draft: &Dra
 }
 
 /// Rewrites a queued create's body as `POST /items` asks for a conflicted copy: `versions/copy-asked-fields`.
-pub(crate) fn as_copy(tx: &Connection, queued: &QueuedWrite, original: &str) -> Result<()> {
+pub(crate) fn as_copy(
+    tx: &Connection,
+    queued: &QueuedWrite,
+    original: &str,
+    tags: &[String],
+) -> Result<()> {
     let sent: Value = serde_json::from_str(&store::payload_of(tx, &queued.id)?)?;
     let mut body = serde_json::Map::new();
     body.insert("conflicted_copy_of".into(), original.into());
-    for field in ["id", "type", "tier", "occurred_at", "properties", "tags"] {
+    if !tags.is_empty() {
+        body.insert("tags".into(), serde_json::to_value(tags)?);
+    }
+    for field in ["id", "type", "tier", "occurred_at", "properties"] {
         if let Some(value) = sent.get(field).filter(|value| !value.is_null()) {
             body.insert(field.into(), value.clone());
         }
@@ -709,8 +717,13 @@ impl Core {
         store::refuse_unless_writable(&conn)?;
         let tx = conn.transaction()?;
         let catalog = crate::catalog::load(&tx)?;
-        let queued = queue_create(&tx, &catalog, draft, &[], self.credential().as_deref())?;
-        as_copy(&tx, &queued, original)?;
+        // The tags go in the request, which writes them with the copy, not as writes of their own.
+        let bare = Draft {
+            tags: Vec::new(),
+            ..draft.clone()
+        };
+        let queued = queue_create(&tx, &catalog, &bare, &[], self.credential().as_deref())?;
+        as_copy(&tx, &queued, original, &draft.tags)?;
         then(&tx, &queued)?;
         tx.commit()?;
         Ok(queued)

@@ -441,8 +441,12 @@ impl Folder {
             fields::Lines::default()
         };
         // Only bytes the folder would write itself are its to remove or replace unasked.
-        let written = blob.is_some()
-            || at.0 == item.version && self.renders_as(item, file, catalog, edge_types, names)?;
+        // A file the person put here for an item outside the folder's states stays theirs; one of an item in the bin goes with it.
+        let written = (item.state == ItemState::Trashed
+            || self.settings()?.holds_state(item.state))
+            && (blob.is_some()
+                || at.0 == item.version
+                    && self.renders_as(item, file, catalog, edge_types, names)?);
         #[cfg(debug_assertions)]
         crate::fault::hold(|| format!("folder-judged:{}", file.key));
         if !self.unchanged(file) {
@@ -692,7 +696,11 @@ impl Folder {
         if known.version > item.version {
             return Ok(true);
         }
-        if known.version < item.version || known.fingerprint.is_none() {
+        // Only content the folder wrote from the copy is compared: an answer's fingerprint is the server's word, not the copy's.
+        if known.version < item.version
+            || known.fingerprint.is_none()
+            || known.how != super::bases::How::Written
+        {
             return Ok(false);
         }
         let conn = self.core.conn()?;

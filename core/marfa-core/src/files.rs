@@ -257,6 +257,7 @@ impl Core {
                 taken,
                 &mime_type,
             );
+            let tags = std::mem::take(&mut draft.tags);
             let queued = queue_create(
                 tx,
                 catalog,
@@ -264,7 +265,7 @@ impl Core {
                 std::slice::from_ref(&upload.id),
                 credential.as_deref(),
             )?;
-            crate::write::as_copy(tx, &queued, original)?;
+            crate::write::as_copy(tx, &queued, original, &tags)?;
             then(tx, &queued)?;
             Ok(queued)
         })

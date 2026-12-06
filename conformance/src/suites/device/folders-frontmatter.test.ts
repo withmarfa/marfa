@@ -4617,7 +4617,7 @@ describe("embedded files", () => {
       ).toEqual(["Host.md", "photo.png"]);
     });
 
-    it("sends as new a file whose bytes changed while it was away, or that holds the bytes of a file placed elsewhere, and loses neither item's bytes", async () => {
+    it("keeps a file whose bytes changed while it was away as a conflicted copy, sends one that holds the bytes of a file placed elsewhere as new, and loses neither item's bytes", async () => {
       const made = await placedEmbeds(
         "folder-embed-added-again-not",
         [
@@ -4661,9 +4661,9 @@ describe("embedded files", () => {
       if (!added.ok) return;
       expect(added.value.first_sync).toEqual({
         waiting: true,
-        write: 1,
-        send: 3,
-        beside: 1,
+        write: 0,
+        send: 1,
+        beside: 0,
         left: 0,
         unread: null,
       });
@@ -4679,10 +4679,21 @@ describe("embedded files", () => {
       ).toEqual([]);
       expect(
         created
-          .map((create) => (create.properties as { title?: string }).title)
+          .map((create) => [
+            (create.properties as { title?: string }).title,
+            create.conflicted_copy_of ?? null,
+          ])
           .sort(),
-      ).toEqual(["chart.png", "logo.png"]);
-      expect(sentUpdates(harness).map((update) => update.id)).toEqual([host]);
+        "a file whose bytes or text changed while it was away was not kept beside its item",
+      ).toEqual([
+        ["Host", host],
+        ["chart.png", chart],
+        ["logo.png", null],
+      ]);
+      expect(
+        sentUpdates(harness),
+        "a file with no record overwrote its item",
+      ).toEqual([]);
       const bound = await boundIds(harness);
       expect(bound["logo.png"]).toBe(logo);
       expect(bound["Other/logo.png"]).toBe(idByTitle(created, "logo.png"));
@@ -6575,18 +6586,17 @@ describe("what frontmatter says", () => {
     );
     const pushed = await harness.folder.push();
     expect(pushed.ok, JSON.stringify(pushed)).toBe(true);
+    // The witness: both files were read and judged, each kept as a copy of the item it names.
     expect(
-      sentUpdates(harness).filter((sent) => sent.id === id).length,
-      "the edit was not sent, so nothing here was read",
-    ).toBe(1);
+      sentCreates(harness)
+        .map((sent) => sent.conflicted_copy_of)
+        .sort(),
+      "the files were not read, so nothing here was judged",
+    ).toEqual([id, named].sort());
     expect(
-      [sentTags(harness), sentTransitions(harness)],
-      "lines the file never carried took the item's tags away or brought it back from the archive",
-    ).toEqual([[`add ${named} fresh`], []]);
-    expect(
-      sentUpdates(harness).find((sent) => sent.id === named)?.body.retype,
-      "a current file's type line, never written by this folder, did not retype",
-    ).toBe(true);
+      [sentTags(harness), sentTransitions(harness), sentUpdates(harness)],
+      "lines the file never carried took the item's tags away, brought it back from the archive or retyped it",
+    ).toEqual([[], [], []]);
   });
 
   it("reads own-field lines in each form a file can hold them", async () => {
