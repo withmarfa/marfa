@@ -1424,7 +1424,31 @@ describe("a sign-in's secrets", () => {
     expect(token).toMatchObject({ value: null, set: false });
     expect(JSON.stringify(read.data)).not.toContain(connector.refresh);
     const after = await connector.client.getConnectorAccessToken(connector.id);
-    expect(after.status).not.toBe(200);
+    expect(after.status).toBe(409);
+    expect(after.error?.error.code).toBe("connector_sign_in_not_declared");
+    expect(provider.asked.length).toBe(from);
+  });
+
+  it("drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued", async () => {
+    const connector = await signedIn("renamed");
+    const first = await connector.client.getConnectorAccessToken(connector.id);
+    expect(first.status, JSON.stringify(first.error)).toBe(200);
+    const from = provider.asked.length;
+    const updated = await owner.installPlugin(
+      newerVersion(connector, { ...SIGN_IN, token_setting: "spare" }),
+    );
+    expect(updated.status, JSON.stringify(updated.error)).toBe(200);
+    const read = await connector.client.readOwnConnectorSettings(connector.id);
+    expect(read.status, JSON.stringify(read.error)).toBe(200);
+    expect(
+      (read.data.settings as Record<string, unknown>[]).find(
+        (entry) => entry.name === "refresh_token",
+      ),
+    ).toMatchObject({ set: false });
+    expect(JSON.stringify(read.data)).not.toContain(connector.refresh);
+    const after = await connector.client.getConnectorAccessToken(connector.id);
+    expect(after.status).toBe(409);
+    expect(after.error?.error.code).toBe("connector_not_signed_in");
     expect(provider.asked.length).toBe(from);
   });
 

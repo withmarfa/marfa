@@ -938,7 +938,7 @@ When the server stores a `PATCH /plugins/{name}/connector/settings` that names a
 
 ### `plugins/settings-update-keeps`
 
-When `POST /plugins` updates a plugin with a connector, the server MUST keep the value set for each setting the newer version declares with the same `kind` and `secret` and, for a `choice`, among its `choices`, and remove every other value set.
+When `POST /plugins` updates a plugin with a connector, the server MUST keep the value set for each setting the newer version declares with the same `kind` and `secret` and, for a `choice`, among its `choices`, unless `plugins/settings-update-drops-grant` names it, and remove every other value set.
 
 **Reason:** a value kept under a setting that changed its kind or secrecy would reach the connector as something it no longer is.
 
@@ -950,7 +950,7 @@ When `POST /plugins` updates a plugin whose earlier version declared `sign_in`, 
 
 **Reason:** a refresh token the newer version no longer declares as a sign-in's grant would otherwise reach the connector as an ordinary secret setting.
 
-**Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› keeps the grant when a newer version keeps the sign-in and its token setting`.
+**Tests:** `compliance/connector-access-token.test.ts › drops the grant when a newer version declares no sign-in, so the connector's settings answer it unset and the provider is asked nothing more`, `› drops the grant when a newer version names another secret setting as the token setting, so the old one answers unset and no access token is issued`, `› keeps the grant when a newer version keeps the sign-in and its token setting`.
 
 ### `plugins/settings-removed`
 
