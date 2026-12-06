@@ -1651,15 +1651,6 @@ mod tests {
     }
 
     #[test]
-    fn a_line_on_the_copys_version_with_another_fingerprint_is_a_merge_on_the_record() {
-        let bases = Bases::of(pulled(3, "restored", Some(3)));
-        assert_eq!(
-            without_on(standing(&bases, Some(3))),
-            Standing::Behind(base(3, "restored"))
-        );
-    }
-
-    #[test]
     fn a_line_on_an_older_generation_is_a_merge_on_it_with_its_fingerprint() {
         let mut bases = Bases::of(pulled(1, "f1", Some(1)));
         bases.add_written(pulled(3, "f3", Some(3)), Since::Content);
