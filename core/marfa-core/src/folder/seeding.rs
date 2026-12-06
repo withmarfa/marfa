@@ -24,6 +24,12 @@ impl Folder {
             if state::bound_at(&conn, &bound.path)?.is_some_and(|now| now == bound) {
                 state::bind(&conn, &state::Bound { bases, ..bound })?;
             }
+            #[cfg(debug_assertions)]
+            if crate::fault::fails(|| "folder-seeded-one") {
+                return Err(crate::CoreError::StorageFull(
+                    "database or disk is full".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -79,6 +85,19 @@ impl Folder {
         }
         let conn = self.core.conn()?;
         let mut live = false;
+        let creates = crate::store::waiting_writes_for_item(&conn, &bound.item_id)?
+            .into_iter()
+            .filter(|row| row.kind == crate::model::WriteKind::CreateItem && row.verdict.is_none());
+        for create in creates {
+            live = true;
+            bases.add_sent(
+                Generation {
+                    read_back: true,
+                    ..Generation::sent(&create.id, 0, None, false)
+                },
+                None,
+            );
+        }
         for queued in &bound.writes.queued {
             let Some(row) = crate::store::queued_write(&conn, &queued.id)? else {
                 continue;
@@ -151,13 +170,11 @@ impl Folder {
         let Some(shown) = &bound.presentation else {
             return Ok(None);
         };
-        let Some(line) = line_of(shown.front()).or(bound.own.as_ref().map(|own| own.line)) else {
-            return Ok(None);
-        };
+        let line = line_of(shown.front());
         let rendered = self.render(
             held,
             &bound.path,
-            Some(line),
+            line,
             catalog,
             edge_types,
             (&names, None, &bound.lines),
@@ -166,6 +183,9 @@ impl Folder {
             .text
             .as_ref()
             .is_ok_and(|text| shown.agrees(&document::read(text).presentation(), edge_types));
+        let Some(line) = line else {
+            return Ok(agrees.then_some(None));
+        };
         let receipted = line == held.version
             && print.is_some()
             && receipt_print(&*self.core.conn()?, &held.id, held.version)?.as_deref() == print;

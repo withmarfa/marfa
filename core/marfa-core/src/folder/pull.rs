@@ -1211,8 +1211,7 @@ impl Folder {
         if !waiting.is_empty() && !bases.lift_waiting(line) {
             let last = crate::store::waiting_writes_for_item(&*self.core.conn()?, &item.id)?
                 .into_iter()
-                .filter(|write| waiting.contains(&write.id))
-                .last();
+                .rfind(|write| waiting.contains(&write.id));
             if let Some(last) = last {
                 bases.add_sent(Generation::sent(&last.id, item.version, line, true), None);
             }
