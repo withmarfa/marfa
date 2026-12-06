@@ -746,6 +746,49 @@ describe("folder catalog refresh boundaries", () => {
 });
 
 describe("binary placement identity", () => {
+  it("takes back a binary file by its bytes without sending its permission, and sends a permission changed after", async () => {
+    const bytes = Buffer.from("#!/bin/sh\necho run\n");
+    await seed(
+      [
+        {
+          id: id(1),
+          type: "core.file",
+          properties: {
+            title: "run.bin",
+            blob_ref: hashOf(bytes),
+            mime_type: "application/octet-stream",
+          },
+        },
+      ],
+      [],
+      { query: { types: ["core.file"] } },
+      { [id(1)]: "run.bin" },
+    );
+    writeFileSync(join(folder!.dir, "run.bin"), bytes);
+    chmodSync(join(folder!.dir, "run.bin"), 0o755);
+    const sentPermissions = async () =>
+      (await queue())
+        .filter((write) => write.kind === "update_item")
+        .map(
+          (write) =>
+            (write.body as { properties?: Record<string, unknown> }).properties
+              ?.executable,
+        );
+    expect((await scan()).created).toBe(0);
+    expect(
+      await sentPermissions(),
+      "the file's permission went with no record",
+    ).toEqual([]);
+    await scan();
+    expect(await sentPermissions()).toEqual([]);
+    // The witness: a permission the person changes once the file is bound is sent.
+    chmodSync(join(folder!.dir, "run.bin"), 0o644);
+    await scan();
+    chmodSync(join(folder!.dir, "run.bin"), 0o755);
+    await scan();
+    expect(await sentPermissions()).toEqual([true]);
+  });
+
   it("holds a binary file with different bytes at an unbound placement to be judged against that item, never as a new item", async () => {
     const bytes = Buffer.from("expected bytes\n");
     const items = [1, 2].map((number): WireItemOptions => ({

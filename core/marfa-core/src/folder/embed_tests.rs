@@ -158,7 +158,8 @@ fn a_folder_added_again_takes_back_a_large_embedded_image() {
 }
 
 #[test]
-fn a_folder_added_again_takes_back_no_embedded_image_whose_bytes_or_path_differ() {
+fn a_folder_added_again_judges_an_embedded_image_whose_bytes_differ_and_takes_back_none_whose_path_does()
+ {
     let (held, changed) = (
         b"\x89PNG\r\n\x1a\nheld".as_slice(),
         b"\x89PNG\r\n\x1a\nnew".as_slice(),
@@ -174,11 +175,15 @@ fn a_folder_added_again_takes_back_no_embedded_image_whose_bytes_or_path_differ(
         true,
     );
     folder.scan().unwrap();
-    assert_eq!(created(&folder), 1);
-    assert_ne!(
+    assert_eq!(created(&folder), 0, "the changed bytes became a new item");
+    assert_eq!(
         bound_item(&folder, "Pictures/photo.png").as_deref(),
         Some(kept)
     );
+    let bound = super::state::bound_at(&folder.core.conn().unwrap(), "Pictures/photo.png")
+        .unwrap()
+        .unwrap();
+    assert!(bound.unproven(), "{bound:?}");
 
     let (dir, folder) = added_again_over_embeds(
         4,

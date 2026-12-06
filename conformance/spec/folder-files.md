@@ -376,6 +376,14 @@ While a device holds a file under `folder-files/unproven-held`, a device MUST NO
 
 **Tests:** `device/folders-contract-extra-c.test.ts › holds a binary file with different bytes at an unbound placement to be judged against that item, never as a new item`.
 
+### `folder-files/unproven-executable-baseline`
+
+When a device binds a file item's file it met with no record, a device MUST record the file's permission on disk as the permission the bound file last held, sending it only once it changes.
+
+**Reason:** a scan sends `executable` for a bound file whose permission changed (`folder-files/executable-updated`), so without the permission recorded at binding the next scan would send one the person never changed, which `folder-files/unproven-executable-left` forbids.
+
+**Tests:** `device/folders-contract-extra-c.test.ts › takes back a binary file by its bytes without sending its permission, and sends a permission changed after`.
+
 ### `folder-files/unproven-deleted`
 
 When a file a device holds under `folder-files/unproven-held` is gone before the device judges it, a device MUST let go of its binding, sending nothing for the item.

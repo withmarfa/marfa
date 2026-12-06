@@ -312,15 +312,24 @@ impl Folder {
         catalog: &Catalog,
         edge_types: &EdgeTypes,
     ) -> Result<bool> {
+        let typed = carries_frontmatter(&file.path).then(|| file.document());
+        // As `found_as_written`: a comment or an empty property the person added is theirs.
+        if typed.as_ref().is_some_and(|typed| {
+            typed.holds_unread_text()
+                || typed.front.iter().any(|(name, value)| {
+                    value.is_null() && item.properties.get(name) != Some(&Value::Null)
+                })
+        }) {
+            return Ok(false);
+        }
         let names = Names::load(&*self.core.conn()?, catalog, &BoundFiles)?;
-        // No typed document: a render shaped by the file keeps what the person added to it.
         let rendered = self.render(
             item,
             &file.key,
             file.line,
             catalog,
             edge_types,
-            (&names, None, &[]),
+            (&names, typed.as_ref(), &[]),
         )?;
         Ok(rendered
             .text
@@ -444,6 +453,7 @@ impl Folder {
         }
         let mut bases = Bases::fresh();
         bases.copy_of = copy_of;
+        bases.executable = blob.as_ref().and(file.executable);
         bases.add_written(
             Generation {
                 bytes: Some(file.hash.clone()),
@@ -719,6 +729,7 @@ impl Folder {
         item_id: &str,
         file: &Scanned,
         (catalog, edge_types): (&Catalog, &EdgeTypes),
+        work: &mut Vec<super::EdgeWork>,
         flagged: &mut Vec<Flagged>,
     ) -> Result<()> {
         let reason = unproven_hold();
@@ -754,6 +765,9 @@ impl Folder {
                 None,
                 (catalog, edge_types),
             )?;
+            // With no line recorded, the edge lines it holds only add.
+            let bound = state::bound_at(&*self.core.conn()?, &file.key)?;
+            work.push(self.edge_work(file, item_id, bound.as_ref()));
             return Ok(());
         }
         state::bind(

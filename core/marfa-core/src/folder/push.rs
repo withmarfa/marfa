@@ -1462,6 +1462,7 @@ impl Folder {
         }
         if let Some(runs) = file.executable
             && executable::held(held) != runs
+            && bound.bases.executable != Some(runs)
         {
             edit.properties
                 .insert(executable::FIELD.into(), Value::Bool(runs));
@@ -1509,7 +1510,14 @@ impl Folder {
             } else {
                 file.source.as_deref().map(crate::blob::name_of)
             },
-            bases: Some(recorded(Some(bound), sent)),
+            bases: Some({
+                let mut bases = recorded(Some(bound), sent);
+                // A permission changed since binding has been sent, so the item holds it from now on.
+                if file.executable != bases.executable {
+                    bases.executable = None;
+                }
+                bases
+            }),
             ..Kept::default()
         };
         kept.writes.save += i64::from(changed);

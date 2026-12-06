@@ -1353,6 +1353,7 @@ impl Folder {
                         &item_id,
                         file,
                         (catalog, edge_types),
+                        &mut work,
                         &mut report.flagged,
                     );
                     if removal_waits.of(held, &file.key, report)?.is_some() {
@@ -1365,12 +1366,21 @@ impl Folder {
                 }) if bound.path == file.key => {
                     if bound.content_hash == file.hash && !local_properties_refusal(&bound) {
                         let waiting = unanswered.contains(&item_id);
+                        let mut bound = bound;
+                        // folder-files/unproven-executable-baseline: a permission changed since binding is the person's, and is sent from now on.
+                        if bound.bases.executable.is_some()
+                            && file.executable != bound.bases.executable
+                        {
+                            bound.bases.executable = None;
+                            state::bind(&*self.core.conn()?, &bound)?;
+                        }
                         // folder-files/unproven-executable-left
                         if let Some(runs) = file.executable
                             && !bound.unproven()
                             && let Some(held) = self.core.get(&item_id)?
                             && bytes_of(&held, catalog).is_some()
                             && executable::held(&held) != runs
+                            && bound.bases.executable != Some(runs)
                         {
                             let updated = self.queue_update_file(
                                 &bound,
@@ -2341,6 +2351,7 @@ impl Folder {
                 }
                 taken.insert(item.id.clone());
                 let blob = bytes_of(&item, catalog).map(str::to_string);
+                let runs = file.executable.filter(|_| blob.is_some());
                 let held = super::bases::Generation {
                     read_back: true,
                     bytes: Some(file.hash.clone()),
@@ -2367,7 +2378,10 @@ impl Folder {
                         held: None,
                         own: None,
                         writes: state::Writes::default(),
-                        bases: super::bases::Bases::of(held),
+                        bases: super::bases::Bases {
+                            executable: runs,
+                            ..super::bases::Bases::of(held)
+                        },
                     }),
                 });
                 break;
