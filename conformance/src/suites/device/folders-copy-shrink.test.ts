@@ -1281,13 +1281,17 @@ describe("a file naming an item a narrowed copy leaves out", () => {
     return value(await harness.folder.push());
   }
 
-  it("sends the file as an edit of the item its id names, not as a new item", async () => {
+  it("keeps the file as a conflicted copy of the item its id names, not as an edit or an unrelated item", async () => {
     await pushedOutside("copy-query-arrival", TAGGED_A);
-    expect(sentUpdates(harness!).map((sent) => sent.id)).toContain(id(3));
     expect(
-      sentCreates(harness!).map(
-        (sent) => (sent.properties as Record<string, unknown>).title,
-      ),
+      sentCreates(harness!).map((sent) => sent.conflicted_copy_of),
+      "a file with no record was not kept beside the item it names",
+    ).toContain(id(3));
+    expect(sentUpdates(harness!).map((sent) => sent.id)).not.toContain(id(3));
+    expect(
+      sentCreates(harness!)
+        .filter((sent) => sent.conflicted_copy_of === undefined)
+        .map((sent) => (sent.properties as Record<string, unknown>).title),
       "the file was sent as a new item carrying another item's id",
     ).not.toContain("outside");
   });

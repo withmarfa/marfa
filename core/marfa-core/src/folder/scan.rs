@@ -1358,6 +1358,10 @@ impl Folder {
                         &self.folder,
                     );
                     if let Some(theirs) = carried {
+                        let written = theirs
+                            .written_hash
+                            .clone()
+                            .filter(|written| *written == file.hash);
                         let bound = state::Bound {
                             path: file.key.clone(),
                             identity: file.recorded_mark(),
@@ -1378,6 +1382,16 @@ impl Folder {
                             None => continue,
                             Some(true) => report.updated += 1,
                             Some(false) => report.unchanged += 1,
+                        }
+                        // Bytes the other directory wrote stay the folder's to replace or remove.
+                        if let Some(written) = written {
+                            let conn = self.core.conn()?;
+                            if let Some(mut now) = state::bound_at(&conn, &file.key)?
+                                && now.content_hash == written
+                            {
+                                now.written_hash = Some(written);
+                                state::bind(&conn, &now)?;
+                            }
                         }
                         let placed = self.place(&item_id, &file.key, &withheld);
                         removal_waits.of(placed, &file.key, report)?;

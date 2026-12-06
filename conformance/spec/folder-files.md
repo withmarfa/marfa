@@ -2828,11 +2828,11 @@ Where a folder's copy has a query, a device MUST hold every item that a file of 
 
 ### `folder-files/narrowed-arrival-read`
 
-Where a folder's copy has a query, when a scan finds a file whose `marfa_id` names an item the copy does not hold, the server holds that item for the folder's key, and no registered directory that follows another `system.folder` has a file carrying that `marfa_id` (`folder-files/cross-folder-copy`), a device MUST send the file as an edit of that item, not as a new item.
+Where a folder's copy has a query, when a scan finds a file whose `marfa_id` names an item the copy does not hold, the server holds that item for the folder's key, and no registered directory that follows another `system.folder` has a file carrying that `marfa_id` (`folder-files/cross-folder-copy`), a device MUST judge the file against that item as `folder-files/id-checkout` gives, not make it a new item.
 
 **Reason:** a narrowed copy leaves out items the folder does not show, so a file restored from a backup, copied from another Mac or moved from a directory that is not registered can name an item the server holds. A new item would duplicate it under another id.
 
-**Tests:** `device/folders-copy-shrink.test.ts › sends the file as an edit of the item its id names, not as a new item`, `› sends the same file as an edit from a copy that is not narrowed`, `device/folders-one-mac-moves.test.ts › reads a file returned to a narrowed directory while a directory of %s has the item's file`.
+**Tests:** `device/folders-copy-shrink.test.ts › keeps the file as a conflicted copy of the item its id names, not as an edit or an unrelated item`, `device/folders-one-mac-moves.test.ts › reads a file returned to a narrowed directory while a directory of %s has the item's file`.
 
 ### `folder-files/narrowed-arrival-read-batched`
 
