@@ -257,6 +257,7 @@ export class FolderDoor {
       tier?: "library" | "feed";
       occurred_at?: string;
       version: number;
+      fingerprint?: string;
       version_match?: "exact";
     },
     options: { resolve?: boolean } = {},
@@ -291,6 +292,21 @@ export class FolderDoor {
     let sibling: string | undefined;
     if (sent.version_match === "exact" && sent.version !== before.version) {
       return answers.staleVersion(this.snapshot(id, before), sent.version);
+    }
+    if (sent.fingerprint !== undefined && sent.version_match !== "exact") {
+      const named =
+        sent.version === before.version
+          ? before
+          : this.snapshots.get(id)?.get(sent.version);
+      if (
+        named === undefined ||
+        this.wireOf(id, named).fingerprint !== sent.fingerprint
+      ) {
+        return answers.ancestorUnavailable(
+          this.snapshot(id, before),
+          sent.version,
+        );
+      }
     }
     if (sent.version !== before.version) {
       const ancestor = this.snapshots.get(id)?.get(sent.version);

@@ -41,6 +41,9 @@ pub struct Generation {
     pub bytes: Option<String>,
     #[serde(default)]
     pub read_back: bool,
+    /// A pull wrote `line` over the send while it waited, so every buffer of that line holds it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lifted: bool,
     #[serde(default)]
     pub since: Since,
     /// The fields an edit sent that the server merged with another change.
@@ -108,6 +111,7 @@ impl Generation {
             how: How::Written,
             bytes: None,
             read_back: false,
+            lifted: false,
             since: Since::Nothing,
             kept: None,
             own: None,
@@ -188,7 +192,9 @@ impl Bases {
         {
             None => Mapped::Unknown,
             Some(generation) => match generation.how {
-                How::Answered { outside: false, .. } if generation.since == Since::Content => {
+                How::Answered { outside: false, .. }
+                    if generation.since == Since::Content && !generation.lifted =>
+                {
                     Mapped::Unknown
                 }
                 _ => Mapped::Identified(generation),
@@ -258,17 +264,29 @@ impl Bases {
     }
 
     /// Lifts the lines of the file's waiting sends to the line a pull wrote over them; false where none waits.
+    ///
+    /// A line an edit from the file is lifted from stands for both the generation written with it and that edit's buffer, so it identifies neither (folder-documents/version-consumed).
     pub fn lift_waiting(&mut self, line: Option<i64>) -> bool {
         let mut lifted = false;
+        let mut left = Vec::new();
         for generation in self
             .held
             .iter_mut()
             .filter(|generation| generation.is_sent())
         {
-            if line.is_some() {
+            if line.is_some() && generation.line != line {
+                if matches!(generation.how, How::Sent { outside: false, .. }) {
+                    left.extend(generation.line);
+                }
                 generation.line = line;
+                generation.lifted = true;
             }
             lifted = true;
+        }
+        for line in left {
+            if !self.twice.contains(&line) {
+                self.twice.push(line);
+            }
         }
         lifted
     }
@@ -467,12 +485,32 @@ mod tests {
 
     #[test]
     fn a_pull_written_over_a_waiting_send_lifts_its_line() {
-        let mut bases = Bases::fresh();
+        let mut bases = Bases::of(written(3, "a"));
         bases.add_sent(Generation::sent("w1", 3, Some(3), false), None);
         bases.add_written(written(4, "x"), Since::Content);
         assert!(bases.lift_waiting(Some(4)));
         assert_eq!(bases.for_line(4), Mapped::Waiting);
+        assert_eq!(
+            bases.for_line(3),
+            Mapped::Unknown,
+            "the edit's own line, though a generation was written with it"
+        );
+        assert!(bases.answer("w1", 5, print("b"), None));
         assert_eq!(bases.for_line(3), Mapped::Unknown);
+        bases.add_written(written(6, "c"), Since::Content);
+        assert!(
+            matches!(bases.for_line(4), Mapped::Identified(g) if g.version == 5),
+            "a pull the buffer never took leaves the answer its base"
+        );
+    }
+
+    #[test]
+    fn a_pull_written_over_an_outside_write_leaves_the_line_before_it() {
+        let mut bases = Bases::of(written(3, "a"));
+        bases.add_sent(Generation::sent("o1", 3, Some(3), true), None);
+        bases.add_written(written(4, "x"), Since::Content);
+        assert!(bases.lift_waiting(Some(4)));
+        assert!(matches!(bases.for_line(3), Mapped::Identified(g) if g.version == 3));
     }
 
     #[test]

@@ -60,8 +60,37 @@ pub(crate) fn hold_unproven_edit(
     Ok(withdrawn)
 }
 
+/// Marks the files bound to `item_id` as holding bytes the server did not take, unless an update later than `edit` is queued: the file then holds that one's bytes and waits on its answer. The record holds the base they are sent again on.
+pub(crate) fn untake_latest_save(
+    conn: &rusqlite::Connection,
+    edit: &crate::model::QueuedWrite,
+    item_id: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE folder_files SET content_hash = ?2
+          WHERE item_id = ?1
+            AND NOT EXISTS (
+              SELECT 1 FROM queue
+               WHERE kind = ?3 AND item_id = ?1
+                 AND seq > (SELECT seq FROM queue WHERE id = ?4)
+            )",
+        rusqlite::params![
+            item_id,
+            state::UNTAKEN,
+            WriteKind::UpdateItem.as_str(),
+            edit.id
+        ],
+    )?;
+    Ok(())
+}
+
 /// The answer the server gave a send; a send with no answer and no row was withdrawn.
-fn answer_sent(conn: &rusqlite::Connection, bases: &mut Bases, write: &str) -> Result<()> {
+fn answer_sent(
+    conn: &rusqlite::Connection,
+    bases: &mut Bases,
+    write: &str,
+    taken: bool,
+) -> Result<()> {
     let Some((receipt, body)) = crate::store::restored::answer_of(conn, write)? else {
         bases.remove_sent(write);
         return Ok(());
@@ -74,13 +103,14 @@ fn answer_sent(conn: &rusqlite::Connection, bases: &mut Bases, write: &str) -> R
         Some(print) => Some(print),
         None => bases::print_at(conn, &receipt.id, version)?,
     };
-    let merged = match &receipt.base {
-        crate::store::restored::Base::Proven { version: base, .. } => version > base + 1,
-        crate::store::restored::Base::Unproven => crate::store::queued_write(conn, write)?
-            .and_then(|row| row.base_version)
-            .is_some_and(|base| version > base + 1),
-        crate::store::restored::Base::Absent => false,
-    };
+    let merged = taken
+        && match &receipt.base {
+            crate::store::restored::Base::Proven { version: base, .. } => version > base + 1,
+            crate::store::restored::Base::Unproven => crate::store::queued_write(conn, write)?
+                .and_then(|row| row.base_version)
+                .is_some_and(|base| version > base + 1),
+            crate::store::restored::Base::Absent => false,
+        };
     // folder-documents/version-merged-unproven: with no body to keep, the answer proves nothing.
     let (fingerprint, kept) = if merged {
         match body
@@ -288,7 +318,8 @@ impl Folder {
         let conn = self.core.conn()?;
         for mut bound in state::bound_sending(&conn)? {
             let before = bound.bases.clone();
-            for write in bound.bases.sent_writes() {
+            let settled = bound.bases.sent_writes();
+            for write in settled.clone() {
                 match crate::store::queued_write(&conn, &write)? {
                     Some(row) => match row.verdict {
                         None | Some(Verdict::Blocked) => {}
@@ -298,18 +329,23 @@ impl Folder {
                         Some(Verdict::Dead) => {
                             bound.bases.mark_dead(&write);
                         }
-                        Some(Verdict::Accepted | Verdict::Merged | Verdict::Conflicted) => {
-                            answer_sent(&conn, &mut bound.bases, &write)?;
+                        Some(Verdict::Accepted | Verdict::Merged) => {
+                            answer_sent(&conn, &mut bound.bases, &write, true)?;
+                        }
+                        // The server kept its own: the answer is a base, and the save kept nothing.
+                        Some(Verdict::Conflicted) => {
+                            answer_sent(&conn, &mut bound.bases, &write, false)?;
                         }
                     },
-                    None => answer_sent(&conn, &mut bound.bases, &write)?,
+                    None => answer_sent(&conn, &mut bound.bases, &write, true)?,
                 }
             }
             for queued in &bound.writes.queued {
                 let Some(line) = queued.line else {
                     continue;
                 };
-                if bound.bases.sent_writes().contains(&queued.id)
+                // The bound may have let an answered send go; it is not taken again.
+                if settled.contains(&queued.id)
                     || bound
                         .bases
                         .held
@@ -325,7 +361,7 @@ impl Folder {
                     let mut generation = Generation::sent(&queued.id, 0, Some(line), false);
                     generation.read_back = true;
                     bound.bases.add_sent(generation, None);
-                    answer_sent(&conn, &mut bound.bases, &queued.id)?;
+                    answer_sent(&conn, &mut bound.bases, &queued.id, true)?;
                 }
             }
             if bound.bases != before {

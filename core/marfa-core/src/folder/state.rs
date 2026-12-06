@@ -279,6 +279,13 @@ pub(super) fn hash_reader(reader: impl std::io::Read) -> std::io::Result<String>
     }
 }
 
+/// A `content_hash` no file's bytes hash to: the file holds a save the server did not take.
+pub const UNTAKEN: &str = "untaken";
+
+pub fn untaken(content_hash: &str) -> bool {
+    content_hash == UNTAKEN || untaken_read_version(content_hash).is_some()
+}
+
 pub fn untaken_read_at(version: i64) -> String {
     format!("{UNTAKEN_READ_PREFIX}{version}")
 }

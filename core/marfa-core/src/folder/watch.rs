@@ -1188,7 +1188,7 @@ impl Folder {
             bound.identity.as_deref() == Some(identity.as_str())
                 && bound.held.is_none()
                 && !bound.holds_refusal()
-                && super::state::untaken_read_version(&bound.content_hash).is_none()
+                && !super::state::untaken(&bound.content_hash)
                 && self
                     .read(path)
                     .is_ok_and(|bytes| super::state::hash(&bytes) == bound.content_hash)

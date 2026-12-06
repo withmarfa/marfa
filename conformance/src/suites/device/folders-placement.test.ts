@@ -4526,7 +4526,7 @@ describe("writing", () => {
     expect(rows.get(id)?.properties.title).toBe("Again");
   });
 
-  it("keeps a line spent where a pull writes the file over the edit that spent it", async () => {
+  it("holds a save from an edit's own line once a pull wrote the file over that edit", async () => {
     const id = "01a00000-0000-7000-8000-0000000000b9";
     harness = await folderHarness("folder-version-spent-under-pull", {
       items: {
@@ -4577,14 +4577,24 @@ describe("writing", () => {
     // The witness: the pull wrote the file over the waiting edit.
     expect(read(harness, "Note.md")).toContain("marfa_version: 2");
 
+    const sent = sentUpdates(harness).length;
     put(harness, "Note.md", first.replace("mine", "mine, more"));
     const more = await harness.folder.push();
     expect(more.ok, JSON.stringify(more)).toBe(true);
+    if (!more.ok) return;
+    // The witness: the same push sent the waiting edit again.
     expect(
-      door!.conflictedCopies(),
-      "a save made on from the first was merged against it as another machine's",
-    ).toEqual([]);
-    expect(rows.get(id)?.properties.body).toBe("mine, more\n");
+      sentUpdates(harness)
+        .slice(sent)
+        .map((sent) => sent.body.properties?.body),
+    ).toEqual(["mine\n"]);
+    expect(
+      more.value.scan.flagged.map((file) => [file.path, file.flag, file.reason]),
+      "a buffer of the edit's own line, which the pull wrote content over, can be from before the edit",
+    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    expect(door!.conflictedCopies()).toEqual([]);
+    expect(rows.get(id)?.properties.body).toBe("mine\n");
+    expect(read(harness, "Note.md")).toContain("mine, more");
   });
 
   it("sends nothing for a save that changes only the version line", async () => {
@@ -4926,8 +4936,8 @@ describe("writing", () => {
     expect(more.ok, JSON.stringify(more)).toBe(true);
     expect(
       sentUpdates(harness).at(-1)?.body.version,
-      "a save from the buffer the pull wrote over the waiting edit went on the line before that edit landed, and was merged against it as though another machine wrote it",
-    ).toBe(4);
+      "a save from the buffer the pull wrote over the waiting edit was not based on that edit's answer",
+    ).toBe(3);
     expect(door!.conflictedCopies()).toEqual([]);
     expect(rows.get(id)?.properties).toMatchObject({
       body: "mine, more\n",
@@ -5176,7 +5186,7 @@ describe("writing", () => {
     ).toBe(3);
   });
 
-  it("keeps a dead edit's line spent, since the server may have taken it", async () => {
+  it("holds a save from a dead edit's line, since the server may have taken it", async () => {
     const id = "01a00000-0000-7000-8000-0000000000c0";
     const { door, edges, update } = await spentLineHarness(
       "folder-version-dead-spent",
@@ -5212,14 +5222,18 @@ describe("writing", () => {
     expect((await harness!.folder.push()).ok).toBe(true);
     expect(read(harness!, "Note.md")).toContain("marfa_version: 3");
 
+    const sent = sentUpdates(harness!).length;
     put(harness!, "Note.md", held.replace("as read", "first, then more"));
     const more = await harness!.folder.push();
     expect(more.ok, JSON.stringify(more)).toBe(true);
+    if (!more.ok) return;
     expect(
-      sentUpdates(harness!).at(-1)?.body.version,
-      "a save after an edit that died went on the line before it, and was merged against it as though another machine wrote it",
-    ).toBe(3);
+      more.value.scan.flagged.map((file) => [file.path, file.flag, file.reason]),
+      "a save after an edit that died was based on the line before it",
+    ).toEqual([["Note.md", "unproven", "its base is unproven"]]);
+    expect(sentUpdates(harness!).slice(sent)).toEqual([]);
     expect(door.conflictedCopies()).toEqual([]);
+    expect(read(harness!, "Note.md")).toContain("first, then more");
   });
 
   it("takes back a dead edit's line once, released, the server refuses it", async () => {

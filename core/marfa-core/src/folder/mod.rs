@@ -42,7 +42,7 @@ mod usage;
 mod walk;
 pub use beneath::BeneathReport;
 pub use drain::Drained;
-pub(crate) use drain::hold_unproven_edit;
+pub(crate) use drain::{hold_unproven_edit, untake_latest_save};
 pub(crate) use first::waiting;
 pub use first::{FirstSync, Synced};
 pub(crate) use paused::paused;

@@ -677,7 +677,7 @@ impl Folder {
                 if let Some(bound) = by_path.get(key.as_str())
                     && bound.held.is_none()
                     && !bound.holds_refusal()
-                    && state::untaken_read_version(&bound.content_hash).is_none()
+                    && !state::untaken(&bound.content_hash)
                     && bound.identity.is_some()
                     && marks.get(path).map(|found| found.key()) == bound.identity
                     && let Some(stat) = walked
