@@ -68,9 +68,11 @@ When a save only removes `marfa_id`, a device MUST restore the ID line at the ne
 
 ### `folder-files/id-checkout`
 
-When an unbound Markdown file names an existing document in the copy, a device MUST send its changes to that item rather than creating another.
+When an unbound Markdown file names an existing document in the copy that no other file is bound to, a device MUST judge the file against that item as `folder-files/unproven-same-adopted`, `folder-files/unproven-behind` and `folder-files/unproven-different-copy` give, never sending it as an edit of the item.
 
-**Tests:** `device/folders-identity.test.ts › sends a checked-out file's edits to the item its id names, and nothing for one in step`.
+**Reason:** an unbound file has no record, so its base is unproven whatever its `marfa_version` line names. A file that names an item another file is bound to is a copy of that file, and becomes a new item (`folder-files/copy-new-item`).
+
+**Tests:** `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`.
 
 ### `folder-files/id-vacated-path`
 
@@ -240,9 +242,11 @@ When a file is copied elsewhere and deleted from its bound path before a replace
 
 ### `folder-files/identity-placement-different`
 
-When an unbound raw-text or binary file at an item's placement contains different bytes from that item, a device MUST treat the file as a new item.
+When an unbound raw-text or binary file at an item's placement contains different bytes from that item, a device MUST judge the file against that item as `folder-files/unproven-behind` and `folder-files/unproven-different-copy` give, never as a new item.
 
-**Tests:** `device/folders-contract-extra-c.test.ts › makes a raw file with different bytes at an unbound placement a new item`, `device/folders-contract-extra-c.test.ts › makes a binary file with different bytes at an unbound placement a new item`.
+**Reason:** a file at an item's placement whose bytes differ from the item's may hold a change the server never took, as after a folder is removed and added again, so it is kept beside the item rather than as an unrelated item. A file with no version line is compared with every snapshot the server's history holds, so a file deliberately put back to an older version's exact bytes, as from a backup of the disk, is bound as behind and the next pull writes the item over it; the bytes it held stay in the item's history.
+
+**Tests:** `device/folders-contract-extra-c.test.ts › holds a raw file with different bytes at an unbound placement to be judged against that item, never as a new item`, `device/folders-contract-extra-c.test.ts › holds a binary file with different bytes at an unbound placement to be judged against that item, never as a new item`.
 
 ## A file whose base is unproven
 
@@ -269,6 +273,124 @@ When a file a device holds under `folder-files/unproven-held` shows its item as 
 **Reason:** the content is the same, so nothing is lost and nothing is sent, whatever version the file's line names. A file whose edit the server refused for its base stays held until the device judges it.
 
 **Tests:** `device/folders-contract-a.test.ts › ends the hold on a file once it shows the item as the copy holds it`.
+
+### `folder-files/unproven-held-later-save`
+
+While a device holds a file under `folder-files/unproven-held`, when a program saves the file again, a device MUST keep holding it until the device judges it.
+
+**Reason:** a later save of a held file is based on what the person read before it was held, which no record proves, so it is held as the first save was, and the pull writes nothing over it.
+
+**Tests:** `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`.
+
+### `folder-files/unproven-restore-held`
+
+If the copy holds the item at the version the folder last knew the file as with a different fingerprint, or holds the item at a lower version, then a device MUST hold the file under `folder-files/unproven-held` rather than write the item over it.
+
+**Reason:** the server was put back to an earlier point, so the file may hold the only copy of content the server lost; judging it keeps that content as a conflicted copy where no snapshot the restored server holds matches it.
+
+**Tests:** `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`.
+
+### `folder-files/unproven-same-adopted`
+
+When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals the content of the item the server last gave the copy, a device MUST bind the file to the item at that version and its fingerprint, sending no edit of the item's content.
+
+**Reason:** the content is the same, so nothing is lost and nothing is sent, whatever version the file's line names; content that went from A to B and back to A is adopted at the current version. A file's versioned content is what it represents of the item's `type`, `tier`, `occurred_at` and `properties`, read as a scan reads it, apart from the ID line, the version line and the `executable` property; its tags, links, placement and state are judged on their own. The item compared is the server's, never one a blocked write of the file still shows over it.
+
+**Tests:** `device/folders-unproven.test.ts › adopts a file whose text equals the item's current text, whatever version it names, and sends nothing`, `device/folders-unproven.test.ts › keeps a file held after its edit's base is gone through later saves until it is judged`.
+
+### `folder-files/unproven-behind`
+
+When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals the content of an earlier snapshot that the server's history holds with a fingerprint, at the version the file's version line names, or for a file with no version line at any version, a device MUST bind the file to the item at that snapshot's version and fingerprint, sending no edit of the item's content.
+
+**Reason:** the file is only behind the item, as when a directory is added again after the item was edited elsewhere, so the next pull brings it up to date and no conflicted copy is made of work the server already holds. A snapshot the history leaves out, or one with no fingerprint, matches nothing.
+
+**Tests:** `device/folders-unproven.test.ts › binds a file only behind the item at the version it names, and makes no copy`.
+
+### `folder-files/unproven-different-copy`
+
+When a device judges a file it holds under `folder-files/unproven-held` and the file's versioned content equals neither the item's under `folder-files/unproven-same-adopted` nor a snapshot's under `folder-files/unproven-behind`, a device MUST keep the file as a conflicted copy of the item (`device/conflicted-copy-door`), leaving the item as the server holds it.
+
+**Reason:** the file may hold work the server never took, and the item may hold work the file never saw, so neither overwrites the other, and the person compares them. A file whose version line names a version the item never reached, or whose edit the server refused for its base, is judged the same way.
+
+**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `device/folders-unproven.test.ts › makes a copy of a file whose version line names a version ahead of the item`, `device/folders-identity.test.ts › keeps a checked-out file that differs from the item its id names as a conflicted copy of it, and sends nothing for one in step`, `device/folders-unproven.test.ts › holds a file whose recorded version a restored copy no longer holds, and keeps it as a copy rather than writing over it`.
+
+### `folder-files/unproven-copy-bound`
+
+When a device keeps a file as a conflicted copy under `folder-files/unproven-different-copy`, a device MUST bind the file to the ID it makes for the copy in the same step that queues the request for it, and keep that binding whatever the file's ID line names until a pull writes the copy's ID into the file.
+
+**Reason:** the file still names the original until the copy lands, so a scan that read it as the original's would judge it again and make a second copy; the copy is asked for once (`versions/copy-asked-repeat`).
+
+**Tests:** `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`, `device/folders-unproven.test.ts › asks again under a fresh id when the server says the copy's id is another item's`.
+
+### `folder-files/unproven-copy-refused`
+
+If the server refuses the conflicted copy a device asks for under `folder-files/unproven-copy-bound`, then a device MUST keep the file bound to the ID it recorded for the copy, asking for no other copy and making no new item of the file.
+
+**Reason:** the content stays a blocked write (`device/conflicted-copy-refused`), and a release asks for the copy again under the same ID with a fresh idempotency key (`device/conflicted-copy-released`).
+
+**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`.
+
+### `folder-files/unproven-copy-withdrawn`
+
+When the person withdraws the request for a conflicted copy a device asked for under `folder-files/unproven-copy-bound` before it was answered, a device MUST bind the file to the original again and hold it under `folder-files/unproven-held` until the file changes.
+
+**Reason:** a withdrawal says the person does not want that copy, not that the file is a new item or an edit of the original, so the file is judged afresh only once the person saves it again.
+
+**Tests:** `device/folders-unproven.test.ts › goes back to the original, held, when its copy is withdrawn, and judges the file again once it changes`.
+
+### `folder-files/unproven-copy-pending`
+
+While a conflicted copy a device asked for under `folder-files/unproven-copy-bound` has not landed, a device MUST NOT write the copy's original in the directory.
+
+**Reason:** the person sees the original in Marfa meanwhile. Once the copy lands, the ordinary order (`folder-files/placement-collision-order`) gives the path to one of the two and writes the other beside it, moving the person's file with its binding where the original takes the path. A program that holds a buffer of the file from before it became a copy and saves it at the old path saves an edit of whichever item's file is then there: where that is the original and the original's version equals the buffer's version line, as after a restore, the save replaces the original's text, which stays in its history, while the buffer's earlier text is in the copy; where the line differs, the save is judged and becomes another copy.
+
+**Tests:** `device/folders-unproven.test.ts › keeps the file bound to its copy when the server refuses the copy, and asks for no other`, `device/folders-unproven.test.ts › keeps a file whose text the item never held as a conflicted copy, bound to an id made for it, and leaves the original alone`.
+
+### `folder-files/unproven-copy-later-save`
+
+When a program saves a file after the device bound it to a conflicted copy under `folder-files/unproven-copy-bound`, a device MUST send the save as an edit of the copy.
+
+**Reason:** the save is the person's next edit of the content the copy holds, even while the file still names the original, so it is neither a copy of the copy nor lost. It is judged against the tags and state the file held when it was bound, so no tag the copy took from the original is removed because the file lacks it.
+
+**Tests:** `device/folders-unproven.test.ts › sends a later save of a file bound to its copy as an edit of the copy`.
+
+### `folder-files/unproven-adds-only`
+
+When a device binds a file it judged under `folder-files/unproven-same-adopted` or `folder-files/unproven-behind`, a device MUST add only the tags the item lacks and a placement where the item has none in this folder, removing no tag and moving no placement.
+
+**Reason:** what the file names may be older than the item, so it adds the person's work without taking another writer's away.
+
+**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`.
+
+### `folder-files/unproven-state-kept`
+
+When a device binds a file it judged under `folder-files/unproven-same-adopted` or `folder-files/unproven-behind`, a device MUST NOT change the item's state from the file's state line.
+
+**Tests:** `device/folders-unproven.test.ts › adds the tags a judged file holds that the item lacks, and removes none and moves no state`.
+
+### `folder-files/unproven-executable-left`
+
+While a device holds a file under `folder-files/unproven-held`, a device MUST NOT send the `executable` property of the item from the file's permissions.
+
+**Reason:** equal bytes do not prove that the file's permission is the item's, and an unbound file has no record of a permission the person changed.
+
+**Tests:** `device/folders-contract-extra-c.test.ts › holds a binary file with different bytes at an unbound placement to be judged against that item, never as a new item`.
+
+### `folder-files/unproven-deleted`
+
+When a file a device holds under `folder-files/unproven-held` is gone before the device judges it, a device MUST let go of its binding, sending nothing for the item.
+
+**Reason:** a delete of a file whose base is unproven is no evidence about the item, so the item is not put in the bin; the next pull writes it again.
+
+**Tests:** `device/folders-unproven.test.ts › lets go of a file deleted while it waits to be judged, and moves nothing to the bin`.
+
+### `folder-files/unproven-recovery-judged`
+
+When a device would make a conflicted copy of a released recovery edit in a folder's store (`device/restored-release-copy`) and a file in the directory is bound to the item, a device MUST withdraw that edit and the unsent writes of the file and hold the file under `folder-files/unproven-held`, so that the file is judged.
+
+**Reason:** the file holds the person's content, and a copy made from the copy's item would be bound to no file, so a later scan would judge the file and make a second copy. Where no file is bound to the item, the edit stays blocked.
+
+**Tests:** waiting on #3921.
 
 ## Placement
 
