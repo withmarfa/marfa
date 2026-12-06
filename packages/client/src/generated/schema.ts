@@ -10827,14 +10827,14 @@ export interface components {
             required: boolean;
             /** @description `true` if the value spans several lines. */
             multiline: boolean;
-            /** @description The value set, a secret's included, or for a setting that isn't secret its default while none is set. `null` while no value is set and for a secret Marfa can't read. */
+            /** @description The value set, a secret's included, or for a setting that isn't secret its default while none is set. `null` while no value is set, for a secret Marfa can't read, and for a sign-in's refresh token and client secret. */
             value: unknown;
             /** @description `true` if a value Marfa can read is set. */
             set: boolean;
             /** @description `true` if a secret holds a value Marfa can't read. Treat it as unset; the owner sets it again. */
             unreadable: boolean;
         };
-        /** @description The settings of a plugin's connector, its secrets included, as its own key reads them. */
+        /** @description The settings of a plugin's connector as its own key reads them, with every secret but a sign-in's refresh token and client secret. */
         ConnectorOwnSettings: {
             /** @description The plugin whose connector this is. */
             plugin: string;
@@ -37963,7 +37963,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the connector's settings, its secrets included. */
+            /** @description Returns the connector's settings. */
             200: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];

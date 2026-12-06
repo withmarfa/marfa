@@ -254,7 +254,7 @@ Fixture paths are under `src/suites/`.
 | `POST /connectors/{id}/agreements/lookup` | covered | `compliance/connector-state.test.ts`        | The connector's own key only; each item once, in the order first named.                                                                                                        |
 | `GET /connectors/{id}/agreements`         | covered | `compliance/connector-state.test.ts`        | The connector's own key only; the one written longest ago first, narrowed by `waiting`.                                                                                        |
 | `POST /connectors/{id}/access-token`      | covered | `compliance/connector-access-token.test.ts` | Only the key a host minted for the plugin's connector; a held token while it has over five minutes left, else one refreshed from the stored refresh token.                     |
-| `GET /connectors/{id}/settings`           | covered | `compliance/connector-settings.test.ts`     | Only the key a host minted for the plugin's connector, secrets opened but a sign-in's refresh token and client secret; rechecked while it waits.                               |
+| `GET /connectors/{id}/settings`           | covered | `compliance/connector-settings.test.ts`     | Only the key a host minted for the plugin's connector, secrets opened except a sign-in's refresh token and client secret; rechecked while it waits.                            |
 
 ## Inbound webhooks
 

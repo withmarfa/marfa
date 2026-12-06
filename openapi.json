@@ -16723,7 +16723,7 @@
             "description": "`true` if the value spans several lines."
           },
           "value": {
-            "description": "The value set, a secret's included, or for a setting that isn't secret its default while none is set. `null` while no value is set and for a secret Marfa can't read."
+            "description": "The value set, a secret's included, or for a setting that isn't secret its default while none is set. `null` while no value is set, for a secret Marfa can't read, and for a sign-in's refresh token and client secret."
           },
           "set": {
             "type": "boolean",
@@ -16775,7 +16775,7 @@
           "missing"
         ],
         "additionalProperties": false,
-        "description": "The settings of a plugin's connector, its secrets included, as its own key reads them."
+        "description": "The settings of a plugin's connector as its own key reads them, with every secret but a sign-in's refresh token and client secret."
       },
       "PluginConnectorSettingValue": {
         "type": "object",
@@ -64284,7 +64284,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Returns the connector's settings, its secrets included.",
+            "description": "Returns the connector's settings.",
             "content": {
               "application/json": {
                 "schema": {
