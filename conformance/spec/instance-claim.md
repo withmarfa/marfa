@@ -354,11 +354,11 @@ When the private local command requests browser setup, the server MUST return a 
 
 ### `instance-claim/handoff-keeps-query`
 
-When a browser opens `/setup` with a query string and a `#handoff=` ticket in its fragment and the exchange of the ticket succeeds, the server MUST serve a setup page whose script loads `/setup` again with that query string.
+When a browser opens `/setup` with a query string and a `#handoff=` ticket in its fragment and the exchange of the ticket answers `200`, or `409` because the instance is already claimed, the server MUST serve a setup page whose script loads `/setup` again with that query string.
 
 **Reason:** An app that sends its authorization request in `return_to` through a one-time setup link would otherwise lose it, and the person who claimed the instance would not be taken on to approve the app (`instance-claim/setup-return-to-pages`). The page that loads again reads the `return_to` as it reads any other, so one that leaves the instance is still replaced by `/` (`instance-claim/setup-return-to-elsewhere`).
 
-**Tests:** `compliance/setup-handoff-script.decision.test.ts › loads setup again with the query string the page was opened with, encoded as it came`, `compliance/claim-from-app.test.ts › keeps return_to through a handoff link, refuses one setup refuses, and claims on to the app`.
+**Tests:** `compliance/setup-handoff-script.decision.test.ts › loads setup again with the query string the page was opened with, encoded as it came`, `compliance/setup-handoff-script.decision.test.ts › does the same where setup was already claimed`, `compliance/claim-from-app.test.ts › keeps return_to through a handoff link, refuses one setup refuses, and claims on to the app`.
 
 ### `instance-claim/handoff-single-use`
 
