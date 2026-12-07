@@ -62,7 +62,7 @@ pub struct Item {
     pub occurred_at: String,
     pub created_at: String,
     pub updated_at: String,
-    /// When it or any of its rows last changed, as the server last told the copy; never before `updatedAt`.
+    /// When it or any of its rows last changed, as the server last told the copy, or later while a row write this device queued waits; never before `updatedAt`.
     pub last_activity_at: String,
     pub tags: Vec<String>,
     /// Where it was captured, in degrees, as sent.

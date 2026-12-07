@@ -3902,7 +3902,7 @@ marfa device items list [OPTIONS]
 | `--source <SOURCE>` | Only the items stamped with this source. |
 | `--updated-after <TIME>` | Inclusive lower bound on the time the item was last changed, RFC 3339. Orders the list by that time, then id, oldest first; another `--sort` or `--direction` is refused with it. |
 | `--updated-before <TIME>` | Exclusive upper bound on the time the item was last changed, RFC 3339. |
-| `--sort <SORT>` | The field to order by: `created-at` (the default), `updated-at`, `occurred-at` or `properties.<name>`. A property orders numbers and booleans first, then text, and items without it last; ties go by id. |
+| `--sort <SORT>` | The field to order by: `created-at` (the default), `updated-at`, `occurred-at`, `last-activity-at` or `properties.<name>`. A property orders numbers and booleans first, then text, and items without it last; ties go by id. |
 | `--direction <DIRECTION>` | Descending (the default) or ascending. One of `asc`, `desc`. |
 | `--limit <LIMIT>` | How many items at most. |
 | `--offset <OFFSET>` | How many items to skip first. |
