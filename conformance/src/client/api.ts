@@ -52,6 +52,8 @@ import type {
   BulkEdgeResponse,
   BulkActionInput,
   BulkActionJob,
+  Transfer,
+  TransferImport,
   TypeMoveDryRun,
   BulkActionResponse,
   RestoreArchiveResponse,
@@ -1123,6 +1125,59 @@ export class MarfaClient {
     return this.request<BulkActionJob>(
       `/items/bulk-actions/jobs/${encodeURIComponent(jobId)}/cancel`,
       { method: "POST" },
+    );
+  }
+
+  async createTransfer(
+    input: TransferImport,
+    options: { idempotencyKey?: string } = {},
+  ): Promise<ApiResponse<Transfer>> {
+    return this.request<Transfer>("/transfers", {
+      method: "POST",
+      body: { import: input } as unknown as Record<string, unknown>,
+      ...(options.idempotencyKey && {
+        headers: { "Idempotency-Key": options.idempotencyKey },
+      }),
+    });
+  }
+
+  async getTransfer(id: string): Promise<ApiResponse<Transfer>> {
+    return this.request<Transfer>(`/transfers/${encodeURIComponent(id)}`);
+  }
+
+  async confirmTransfer(id: string): Promise<ApiResponse<Transfer>> {
+    return this.request<Transfer>(
+      `/transfers/${encodeURIComponent(id)}/confirm`,
+      { method: "POST" },
+    );
+  }
+
+  async cancelTransfer(id: string): Promise<ApiResponse<Transfer>> {
+    return this.request<Transfer>(
+      `/transfers/${encodeURIComponent(id)}/cancel`,
+      { method: "POST" },
+    );
+  }
+
+  async pollTransferUntil(
+    id: string,
+    phases: Transfer["phase"][],
+    signal: AbortSignal,
+  ): Promise<Transfer> {
+    let last = "not yet read";
+    return pollUntil(
+      () => `transfer ${id} to reach ${phases.join(" or ")} (last: ${last})`,
+      async () => {
+        const res = await this.getTransfer(id);
+        if (!res.ok || !res.data) {
+          throw new Error(
+            `pollTransferUntil: GET failed with status ${String(res.status)}`,
+          );
+        }
+        last = res.data.phase;
+        return phases.includes(res.data.phase) ? res.data : undefined;
+      },
+      signal,
     );
   }
 

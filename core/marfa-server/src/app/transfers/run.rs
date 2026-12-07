@@ -16,6 +16,7 @@ use super::{Ask, File, LISTED, Place};
 use crate::app::App;
 use crate::app::access::{Caller, standing_holder};
 use crate::app::blobs::Hash;
+use crate::app::faults::{HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED};
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
 
@@ -144,6 +145,7 @@ async fn run_one(app: &Arc<App>, id: &str) -> Ran {
             return Ran::Done;
         }
     }
+    app.faults.hold(HOLD_TRANSFER_CLAIMED, None).await;
     let machine = if held.confirmed {
         match app.transfers.take_held(id) {
             Some(machine) => Some(machine),
@@ -679,6 +681,9 @@ async fn write(
             }
             Step::Send(request) => request,
         };
+        if is_write(&request) {
+            app.faults.hold(HOLD_TRANSFER_BETWEEN_WRITES, None).await;
+        }
         if let Some(cut) = cut(app, id) {
             return stopped_by(app, id, machine, cut).await;
         }

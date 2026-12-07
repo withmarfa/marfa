@@ -212,7 +212,8 @@ pub fn end(
     tx.execute(
         "UPDATE transfers SET phase = ?2, finished_at = ?3, touched_at = ?3, blob_hash = NULL, \
          report = COALESCE(?4, report), error = ?5, \
-         request = json_remove(request, '$.file.text') WHERE id = ?1",
+         request = CASE WHEN json_extract(request, '$.file.kind') = 'content' \
+         THEN json_set(request, '$.file.text', '') ELSE request END WHERE id = ?1",
         params![
             id,
             phase,
@@ -243,14 +244,15 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
         if held.phase == WRITING {
             let mut report: Value = report
                 .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_else(|| Value::Object(Default::default()));
+                .unwrap_or_else(|| super::run::unsent_report(None, stopped));
             if let Some(map) = report.as_object_mut()
                 && map.get("stopped").is_none_or(Value::is_null)
             {
                 map.insert("stopped".into(), Value::String(stopped.into()));
                 map.insert("complete".into(), Value::Bool(false));
             }
-            end(tx, &id, FAILED, at, Some(&report), None)?;
+            let error = serde_json::json!({"code": "server_stopped", "message": stopped});
+            end(tx, &id, FAILED, at, Some(&report), Some(&error))?;
         } else {
             end(tx, &id, EXPIRED, at, None, None)?;
         }

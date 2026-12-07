@@ -21,6 +21,10 @@ use crate::listener::Transport;
 #[derive(Clone)]
 struct Identified(Result<Option<Caller>>);
 
+/// The caller was named by the server itself, so there is no credential to read again.
+#[derive(Clone, Copy)]
+struct Vouched;
+
 /// The session a cookie named, read once whichever asks first.
 #[derive(Clone)]
 struct Named(Option<session::Session>);
@@ -264,6 +268,9 @@ pub fn refused(parts: &Parts) -> Refusal {
 
 /// Drops what was read of the caller, so the next read is of the state now.
 pub fn forget(parts: &mut Parts) {
+    if parts.extensions.get::<Vouched>().is_some() {
+        return;
+    }
     parts.extensions.remove::<Identified>();
     parts.extensions.remove::<Named>();
     parts.extensions.remove::<Expired>();
@@ -272,6 +279,7 @@ pub fn forget(parts: &mut Parts) {
 /// A request the server makes of itself carries the caller it acts as, which every layer then finds as if a credential had named it.
 pub fn vouch(extensions: &mut axum::http::Extensions, caller: Caller) {
     extensions.insert(Identified(Ok(Some(caller))));
+    extensions.insert(Vouched);
 }
 
 /// Read once however many layers ask. A credential that does not verify is nobody, on the

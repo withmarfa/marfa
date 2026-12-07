@@ -18582,9 +18582,12 @@
         "type": "object",
         "properties": {
           "records": {
-            "type": "integer",
-            "description": "How many records the file holds. Absent until Marfa has read the file.",
-            "minimum": 0
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "How many records the file holds, or `null` until Marfa has read the file."
           },
           "sent": {
             "type": "integer",
@@ -18618,6 +18621,7 @@
           }
         },
         "required": [
+          "records",
           "sent",
           "created",
           "updated",
@@ -30520,11 +30524,11 @@
             }
           },
           "400": {
-            "description": "`validation_error`: the body is malformed, has an undeclared field, names no target or more than one, names both `blob` and `content`, or omits `format`.",
+            "description": "- `validation_error`: the body is malformed, has an undeclared field, names no target or more than one, or names both `blob` and `content`.\n- `missing_required_field`: `import`, `format` or a field a target needs is missing.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ValidationErrorRefusal"
+                  "$ref": "#/components/schemas/MissingRequiredFieldOrValidationErrorRefusal"
                 }
               }
             },
@@ -30832,7 +30836,8 @@
               }
             }
           }
-        }
+        },
+        "x-marfa-local-command": true
       }
     },
     "/transfers/{id}": {
@@ -31174,7 +31179,8 @@
               }
             }
           }
-        }
+        },
+        "x-marfa-local-command": true
       }
     },
     "/transfers/{id}/confirm": {
@@ -31531,7 +31537,8 @@
               }
             }
           }
-        }
+        },
+        "x-marfa-local-command": true
       }
     },
     "/transfers/{id}/cancel": {
@@ -31915,7 +31922,8 @@
               }
             }
           }
-        }
+        },
+        "x-marfa-local-command": true
       }
     },
     "/items/{id}/tags": {
@@ -90252,6 +90260,16 @@
         "applyBulkAction",
         "getBulkActionJob",
         "cancelBulkActionJob"
+      ]
+    },
+    {
+      "name": "Transfers",
+      "description": "A spreadsheet or data file read by Marfa and written as items or table rows, with a preview you confirm first.",
+      "x-operation-order": [
+        "createTransfer",
+        "getTransfer",
+        "confirmTransfer",
+        "cancelTransfer"
       ]
     },
     {

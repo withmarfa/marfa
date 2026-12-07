@@ -11730,8 +11730,8 @@ export interface components {
         };
         /** @description How far the transfer has got. */
         TransferProgress: {
-            /** @description How many records the file holds. Absent until Marfa has read the file. */
-            records?: number;
+            /** @description How many records the file holds, or `null` until Marfa has read the file. */
+            records: number | null;
             /** @description How many writes Marfa has sent so far. */
             sent: number;
             /** @description How many records have been saved as new so far. */
@@ -18319,7 +18319,10 @@ export interface operations {
                     "application/json": components["schemas"]["Transfer"];
                 };
             };
-            /** @description `validation_error`: the body is malformed, has an undeclared field, names no target or more than one, names both `blob` and `content`, or omits `format`. */
+            /**
+             * @description - `validation_error`: the body is malformed, has an undeclared field, names no target or more than one, or names both `blob` and `content`.
+             *     - `missing_required_field`: `import`, `format` or a field a target needs is missing.
+             */
             400: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18329,7 +18332,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ValidationErrorRefusal"];
+                    "application/json": components["schemas"]["MissingRequiredFieldOrValidationErrorRefusal"];
                 };
             };
             /** @description `unauthorized`: the request has no credential, or its credential is not valid. For a key that has expired, `details.expired_at` says when it expired. */
