@@ -173,6 +173,13 @@ pub struct Listing {
     pub completeness: Completeness,
 }
 
+/// The IDs a local list answers, in its order, and whether the copy was whole.
+#[napi(object)]
+pub struct IdListing {
+    pub ids: Vec<String>,
+    pub completeness: Completeness,
+}
+
 /// The hits a local search answers, best match first, and whether the copy was whole.
 #[napi(object)]
 pub struct Found {
@@ -441,6 +448,26 @@ impl MarfaCore {
         Ok(Listing {
             completeness: listed.completeness.into(),
             items: listed.rows.into_iter().map(item).collect(),
+        })
+    }
+
+    /// The IDs `list` answers for the same filters and sort, in its order, without reading any item's properties.
+    #[napi]
+    pub fn list_ids(
+        &self,
+        env: Env,
+        filters: Option<ListFilters>,
+        sort: Option<Sort>,
+    ) -> Result<IdListing> {
+        let filters = self::filters(filters);
+        let sort = self::sort(env, sort, &filters)?;
+        let listed = self
+            .inner
+            .list_ids(&filters, sort)
+            .map_err(|error| failure(env, error))?;
+        Ok(IdListing {
+            completeness: listed.completeness.into(),
+            ids: listed.rows,
         })
     }
 

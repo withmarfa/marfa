@@ -429,18 +429,27 @@ it.each(unanswerableCases)(
   },
 );
 
-it("refuses a view sorted by last_activity_at, which the copy does not hold", async () => {
-  // The witness: the same view sorted by another timestamp answers.
-  await copy([{ item: { id: id(1) } }], {
-    sort: [{ by: "created_at", direction: "desc" }],
-  });
-  expect(await listed()).toEqual([id(1)]);
-  const device = await copy([{ item: { id: id(1) } }], {
-    sort: [{ by: "last_activity_at", direction: "desc" }],
-  });
-  const refused = await device.attempt(["items", "list", "--view", VIEW]);
-  expect(refused.ok, JSON.stringify(refused)).toBe(false);
-  if (!refused.ok) expect(refused.refusal.raw).toContain("last_activity_at");
+it("sorts a view by last_activity_at as the server does, a tie by id in the sort's direction", async () => {
+  const updated = "2026-01-01T00:00:00.000Z";
+  const items = [
+    [1, "2026-01-02T00:00:00.000Z"],
+    [2, "2026-01-03T00:00:00.000Z"],
+    [3, "2026-01-02T00:00:00.000Z"],
+    [4, updated],
+  ].map(([n, at]) => ({
+    item: {
+      id: id(n as number),
+      updated_at: updated,
+      last_activity_at: at as string,
+    },
+  }));
+  for (const [direction, order] of [
+    ["asc", [4, 1, 3, 2]],
+    ["desc", [2, 3, 1, 4]],
+  ] as const) {
+    await copy(items, { sort: [{ by: "last_activity_at", direction }] });
+    expect(await listed(), direction).toEqual(order.map(id));
+  }
 });
 
 /** A whole copy whose cursor then ages out, so it answers but is stale. */

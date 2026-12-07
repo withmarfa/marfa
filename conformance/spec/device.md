@@ -2860,6 +2860,36 @@ If a local list names the sort `properties.<field>` with a field outside `^[a-z0
 
 **Tests:** `device/item-fields-live.test.ts › refuses a property sort the server's grammar refuses`.
 
+### `device/sort-last-activity`
+
+When a local list names the sort `last_activity_at`, a device MUST order the items by the `last_activity_at` it holds in the direction the list names, a tie by item ID in the same direction.
+
+**Reason:** the server answers the same (`tables/last-activity-sort`).
+
+**Tests:** `device/last-activity-live.test.ts › lists and lists IDs by last_activity_at in the server's order, a tie by id in the sort's direction`.
+
+### `device/last-activity-held`
+
+When a device takes an item the server gave in a read, an event or a write's answer, a device MUST hold the item's `last_activity_at` as the server gave it.
+
+**Tests:** `device/last-activity-live.test.ts › holds the last_activity_at the server answered for each item it hydrated`, `› moves last_activity_at to the server's on rows.changed and on a row batch answer, never back`.
+
+### `device/last-activity-moves`
+
+When a device takes a row batch answer or a `rows.changed` event for an item it holds, a device MUST hold as the item's `last_activity_at` the later of the value it held and the `last_activity_at` the answer or the event gave.
+
+**Reason:** a batch's time can be earlier than the item's own (`tables/rows-batch-time`), and the server keeps the later (`tables/last-activity`).
+
+**Tests:** `device/last-activity-live.test.ts › moves last_activity_at to the server's on rows.changed and on a row batch answer, never back`.
+
+### `device/last-activity-unsent`
+
+While a row write a device queued for an item waits for the server's answer, a device MUST show as the item's `last_activity_at` the later of the value it holds from the server and the time it queued the write.
+
+**Reason:** a list sorted by `last_activity_at` places the item a person just changed as the server will once it answers.
+
+**Tests:** `device/last-activity-live.test.ts › moves last_activity_at to the server's on rows.changed and on a row batch answer, never back`.
+
 ### `device/time-bound-server`
 
 When a local list names a time bound, a device MUST read it as the server reads it: an RFC 3339 date-time as the same instant to the millisecond in UTC, and a date alone as its midnight in UTC.
@@ -6920,11 +6950,11 @@ When a caller reads a view sorted by an own field, a device MUST order the items
 
 ### `device/view-sort-last-activity`
 
-If a view sorts by `last_activity_at`, then a device MUST refuse its item list `invalid`, naming `last_activity_at`.
+When a view sorts by `last_activity_at`, a device MUST order its items by the `last_activity_at` it holds in the key's direction, a tie by item ID in the same direction.
 
-**Reason:** a device does not hold when an item's rows last changed, so an order it made would differ from the server's with no signal.
+**Reason:** the server orders a view's items the same (`device/view-sort-keys`, `tables/last-activity-sort`).
 
-**Tests:** `device/views.test.ts › refuses a view sorted by last_activity_at, which the copy does not hold`.
+**Tests:** `device/views.test.ts › sorts a view by last_activity_at as the server does, a tie by id in the sort's direction`.
 
 ### `device/view-sort-keys`
 

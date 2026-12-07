@@ -17,6 +17,8 @@ export interface BindingItem {
   version: number;
   tags: string[];
   readOnly: boolean;
+  updatedAt: string;
+  lastActivityAt: string;
 }
 
 export interface BindingHydrateReport {
