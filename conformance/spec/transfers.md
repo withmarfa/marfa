@@ -264,7 +264,7 @@ If an export names no type and no item matches its selection, then the server MU
 
 ### `transfers/export-one-type`
 
-If an export names a type that holds `*` or `,`, then the server MUST end the export as `failed` with the error code `invalid_export` and keep no file.
+If an export names a type whose name contains `*` or `,`, then the server MUST end the export as `failed` with the error code `invalid_export` and keep no file.
 
 **Reason:** an export names one type, and the filter of a list takes wildcards and lists of types that an export does not.
 
