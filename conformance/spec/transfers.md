@@ -176,7 +176,7 @@ When the caller cancels a transfer while the server reads its file, the server M
 
 Only the credentials the item API accepts, an API key or an app's access token, may hold a transfer. The owner's browser session and the local control socket cannot: the API refuses their item and row writes, so a transfer they started would fail.
 
-A transfer sends every request, the reads that build its preview and the writes, as the credential that started it, served as a request presenting that credential is served at that moment. An app's access token is the credential, not the app's grant: a refresh issues a new access token, which is another credential, so the token issued by a refresh does not hold a transfer the earlier token started, and the earlier token holds it until that token is revoked or expires.
+A transfer sends every request, the reads that build its preview and the writes, as the credential that started it, served as a request presenting that credential is served at that moment. An app's access token is the credential, not the app's grant: a refresh issues a new access token, which is another credential, so the token issued by a refresh does not hold a transfer the earlier token started, and the earlier token holds it until that token ends. A key ends when it is revoked or expires. An access token ends when it is revoked or expires, or when its grant is withdrawn or narrowed below the token's scopes.
 
 ### `transfers/starter-only`
 
@@ -212,7 +212,7 @@ Where an app's access token started a transfer, the server MUST send each of the
 
 If the credential that started a transfer ends while the transfer runs, then the server MUST send no further request for the transfer and end it as `failed` with the error code `credential_revoked`.
 
-**Reason:** a key ends when it is revoked or expires. An access token ends when it is revoked or expires, or when its grant is withdrawn or narrowed below the token's scopes.
+**Reason:** a transfer may do no more than a request presenting its credential, and a request presenting a credential that has ended is refused.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`, `compliance/transfers-credential.test.ts › sends nothing more once its access token is revoked while it writes`, `› sends nothing more once the access token that started it expires while it writes`, `› is not sent when the key that started the transfer is revoked during the save`, `› is not sent when the access token that started the transfer is revoked during the save`.
 
