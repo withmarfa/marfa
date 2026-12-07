@@ -308,6 +308,20 @@ impl Bases {
 
     /// folder-documents/version-unknown-base: the last generation, for a buffer with no line.
     pub fn for_no_line(&self) -> Mapped<'_> {
+        let last = self
+            .held
+            .iter()
+            .filter(|generation| !generation.is_sent())
+            .max_by_key(|generation| generation.seq);
+        // folder-files/write-retained-put-back-kinds: a buffer moved back after every waiting send holds none of them.
+        if let Some(put_back) = last.filter(|generation| generation.put_back)
+            && self
+                .held
+                .iter()
+                .all(|generation| !generation.is_sent() || generation.seq < put_back.seq)
+        {
+            return Mapped::Identified(put_back);
+        }
         if self
             .held
             .iter()
@@ -315,12 +329,7 @@ impl Bases {
         {
             return Mapped::Waiting;
         }
-        match self
-            .held
-            .iter()
-            .filter(|generation| !generation.is_sent())
-            .max_by_key(|generation| generation.seq)
-        {
+        match last {
             Some(generation) if generation.read_back => Mapped::Identified(generation),
             _ => Mapped::Unknown,
         }

@@ -453,3 +453,32 @@ fn a_kept_base_sent_and_since_answered_is_read_as_the_answer() {
         super::bases::PutBack::Unknown
     );
 }
+
+#[test]
+fn a_put_back_is_read_from_its_kept_base_past_a_placement_the_pull_left_waiting() {
+    use super::bases::{Bases, Mapped, Since};
+    let pulled = |version: i64, bytes: &str| Generation {
+        bytes: Some(bytes.into()),
+        read_back: true,
+        ..Generation::written(version, Some(format!("p{version}")), None)
+    };
+    let mut bases = Bases::fresh();
+    bases.add_written(pulled(1, "a"), Since::Nothing);
+    bases.add_sent(Generation::sent("placement", 2, None, true), Some(1));
+    bases.add_written(pulled(2, "b"), Since::Content);
+    // The witness: before the put-back, a buffer with no line waits on the placement.
+    assert_eq!(bases.for_no_line(), Mapped::Waiting);
+    let base = bases.read_as("a").unwrap().clone();
+
+    bases.add_put_back(base);
+
+    assert!(
+        matches!(bases.for_no_line(), Mapped::Identified(found) if found.version == 1 && found.put_back),
+        "{bases:?}"
+    );
+    bases.add_sent(
+        Generation::sent("the put-back's edit", 1, None, false),
+        Some(4),
+    );
+    assert_eq!(bases.for_no_line(), Mapped::Waiting);
+}
