@@ -142,6 +142,7 @@ describe("pausing and running a connector", () => {
       run_every_minutes_default: 15,
       run_every_minutes_set: null,
       previews: 0,
+      held_sources: [plugin.source],
     });
     expect(await hosted(host, plugin.name)).toMatchObject({
       paused: false,
