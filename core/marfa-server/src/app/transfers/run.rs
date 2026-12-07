@@ -25,7 +25,8 @@ const SLICE: Duration = Duration::from_millis(100);
 const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
 const SERVER_STOPPED: &str = "The server stopped while this transfer was running. What was saved before then stands, and the rest was not sent.";
-const CANCELED_TEXT: &str = "Canceled. What was saved before then stands, and the rest was not sent.";
+const CANCELED_TEXT: &str =
+    "Canceled. What was saved before then stands, and the rest was not sent.";
 
 /// How a transfer ended, as the transfer's `error` and the log say.
 struct Failure {
@@ -109,11 +110,13 @@ where
 }
 
 async fn run_one(app: &Arc<App>, id: &str) -> Ran {
-    let held = match app.db.read({
-        let id = id.to_string();
-        move |tx| store::by_id(tx, &id)
-    })
-    .await
+    let held = match app
+        .db
+        .read({
+            let id = id.to_string();
+            move |tx| store::by_id(tx, &id)
+        })
+        .await
     {
         Ok(Some(held)) => held,
         Ok(None) => return Ran::Done,
@@ -145,7 +148,10 @@ async fn run_one(app: &Arc<App>, id: &str) -> Ran {
         match app.transfers.take_held(id) {
             Some(machine) => Some(machine),
             None => {
-                let failure = Failure::new(READ_FAILED, "The preview this transfer was to write is no longer held, so nothing was saved. Start the import again.");
+                let failure = Failure::new(
+                    READ_FAILED,
+                    "The preview this transfer was to write is no longer held, so nothing was saved. Start the import again.",
+                );
                 finish_failed(app, id, &failure, None).await;
                 return Ran::Done;
             }
@@ -378,17 +384,14 @@ fn plan_of(import: &Import, title: Option<&str>) -> Plan {
         _ => None,
     };
     Plan {
-        routing: routing,
+        routing,
         new_table,
         hints: import.column_hints().to_vec(),
         links,
     }
 }
 
-async fn feed(
-    machine: Machine,
-    answer: Answer,
-) -> std::result::Result<(Machine, Step), Failure> {
+async fn feed(machine: Machine, answer: Answer) -> std::result::Result<(Machine, Step), Failure> {
     tokio::task::spawn_blocking(move || {
         let mut machine = machine;
         let step = machine.feed(answer);
@@ -416,13 +419,15 @@ async fn read_json(
 ) -> std::result::Result<Value, Failure> {
     match door.send(caller.clone(), &request).await {
         Answer::Reply {
-            status: 200,
-            body,
-            ..
+            status: 200, body, ..
         } => Ok(body),
         Answer::Reply { status, body, .. } => {
             let error = body.get("error");
-            let text = |name: &str| error.and_then(|error| error.get(name)).and_then(Value::as_str);
+            let text = |name: &str| {
+                error
+                    .and_then(|error| error.get(name))
+                    .and_then(Value::as_str)
+            };
             Err(Failure::new(
                 text("code").unwrap_or("not_found"),
                 text("message").map_or_else(
@@ -533,11 +538,19 @@ async fn resolve(
     };
     let options = Options {
         name,
-        map: ask.map.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        map: ask
+            .map
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         skip: ask.skip.clone(),
         key: ask.match_key.clone(),
         match_id: ask.match_id.clone(),
-        kinds: ask.kinds.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        kinds: ask
+            .kinds
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         clear: ask.clear,
         formats: Formats {
             date_format: None,
@@ -564,7 +577,13 @@ async fn save(app: &App, id: &str, sent: i64, report: &Value) {
     .await;
 }
 
-async fn end(app: &App, id: &str, phase: &'static str, report: Option<Value>, error: Option<Value>) {
+async fn end(
+    app: &App,
+    id: &str,
+    phase: &'static str,
+    report: Option<Value>,
+    error: Option<Value>,
+) {
     let ended = patiently(app, || {
         let (id, report, error, at) = (
             id.to_string(),
@@ -578,7 +597,10 @@ async fn end(app: &App, id: &str, phase: &'static str, report: Option<Value>, er
     })
     .await;
     if let Err(refusal) = ended {
-        tracing::error!(code = refusal.code.wire(), "A transfer's end could not be saved");
+        tracing::error!(
+            code = refusal.code.wire(),
+            "A transfer's end could not be saved"
+        );
     }
 }
 
@@ -621,7 +643,13 @@ fn cut(app: &App, id: &str) -> Option<Cut> {
 }
 
 fn refused_access(answer: &Answer) -> bool {
-    matches!(answer, Answer::Reply { status: 401 | 403, .. })
+    matches!(
+        answer,
+        Answer::Reply {
+            status: 401 | 403,
+            ..
+        }
+    )
 }
 
 /// Drives the machine's writes to the end, saving what it has done before each write is sent and after it is answered.
@@ -730,4 +758,3 @@ pub(super) fn unsent_report(machine: Option<Machine>, message: &str) -> Value {
     };
     report_json(&report, false, Some(LISTED))
 }
-

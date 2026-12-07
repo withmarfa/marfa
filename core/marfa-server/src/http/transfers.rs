@@ -138,7 +138,10 @@ fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     let target = place_of(&sent)?;
     let links = list(&sent, "links")?;
     if !links.is_empty() && !matches!(target, Place::Items { .. }) {
-        return Err(invalid_field("links", "Only an import of items takes links."));
+        return Err(invalid_field(
+            "links",
+            "Only an import of items takes links.",
+        ));
     }
     let kinds = names(&sent, "kinds")?;
     if !kinds.is_empty() && !matches!(target, Place::NewTable { .. }) {

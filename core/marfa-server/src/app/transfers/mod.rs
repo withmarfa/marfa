@@ -170,9 +170,7 @@ impl Transfers {
     }
 
     fn cancel_asked(&self, id: &str) -> bool {
-        self.cancels
-            .lock()
-            .is_ok_and(|asked| asked.contains(id))
+        self.cancels.lock().is_ok_and(|asked| asked.contains(id))
     }
 
     fn ask_cancel(&self, id: &str) {
@@ -339,7 +337,12 @@ pub async fn queue(
 }
 
 /// Reads a transfer the caller started, or is told it is none.
-async fn find(app: &App, caller: &Caller, id: String, may_end_any: bool) -> Result<store::Transfer> {
+async fn find(
+    app: &App,
+    caller: &Caller,
+    id: String,
+    may_end_any: bool,
+) -> Result<store::Transfer> {
     let caller = caller.clone();
     let clock = app.clock.clone();
     app.db

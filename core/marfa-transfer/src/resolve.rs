@@ -155,12 +155,15 @@ fn matched_definition(
     Ok(definition)
 }
 
+/// Reads the `fields` of a type, or says why it cannot.
+pub type FieldsOf<'a> = dyn FnMut(&str) -> Result<Map<String, Value>, String> + 'a;
+
 /// Checks each link against the registry and gives the import what it needs of each. `fields_of` reads the `fields` of a type, as `GET /types/{id}` answers.
 pub fn resolve_links(
     specs: &[LinkSpec],
     from_type: &str,
     registry: &Registry,
-    fields_of: &mut dyn FnMut(&str) -> Result<Map<String, Value>, String>,
+    fields_of: &mut FieldsOf<'_>,
 ) -> Result<Vec<Link>, String> {
     if specs.is_empty() {
         return Ok(Vec::new());

@@ -24,7 +24,6 @@ pub struct Transfer {
     pub holder: Maker,
     pub phase: String,
     pub confirmed: bool,
-    pub blob_hash: Option<String>,
     pub records: Option<i64>,
     pub sent: i64,
     pub preview: Option<Value>,
@@ -37,14 +36,11 @@ pub struct Transfer {
 
 impl Transfer {
     pub fn is_open(&self) -> bool {
-        matches!(
-            self.phase.as_str(),
-            QUEUED | READING | PREVIEWED | WRITING
-        )
+        matches!(self.phase.as_str(), QUEUED | READING | PREVIEWED | WRITING)
     }
 }
 
-const TRANSFER: &str = "SELECT id, request, key_id, grant_id, phase, confirmed, blob_hash, records, \
+const TRANSFER: &str = "SELECT id, request, key_id, grant_id, phase, confirmed, records, \
      sent, preview, report, error, created_at, touched_at, finished_at FROM transfers";
 
 fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
@@ -79,15 +75,14 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
         holder,
         phase: row.get(4)?,
         confirmed: row.get(5)?,
-        blob_hash: row.get(6)?,
-        records: row.get(7)?,
-        sent: row.get(8)?,
-        preview: json_at(row, 9)?,
-        report: json_at(row, 10)?,
-        error: json_at(row, 11)?,
-        created_at: row.get(12)?,
-        touched_at: row.get(13)?,
-        finished_at: row.get(14)?,
+        records: row.get(6)?,
+        sent: row.get(7)?,
+        preview: json_at(row, 8)?,
+        report: json_at(row, 9)?,
+        error: json_at(row, 10)?,
+        created_at: row.get(11)?,
+        touched_at: row.get(12)?,
+        finished_at: row.get(13)?,
     })
 }
 
@@ -197,13 +192,7 @@ pub fn previewed(
 }
 
 /// What the import has done so far, saved before a write is sent and after it is answered.
-pub fn progress(
-    tx: &Transaction<'_>,
-    id: &str,
-    sent: i64,
-    report: &Value,
-    at: &str,
-) -> Result<()> {
+pub fn progress(tx: &Transaction<'_>, id: &str, sent: i64, report: &Value, at: &str) -> Result<()> {
     tx.prepare_cached(
         "UPDATE transfers SET sent = ?2, report = ?3, touched_at = ?4 WHERE id = ?1",
     )?
@@ -224,7 +213,13 @@ pub fn end(
         "UPDATE transfers SET phase = ?2, finished_at = ?3, touched_at = ?3, blob_hash = NULL, \
          report = COALESCE(?4, report), error = ?5, \
          request = json_remove(request, '$.file.text') WHERE id = ?1",
-        params![id, phase, at, report.map(Value::to_string), error.map(Value::to_string)],
+        params![
+            id,
+            phase,
+            at,
+            report.map(Value::to_string),
+            error.map(Value::to_string)
+        ],
     )?;
     Ok(())
 }

@@ -56,11 +56,11 @@ mod restore;
 mod root;
 mod sources;
 mod tables;
-mod transfers;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 #[cfg(test)]
 mod test_instance;
+mod transfers;
 mod trash;
 mod types;
 mod updates;
