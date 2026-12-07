@@ -273,7 +273,7 @@ async function narrow(app: App, scopes: string[]): Promise<void> {
   expect(narrowed.status, await narrowed.text()).toBe(200);
 }
 
-const CHANGED = "This app's access changed after this page opened.";
+const CHANGED = "This app’s access changed after this page opened.";
 
 async function drawnAgain(answered: Response): Promise<string> {
   expect(answered.status).toBe(409);

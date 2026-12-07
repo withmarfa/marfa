@@ -1,4 +1,4 @@
-{% import "partials/parts.html" as parts %}{% call parts::head("Passkeys and password") %}{% endcall %}
+{% import "partials/parts.html" as parts %}{% let changed_words = "Your password has been changed." %}{% call parts::head("Passkeys and password") %}{% endcall %}
 {% call parts::section("passkeys-title", "Passkeys") %}
 {% call parts::box_of_rows(symbols=!rows.is_empty()) %}
 {% if rows.is_empty() %}<li class="quiet">You haven’t added a passkey yet.</li>
@@ -17,8 +17,8 @@
 <li>{% call parts::icon("lock") %}{% endcall %}<span class="t">Password</span><button type="button" class="btn small" data-change-password hidden data-js>Change…</button></li>
 <li>{% call parts::icon("person") %}{% endcall %}<span class="t">Signed in as <bdi>{{ username }}</bdi></span><button type="submit" class="btn small" form="sign-out">Sign Out</button></li>
 {% endcall %}
-<p class="after" role="status" data-password-changed{% if !changed %} hidden{% endif %}>Your password has been changed.</p>
-<form id="sign-out" method="post" action="/auth/sign-out" data-change data-page><p class="err" role="alert" data-form-error data-fallback="Something went wrong. Try again." hidden></p></form>
+<p class="after" role="status" data-password-changed data-message="{{ changed_words }}">{% if changed %}{{ changed_words }}{% endif %}</p>
+<form id="sign-out" method="post" action="/auth/sign-out" data-change data-page><p class="err" role="alert" data-form-error></p></form>
 {% endcall %}
 {% call parts::dialog("change-dialog", "Change your password", text_id="change-text", action="/auth/owner/password", inline=true) %}
 <p id="change-text" class="lede">This signs you out of every other browser. Apps stay connected.</p>

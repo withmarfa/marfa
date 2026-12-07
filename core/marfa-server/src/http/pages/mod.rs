@@ -1,6 +1,7 @@
 mod consent;
 mod device;
 mod escape;
+mod messages;
 mod notice;
 mod passkeys;
 mod setup;
@@ -17,6 +18,7 @@ use crate::app::refusal::{Refusal, Result};
 
 pub use consent::{Answering, Consent, consent};
 pub use device::{DeviceCheck, DeviceEntry, DeviceProblem, device_check, device_entry};
+pub use messages::ACCESS_CHANGED;
 pub use notice::{AuthError, AuthErrorCode, Link, Notice, auth_error, notice};
 pub use passkeys::{OwnerPasskey, OwnerPasskeys, PasswordProblem, owner_passkeys};
 pub use setup::{
@@ -92,6 +94,7 @@ struct Base<'a> {
     nonce: &'a str,
     style: &'static str,
     script: &'static str,
+    words: String,
     body: &'a str,
     confirm_dialog: Option<&'static str>,
     opens: Option<&'a str>,
@@ -115,6 +118,7 @@ fn document_opening(title: &str, body: &str, needs: Needs, opens: Option<&str>) 
         nonce: &nonce,
         style: STYLE,
         script: SCRIPT,
+        words: messages::words_json(),
         body,
         confirm_dialog: needs.confirm_dialog,
         opens,

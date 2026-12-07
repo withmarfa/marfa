@@ -1,5 +1,6 @@
 use askama::Template;
 
+use super::messages::{self, too_many_attempts_for};
 use super::wait::Wait;
 use super::{Needs, Page, document, render_body};
 use crate::app::refusal::Result;
@@ -48,16 +49,13 @@ impl PasswordProblem {
 
     fn message(self) -> String {
         match self {
-            PasswordProblem::CurrentMissing => "Enter your current password.".into(),
-            PasswordProblem::CurrentNotRight => "That password isn’t right.".into(),
-            PasswordProblem::NewTooShort => "Use at least 8 characters.".into(),
+            PasswordProblem::CurrentMissing => messages::CURRENT_PASSWORD_MISSING.into(),
+            PasswordProblem::CurrentNotRight => messages::PASSWORD_NOT_RIGHT.into(),
+            PasswordProblem::NewTooShort => messages::PASSWORD_TOO_SHORT.into(),
             PasswordProblem::NewTooLong => "Use at most 128 characters.".into(),
-            PasswordProblem::NotTheSame => "The passwords don’t match.".into(),
-            PasswordProblem::TooManyAttempts(Some(wait)) => {
-                format!("Too many attempts. Try again in {wait}.")
-            }
-            PasswordProblem::TooManyAttempts(None) => "Too many attempts. Try again later.".into(),
-            PasswordProblem::Other => "Something went wrong. Try again.".into(),
+            PasswordProblem::NotTheSame => messages::PASSWORDS_DIFFER.into(),
+            PasswordProblem::TooManyAttempts(wait) => format!("{}.", too_many_attempts_for(wait)),
+            PasswordProblem::Other => messages::SOMETHING_WENT_WRONG.into(),
         }
     }
 

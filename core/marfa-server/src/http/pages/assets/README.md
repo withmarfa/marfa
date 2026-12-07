@@ -35,6 +35,9 @@ These hold for every page, so a new page gets them by using the parts.
 - **Focus.** A page puts the cursor in the first empty field, or the first field with a problem, only when the device has a fine pointer, such as a mouse. A phone waits for a tap so the keyboard does not cover the page.
 - **Buttons wait while a form sends.** A form's buttons are disabled until the answer arrives, and come back if the browser shows the page again from its cache.
 - **A dialog returns focus** to the control that opened it.
+- **A problem is announced once.** A line a script fills (`data-note`, `data-form-error`, `data-message`) stays in the page, empty, and is never hidden, so a screen reader hears its text arrive. A page drawn in place moves focus to its first problem line, or else to its heading. A phone never gets focus in an input.
+- **Messages are written once, in Rust.** `../messages.rs` holds every message the script shows, and each page carries them in the `page-words` block, which the script reads. The script holds no copy of a message.
+- **Words wrap.** A row's second line and a field's label at rest are never cut off; a row grows. A command stays one command when it wraps.
 - **Sizes are in `rem`.** Controls are 2 rem tall, compact ones 1.75 rem, and every control is 2.75 rem (44 px) on a phone (600 px wide or less). A button's words wrap and its row of actions wraps, so large text never runs off the page. On a phone the column fills the width.
 - **A palette for light and dark.** Colors are the properties at the top of `page.css`, with one value for each in the dark block. Check the contrast of a new pair in both.
 - **States are styled by what they are.** `:focus`, `:disabled`, `:autofill` and `[aria-invalid="true"]`, not by a class a script adds.
@@ -46,11 +49,11 @@ These hold for every page, so a new page gets them by using the parts.
 One page, `consent.html`, asks for an app's access and for a device's, so a change to it changes both.
 
 - **A summary, then the choices.** The box at the top says in one line each what the app gets. **Choose…** is a `details` at the start of the actions, and it opens the choices in place: Items, Profile and the admin level, each a real `select` with a label. It is a `details`, not a button, so it works without the script.
-- **Allow submits.** Return activates the focused control. Allow is the form's default submit button: it is first in the markup, and the stylesheet's `order` draws it last. The tab order therefore reaches Allow before Don't Allow, the reverse of how they are drawn.
+- **Allow submits.** Return activates the focused control. Allow is the form's default submit button: it is first in the markup, and the stylesheet's `order` draws it last. The tab order therefore reaches Allow before Don’t Allow, the reverse of how they are drawn.
 - **Rows count only under their choice.** The rows under Each Type and Custom count only while the pop-up above them is set to that choice. A page without its script shows every row with a line after them saying so, and a page with its script shows the rows only under that choice. The line under the items says whether types added later are included, by the level chosen with the script and for each level offered without it.
 - **A level is a word in title case,** from `words.rs`, which also holds the other words of the page. The command line and `GLOSSARY.md` use the same words for the levels, and `ci/access-words.test.ts` holds the three equal.
 - **No caution notice.** An app with a name nobody checked is marked "(unverified)" beside its name, and its name is in `bdi` so a long or right-to-left name wraps and keeps its place.
-- **Confirm it's you** is the shared dialog, a sheet at the bottom on a phone. Its password comes first and "Use a passkey" sits under it.
+- **Confirm it’s you** is the shared dialog, a sheet at the bottom on a phone. Its password comes first and "Use a passkey" sits under it.
 
 ## Preview
 

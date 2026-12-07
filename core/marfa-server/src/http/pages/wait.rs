@@ -25,11 +25,25 @@ impl Wait {
     }
 }
 
+pub const ONE_MINUTE: &str = "1 minute";
+
+pub fn many_minutes(minutes: impl fmt::Display) -> String {
+    format!("{minutes} minutes")
+}
+
+/// What to do after a refusal: wait the time the server named, or later when it named none.
+pub fn try_again(wait: Option<&dyn fmt::Display>) -> String {
+    match wait {
+        Some(wait) => format!("Try again in {wait}"),
+        None => "Try again later".to_owned(),
+    }
+}
+
 impl fmt::Display for Wait {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.minutes() {
-            1 => formatter.write_str("1 minute"),
-            minutes => write!(formatter, "{minutes} minutes"),
+            1 => formatter.write_str(ONE_MINUTE),
+            minutes => formatter.write_str(&many_minutes(minutes)),
         }
     }
 }

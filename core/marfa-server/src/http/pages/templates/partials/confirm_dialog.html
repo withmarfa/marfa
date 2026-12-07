@@ -1,15 +1,10 @@
-{% import "partials/parts.html" as parts %}{% call parts::dialog("confirm-dialog", "Confirm it's you", text_id="confirm-text") %}
+{% import "partials/parts.html" as parts %}{% call parts::dialog("confirm-dialog", "Confirm it’s you", text_id="confirm-text") %}
 <p id="confirm-text" class="lede">{{ line }}</p>
+<p class="err" id="confirm-problem" aria-live="polite" data-confirm-problem></p>
 <div class="fields" data-confirm-fields>
-<div>
-<div class="group">
+{% call parts::group(note="confirm-note", live=true, passkey_link="Use a passkey") %}
 {% call parts::field("confirm-password", "Password", name="password", kind="password", autocomplete="current-password") %}{% endcall %}
-</div>
-<div class="under">
-<p class="hint" id="confirm-note" aria-live="polite" data-note data-hint=""></p>
-<p><button type="button" class="link" data-passkey="confirm" hidden>Use a passkey</button></p>
-</div>
-</div>
+{% endcall %}
 </div>
 {% call parts::actions() %}<button type="button" class="btn" data-dialog-cancel>Cancel</button>
 <button type="submit" class="btn primary" data-confirm-submit>Confirm</button>{% endcall %}

@@ -2485,7 +2485,7 @@ fn post_accepting(
 }
 
 async fn drawn_again(instance: &Instance, path: &str, fields: &[(&str, &str)]) {
-    let changed = "This app's access changed after this page opened.";
+    let changed = "This app’s access changed after this page opened.";
     let pages = [
         None,
         Some("text/html"),

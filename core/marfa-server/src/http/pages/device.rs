@@ -1,6 +1,7 @@
 use askama::Template;
 
-use super::wait::Wait;
+use super::messages;
+use super::wait::{self, Wait};
 use super::{Needs, Page, document, render_body};
 use crate::app::refusal::Result;
 
@@ -32,11 +33,11 @@ impl DeviceProblem {
             DeviceProblem::ExpiredCode => {
                 "That code has expired. Start again on your device.".into()
             }
-            DeviceProblem::TooManyAttempts(Some(wait)) => {
-                format!("Too many codes. Try again in {wait}.")
-            }
-            DeviceProblem::TooManyAttempts(None) => "Too many codes. Try again later.".into(),
-            DeviceProblem::Other => "Something went wrong. Try again.".into(),
+            DeviceProblem::TooManyAttempts(wait) => format!(
+                "Too many codes. {}.",
+                wait::try_again(wait.as_ref().map(|wait| wait as &dyn std::fmt::Display))
+            ),
+            DeviceProblem::Other => messages::SOMETHING_WENT_WRONG.into(),
         }
     }
 }

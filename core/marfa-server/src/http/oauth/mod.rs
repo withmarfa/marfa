@@ -62,11 +62,7 @@ fn drawn_again(view: &Consent, headers: &HeaderMap) -> Answer {
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     if names(accept, "application/json") && !names(accept, "text/html") {
-        return Err(Refusal::new(
-            Code::Conflict,
-            "This app's access changed after this page opened. Check what to allow, then try again.",
-        )
-        .into());
+        return Err(Refusal::new(Code::Conflict, pages::ACCESS_CHANGED).into());
     }
     Ok(pages::consent(view)?
         .with_status(StatusCode::CONFLICT)

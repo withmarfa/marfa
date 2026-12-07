@@ -50,7 +50,7 @@ const PICK: &str = r#"const pick = (title, word) => { const label = [...document
 const ITEMS_EACH_TYPE: &str = r#"pick("Your items", "Each Type…");"#;
 const ITEMS_READ_ONLY: &str = r#"pick("Your items", "Read Only");"#;
 const ITEMS_NO_ACCESS: &str = r#"pick("Your items", "No Access");"#;
-const PROFILE_DONT_ALLOW: &str = r#"pick("Your profile", "Don't Allow");"#;
+const PROFILE_DONT_ALLOW: &str = r#"pick("Your profile", "Don’t Allow");"#;
 const ADMIN_READ_ONLY: &str = r#"pick("Settings, keys and more", "Read Only");"#;
 const ADMIN_NONE: &str = r#"pick("Settings, keys and more", "No Access");"#;
 const ADMIN_CUSTOM: &str = r#"pick("Settings, keys and more", "Custom…");"#;
@@ -85,7 +85,7 @@ const BOARD_TYPES: [&str; 28] = [
     "Web Page",
 ];
 const BOARD_TYPE_LEVELS: &str = r#"for (const [title, word] of [["Conversation", "No Access"], ["Message", "No Access"], ["Game", "No Access"], ["Song", "No Access"], ["Album", "No Access"], ["Film", "Read Only"], ["Series", "Read Only"], ["Episode", "Read Only"], ["Person", "Read Only"], ["Place", "Read Only"]]) pick(title, word);"#;
-const BOARD_POWERS: &str = r#"const allowed = ["See server health", "Manage files", "Read the activity log", "Back up and restore"]; for (const title of ["Make keys", "Manage every key", "Disconnect other apps", "Change settings", "See server health", "Run housekeeping and updates", "Replace or remove types", "Manage files", "Manage webhooks", "Manage connectors", "Read the activity log", "Empty the trash", "Back up and restore", "Manage sign-ins and passkeys"]) pick(title, allowed.includes(title) ? "Allow" : "Don't Allow");"#;
+const BOARD_POWERS: &str = r#"const allowed = ["See server health", "Manage files", "Read the activity log", "Back up and restore"]; for (const title of ["Make keys", "Manage every key", "Disconnect other apps", "Change settings", "See server health", "Run housekeeping and updates", "Replace or remove types", "Manage files", "Manage webhooks", "Manage connectors", "Read the activity log", "Empty the trash", "Back up and restore", "Manage sign-ins and passkeys"]) pick(title, allowed.includes(title) ? "Allow" : "Don’t Allow");"#;
 
 struct State {
     board: Option<&'static str>,

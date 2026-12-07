@@ -22,11 +22,19 @@ fn sign_in_view() -> SignIn {
 
 fn without_code(page: &Page) -> String {
     let mut html = page.html().to_owned();
-    for tag in ["script", "style"] {
-        let open = format!("<{tag} nonce=");
+    for open in [
+        "<script nonce=",
+        "<style nonce=",
+        "<script type=\"application/json\" id=\"page-words\">",
+    ] {
+        let tag = if open.starts_with("<style") {
+            "style"
+        } else {
+            "script"
+        };
         let close = format!("</{tag}>");
-        let start = html.find(&open).unwrap();
-        let end = html.find(&close).unwrap() + close.len();
+        let start = html.find(open).unwrap();
+        let end = start + html[start..].find(&close).unwrap() + close.len();
         html.replace_range(start..end, "");
     }
     html
@@ -110,12 +118,8 @@ fn only_a_page_that_asks_the_server_for_something_may_connect() {
         ),
         Some("'self'")
     );
-    assert!(
-        signed_in_with_dialog
-            .html()
-            .contains("Confirm it&#39;s you")
-    );
-    assert!(!device.html().contains("Confirm it&#39;s you"));
+    assert!(signed_in_with_dialog.html().contains("Confirm it’s you"));
+    assert!(!device.html().contains("Confirm it’s you"));
 }
 
 #[test]
@@ -256,6 +260,59 @@ fn a_lockout_names_the_wait_only_when_it_was_given_one() {
     assert!(without_code(&none).contains("Too many attempts."));
     assert!(!without_code(&none).contains("minutes"));
     assert!(!without_code(&locked(Some("0"))).contains("minute"));
+    assert!(without_code(&none).contains("Too many attempts. Try again later."));
+    assert!(without_code(&locked(Some("0"))).contains("Too many attempts. Try again later."));
+}
+
+#[test]
+fn the_script_takes_every_message_from_the_words_block_the_server_writes() {
+    let words: serde_json::Value = serde_json::from_str(&messages::words_json()).unwrap();
+    let said = |key: &str| words[key].as_str().unwrap().to_owned();
+    assert_eq!(said("tooManyLater"), "Too many attempts. Try again later.");
+    assert_eq!(said("tooManyIn"), "Too many attempts. Try again in {wait}.");
+    assert_eq!(
+        said("tooManyInOrPasskey"),
+        "Too many attempts. Try again in {wait}, or use a passkey."
+    );
+    assert_eq!(said("manyMinutes"), "{minutes} minutes");
+    assert_eq!(said("passwordsDiffer"), "The passwords don’t match.");
+    assert_eq!(
+        said("somethingWentWrong"),
+        "Something went wrong. Try again."
+    );
+    let page = sign_in(&sign_in_view()).unwrap();
+    assert!(page.html().contains("id=\"page-words\""));
+    assert!(page.html().contains("Too many attempts. Try again later."));
+    for message in words.as_object().unwrap().values() {
+        assert!(
+            !message.as_str().unwrap().contains('\''),
+            "{message} uses a straight apostrophe"
+        );
+        assert!(
+            !SCRIPT.contains(message.as_str().unwrap()),
+            "{message} is written once, in Rust"
+        );
+    }
+}
+
+#[test]
+fn a_line_the_script_fills_is_never_hidden_so_a_screen_reader_hears_it_arrive() {
+    let page = without_code(
+        &setup_code(&SetupCode {
+            problem: None,
+            return_to: "/".into(),
+            app: None,
+        })
+        .unwrap(),
+    );
+    for marker in ["data-handoff-working", "data-late-problem"] {
+        let tag = &page[..page.find(marker).unwrap()];
+        let tag = &page[tag.rfind("<p").unwrap()..];
+        let tag = &tag[..tag.find('>').unwrap()];
+        assert!(!tag.contains("hidden"), "{tag}");
+        assert!(tag.contains("role=\""), "{tag}");
+    }
+    assert!(!SCRIPT.contains("data-form-done"));
 }
 
 #[test]
@@ -574,9 +631,9 @@ fn a_problem_takes_the_hint_s_place_under_its_own_group_and_marks_its_own_field(
         ..SetupFieldErrors::default()
     });
     assert!(passwords.contains(
-        "id=\"password-note\" role=\"alert\"><span>The passwords don’t match.</span></p>"
+        "id=\"password-note\" role=\"alert\" data-note data-hint=\"At least 8 characters.\">The passwords don’t match.</p>"
     ));
-    assert!(!passwords.contains("At least 8 characters."));
+    assert!(!passwords.contains(">At least 8 characters.</p>"));
     assert!(passwords.contains("You sign in with your username."));
     for id in ["password", "confirm-password"] {
         assert!(input(&passwords, id).contains("aria-invalid=\"true\""));
@@ -789,7 +846,6 @@ mod consent_pages {
             })
             .unwrap(),
         )
-        .replace("&#39;", "'")
     }
 
     fn values(values: &[&str]) -> Vec<String> {
@@ -798,8 +854,7 @@ mod consent_pages {
 
     #[test]
     fn a_page_drawn_again_opens_its_choices_where_the_post_left_them() {
-        let first = without_code(&page_of(Answering::Authorization("q".into()), offer()))
-            .replace("&#39;", "'");
+        let first = without_code(&page_of(Answering::Authorization("q".into()), offer()));
         assert!(first.contains("<details class=\"choose\">"));
         assert_eq!(
             options_of(&first, "admin"),
@@ -842,9 +897,9 @@ mod consent_pages {
             options_of(&html, "powers"),
             [
                 "<option value=\"keys.mint\">Allow</option>\
-                 <option value=\"\" selected>Don't Allow</option>",
+                 <option value=\"\" selected>Don’t Allow</option>",
                 "<option value=\"items.purge\" selected>Allow</option>\
-                 <option value=\"\">Don't Allow</option>",
+                 <option value=\"\">Don’t Allow</option>",
             ]
         );
     }
@@ -919,7 +974,7 @@ mod consent_pages {
         ];
         let html = without_code(&page_of(Answering::Authorization("q".into()), wide));
         let line = |words: &str| {
-            format!("<li class=\"sub hint without-script\"><span class=\"t\">{words}</span></li>")
+            format!("<li class=\"sub counts without-script\"><span class=\"t\">{words}</span></li>")
         };
         let types = html
             .find(&line(
@@ -955,7 +1010,7 @@ mod consent_pages {
             html.contains("data-shown-at=\"user.*:read\">Types added later are included.</span>")
         );
         assert!(html.contains(&format!(
-            "data-shown-at=\"{}\">Types added later aren&#39;t included.",
+            "data-shown-at=\"{}\">Types added later aren’t included.",
             choose_types("user.*")
         )));
         assert!(html.contains(
@@ -1022,7 +1077,9 @@ mod consent_pages {
     #[test]
     fn a_page_drawn_again_keeps_what_the_app_already_holds_beside_the_open_choices() {
         let html = drawn_again(offer(), Post::default());
-        let held = html.find("<h2>Already allowed</h2>").unwrap();
+        let held = html
+            .find("<h2 id=\"allowed-title\">Already allowed</h2>")
+            .unwrap();
         let choose = html.find("<details class=\"choose\" open>").unwrap();
         assert!(held < choose, "{html}");
         let css = include_str!("assets/page.css");
@@ -1038,11 +1095,11 @@ mod consent_pages {
 
     #[test]
     fn a_page_drawn_again_after_access_changed_says_so() {
-        let line = "This app's access changed after this page opened.";
+        let line = "This app’s access changed after this page opened.";
         let quiet = without_code(&page_of(Answering::Authorization("q".into()), offer()));
         assert!(!quiet.contains(line));
         let changed = drawn_again(offer(), Post::default());
-        assert!(changed.contains(line.replace("&#39;", "'").as_str()));
+        assert!(changed.contains(line));
     }
 
     #[test]
@@ -1102,8 +1159,7 @@ mod consent_pages {
 
     #[test]
     fn admin_is_one_level_starting_at_full_access_with_custom_rows_at_allow() {
-        let html = without_code(&page_of(Answering::Authorization("q".into()), offer()))
-            .replace("&#39;", "'");
+        let html = without_code(&page_of(Answering::Authorization("q".into()), offer()));
         let choose = html
             .find("<details class=\"choose\">\n<summary class=\"btn\">Choose…</summary>")
             .unwrap();
@@ -1119,9 +1175,9 @@ mod consent_pages {
             options_of(&html, "powers"),
             [
                 "<option value=\"keys.mint\" selected>Allow</option>\
-                 <option value=\"\">Don't Allow</option>",
+                 <option value=\"\">Don’t Allow</option>",
                 "<option value=\"items.purge\" selected>Allow</option>\
-                 <option value=\"\">Don't Allow</option>",
+                 <option value=\"\">Don’t Allow</option>",
             ]
         );
         assert!(html.contains("data-shown-by=\"admin-level\" data-shown-at=\"custom\""));
@@ -1134,10 +1190,9 @@ mod consent_pages {
 
     #[test]
     fn the_profile_alone_is_allow_or_not() {
-        let html = without_code(&page_of(Answering::Authorization("q".into()), offer()))
-            .replace("&#39;", "'");
+        let html = without_code(&page_of(Answering::Authorization("q".into()), offer()));
         assert!(html.contains(
-            "<option value=\"profile:read\" selected>Allow</option><option value=\"\">Don't Allow</option>"
+            "<option value=\"profile:read\" selected>Allow</option><option value=\"\">Don’t Allow</option>"
         ));
     }
 
@@ -1225,7 +1280,7 @@ mod consent_pages {
         let html = without_code(&page_of(Answering::Authorization("q".into()), view));
         assert!(!html.contains("<summary class=\"btn\">Choose…</summary>"));
         assert!(!html.contains("name=\"admin\""));
-        assert!(!html.contains("Confirm it&#39;s you"));
+        assert!(!html.contains("Confirm it’s you"));
         assert!(!html.contains("15 minutes"));
     }
 

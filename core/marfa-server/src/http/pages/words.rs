@@ -12,7 +12,7 @@ pub fn level(level: Level) -> &'static str {
 pub const CHOOSE_TYPES_WORD: &str = "Each Type…";
 pub const EDIT_LINE: &str = "Edit includes adding and deleting.";
 pub const LATER_INCLUDED: &str = "Types added later are included.";
-pub const LATER_NOT_INCLUDED: &str = "Types added later aren't included.";
+pub const LATER_NOT_INCLUDED: &str = "Types added later aren’t included.";
 pub const PROFILE_FIELDS: &str = "Name, username, email and picture.";
 pub const PROFILE_EDIT_FIELDS: &str =
     "Name, username, email and picture. Editing covers all but the username.";
@@ -21,7 +21,7 @@ pub const ADMIN_GLANCE: &str = "Admin access";
 pub const ALSO_WANTS: &str = "It also wants";
 pub const ALREADY_ALLOWED: &str = "Already allowed";
 pub const ALLOW: &str = "Allow";
-pub const DONT_ALLOW: &str = "Don't Allow";
+pub const DONT_ALLOW: &str = "Don’t Allow";
 
 pub fn admin_level(level: AdminLevel) -> &'static str {
     match level {
@@ -86,7 +86,7 @@ pub fn vendors_line(vendors: &[String]) -> Option<String> {
     let named: Vec<&str> = vendors.iter().map(String::as_str).collect();
     (!named.is_empty()).then(|| {
         format!(
-            "It says it's the app that keeps data under {}. Allowing it also lets it reach that data.",
+            "It says it’s the app that keeps data under {}. Allowing it also lets it reach that data.",
             and_list(&named)
         )
     })
@@ -247,7 +247,7 @@ pub fn title(reach: Reach, pattern: &str, label: Option<&str>) -> String {
         (Reach::Type, "user.*") => Some("Your custom types"),
         (Reach::Type, "core.*") => Some("Built-in types"),
         (Reach::Type, "common.*") => Some("Shared types"),
-        (Reach::Type, "app.*") => Some("Every app's own data"),
+        (Reach::Type, "app.*") => Some("Every app’s own data"),
         (Reach::Content, _) => Some("Your content"),
         (Reach::Edge, "edge.*") => Some("Links between items"),
         (Reach::Metadata, "metadata") => Some("Definitions on your server"),
@@ -270,7 +270,7 @@ pub fn title(reach: Reach, pattern: &str, label: Option<&str>) -> String {
         (Reach::Type, Some(root))
             if root.strip_prefix("app.").is_some_and(|v| !v.contains('.')) =>
         {
-            format!("{}'s own data", &root["app.".len()..])
+            format!("{}’s own data", &root["app.".len()..])
         }
         (Reach::Type, Some(root)) => format!("All types under {root}"),
         (Reach::Edge, Some(root)) => {
@@ -458,8 +458,8 @@ mod tests {
 
     #[test]
     fn an_app_namespace_row_says_whose_data_it_covers() {
-        assert_eq!(title(Reach::Type, "app.*", None), "Every app's own data");
-        assert_eq!(title(Reach::Type, "app.acme.*", None), "acme's own data");
+        assert_eq!(title(Reach::Type, "app.*", None), "Every app’s own data");
+        assert_eq!(title(Reach::Type, "app.acme.*", None), "acme’s own data");
         assert_eq!(
             title(Reach::Type, "app.acme.widget", Some("Widget")),
             "Widget"

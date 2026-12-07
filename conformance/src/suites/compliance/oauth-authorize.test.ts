@@ -1048,9 +1048,9 @@ describe("an app's own type namespace", () => {
     const text = visibleText(
       await (await fetch(consent, { headers: { cookie } })).text(),
     );
-    expect(text).toContain("Every app's own data");
+    expect(text).toContain("Every app’s own data");
     expect(text).toContain("Read what other apps keep for themselves");
-    expect(text).toContain("nstitled's own data");
+    expect(text).toContain("nstitled’s own data");
     expect(text).toContain("Read what the nstitled app keeps for itself");
   });
 

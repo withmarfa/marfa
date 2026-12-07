@@ -462,11 +462,11 @@ describe("the device screen", () => {
       const screen = await deviceScreen(device, stale);
       expect(screen.status, scope).toBe(200);
       const text = visibleText(await screen.text());
-      expect(text, scope).toContain("Confirm it's you");
+      expect(text, scope).toContain("Confirm it’s you");
       const shown = await deviceScreen(device, fresh);
       expect(shown.status, scope).toBe(200);
       expect(visibleText(await shown.text()), scope).toContain(
-        "Confirm it's you",
+        "Confirm it’s you",
       );
     }
   });
@@ -476,7 +476,7 @@ describe("the device screen", () => {
     const reading = await deviceCode("core.note:read profile.name:read");
     const shown = await deviceScreen(reading, stale);
     expect(shown.status).toBe(200);
-    expect(visibleText(await shown.text())).not.toContain("Confirm it's you");
+    expect(visibleText(await shown.text())).not.toContain("Confirm it’s you");
   });
 });
 
@@ -655,11 +655,11 @@ describe("the authorization screen", () => {
       const screen = await ownerGet(`${url.pathname}${url.search}`, stale);
       expect(screen.status, scope).toBe(200);
       const text = visibleText(await screen.text());
-      expect(text, scope).toContain("Confirm it's you");
+      expect(text, scope).toContain("Confirm it’s you");
       const shown = await ownerGet(`${url.pathname}${url.search}`, fresh);
       expect(shown.status, scope).toBe(200);
       expect(visibleText(await shown.text()), scope).toContain(
-        "Confirm it's you",
+        "Confirm it’s you",
       );
     }
   });
@@ -671,7 +671,7 @@ describe("the authorization screen", () => {
     const { url } = await consentFor(app, scope, stale);
     const shown = await ownerGet(`${url.pathname}${url.search}`, stale);
     expect(shown.status).toBe(200);
-    expect(visibleText(await shown.text())).not.toContain("Confirm it's you");
+    expect(visibleText(await shown.text())).not.toContain("Confirm it’s you");
   });
 
   it("answers a request a standing consent covers with a code, whatever the age of the session", async () => {

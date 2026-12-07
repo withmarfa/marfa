@@ -1,5 +1,6 @@
 use askama::Template;
 
+use super::messages::{self, too_many_attempts_for};
 use super::wait::Wait;
 use super::{Needs, Page, document, render_body};
 use crate::app::refusal::Result;
@@ -47,11 +48,8 @@ impl SignInProblem {
         match self {
             SignInProblem::InvalidCredentials => "That username or password isn’t right".into(),
             SignInProblem::MissingField(_) => "Enter your username and your password".into(),
-            SignInProblem::TooManyAttempts(Some(wait)) => {
-                format!("Too many attempts. Try again in {wait}")
-            }
-            SignInProblem::TooManyAttempts(None) => "Too many attempts. Try again later".into(),
-            SignInProblem::Other => "Something went wrong. Try again".into(),
+            SignInProblem::TooManyAttempts(wait) => too_many_attempts_for(wait),
+            SignInProblem::Other => messages::SOMETHING_WENT_WRONG.trim_end_matches('.').into(),
         }
     }
 
@@ -97,7 +95,7 @@ struct SignInBody<'a> {
     has_problem: bool,
     username_invalid: bool,
     password_invalid: bool,
-    passkey_advice: bool,
+    passkey_advice: &'static str,
 }
 
 pub fn sign_in(view: &SignIn) -> Result<Page> {
@@ -110,7 +108,12 @@ pub fn sign_in(view: &SignIn) -> Result<Page> {
         has_problem: view.problem.is_some(),
         username_invalid,
         password_invalid,
-        passkey_advice: view.passkey && view.problem.is_some_and(SignInProblem::names_a_passkey),
+        passkey_advice: if view.passkey && view.problem.is_some_and(SignInProblem::names_a_passkey)
+        {
+            messages::PASSKEY_ADVICE
+        } else {
+            ""
+        },
     })?;
     document(
         "Sign in",
