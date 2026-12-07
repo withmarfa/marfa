@@ -940,7 +940,7 @@
     row.dataset.name = name;
     row.querySelector(".name bdi").textContent = name;
     for (const labelled of row.querySelectorAll(".more, .menu")) {
-      labelled.setAttribute("aria-label", row.dataset.moreLabel.replace("{name}", name));
+      labelled.setAttribute("aria-label", row.dataset.moreLabel.replace("{name}", () => name));
     }
   }
 

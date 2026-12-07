@@ -1339,6 +1339,14 @@ fn no_other_file_repeats_a_message_that_messages_rs_holds() {
         .filter(|text| text.len() > 8)
         .collect();
     assert!(messages.len() >= 10, "the constants were not read");
+    let repeats = |text: &str, message: &str| text.contains(&format!("\"{message}\""));
+    // Witness: the check finds every message in the file that holds it.
+    for message in &messages {
+        assert!(
+            repeats(&source, message),
+            "{message:?} is not found where it is written"
+        );
+    }
     let mut files = Vec::new();
     rust_files(&http, &mut files);
     assert!(files.len() > 10, "the files were not found");
@@ -1354,7 +1362,7 @@ fn no_other_file_repeats_a_message_that_messages_rs_holds() {
         let text = std::fs::read_to_string(file).unwrap();
         for message in &messages {
             assert!(
-                !text.contains(&format!("\"{message}\"")),
+                !repeats(&text, message),
                 "{} repeats {message:?}: use the constant in messages.rs",
                 file.display()
             );
