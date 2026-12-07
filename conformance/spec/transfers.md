@@ -158,7 +158,7 @@ If a start names a link to a type that is not registered, then the server MUST e
 
 When the caller cancels a writing transfer, the server MUST send no further write, leave what was saved, and end the transfer as `canceled`.
 
-**Tests:** `compliance/transfers-lifecycle.test.ts › sends no more of a writing transfer and leaves what was saved, then answers a cancel of an ended transfer with it unchanged`.
+**Tests:** `compliance/transfers-lifecycle.test.ts › sends no more of a writing transfer and leaves what was saved, then answers a cancel of an ended transfer with it unchanged`, `compliance/transfers-credential.test.ts › is sent when nothing comes during the save, and not sent when a cancel comes during it`.
 
 ### `transfers/cancel-previewed`
 
@@ -175,6 +175,8 @@ When the caller cancels a transfer while the server reads its file, the server M
 ## Who may use a transfer
 
 Only the credentials the item API accepts, an API key or an app's access token, may hold a transfer. The owner's browser session and the local control socket cannot: the API refuses their item and row writes, so a transfer they started would fail.
+
+A transfer sends every request, the reads that build its preview and the writes, as the credential that started it, served as a request presenting that credential is served at that moment. An app's access token is the credential, not the app's grant: a refresh issues a new access token, which is another credential, so the token issued by a refresh does not hold a transfer the earlier token started, and the earlier token holds it until that token is revoked or expires.
 
 ### `transfers/starter-only`
 
@@ -198,11 +200,27 @@ Where a credential holds `instance.maintain`, the server MUST let it cancel a tr
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
 
+### `transfers/token-own-scopes`
+
+Where an app's access token started a transfer, the server MUST send each of the transfer's requests with that access token's own scopes.
+
+**Reason:** a token's scopes may be fewer than its grant holds, and the transfer may reach no more than a request presenting that token.
+
+**Tests:** `compliance/transfers-credential.test.ts › writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing`.
+
+### `transfers/credential-refused`
+
+If the API refuses a transfer's write as forbidden or unauthorized and records remain to be sent, then the server MUST send none of them and end the transfer as `failed` with the error code `credential_refused`.
+
+**Tests:** `compliance/transfers-credential.test.ts › writes with the scopes of the access token that started it, and a token refreshed to read only writes nothing`.
+
 ### `transfers/credential-revoked`
 
-If the credential that started a transfer is revoked while it writes, then the server MUST send no further write.
+If the credential that started a transfer ends while the transfer runs, then the server MUST send no further request for the transfer and end it as `failed` with the error code `credential_revoked`.
 
-**Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`.
+**Reason:** a key ends when it is revoked or expires. An access token ends when it is revoked or expires, or when its grant is withdrawn or narrowed below the token's scopes.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › sends nothing more once its key is revoked while it writes, and no other credential reads it`, `compliance/transfers-credential.test.ts › sends nothing more once its access token is revoked while it writes`, `› sends nothing more once the access token that started it expires while it writes`, `› is not sent when the key that started the transfer is revoked during the save`, `› is not sent when the access token that started the transfer is revoked during the save`.
 
 ## How many transfers run and stay open
 

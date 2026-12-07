@@ -280,7 +280,6 @@ impl Caller {
             Caller::App { key, .. } => live_app(tx, &key.id, at)?.ok_or_else(unauthorized),
         }
     }
-
 }
 
 /// An app's access token as a request presenting it is served: its own scopes, None once it is gone.

@@ -998,7 +998,15 @@ async fn stopped_unsent(
 ) -> Ran {
     let report = machine.interrupt_unsent(failure.message.clone());
     let value = report_json(&report, true, Some(LISTED));
-    end_sent(app, id, store::FAILED, Some(value), Some(failure.json()), sent).await;
+    end_sent(
+        app,
+        id,
+        store::FAILED,
+        Some(value),
+        Some(failure.json()),
+        sent,
+    )
+    .await;
     Ran::Done
 }
 
@@ -1020,7 +1028,15 @@ async fn stopped_by(
             let report = machine.interrupt_unsent(SERVER_STOPPED.into());
             let value = report_json(&report, true, Some(LISTED));
             let failure = Failure::new("server_stopped", SERVER_STOPPED);
-            end_sent(app, id, store::FAILED, Some(value), Some(failure.json()), sent).await;
+            end_sent(
+                app,
+                id,
+                store::FAILED,
+                Some(value),
+                Some(failure.json()),
+                sent,
+            )
+            .await;
             Ran::Stopped
         }
     }
