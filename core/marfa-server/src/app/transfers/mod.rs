@@ -3,7 +3,7 @@
 mod run;
 mod store;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,11 +30,14 @@ pub use run::start;
 pub const IDLE_MINUTES: i64 = 30;
 /// How many transfers may be open at once, queued ones included.
 pub const MOST_OPEN: i64 = 4;
+/// The most bytes of files open transfers may hold between them.
+pub const MOST_FILE_BYTES: i64 = 128 * 1024 * 1024;
 const KEPT_DAYS: i64 = 7;
 const GC_BATCH: i64 = 500;
 const MINUTE_MS: i64 = 60_000;
 const CANCEL_WAIT: Duration = Duration::from_secs(15);
 const CANCEL_POLL: Duration = Duration::from_millis(25);
+const MIB: i64 = 1024 * 1024;
 /// Each list of records in a preview or report is cut here; its counts are whole.
 pub const LISTED: usize = 1000;
 
@@ -86,12 +89,24 @@ struct Held {
     machine: Machine,
 }
 
+type HeldMachines = Arc<Mutex<HashMap<String, Held>>>;
+
+/// The report of a transfer that ends before it sends anything, built of the machine held for it.
+fn unsent_report(held: &HeldMachines, id: &str, message: &str) -> Value {
+    let mut held = held.lock().ok();
+    let machine = held
+        .as_mut()
+        .and_then(|held| held.get_mut(id))
+        .map(|held| &mut held.machine);
+    run::unsent_report(machine, message)
+}
+
 pub struct Transfers {
     wake: Notify,
+    expiry: Notify,
     stopping: AtomicBool,
     running: watch::Sender<bool>,
-    held: Mutex<HashMap<String, Held>>,
-    cancels: Mutex<HashSet<String>>,
+    held: Arc<Mutex<HashMap<String, Held>>>,
     door: RwLock<Option<Arc<dyn Door>>>,
 }
 
@@ -105,10 +120,10 @@ impl Default for Transfers {
     fn default() -> Transfers {
         Transfers {
             wake: Notify::new(),
+            expiry: Notify::new(),
             stopping: AtomicBool::new(false),
             running: watch::Sender::new(false),
-            held: Mutex::new(HashMap::new()),
-            cancels: Mutex::new(HashSet::new()),
+            held: Arc::new(Mutex::new(HashMap::new())),
             door: RwLock::new(None),
         }
     }
@@ -122,6 +137,7 @@ impl Transfers {
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
         self.wake.notify_one();
+        self.expiry.notify_one();
     }
 
     fn stopping(&self) -> bool {
@@ -169,21 +185,9 @@ impl Transfers {
         }
     }
 
-    fn cancel_asked(&self, id: &str) -> bool {
-        self.cancels.lock().is_ok_and(|asked| asked.contains(id))
-    }
-
-    fn ask_cancel(&self, id: &str) {
-        if let Ok(mut asked) = self.cancels.lock() {
-            asked.insert(id.to_string());
-        }
-        self.wake();
-    }
-
-    fn settle_cancel(&self, id: &str) {
-        if let Ok(mut asked) = self.cancels.lock() {
-            asked.remove(id);
-        }
+    /// Tells the expiry watcher a preview now waits, so it counts to that preview's end.
+    fn watch_expiry(&self) {
+        self.expiry.notify_one();
     }
 
     /// A transfer still running when the server stops is left as its last saved step says.
@@ -278,10 +282,29 @@ fn limit_reached() -> Refusal {
     .with_detail("limit", MOST_OPEN)
 }
 
-/// Frees the previews nobody asked after, which a clock judged now decides.
-async fn expire_idle(app: &App) -> Result<()> {
+fn bytes_limit_reached() -> Refusal {
+    Refusal::new(
+        Code::TransferLimitReached,
+        format!(
+            "Open transfers hold {} MiB of files in memory between them, which is the most, and this file would pass it. Confirm or cancel one, or wait for a preview to expire after {IDLE_MINUTES} minutes without being asked after.",
+            MOST_FILE_BYTES / MIB
+        ),
+    )
+    .with_detail("limit_bytes", MOST_FILE_BYTES)
+}
+
+fn not_previewed(phase: &str) -> Refusal {
+    Refusal::new(
+        Code::TransferNotPreviewed,
+        format!("Only a previewed transfer is confirmed, and this one is {phase}."),
+    )
+    .with_detail("phase", phase.to_string())
+}
+
+/// Frees the previews nobody asked after, which a clock judged now decides. Returns how many it freed.
+async fn expire_idle(app: &App) -> Result<usize> {
     let Some(before) = super::housekeeping::ago(app, IDLE_MINUTES, MINUTE_MS) else {
-        return Ok(());
+        return Ok(0);
     };
     let at = app.clock.stamp();
     let ended = app
@@ -289,7 +312,7 @@ async fn expire_idle(app: &App) -> Result<()> {
         .write(Write::own(), move |tx| store::expire_idle(tx, &before, &at))
         .await?;
     app.transfers.forget_held(&ended);
-    Ok(())
+    Ok(ended.len())
 }
 
 pub async fn queue(
@@ -298,15 +321,10 @@ pub async fn queue(
     ask: Ask,
     claim: Option<Claim>,
 ) -> Result<(u16, String)> {
-    let holder = caller.job_holder()?;
+    let holder = caller.transfer_holder()?;
     caller.require_reach()?;
-    let blob = match &ask.file {
-        File::Blob { hash } => {
-            caller.require_blob_reach()?;
-            let parsed = super::blobs::Hash::parse(hash)?;
-            let found = app.find_blob(caller, &parsed).await?;
-            Some(found.blob.hash.as_str().to_string())
-        }
+    let hash = match &ask.file {
+        File::Blob { hash } => Some(super::blobs::Hash::parse(hash)?),
         File::Content { .. } => None,
     };
     expire_idle(app).await?;
@@ -314,12 +332,36 @@ pub async fn queue(
     let answered = app
         .write(caller, "transfers.start", move |unit| {
             let tx = unit.tx();
+            let (blob, file_bytes) = match (&hash, &ask.file) {
+                (Some(hash), _) => {
+                    let found = App::proved_in(tx, &unit.caller, hash)?;
+                    (
+                        Some(found.blob.hash.as_str().to_string()),
+                        i64::try_from(found.blob.size_bytes).unwrap_or(i64::MAX),
+                    )
+                }
+                (None, File::Content { text }) => {
+                    (None, i64::try_from(text.len()).unwrap_or(i64::MAX))
+                }
+                (None, File::Blob { .. }) => (None, 0),
+            };
             if store::open_count(tx)? >= MOST_OPEN {
                 return Err(limit_reached());
             }
-            store::insert(tx, &id, &ask, &holder, blob.as_deref(), &unit.at)?;
+            if store::open_bytes(tx)?.saturating_add(file_bytes) > MOST_FILE_BYTES {
+                return Err(bytes_limit_reached());
+            }
+            store::insert(
+                tx,
+                &id,
+                &ask,
+                &holder,
+                blob.as_deref(),
+                file_bytes,
+                &unit.at,
+            )?;
             unit.audit(
-                "transfers.start",
+                "transfer",
                 &id,
                 Some(json!({ "transfer_id": id, "confirm": ask.confirm })),
             )?;
@@ -371,83 +413,80 @@ pub async fn read(app: &App, caller: &Caller, id: String) -> Result<Value> {
 
 pub async fn confirm(app: &App, caller: &Caller, id: String) -> Result<Value> {
     expire_idle(app).await?;
-    let held = find(app, caller, id.clone(), false).await?;
-    if held.phase != store::PREVIEWED {
-        return Err(Refusal::new(
-            Code::TransferNotPreviewed,
-            format!(
-                "Only a previewed transfer is confirmed, and this one is {}.",
-                held.phase
-            ),
-        )
-        .with_detail("phase", held.phase));
-    }
-    let at = app.clock.stamp();
-    let asked = id.clone();
     let confirmed = app
-        .db
-        .write(Write::own(), move |tx| {
-            if !store::confirm(tx, &asked, &at)? {
-                return Ok(None);
+        .write(caller, "transfers.confirm", move |unit| {
+            let tx = unit.tx();
+            let held = store::by_id(tx, &id)?.ok_or_else(not_found)?;
+            if !unit.caller.may_use_transfer(&held.holder, false) {
+                return Err(not_found());
             }
-            store::by_id(tx, &asked)
+            if held.phase != store::PREVIEWED || !store::confirm(tx, &id, &unit.at)? {
+                return Err(not_previewed(&held.phase));
+            }
+            unit.audit("transfer", &id, Some(json!({ "transfer_id": id })))?;
+            store::by_id(tx, &id)?.ok_or_else(not_found)
         })
         .await?;
-    let Some(confirmed) = confirmed else {
-        let again = find(app, caller, id, false).await?;
-        return Err(Refusal::new(
-            Code::TransferNotPreviewed,
-            format!(
-                "Only a previewed transfer is confirmed, and this one is {}.",
-                again.phase
-            ),
-        )
-        .with_detail("phase", again.phase));
-    };
     app.transfers.wake();
     Ok(answer(&confirmed))
 }
 
 pub async fn cancel(app: &App, caller: &Caller, id: String) -> Result<Value> {
-    let held = find(app, caller, id.clone(), true).await?;
-    match held.phase.as_str() {
-        store::READING | store::WRITING => {
-            app.transfers.ask_cancel(&id);
-            let until = tokio::time::Instant::now() + CANCEL_WAIT;
-            loop {
-                let now = find(app, caller, id.clone(), true).await?;
-                if !now.is_open() || now.phase == store::PREVIEWED {
-                    return Ok(answer(&now));
-                }
-                if tokio::time::Instant::now() >= until {
-                    return Ok(answer(&now));
-                }
-                tokio::time::sleep(CANCEL_POLL).await;
+    let asked = id.clone();
+    let machines = app.transfers.held.clone();
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let marked = interrupted.clone();
+    let decided = app
+        .write(caller, "transfers.cancel", move |unit| {
+            let tx = unit.tx();
+            let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
+            if !unit.caller.may_use_transfer(&held.holder, true) {
+                return Err(not_found());
             }
+            unit.audit("transfer", &asked, Some(json!({ "transfer_id": asked })))?;
+            match held.phase.as_str() {
+                store::QUEUED | store::PREVIEWED => {
+                    let message = if held.phase == store::QUEUED {
+                        "Canceled before it started. Nothing was saved."
+                    } else {
+                        "Canceled before it was confirmed. Nothing was saved."
+                    };
+                    marked.store(true, Ordering::Release);
+                    let report = unsent_report(&machines, &asked, message);
+                    store::end(tx, &asked, store::CANCELED, &unit.at, Some(&report), None)?;
+                }
+                store::READING | store::WRITING => {
+                    store::ask_cancel(tx, &asked)?;
+                }
+                _ => {}
+            }
+            store::by_id(tx, &asked)?.ok_or_else(not_found)
+        })
+        .await;
+    let decided = match decided {
+        Ok(decided) => decided,
+        Err(refusal) => {
+            // The held machine was told to stop before the save failed, so it can no longer write.
+            if interrupted.load(Ordering::Acquire) {
+                app.transfers.take_held(&id);
+            }
+            return Err(refusal);
         }
-        store::QUEUED | store::PREVIEWED => {
-            let machine = app.transfers.take_held(&id);
-            let message = if machine.is_some() {
-                "Canceled before it was confirmed. Nothing was saved."
-            } else {
-                "Canceled before it started. Nothing was saved."
-            };
-            let report = run::unsent_report(machine, message);
-            let at = app.clock.stamp();
-            let asked = id.clone();
-            let ended = app
-                .db
-                .write(Write::own(), move |tx| {
-                    let held = store::by_id(tx, &asked)?.ok_or_else(not_found)?;
-                    if matches!(held.phase.as_str(), store::QUEUED | store::PREVIEWED) {
-                        store::end(tx, &asked, store::CANCELED, &at, Some(&report), None)?;
-                    }
-                    store::by_id(tx, &asked)
-                })
-                .await?;
-            Ok(answer(&ended.ok_or_else(not_found)?))
+    };
+    if !decided.is_open() {
+        app.transfers.take_held(&id);
+        return Ok(answer(&decided));
+    }
+    if !matches!(decided.phase.as_str(), store::READING | store::WRITING) {
+        return Ok(answer(&decided));
+    }
+    let until = tokio::time::Instant::now() + CANCEL_WAIT;
+    loop {
+        tokio::time::sleep(CANCEL_POLL).await;
+        let now = find(app, caller, id.clone(), true).await?;
+        if !now.is_open() || tokio::time::Instant::now() >= until {
+            return Ok(answer(&now));
         }
-        _ => Ok(answer(&held)),
     }
 }
 

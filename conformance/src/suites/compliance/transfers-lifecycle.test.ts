@@ -12,7 +12,6 @@ import {
   clientOf,
   HOLD,
   itemsOf,
-  lenderOf,
   settled,
   sourceOf,
   start,
@@ -210,6 +209,48 @@ describe("canceling a transfer", () => {
     expect(answer.data.report?.saved).toBe(false);
     expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
   });
+
+  it("ends a transfer canceled while it reads its file, and never answers previewed", async ({
+    signal,
+  }) => {
+    await server.setFault(HOLD.claimed);
+    const made = await start(client, {
+      ...items(name("cancel-read")),
+      content: many(2),
+      format: "csv",
+    });
+    await server.waitForHold(HOLD.claimed, signal);
+    expect((await client.getTransfer(made.id)).data.phase).toBe("reading");
+    const canceling = client.cancelTransfer(made.id);
+    await server.clearFault(HOLD.claimed);
+    const answer = await canceling;
+    expect(answer.status).toBe(200);
+    expect(answer.data.phase).toBe("canceled");
+    await new Promise((again) => setTimeout(again, 500));
+    const after = await client.getTransfer(made.id);
+    expect(after.data.phase).toBe("canceled");
+  });
+
+  it("stops a writing transfer without sending a write whose progress could not be saved, and says why", async ({
+    signal,
+  }) => {
+    const as = name("progress");
+    await server.setFault(HOLD.betweenWrites);
+    const made = await start(client, {
+      ...items(as),
+      content: many(ROWS),
+      format: "csv",
+      confirm: true,
+    });
+    await server.waitForHold(HOLD.betweenWrites, signal);
+    await server.setFault("fail:transfer:progress");
+    await server.clearFault(HOLD.betweenWrites);
+    const ended = await settled(client, made.id, ["failed"], signal);
+    await server.clearFault("fail:transfer:progress");
+    expect(ended.error?.code).toBe("progress_not_saved");
+    expect(ended.report?.stopped).toEqual(expect.any(String));
+    expect(await itemsOf(client, book, sourceOf(book, as))).toEqual([]);
+  });
 });
 
 describe("the transfers a server holds", () => {
@@ -267,6 +308,47 @@ describe("the transfers a server holds", () => {
     await client.cancelTransfer(after.data.id);
   });
 
+  it("refuses a start that would take the files of open transfers past 128 MiB with 409 transfer_limit_reached", async () => {
+    const MIB = 1024 * 1024;
+    const filled = (tag: string, bytes: number): Buffer => {
+      const line = `${tag},${"x".repeat(60)}\n`;
+      return Buffer.from(
+        `ID,Title\n${line.repeat(Math.ceil(bytes / line.length))}`,
+      );
+    };
+    await server.setFault(HOLD.claimed);
+    const open: string[] = [];
+    for (const tag of ["a", "b", "c"]) {
+      const blob = await upload(client, filled(tag, 40 * MIB));
+      const made = await start(client, {
+        ...items(name("cap")),
+        blob,
+        format: "csv",
+      });
+      open.push(made.id);
+    }
+    const last = await upload(client, filled("d", 16 * MIB));
+    const refused = await client.createTransfer({
+      ...items(name("cap")),
+      blob: last,
+      format: "csv",
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.error?.error.code).toBe("transfer_limit_reached");
+
+    // The witness: a smaller file still fits under the cap.
+    const small = await start(client, {
+      ...items(name("cap")),
+      content: many(2),
+      format: "csv",
+    });
+    open.push(small.id);
+    await server.clearFault(HOLD.claimed);
+    for (const id of open) {
+      await client.cancelTransfer(id);
+    }
+  });
+
   it("expires a preview nobody confirms or reads for 30 minutes, and refuses its confirm", async ({
     signal,
   }) => {
@@ -303,25 +385,33 @@ describe("the file a transfer holds", () => {
   it("keeps a blob a transfer reads from being purged while the transfer is open", async ({
     signal,
   }) => {
-    const blob = await upload(client, many(3));
+    const orphans = async (): Promise<string[]> => {
+      const listed = await new MarfaClient({
+        baseUrl: server.apiUrl,
+        apiKey: server.managementKey,
+      }).listBlobOrphans();
+      expect(listed.status).toBe(200);
+      return (listed.data as unknown as { data: { hash: string }[] }).data.map(
+        (row) => row.hash,
+      );
+    };
+    const named = await upload(client, many(3));
+    const unnamed = await upload(client, many(4));
     const made = await start(client, {
       ...items(name("held")),
-      blob,
+      blob: named,
       format: "csv",
     });
     await settled(client, made.id, ["previewed"], signal);
-    const gone = await client.deleteItem(lenderOf(blob));
-    expect(gone.ok, JSON.stringify(gone.error)).toBe(true);
-    const orphans = await new MarfaClient({
+    // The witness: a file no transfer names is listed as an orphan once the sweep has run.
+    const swept = await new MarfaClient({
       baseUrl: server.apiUrl,
       apiKey: server.managementKey,
-    }).listBlobOrphans();
-    expect(orphans.status).toBe(200);
-    expect(
-      (orphans.data as unknown as { data: { hash: string }[] }).data.map(
-        (row) => row.hash,
-      ),
-    ).not.toContain(blob);
+    }).runHousekeeping("blob-orphans");
+    expect(swept.status, JSON.stringify(swept.error)).toBeLessThan(300);
+    const listed = await orphans();
+    expect(listed).toContain(unnamed);
+    expect(listed).not.toContain(named);
     await client.cancelTransfer(made.id);
   });
 });

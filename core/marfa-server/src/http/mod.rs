@@ -127,11 +127,17 @@ fn webhook_doors(app: Arc<App>) -> Routes {
         )
         .route("/items/bulk-actions/jobs/{id}", get(jobs::read))
         .route("/items/bulk-actions/jobs/{id}/cancel", post(jobs::cancel))
+        .admitting(app, Admission::Presented)
+}
+
+/// The owner's session starts and holds a transfer as a key does, so these doors judge the instance header themselves.
+fn transfer_doors() -> Routes {
+    Doors::new()
         .route("/transfers", post(transfers::start))
         .route("/transfers/{id}", get(transfers::read))
         .route("/transfers/{id}/confirm", post(transfers::confirm))
         .route("/transfers/{id}/cancel", post(transfers::cancel))
-        .admitting(app, Admission::Presented)
+        .asking(Asks::Session)
 }
 
 fn schema_doors() -> Routes {
@@ -506,6 +512,7 @@ fn shared(app: Arc<App>) -> Routes {
         .merge(count_doors(app))
         .merge(owner_item_doors())
         .merge(vendor_doors())
+        .merge(transfer_doors())
         .merge(auth::owner_doors())
         .merge(profile_doors())
         .merge(config_doors())

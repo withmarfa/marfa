@@ -5,16 +5,16 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, Method, Request, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri, header};
 use marfa_transfer::{Answer, Method as Verb, Request as Asked};
 use serde_json::{Map, Value};
 use tower::ServiceExt;
 
 use super::answer::{Answer as Reply, json_answer};
 use super::body::{Bag, only_declared};
-use super::caller;
+use super::caller::{self, OwnerOrCredential};
 use super::items::{Sent, invalid_field, keyed, text_of};
-use super::query;
+use super::{named_instance, query};
 use crate::app::App;
 use crate::app::access::Caller;
 use crate::app::items::write::Done;
@@ -168,7 +168,13 @@ fn ask_of(sent: &Map<String, Value>) -> Result<Ask> {
     })
 }
 
-pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> Reply {
+pub async fn start(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    OwnerOrCredential(caller): OwnerOrCredential,
+    sent: Sent,
+) -> Reply {
+    named_instance::judge(&app, &headers)?;
     caller.require_reach()?;
     let (door, who) = (app.clone(), caller.clone());
     keyed(&app, &caller, sent, |claim, uri, body| async move {
@@ -187,7 +193,7 @@ pub async fn start(State(app): State<Arc<App>>, caller: Caller, sent: Sent) -> R
 
 pub async fn read(
     State(app): State<Arc<App>>,
-    caller: Caller,
+    OwnerOrCredential(caller): OwnerOrCredential,
     Path(id): Path<String>,
     uri: Uri,
 ) -> Reply {
@@ -200,10 +206,12 @@ pub async fn read(
 
 pub async fn confirm(
     State(app): State<Arc<App>>,
-    caller: Caller,
+    headers: HeaderMap,
+    OwnerOrCredential(caller): OwnerOrCredential,
     Path(id): Path<String>,
     uri: Uri,
 ) -> Reply {
+    named_instance::judge(&app, &headers)?;
     query::only(&uri, &[])?;
     Ok(json_answer(
         StatusCode::ACCEPTED,
@@ -213,10 +221,12 @@ pub async fn confirm(
 
 pub async fn cancel(
     State(app): State<Arc<App>>,
-    caller: Caller,
+    headers: HeaderMap,
+    OwnerOrCredential(caller): OwnerOrCredential,
     Path(id): Path<String>,
     uri: Uri,
 ) -> Reply {
+    named_instance::judge(&app, &headers)?;
     query::only(&uri, &[])?;
     Ok(json_answer(
         StatusCode::OK,

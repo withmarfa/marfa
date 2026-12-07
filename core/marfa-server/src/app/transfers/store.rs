@@ -2,7 +2,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::Value;
 
 use super::Ask;
-use crate::app::access::Maker;
+use crate::app::access::Holder;
 use crate::app::clock::{Unread, readable};
 use crate::app::refusal::{Refusal, Result};
 
@@ -21,7 +21,7 @@ const OPEN: &str = "('queued', 'reading', 'previewed', 'writing')";
 pub struct Transfer {
     pub id: String,
     pub ask: Ask,
-    pub holder: Maker,
+    pub holder: Holder,
     pub phase: String,
     pub confirmed: bool,
     pub records: Option<i64>,
@@ -40,7 +40,7 @@ impl Transfer {
     }
 }
 
-const TRANSFER: &str = "SELECT id, request, key_id, grant_id, phase, confirmed, records, \
+const TRANSFER: &str = "SELECT id, request, holder_kind, holder_id, phase, confirmed, records, \
      sent, preview, report, error, created_at, touched_at, finished_at FROM transfers";
 
 fn unreadable(column: usize, error: serde_json::Error) -> rusqlite::Error {
@@ -53,22 +53,23 @@ fn json_at(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Value>> {
         .transpose()
 }
 
+fn holder_of(kind: &str, id: Option<String>) -> rusqlite::Result<Holder> {
+    match (kind, id) {
+        ("key", Some(id)) => Ok(Holder::Key(id)),
+        ("grant", Some(id)) => Ok(Holder::Grant(id)),
+        ("session", Some(id)) => Ok(Holder::Session(id)),
+        ("local", None) => Ok(Holder::Local),
+        _ => Err(rusqlite::Error::InvalidColumnType(
+            2,
+            "holder_kind".into(),
+            rusqlite::types::Type::Text,
+        )),
+    }
+}
+
 fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     let request: String = row.get(1)?;
-    let holder = match (
-        row.get::<_, Option<String>>(2)?,
-        row.get::<_, Option<String>>(3)?,
-    ) {
-        (Some(id), _) => Maker::Key(id),
-        (None, Some(id)) => Maker::Grant(id),
-        (None, None) => {
-            return Err(rusqlite::Error::InvalidColumnType(
-                2,
-                "key_id".into(),
-                rusqlite::types::Type::Null,
-            ));
-        }
-    };
+    let holder = holder_of(&row.get::<_, String>(2)?, row.get(3)?)?;
     Ok(Transfer {
         id: row.get(0)?,
         ask: serde_json::from_str(&request).map_err(|error| unreadable(1, error))?,
@@ -86,10 +87,12 @@ fn transfer_of(row: &Row<'_>) -> rusqlite::Result<Transfer> {
     })
 }
 
-fn holder_columns(holder: &Maker) -> (Option<&str>, Option<&str>) {
+fn holder_columns(holder: &Holder) -> (&'static str, Option<&str>) {
     match holder {
-        Maker::Key(id) => (Some(id), None),
-        Maker::Grant(id) => (None, Some(id)),
+        Holder::Key(id) => ("key", Some(id)),
+        Holder::Grant(id) => ("grant", Some(id)),
+        Holder::Session(id) => ("session", Some(id)),
+        Holder::Local => ("local", None),
     }
 }
 
@@ -97,17 +100,27 @@ pub fn insert(
     tx: &Transaction<'_>,
     id: &str,
     ask: &Ask,
-    holder: &Maker,
+    holder: &Holder,
     blob_hash: Option<&str>,
+    file_bytes: i64,
     at: &str,
 ) -> Result<()> {
     let request = serde_json::to_string(ask)
         .map_err(|_| Refusal::internal("a transfer's request did not print"))?;
-    let (key_id, grant_id) = holder_columns(holder);
+    let (kind, holder_id) = holder_columns(holder);
     tx.execute(
-        "INSERT INTO transfers (id, key_id, grant_id, phase, request, confirm, blob_hash, \
-         created_at, touched_at) VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?7)",
-        params![id, key_id, grant_id, request, ask.confirm, blob_hash, at],
+        "INSERT INTO transfers (id, holder_kind, holder_id, phase, request, confirm, blob_hash, \
+         file_bytes, created_at, touched_at) VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?8)",
+        params![
+            id,
+            kind,
+            holder_id,
+            request,
+            ask.confirm,
+            blob_hash,
+            file_bytes,
+            at
+        ],
     )?;
     if let Some(hash) = blob_hash {
         crate::app::blobs::references::hold_for_transfer(tx, hash)?;
@@ -124,6 +137,15 @@ pub fn by_id(tx: &Transaction<'_>, id: &str) -> Result<Option<Transfer>> {
 pub fn open_count(tx: &Transaction<'_>) -> Result<i64> {
     Ok(tx.query_row(
         &format!("SELECT COUNT(*) FROM transfers WHERE phase IN {OPEN}"),
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// The files open transfers hold in memory, which the cap on them is on.
+pub fn open_bytes(tx: &Transaction<'_>) -> Result<i64> {
+    Ok(tx.query_row(
+        &format!("SELECT COALESCE(SUM(file_bytes), 0) FROM transfers WHERE phase IN {OPEN}"),
         [],
         |row| row.get(0),
     )?)
@@ -167,15 +189,7 @@ pub fn touch(tx: &Transaction<'_>, id: &str, at: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn phase(tx: &Transaction<'_>, id: &str, phase: &str, at: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE transfers SET phase = ?2, touched_at = ?3 WHERE id = ?1",
-        params![id, phase, at],
-    )?;
-    Ok(())
-}
-
-/// The file is read: what it holds, and the preview built of it.
+/// The file is read: what it holds, and the preview built of it. False when a cancel was asked while it was read, or the transfer ended.
 pub fn previewed(
     tx: &Transaction<'_>,
     id: &str,
@@ -183,12 +197,62 @@ pub fn previewed(
     preview: &Value,
     phase: &str,
     at: &str,
-) -> Result<()> {
-    tx.execute(
-        "UPDATE transfers SET records = ?2, preview = ?3, phase = ?4, touched_at = ?5 WHERE id = ?1",
+) -> Result<bool> {
+    let saved = tx.execute(
+        "UPDATE transfers SET records = ?2, preview = ?3, phase = ?4, touched_at = ?5 \
+         WHERE id = ?1 AND phase = 'reading' AND cancel_asked = 0",
         params![id, records, preview.to_string(), phase, at],
     )?;
-    Ok(())
+    Ok(saved > 0)
+}
+
+/// Records a cancel of a transfer that is reading or writing, for its runner to end. False when it is in neither.
+pub fn ask_cancel(tx: &Transaction<'_>, id: &str) -> Result<bool> {
+    let asked = tx.execute(
+        "UPDATE transfers SET cancel_asked = 1 WHERE id = ?1 AND phase IN ('reading', 'writing')",
+        [id],
+    )?;
+    Ok(asked > 0)
+}
+
+pub fn cancel_asked(tx: &Transaction<'_>, id: &str) -> Result<bool> {
+    Ok(tx
+        .query_row(
+            "SELECT cancel_asked FROM transfers WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
+
+/// Ends a transfer whose stored request does not read, which no runner could act on. False when the row reads.
+pub fn end_unreadable(tx: &Transaction<'_>, id: &str, at: &str, error: &Value) -> Result<bool> {
+    let request: Option<String> = tx
+        .query_row("SELECT request FROM transfers WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let Some(request) = request else {
+        return Ok(false);
+    };
+    if serde_json::from_str::<Ask>(&request).is_ok() {
+        return Ok(false);
+    }
+    end(tx, id, FAILED, at, None, Some(error))?;
+    Ok(true)
+}
+
+/// When the preview nobody has asked after longest was last asked after.
+pub fn oldest_preview(tx: &Transaction<'_>) -> Result<Option<String>> {
+    Ok(tx.query_row(
+        &format!(
+            "SELECT MIN(touched_at) FROM transfers WHERE phase = 'previewed' AND {}",
+            readable("touched_at")
+        ),
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 /// What the import has done so far, saved before a write is sent and after it is answered.
@@ -227,19 +291,17 @@ pub fn end(
 
 /// Ends what a stopped server left open, except a transfer that was only reading, which is queued again. Returns each id it ended.
 pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<String>> {
-    let mut ended = Vec::new();
     let mut statement = tx.prepare(
-        "SELECT id, report FROM transfers WHERE phase = 'writing' \
-         OR (phase = 'queued' AND confirmed = 1) OR phase = 'previewed'",
+        "SELECT id, phase, report FROM transfers WHERE phase IN ('writing', 'previewed') \
+         OR (phase = 'queued' AND confirmed = 1)",
     )?;
-    let rows: Vec<(String, Option<String>)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    let rows: Vec<(String, String, Option<String>)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
-    for (id, report) in rows {
-        let held = by_id(tx, &id)?;
-        let Some(held) = held else { continue };
-        if held.phase == WRITING {
+    let mut ended = Vec::new();
+    for (id, phase, report) in rows {
+        if phase == WRITING {
             let mut report: Value = report
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_else(|| super::run::unsent_report(None, stopped));
@@ -257,7 +319,7 @@ pub fn recover(tx: &Transaction<'_>, at: &str, stopped: &str) -> Result<Vec<Stri
         ended.push(id);
     }
     tx.execute(
-        "UPDATE transfers SET phase = 'queued' WHERE phase = 'reading'",
+        "UPDATE transfers SET phase = 'queued', cancel_asked = 0 WHERE phase = 'reading'",
         [],
     )?;
     Ok(ended)
@@ -295,4 +357,50 @@ pub fn remove_ended(tx: &Transaction<'_>, before: &str, limit: i64) -> Result<i6
         params![before, limit],
     )?;
     Ok(removed as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn database() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("../../db/migrations/0035_transfers.sql"))
+            .unwrap();
+        conn
+    }
+
+    fn row(conn: &Connection, id: &str, phase: &str, request: &str) {
+        conn.execute(
+            "INSERT INTO transfers (id, holder_kind, phase, request, confirm, file_bytes, created_at, touched_at) \
+             VALUES (?1, 'local', ?2, ?3, 0, 0, 't', 't')",
+            params![id, phase, request],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_stored_request_that_does_not_read_is_failed_and_does_not_stop_recovery() {
+        let mut conn = database();
+        row(&conn, "bad", "queued", r#"{"unknown":true}"#);
+        row(&conn, "writing", "writing", r#"{"unknown":true}"#);
+        let tx = conn.transaction().unwrap();
+
+        let ended = recover(&tx, "later", "stopped").unwrap();
+        assert_eq!(ended, vec!["writing".to_string()]);
+
+        let error = serde_json::json!({"code": "transfer_unreadable", "message": "m"});
+        assert!(end_unreadable(&tx, "bad", "later", &error).unwrap());
+        let failed: (String, String) = tx
+            .query_row(
+                "SELECT phase, error FROM transfers WHERE id = 'bad'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(failed.0, FAILED);
+        assert!(failed.1.contains("transfer_unreadable"));
+        assert!(!end_unreadable(&tx, "missing", "later", &error).unwrap());
+    }
 }

@@ -1754,6 +1754,36 @@ impl App {
             .await
     }
 
+    /// A blob the caller uploaded or may read, by the rule that lets a write name a file's bytes.
+    pub async fn find_proved_blob(&self, caller: &Caller, hash: &Hash) -> Result<Found> {
+        let (caller, hash) = (caller.clone(), hash.clone());
+        self.db
+            .read(move |tx| App::proved_in(tx, &caller, &hash))
+            .await
+    }
+
+    /// One answer for a blob that is not held and one the caller has no proof of.
+    pub(crate) fn proved_in(
+        tx: &rusqlite::Transaction<'_>,
+        caller: &Caller,
+        hash: &Hash,
+    ) -> Result<Found> {
+        let blob = rows::find(tx, hash)?;
+        let proved = caller.proves_blob(
+            blob.is_some(),
+            || rows::proved(tx, hash.as_str(), &caller.credential_handle()),
+            rows::lenders(tx, hash),
+        )?;
+        let Some(blob) = blob.filter(|_| proved) else {
+            return Err(not_found());
+        };
+        Ok(Found {
+            blob,
+            held: rows::holders(tx, hash)?,
+            recorded: !rows::copies(tx, hash)?.is_empty(),
+        })
+    }
+
     /// A copy only in a detached or silent store is a store that failed, not an unknown blob.
     pub async fn bytes_of(&self, found: &Found, first: u64, length: u64) -> Result<ByteStream> {
         if !found.recorded {

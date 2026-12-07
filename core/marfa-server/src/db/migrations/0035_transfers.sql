@@ -2,8 +2,9 @@
 -- The file's blob is held by `blob_hash` while the transfer is open.
 CREATE TABLE IF NOT EXISTS transfers (
     id TEXT PRIMARY KEY NOT NULL,
-    key_id TEXT,
-    grant_id TEXT,
+    -- Who started it: a key, an app grant, an owner session or the local socket, which has no ID.
+    holder_kind TEXT NOT NULL CHECK (holder_kind IN ('key', 'grant', 'session', 'local')),
+    holder_id TEXT,
     phase TEXT NOT NULL
         CHECK (phase IN ('queued', 'reading', 'previewed', 'writing', 'completed', 'failed', 'canceled', 'expired')),
     request TEXT NOT NULL CHECK (json_valid(request)),
@@ -11,16 +12,20 @@ CREATE TABLE IF NOT EXISTS transfers (
     confirm INTEGER NOT NULL CHECK (confirm IN (0, 1)),
     -- Whether a confirm has asked for the write of a previewed import.
     confirmed INTEGER NOT NULL DEFAULT 0 CHECK (confirmed IN (0, 1)),
+    -- Whether a cancel was asked of a transfer that was reading or writing, which the runner then ends.
+    cancel_asked INTEGER NOT NULL DEFAULT 0 CHECK (cancel_asked IN (0, 1)),
     blob_hash TEXT,
+    -- The size of the file, which an open transfer holds in memory.
+    file_bytes INTEGER NOT NULL CHECK (file_bytes >= 0),
     records INTEGER,
     sent INTEGER NOT NULL DEFAULT 0,
     preview TEXT CHECK (preview IS NULL OR json_valid(preview)),
     report TEXT CHECK (report IS NULL OR json_valid(report)),
-    error TEXT,
+    error TEXT CHECK (error IS NULL OR json_valid(error)),
     created_at TEXT NOT NULL,
     touched_at TEXT NOT NULL,
     finished_at TEXT,
-    CHECK ((key_id IS NULL) <> (grant_id IS NULL))
+    CHECK ((holder_kind = 'local') = (holder_id IS NULL))
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS transfers_open ON transfers (phase, created_at)

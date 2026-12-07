@@ -1438,7 +1438,8 @@ impl Machine {
             };
             if writes {
                 let id = self.id_for(index);
-                let size = number::to_vec(&self.operation(index, &id)).map_or(0, |bytes| bytes.len());
+                let size =
+                    number::to_vec(&self.operation(index, &id)).map_or(0, |bytes| bytes.len());
                 if size > self.byte_limit() {
                     self.fates[index] = Fate::Refused(vec![Reason {
                         header: None,

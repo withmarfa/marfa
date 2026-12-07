@@ -99,9 +99,3 @@ pub fn standing_holder(tx: &Transaction<'_>, holder: &Maker, at: &str) -> Result
         Maker::Grant(grant_id) => oauth::grant_caller(tx, grant_id)?,
     })
 }
-
-impl Caller {
-    pub fn may_use_transfer(&self, holder: &Maker, maintains: bool) -> bool {
-        self.holds_job(holder) || (maintains && self.holds(Permission::InstanceMaintain))
-    }
-}

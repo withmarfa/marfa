@@ -31,6 +31,13 @@ pub struct LinkSpec {
     by: Named,
 }
 
+impl LinkSpec {
+    /// The type whose `fields` `resolve_links` reads, which is only a link matched on a field.
+    pub fn field_target(&self) -> Option<&str> {
+        matches!(self.by, Named::Field(_)).then_some(self.type_id.as_str())
+    }
+}
+
 /// Reads each `HEADER=EDGE_TYPE:TARGET`, before anything is asked of the instance.
 pub fn link_specs(values: &[String]) -> Result<Vec<LinkSpec>, String> {
     values.iter().map(|value| link_spec(value)).collect()

@@ -40,11 +40,11 @@ When a start repeats an `Idempotency-Key` with the same body, the server MUST an
 
 ### `transfers/blob-unreadable`
 
-If a start names a blob that no item the caller can read holds, then the server MUST answer `404 blob_not_found`.
+If a start names a blob that the caller neither uploaded nor may read through an item, then the server MUST answer `404 blob_not_found`.
 
-**Reason:** a transfer reads the file with the caller's access, the same access that decides a download.
+**Reason:** a file a caller uploaded is the caller's to import without an item to hold it, and any other file is read only with the access that decides a download.
 
-**Tests:** `compliance/transfers-edges.test.ts › answers 404 blob_not_found to a start that names a file nothing the caller can read holds, and 202 once an item holds it`.
+**Tests:** `compliance/transfers-edges.test.ts › starts at once with a file the starting key uploaded and no item holds, and answers 404 blob_not_found to a key that neither uploaded it nor may read it`.
 
 ## Reading the file
 
@@ -118,7 +118,7 @@ When a cell of the file is blank and the import does not set `blanks` to `clear`
 
 ### `transfers/refused-record`
 
-If the server refuses one record, then the server MUST list the record as refused and save the others.
+If a record holds a value its target cannot take, then the server MUST list the record as refused and save the others.
 
 **Tests:** `compliance/transfers.test.ts › lists a record that cannot be written as refused and saves the rest`.
 
@@ -160,6 +160,12 @@ When the caller cancels a previewed transfer, the server MUST end it as `cancele
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › cancels a previewed transfer without saving anything`.
 
+### `transfers/cancel-reading`
+
+When the caller cancels a transfer while the server reads its file, the server MUST end the transfer as `canceled` and never answer it as `previewed`.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › ends a transfer canceled while it reads its file, and never answers previewed`.
+
 ## Who may use a transfer
 
 ### `transfers/starter-only`
@@ -169,6 +175,12 @@ If a credential other than the one that started a transfer reads, confirms or ca
 **Reason:** a transfer holds the records of a file the starter could read, and nothing says another credential may.
 
 **Tests:** `compliance/transfers-edges.test.ts › answers 404 to another credential that reads, confirms or cancels a transfer, and lets one that maintains the instance cancel it`.
+
+### `transfers/session-and-socket`
+
+Where the owner's session or the local control socket starts a transfer, the server MUST let only that session or that socket read, confirm and cancel it.
+
+**Tests:** `compliance/transfers-edges.test.ts › lets the owner's session and the local control socket start a transfer, and only each of them read it`.
 
 ### `transfers/maintainer-cancels`
 
@@ -196,6 +208,14 @@ If four transfers are open, then the server MUST answer a fifth start with `409 
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › runs one transfer at a time and leaves the rest queued, and refuses a fifth open transfer with 409 transfer_limit_reached`.
 
+### `transfers/files-limit`
+
+If the files of the open transfers would pass 128 MiB with a new start's file, then the server MUST answer the start with `409 transfer_limit_reached`.
+
+**Reason:** the server holds each open transfer's file and its preview in memory.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › refuses a start that would take the files of open transfers past 128 MiB with 409 transfer_limit_reached`.
+
 ### `transfers/preview-expires`
 
 When a preview has been neither read nor confirmed for 30 minutes, the server MUST end the transfer as `expired` and refuse its confirm.
@@ -207,6 +227,16 @@ When a preview has been neither read nor confirmed for 30 minutes, the server MU
 When a caller reads a previewed transfer, the server MUST count the read as use, so that the preview stays open for another 30 minutes.
 
 **Tests:** `compliance/transfers-lifecycle.test.ts › keeps a preview open while it is read`.
+
+## When the server cannot save
+
+### `transfers/progress-not-saved`
+
+If the server cannot save a writing transfer's progress before a write, then the server MUST send no such write and end the transfer as `failed` with the error code `progress_not_saved` and a report that says why it stopped.
+
+**Reason:** progress saved before a write is what lets a restart list that write's records as unsettled.
+
+**Tests:** `compliance/transfers-lifecycle.test.ts › stops a writing transfer without sending a write whose progress could not be saved, and says why`.
 
 ## When the server stops
 

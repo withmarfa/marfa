@@ -45,22 +45,7 @@ export async function upload(
   const body = typeof bytes === "string" ? Buffer.from(bytes) : bytes;
   const stored = await client.uploadBlob(body, mime);
   expect(stored.status, JSON.stringify(stored.error)).toBe(201);
-  const note = await client.createItem({
-    type: "core.note",
-    source: "import:core.note/holder",
-    properties: { body: `![file](${stored.data.hash})` },
-  });
-  expect(note.ok, JSON.stringify(note.error)).toBe(true);
-  lenders.set(stored.data.hash, note.data.item.id);
   return stored.data.hash;
-}
-
-const lenders = new Map<string, string>();
-
-export function lenderOf(hash: string): string {
-  const id = lenders.get(hash);
-  if (id === undefined) throw new Error(`no lender for ${hash}`);
-  return id;
 }
 
 export async function start(

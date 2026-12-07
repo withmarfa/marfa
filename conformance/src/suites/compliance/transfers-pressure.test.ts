@@ -118,7 +118,7 @@ describe("a transfer meeting a failing write", () => {
         format: "csv",
       });
       await settled(own, made.id, ["previewed"], signal);
-      await plain.setFault("fail:audit=2");
+      await plain.setFault("fail:audit=items.bulk@2");
       expect((await own.confirmTransfer(made.id)).status).toBe(202);
       const ended = await settled(
         own,

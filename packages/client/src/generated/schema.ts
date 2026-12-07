@@ -18347,7 +18347,7 @@ export interface operations {
                     "application/json": components["schemas"]["UnauthorizedRefusal"];
                 };
             };
-            /** @description `forbidden`: your credential can't read files, or acts for no key or app. */
+            /** @description `forbidden`: your credential can't read files. */
             403: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18359,7 +18359,7 @@ export interface operations {
                     "application/json": components["schemas"]["ForbiddenRefusal"];
                 };
             };
-            /** @description `blob_not_found`: no file you can read has this hash. */
+            /** @description `blob_not_found`: no file you uploaded or can read has this hash. */
             404: {
                 headers: {
                     "X-Marfa-Contract": components["headers"]["X-Marfa-Contract"];
@@ -18385,7 +18385,7 @@ export interface operations {
                 };
             };
             /**
-             * @description - `transfer_limit_reached`: 4 transfers are already open. Confirm or cancel one, or wait for a preview to expire.
+             * @description - `transfer_limit_reached`: 4 transfers are already open, or the files of the open transfers and this one would pass 128 MiB. Confirm or cancel one, or wait for a preview to expire.
              *     - `instance_changed`: `X-Marfa-Instance-Id` names another instance. Nothing is written. Rebuild the working copy from the instance at this address.
              */
             409: {

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MarfaClient } from "../../client/api.js";
+import { controlRequest } from "../../utils/control-request.js";
 import {
   bootFreshServer,
   FRESH_SERVER_TIMEOUT_MS,
@@ -68,27 +69,116 @@ describe("who may use a transfer", () => {
     expect((await client.getTransfer(made.id)).data.phase).toBe("canceled");
   });
 
-  it("answers 404 blob_not_found to a start that names a file nothing the caller can read holds, and 202 once an item holds it", async ({
+  it("starts at once with a file the starting key uploaded and no item holds, and answers 404 blob_not_found to a key that neither uploaded it nor may read it", async ({
     signal,
   }) => {
-    const stored = await client.uploadBlob(Buffer.from(BOOKS), "text/csv");
-    expect(stored.status).toBe(201);
-    const refused = await client.createTransfer({
+    const hash = await upload(client, BOOKS);
+    const own = await start(client, {
+      ...items(name("uploaded")),
+      blob: hash,
+      format: "csv",
+    });
+    await settled(client, own.id, ["previewed"], signal);
+    await client.cancelTransfer(own.id);
+
+    const stranger = await client.createKey({
+      label: "transfer-stranger",
+      source: "transfer-stranger",
+      permissions: [],
+      type_permissions: { "*": "write" },
+    });
+    expect(stranger.ok, JSON.stringify(stranger.error)).toBe(true);
+    const other = new MarfaClient({
+      baseUrl: server.apiUrl,
+      apiKey: stranger.data.key,
+    });
+    const refused = await other.createTransfer({
       ...items(name("unread")),
-      blob: stored.data.hash,
+      blob: hash,
       format: "csv",
     });
     expect(refused.status).toBe(404);
     expect(refused.error).toMatchObject({ error: { code: "blob_not_found" } });
 
-    const held = await upload(client, BOOKS);
-    const made = await start(client, {
+    // The witness: once an item the stranger may read holds the file, the same start is taken.
+    const lender = await client.createItem({
+      type: "core.note",
+      source: "import:core.note/lender",
+      properties: { body: `![file](${hash})` },
+    });
+    expect(lender.ok, JSON.stringify(lender.error)).toBe(true);
+    const read = await start(other, {
       ...items(name("read")),
-      blob: held,
+      blob: hash,
       format: "csv",
     });
-    await settled(client, made.id, ["previewed"], signal);
-    await client.cancelTransfer(made.id);
+    await settled(other, read.id, ["previewed"], signal);
+    await other.cancelTransfer(read.id);
+  });
+
+  it("lets the owner's session and the local control socket start a transfer, and only each of them read it", async ({
+    signal,
+  }) => {
+    const sent = {
+      import: { ...items(name("owner")), content: BOOKS, format: "csv" },
+    };
+    const owned = await fetch(`${server.apiUrl}/transfers`, {
+      method: "POST",
+      headers: {
+        cookie: server.ownerCookie,
+        origin: server.apiUrl,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(sent),
+    });
+    expect(owned.status, await owned.clone().text()).toBe(202);
+    const transfer = (await owned.json()) as { id: string };
+    const seen = await fetch(`${server.apiUrl}/transfers/${transfer.id}`, {
+      headers: { cookie: server.ownerCookie },
+    });
+    expect(seen.status).toBe(200);
+    expect((await client.getTransfer(transfer.id)).status).toBe(404);
+    // A session holds no permission on the data plane, so the API refuses what the transfer reads, and the transfer ends with that refusal.
+    let ended:
+      { phase: string; error?: { code: string; message: string } } | undefined;
+    for (let tries = 0; tries < 100; tries += 1) {
+      const polled = await fetch(`${server.apiUrl}/transfers/${transfer.id}`, {
+        headers: { cookie: server.ownerCookie },
+      });
+      ended = (await polled.json()) as typeof ended;
+      if (ended?.phase === "failed") break;
+      await new Promise((again) => setTimeout(again, 50));
+    }
+    expect(ended?.phase).toBe("failed");
+    expect(ended?.error?.code).toBe("transfer_failed");
+    expect(ended?.error?.message).toContain("No access to type");
+
+    const local = await controlRequest(server.controlSocket, "/transfers", {
+      method: "POST",
+      body: {
+        import: {
+          ...items(name("local")),
+          content: BOOKS,
+          format: "csv",
+          confirm: true,
+        },
+      },
+    });
+    expect(local.status, JSON.stringify(local.body)).toBe(202);
+    let done: Record<string, unknown> = local.body;
+    for (let tries = 0; tries < 200 && done.phase !== "failed"; tries += 1) {
+      await new Promise((again) => setTimeout(again, 50));
+      done = (
+        await controlRequest(
+          server.controlSocket,
+          `/transfers/${String(local.body.id)}`,
+        )
+      ).body;
+    }
+    // The local command holds no type map, so the data plane refuses what the transfer reads, as it refuses the command itself.
+    expect(done.phase).toBe("failed");
+    expect(done.error).toMatchObject({ code: "transfer_failed" });
+    expect((await client.getTransfer(String(local.body.id))).status).toBe(404);
   });
 });
 

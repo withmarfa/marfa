@@ -12,11 +12,14 @@ use marfa_transfer::{
 use serde_json::{Map, Value, json};
 
 use super::store;
-use super::{Ask, File, LISTED, Place};
+use super::{Ask, File, IDLE_MINUTES, LISTED, MINUTE_MS, Place};
 use crate::app::App;
-use crate::app::access::{Caller, standing_holder};
+use crate::app::access::{Caller, standing_transfer_holder};
 use crate::app::blobs::Hash;
-use crate::app::faults::{HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED};
+use crate::app::clock::Stamp;
+use crate::app::faults::{
+    FAIL_TRANSFER_PROGRESS, HOLD_TRANSFER_BETWEEN_WRITES, HOLD_TRANSFER_CLAIMED,
+};
 use crate::app::refusal::{Code, Result};
 use crate::db::Write;
 
@@ -28,6 +31,8 @@ const LONGEST_RATE_WAIT_SECS: u64 = 60;
 const READ_FAILED: &str = "transfer_failed";
 const NO_LONGER_AUTHENTICATES: &str = "The credential that started this transfer no longer authenticates, so nothing further was sent.";
 const SERVER_STOPPED: &str = "The server stopped while this transfer was running. What was saved before then stands, and the rest was not sent.";
+const PROGRESS_NOT_SAVED: &str = "This transfer's progress could not be saved before a write, so that write and the rest were not sent. What was saved before then stands.";
+const RECHECK: Duration = Duration::from_secs(5);
 const CANCELED_TEXT: &str =
     "Canceled. What was saved before then stands, and the rest was not sent.";
 
@@ -50,6 +55,10 @@ impl Failure {
     }
 }
 
+fn revoked() -> Failure {
+    Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES)
+}
+
 enum Ran {
     Done,
     Stopped,
@@ -58,10 +67,61 @@ enum Ran {
 pub fn start(app: &Arc<App>) {
     let app = app.clone();
     app.transfers.running.send_replace(true);
+    tokio::spawn({
+        let app = app.clone();
+        async move { expire_when_due(&app).await }
+    });
     tokio::spawn(async move {
         run(&app).await;
         app.transfers.running.send_replace(false);
     });
+}
+
+/// Frees each preview when its time is up, and sleeps while there is none to wait for.
+async fn expire_when_due(app: &Arc<App>) {
+    let mut moves = app.clock.moves();
+    while !app.transfers.stopping() {
+        let woken = app.transfers.expiry.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        moves.borrow_and_update();
+        let left = match app.db.read(store::oldest_preview).await {
+            Ok(Some(touched)) => Stamp::parsed(&touched)
+                .map(|at| at.ms() + IDLE_MINUTES * MINUTE_MS - app.clock.now_ms()),
+            Ok(None) => None,
+            Err(_) if app.transfers.stopping() => return,
+            Err(refusal) => {
+                tracing::error!(code = refusal.code.wire(), "Previews could not be read");
+                tokio::time::sleep(RETRY).await;
+                continue;
+            }
+        };
+        match left {
+            Some(left) if left <= 0 => match super::expire_idle(app).await {
+                Ok(freed) if freed > 0 => {}
+                _ => {
+                    tokio::select! {
+                        () = tokio::time::sleep(RECHECK) => {}
+                        () = &mut woken => {}
+                    }
+                }
+            },
+            Some(left) => {
+                let wait = Duration::from_millis(u64::try_from(left).unwrap_or(0));
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    () = &mut woken => {}
+                    _ = moves.changed() => {}
+                }
+            }
+            None => {
+                tokio::select! {
+                    () = &mut woken => {}
+                    _ = moves.changed() => {}
+                }
+            }
+        }
+    }
 }
 
 async fn run(app: &Arc<App>) {
@@ -123,7 +183,8 @@ async fn run_one(app: &Arc<App>, id: &str) -> Ran {
     {
         Ok(Some(held)) => held,
         Ok(None) => return Ran::Done,
-        Err(_) => {
+        Err(refusal) => {
+            fail_unreadable(app, id, &refusal).await;
             tokio::time::sleep(RETRY).await;
             return Ran::Done;
         }
@@ -163,19 +224,65 @@ async fn run_one(app: &Arc<App>, id: &str) -> Ran {
     } else {
         None
     };
-    let outcome = transfer(app, &held, machine).await;
-    app.transfers.settle_cancel(id);
-    outcome
+    transfer(app, &held, machine).await
 }
 
-async fn caller_of(app: &App, held: &store::Transfer) -> Option<Caller> {
+/// A stored request that does not read is failed and logged, so it never holds up the transfers behind it.
+async fn fail_unreadable(app: &Arc<App>, id: &str, refusal: &crate::app::refusal::Refusal) {
+    let error = Failure::new(
+        READ_FAILED,
+        "The stored request of this transfer could not be read.",
+    )
+    .json();
+    let ended = app
+        .db
+        .write(Write::own(), {
+            let (id, at) = (id.to_string(), app.clock.stamp());
+            move |tx| store::end_unreadable(tx, &id, &at, &error)
+        })
+        .await;
+    if let Ok(true) = ended {
+        tracing::error!(
+            transfer = id,
+            code = refusal.code.wire(),
+            "A stored transfer did not read, so it was failed"
+        );
+    }
+}
+
+async fn caller_of(
+    app: &App,
+    held: &store::Transfer,
+) -> std::result::Result<Option<Caller>, Failure> {
     let holder = held.holder.clone();
     let at = app.clock.stamp();
     app.db
-        .read(move |tx| standing_holder(tx, &holder, &at))
+        .read(move |tx| standing_transfer_holder(tx, &holder, &at))
         .await
-        .ok()
-        .flatten()
+        .map_err(|_| {
+            Failure::new(
+                READ_FAILED,
+                "The credential of this transfer could not be checked.",
+            )
+        })
+}
+
+/// What a transfer sends goes out as the credential that started it, found again for each request.
+struct Acting<'a> {
+    app: &'a App,
+    door: &'a dyn super::Door,
+    held: &'a store::Transfer,
+}
+
+impl Acting<'_> {
+    async fn caller(&self) -> std::result::Result<Caller, Failure> {
+        caller_of(self.app, self.held).await?.ok_or_else(revoked)
+    }
+
+    async fn send(&self, request: &Request) -> std::result::Result<Answer, Failure> {
+        let caller = self.caller().await?;
+        Ok(self.door.send(caller, request).await)
+    }
 }
 
 async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machine>) -> Ran {
@@ -183,14 +290,14 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
     let Some(door) = app.transfers.door() else {
         return Ran::Stopped;
     };
-    let Some(caller) = caller_of(app, held).await else {
-        let failure = Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES);
-        finish_failed(app, id, &failure, machine).await;
-        return Ran::Done;
+    let acting = Acting {
+        app,
+        door: &*door,
+        held,
     };
     let mut machine = match machine {
         Some(machine) => machine,
-        None => match read_and_preview(app, &*door, &caller, held).await {
+        None => match read_and_preview(app, &acting, held).await {
             Ok(Some(machine)) => machine,
             Ok(None) => return Ran::Done,
             Err(failure) => {
@@ -199,34 +306,19 @@ async fn transfer(app: &Arc<App>, held: &store::Transfer, machine: Option<Machin
             }
         },
     };
-    if !held.confirmed {
-        if !held.ask.confirm {
-            return Ran::Done;
-        }
-        let at = app.clock.stamp();
-        let asked = id.to_string();
-        let _ = patiently(app, || {
-            let (asked, at) = (asked.clone(), at.clone());
-            app.db.write(Write::own(), move |tx| {
-                store::phase(tx, &asked, store::WRITING, &at)
-            })
-        })
-        .await;
-    }
     let step = machine.confirm();
-    write(app, &*door, held, machine, step).await
+    write(app, &acting, machine, step).await
 }
 
 /// Holds the machine for a confirm, or hands it back when the start said `confirm`.
 async fn read_and_preview(
     app: &Arc<App>,
-    door: &dyn super::Door,
-    caller: &Caller,
+    acting: &Acting<'_>,
     held: &store::Transfer,
 ) -> std::result::Result<Option<Machine>, Failure> {
     let id = held.id.as_str();
     let ask = &held.ask;
-    let bytes = file_bytes(app, caller, ask).await?;
+    let bytes = file_bytes(app, &acting.caller().await?, ask).await?;
     let format = Format::from_name(&ask.format).ok_or_else(|| {
         Failure::new(
             "unknown_format",
@@ -236,7 +328,7 @@ async fn read_and_preview(
             ),
         )
     })?;
-    let (target, options, links) = resolve(door, caller, ask).await?;
+    let (target, options, links) = resolve(acting, ask).await?;
     let options = Options { links, ..options };
     let sheet_options = ReadOptions {
         encoding: ask.encoding.clone(),
@@ -264,13 +356,15 @@ async fn read_and_preview(
         match step {
             Step::Done(report) => break *report,
             Step::Send(request) => {
-                if app.transfers.stopping() || app.transfers.cancel_asked(id) {
-                    return end_reading(app, id, machine).await;
+                if let Some(cut) = cut(app, id).await {
+                    return end_reading(app, id, machine, cut).await;
                 }
-                if request.delay_secs > 0 && wait_out(app, id, request.delay_secs).await.is_some() {
-                    return end_reading(app, id, machine).await;
+                if request.delay_secs > 0
+                    && let Some(cut) = wait_out(app, id, request.delay_secs).await
+                {
+                    return end_reading(app, id, machine, cut).await;
                 }
-                let answer = door.send(caller.clone(), &request).await;
+                let answer = acting.send(&request).await?;
                 let (next, stepped) = feed(machine, answer).await?;
                 machine = next;
                 step = stepped;
@@ -288,6 +382,13 @@ async fn read_and_preview(
     } else {
         store::PREVIEWED
     };
+    // A held machine is in the map before its transfer reads as previewed, and out of it again if that save fails.
+    let mut kept = if ask.confirm {
+        Some(machine)
+    } else {
+        app.transfers.hold(id, machine);
+        None
+    };
     let stored = patiently(app, || {
         let (id, at, shown) = (id.to_string(), app.clock.stamp(), shown.clone());
         app.db.write(Write::own(), move |tx| {
@@ -295,14 +396,24 @@ async fn read_and_preview(
         })
     })
     .await;
-    if let Err(refusal) = stored {
-        return Err(Failure::new(READ_FAILED, refusal.message.to_string()));
+    match stored {
+        Ok(true) if ask.confirm => Ok(kept.take()),
+        Ok(true) => {
+            app.transfers.watch_expiry();
+            Ok(None)
+        }
+        Ok(false) => {
+            let machine = kept.take().or_else(|| app.transfers.take_held(id));
+            match machine {
+                Some(machine) => end_reading(app, id, machine, Cut::Canceled).await,
+                None => Ok(None),
+            }
+        }
+        Err(refusal) => {
+            app.transfers.take_held(id);
+            Err(Failure::new(READ_FAILED, refusal.message.to_string()))
+        }
     }
-    if ask.confirm {
-        return Ok(Some(machine));
-    }
-    app.transfers.hold(id, machine);
-    Ok(None)
 }
 
 /// A cancel or a stop came while the preview was being read: nothing was saved.
@@ -310,8 +421,9 @@ async fn end_reading(
     app: &Arc<App>,
     id: &str,
     mut machine: Machine,
+    cut: Cut,
 ) -> std::result::Result<Option<Machine>, Failure> {
-    let canceled = app.transfers.cancel_asked(id);
+    let canceled = matches!(cut, Cut::Canceled);
     let text = if canceled {
         "Canceled before it was confirmed. Nothing was saved."
     } else {
@@ -340,9 +452,11 @@ async fn file_bytes(
             let refused = |refusal: crate::app::refusal::Refusal| {
                 Failure::new(refusal.code.wire(), refusal.message.to_string())
             };
-            caller.require_blob_reach().map_err(refused)?;
             let parsed = Hash::parse(hash).map_err(refused)?;
-            let found = app.find_blob(caller, &parsed).await.map_err(refused)?;
+            let found = app
+                .find_proved_blob(caller, &parsed)
+                .await
+                .map_err(refused)?;
             Limits::default()
                 .check_size(found.blob.size_bytes)
                 .map_err(|refusal| Failure::new(refusal.code(), refusal.to_string()))?;
@@ -418,14 +532,10 @@ fn get(path: String, query: Vec<(String, String)>) -> Request {
     }
 }
 
-async fn read_json(
-    door: &dyn super::Door,
-    caller: &Caller,
-    request: Request,
-) -> std::result::Result<Value, Failure> {
+async fn read_json(acting: &Acting<'_>, request: Request) -> std::result::Result<Value, Failure> {
     let mut waited = 0;
     loop {
-        let answer = door.send(caller.clone(), &request).await;
+        let answer = acting.send(&request).await?;
         if let Answer::Reply {
             status: 429,
             retry_after: Some(seconds),
@@ -471,51 +581,45 @@ fn read_answer(answer: Answer) -> std::result::Result<Value, Failure> {
     }
 }
 
-async fn pages(
-    door: &dyn super::Door,
-    caller: &Caller,
-    path: &str,
-) -> std::result::Result<Vec<Value>, Failure> {
-    let page = read_json(door, caller, get(path.to_string(), Vec::new())).await?;
+async fn pages(acting: &Acting<'_>, path: &str) -> std::result::Result<Vec<Value>, Failure> {
+    let page = read_json(acting, get(path.to_string(), Vec::new())).await?;
     Ok(match page.get("data") {
         Some(Value::Array(data)) => data.clone(),
         _ => Vec::new(),
     })
 }
 
-async fn definition(
-    door: &dyn super::Door,
-    caller: &Caller,
-    type_id: &str,
-) -> std::result::Result<Value, Failure> {
-    read_json(door, caller, get(format!("/types/{type_id}"), Vec::new())).await
+async fn definition(acting: &Acting<'_>, type_id: &str) -> std::result::Result<Value, Failure> {
+    read_json(acting, get(format!("/types/{type_id}"), Vec::new())).await
 }
 
-/// The target, the options and the resolved links, read through the server's own API as the caller.
+/// The target, the options and the resolved links, read through the server's own API as the credential that started the transfer.
 async fn resolve(
-    door: &dyn super::Door,
-    caller: &Caller,
+    acting: &Acting<'_>,
     ask: &Ask,
 ) -> std::result::Result<(Target, Options, Vec<Link>), Failure> {
     let fail = |message: String| Failure::new("invalid_import", message);
     let mut links = Vec::new();
     let target = match &ask.target {
         Place::Items { type_id, .. } => {
-            let found = definition(door, caller, type_id).await?;
+            let found = definition(acting, type_id).await?;
             let target = Target::Items {
                 type_id: type_id.clone(),
                 fields: marfa_transfer::type_fields(&found),
             };
             let specs = marfa_transfer::link_specs(&ask.links).map_err(fail)?;
             if !specs.is_empty() {
-                let types = pages(door, caller, "/types").await?;
-                let edge_types = pages(door, caller, "/edge-types").await?;
+                let types = pages(acting, "/types").await?;
+                let edge_types = pages(acting, "/edge-types").await?;
                 let registry = marfa_transfer::Registry::new(&types, edge_types);
                 let mut fields: std::collections::HashMap<String, Map<String, Value>> =
                     std::collections::HashMap::new();
-                for row in &types {
-                    if let Some(name) = row.get("id").and_then(Value::as_str) {
-                        let held = definition(door, caller, name).await?;
+                for name in specs
+                    .iter()
+                    .filter_map(marfa_transfer::LinkSpec::field_target)
+                {
+                    if !fields.contains_key(name) {
+                        let held = definition(acting, name).await?;
                         fields.insert(name.to_string(), marfa_transfer::type_fields(&held));
                     }
                 }
@@ -531,9 +635,9 @@ async fn resolve(
             target
         }
         Place::Rows { item, table } => {
-            let detail = read_json(door, caller, get(format!("/items/{item}"), Vec::new())).await?;
+            let detail = read_json(acting, get(format!("/items/{item}"), Vec::new())).await?;
             let type_id = marfa_transfer::item_type(&detail).map_err(fail)?;
-            let found = definition(door, caller, &type_id).await?;
+            let found = definition(acting, &type_id).await?;
             let columns = marfa_transfer::table_columns(&detail, &found, table).map_err(fail)?;
             Target::Rows {
                 item: item.clone(),
@@ -579,15 +683,18 @@ async fn resolve(
     Ok((target, options, links))
 }
 
-async fn save(app: &App, id: &str, sent: i64, report: &Value) {
+async fn save(app: &App, id: &str, sent: i64, report: &Value) -> Result<()> {
+    if app.faults.fail(FAIL_TRANSFER_PROGRESS, None) {
+        return Err(crate::db::io_refusal());
+    }
     let (id, report, at) = (id.to_string(), report.clone(), app.clock.stamp());
-    let _ = patiently(app, || {
+    patiently(app, || {
         let (id, report, at) = (id.clone(), report.clone(), at.clone());
         app.db.write(Write::own(), move |tx| {
             store::progress(tx, &id, sent, &report, &at)
         })
     })
-    .await;
+    .await
 }
 
 async fn end(
@@ -637,7 +744,7 @@ enum Cut {
 async fn wait_out(app: &App, id: &str, seconds: u64) -> Option<Cut> {
     let until = tokio::time::Instant::now() + Duration::from_secs(seconds);
     while tokio::time::Instant::now() < until {
-        if let Some(cut) = cut(app, id) {
+        if let Some(cut) = cut(app, id).await {
             return Some(cut);
         }
         tokio::time::sleep(SLICE).await;
@@ -645,8 +752,17 @@ async fn wait_out(app: &App, id: &str, seconds: u64) -> Option<Cut> {
     None
 }
 
-fn cut(app: &App, id: &str) -> Option<Cut> {
-    if app.transfers.cancel_asked(id) {
+/// A cancel is read from the transfer's own row, which is where a cancel is recorded.
+async fn cut(app: &App, id: &str) -> Option<Cut> {
+    let asked = app
+        .db
+        .read({
+            let id = id.to_string();
+            move |tx| store::cancel_asked(tx, &id)
+        })
+        .await
+        .unwrap_or(false);
+    if asked {
         Some(Cut::Canceled)
     } else if app.transfers.stopping() {
         Some(Cut::Stopping)
@@ -666,14 +782,8 @@ fn refused_access(answer: &Answer) -> bool {
 }
 
 /// Drives the machine's writes to the end, saving what it has done before each write is sent and after it is answered.
-async fn write(
-    app: &Arc<App>,
-    door: &dyn super::Door,
-    held: &store::Transfer,
-    mut machine: Machine,
-    first: Step,
-) -> Ran {
-    let id = held.id.as_str();
+async fn write(app: &Arc<App>, acting: &Acting<'_>, mut machine: Machine, first: Step) -> Ran {
+    let id = acting.held.id.as_str();
     let mut step = first;
     let mut sent = 0i64;
     loop {
@@ -695,7 +805,7 @@ async fn write(
         if is_write(&request) {
             app.faults.hold(HOLD_TRANSFER_BETWEEN_WRITES, None).await;
         }
-        if let Some(cut) = cut(app, id) {
+        if let Some(cut) = cut(app, id).await {
             return stopped_by(app, id, machine, cut).await;
         }
         if request.delay_secs > 0
@@ -703,23 +813,24 @@ async fn write(
         {
             return stopped_by(app, id, machine, cut).await;
         }
-        let caller = match caller_of(app, held).await {
-            Some(current) => current,
-            None => {
-                let report = machine.interrupt_unsent(NO_LONGER_AUTHENTICATES.into());
-                let value = report_json(&report, true, Some(LISTED));
-                let failure = Failure::new("credential_revoked", NO_LONGER_AUTHENTICATES);
-                end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
-                return Ran::Done;
-            }
+        let caller = match acting.caller().await {
+            Ok(current) => current,
+            Err(failure) => return stopped_unsent(app, id, machine, &failure).await,
         };
         let writing = is_write(&request);
         if writing {
             sent += 1;
             let marked = report_json(&machine.progress(), true, Some(LISTED));
-            save(app, id, sent, &marked).await;
+            if let Err(refusal) = save(app, id, sent, &marked).await {
+                tracing::error!(
+                    code = refusal.code.wire(),
+                    "A transfer's progress could not be saved before a write"
+                );
+                let failure = Failure::new("progress_not_saved", PROGRESS_NOT_SAVED);
+                return stopped_unsent(app, id, machine, &failure).await;
+            }
         }
-        let answer = door.send(caller.clone(), &request).await;
+        let answer = acting.door.send(caller, &request).await;
         let refused = refused_access(&answer);
         let (next, stepped) = match feed(machine, answer).await {
             Ok(fed) => fed,
@@ -740,9 +851,22 @@ async fn write(
         }
         if writing && let Step::Send(_) = &step {
             let marked = report_json(&machine.progress(), true, Some(LISTED));
-            save(app, id, sent, &marked).await;
+            if let Err(refusal) = save(app, id, sent, &marked).await {
+                tracing::warn!(
+                    code = refusal.code.wire(),
+                    "A transfer's progress could not be saved after a write, and the next save carries it"
+                );
+            }
         }
     }
+}
+
+/// The transfer ends with its next request unsent, and the report says why.
+async fn stopped_unsent(app: &Arc<App>, id: &str, mut machine: Machine, failure: &Failure) -> Ran {
+    let report = machine.interrupt_unsent(failure.message.clone());
+    let value = report_json(&report, true, Some(LISTED));
+    end(app, id, store::FAILED, Some(value), Some(failure.json())).await;
+    Ran::Done
 }
 
 async fn stopped_by(app: &Arc<App>, id: &str, mut machine: Machine, cut: Cut) -> Ran {
@@ -764,9 +888,9 @@ async fn stopped_by(app: &Arc<App>, id: &str, mut machine: Machine, cut: Cut) ->
 }
 
 /// A report for a transfer that ends before it sends anything: nothing was attempted, and what was held says why.
-pub(super) fn unsent_report(machine: Option<Machine>, message: &str) -> Value {
+pub(super) fn unsent_report(machine: Option<&mut Machine>, message: &str) -> Value {
     let report = match machine {
-        Some(mut machine) => machine.interrupt_unsent(message.into()),
+        Some(machine) => machine.interrupt_unsent(message.into()),
         None => marfa_transfer::Report {
             stopped: Some(message.into()),
             ..marfa_transfer::Report::default()
