@@ -564,6 +564,10 @@ impl Folder {
             .into_iter()
             .filter_map(|row| Some(((row.path, row.item_id), row.kept?)))
             .collect();
+        let arriving: HashSet<String> = state::copies_arriving(&*self.core.conn()?)?
+            .iter()
+            .map(|path| marfa_rules::names::folded(path))
+            .collect();
         for (item, unmatched) in &work {
             if item.version == 0 {
                 continue;
@@ -666,6 +670,17 @@ impl Folder {
                     &item.id,
                     &want,
                     "a file at the path would be another kind of file than the item",
+                );
+                continue;
+            }
+            if bound.as_ref().is_none_or(|bound| bound.path != want)
+                && arriving.contains(&marfa_rules::names::folded(&want))
+            {
+                report.not_written(
+                    NotWritten::Unwritten,
+                    &item.id,
+                    &want,
+                    "the path is kept for a file moving to another directory of the folder",
                 );
                 continue;
             }

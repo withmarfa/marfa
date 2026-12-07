@@ -1125,6 +1125,43 @@ impl Journaled {
     }
 }
 
+/// folder-files/unproven-copy-moved-waits: whether `write` asks for a conflicted copy whose file left for another directory of the folder, which asks for it instead.
+pub fn copy_moving(conn: &Connection, write: &QueuedWrite) -> Result<bool, CoreError> {
+    let Some(item_id) = write
+        .item_id
+        .as_deref()
+        .filter(|_| write.kind == WriteKind::CreateItem)
+    else {
+        return Ok(false);
+    };
+    Ok(conn
+        .query_row_cached(
+            "SELECT 1 FROM folder_files f
+               JOIN folder_journal j ON j.path = f.path AND j.item_id = f.item_id
+              WHERE f.item_id = ?1 AND j.kept = 'arriving'
+                AND json_valid(f.bases) AND json_type(f.bases, '$.copy_of') IS NOT NULL
+              LIMIT 1",
+            [item_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// folder-files/unproven-copy-moved: the paths of files bound to a conflicted copy that left for another directory of the folder, which a pull writes no other file over.
+pub fn copies_arriving(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT f.path FROM folder_files f
+           JOIN folder_journal j ON j.path = f.path AND j.item_id = f.item_id
+          WHERE j.kept = 'arriving'
+            AND json_valid(f.bases) AND json_type(f.bases, '$.copy_of') IS NOT NULL",
+    )?;
+    let paths = statement
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(paths)
+}
+
 pub fn journal_keep(
     conn: &Connection,
     path: &str,

@@ -1554,7 +1554,7 @@ const LOCAL_ADMISSION_REFUSAL: &str = "refused: local item validation: ";
 
 const OVER_LIMIT_SAID: &str = "This file is ";
 
-/// folder-files/unproven-copy-link-kept: the edge lines a file's buffer can have read.
+// folder-files/unproven-copy-link-kept
 fn lines_read(bound: &state::Bound, file: &Scanned) -> Vec<state::Line> {
     let Some(original) = bound
         .bases

@@ -19,7 +19,7 @@ pub const COPY_WITHDRAWN: &str = "the conflicted copy asked for it was withdrawn
 pub const SAME_AS_COPY: &str =
     "it holds the text of a conflicted copy another file here is bound to";
 
-/// folder-files/unproven-copy-moved: the record of a file moved here bound to a copy another directory asked for, with that directory's unanswered sends dropped and its request for the copy carried by `write`. Gives the bytes the copy is known to hold.
+// folder-files/unproven-copy-moved
 fn moved_bases(record: &state::Bound, write: &str) -> (Bases, String) {
     let mut bases = record.bases.clone();
     let create = bases
@@ -737,7 +737,7 @@ impl Folder {
         Ok(())
     }
 
-    /// folder-files/unproven-copy-moved: asks again, under its ID, for the copy another directory asked for the file moved here, and binds the file to it with that directory's record.
+    // folder-files/unproven-copy-moved
     pub(super) fn ask_moved_copy(
         &self,
         moved: &MovedCopy,
@@ -791,7 +791,13 @@ impl Folder {
             || held.is_some_and(|item| bytes_of(item, catalog).is_some())
             || !is_document(&file.path);
         let mut lines = fields::Lines::default();
-        let mut draft = if bytes_item {
+        let laid = again
+            .and_then(|moved| moved.draft.clone())
+            .filter(|_| !bytes_item);
+        let mut draft = if let Some(laid) = laid {
+            lines.tags = Some(laid.tags.clone());
+            laid
+        } else if bytes_item {
             let file_type = held
                 .map(|item| item.r#type.clone())
                 .or_else(|| bytes_type(&file.path, catalog))
@@ -862,12 +868,7 @@ impl Folder {
         let bind = |tx: &rusqlite::Connection, queued: &QueuedWrite| -> Result<()> {
             Self::withdraw_replaced(tx, bound, carried)?;
             let (bases, content_hash) = match again {
-                Some(moved) => {
-                    if let Some(asked) = moved.asked.as_deref().filter(|_| !bytes_item) {
-                        crate::store::set_unsent_payload(tx, &queued.id, asked)?;
-                    }
-                    moved_bases(&moved.record, &queued.id)
-                }
+                Some(moved) => moved_bases(&moved.record, &queued.id),
                 None => {
                     let mut bases = Bases::fresh();
                     bases.copy_of = Some(original.clone());

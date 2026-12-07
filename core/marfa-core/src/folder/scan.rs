@@ -1359,11 +1359,37 @@ impl Folder {
                         &self.folder,
                     ) {
                         let copy = moved.record.item_id.clone();
-                        if moved.asked.is_some() || self.core.get(&copy)?.is_none() {
+                        if moved.asked || self.core.get(&copy)?.is_none() {
                             let asked =
                                 self.ask_moved_copy(&moved, file, settings, catalog, edge_types);
-                            if removal_waits.of(asked, &file.key, report)?.is_some() {
+                            let Some(asked) = removal_waits.of(asked, &file.key, report)? else {
+                                continue;
+                            };
+                            // The copy is asked for as that directory knew it, and a later save goes after it as an edit.
+                            let edited =
+                                state::bound_at(&*self.core.conn()?, &file.key)?.filter(|bound| {
+                                    asked
+                                        && bound.item_id == copy
+                                        && bound.content_hash != file.hash
+                                });
+                            let Some(bound) = edited else {
                                 report.unchanged += 1;
+                                continue;
+                            };
+                            let updated = self.queue_update(
+                                &copy,
+                                Some(&bound),
+                                file,
+                                None,
+                                catalog,
+                                edge_types,
+                                &mut work,
+                                &mut report.flagged,
+                            );
+                            match removal_waits.of(updated, &file.key, report)? {
+                                Some(true) => report.updated += 1,
+                                Some(false) => report.unchanged += 1,
+                                None => {}
                             }
                             continue;
                         }
@@ -2000,14 +2026,24 @@ impl Folder {
                 let kept = state::Kept::Unsure(state::Unsure::why(why));
                 state::journal_keep(&*self.core.conn()?, &path, &item_id, Some(&kept))?;
             }
-            // A copy not yet sent is withdrawn before a drain can send it for a file that is gone.
+            // A copy not yet sent is withdrawn before a drain can send it for a file that is gone, and one another directory holds waits there.
             let copy_bound = state::bound_at(&*self.core.conn()?, &path)?
                 .filter(|bound| bound.item_id == item_id && bound.bases.copy_of.is_some());
             if let Some(bound) = copy_bound {
-                let arrival = peers.handover(&bound, &self.folder);
-                let handed = arrival == Some(Handover::Bound);
-                if arrival != Some(Handover::Waiting) && (handed || self.copy_unsent(&bound)?) {
-                    self.let_go_copy_asked(&bound, Letting::Sweep, handed)?;
+                match peers.handover(&bound, &self.folder) {
+                    Some(Handover::Waiting) => state::journal_keep(
+                        &*self.core.conn()?,
+                        &path,
+                        &item_id,
+                        Some(&state::Kept::Arriving),
+                    )?,
+                    Some(Handover::Bound) => {
+                        self.let_go_copy_asked(&bound, Letting::Sweep, true)?;
+                    }
+                    None if self.copy_unsent(&bound)? => {
+                        self.let_go_copy_asked(&bound, Letting::Sweep, false)?;
+                    }
+                    None => {}
                 }
             }
             report.missing += 1;
@@ -3572,7 +3608,7 @@ impl Folder {
     }
 
     /// folder-files/unproven-copy-bound: a file gone before its copy was answered bins nothing; an unsent copy is withdrawn, and one the server may have made is kept.
-    /// folder-files/unproven-copy-moved-handed: with `handed`, every request for the copy goes, sent or not.
+    // folder-files/unproven-copy-moved-handed: with `handed`, every request for the copy goes, sent or not.
     fn let_go_copy_asked(
         &self,
         bound: &state::Bound,
