@@ -414,7 +414,7 @@ When a file a device holds under `folder-files/unproven-held` is moved into anot
 
 When a file bound to a conflicted copy under `folder-files/unproven-copy-bound` is moved into another directory of the same folder on the device, and the directory it left holds the request for the copy unanswered when the directory it moved to judges the file, a device MUST bind the file to that copy in that directory, asking for no other copy.
 
-**Reason:** the copy holds the file's content once its request is answered, so a second copy would hold the same text twice. That directory asks for the copy again under the same ID, and the server answers a repeat with the copy as it stands (`versions/copy-asked-repeat`).
+**Reason:** the copy holds the file's content once its request is answered, so a second copy would hold the same text twice. The directory it moved to asks for the copy again under the same ID, and the server answers a repeat with the copy as it stands (`versions/copy-asked-repeat`).
 
 **Tests:** `device/folders-unproven-moved.test.ts › keeps its copy when moved %s, asks for no second, and sends a later save of a buffer that never reloads as an edit of it`, `› asks for the same copy and no other, and makes no item of the file, when the server refuses the copy after the move`, `› keeps its copy when moved while one folder watch runs over both directories`, `› keeps its copy when moved into a directory below the other directory's root`, `› keeps its copy under a free name, and keeps the file it replaced, when moved over a file the other directory holds and the directory it moved to looks first`, `› keeps its copy when saved in the other directory with a type this Mac does not hold before that directory looks`.
 
