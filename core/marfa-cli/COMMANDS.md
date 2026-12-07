@@ -1413,7 +1413,7 @@ marfa items export [OPTIONS] <--type <TYPE>|--filter <FILTER>|--view <ID>>
 | `--filter <FILTER>` | Only the items a property filter in the server's filter grammar selects. |
 | `--view <ID>` | Only the items a saved view lists, in its order. |
 | `--format <FORMAT>` | The file's format: `csv`, `tsv`, `json` or `jsonl`. Left out, the extension of `--output` names it, and a CSV file is written otherwise. One of `csv`, `tsv`, `json`, `jsonl`. |
-| `--output <PATH>` | Write the file here, which takes the place of a file already there only once every record has been read. Left out, the file goes to standard output and the report to standard error. |
+| `--output <PATH>` | Write the file here, which takes the place of a file already there only once the whole file has arrived. Left out, the file goes to standard output and the report to standard error. |
 | `--guard-formulas` | Put an apostrophe before each text cell a spreadsheet would read as a formula (one that starts with `=`, `+`, `-`, `@`, a tab or a carriage return), in a CSV or TSV file. An import of the file keeps the apostrophe. |
 
 ## edges
@@ -2585,7 +2585,7 @@ marfa rows export [OPTIONS] <ID> <TABLE>
 | Option | Description |
 | --- | --- |
 | `--format <FORMAT>` | The file's format: `csv`, `tsv`, `json` or `jsonl`. Left out, the extension of `--output` names it, and a CSV file is written otherwise. One of `csv`, `tsv`, `json`, `jsonl`. |
-| `--output <PATH>` | Write the file here, which takes the place of a file already there only once every record has been read. Left out, the file goes to standard output and the report to standard error. |
+| `--output <PATH>` | Write the file here, which takes the place of a file already there only once the whole file has arrived. Left out, the file goes to standard output and the report to standard error. |
 | `--guard-formulas` | Put an apostrophe before each text cell a spreadsheet would read as a formula (one that starts with `=`, `+`, `-`, `@`, a tab or a carriage return), in a CSV or TSV file. An import of the file keeps the apostrophe. |
 
 ## blobs

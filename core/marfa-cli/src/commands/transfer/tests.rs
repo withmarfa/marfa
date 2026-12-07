@@ -1,18 +1,13 @@
 use clap::Parser;
-use marfa_transfer::read::Format;
-use marfa_transfer::{
-    Change, ColumnHint, ItemVersions, Mark, Method, MovedLink, Outcome, Position, Preview,
-    Previewed, Reason, Rejected, RemovedLink, Report, Request, Sample, Undo,
-};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::args::{ExportFormat, export_format, path_piece};
-use super::drive::call_of;
+use super::fake::{self, Fake, Script};
 use super::show::{
-    Plan, Undoing, counted, preview_json, preview_text, qualified, report_json, report_text,
+    Preview, Report, Undoing, counted, preview_text, qualified, report_json, report_text,
 };
 use super::{Given, Place, Rerun, finishing, rerun_maps};
-use crate::error::CliError;
+use crate::error::{CliError, Exit};
 
 fn parse(words: &[&str]) -> Result<crate::Cli, clap::Error> {
     let mut line = vec!["marfa"];
@@ -24,78 +19,22 @@ fn refused_as_usage(words: &[&str]) -> bool {
     parse(words).is_err_and(|error| error.exit_code() == 2)
 }
 
-#[test]
-fn a_request_the_machine_names_keeps_its_query_body_and_idempotency_key() {
-    let request = Request {
-        method: Method::Post,
-        path: "/items/01a1011e-87bd-7ab7-bbab-538453d75381/tables/wines/rows".into(),
-        query: vec![("limit".into(), "5".into())],
-        body: Some(json!({ "operations": [] })),
-        idempotency_key: Some("key-1".into()),
-        delay_secs: 0,
-    };
-    let call = call_of(&request);
-    assert_eq!(
-        call.segments,
-        [
-            "items",
-            "01a1011e-87bd-7ab7-bbab-538453d75381",
-            "tables",
-            "wines",
-            "rows"
-        ]
-    );
-    assert_eq!(call.query, [("limit".to_string(), "5".to_string())]);
-    assert!(
-        call.headers
-            .iter()
-            .any(|(name, value)| name == "Idempotency-Key" && value == "key-1")
-    );
-    assert!(call.writes);
-}
-
-#[test]
-fn a_read_asked_in_a_body_is_marked_as_changing_nothing() {
-    let request = Request {
-        method: Method::Post,
-        path: "/items/bulk-get".into(),
-        query: Vec::new(),
-        body: Some(json!({ "ids": [] })),
-        idempotency_key: None,
-        delay_secs: 0,
-    };
-    assert!(!call_of(&request).writes);
-    let get = Request {
-        method: Method::Get,
-        path: "/items".into(),
-        query: Vec::new(),
-        body: None,
-        idempotency_key: None,
-        delay_secs: 0,
-    };
-    assert!(!call_of(&get).writes);
+fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).unwrap()
 }
 
 #[test]
 fn an_export_takes_its_format_from_the_flag_then_the_extension_then_csv() {
     let at = |name: &str| Some(std::path::PathBuf::from(name));
     assert_eq!(
-        export_format(Some(ExportFormat::Tsv), at("a.csv").as_deref()).unwrap(),
-        Format::Tsv
+        export_format(Some(ExportFormat::Tsv), at("a.csv").as_deref()),
+        "tsv"
     );
-    assert_eq!(
-        export_format(None, at("a.JSONL").as_deref()).unwrap(),
-        Format::JsonLines
-    );
-    assert_eq!(
-        export_format(None, at("a.json").as_deref()).unwrap(),
-        Format::Json
-    );
-    assert_eq!(
-        export_format(None, at("a.dat").as_deref()).unwrap(),
-        Format::Csv
-    );
-    assert_eq!(export_format(None, None).unwrap(), Format::Csv);
+    assert_eq!(export_format(None, at("a.JSONL").as_deref()), "jsonl");
+    assert_eq!(export_format(None, at("a.json").as_deref()), "json");
+    assert_eq!(export_format(None, at("a.xlsx").as_deref()), "xlsx");
+    assert_eq!(export_format(None, at("a.dat").as_deref()), "csv");
+    assert_eq!(export_format(None, None), "csv");
 }
 
 #[test]
@@ -168,116 +107,217 @@ fn an_items_export_names_what_to_write_and_a_view_stands_alone() {
     ]));
 }
 
-fn text(preview: &Preview) -> Vec<String> {
-    let plan = Plan {
-        routing: vec![("Name".into(), Some("name".into())), ("Notes".into(), None)],
-        new_table: None,
-        hints: Vec::new(),
-        links: Vec::new(),
-    };
-    preview_text(preview, &plan, "rows")
+fn flags(words: &[&str]) -> super::args::ImportArgs {
+    #[derive(clap::Parser)]
+    struct Words {
+        #[command(flatten)]
+        args: super::args::ImportArgs,
+    }
+    let mut line = vec!["import"];
+    line.extend_from_slice(words);
+    Words::try_parse_from(line).unwrap().args
 }
 
-fn previewed() -> Preview {
-    Preview {
-        records: vec![
-            Previewed {
-                position: Position::Line(2),
-                key: None,
-                links: Vec::new(),
-                outcome: Outcome::New,
-            },
-            Previewed {
-                position: Position::Line(3),
-                key: Some("Rioja".into()),
-                links: Vec::new(),
-                outcome: Outcome::Changed(vec![Change {
-                    field: "price".into(),
-                    current: json!(12),
-                    file: json!(14),
-                }]),
-            },
-            Previewed {
-                position: Position::Line(4),
-                key: None,
-                links: Vec::new(),
-                outcome: Outcome::Unchanged,
-            },
-            Previewed {
-                position: Position::Line(5),
-                key: None,
-                links: Vec::new(),
-                outcome: Outcome::Refused(vec![Reason {
-                    header: Some("Year".into()),
-                    column: Some("year".into()),
-                    message: "reads as a date two ways".into(),
-                }]),
-            },
-        ],
-        samples: Vec::new(),
+#[test]
+fn the_fields_an_import_sends_hold_each_option_and_a_pair_named_twice_is_a_usage_error() {
+    let args = flags(&[
+        "--map",
+        "a=b=name",
+        "--skip",
+        "Notes",
+        "--match-key",
+        "Name",
+        "--blanks",
+        "clear",
+        "--date-format",
+        "Due=DD/MM/YYYY",
+        "--time-zone",
+        "Europe/London",
+    ]);
+    let fields = args.fields(&["Year=integer".into()]).unwrap();
+    assert_eq!(
+        Value::Object(fields),
+        json!({
+            "map": { "a=b": "name" },
+            "skip": ["Notes"],
+            "match_key": "Name",
+            "kinds": { "Year": "integer" },
+            "blanks": "clear",
+            "date_formats": { "Due": "DD/MM/YYYY" },
+            "time_zone": "Europe/London",
+        })
+    );
+    assert!(flags(&[]).fields(&[]).unwrap().is_empty());
+    for words in [
+        &["--map", "Name=a", "--map", "Name=b"][..],
+        &["--map", "Name"][..],
+        &["--date-format", "=DD"][..],
+    ] {
+        assert!(
+            matches!(flags(words).fields(&[]), Err(CliError::Usage(_))),
+            "{words:?} was taken"
+        );
     }
 }
 
 #[test]
+fn the_format_comes_from_the_flag_or_the_extension_and_an_unknown_one_is_a_usage_error() {
+    let path = std::path::Path::new;
+    assert_eq!(flags(&[]).format_of(path("a.CSV")).unwrap().word(), "csv");
+    assert_eq!(
+        flags(&[]).format_of(path("a.ndjson")).unwrap().word(),
+        "jsonl"
+    );
+    assert_eq!(
+        flags(&["--format", "tsv"])
+            .format_of(path("a.txt"))
+            .unwrap()
+            .word(),
+        "tsv"
+    );
+    assert!(matches!(
+        flags(&[]).format_of(path("a.txt")),
+        Err(CliError::Usage(message)) if message.contains("--format")
+    ));
+}
+
+#[test]
+fn a_sheet_for_a_text_file_and_an_encoding_for_a_workbook_are_usage_errors() {
+    let read = |flag: &str, value: &str, file: &str| {
+        flags(&[flag, value]).format_of(std::path::Path::new(file))
+    };
+    for (flag, value, file) in [
+        ("--sheet", "Sheet1", "wines.csv"),
+        ("--sheet", "Sheet1", "wines.json"),
+        ("--encoding", "windows-1252", "wines.xlsx"),
+    ] {
+        let error = read(flag, value, file).expect_err("the flag does not fit the file");
+        assert!(
+            matches!(&error, CliError::Usage(message) if message.contains(flag)),
+            "{flag} for {file}: {error:?}"
+        );
+    }
+    // The witness: the same flags with a file they fit are taken.
+    assert!(read("--sheet", "Sheet1", "wines.xlsx").is_ok());
+    assert!(read("--encoding", "windows-1252", "wines.csv").is_ok());
+}
+
+fn previewed() -> Preview {
+    typed(fake::preview(json!([
+        { "position": "line 2", "key": null, "outcome": "new" },
+        {
+            "position": "line 3",
+            "key": "Rioja",
+            "outcome": "changed",
+            "changes": [{ "field": "price", "in_marfa": 12, "from_file": 14 }],
+        },
+        { "position": "line 4", "key": null, "outcome": "unchanged" },
+        {
+            "position": "line 5",
+            "key": null,
+            "outcome": "refused",
+            "reasons": ["column \"Year\" reads as a date two ways"],
+        },
+    ])))
+}
+
+fn text(preview: &Preview) -> Vec<String> {
+    preview_text(preview, &[], "rows")
+}
+
+#[test]
 fn the_preview_counts_each_kind_and_shows_a_change_as_marfa_holds_it_and_as_the_file_says_it() {
-    let lines = text(&previewed());
+    let mut preview = previewed();
+    preview.columns.push(super::show::Column {
+        header: "Notes".into(),
+        to: None,
+    });
+    let lines = text(&preview);
     assert_eq!(
         lines[0],
         "4 rows read: 1 new, 1 changed, 1 already as the file says, 1 refused."
     );
     let all = lines.join("\n");
-    assert!(all.contains("Notes left out"));
+    assert!(all.contains("Name to name, Notes left out"), "{all}");
     assert!(all.contains("price: in Marfa 12, from file 14"));
     assert!(all.contains("line 5"));
     assert!(all.contains("column \"Year\" reads as a date two ways"));
 }
 
 #[test]
+fn a_column_an_import_links_is_shown_going_to_its_links() {
+    let mut preview: Preview = typed(json!({
+        "counts": { "new": 1, "changed": 0, "unchanged": 0, "refused": 0 },
+        "columns": [{ "header": "Author", "to": null }, { "header": "Name", "to": "title" }],
+        "records": [{
+            "position": "line 2", "key": "1", "outcome": "new",
+            "links": [{ "header": "Author", "edge_type": "about", "named": "Austen", "action": "add", "to_id": "item-a" }],
+        }],
+        "link_counts": { "add": 1, "move": 0, "remove": 0 },
+    }));
+    let links = [("Author".to_string(), "about".to_string())];
+    let all = preview_text(&preview, &links, "items").join("\n");
+    assert!(all.contains("Author to links of type about"), "{all}");
+    assert!(
+        all.contains("Links: 1 to add, 0 to move, 0 to remove."),
+        "{all}"
+    );
+    assert!(
+        all.contains("    about: add a link to item-a, for \"Austen\""),
+        "{all}"
+    );
+    preview.link_counts = None;
+    let none = preview_text(&preview, &[], "items").join("\n");
+    assert!(!none.contains("Links:"), "{none}");
+}
+
+#[test]
+fn a_preview_the_server_lists_in_part_says_so_instead_of_promising_every_record() {
+    let records: Vec<Value> = (0..30)
+        .map(|n| json!({ "position": format!("line {}", n + 2), "key": null, "outcome": "refused", "reasons": ["bad"] }))
+        .collect();
+    let mut value = fake::preview(json!(records));
+    value["counts"]["refused"] = json!(5000);
+    value["records_total"] = json!(5000);
+    value["records_listed"] = json!(false);
+    let all = text(&typed(value.clone())).join("\n");
+    assert!(all.contains("Refused, and not saved (5000):"), "{all}");
+    assert!(
+        all.contains("and 4975 more; --json lists more of them"),
+        "{all}"
+    );
+    value["records_listed"] = json!(true);
+    value["counts"]["refused"] = json!(30);
+    value["records_total"] = json!(30);
+    let whole = text(&typed(value)).join("\n");
+    assert!(
+        whole.contains("and 5 more; --json lists every record"),
+        "{whole}"
+    );
+}
+
+#[test]
 fn stored_text_with_control_characters_never_reaches_the_terminal_raw() {
-    let preview = Preview {
-        records: vec![Previewed {
-            position: Position::Line(2),
-            key: Some("a\u{1b}[31mb".into()),
-            links: Vec::new(),
-            outcome: Outcome::Changed(vec![Change {
-                field: "name".into(),
-                current: json!("x\u{1b}[2Jy"),
-                file: json!("z"),
-            }]),
+    let preview: Preview = typed(json!({
+        "counts": { "new": 1, "changed": 1, "unchanged": 0, "refused": 0 },
+        "records": [{
+            "position": "line 2", "key": "a\u{1b}[31mb", "outcome": "changed",
+            "changes": [{ "field": "name", "in_marfa": "x\u{1b}[2Jy", "from_file": "z" }],
         }],
-        samples: vec![Sample {
-            position: Position::Line(3),
-            key: Some("k\u{1b}[1m".into()),
-            values: serde_json::from_value(json!({ "na\u{1b}[2Jme": "v\u{1b}[31m" })).unwrap(),
-        }],
-    };
+        "samples": [{ "position": "line 3", "key": "k\u{1b}[1m", "values": { "na\u{1b}[2Jme": "v\u{1b}[31m" } }],
+    }));
     assert!(!text(&preview).join("\n").contains('\u{1b}'));
 
     // A header a hint names is printed inside a command to copy: with a control
     // character in it, no command is offered, and nothing raw is printed.
-    let plan = Plan {
-        routing: Vec::new(),
-        new_table: None,
-        links: Vec::new(),
-        hints: vec![
-            ColumnHint {
-                header: "Due\u{1b}[2J".into(),
-                column: "due".into(),
-                layouts: vec!["DD/MM/YYYY".into()],
-            },
-            ColumnHint {
-                header: "Paid\u{202e}".into(),
-                column: "paid".into(),
-                layouts: vec!["DD/MM/YYYY".into(), "MM/DD/YYYY".into()],
-            },
-            ColumnHint {
-                header: "Sent".into(),
-                column: "sent".into(),
-                layouts: vec!["DD/MM/YYYY".into()],
-            },
+    let hinted: Preview = typed(json!({
+        "column_hints": [
+            { "header": "Due\u{1b}[2J", "column": "due", "date_layouts": ["DD/MM/YYYY"] },
+            { "header": "Paid\u{202e}", "column": "paid", "date_layouts": ["DD/MM/YYYY", "MM/DD/YYYY"] },
+            { "header": "Sent", "column": "sent", "date_layouts": ["DD/MM/YYYY"] },
         ],
-    };
-    let shown = preview_text(&Preview::default(), &plan, "rows").join("\n");
+    }));
+    let shown = text(&hinted).join("\n");
     assert!(
         !shown.contains('\u{1b}') && !shown.contains('\u{202e}'),
         "{shown:?}"
@@ -294,175 +334,14 @@ fn stored_text_with_control_characters_never_reaches_the_terminal_raw() {
 }
 
 #[test]
-fn the_report_names_each_batch_to_undo_and_each_changed_items_versions() {
-    let report = Report {
-        created: 2,
-        updated: 1,
-        undo: Undo {
-            row_batches: vec!["batch-1".into(), "batch-2".into()],
-            created_items: vec!["item-a".into()],
-            changed_items: vec![ItemVersions {
-                id: "item-b".into(),
-                before: Some(3),
-                after: Some(4),
-            }],
-            added_links: vec!["edge-a".into()],
-            moved_links: vec![MovedLink {
-                edge: "edge-b".into(),
-                from: "item-c".into(),
-                to: "item-d".into(),
-            }],
-            removed_links: vec![RemovedLink {
-                edge_type: "about".into(),
-                item: "item-e".into(),
-                to: "item-f".into(),
-            }],
-        },
-        refused: vec![Rejected {
-            position: Position::Row(9),
-            reasons: Vec::new(),
-        }],
-        ..Report::default()
-    };
-    let rows = report_text(
-        &report,
-        "rows",
-        &Undoing::Rows {
-            item: "it".into(),
-            table: "wines".into(),
-        },
-        None,
-    )
-    .join("\n");
-    assert!(
-        rows.contains("Saved 2 new rows and 1 changed row; 0 rows were already as the file says.")
-    );
-    assert!(rows.contains("marfa rows undo it wines batch-1"));
-    assert!(rows.contains("marfa rows undo it wines batch-2"));
-    assert!(rows.contains("item-b: version 3 to 4"));
-    assert!(rows.contains("item-a"));
-    assert!(rows.contains("Links added (1)"), "{rows}");
-    assert!(rows.contains("  edge-a"), "{rows}");
-    assert!(rows.contains("edge-b: item-c to item-d"), "{rows}");
-    assert!(rows.contains("item-e about item-f"), "{rows}");
-    assert!(rows.contains("row 9"));
-    let items = report_text(
-        &report,
-        "items",
-        &Undoing::Items {
-            type_id: "user.book".into(),
-            name: "books".into(),
-        },
-        None,
-    )
-    .join("\n");
-    assert!(!items.contains("marfa rows undo"));
-}
-
-#[test]
-fn the_json_report_says_whether_anything_was_sent() {
-    let report = Report {
-        not_attempted: 3,
-        ..Report::default()
-    };
-    let saved = report_json(&report, true, None);
-    let previewed = report_json(&report, false, None);
-    assert_ne!(saved, previewed);
-}
-
-#[test]
-fn a_long_list_of_created_items_names_the_source_bound_to_their_type() {
-    let report = Report {
-        undo: Undo {
-            created_items: (0..60).map(|n| format!("item-{n}")).collect(),
-            ..Undo::default()
-        },
-        ..Report::default()
-    };
-    let text = report_text(
-        &report,
-        "items",
-        &Undoing::Items {
-            type_id: "user.book".into(),
-            name: "books".into(),
-        },
-        None,
-    )
-    .join("\n");
-    assert!(
-        text.contains("has the source import:user.book/books"),
-        "{text}"
-    );
-}
-
-fn new_records(count: u64) -> Preview {
-    let value = |n: u64| json!(format!("value {n}"));
-    Preview {
-        records: (0..count)
-            .map(|n| Previewed {
-                position: Position::Line(n + 2),
-                key: None,
-                links: Vec::new(),
-                outcome: Outcome::New,
-            })
-            .collect(),
-        samples: (0..count.min(5))
-            .map(|n| Sample {
-                position: Position::Line(n + 2),
-                key: (n == 0).then(|| "first".to_string()),
-                values: (0..6)
-                    .map(|column| (format!("c{column}"), value(n)))
-                    .collect(),
-            })
-            .collect(),
-    }
-}
-
-fn plan_with(hints: Vec<ColumnHint>) -> Plan {
-    Plan {
-        routing: vec![("Due date".into(), Some("due_date".into()))],
-        new_table: None,
-        hints,
-        links: Vec::new(),
-    }
-}
-
-#[test]
-fn a_count_takes_the_singular_noun_at_one_and_the_plural_otherwise() {
-    assert_eq!(counted(0, "rows"), "0 rows");
-    assert_eq!(counted(1, "rows"), "1 row");
-    assert_eq!(counted(2, "items"), "2 items");
-    assert_eq!(qualified(1, "new", "items"), "1 new item");
-    assert_eq!(qualified(3, "changed", "rows"), "3 changed rows");
-    let one = Preview {
-        records: new_records(1).records,
-        samples: Vec::new(),
-    };
-    assert!(
-        text(&one)[0].starts_with("1 row read: 1 new,"),
-        "{:?}",
-        text(&one)
-    );
-}
-
-#[test]
 fn a_date_column_proposed_as_text_says_how_to_make_it_a_date_column() {
-    let one = ColumnHint {
-        header: "Due date".into(),
-        column: "due_date".into(),
-        layouts: vec!["DD/MM/YYYY".into()],
-    };
-    let two = ColumnHint {
-        header: "Seen".into(),
-        column: "seen".into(),
-        layouts: vec!["DD/MM/YYYY".into(), "MM/DD/YYYY".into()],
-    };
-    let lines = preview_text(
-        &new_records(1),
-        &plan_with(vec![one.clone(), two.clone()]),
-        "rows",
-    );
-    let all = lines.join("\n");
+    let preview: Preview = typed(json!({
+        "column_hints": [
+            { "header": "Due date", "column": "due_date", "date_layouts": ["DD/MM/YYYY"] },
+            { "header": "Seen", "column": "seen", "date_layouts": ["DD/MM/YYYY", "MM/DD/YYYY"] },
+        ],
+    }));
+    let all = text(&preview).join("\n");
     assert!(
         all.contains(
             "Due date looks like dates (DD/MM/YYYY): add --kind 'Due date'=date --date-format 'Due date'=DD/MM/YYYY to make it a date column."
@@ -475,26 +354,48 @@ fn a_date_column_proposed_as_text_says_how_to_make_it_a_date_column() {
         ),
         "{all}"
     );
-    let document = preview_json(&new_records(1), &plan_with(vec![one, two]));
-    assert_eq!(
-        document["column_hints"],
-        json!([
-            { "header": "Due date", "column": "due_date", "date_layouts": ["DD/MM/YYYY"] },
-            { "header": "Seen", "column": "seen", "date_layouts": ["DD/MM/YYYY", "MM/DD/YYYY"] },
-        ])
+    assert!(
+        !text(&Preview::default())
+            .join("\n")
+            .contains("looks like dates")
     );
-    let none = preview_text(&new_records(1), &plan_with(Vec::new()), "rows").join("\n");
-    assert!(!none.contains("looks like dates"));
-    assert_eq!(
-        preview_json(&new_records(1), &plan_with(Vec::new()))["column_hints"],
-        json!([])
+}
+
+fn new_records(count: usize) -> Preview {
+    let records: Vec<Value> = (0..count)
+        .map(|n| json!({ "position": format!("line {}", n + 2), "key": null, "outcome": "new" }))
+        .collect();
+    let mut value = fake::preview(json!(records));
+    value["samples"] = (0..count.min(5))
+        .map(|n| {
+            let values: serde_json::Map<String, Value> = (0..6)
+                .map(|column| (format!("c{column}"), json!(format!("value {n}"))))
+                .collect();
+            json!({ "position": format!("line {}", n + 2), "key": (n == 0).then_some("first"), "values": values })
+        })
+        .collect();
+    typed(value)
+}
+
+#[test]
+fn a_count_takes_the_singular_noun_at_one_and_the_plural_otherwise() {
+    assert_eq!(counted(0, "rows"), "0 rows");
+    assert_eq!(counted(1, "rows"), "1 row");
+    assert_eq!(counted(2, "items"), "2 items");
+    assert_eq!(qualified(1, "new", "items"), "1 new item");
+    assert_eq!(qualified(3, "changed", "rows"), "3 changed rows");
+    let mut one = new_records(1);
+    one.samples.clear();
+    assert!(
+        text(&one)[0].starts_with("1 row read: 1 new,"),
+        "{:?}",
+        text(&one)
     );
 }
 
 #[test]
 fn the_preview_shows_up_to_five_new_records_with_their_values_and_says_how_many_more() {
-    let few = preview_text(&new_records(2), &plan_with(Vec::new()), "rows");
-    let all = few.join("\n");
+    let all = text(&new_records(2)).join("\n");
     assert!(
         all.contains("To be added (2), with the values the file gives:"),
         "{all}"
@@ -506,7 +407,7 @@ fn the_preview_shows_up_to_five_new_records_with_their_values_and_says_how_many_
     assert!(all.contains("line 3: c0 \"value 1\""), "{all}");
     assert!(!all.contains("--json lists every record"), "{all}");
 
-    let many = preview_text(&new_records(8), &plan_with(Vec::new()), "rows").join("\n");
+    let many = text(&new_records(8)).join("\n");
     assert!(
         many.contains("To be added (8), the first 5 with the values the file gives:"),
         "{many}"
@@ -517,83 +418,134 @@ fn the_preview_shows_up_to_five_new_records_with_their_values_and_says_how_many_
         many.contains("and 3 more; --json lists every record"),
         "{many}"
     );
+    assert!(!text(&previewed()).join("\n").contains("To be added"));
+}
 
-    let none = preview_text(&previewed(), &plan_with(Vec::new()), "rows").join("\n");
-    assert!(!none.contains("To be added"), "{none}");
+fn rows_undoing() -> Undoing {
+    Undoing::Rows {
+        item: "it".into(),
+        table: "wines".into(),
+    }
+}
 
-    let document = preview_json(&new_records(8), &plan_with(Vec::new()));
-    let samples = document["samples"].as_array().unwrap();
-    assert_eq!(samples.len(), 5);
-    assert_eq!(samples[0]["position"], "line 2");
-    assert_eq!(samples[0]["key"], "first");
-    assert_eq!(samples[0]["values"]["c5"], "value 0");
+fn books_undoing() -> Undoing {
+    Undoing::Items {
+        type_id: "user.book".into(),
+        name: "books".into(),
+    }
+}
+
+#[test]
+fn the_report_names_each_batch_to_undo_and_each_changed_items_versions() {
+    let report: Report = typed(fake::report(json!({
+        "created": 2,
+        "updated": 1,
+        "refused": [{ "position": "row 9", "reasons": [] }],
+        "undo": {
+            "row_batches": ["batch-1", "batch-2"],
+            "created_items": ["item-a"],
+            "changed_items": [{ "id": "item-b", "version_before": 3, "version_after": 4 }],
+            "added_links": ["edge-a"],
+            "moved_links": [{ "edge_id": "edge-b", "from_to_id": "item-c", "to_id": "item-d" }],
+            "removed_links": [{ "edge_type": "about", "from_id": "item-e", "to_id": "item-f" }],
+        },
+        "totals": { "refused": 1 },
+    })));
+    let rows = report_text(&report, "rows", &rows_undoing(), None).join("\n");
+    assert!(
+        rows.contains("Saved 2 new rows and 1 changed row; 0 rows were already as the file says.")
+    );
+    assert!(rows.contains("marfa rows undo it wines batch-1"));
+    assert!(rows.contains("marfa rows undo it wines batch-2"));
+    assert!(rows.contains("item-b: version 3 to 4"));
+    assert!(rows.contains("item-a"));
+    assert!(rows.contains("Links added (1)"), "{rows}");
+    assert!(rows.contains("  edge-a"), "{rows}");
+    assert!(rows.contains("edge-b: item-c to item-d"), "{rows}");
+    assert!(rows.contains("item-e about item-f"), "{rows}");
+    assert!(rows.contains("row 9"));
+    let items = report_text(&report, "items", &books_undoing(), None).join("\n");
+    assert!(!items.contains("marfa rows undo"));
+}
+
+#[test]
+fn a_report_counts_what_the_server_left_off_its_lists() {
+    let marks: Vec<Value> = (0..3)
+        .map(|n| json!({ "position": format!("line {n}"), "key": null, "note": "refused" }))
+        .collect();
+    let report: Report = typed(fake::report(json!({
+        "failed": marks,
+        "totals": { "failed": 1200 },
+    })));
+    let text = report_text(&report, "rows", &rows_undoing(), None).join("\n");
+    assert!(
+        text.contains("Refused by Marfa when sent (1200):"),
+        "{text}"
+    );
+    assert!(
+        text.contains("and 1197 more; --json lists more of them"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_long_list_of_created_items_names_the_source_bound_to_their_type() {
+    let created: Vec<String> = (0..60).map(|n| format!("item-{n}")).collect();
+    let report: Report = typed(fake::report(
+        json!({ "undo": { "created_items": created } }),
+    ));
+    let text = report_text(&report, "items", &books_undoing(), None).join("\n");
+    assert!(
+        text.contains("has the source import:user.book/books"),
+        "{text}"
+    );
 }
 
 #[test]
 fn the_ids_of_what_an_import_made_are_listed_one_to_a_line_up_to_fifty() {
-    let report = Report {
-        undo: Undo {
-            created_items: (0..60).map(|n| format!("item-{n}")).collect(),
-            changed_items: (0..51)
-                .map(|n| ItemVersions {
-                    id: format!("changed-{n}"),
-                    before: Some(1),
-                    after: Some(2),
-                })
-                .collect(),
-            row_batches: (0..51).map(|n| format!("batch-{n}")).collect(),
-            ..Undo::default()
-        },
-        ..Report::default()
-    };
-    let items = report_text(
-        &report,
-        "items",
-        &Undoing::Items {
-            type_id: "user.book".into(),
-            name: "books".into(),
-        },
-        None,
-    );
+    let changed: Vec<Value> = (0..51)
+        .map(|n| json!({ "id": format!("changed-{n}"), "version_before": 1, "version_after": 2 }))
+        .collect();
+    let report: Report = typed(fake::report(json!({ "undo": {
+        "created_items": (0..60).map(|n| format!("item-{n}")).collect::<Vec<_>>(),
+        "changed_items": changed,
+        "row_batches": (0..51).map(|n| format!("batch-{n}")).collect::<Vec<_>>(),
+    } })));
+    let items = report_text(&report, "items", &books_undoing(), None);
     assert!(items.contains(&"  item-0".to_string()), "{items:?}");
     assert!(items.contains(&"  item-49".to_string()), "{items:?}");
     assert!(!items.contains(&"  item-50".to_string()), "{items:?}");
-    assert!(items.iter().all(|line| !line.contains("item-0 item-1")));
     assert!(items.contains(&"  and 10 more; --json lists every id".to_string()));
     assert!(items.iter().any(|line| line.starts_with("  changed-49:")));
     assert!(!items.iter().any(|line| line.starts_with("  changed-50:")));
     assert!(items.contains(&"  and 1 more; --json lists every id".to_string()));
-    let rows = report_text(
-        &report,
-        "rows",
-        &Undoing::Rows {
-            item: "it".into(),
-            table: "wines".into(),
-        },
-        None,
-    );
+    let rows = report_text(&report, "rows", &rows_undoing(), None);
     assert!(rows.contains(&"  marfa rows undo it wines batch-49".to_string()));
     assert!(!rows.contains(&"  marfa rows undo it wines batch-50".to_string()));
     assert!(rows.contains(&"  and 1 more; --json lists every batch".to_string()));
 }
 
-fn flags(words: &[&str]) -> super::args::ImportArgs {
-    #[derive(clap::Parser)]
-    struct Words {
-        #[command(flatten)]
-        args: super::args::ImportArgs,
-    }
-    let mut line = vec!["import"];
-    line.extend_from_slice(words);
-    Words::try_parse_from(line).unwrap().args
+fn stopped_after_saving() -> Report {
+    typed(fake::report(json!({
+        "created": 3,
+        "not_attempted": 4,
+        "complete": false,
+        "stopped": "Canceled. What was saved before then stands, and the rest was not sent.",
+    })))
 }
 
-fn stopped_after_saving() -> Report {
+fn unsent() -> Report {
+    typed(fake::report(json!({
+        "not_attempted": 5,
+        "complete": false,
+        "stopped": "Canceled.",
+    })))
+}
+
+fn with_table(report: Report, table: &str) -> Report {
     Report {
-        created: 3,
-        not_attempted: 4,
-        stopped: Some("Stopped by Ctrl-C.".into()),
-        ..Report::default()
+        table: Some(table.into()),
+        ..report
     }
 }
 
@@ -609,10 +561,6 @@ fn keyed() -> Rerun {
         keyed: true,
         ..Rerun::default()
     }
-}
-
-fn unkeyed() -> Rerun {
-    Rerun::default()
 }
 
 fn rows_place() -> Place {
@@ -668,31 +616,24 @@ fn a_stopped_import_that_holds_a_key_prints_the_command_that_finishes_it() {
         )
     );
 
+    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, &keyed());
     let lines = report_text(
         &stopped_after_saving(),
         "rows",
-        &Undoing::Rows {
-            item: "it".into(),
-            table: "wines".into(),
-        },
-        Some(&finishing(&stopped_after_saving(), &rows_place(), &given, &keyed()).unwrap()),
+        &rows_undoing(),
+        finish.as_ref(),
     );
-    let last = lines.last().unwrap();
     assert!(
-        last.starts_with("  marfa rows import it wines books.csv"),
+        lines
+            .last()
+            .unwrap()
+            .starts_with("  marfa rows import it wines books.csv"),
         "{lines:?}"
     );
-    let document = report_json(
-        &stopped_after_saving(),
-        true,
-        finishing(&stopped_after_saving(), &rows_place(), &given, &keyed()).as_ref(),
-    );
+    let document = report_json(&fake::report(json!({})), finish.as_ref());
     assert_eq!(
         document["finish"]["command"].as_str(),
-        finishing(&stopped_after_saving(), &rows_place(), &given, &keyed())
-            .unwrap()
-            .command
-            .as_deref()
+        finish.unwrap().command.as_deref()
     );
     assert!(document["finish"]["note"].is_string());
 }
@@ -705,7 +646,8 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
         file: "wine.csv",
         flags: &args,
     };
-    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, &unkeyed()).unwrap();
+    let unkeyed = Rerun::default();
+    let finish = finishing(&stopped_after_saving(), &rows_place(), &given, &unkeyed).unwrap();
     assert_eq!(finish.command, None);
     assert!(
         finish.note.contains("would add them again"),
@@ -714,11 +656,8 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
     );
     assert!(finish.note.contains("--match-key"), "{}", finish.note);
 
-    let made = Report {
-        table: Some("table-1".into()),
-        ..stopped_after_saving()
-    };
-    let finish = finishing(&made, &new_place(), &given, &unkeyed()).unwrap();
+    let made = with_table(stopped_after_saving(), "table-1");
+    let finish = finishing(&made, &new_place(), &given, &unkeyed).unwrap();
     assert_eq!(finish.command, None);
     assert!(
         finish.note.contains("marfa items trash table-1"),
@@ -727,12 +666,7 @@ fn a_stopped_import_with_rows_saved_and_no_key_says_a_second_run_would_add_them_
     );
 
     // Nothing saved and no key: the same command is safe to run again.
-    let unsent = Report {
-        not_attempted: 2,
-        stopped: Some("Stopped by Ctrl-C.".into()),
-        ..Report::default()
-    };
-    let finish = finishing(&unsent, &rows_place(), &given, &unkeyed()).unwrap();
+    let finish = finishing(&unsent(), &rows_place(), &given, &unkeyed).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some("marfa rows import it wines wine.csv")
@@ -752,22 +686,13 @@ fn a_new_table_that_was_made_is_finished_against_that_table_and_one_that_was_not
         file: "wine.csv",
         flags: &args,
     };
-    let made = Report {
-        table: Some("table-1".into()),
-        ..stopped_after_saving()
-    };
+    let made = with_table(stopped_after_saving(), "table-1");
     let finish = finishing(&made, &new_place(), &given, &keyed()).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some("marfa rows import table-1 table wine.csv --match-key Name")
     );
-    // Known not made: the whole command is printed, so it can be run again.
-    let unmade = Report {
-        stopped: Some("Stopped by Ctrl-C.".into()),
-        not_attempted: 5,
-        ..Report::default()
-    };
-    let finish = finishing(&unmade, &new_place(), &given, &keyed()).unwrap();
+    let finish = finishing(&unsent(), &new_place(), &given, &keyed()).unwrap();
     assert_eq!(
         finish.command.as_deref(),
         Some(
@@ -787,9 +712,7 @@ fn a_table_that_may_have_been_made_is_checked_before_any_command_is_offered() {
     };
     let maybe = Report {
         table_maybe: Some("table-9".into()),
-        stopped: Some("No answer came when the table was made.".into()),
-        not_attempted: 5,
-        ..Report::default()
+        ..unsent()
     };
     let finish = finishing(&maybe, &new_place(), &given, &keyed()).unwrap();
     assert_eq!(finish.command, None);
@@ -814,10 +737,7 @@ fn a_new_table_keyed_by_its_id_column_is_started_again_not_run_into_the_table() 
         id_keyed: true,
         ..Rerun::default()
     };
-    let made = Report {
-        table: Some("table-1".into()),
-        ..stopped_after_saving()
-    };
+    let made = with_table(stopped_after_saving(), "table-1");
     let finish = finishing(&made, &new_place(), &given, &by_id).unwrap();
     assert_eq!(finish.command, None);
     assert!(
@@ -827,12 +747,7 @@ fn a_new_table_keyed_by_its_id_column_is_started_again_not_run_into_the_table() 
     );
     assert!(finish.note.contains("same command"), "{}", finish.note);
 
-    let empty = Report {
-        table: Some("table-1".into()),
-        not_attempted: 3,
-        stopped: Some("Stopped by Ctrl-C.".into()),
-        ..Report::default()
-    };
+    let empty = with_table(unsent(), "table-1");
     let finish = finishing(&empty, &new_place(), &given, &by_id).unwrap();
     assert_eq!(finish.command, None);
     assert!(!finish.note.contains("commands above"), "{}", finish.note);
@@ -851,10 +766,7 @@ fn a_new_table_run_against_the_table_names_the_columns_the_first_run_made() {
         file: "wine.csv",
         flags: &args,
     };
-    let made = Report {
-        table: Some("table-1".into()),
-        ..stopped_after_saving()
-    };
+    let made = with_table(stopped_after_saving(), "table-1");
     let rerun = Rerun {
         keyed: true,
         maps: vec![("A very long header".into(), "a_very_long_header".into())],
@@ -868,12 +780,7 @@ fn a_new_table_run_against_the_table_names_the_columns_the_first_run_made() {
         )
     );
     // The run from the start makes the columns the same way, so it needs none.
-    let unmade = Report {
-        stopped: Some("Stopped by Ctrl-C.".into()),
-        not_attempted: 5,
-        ..Report::default()
-    };
-    let finish = finishing(&unmade, &new_place(), &given, &rerun).unwrap();
+    let finish = finishing(&unsent(), &new_place(), &given, &rerun).unwrap();
     assert!(
         !finish.command.unwrap().contains("--map"),
         "{}",
@@ -893,38 +800,49 @@ fn a_new_table_run_against_the_table_names_the_columns_the_first_run_made() {
 
 #[test]
 fn a_rerun_names_a_header_the_table_would_not_find_and_leaves_the_rest() {
-    use marfa_transfer::read::{ReadOptions, read};
-    use marfa_transfer::{Import, Options, Target};
-    let sheet = |text: &str| read(text.as_bytes(), Format::Csv, &ReadOptions::default()).unwrap();
-    let new_table = || Target::NewTable { title: "T".into() };
     let long = "x".repeat(120);
-
+    let short_name = "x".repeat(64);
     // A header past 100 characters is cut in its label, so only its name
     // finds the column; a header that folds to another's name keeps its label.
-    let import = Import::new(
-        sheet(&format!("Name,Order date,{long},a b,A-B\n1,2,3,4,5\n")),
-        new_table(),
-        Options::default(),
-    )
-    .unwrap();
-    let maps = rerun_maps(&import, &flags(&[]));
+    let preview: Preview = typed(json!({
+        "columns": [
+            { "header": "Name", "to": "name" },
+            { "header": "Order date", "to": "order_date" },
+            { "header": long, "to": short_name },
+            { "header": "a b", "to": "a_b" },
+            { "header": "A-B", "to": "a_b_2" },
+        ],
+        "new_table": { "title": "T", "columns": [
+            "name (integer)", "order_date (integer)", format!("{short_name} (integer)"),
+            "a_b (integer)", "a_b_2 (integer)",
+        ] },
+    }));
+    let maps = rerun_maps(&preview, &flags(&[]));
     let named: Vec<&str> = maps.iter().map(|(header, _)| header.as_str()).collect();
     assert_eq!(named, [long.as_str()], "{maps:?}");
     assert_eq!(maps[0].1.len(), 64);
 
-    let import = Import::new(
-        sheet("Name,Year\n1,2\n"),
-        new_table(),
-        Options {
-            map: [("Name".to_string(), "wine_name".to_string())].into(),
-            ..Options::default()
-        },
-    )
-    .unwrap();
+    let preview: Preview = typed(json!({
+        "columns": [{ "header": "Name", "to": "wine_name" }, { "header": "Year", "to": "year" }],
+        "new_table": { "title": "T", "columns": ["wine_name (string)", "year (integer)"] },
+    }));
     assert_eq!(
-        rerun_maps(&import, &flags(&["--map", "Name=wine_name"])),
+        rerun_maps(&preview, &flags(&["--map", "Name=wine_name"])),
         [("Name".to_string(), "wine_name".to_string())]
     );
+}
+
+#[test]
+fn a_rerun_is_keyed_by_a_match_flag_or_a_column_sent_to_id() {
+    let by_id: Preview = typed(json!({ "columns": [{ "header": "id", "to": "id" }] }));
+    let plain: Preview = typed(json!({ "columns": [{ "header": "Name", "to": "name" }] }));
+    assert!(Rerun::of(&by_id, &rows_place(), &flags(&[])).keyed);
+    assert!(!Rerun::of(&plain, &rows_place(), &flags(&[])).keyed);
+    assert!(Rerun::of(&plain, &rows_place(), &flags(&["--match-key", "Name"])).keyed);
+    let new_by_id = Rerun::of(&by_id, &new_place(), &flags(&[]));
+    assert!(new_by_id.id_keyed && !new_by_id.keyed);
+    let new_keyed = Rerun::of(&by_id, &new_place(), &flags(&["--match-key", "Name"]));
+    assert!(new_keyed.keyed && !new_keyed.id_keyed);
 }
 
 #[test]
@@ -935,216 +853,269 @@ fn a_record_marfa_refused_or_left_unsettled_leaves_a_finishing_command_and_a_com
         file: "wine.csv",
         flags: &args,
     };
-    let mark = || Mark {
-        position: Position::Line(2),
-        key: Some("Alba".into()),
-        note: "refused".into(),
-    };
-    let failed = Report {
-        failed: vec![mark()],
-        ..Report::default()
-    };
-    let unsettled = Report {
-        unsettled: vec![mark()],
-        ..Report::default()
-    };
+    let mark = json!([{ "position": "line 2", "key": "Alba", "note": "refused" }]);
+    let failed: Report = typed(fake::report(
+        json!({ "failed": mark, "totals": { "failed": 1 } }),
+    ));
+    let unsettled: Report = typed(fake::report(
+        json!({ "unsettled": mark, "totals": { "unsettled": 1 } }),
+    ));
     for report in [&failed, &unsettled] {
         assert!(finishing(report, &rows_place(), &given, &keyed()).is_some());
     }
-    let done = Report {
-        created: 2,
-        ..Report::default()
-    };
+    let done: Report = typed(fake::report(json!({ "created": 2 })));
     assert!(finishing(&done, &rows_place(), &given, &keyed()).is_none());
-    let lines = report_text(
-        &done,
-        "rows",
-        &Undoing::Rows {
-            item: "it".into(),
-            table: "wines".into(),
-        },
-        None,
-    );
+    let lines = report_text(&done, "rows", &rows_undoing(), None);
     assert!(!lines.iter().any(|line| line.contains("marfa rows import")));
-    assert!(report_json(&done, true, None)["finish"].is_null());
-}
-
-mod preview_exit {
-    use marfa_transfer::read::{Format, ReadOptions, read};
-    use marfa_transfer::{Options, Target};
-    use serde_json::json;
-
-    use super::super::standing::{Stand, TABLE, TABLE_ITEM};
-    use super::super::{Given, Place, import};
-    use super::flags;
-    use crate::error::Exit;
-    use crate::output::Printer;
-    use crate::remote::{Named, Remote};
-
-    fn previewed_as(stand: &Stand, text: &str) -> Exit {
-        let remote = Remote::resolve(&Named {
-            url: Some(stand.url.clone()),
-            key: Some("marfa_k1_example".into()),
-            profile: None,
-        })
-        .expect("the stand-in resolves");
-        let sheet = read(text.as_bytes(), Format::Csv, &ReadOptions::default()).unwrap();
-        let columns = json!({
-            "name": { "type": "string", "label": "Name", "required": true },
-            "vintage": { "type": "integer", "label": "Vintage" },
-        });
-        let target = Target::Rows {
-            item: TABLE_ITEM.into(),
-            table: TABLE.into(),
-            columns: columns.as_object().unwrap().clone(),
-        };
-        let options = Options {
-            name: "cellar".into(),
-            key: Some("name".into()),
-            ..Options::default()
-        };
-        let args = flags(&["--preview"]);
-        let given = Given {
-            links: &[],
-            file: "cellar.csv",
-            flags: &args,
-        };
-        let place = Place::Rows {
-            item: TABLE_ITEM.into(),
-            table: TABLE.into(),
-        };
-        import(
-            sheet,
-            target,
-            options,
-            place,
-            &given,
-            &remote,
-            &Printer { json: false },
-        )
-        .expect("the preview ends")
-    }
-
-    #[test]
-    fn a_preview_exits_1_when_a_record_is_refused_and_0_when_none_is() {
-        let stand = Stand::start();
-        assert_eq!(
-            previewed_as(&stand, "name,vintage\nAlba,2019\nBruno,not a year\n"),
-            Exit::Refused
-        );
-        assert_eq!(
-            previewed_as(&stand, "name,vintage\nAlba,2019\n"),
-            Exit::Done
-        );
-        stand.with_server(|server| assert!(server.rows.is_empty()));
-    }
+    assert!(report_json(&fake::report(json!({})), None)["finish"].is_null());
 }
 
 mod driving {
-    use marfa_transfer::read::{Format, ReadOptions, read};
-    use marfa_transfer::{Import, Machine, Options, Target};
-    use serde_json::json;
+    use super::*;
 
-    use super::super::drive::{Ended, run};
-    use super::super::standing::{Stand, TABLE, TABLE_ITEM};
-    use crate::error::CliError;
-    use crate::remote::{Named, Remote};
-
-    fn remote(stand: &Stand) -> Remote {
-        Remote::resolve(&Named {
-            url: Some(stand.url.clone()),
-            key: Some("marfa_k1_example".into()),
-            profile: None,
-        })
-        .expect("the stand-in resolves")
+    fn folder() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
-    fn machine(text: &str) -> Machine {
-        let sheet = read(text.as_bytes(), Format::Csv, &ReadOptions::default()).unwrap();
-        let columns = json!({
-            "name": { "type": "string", "label": "Name", "required": true },
-            "vintage": { "type": "integer", "label": "Vintage" },
-        });
-        let target = Target::Rows {
-            item: TABLE_ITEM.into(),
-            table: TABLE.into(),
-            columns: columns.as_object().unwrap().clone(),
-        };
-        let options = Options {
-            name: "cellar".into(),
-            key: Some("name".into()),
-            ..Options::default()
-        };
-        Machine::new(Import::new(sheet, target, options).unwrap(), false)
+    fn csv(dir: &tempfile::TempDir) -> String {
+        let path = dir.path().join("wines.csv");
+        std::fs::write(&path, "Name\nAlba\nBruno\n").unwrap();
+        path.display().to_string()
     }
 
-    fn import(stand: &Stand, text: &str) -> Ended {
-        let remote = remote(stand);
-        let mut machine = machine(text);
-        let first = machine.start();
-        let Ended::Finished(_) = run(&mut machine, first, &remote, false, &mut |_| {}) else {
-            panic!("the preview did not finish");
-        };
-        let step = machine.confirm();
-        run(&mut machine, step, &remote, true, &mut |_| {})
+    fn run(fake: &Fake, words: &[&str]) -> Result<Exit, CliError> {
+        let mut line = vec!["marfa", "--json", "--url", &fake.url, "--key", "marfa_k1_x"];
+        line.extend_from_slice(words);
+        crate::run(crate::Cli::try_parse_from(line).unwrap())
+    }
+
+    fn import(fake: &Fake, file: &str, extra: &[&str]) -> Result<Exit, CliError> {
+        let mut words = vec!["rows", "import", "it", "wines", file];
+        words.extend_from_slice(extra);
+        run(fake, &words)
+    }
+
+    fn two_new() -> Value {
+        fake::preview(json!([
+            { "position": "line 2", "key": null, "outcome": "new" },
+            { "position": "line 3", "key": null, "outcome": "new" },
+        ]))
     }
 
     #[test]
-    fn a_write_the_key_is_refused_is_recorded_as_refused_and_ends_the_run_with_the_error() {
-        for status in [401, 403] {
-            let stand = Stand::start();
-            stand.refuse_writes(status);
-            let Ended::Failed(report, error) =
-                import(&stand, "name,vintage\nAlba,2019\nBruno,2020\n")
-            else {
-                panic!("a {status} on a write did not end the run with an error");
-            };
-            assert!(
-                matches!(&error, CliError::Refused { status: found, .. } if *found == status),
-                "{error:?}"
-            );
-            assert_eq!(report.failed.len(), 2, "{status}: {:?}", report.failed);
-            assert!(
-                report.unsettled.is_empty(),
-                "{status}: {:?}",
-                report.unsettled
-            );
-            stand.with_server(|server| assert!(server.rows.is_empty()));
-        }
-    }
-}
+    fn a_preview_cancels_the_transfer_and_exits_1_only_when_a_record_is_refused() {
+        let dir = folder();
+        let file = csv(&dir);
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            ..Script::default()
+        });
+        assert_eq!(import(&fake, &file, &["--preview"]).unwrap(), Exit::Done);
+        assert_eq!(fake.phase(), "canceled");
+        assert_eq!(fake.said("POST", "/confirm"), 0);
+        let start = fake
+            .asked()
+            .into_iter()
+            .find(|request| request.path() == "/transfers")
+            .unwrap();
+        let body: Value = serde_json::from_str(&start.body).unwrap();
+        assert_eq!(
+            body,
+            json!({ "import": { "blob": fake::HASH, "format": "csv", "item": "it", "table": "wines" } })
+        );
+        assert!(start.header("idempotency-key").is_some());
 
-#[test]
-fn a_sheet_for_a_text_file_and_an_encoding_for_a_workbook_are_usage_errors() {
-    #[derive(clap::Parser)]
-    struct Words {
-        #[command(flatten)]
-        args: super::args::ImportArgs,
+        let refused = Fake::start(Script {
+            preview: fake::preview(json!([
+                { "position": "line 2", "key": null, "outcome": "refused", "reasons": ["bad"] },
+            ])),
+            ..Script::default()
+        });
+        assert_eq!(
+            import(&refused, &file, &["--preview"]).unwrap(),
+            Exit::Refused
+        );
+        assert_eq!(refused.phase(), "canceled");
     }
-    let read = |flag: &str, value: &str, file: &str| {
-        let words = Words::try_parse_from(["import", flag, value]).unwrap();
-        words.args.sheet(std::path::Path::new(file))
-    };
-    for (flag, value, file) in [
-        ("--sheet", "Sheet1", "wines.csv"),
-        ("--sheet", "Sheet1", "wines.json"),
-        ("--encoding", "windows-1252", "wines.xlsx"),
-    ] {
-        let error = read(flag, value, file).expect_err("the file is not there to read");
+
+    #[test]
+    fn yes_confirms_the_preview_and_a_complete_report_exits_0() {
+        let dir = folder();
+        let file = csv(&dir);
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            writing: 2,
+            report: fake::report(json!({ "created": 2, "undo": { "row_batches": ["b1"] } })),
+            ..Script::default()
+        });
+        assert_eq!(import(&fake, &file, &["--yes"]).unwrap(), Exit::Done);
+        assert_eq!(fake.phase(), "completed");
+        assert_eq!(fake.said("POST", "/confirm"), 1);
+        assert_eq!(fake.said("POST", "/cancel"), 0);
+    }
+
+    #[test]
+    fn without_yes_and_with_no_terminal_nothing_is_saved_and_the_preview_is_canceled() {
+        let dir = folder();
+        let file = csv(&dir);
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            ..Script::default()
+        });
+        let error = import(&fake, &file, &[]).unwrap_err();
+        assert!(matches!(error, CliError::Usage(_)), "{error:?}");
+        assert_eq!(fake.phase(), "canceled");
+        assert_eq!(fake.said("POST", "/confirm"), 0);
+    }
+
+    #[test]
+    fn a_record_refused_when_written_exits_1() {
+        let dir = folder();
+        let file = csv(&dir);
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            report: fake::report(json!({
+                "created": 1,
+                "complete": false,
+                "failed": [{ "position": "line 3", "key": null, "note": "refused" }],
+                "totals": { "failed": 1 },
+            })),
+            ..Script::default()
+        });
+        assert_eq!(import(&fake, &file, &["--yes"]).unwrap(), Exit::Refused);
+    }
+
+    #[test]
+    fn a_transfer_that_fails_names_its_code_and_message() {
+        let dir = folder();
+        let file = csv(&dir);
+        let error = json!({ "code": "sheet_needed", "message": "The workbook has several sheets. Name one." });
+        let reading = Fake::start(Script {
+            fail_reading: true,
+            error: Some(error.clone()),
+            ..Script::default()
+        });
+        let refused = import(&reading, &file, &["--yes"]).unwrap_err();
+        assert_eq!(refused.exit(), Exit::Refused);
+        let said = refused.to_string();
         assert!(
-            matches!(&error, CliError::Usage(message) if message.contains(flag)),
-            "{flag} for {file}: {error:?}"
+            said.contains("sheet_needed") && said.contains("several sheets"),
+            "{said}"
+        );
+
+        let writing = Fake::start(Script {
+            preview: two_new(),
+            end: "failed",
+            error: Some(json!({ "code": "transfer_stopped", "message": "The import stopped." })),
+            report: fake::report(json!({ "created": 1, "complete": false, "not_attempted": 1 })),
+            ..Script::default()
+        });
+        let refused = import(&writing, &file, &["--yes"]).unwrap_err();
+        assert_eq!(refused.exit(), Exit::Refused);
+        assert!(
+            refused.to_string().contains("transfer_stopped"),
+            "{refused}"
         );
     }
-    // The witness: the same flags with a file they fit get as far as reading it.
-    for (flag, value, file) in [
-        ("--sheet", "Sheet1", "wines.xlsx"),
-        ("--encoding", "windows-1252", "wines.csv"),
-    ] {
-        let error = read(flag, value, file).expect_err("the file is not there to read");
-        assert!(
-            matches!(&error, CliError::Invalid(message) if message.contains("cannot read")),
-            "{flag} for {file}: {error:?}"
+
+    #[test]
+    fn a_read_of_the_transfer_that_drops_is_sent_again_and_the_start_is_not() {
+        let dir = folder();
+        let file = csv(&dir);
+        let fake = Fake::start(Script {
+            preview: two_new(),
+            drop_read: Some(2),
+            report: fake::report(json!({ "created": 2 })),
+            ..Script::default()
+        });
+        assert_eq!(import(&fake, &file, &["--yes"]).unwrap(), Exit::Done);
+        assert_eq!(fake.said("POST", "/transfers"), 1);
+        assert_eq!(fake.said("POST", "/confirm"), 1);
+    }
+
+    fn export_fake(file: &[u8], cut: bool) -> Fake {
+        Fake::start(Script {
+            report: fake::export_report(json!({ "records": 2, "size_bytes": file.len() })),
+            file: file.to_vec(),
+            cut_file: cut,
+            ..Script::default()
+        })
+    }
+
+    #[test]
+    fn an_export_to_a_file_replaces_what_was_there_once_the_whole_file_arrived() {
+        let dir = folder();
+        let path = dir.path().join("out.csv");
+        std::fs::write(&path, "before\n").unwrap();
+        let output = path.display().to_string();
+        let words = ["rows", "export", "it", "wines", "--output", &output];
+
+        let cut = export_fake(b"name\nAlba\nBruno\n", true);
+        assert!(run(&cut, &words).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before\n");
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "a partial file was left behind");
+
+        let whole = export_fake(b"name\nAlba\nBruno\n", false);
+        run(&whole, &words).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "name\nAlba\nBruno\n"
         );
+        let start = whole
+            .asked()
+            .into_iter()
+            .find(|request| request.path() == "/transfers")
+            .unwrap();
+        let body: Value = serde_json::from_str(&start.body).unwrap();
+        assert_eq!(
+            body,
+            json!({ "export": { "format": "csv", "item": "it", "table": "wines" } })
+        );
+    }
+
+    #[test]
+    fn an_export_to_standard_output_fetches_the_finished_file() {
+        let fake = export_fake(b"name\nAlba\n", false);
+        run(
+            &fake,
+            &[
+                "items",
+                "export",
+                "--type",
+                "user.book",
+                "--format",
+                "jsonl",
+            ],
+        )
+        .unwrap();
+        assert_eq!(fake.said("GET", "/file"), 1);
+        let start = fake
+            .asked()
+            .into_iter()
+            .find(|request| request.path() == "/transfers")
+            .unwrap();
+        let body: Value = serde_json::from_str(&start.body).unwrap();
+        assert_eq!(
+            body,
+            json!({ "export": { "format": "jsonl", "type": "user.book" } })
+        );
+    }
+
+    #[test]
+    fn an_export_that_fails_names_its_error_and_fetches_no_file() {
+        let fake = Fake::start(Script {
+            end: "failed",
+            error: Some(
+                json!({ "code": "invalid_export", "message": "The items are of more than one type: a (1), b (1). Name the one to export, and nothing was written." }),
+            ),
+            report: fake::export_report(
+                json!({ "complete": false, "stopped": "x", "size_bytes": null }),
+            ),
+            ..Script::default()
+        });
+        let error = run(&fake, &["items", "export", "--filter", "a=1"]).unwrap_err();
+        assert!(error.to_string().contains("more than one type"), "{error}");
+        assert_eq!(fake.said("GET", "/file"), 0);
     }
 }

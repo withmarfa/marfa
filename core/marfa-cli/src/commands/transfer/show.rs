@@ -1,7 +1,7 @@
-use marfa_transfer::{
-    ColumnHint, LinkAction, LinkChange, LinkCounts, Outcome, Preview, Report, Sample,
-};
-use serde_json::{Value, json};
+//! The preview and the report a transfer's server answers, as a person reads them.
+
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 use crate::output::printable;
 
@@ -9,6 +9,220 @@ const LISTED: usize = 25;
 const LISTED_IDS: usize = 50;
 const SAMPLE_VALUES: usize = 4;
 const VALUE_WIDTH: usize = 60;
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct Counts {
+    pub new: usize,
+    pub changed: usize,
+    pub unchanged: usize,
+    pub refused: usize,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Column {
+    pub header: String,
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct NewTable {
+    pub title: String,
+    pub columns: Vec<String>,
+}
+
+impl NewTable {
+    /// The column names, from entries shown as `name (kind)`.
+    pub fn names(&self) -> Vec<&str> {
+        self.columns
+            .iter()
+            .map(|column| {
+                column
+                    .rsplit_once(" (")
+                    .map_or(column.as_str(), |(name, _)| name)
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Hint {
+    pub header: String,
+    pub date_layouts: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Sample {
+    pub position: String,
+    pub key: Option<String>,
+    pub values: Map<String, Value>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Change {
+    pub field: String,
+    pub in_marfa: Value,
+    pub from_file: Value,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    pub edge_type: String,
+    pub named: Option<String>,
+    pub action: String,
+    pub to_id: Option<String>,
+    pub from_to_id: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    pub position: String,
+    pub key: Option<String>,
+    pub outcome: String,
+    pub changes: Vec<Change>,
+    pub reasons: Vec<String>,
+    pub links: Vec<Link>,
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(default)]
+pub struct LinkCounts {
+    pub add: usize,
+    #[serde(rename = "move")]
+    pub moved: usize,
+    pub remove: usize,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Preview {
+    pub counts: Counts,
+    pub columns: Vec<Column>,
+    pub new_table: Option<NewTable>,
+    pub column_hints: Vec<Hint>,
+    pub samples: Vec<Sample>,
+    pub records: Vec<Record>,
+    pub records_total: Option<usize>,
+    pub records_listed: Option<bool>,
+    pub link_counts: Option<LinkCounts>,
+}
+
+impl Preview {
+    pub fn total(&self) -> usize {
+        self.records_total.unwrap_or(self.records.len())
+    }
+
+    fn whole(&self) -> bool {
+        self.records_listed.unwrap_or(true)
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Rejected {
+    pub position: String,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    pub position: String,
+    pub key: Option<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ChangedItem {
+    pub id: String,
+    pub version_before: Option<u64>,
+    pub version_after: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MovedLink {
+    pub edge_id: String,
+    pub from_to_id: String,
+    pub to_id: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RemovedLink {
+    pub edge_type: String,
+    pub from_id: String,
+    pub to_id: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Undo {
+    pub row_batches: Vec<String>,
+    pub created_items: Vec<String>,
+    pub changed_items: Vec<ChangedItem>,
+    pub added_links: Vec<String>,
+    pub moved_links: Vec<MovedLink>,
+    pub removed_links: Vec<RemovedLink>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Totals {
+    pub refused: Option<usize>,
+    pub changed_since_preview: Option<usize>,
+    pub failed: Option<usize>,
+    pub unsettled: Option<usize>,
+    pub links_not_written: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Report {
+    pub complete: bool,
+    pub created: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    pub refused: Vec<Rejected>,
+    pub changed_since_preview: Vec<Mark>,
+    pub failed: Vec<Mark>,
+    pub unsettled: Vec<Mark>,
+    pub links_not_written: Vec<Mark>,
+    pub not_attempted: usize,
+    pub stopped: Option<String>,
+    pub table: Option<String>,
+    pub table_maybe: Option<String>,
+    pub undo: Undo,
+    pub totals: Totals,
+}
+
+impl Report {
+    pub fn refused_total(&self) -> usize {
+        self.totals.refused.unwrap_or(self.refused.len())
+    }
+
+    pub fn failed_total(&self) -> usize {
+        self.totals.failed.unwrap_or(self.failed.len())
+    }
+
+    pub fn unsettled_total(&self) -> usize {
+        self.totals.unsettled.unwrap_or(self.unsettled.len())
+    }
+
+    pub fn links_not_written_total(&self) -> usize {
+        self.totals
+            .links_not_written
+            .unwrap_or(self.links_not_written.len())
+    }
+}
 
 pub fn counted(count: usize, plural: &str) -> String {
     qualified(count, "", plural)
@@ -53,15 +267,19 @@ fn shown(value: &Value) -> String {
     printable(&text)
 }
 
-fn link_text(change: &LinkChange) -> String {
-    let what = match &change.action {
-        LinkAction::Add { to } => format!("add a link to {}", printable(to)),
-        LinkAction::Move { from, to, .. } => format!(
+fn id_text(id: &Option<String>) -> String {
+    printable(id.as_deref().unwrap_or_default())
+}
+
+fn link_text(change: &Link) -> String {
+    let what = match change.action.as_str() {
+        "add" => format!("add a link to {}", id_text(&change.to_id)),
+        "move" => format!(
             "move the link from {} to {}",
-            printable(from),
-            printable(to)
+            id_text(&change.from_to_id),
+            id_text(&change.to_id)
         ),
-        LinkAction::Remove { from, .. } => format!("remove the link to {}", printable(from)),
+        _ => format!("remove the link to {}", id_text(&change.from_to_id)),
     };
     let named = match &change.named {
         Some(named) => format!(", for {}", shown(&Value::String(named.clone()))),
@@ -70,18 +288,7 @@ fn link_text(change: &LinkChange) -> String {
     format!("    {}: {what}{named}", printable(&change.edge_type))
 }
 
-fn link_counts_text(counts: LinkCounts) -> String {
-    format!(
-        "{} to add, {} to move, {} to remove",
-        counts.added, counts.moved, counts.removed
-    )
-}
-
-fn flag_word(word: &str) -> String {
-    crate::hint::shell_word(word)
-}
-
-fn hint_text(hint: &ColumnHint) -> String {
+fn hint_text(hint: &Hint) -> String {
     let name = printable(&hint.header);
     // An option names the header as it is, which a terminal cannot be shown raw.
     if name != hint.header {
@@ -89,8 +296,8 @@ fn hint_text(hint: &ColumnHint) -> String {
             "{name} looks like dates, but its header holds a control character, so no option can name it: rename the header in the file to make it a date column."
         );
     }
-    let header = flag_word(&hint.header);
-    match hint.layouts.as_slice() {
+    let header = crate::hint::shell_word(&hint.header);
+    match hint.date_layouts.as_slice() {
         [layout] => format!(
             "{name} looks like dates ({layout}): add --kind {header}=date --date-format {header}={layout} to make it a date column."
         ),
@@ -116,7 +323,7 @@ fn sample_text(sample: &Sample) -> String {
     };
     format!(
         "  {}{}: {}{tail}",
-        sample.position,
+        printable(&sample.position),
         keyed(&sample.key),
         values.join(", ")
     )
@@ -129,7 +336,19 @@ fn keyed(key: &Option<String>) -> String {
     }
 }
 
-fn more(total: usize, listed: usize, what: &str, lines: &mut Vec<String>) {
+/// `whole` says whether `--json` would list every one; the server lists at most its first records.
+fn more(total: usize, listed: usize, whole: bool, lines: &mut Vec<String>) {
+    if total > listed {
+        let rest = total - listed;
+        lines.push(if whole {
+            format!("  and {rest} more; --json lists every record")
+        } else {
+            format!("  and {rest} more; --json lists more of them")
+        });
+    }
+}
+
+fn more_ids(total: usize, listed: usize, what: &str, lines: &mut Vec<String>) {
     if total > listed {
         lines.push(format!(
             "  and {} more; --json lists every {what}",
@@ -138,30 +357,32 @@ fn more(total: usize, listed: usize, what: &str, lines: &mut Vec<String>) {
     }
 }
 
-pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
-    let counts = preview.counts();
+/// `links` holds each header the import links, with its edge type.
+pub fn preview_text(preview: &Preview, links: &[(String, String)], noun: &str) -> Vec<String> {
+    let counts = preview.counts;
+    let whole = preview.whole();
     let mut lines = vec![format!(
         "{} read: {} new, {} changed, {} already as the file says, {} refused.",
-        counted(preview.records.len(), noun),
+        counted(preview.total(), noun),
         counts.new,
         counts.changed,
         counts.unchanged,
         counts.refused
     )];
-    if let Some((title, columns)) = &plan.new_table {
+    if let Some(table) = &preview.new_table {
         lines.push(format!(
             "A new table titled {} will be made, with the columns {}.",
-            shown(&Value::String(title.clone())),
-            printable(&columns.join(", "))
+            shown(&Value::String(table.title.clone())),
+            printable(&table.columns.join(", "))
         ));
     }
-    let routing: Vec<String> = plan
-        .routing
+    let routing: Vec<String> = preview
+        .columns
         .iter()
-        .map(|(header, to)| {
-            let linked = plan.links.iter().find(|(linked, _)| linked == header);
-            let header = printable(header);
-            match (to, linked) {
+        .map(|column| {
+            let linked = links.iter().find(|(header, _)| *header == column.header);
+            let header = printable(&column.header);
+            match (&column.to, linked) {
                 (Some(to), None) => format!("{header} to {}", printable(to)),
                 (Some(to), Some((_, edge_type))) => format!(
                     "{header} to {} and to links of type {}",
@@ -176,7 +397,7 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
         })
         .collect();
     lines.push(format!("The file's columns: {}.", routing.join(", ")));
-    lines.extend(plan.hints.iter().map(hint_text));
+    lines.extend(preview.column_hints.iter().map(hint_text));
     if !preview.samples.is_empty() {
         lines.push(if counts.new > preview.samples.len() {
             format!(
@@ -191,97 +412,103 @@ pub fn preview_text(preview: &Preview, plan: &Plan, noun: &str) -> Vec<String> {
             )
         });
         lines.extend(preview.samples.iter().map(sample_text));
-        more(counts.new, preview.samples.len(), "record", &mut lines);
+        more(counts.new, preview.samples.len(), whole, &mut lines);
     }
-    let changed: Vec<_> = preview
+    let changed: Vec<&Record> = preview
         .records
         .iter()
-        .filter_map(|record| match &record.outcome {
-            Outcome::Changed(changes) if !changes.is_empty() => Some((record, changes)),
-            _ => None,
-        })
+        .filter(|record| record.outcome == "changed" && !record.changes.is_empty())
         .collect();
     if !changed.is_empty() {
         lines.push("Changes, with the value Marfa holds and the value in the file:".into());
-        for (record, changes) in changed.iter().take(LISTED) {
-            lines.push(format!("  {}{}", record.position, keyed(&record.key)));
-            for change in changes.iter() {
+        for record in changed.iter().take(LISTED) {
+            lines.push(format!(
+                "  {}{}",
+                printable(&record.position),
+                keyed(&record.key)
+            ));
+            for change in &record.changes {
                 lines.push(format!(
                     "    {}: in Marfa {}, from file {}",
                     printable(&change.field),
-                    shown(&change.current),
-                    shown(&change.file)
+                    shown(&change.in_marfa),
+                    shown(&change.from_file)
                 ));
             }
         }
-        more(changed.len(), LISTED, "record", &mut lines);
+        let total = if whole { changed.len() } else { counts.changed };
+        more(total, changed.len().min(LISTED), whole, &mut lines);
     }
-    if !plan.links.is_empty() {
+    if let Some(link_counts) = preview.link_counts {
         lines.push(format!(
-            "Links: {}.",
-            link_counts_text(preview.link_counts())
+            "Links: {} to add, {} to move, {} to remove.",
+            link_counts.add, link_counts.moved, link_counts.remove
         ));
-        let linked: Vec<_> = preview
+        let linked: Vec<&Record> = preview
             .records
             .iter()
             .filter(|record| !record.links.is_empty())
             .collect();
         for record in linked.iter().take(LISTED) {
-            lines.push(format!("  {}{}", record.position, keyed(&record.key)));
+            lines.push(format!(
+                "  {}{}",
+                printable(&record.position),
+                keyed(&record.key)
+            ));
             lines.extend(record.links.iter().map(link_text));
         }
-        more(linked.len(), LISTED, "record", &mut lines);
+        more(linked.len(), LISTED, whole, &mut lines);
     }
-    let refused: Vec<_> = preview
+    let refused: Vec<&Record> = preview
         .records
         .iter()
-        .filter_map(|record| match &record.outcome {
-            Outcome::Refused(reasons) => Some((record, reasons)),
-            _ => None,
-        })
+        .filter(|record| record.outcome == "refused")
         .collect();
-    if !refused.is_empty() {
-        lines.push(format!("Refused, and not saved ({}):", refused.len()));
-        for (record, reasons) in refused.iter().take(LISTED) {
-            lines.push(format!("  {}{}", record.position, keyed(&record.key)));
-            for reason in reasons.iter() {
-                lines.push(format!("    {}", printable(&reason.to_string())));
+    if counts.refused > 0 {
+        lines.push(format!("Refused, and not saved ({}):", counts.refused));
+        for record in refused.iter().take(LISTED) {
+            lines.push(format!(
+                "  {}{}",
+                printable(&record.position),
+                keyed(&record.key)
+            ));
+            for reason in &record.reasons {
+                lines.push(format!("    {}", printable(reason)));
             }
         }
-        more(refused.len(), LISTED, "record", &mut lines);
+        more(counts.refused, refused.len().min(LISTED), whole, &mut lines);
     }
     lines
 }
 
-pub fn preview_json(preview: &Preview, plan: &Plan) -> Value {
-    marfa_transfer::json::preview_json(preview, plan, None)
-}
-
-pub fn report_json(report: &Report, saved: bool, finishing: Option<&Finishing>) -> Value {
-    let mut document = marfa_transfer::json::report_json(report, saved, None);
-    document["finish"] = json!(finishing.map(|finishing| json!({
-        "command": finishing.command,
-        "note": finishing.note,
-    })));
+pub fn report_json(report: &Value, finishing: Option<&Finishing>) -> Value {
+    let mut document = report.clone();
+    if let Some(fields) = document.as_object_mut() {
+        fields.insert(
+            "finish".into(),
+            json!(finishing.map(|finishing| json!({
+                "command": finishing.command,
+                "note": finishing.note,
+            }))),
+        );
+    }
     document
 }
 
-pub use marfa_transfer::json::Plan;
-
-fn listed_marks(heading: &str, marks: &[marfa_transfer::Mark], lines: &mut Vec<String>) {
-    if marks.is_empty() {
+fn listed_marks(heading: &str, marks: &[Mark], total: usize, lines: &mut Vec<String>) {
+    if total == 0 {
         return;
     }
-    lines.push(format!("{heading} ({}):", marks.len()));
+    lines.push(format!("{heading} ({total}):"));
     for mark in marks.iter().take(LISTED) {
         lines.push(format!(
             "  {}{}: {}",
-            mark.position,
+            printable(&mark.position),
             keyed(&mark.key),
             printable(&mark.note)
         ));
     }
-    more(marks.len(), LISTED, "record", lines);
+    more(total, marks.len().min(LISTED), marks.len() == total, lines);
 }
 
 pub fn report_text(
@@ -301,35 +528,53 @@ pub fn report_text(
         counted(report.unchanged, noun),
         were(report.unchanged),
     ));
-    if !report.refused.is_empty() {
-        lines.push(format!(
-            "Refused, and not saved ({}):",
-            report.refused.len()
-        ));
+    let refused_total = report.refused_total();
+    if refused_total > 0 {
+        lines.push(format!("Refused, and not saved ({refused_total}):"));
         for rejected in report.refused.iter().take(LISTED) {
             let reasons: Vec<String> = rejected
                 .reasons
                 .iter()
-                .map(|reason| printable(&reason.to_string()))
+                .map(|reason| printable(reason))
                 .collect();
-            lines.push(format!("  {}: {}", rejected.position, reasons.join(" ")));
+            lines.push(format!(
+                "  {}: {}",
+                printable(&rejected.position),
+                reasons.join(" ")
+            ));
         }
-        more(report.refused.len(), LISTED, "record", &mut lines);
+        more(
+            refused_total,
+            report.refused.len().min(LISTED),
+            report.refused.len() == refused_total,
+            &mut lines,
+        );
     }
     listed_marks(
         "Changed in Marfa after the preview, so left as they are",
         &report.changed_since_preview,
+        report
+            .totals
+            .changed_since_preview
+            .unwrap_or(report.changed_since_preview.len()),
         &mut lines,
     );
-    listed_marks("Refused by Marfa when sent", &report.failed, &mut lines);
+    listed_marks(
+        "Refused by Marfa when sent",
+        &report.failed,
+        report.failed_total(),
+        &mut lines,
+    );
     listed_marks(
         "Sent with no answer, so they may or may not be saved",
         &report.unsettled,
+        report.unsettled_total(),
         &mut lines,
     );
     listed_marks(
         "Saved, with a link that was not written",
         &report.links_not_written,
+        report.links_not_written_total(),
         &mut lines,
     );
     if report.not_attempted > 0 {
@@ -355,7 +600,7 @@ pub fn report_text(
                 printable(batch)
             ));
         }
-        more(undo.row_batches.len(), LISTED_IDS, "batch", &mut lines);
+        more_ids(undo.row_batches.len(), LISTED_IDS, "batch", &mut lines);
     }
     if !undo.created_items.is_empty() {
         lines.push(format!(
@@ -365,7 +610,7 @@ pub fn report_text(
         for id in undo.created_items.iter().take(LISTED_IDS) {
             lines.push(format!("  {}", printable(id)));
         }
-        more(undo.created_items.len(), LISTED_IDS, "id", &mut lines);
+        more_ids(undo.created_items.len(), LISTED_IDS, "id", &mut lines);
         if let Undoing::Items { type_id, name } = undoing
             && undo.created_items.len() > LISTED_IDS
         {
@@ -388,11 +633,11 @@ pub fn report_text(
             lines.push(format!(
                 "  {}: version {} to {}",
                 printable(&item.id),
-                version(item.before),
-                version(item.after)
+                version(item.version_before),
+                version(item.version_after)
             ));
         }
-        more(undo.changed_items.len(), LISTED_IDS, "id", &mut lines);
+        more_ids(undo.changed_items.len(), LISTED_IDS, "id", &mut lines);
     }
     if !undo.added_links.is_empty() {
         lines.push(format!(
@@ -402,7 +647,7 @@ pub fn report_text(
         for id in undo.added_links.iter().take(LISTED_IDS) {
             lines.push(format!("  {}", printable(id)));
         }
-        more(undo.added_links.len(), LISTED_IDS, "id", &mut lines);
+        more_ids(undo.added_links.len(), LISTED_IDS, "id", &mut lines);
     }
     if !undo.moved_links.is_empty() {
         lines.push(format!(
@@ -412,12 +657,12 @@ pub fn report_text(
         for link in undo.moved_links.iter().take(LISTED_IDS) {
             lines.push(format!(
                 "  {}: {} to {}",
-                printable(&link.edge),
-                printable(&link.from),
-                printable(&link.to)
+                printable(&link.edge_id),
+                printable(&link.from_to_id),
+                printable(&link.to_id)
             ));
         }
-        more(undo.moved_links.len(), LISTED_IDS, "id", &mut lines);
+        more_ids(undo.moved_links.len(), LISTED_IDS, "id", &mut lines);
     }
     if !undo.removed_links.is_empty() {
         lines.push(format!(
@@ -427,12 +672,12 @@ pub fn report_text(
         for link in undo.removed_links.iter().take(LISTED_IDS) {
             lines.push(format!(
                 "  {} {} {}",
-                printable(&link.item),
+                printable(&link.from_id),
                 printable(&link.edge_type),
-                printable(&link.to)
+                printable(&link.to_id)
             ));
         }
-        more(undo.removed_links.len(), LISTED_IDS, "link", &mut lines);
+        more_ids(undo.removed_links.len(), LISTED_IDS, "link", &mut lines);
     }
     if let Some(finishing) = finishing {
         lines.push(finishing.note.clone());

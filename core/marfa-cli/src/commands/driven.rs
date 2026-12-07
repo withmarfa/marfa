@@ -637,7 +637,10 @@ impl Document {
                 if !passing {
                     found.push(format!("{at}: {value} fits none of the schema's branches"));
                 }
-                return;
+                // The schema's own properties hold beside its branches.
+                if schema.get("properties").is_none() {
+                    return;
+                }
             }
         }
         if let Some(branches) = schema.get("allOf").and_then(Value::as_array) {
@@ -1021,216 +1024,151 @@ fn every_command_for_a_paged_operation_takes_the_same_paging_options() {
 
 #[test]
 fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
-    use super::transfer::standing::{Answered, Stand, TABLE, TABLE_ITEM};
-    use marfa_transfer::stand_in::Row;
+    use super::transfer::fake::{self, Fake, Script};
+    use serde_json::json;
 
-    let stand = Stand::start();
-    let existing = serde_json::json!({ "name": "Alba", "vintage": 2018 });
-    stand.with_server(|server| {
-        server.rows.insert(
-            format!("{TABLE_ITEM}/{TABLE}"),
-            vec![Row {
-                id: "01900000-0000-7000-8000-000000000001".into(),
-                values: existing.as_object().unwrap().clone(),
-            }],
-        );
-    });
-    let (dir, _) = fixture("transfer");
-    let path = |name: &str| dir.join(name).display().to_string();
-    let say = |words: &[&str]| {
-        let mut line = vec![
-            "marfa",
-            "--json",
-            "--url",
-            &stand.url,
-            "--key",
-            "marfa_k1_x",
-        ];
-        line.extend_from_slice(words);
-        let cli = crate::Cli::try_parse_from(line).unwrap();
-        let result = crate::run(cli);
-        assert!(result.is_ok(), "{words:?}: {:?}", result.err());
-    };
-    std::fs::write(path("wines.csv"), "name,vintage\nAlba,2019\nBruno,2020\n").unwrap();
-    say(&[
-        "rows",
-        "import",
-        TABLE_ITEM,
-        TABLE,
-        &path("wines.csv"),
-        "--match-key",
-        "name",
-        "--yes",
-    ]);
-    std::fs::write(
-        path("books.csv"),
-        "isbn,title,year,tags\n111,Dune,1965,\"fiction,classic\"\n222,Emma,1815,fiction\n",
-    )
-    .unwrap();
-    let books = [
-        "items",
-        "import",
-        "--type",
-        "book",
-        "--as",
-        "shelf",
-        "--match-key",
-        "isbn",
-    ];
-    say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
-    std::fs::write(path("books.csv"), "isbn,title,year,tags\n111,Dune,1966,fiction\n222,Emma,1815,fiction\n333,Persuasion,1817,\n").unwrap();
-    say(&[&books[..], &[&path("books.csv"), "--yes"]].concat());
-    std::fs::write(path("cellar.csv"), "name,vintage\nAlba,2019\n").unwrap();
-    for lost in [false, true] {
-        if lost {
-            stand.with_server(|server| {
-                let next = server.requests.len() + 1;
-                server
-                    .faults
-                    .insert(next, marfa_transfer::stand_in::Fault::LoseAfter);
-            });
-        }
-        say(&[
-            "rows",
-            "import",
-            "--new-table",
-            if lost { "Second cellar" } else { "Cellar" },
-            &path("cellar.csv"),
-            "--yes",
-        ]);
-    }
-    std::fs::write(path("more.csv"), "isbn,title,year\n444,Villette,1853\n").unwrap();
-    stand.with_server(|server| {
-        // The import reads the shelf once, then writes the page.
-        let next = server.requests.len() + 2;
-        server
-            .faults
-            .insert(next, marfa_transfer::stand_in::Fault::UnknownWritten);
-    });
-    say(&[&books[..], &[&path("more.csv"), "--yes"]].concat());
-    let held: Vec<String> = stand.with_server(|server| {
-        server
-            .items
-            .values()
-            .filter(|item| item.type_id == "book")
-            .map(|item| item.id.clone())
-            .collect()
-    });
-    assert!(!held.is_empty(), "the book imports made no item");
-    std::fs::write(
-        path("ids.csv"),
-        format!("id,title,year\n{},Dune,1970\n", held[0]),
-    )
-    .unwrap();
-    say(&[
-        "items",
-        "import",
-        "--type",
-        "book",
-        "--as",
-        "shelf",
-        "--match-id",
-        "id",
-        &path("ids.csv"),
-        "--yes",
-    ]);
-    stand.with_server(|server| {
-        for (n, name, code) in [(1, "Herbert", "FH"), (2, "Austen", "JA")] {
-            let id = format!("01900000-0000-7000-8000-0000000000b{n}");
-            server.items.insert(
-                id.clone(),
-                marfa_transfer::stand_in::Item::new(
-                    &id,
-                    "person",
-                    Some("import:person/authors"),
-                    Some(code),
-                    serde_json::from_value(serde_json::json!({ "title": name, "code": code }))
-                        .unwrap(),
-                    Vec::new(),
-                    1,
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("books.csv");
+    std::fs::write(&file, "isbn,title,author\n111,Dune,Herbert\n").unwrap();
+    let file = file.display().to_string();
+    let output = dir.path().join("out.csv").display().to_string();
+    let preview = fake::preview(json!([{ "position": "line 2", "key": "111", "outcome": "new" }]));
+    let report = fake::report(
+        json!({ "created": 1, "undo": { "created_items": ["01900000-0000-7000-8000-000000000001"] } }),
+    );
+    let runs: Vec<(Script, Vec<&str>)> = vec![
+        (
+            Script {
+                preview: preview.clone(),
+                report: report.clone(),
+                drop_read: Some(2),
+                ..Script::default()
+            },
+            vec![
+                "items",
+                "import",
+                "--type",
+                "book",
+                "--as",
+                "shelf",
+                &file,
+                "--match-key",
+                "isbn",
+                "--map",
+                "title=title",
+                "--skip",
+                "author",
+                "--blanks",
+                "clear",
+                "--date-format",
+                "year=YYYY",
+                "--time-zone",
+                "Europe/London",
+                "--link",
+                "author=about:person",
+                "--yes",
+            ],
+        ),
+        (
+            Script {
+                preview: preview.clone(),
+                ..Script::default()
+            },
+            vec![
+                "rows",
+                "import",
+                "--new-table",
+                "Shelf",
+                &file,
+                "--kind",
+                "isbn=string",
+                "--format",
+                "csv",
+                "--preview",
+            ],
+        ),
+        (
+            Script {
+                preview: preview.clone(),
+                report: report.clone(),
+                ..Script::default()
+            },
+            vec![
+                "rows",
+                "import",
+                "01900000-0000-7000-8000-00000000c0de",
+                "wines",
+                &file,
+                "--match-id",
+                "isbn",
+                "--yes",
+            ],
+        ),
+        (
+            Script {
+                report: fake::export_report(json!({ "records": 1, "size_bytes": 4 })),
+                file: b"a,b\n".to_vec(),
+                ..Script::default()
+            },
+            vec![
+                "rows",
+                "export",
+                "01900000-0000-7000-8000-00000000c0de",
+                "wines",
+                "--output",
+                &output,
+                "--guard-formulas",
+            ],
+        ),
+        (
+            Script {
+                report: fake::export_report(
+                    json!({ "records": 1, "size_bytes": 4, "type": "book" }),
                 ),
-            );
-        }
-        server.one_from.insert("in-thread".into());
-    });
-    let linked = |author: &str, thread: &str, extra: &[&str]| {
-        std::fs::write(
-            path("linked.csv"),
-            format!("isbn,title,author,thread,source\n555,Emma,{author},{thread},JA\n"),
-        )
-        .unwrap();
-        let file = path("linked.csv");
-        let mut words = books.to_vec();
-        words.extend([
-            file.as_str(),
-            "--yes",
-            "--skip",
-            "source",
-            "--link",
-            "author=about:person",
-            "--link",
-            "thread=in-thread:person/code",
-        ]);
-        words.extend(extra);
-        say(&words);
-    };
-    linked("Herbert", "FH", &[]);
-    stand.with_server(|server| {
-        let from = server
-            .items
-            .values()
-            .find(|item| item.source_id.as_deref() == Some("555"))
-            .unwrap()
-            .id
-            .clone();
-        for n in 3..=6 {
-            let to = format!("01900000-0000-7000-8000-0000000000c{n}");
-            let id = format!("01900000-0000-7000-8000-0000000000d{n}");
-            server.link(&id, "about", &from, &to, None);
-        }
-    });
-    linked("Austen", "JA", &[]);
-    linked("Austen", "", &["--blanks", "clear"]);
-    std::fs::write(path("sourced.csv"), "isbn,title,source\n555,Emma,JA\n").unwrap();
-    say(&[
-        &books[..],
-        &[
-            &path("sourced.csv"),
-            "--yes",
-            "--link",
-            "source=about:import:person/authors",
-        ],
-    ]
-    .concat());
-    say(&[
-        "items",
-        "export",
-        "--view",
-        "01900000-0000-7000-8000-0000000000aa",
-        "--output",
-        &path("view.csv"),
-    ]);
-    say(&[
-        "items",
-        "export",
-        "--type",
-        "book",
-        "--filter",
-        "year > 1800",
-        "--output",
-        &path("type.csv"),
-    ]);
-    say(&[
-        "rows",
-        "export",
-        TABLE_ITEM,
-        TABLE,
-        "--output",
-        &path("rows.csv"),
-    ]);
-    std::fs::remove_dir_all(&dir).unwrap();
+                file: b"a,b\n".to_vec(),
+                ..Script::default()
+            },
+            vec![
+                "items",
+                "export",
+                "--type",
+                "book",
+                "--filter",
+                "year > 1800",
+                "--output",
+                &output,
+            ],
+        ),
+        (
+            Script {
+                report: fake::export_report(json!({ "records": 1, "size_bytes": 4 })),
+                file: b"a,b\n".to_vec(),
+                ..Script::default()
+            },
+            vec![
+                "items",
+                "export",
+                "--view",
+                "01900000-0000-7000-8000-0000000000aa",
+                "--output",
+                &output,
+                "--format",
+                "json",
+            ],
+        ),
+    ];
+    let mut asked = Vec::new();
+    let mut answers = Vec::new();
+    for (script, words) in runs {
+        let fake = Fake::start(script);
+        let mut line = vec!["marfa", "--json", "--url", &fake.url, "--key", "marfa_k1_x"];
+        line.extend_from_slice(&words);
+        let result = crate::run(crate::Cli::try_parse_from(line).unwrap());
+        assert!(result.is_ok(), "{words:?}: {:?}", result.err());
+        asked.extend(fake.asked());
+        answers.extend(fake.answered());
+    }
 
-    let asked = stand.take();
     let document = Document::read();
     let wrong: Vec<String> = asked
         .iter()
@@ -1243,36 +1181,22 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     for needed in [
-        ("POST", "/items"),
-        ("GET", "/items/"),
-        ("POST", "/items/bulk-get"),
-        ("POST", "/items/titles"),
-        ("POST", "/items/lookup"),
-        ("POST", "/edges/bulk"),
-        ("PATCH", "/edges/"),
-        ("DELETE", "/edges/"),
-        ("GET", "/edge-types"),
+        "uploadBlob",
+        "createTransfer",
+        "getTransfer",
+        "confirmTransfer",
+        "cancelTransfer",
+        "getTransferFile",
     ] {
         assert!(
-            asked.iter().any(|request| {
-                let path = request.path().split('?').next().unwrap();
-                request.method() == needed.0
-                    && (path == needed.1 || (needed.1.ends_with('/') && path.starts_with(needed.1)))
-            }),
-            "no import sent {} {}",
-            needed.0,
-            needed.1
+            asked.iter().any(|request| document
+                .held(request, true)
+                .is_ok_and(|held| held.split(' ').next() == Some(needed))),
+            "no import or export sent {needed}"
         );
     }
-
-    let answers = stand.take_answers();
     let unlike: Vec<String> = answers
         .iter()
-        // The stand answers the type registry with the little an import reads.
-        .filter(|answered| {
-            let path = answered.request.path();
-            !path.starts_with("/types") && !path.starts_with("/edge-types")
-        })
         .filter_map(|answered| {
             document
                 .answered(&answered.request, answered.status, &answered.body)
@@ -1280,65 +1204,49 @@ fn every_request_an_import_or_an_export_sends_is_one_the_document_publishes() {
         })
         .collect();
     assert!(unlike.is_empty(), "{}", unlike.join("\n"));
+
+    // The witness: each name an import or an export sends or reads is in the
+    // traffic, and renaming it in the document fails what carries it.
     let text = serde_json::to_string(&document.0).unwrap();
-    for name in ["outcome", "batch", "next_cursor"] {
-        let carriers: Vec<&Answered> = answers
+    let renamed = |name: &str| {
+        Document(
+            serde_json::from_str(&text.replace(&format!("\"{name}\""), &format!("\"{name}_x\"")))
+                .unwrap(),
+        )
+    };
+    for name in [
+        "blob",
+        "match_key",
+        "match_id",
+        "links",
+        "kinds",
+        "date_formats",
+        "guard_formulas",
+        "view",
+    ] {
+        let carriers: Vec<&Received> = asked
+            .iter()
+            .filter(|request| request.body.contains(&format!("\"{name}\"")))
+            .collect();
+        assert!(!carriers.is_empty(), "no request carried `{name}`");
+        assert!(
+            carriers
+                .iter()
+                .all(|request| renamed(name).held(request, true).is_err()),
+            "renaming `{name}` in the document did not fail the request that sends it"
+        );
+    }
+    for name in ["phase", "records_listed", "row_batches", "undeclared_names"] {
+        let carriers: Vec<_> = answers
             .iter()
             .filter(|answered| answered.body.to_string().contains(&format!("\"{name}\"")))
             .collect();
         assert!(!carriers.is_empty(), "no answer carried `{name}`");
-        let renamed = Document(
-            serde_json::from_str(&text.replace(&format!("\"{name}\""), &format!("\"{name}_x\"")))
-                .unwrap(),
-        );
         assert!(
-            carriers.iter().any(|answered| renamed
+            carriers.iter().any(|answered| renamed(name)
                 .answered(&answered.request, answered.status, &answered.body)
                 .is_err()),
             "renaming `{name}` in the document did not fail an answer that carries it"
-        );
-    }
-    // `details.write_outcome` is in the document's prose only, since a
-    // refusal's details are open, so the check is that the document says it
-    // and that the stand-in sent it.
-    assert!(text.contains("details.write_outcome"));
-    assert!(
-        answers
-            .iter()
-            .any(|answered| answered.body.to_string().contains("\"write_outcome\"")),
-        "no answer carried `write_outcome`"
-    );
-    assert!(
-        answers.iter().any(|answered| {
-            answered.request.method() == "GET"
-                && answered.request.path().starts_with("/items/")
-                && !answered.request.path().contains(TABLE_ITEM)
-                && answered.status == 200
-        }),
-        "no read settled the new table"
-    );
-
-    // The witness: each name the import writes is sent, and renaming it in
-    // the document fails the request that carries it.
-    let sent = |name: &str| -> Vec<&Received> {
-        asked
-            .iter()
-            .filter(|request| request.body.contains(&format!("\"{name}\"")))
-            .collect()
-    };
-    let text = serde_json::to_string(&document.0).unwrap();
-    for name in ["expect", "read_tags", "version"] {
-        let carriers = sent(name);
-        assert!(!carriers.is_empty(), "no request carried `{name}`");
-        let renamed = Document(
-            serde_json::from_str(&text.replace(&format!("\"{name}\""), &format!("\"{name}_x\"")))
-                .unwrap(),
-        );
-        assert!(
-            carriers
-                .iter()
-                .all(|request| renamed.held(request, true).is_err()),
-            "renaming `{name}` in the document did not fail the request that sends it"
         );
     }
 }

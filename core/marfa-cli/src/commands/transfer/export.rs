@@ -1,30 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
-use marfa_transfer::read::Format;
-use marfa_transfer::{Exporter, Written};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::args::{
-    ExportOptions, ItemsExportArgs, RowsExportArgs, export_format, path_piece, refused,
-};
+use super::super::transfers::file_request;
+use super::args::{ExportOptions, ItemsExportArgs, RowsExportArgs, export_format, path_piece};
+use super::poll::{self, Sent};
 use super::show::counted;
-use super::target;
 use crate::commands::owner_file::Partial;
 use crate::error::CliError;
+use crate::interrupt;
 use crate::output::{Printer, printable};
 use crate::remote::Remote;
-use crate::remote::request::Request;
 
-/// Rows a page asks for; the server's most.
-const ROW_PAGE: &str = "1000";
-/// Items a page asks for; the server's most.
-const ITEM_PAGE: &str = "500";
-/// Items a view page holds, which is also what one `bulk-get` takes.
-const VIEW_PAGE: &str = "100";
+const CHUNK: usize = 64 * 1024;
 
 enum Sink {
     Beside(Partial),
@@ -76,6 +69,12 @@ impl Sink {
             .map_err(|error| CliError::Invalid(format!("cannot write the export: {error}")))
     }
 
+    fn discard(self) {
+        if let Sink::Beside(partial) = self {
+            partial.discard();
+        }
+    }
+
     /// Puts the file where it was asked for. Nothing is there before this.
     fn publish(self) -> Result<(), CliError> {
         match self {
@@ -94,94 +93,60 @@ impl Sink {
     }
 }
 
-fn walk(
-    remote: &Remote,
-    first: &Request,
-    mut each: impl FnMut(&[Value]) -> Result<(), CliError>,
-) -> Result<(), CliError> {
-    let mut cursor: Option<String> = None;
-    let mut seen: Vec<String> = Vec::new();
-    loop {
-        let request = match &cursor {
-            Some(cursor) => first.clone().query("cursor", cursor.clone()),
-            None => first.clone(),
-        };
-        let page = remote.json(&request)?;
-        let data = page.get("data").and_then(Value::as_array).ok_or_else(|| {
-            CliError::Invalid(format!(
-                "{} did not answer a page of data, so the export stopped and wrote nothing",
-                request.path()
-            ))
-        })?;
-        each(data)?;
-        match page.get("next_cursor").and_then(Value::as_str) {
-            None => return Ok(()),
-            Some(next) => {
-                if seen.iter().any(|held| held == next) {
-                    return Err(CliError::Invalid(
-                        "the server named a cursor it had named before, so the export stopped and wrote nothing rather than go round again".into(),
-                    ));
-                }
-                seen.push(next.to_string());
-                cursor = Some(next.to_string());
-            }
-        }
-    }
-}
-
-fn exporter_for(
-    format: Format,
-    members: &Map<String, Value>,
-    items: bool,
-    guard: bool,
-) -> Result<Exporter, CliError> {
-    let exporter = if items {
-        Exporter::items(format, members)
-    } else {
-        Exporter::rows(format, members)
-    }
-    .map_err(refused)?;
-    if guard {
-        exporter.with_formula_guard().map_err(refused)
-    } else {
-        Ok(exporter)
-    }
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Written {
+    format: String,
+    records: u64,
+    #[serde(rename = "type")]
+    type_id: Option<String>,
+    left_out: std::collections::BTreeMap<String, u64>,
+    in_bin: u64,
+    formula_cells: u64,
+    guarded_cells: u64,
+    undeclared_records: u64,
+    undeclared_names: Vec<String>,
+    withheld_records: u64,
 }
 
 struct Summary {
     noun: &'static str,
     from: String,
-    format: Format,
     output: Option<PathBuf>,
     written: Written,
+    report: Value,
     guard: bool,
-    notes: Vec<String>,
-    extra: Value,
+}
+
+fn has(count: u64) -> &'static str {
+    if count == 1 { "has" } else { "have" }
 }
 
 impl Summary {
     fn lines(&self) -> Vec<String> {
+        let written = &self.written;
         let to = match &self.output {
             Some(path) => printable(&path.display().to_string()),
             None => "standard output".to_string(),
         };
         let mut lines = vec![format!(
             "Exported {} {} to {to} as {}.",
-            counted(self.written.records as usize, self.noun),
+            counted(written.records as usize, self.noun),
             self.from,
-            self.format.name()
+            printable(&written.format)
         )];
-        let cells = self.written.formula_cells;
-        if self.guard && self.written.guarded > 0 {
+        let cells = written.formula_cells;
+        let one = written.guarded_cells == 1;
+        if self.guard && written.guarded_cells > 0 {
             lines.push(format!(
                 "{} that a spreadsheet would read as formulas {} an apostrophe before {}, so an import of this file keeps the apostrophe and does not read {} back unchanged.",
-                counted(self.written.guarded as usize, "text cells"),
-                if self.written.guarded == 1 { "has" } else { "have" },
-                if self.written.guarded == 1 { "it" } else { "them" },
-                if self.written.guarded == 1 { "it" } else { "them" },
+                counted(written.guarded_cells as usize, "text cells"),
+                has(written.guarded_cells),
+                if one { "it" } else { "them" },
+                if one { "it" } else { "them" },
             ));
         } else if cells > 0 {
-            let advice = if matches!(self.format, Format::Csv | Format::Tsv) {
+            let advice = if matches!(written.format.as_str(), "csv" | "tsv") {
                 if cells == 1 {
                     "--guard-formulas puts an apostrophe before it."
                 } else {
@@ -196,20 +161,67 @@ impl Summary {
                 if cells == 1 { "starts" } else { "start" }
             ));
         }
-        lines.extend(self.notes.iter().cloned());
+        let withheld = written.withheld_records;
+        if withheld > 0 {
+            lines.push(format!(
+                "{} {} an item this credential cannot read in an item column, so {} empty.",
+                counted(withheld as usize, "rows"),
+                if withheld == 1 { "names" } else { "name" },
+                if withheld == 1 {
+                    "that cell is"
+                } else {
+                    "those cells are"
+                },
+            ));
+        }
+        if !written.left_out.is_empty() {
+            let left: Vec<String> = written
+                .left_out
+                .iter()
+                .map(|(name, count)| format!("{} ({count})", printable(name)))
+                .collect();
+            lines.push(format!(
+                "Items of other types were left out: {}.",
+                left.join(", ")
+            ));
+        }
+        let undeclared = written.undeclared_records;
+        if undeclared > 0 {
+            let names: Vec<String> = written
+                .undeclared_names
+                .iter()
+                .map(|name| printable(name))
+                .collect();
+            let (what, holder) = if self.noun == "rows" {
+                ("values for columns the table does not declare", "rows")
+            } else {
+                ("properties their type does not declare", "items")
+            };
+            lines.push(format!(
+                "{} {} {what} ({}); {} not in the file.",
+                counted(undeclared as usize, holder),
+                if undeclared == 1 { "holds" } else { "hold" },
+                names.join(", "),
+                if undeclared == 1 { "it is" } else { "they are" }
+            ));
+        }
+        if written.in_bin > 0 {
+            lines.push(format!(
+                "{} in the bin {} left out.",
+                counted(written.in_bin as usize, "items"),
+                if written.in_bin == 1 { "was" } else { "were" }
+            ));
+        }
         lines
     }
 
     fn json(&self) -> Value {
-        let mut value = json!({
-            "records": self.written.records,
-            "format": self.format.name(),
-            "output": self.output.as_ref().map(|path| path.display().to_string()),
-            "formula_cells": self.written.formula_cells,
-            "guarded_cells": self.written.guarded,
-        });
-        if let (Some(into), Some(extra)) = (value.as_object_mut(), self.extra.as_object()) {
-            into.extend(extra.clone());
+        let mut value = self.report.clone();
+        if let Some(fields) = value.as_object_mut() {
+            fields.insert(
+                "output".into(),
+                json!(self.output.as_ref().map(|path| path.display().to_string())),
+            );
         }
         value
     }
@@ -243,9 +255,79 @@ impl Summary {
     }
 }
 
-fn names(held: &BTreeSet<String>) -> String {
-    let all: Vec<String> = held.iter().map(|name| printable(name)).collect();
-    all.join(", ")
+const STOPPED: &str = "Stopped by Ctrl-C. Nothing was written.";
+
+fn stopped() -> Result<Option<Value>, CliError> {
+    crate::errln!("{STOPPED}");
+    interrupt::ended_by_interrupt();
+    Ok(None)
+}
+
+/// Runs the export on the server and answers its report once the file is where it was asked for, or `None` after a Ctrl-C.
+fn exported(
+    remote: &Remote,
+    export: Map<String, Value>,
+    output: Option<&Path>,
+) -> Result<Option<Value>, CliError> {
+    interrupt::stop_on_interrupt();
+    let transfer = poll::start(remote, json!({ "export": export }))?;
+    let id = poll::id(&transfer).to_string();
+    let transfer = match poll::follow(remote, &id, |_| false, |_| {}) {
+        Ok(Sent::Answered(transfer)) => transfer,
+        Ok(Sent::Stopped) => {
+            poll::cancel(remote, &id)?;
+            return stopped();
+        }
+        Err(error) => {
+            poll::leave(remote, &id);
+            return Err(error);
+        }
+    };
+    if poll::phase(&transfer) != "completed" {
+        return Err(super::ended_badly(&transfer));
+    }
+    let report = transfer.get("report").cloned().unwrap_or(Value::Null);
+    let mut sink = Sink::open(output)?;
+    match download(remote, &id, &mut sink) {
+        Ok(true) => {}
+        Ok(false) => {
+            sink.discard();
+            return stopped();
+        }
+        Err(error) => {
+            sink.discard();
+            return Err(error);
+        }
+    }
+    sink.publish()?;
+    Ok(Some(report))
+}
+
+/// Answers false when a Ctrl-C stopped the download.
+fn download(remote: &Remote, id: &str, sink: &mut Sink) -> Result<bool, CliError> {
+    let (_, mut reader) = remote.stream(&file_request(id))?;
+    let mut buffer = vec![0u8; CHUNK];
+    loop {
+        if interrupt::stop().load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => return Ok(true),
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                return Err(CliError::Invalid(format!(
+                    "the export's file stopped arriving ({error}); nothing was written, and marfa transfers file {} fetches it again",
+                    crate::hint::shell_word(id)
+                )));
+            }
+        };
+        sink.write(&buffer[..read])?;
+    }
+}
+
+fn written(report: &Value) -> Written {
+    serde_json::from_value(report.clone()).unwrap_or_default()
 }
 
 pub fn rows_export(args: RowsExportArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
@@ -256,187 +338,28 @@ pub fn rows_export(args: RowsExportArgs, remote: &Remote, out: &Printer) -> Resu
         output,
         guard_formulas,
     } = args.options;
-    let format = export_format(format, output.as_deref())?;
-    let columns = target::table_columns(remote, &args.item, &args.table)?;
-    let mut exporter = exporter_for(format, &columns, false, guard_formulas)?;
-    let mut sink = Sink::open(output.as_deref())?;
-    sink.write(&exporter.start().map_err(refused)?)?;
-
-    let mut withheld = 0usize;
-    let mut undeclared_rows = 0usize;
-    let mut undeclared: BTreeSet<String> = BTreeSet::new();
-    let first = Request::get(&["items", &args.item, "tables", &args.table, "rows"])
-        .query("limit", ROW_PAGE);
-    walk(remote, &first, |rows| {
-        for row in rows {
-            let id = row.get("id").and_then(Value::as_str).ok_or_else(|| {
-                CliError::Invalid(
-                    "a row came with no id, so the export stopped and wrote nothing".into(),
-                )
-            })?;
-            let empty = Map::new();
-            let values = row
-                .get("values")
-                .and_then(Value::as_object)
-                .unwrap_or(&empty);
-            if row
-                .get("withheld")
-                .and_then(Value::as_array)
-                .is_some_and(|held| !held.is_empty())
-            {
-                withheld += 1;
-            }
-            let stray: Vec<&String> = values
-                .keys()
-                .filter(|name| !columns.contains_key(*name))
-                .collect();
-            if !stray.is_empty() {
-                undeclared_rows += 1;
-                undeclared.extend(stray.into_iter().cloned());
-            }
-            sink.write(&exporter.row(id, values).map_err(refused)?)?;
-        }
-        Ok(())
-    })?;
-    sink.write(&exporter.finish())?;
-    sink.publish()?;
-
-    let mut notes = Vec::new();
-    if withheld > 0 {
-        notes.push(format!(
-            "{} {} an item this credential cannot read in an item column, so {} empty.",
-            counted(withheld, "rows"),
-            if withheld == 1 { "names" } else { "name" },
-            if withheld == 1 {
-                "that cell is"
-            } else {
-                "those cells are"
-            },
-        ));
+    let mut export = Map::new();
+    export.insert(
+        "format".into(),
+        json!(export_format(format, output.as_deref())),
+    );
+    export.insert("item".into(), json!(args.item));
+    export.insert("table".into(), json!(args.table));
+    if guard_formulas {
+        export.insert("guard_formulas".into(), json!(true));
     }
-    if undeclared_rows > 0 {
-        notes.push(format!(
-            "{} {} values for columns the table does not declare ({}); {} not in the file.",
-            counted(undeclared_rows, "rows"),
-            if undeclared_rows == 1 {
-                "holds"
-            } else {
-                "hold"
-            },
-            names(&undeclared),
-            if undeclared_rows == 1 {
-                "it is"
-            } else {
-                "they are"
-            }
-        ));
-    }
+    let Some(report) = exported(remote, export, output.as_deref())? else {
+        return Ok(());
+    };
     Summary {
         noun: "rows",
         from: format!("of the table \"{}\"", printable(&args.table)),
-        format,
         output,
-        written: exporter.written(),
+        written: written(&report),
+        report,
         guard: guard_formulas,
-        notes,
-        extra: json!({
-            "rows_with_withheld_columns": withheld,
-            "rows_with_undeclared_columns": undeclared_rows,
-            "undeclared_columns": undeclared,
-        }),
     }
     .say(out)
-}
-
-struct Items {
-    format: Format,
-    guard: bool,
-    chosen: Option<String>,
-    fields: Map<String, Value>,
-    exporter: Option<Exporter>,
-    sink: Sink,
-    type_id: Option<String>,
-    left_out: BTreeMap<String, usize>,
-    undeclared_items: usize,
-    undeclared: BTreeSet<String>,
-}
-
-impl Items {
-    fn take(&mut self, remote: &Remote, entry: &Value, tags: Vec<String>) -> Result<(), CliError> {
-        let item = entry.get("item").unwrap_or(entry);
-        let id = item.get("id").and_then(Value::as_str).ok_or_else(|| {
-            CliError::Invalid(
-                "an item came with no id, so the export stopped and wrote nothing".into(),
-            )
-        })?;
-        let occurred_at = item
-            .get("occurred_at")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                CliError::Invalid(
-                    "an item came with no occurred_at, so the export stopped and wrote nothing"
-                        .into(),
-                )
-            })?;
-        let held_type = item.get("type").and_then(Value::as_str).unwrap_or_default();
-        let wanted = match &self.chosen {
-            Some(chosen) => chosen.clone(),
-            None => self
-                .type_id
-                .clone()
-                .unwrap_or_else(|| held_type.to_string()),
-        };
-        if held_type != wanted && self.chosen.is_some() {
-            *self.left_out.entry(held_type.to_string()).or_default() += 1;
-            return Ok(());
-        }
-        if self.exporter.is_none() {
-            self.fields = target::type_fields(remote, &wanted)?;
-            let mut exporter = exporter_for(self.format, &self.fields, true, self.guard)?;
-            self.sink.write(&exporter.start().map_err(refused)?)?;
-            self.exporter = Some(exporter);
-            self.type_id = Some(wanted.clone());
-        }
-        if held_type != wanted {
-            *self.left_out.entry(held_type.to_string()).or_default() += 1;
-            return Ok(());
-        }
-        let empty = Map::new();
-        let properties = item
-            .get("properties")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
-        let stray: Vec<&String> = properties
-            .keys()
-            .filter(|name| !self.fields.contains_key(*name))
-            .collect();
-        if !stray.is_empty() {
-            self.undeclared_items += 1;
-            self.undeclared.extend(stray.into_iter().cloned());
-        }
-        let Some(exporter) = self.exporter.as_mut() else {
-            return Ok(());
-        };
-        let bytes = exporter
-            .item(id, properties, &tags, occurred_at)
-            .map_err(refused)?;
-        self.sink.write(&bytes)
-    }
-}
-
-fn tags_of(entry: &Value) -> Vec<String> {
-    entry
-        .get("metadata")
-        .or_else(|| entry.get("item").and_then(|item| item.get("metadata")))
-        .and_then(|metadata| metadata.get("tags"))
-        .and_then(Value::as_array)
-        .map(|tags| {
-            tags.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Result<(), CliError> {
@@ -445,160 +368,39 @@ pub fn items_export(args: ItemsExportArgs, remote: &Remote, out: &Printer) -> Re
         output,
         guard_formulas,
     } = args.options;
-    let format = export_format(format, output.as_deref())?;
-    let mut run = Items {
-        format,
-        guard: guard_formulas,
-        chosen: args.type_id.clone(),
-        fields: Map::new(),
-        exporter: None,
-        sink: Sink::open(output.as_deref())?,
-        type_id: None,
-        left_out: BTreeMap::new(),
-        undeclared_items: 0,
-        undeclared: BTreeSet::new(),
-    };
-    if let Some(type_id) = &args.type_id {
-        run.fields = target::type_fields(remote, type_id)?;
-        let mut exporter = exporter_for(format, &run.fields, true, guard_formulas)?;
-        run.sink.write(&exporter.start().map_err(refused)?)?;
-        run.exporter = Some(exporter);
-        run.type_id = Some(type_id.clone());
+    if let Some(view) = &args.view {
+        path_piece(view, "the view id")?;
     }
-
-    match &args.view {
-        Some(view) => {
-            path_piece(view, "the view id")?;
-            let first = Request::get(&["views", view, "items"]).query("limit", VIEW_PAGE);
-            walk(remote, &first, |items| {
-                let ids: Vec<&str> = items
-                    .iter()
-                    .filter_map(|item| item.get("id").and_then(Value::as_str))
-                    .collect();
-                let asked = Request::post(&["items", "bulk-get"])
-                    .reading()
-                    .json(json!({ "ids": ids, "include": ["metadata"] }));
-                let held = remote.json(&asked)?;
-                let metadata = held.get("metadata").and_then(Value::as_array);
-                for item in items {
-                    let tags = metadata
-                        .and_then(|all| {
-                            all.iter()
-                                .find(|entry| entry.get("item_id") == item.get("id"))
-                        })
-                        .map(tags_of_metadata)
-                        .unwrap_or_default();
-                    run.take(remote, item, tags)?;
-                }
-                Ok(())
-            })?;
+    let mut export = Map::new();
+    export.insert(
+        "format".into(),
+        json!(export_format(format, output.as_deref())),
+    );
+    let mut put = |name: &str, value: &Option<String>| {
+        if let Some(value) = value {
+            export.insert(name.into(), json!(value));
         }
-        None => {
-            let first = Request::get(&["items"])
-                .query_opt("type", args.type_id.as_deref())
-                .query_opt("filter", args.filter.as_deref())
-                .query("state", "active,archived")
-                .query("include", "metadata")
-                .query("limit", ITEM_PAGE);
-            walk(remote, &first, |entries| {
-                for entry in entries {
-                    run.take(remote, entry, tags_of(entry))?;
-                }
-                Ok(())
-            })?;
-        }
-    }
-
-    let narrow = if args.view.is_some() {
-        "A view is exported only when its items are all of one type"
-    } else {
-        "Name the one to export with --type"
     };
-    let Some(mut exporter) = run.exporter.take() else {
-        return Err(CliError::Invalid(if args.view.is_some() {
-            "the view lists no item, so there is no type to take the columns from".into()
-        } else {
-            "no item matched, so there is no type to take the columns from. Name the type with --type".into()
-        }));
+    put("type", &args.type_id);
+    put("filter", &args.filter);
+    put("view", &args.view);
+    if guard_formulas {
+        export.insert("guard_formulas".into(), json!(true));
+    }
+    let Some(report) = exported(remote, export, output.as_deref())? else {
+        return Ok(());
     };
-    if args.type_id.is_none() && !run.left_out.is_empty() {
-        let mut seen = vec![format!(
-            "{} ({})",
-            run.type_id.clone().unwrap_or_default(),
-            exporter.written().records
-        )];
-        seen.extend(
-            run.left_out
-                .iter()
-                .map(|(name, count)| format!("{name} ({count})")),
-        );
-        return Err(CliError::Invalid(format!(
-            "the items are of more than one type: {}. {narrow}, and nothing was written",
-            printable(&seen.join(", "))
-        )));
-    }
-    run.sink.write(&exporter.finish())?;
-    run.sink.publish()?;
-
-    let mut notes = Vec::new();
-    if !run.left_out.is_empty() {
-        let left: Vec<String> = run
-            .left_out
-            .iter()
-            .map(|(name, count)| format!("{} ({count})", printable(name)))
-            .collect();
-        notes.push(format!(
-            "Items of other types were left out: {}.",
-            left.join(", ")
-        ));
-    }
-    if run.undeclared_items > 0 {
-        notes.push(format!(
-            "{} {} properties their type does not declare ({}); {} not in the file.",
-            counted(run.undeclared_items, "items"),
-            if run.undeclared_items == 1 {
-                "holds"
-            } else {
-                "hold"
-            },
-            names(&run.undeclared),
-            if run.undeclared_items == 1 {
-                "it is"
-            } else {
-                "they are"
-            }
-        ));
-    }
+    let written = written(&report);
     Summary {
         noun: "items",
         from: format!(
             "of type {}",
-            printable(run.type_id.as_deref().unwrap_or_default())
+            printable(written.type_id.as_deref().unwrap_or_default())
         ),
-        format,
         output,
-        written: exporter.written(),
+        written,
+        report,
         guard: guard_formulas,
-        notes,
-        extra: json!({
-            "type": run.type_id,
-            "left_out_by_type": run.left_out,
-            "items_with_undeclared_properties": run.undeclared_items,
-            "undeclared_properties": run.undeclared,
-        }),
     }
     .say(out)
-}
-
-fn tags_of_metadata(metadata: &Value) -> Vec<String> {
-    metadata
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|tags| {
-            tags.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }

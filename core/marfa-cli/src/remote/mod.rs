@@ -754,28 +754,6 @@ impl Remote {
         self.read_json(self.call(request)?, request)
     }
 
-    /// A `401` or `403` is the refusal as an error, since no request after it fares differently.
-    pub fn answered(&self, request: &Request) -> Result<(u16, Value, Option<u64>), CliError> {
-        let reply = self.call(request)?;
-        let ReplyBody::Text(text) = reply.body else {
-            return Err(CliError::Invalid(format!(
-                "{} was sent as a stream and read as JSON",
-                request.path()
-            )));
-        };
-        if matches!(reply.status, 401 | 403) {
-            return Err(self.refusal(
-                request,
-                reply.status,
-                &text,
-                reply.retry_after_seconds,
-                reply.request_id,
-            ));
-        }
-        let body = serde_json::from_str(&text).unwrap_or(Value::Null);
-        Ok((reply.status, body, reply.retry_after_seconds))
-    }
-
     pub fn pages(&self, request: &Request, all: bool) -> Result<Value, CliError> {
         let first = self.json(request)?;
         if !all {
