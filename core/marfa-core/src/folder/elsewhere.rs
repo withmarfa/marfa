@@ -523,7 +523,7 @@ pub(super) enum Taken {
 pub(super) struct MovedCopy {
     pub record: state::Bound,
     pub create: super::bases::Generation,
-    // The copy as that directory asked for it, which the directory the file moved to lays and asks for again.
+    // The copy as that directory asked for it, which the directory the file moved to asks for again unless it holds bytes.
     pub draft: Option<crate::Draft>,
 }
 
